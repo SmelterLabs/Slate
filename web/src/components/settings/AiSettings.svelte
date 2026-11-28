@@ -746,13 +746,34 @@
 
 <style>
   .ai-settings {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 10px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg, 12px);
     padding: 16px 18px;
     display: flex;
     flex-direction: column;
     gap: 14px;
+  }
+  .ai-settings button.ghost {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 12px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+  .ai-settings button.ghost:hover:not(:disabled) {
+    background: var(--card-hover);
+    border-color: var(--line-strong, var(--line));
+  }
+  .ai-settings button.ghost:disabled {
+    opacity: 0.5;
+    cursor: default;
   }
   .ai-head {
     display: flex;
@@ -772,16 +793,16 @@
     font-weight: 600;
     padding: 2px 8px;
     border-radius: 999px;
-    background: var(--surface-2);
+    background: var(--chip);
     color: var(--muted);
   }
   .ai-pill.ok {
-    background: color-mix(in srgb, var(--ok, #16a34a) 15%, transparent);
-    color: var(--ok, #16a34a);
+    background: color-mix(in srgb, var(--success, #16a34a) 15%, transparent);
+    color: var(--success, #16a34a);
   }
   .ai-pill.warn {
-    background: color-mix(in srgb, var(--warn, #d97706) 15%, transparent);
-    color: var(--warn, #d97706);
+    background: color-mix(in srgb, var(--warning, #d97706) 15%, transparent);
+    color: var(--warning, #d97706);
   }
   .ai-toggle {
     display: inline-flex;
@@ -823,7 +844,7 @@
     align-items: center;
     gap: 5px;
     font-size: 13px;
-    color: var(--ok, #16a34a);
+    color: var(--success, #16a34a);
     font-weight: 500;
   }
   .ai-oauth-box,
@@ -835,7 +856,7 @@
   .ai-oauth-step {
     padding: 10px 12px;
     border-radius: 8px;
-    background: var(--surface-2);
+    background: var(--chip);
   }
   .ai-oauth-step p {
     margin: 0;
@@ -844,7 +865,7 @@
     margin-bottom: 2px;
   }
   .ai-backup {
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--line);
     padding-top: 14px;
     display: flex;
     flex-direction: column;

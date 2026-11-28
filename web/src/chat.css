@@ -1182,24 +1182,26 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-height: 36px;
+  min-height: 34px;
   padding: 0 12px;
-  border: 0;
+  border: 1px solid var(--line-strong, var(--line));
   border-radius: 18px;
   font-weight: 600;
   white-space: nowrap;
-  background: linear-gradient(135deg, #0fa58d, #3b82f6);
-  color: #fff;
-  box-shadow: 0 1px 3px color-mix(in srgb, #3b82f6 45%, transparent);
+  background: var(--panel);
+  color: var(--text);
   cursor: pointer;
+  transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
 }
 .dd-btn.agent-chat:hover,
 .dd-btn.agent-chat.on {
-  filter: brightness(1.08);
-  box-shadow: 0 0 0 3px color-mix(in srgb, #3b82f6 25%, transparent);
+  background: var(--card-hover);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 .agent-chat-mark {
   display: inline-flex;
+  color: var(--accent);
 }
 .agent-chat-badge {
   position: absolute;

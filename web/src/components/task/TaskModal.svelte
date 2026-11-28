@@ -597,7 +597,7 @@
             </div>
           </div>
           <div class="field wide">
-            <span class="label"><Icon name="clock" /> Waiting on someone until a date</span>
+            <span class="label" title="Park this task until a date while waiting on someone"><Icon name="clock" /> Park until</span>
             <div class="value park-row">
               <input
                 type="text"
@@ -916,6 +916,7 @@
     gap: 6px;
     min-width: 0;
     flex: 1;
+    overflow: hidden;
     font-size: 13px;
     color: var(--muted);
     white-space: nowrap;
@@ -940,7 +941,10 @@
     background: var(--card-hover);
   }
   .id {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     margin-left: 6px;
     border: 1px solid var(--line);
     border-radius: 5px;
@@ -951,6 +955,7 @@
     padding: 1px 6px;
   }
   .top-actions {
+    flex: none;
     display: flex;
     align-items: center;
     gap: 4px;

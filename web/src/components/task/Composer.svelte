@@ -208,7 +208,7 @@
     bind:value={draft.value}
     rows="2"
     aria-label="Add comment"
-    placeholder="Comment, or @mention someone. Enter to send"
+    placeholder="Comment, or @mention someone. Enter to send · Shift+Enter for new line"
     oninput={() => {
       track();
       autosize();
@@ -230,7 +230,6 @@
       });
     }}>@</button>
     <button class="icon" type="button" title="Attach a file" aria-label="Attach a file" onclick={onattach}><Icon name="clip" size={15} /></button>
-    <span class="hint muted">Shift+Enter for a new line</span>
     <select
       class="ask"
       aria-label="Ask"
@@ -294,10 +293,6 @@
     background: var(--card-hover);
     color: var(--text);
   }
-  .hint {
-    font-size: 11px;
-    margin-left: 6px;
-  }
   .ask {
     margin-left: auto;
     max-width: 140px;
@@ -309,6 +304,7 @@
   }
   .send {
     margin-left: auto;
+    flex: none;
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -318,6 +314,7 @@
     background: var(--accent);
     color: #fff;
     font-weight: 600;
+    white-space: nowrap;
     font-size: 13px;
   }
   .send:disabled {
@@ -352,10 +349,5 @@
   .mentions li[aria-selected='true'] button,
   .mentions button:hover {
     background: var(--card-hover);
-  }
-  @media (max-width: 760px) {
-    .hint {
-      display: none;
-    }
   }
 </style>

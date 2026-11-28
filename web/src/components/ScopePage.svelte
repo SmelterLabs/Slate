@@ -13,7 +13,6 @@
   import ViewTabs from './ViewTabs.svelte';
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
-  import SearchBar from './SearchBar.svelte';
   import ProjectHome from './ProjectHome.svelte';
   import DrawerPage from './docs/DrawerPage.svelte';
   import ChannelView from './chat/ChannelView.svelte';
@@ -25,8 +24,7 @@
     kiosk = false,
     chat = false,
     threadId = null,
-    onsearch = () => {},
-  }: { scope: Scope; kiosk?: boolean; chat?: boolean; threadId?: string | null; onsearch?: () => void } = $props();
+  }: { scope: Scope; kiosk?: boolean; chat?: boolean; threadId?: string | null } = $props();
   /** The Chat tab: this list's or section's chat in place of a view. */
   const inChat = $derived(chat && scope.kind !== 'everything');
 
@@ -108,11 +106,6 @@
           ><Icon name="lock" size={12} /> Private</span
         >{/if}
     </div>
-    {#if !kiosk}
-      <div class="list-head-center">
-        <SearchBar {onsearch} />
-      </div>
-    {/if}
     <div class="list-head-right">
       {#if scope.kind !== 'everything' && board.canManage && !kiosk}
         {@const target = scope}
