@@ -404,7 +404,7 @@
           <Icon name="wifiOff" />Reconnecting… other people's changes will catch up when the line is back.
         </div>
       {/if}
-      {#if board.ready && !kiosk && page !== null}
+      {#if board.ready && !kiosk}
         <div class="page-search-row">
           <SearchBar onsearch={() => (palette = true)} />
         </div>
@@ -460,7 +460,7 @@
       {:else if page === 'inbox' && !kiosk}
         <InboxPage />
       {:else}
-        <ScopePage scope={board.selection} {kiosk} chat={scopeChat && !kiosk} threadId={chatThread} onsearch={() => (palette = true)} />
+        <ScopePage scope={board.selection} {kiosk} chat={scopeChat && !kiosk} threadId={chatThread} />
       {/if}
     </main>
     {#if board.ready && !kiosk && chatPanel.open && page !== 'chat' && !scopeChat}
