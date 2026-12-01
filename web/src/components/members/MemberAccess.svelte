@@ -5,6 +5,7 @@
   import { onDestroy } from 'svelte';
   import { get, put } from '../../lib/api';
   import { LEVEL_LABEL, LEVELS, ROLE_HINT, ROLE_LABEL, reachLabel } from '../../lib/permissions';
+  import { saveControl } from '../../lib/control';
   import { board } from '../../lib/store.svelte';
   import type { Level, Member, Share } from '../../lib/types';
   import Icon from '../Icon.svelte';
@@ -52,6 +53,9 @@
     return (kind === 'list' ? eff.lists[id] : eff.sections[id]) ?? null;
   }
 
+  const change = (el: HTMLSelectElement, kind: 'section' | 'list', id: string) =>
+    void saveControl(el, () => direct(kind, id), () => set(kind, id, el.value));
+
   async function set(kind: 'section' | 'list', id: string, level: string) {
     busy = true;
     try {
@@ -91,7 +95,7 @@
             >{#if sec.private}<Icon name="lock" size={12} />{/if}<strong>{sec.name}</strong>
             <span class="ma-has" class:none={!sLevel}>{sLevel ? LEVEL_LABEL[sLevel] : 'No access'}</span></span
           >
-          <select aria-label="Share {sec.name}" value={direct('section', sec.id)} disabled={busy} onchange={(e) => set('section', sec.id, e.currentTarget.value)}>
+          <select aria-label="Share {sec.name}" value={direct('section', sec.id)} disabled={busy} onchange={(e) => change(e.currentTarget, 'section', sec.id)}>
             <option value="">{member.role === 'member' && !sec.private ? 'Default (edit)' : 'Not shared'}</option>
             {#each LEVELS as l (l)}<option value={l}>{LEVEL_LABEL[l]}</option>{/each}
           </select>
@@ -103,7 +107,7 @@
               >{#if lst.private}<Icon name="lock" size={12} />{:else}<Icon name="list" size={12} />{/if}{lst.name}
               <span class="ma-has" class:none={!lLevel}>{lLevel ? LEVEL_LABEL[lLevel] : 'No access'}</span></span
             >
-            <select aria-label="Share {lst.name}" value={direct('list', lst.id)} disabled={busy} onchange={(e) => set('list', lst.id, e.currentTarget.value)}>
+            <select aria-label="Share {lst.name}" value={direct('list', lst.id)} disabled={busy} onchange={(e) => change(e.currentTarget, 'list', lst.id)}>
               <option value="">{lst.private ? 'Not shared' : 'From the section'}</option>
               {#each LEVELS as l (l)}<option value={l}>{LEVEL_LABEL[l]}</option>{/each}
             </select>

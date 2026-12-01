@@ -63,9 +63,6 @@ export class BoardLoad extends BoardViews {
     void this.loadCommentDots(); // the dot in a card's corner
     void this.loadRules(); // repeat labels on cards
     await this.loadAccounts();
-    if (this.selection.kind === 'list' && !this.lists[this.selection.id]) {
-      this.selection = { kind: 'everything' };
-    }
   }
 
   protected async loadAccounts() {

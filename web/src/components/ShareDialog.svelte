@@ -6,6 +6,7 @@
   import { onDestroy } from 'svelte';
   import { get, patch, put } from '../lib/api';
   import { LEVEL_LABEL, LEVELS, ROLE_LABEL } from '../lib/permissions';
+  import { saveControl } from '../lib/control';
   import { board } from '../lib/store.svelte';
   import type { AccessRow, Account, Level, Member } from '../lib/types';
   import Icon from './Icon.svelte';
@@ -125,7 +126,12 @@
           : `Every member sees this ${kind}. Guests only see what is shared with them.`}</span
       >
     </span>
-    <input type="checkbox" class="switch" role="switch" aria-label="Private" checked={isPrivate} disabled={busy} onchange={(e) => setPrivate(e.currentTarget.checked)} />
+    <span class="muted small" aria-hidden="true">Private</span>
+    <input type="checkbox" class="switch" role="switch" aria-label="Private" checked={isPrivate} disabled={busy} onchange={(e) => {
+        const el = e.currentTarget;
+        void saveControl(el, () => isPrivate, () => setPrivate(el.checked));
+      }}
+    />
   </label>
 
   <form
@@ -165,7 +171,11 @@
             <span class="muted small">{why(r, a)}</span>
           </span>
           {#if r.via === 'share'}
-            <select aria-label="Level for {a?.display_name}" value={r.level} disabled={busy} onchange={(e) => setLevel(r.account_id, e.currentTarget.value as Level)}>
+            <select aria-label="Level for {a?.display_name}" value={r.level} disabled={busy} onchange={(e) => {
+                const el = e.currentTarget;
+                const saved = () => rows?.find((x) => x.account_id === r.account_id)?.level ?? r.level;
+                void saveControl(el, saved, () => setLevel(r.account_id, el.value as Level));
+              }}>
               {#each LEVELS as l (l)}<option value={l}>{LEVEL_LABEL[l]}</option>{/each}
             </select>
             <button class="icon-x" aria-label="Stop sharing with {a?.display_name}" title="Remove" disabled={busy} onclick={() => setLevel(r.account_id, null)}>✕</button>

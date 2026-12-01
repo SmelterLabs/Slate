@@ -5,6 +5,7 @@
   import { onDestroy } from 'svelte';
   import { get, put } from '../../lib/api';
   import { changesAgentRules, toggleDenied, type AgentRules } from '../../lib/permissions';
+  import { saveControl } from '../../lib/control';
   import { board } from '../../lib/store.svelte';
 
   let rules = $state<AgentRules | null>(null);
@@ -56,7 +57,10 @@
               checked={rules.denied.includes(a.key)}
               disabled={busy}
               data-agent-rule={a.key}
-              onchange={(e) => toggle(a.key, e.currentTarget.checked)}
+              onchange={(e) => {
+                const el = e.currentTarget;
+                void saveControl(el, () => !!rules?.denied.includes(a.key), () => toggle(a.key, el.checked));
+              }}
             />
             {a.label}
           </label>

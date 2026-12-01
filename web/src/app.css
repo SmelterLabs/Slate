@@ -691,6 +691,11 @@ a.nav-heading.active {
   background: var(--card);
   border-radius: 6px;
 }
+.fb-rule select,
+.fb-rule input:not([type='checkbox']) {
+  min-width: 0;
+  max-width: 100%;
+}
 .fb-value {
   grid-column: 1 / -1;
   display: flex;
@@ -1413,6 +1418,11 @@ a.nav-heading.active {
 .field {
   display: grid;
   gap: 4px;
+}
+.field.ref-check {
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 8px;
 }
 .status-rows {
   list-style: none;
@@ -2907,10 +2917,13 @@ a.nav-heading,
 }
 
 /* "Needs you" on a sidebar list (Nav.svelte needsMark): same colors as the bottom-right pill. */
+.nav-list :has(+ .needs-mark) {
+  margin-right: 4px;
+}
 .needs-mark {
   --tone: var(--need-review);
   margin-left: auto;
-  margin-right: 8px;
+  margin-right: 4px;
   display: inline-flex;
   align-items: center;
   gap: 4px;

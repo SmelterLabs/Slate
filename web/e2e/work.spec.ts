@@ -32,7 +32,7 @@ test('Ctrl+K finds a task by fuzzy title and opens it', async ({ page }) => {
   await page.keyboard.press('Control+k');
   await expect(palette(page)).toBeVisible();
   await page.keyboard.type('insurance crd');
-  const row = palette(page).getByRole('option').first();
+  const row = palette(page).getByRole('listbox').getByRole('option').first();
   await expect(row).toContainText('Renew the insurance card');
   await shot(page, 'palette');
   await page.keyboard.press('Enter');

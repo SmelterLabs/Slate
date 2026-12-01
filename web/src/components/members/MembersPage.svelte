@@ -8,6 +8,7 @@
   import { get, patch, post, put } from '../../lib/api';
   import { ago } from '../../lib/format';
   import { LEVEL_LABEL, LEVELS, ROLE_HINT, ROLE_LABEL, ROLES } from '../../lib/permissions';
+  import { saveControl } from '../../lib/control';
   import { board } from '../../lib/store.svelte';
   import type { Account, Level, Member, Role } from '../../lib/types';
   import EmptyState from '../EmptyState.svelte';
@@ -104,13 +105,12 @@
     return ['member', 'guest'];
   }
 
-  function changeRole(m: Member, next: Role) {
+  async function changeRole(m: Member, next: Role) {
     if (next === m.role) return;
     if (next === 'owner' && !confirm(`Hand ownership to ${m.account.display_name}? You become an admin.`)) {
-      void load();
       return;
     }
-    void run(() => put(`/accounts/${m.account.id}/role`, { role: next }), `${m.account.display_name} is now ${ROLE_LABEL[next].toLowerCase()}`);
+    await run(() => put(`/accounts/${m.account.id}/role`, { role: next }), `${m.account.display_name} is now ${ROLE_LABEL[next].toLowerCase()}`);
   }
 
   const setDisabled = (a: Account, disabled: boolean) =>
@@ -285,7 +285,11 @@
               value={m.role}
               disabled={busy || me || roleChoices(m).length < 2}
               title={ROLE_HINT[m.role]}
-              onchange={(e) => changeRole(m, e.currentTarget.value as Role)}
+              onchange={(e) => {
+                const el = e.currentTarget;
+                const saved = () => members?.find((x) => x.account.id === a.id)?.role ?? m.role;
+                void saveControl(el, saved, () => changeRole(m, el.value as Role));
+              }}
             >
               {#each roleChoices(m) as r (r)}<option value={r}>{ROLE_LABEL[r]}</option>{/each}
             </select>

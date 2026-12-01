@@ -3,6 +3,7 @@
   // own app's scheduler (pull: shows the prompt to save there), or a person carrying the task
   // (manual: Copy brief on the card). Admins change it here.
   import { patch } from '../../lib/api';
+  import { saveControl } from '../../lib/control';
   import { board } from '../../lib/store.svelte';
   import type { Account, Wake } from '../../lib/types';
   import Icon from '../Icon.svelte';
@@ -47,7 +48,10 @@
     <select
       aria-label="How {account.display_name} is woken"
       value={wake}
-      onchange={(e) => void set(e.currentTarget.value as Wake)}
+      onchange={(e) => {
+        const el = e.currentTarget;
+        void saveControl(el, () => board.accounts[account.id]?.wake ?? wake, () => set(el.value as Wake));
+      }}
     >
       {#each Object.entries(LABEL) as [k, text] (k)}<option value={k}>{text}</option>{/each}
     </select>
@@ -78,6 +82,11 @@
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
+  }
+  .agent-wake select {
+    flex: 1 1 0;
+    min-width: min(180px, 100%);
+    max-width: 100%;
   }
   .agent-wake :global(svg) {
     vertical-align: -2px;

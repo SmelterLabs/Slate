@@ -220,6 +220,18 @@
     };
   });
 
+  // The board has not loaded after a while: say so instead of showing its outline for ever. It
+  // keeps trying by itself (lib/board/stream.svelte.ts).
+  let slow = $state(false);
+  $effect(() => {
+    if (board.ready || !board.token) return;
+    const t = setTimeout(() => (slow = true), 8000);
+    return () => {
+      clearTimeout(t);
+      slow = false;
+    };
+  });
+
   const missing = $derived.by(() => {
     const s = board.selection;
     if (s.kind === 'list') return !board.lists[s.id];
@@ -409,7 +421,11 @@
           <SearchBar onsearch={() => (palette = true)} />
         </div>
       {/if}
-      {#if !board.ready}
+      {#if !board.ready && slow}
+        <EmptyState icon="wifiOff" title="Can't reach Slate" hint="Still trying. The board opens by itself when Slate answers.">
+          <button class="secondary" onclick={() => location.reload()}>Reload</button>
+        </EmptyState>
+      {:else if !board.ready}
         <Skeleton />
       {:else if page === 'agents'}
         {@const AgentsPage = pages.agents.component}
