@@ -29,11 +29,20 @@ ClickUp-style "when this happens, if these hold, do that" rules.
   id>`. The board's activity column says "by automation “<name>”" from the session_ref. **Events
   whose session_ref starts with `automation:` never fire rules** (ClickUp's rule too): no loops, no
   chains.
+- **The author's rights at run time.** `run_rule` reads and acts as the rule's author is now
+  (`access.reading_as(author)`), not as when the rule was saved: a disabled author, or one who
+  cannot see the task (a removed share, a private list inside the rule's section), gets no
+  payload and no change, only a `failed` run naming why; each action is checked by
+  `apply_change` against the author's access (and a guest author's rule cannot steer a
+  workspace agent), while the events still carry the system actor.
 - **Each action is its own change** (`_do()` calls the ordinary service functions: `update_item`,
   `bulk_update` for moves, `add_comment`, `archive_item`), so one failing action (a status the
   item's list lacks) is logged and the rest still run. A run is `ok`, `partial` or `failed`.
 - **Run log** (`automation_runs`): one row per run with per-action `{action, ok, detail}`,
-  `event_id`, `triggered_by` (whose change fired it, or who pressed Run now). Bookkeeping (`core.BOOKKEEPING_MODELS`), pruned after 30 days row by row (the write guard refuses
+  `event_id`, `triggered_by` (whose change fired it, or who pressed Run now). `GET
+  /automation-runs` and `/automations/{id}/runs` list only runs of rules the caller can see on
+  tasks it can see; for a guest, a workspace agent who triggered a run is null and a result
+  naming one reads as just its action. Bookkeeping (`core.BOOKKEEPING_MODELS`), pruned after 30 days row by row (the write guard refuses
   bulk DELETE outside a change). `GET /automations` adds `run_count`, `last_run_at`, `last_status`,
   so it is **not** in fastlane's `CACHEABLE`.
 - **`webhook` action**: a JSON POST `{automation, event, item}`, built through the rule author's

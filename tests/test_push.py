@@ -297,3 +297,18 @@ def test_an_agent_starting_work_is_not_pushed(client, alex, todo, db, browser, m
     inbox = client.get(f"{API}/inbox", headers=alex).json()
     states = [e["event"]["after"]["state"] for e in inbox if e["event"]["type"] == "item.reported"]
     assert states == ["review", "working"]
+
+
+def test_a_device_on_a_host_no_longer_allowed_gets_nothing(
+    client, alex, todo, db, browser, make_account, monkeypatch
+):
+    from slate.settings import settings
+
+    client.post(f"{API}/push/subscriptions", json=browser.body(), headers=alex)
+    push.process(db, webpush.send)
+    monkeypatch.setattr(settings, "push_endpoint_hosts", ["fcm.googleapis.com"])
+    _, agent = make_account("agent")
+    it = item(client, agent, todo)
+    client.post(f"{API}/items/{it['id']}/comments", json={"body_md": "Look @alex"}, headers=agent)
+    push.process(db, webpush.send)
+    assert browser.received == []

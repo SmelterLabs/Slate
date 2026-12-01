@@ -14,9 +14,10 @@ One function, so every sender gets the same limits:
 - **One wall-clock deadline** (`timeout` seconds) covers connecting, TLS, the response headers
   and the body: every socket read and write is given only what is left of it (`_Deadline`),
   so a receiver that drips one byte at a time cannot hold a sender past it.
-- **The answer is drained, never kept:** at most `RESPONSE_CAP_BYTES` of the body are read and
-  thrown away; the caller gets the status and the headers. Echoing a receiver's body into a
-  delivery log would let a caller read whatever its URL points at.
+- **The answer is drained, never kept:** at most `RESPONSE_CAP_BYTES` of the body, counted as
+  the raw bytes sent (identity encoding asked, nothing inflated), are read and thrown away;
+  the caller gets the status and the headers. Echoing a receiver's body into a delivery log
+  would let a caller read whatever its URL points at.
 - No redirects, no proxies from the environment (the connection is made directly).
 
 Tests pass an `httpx.MockTransport` as `transport`; the target check still runs, and nothing
@@ -45,10 +46,22 @@ RESPONSE_CAP_BYTES = 64 * 1024
 _PRIVATE_SUFFIXES = (".ts.net", ".local", ".internal", ".lan", ".home.arpa")
 
 
+# NAT64 prefixes: the address carries an IPv4 address in its last 32 bits, and a NAT64 gateway
+# connects to that address (64:ff9b::7f00:1 reaches 127.0.0.1). Judged by the embedded address.
+_NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
+
+
+def _is_public(address: str) -> bool:
+    ip = ipaddress.ip_address(address)
+    if ip.version == 6 and any(ip in net for net in _NAT64):
+        ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return ip.is_global
+
+
 def is_private_host(host: str) -> bool:
     """Whether a literal address or a host name is private, without resolving it."""
     try:
-        return not ipaddress.ip_address(host).is_global
+        return not _is_public(host)
     except ValueError:
         pass
     host = host.lower().rstrip(".")
@@ -109,7 +122,7 @@ def check_target(url: str) -> list[str]:
     if not settings.outbound_private_targets:
         for address in addresses:
             # A link-local IPv6 answer carries %scope.
-            if not ipaddress.ip_address(address.split("%")[0]).is_global:
+            if not _is_public(address.split("%")[0]):
                 raise Invalid(
                     f"{host} resolves to a private address, which this Slate does not allow"
                 )
@@ -244,10 +257,15 @@ def post(
         httpx.Client(
             transport=transport, timeout=timeout, follow_redirects=False, trust_env=False
         ) as client,
-        client.stream("POST", url, content=body, headers=headers) as response,
+        client.stream(
+            "POST", url, content=body, headers={**headers, "Accept-Encoding": "identity"}
+        ) as response,
     ):
+        # Raw bytes as they arrive: a compressed answer is never inflated, so the cap counts
+        # what the receiver sent, not what it expands to.
         got = 0
-        for chunk in response.iter_bytes():
+        # (An answer already held in memory, as a test transport gives, has nothing to drain.)
+        for chunk in () if response.is_stream_consumed else response.iter_raw():
             got += len(chunk)
             if got >= RESPONSE_CAP_BYTES or time.monotonic() > deadline:
                 break

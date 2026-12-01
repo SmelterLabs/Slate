@@ -41,6 +41,7 @@ import json
 import logging
 import secrets
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -509,12 +510,31 @@ def automation_views(session: Session, rules: Sequence[Automation]) -> list[dict
 def list_runs(
     session: Session, *, automation_id: str | None = None, limit: int = 50
 ) -> list[dict[str, Any]]:
-    q = select(AutomationRun).order_by(AutomationRun.at.desc(), AutomationRun.id.desc())
+    # Runs of rules the caller can see (the read filter scopes `Automation`), on tasks it can see.
+    q = (
+        select(AutomationRun)
+        .where(AutomationRun.automation_id.in_(select(Automation.id)))
+        .order_by(AutomationRun.at.desc(), AutomationRun.id.desc())
+    )
     if automation_id:
         get_automation(session, automation_id)
         q = q.where(AutomationRun.automation_id == automation_id)
     runs = list(session.scalars(q.limit(max(1, min(limit, RUN_LIST_MAX)))))
-    return run_views(session, runs)
+    views = run_views(session, runs)
+    ids, handles = access.hidden_agents(session)
+    if ids:
+        # A guest reads no trace of a workspace agent: not who triggered a run, nor a result
+        # naming one (`assign @my-agent`).
+        for view in views:
+            if view["triggered_by"] in ids:
+                view["triggered_by"] = None
+            view["results"] = [
+                {**r, "detail": r["action"]}
+                if any(f"@{h}" in str(r.get("detail") or "") for h in handles)
+                else r
+                for r in view["results"]
+            ]
+    return views
 
 
 def run_views(session: Session, runs: Sequence[AutomationRun]) -> list[dict[str, Any]]:
@@ -869,7 +889,13 @@ def run_rule(
     triggered_by: str | None = None,
     send: Sender | None = None,
 ) -> AutomationRun:
-    """Run every action of `rule` on `item` and log the run. Each action is its own change."""
+    """Run every action of `rule` on `item` and log the run. Each action is its own change.
+
+    The rule acts with its author's rights as they are now, not as they were when it was saved:
+    a disabled author, or one who can no longer see the task (a removed share, a private list
+    inside the rule's section), gets no payload and no change, only a logged refusal; each
+    action is checked as the author would be (`apply_change` reads the bound access).
+    """
     actor = system_actor_for(session, rule)
     handle = (
         session.scalar(select(Account.handle).where(Account.id == triggered_by))
@@ -877,18 +903,27 @@ def run_rule(
         else None
     )
     results: list[dict[str, Any]] = []
-    for action in rule.actions_json or []:
-        kind = action["type"]
-        try:
-            if kind == "webhook":
-                if send is None:
-                    raise Invalid("automation webhook actions are unavailable (engine not running)")
-                author = session.get(Account, rule.created_by)
-                if author is None:
-                    raise Invalid("the rule's author no longer exists")
-                # What the author could read, not what the engine can (links to lists the
-                # author cannot see, a workspace agent hidden from a guest author).
-                with access.reading_as(session, author):
+    author = session.get(Account, rule.created_by)
+    if author is None or author.disabled_at is not None:
+        refusal = "the rule's author is no longer an enabled account"
+    else:
+        refusal = None
+    with access.reading_as(session, author) if refusal is None else nullcontext() as rights:
+        if rights is not None and rights.list_level(item.list_id) < access.VIEW:
+            refusal = "the rule's author can no longer see this task"
+        for action in rule.actions_json or []:
+            kind = action["type"]
+            if refusal is not None:
+                results.append({"action": kind, "ok": False, "detail": refusal})
+                continue
+            try:
+                if kind == "webhook":
+                    if send is None:
+                        raise Invalid(
+                            "automation webhook actions are unavailable (engine not running)"
+                        )
+                    # What the author can read, not what the engine can (links to lists the
+                    # author cannot see, a workspace agent hidden from a guest author).
                     payload = jsonable(
                         {
                             "automation": {"id": rule.id, "name": rule.name},
@@ -896,19 +931,20 @@ def run_rule(
                             "item": items_svc.views(session, [item])[0],
                         }
                     )
-                ok, detail = send(action["url"], payload, signing_secret(rule))
-                results.append({"action": kind, "ok": ok, "detail": detail})
-                continue
-            note = _do(session, actor, action, item, handle)
-            results.append({"action": kind, "ok": True, "detail": note})
-        except ServiceError as exc:
-            session.rollback()
-            results.append({"action": kind, "ok": False, "detail": str(exc)})
-        except Exception as exc:  # a bug must not stop the engine; log and keep going
-            session.rollback()
-            log.exception("automation %s action %s crashed", rule.id, kind)
-            results.append({"action": kind, "ok": False, "detail": f"error: {exc}"})
-        session.refresh(item)
+                    ok, detail = send(action["url"], payload, signing_secret(rule))
+                    results.append({"action": kind, "ok": ok, "detail": detail})
+                    continue
+                note = _do(session, actor, action, item, handle)
+                results.append({"action": kind, "ok": True, "detail": note})
+            except ServiceError as exc:
+                session.rollback()
+                results.append({"action": kind, "ok": False, "detail": str(exc)})
+            except Exception as exc:  # a bug must not stop the engine; log and keep going
+                session.rollback()
+                log.exception("automation %s action %s crashed", rule.id, kind)
+                results.append({"action": kind, "ok": False, "detail": f"error: {exc}"})
+            with access.unrestricted(session):
+                session.refresh(item)
     oks = sum(1 for r in results if r["ok"])
     status = "ok" if oks == len(results) else "failed" if oks == 0 else "partial"
     run = AutomationRun(

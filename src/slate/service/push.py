@@ -555,6 +555,9 @@ def _note_for(
     if not (
         sub
         and sub.account_id == row.account_id
+        # Judged at every send, not only at subscribe: narrowing the allowed hosts stops a
+        # device saved before.
+        and endpoint_allowed(urlsplit(sub.endpoint).hostname or "")
         and account
         and not account.disabled_at
         and row.kind == "notification"

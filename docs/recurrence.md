@@ -38,7 +38,9 @@ spawned. So a rule never back-fills the past, and a pause skips what fell inside
 
 **`materialize(session, now)`**, per active rule (not paused, not ended, cursor set), in its own
 `apply_change()` block, re-read under the write lock: walk occurrences from the cursor while `at <=
-now + lead_days`:
+now + lead_days`. First the rule's creator must still be enabled and able to edit its list (a
+removed share, a disabled account); otherwise the rule is paused (`recurrence.paused`) until a
+person resumes it, and nothing is spawned. Then:
 
 1. If an item with `(recurrence_id, occurrence_at)` already exists, step over it.
 2. `spawn_always`: spawn. Otherwise look for the open instance (latest by `occurrence_at`; not
