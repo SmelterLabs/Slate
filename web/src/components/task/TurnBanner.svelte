@@ -5,7 +5,7 @@
   //  - One question: the question is the heading, its options answer in one tap.
   //  - Several: each question numbered, with its options as chips and a line to type in; "Send
   //    answers" posts them as one ordinary comment (a plain comment by the person asked is the
-  //    answer), so it waits for every answer.
+  //    answer) once one question is answered; a question left blank goes as "(no answer)".
   //  - A manual wait: who waits on the viewer and a way to reply in the thread.
   //  - A review: what to check is the heading; Mark reviewed clears the flag.
   import { safeAgentUrl } from '../../lib/conversation';
@@ -42,13 +42,13 @@
   let sending = $state(false);
   const key = (i: number) => `${wait?.commentId}:${i}`;
   const answerTo = (i: number) => typed[key(i)]?.trim() || picked[key(i)] || '';
-  const ready = $derived(several && wait!.questions.every((_, i) => !!answerTo(i)));
+  const ready = $derived(several && wait!.questions.some((_, i) => !!answerTo(i)));
 
   async function sendAnswers() {
     if (!wait || !ready) return;
     const body = wait.questions.map((q, i) => {
       const answer = answerTo(i).replace(/[\\`*_[\]~:]/g, '\\$&');
-      return `${i + 1}. ${q.question} **${answer}**`;
+      return `${i + 1}. ${q.question} ${answer ? `**${answer}**` : '(no answer)'}`;
     }).join('\n');
     sending = true;
     if (await task.comment(itemId, body)) {
@@ -77,7 +77,7 @@
   <div class="turn waiting" data-banner="waiting">
     {#if several}
       <p class="wq-heading">{who} needs {wait.questions.length} answers from you</p>
-      <div class="wq-head wq-sub"><Icon name="hourglass" size={13} /><span>Answer each, then send them together</span>{@render meta()}</div>
+      <div class="wq-head wq-sub"><Icon name="hourglass" size={13} /><span>Answer what you can, then send</span>{@render meta()}</div>
       <ol class="wq-list">
         {#each wait.questions as q, i}
           <li class="wq-item">

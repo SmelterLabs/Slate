@@ -102,8 +102,8 @@ for (const view of [
     const send = banner.locator('[data-send-answers]');
     await expect(send).toBeDisabled();
     await banner.locator('[data-pick-option="Yes"]').click();
+    await expect(send).toBeEnabled();
     await banner.getByLabel('Answer to question 2').fill('Savings');
-    await expect(send).toBeDisabled();
     await banner.getByLabel('Answer to question 3').fill('Alex');
     await send.click();
 
