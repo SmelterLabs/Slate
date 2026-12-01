@@ -82,7 +82,7 @@
       <div class="axis muted"><span>{shortDay(usage.days[0].day)}</span><span>today</span></div>
       {#if usage.top_types.length}
         <p class="types muted">
-          Mostly: {#each usage.top_types.slice(0, 4) as t, i (t.type)}{i ? ', ' : ''}<code>{t.type}</code>
+          Mostly: {#each usage.top_types.slice(0, 4) as t, i (t.type)}{i ? ', ' : ''}{t.type.replace(/[._]/g, ' ')}
             ×{t.count}{/each}
         </p>
       {/if}

@@ -149,6 +149,13 @@ export function auditTone(type: string): 'create' | 'remove' | 'access' | 'chang
 /** A short before -> after line for a field change; null when there is nothing to show. */
 export function changeLine(e: AuditEntry): string | null {
   if (!e.field) return null;
+  // A person's settings: which ones, not the stored text.
+  if (e.type === 'account.prefs_changed') {
+    const before = (e.before ?? {}) as Record<string, unknown>;
+    const after = (e.after ?? {}) as Record<string, unknown>;
+    const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])];
+    return keys.filter((k) => JSON.stringify(before[k]) !== JSON.stringify(after[k])).map((k) => k.replace(/_/g, ' ')).join(', ') || null;
+  }
   const show = (v: unknown): string => {
     if (v === null || v === undefined || v === '') return '—';
     if (typeof v === 'string') return v.length > 60 ? `${v.slice(0, 57)}…` : v;
@@ -157,6 +164,8 @@ export function changeLine(e: AuditEntry): string | null {
     const s = JSON.stringify(v);
     return s.length > 60 ? `${s.slice(0, 57)}…` : s;
   };
+  // Ids and whole records are in Details; on the line they say nothing.
+  if (/_id$/.test(e.field) || [e.before, e.after].some((v) => v && typeof v === 'object' && !Array.isArray(v))) return null;
   return `${show(e.before)} → ${show(e.after)}`;
 }
 

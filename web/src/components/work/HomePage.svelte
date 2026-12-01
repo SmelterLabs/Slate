@@ -16,7 +16,6 @@
   // assigned to me by when it is due, what depends on another task, what I handed to others
   // (agents included), what is new in my inbox, and what I finished this week. Waiting on me
   // and Asked of you are groups of Needs you, so they have no card of their own here.
-  const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
   const meId = $derived(board.me?.account.id ?? '');
   const work = $derived(myWork(board.plainItems, meId, board.now, board.referenceListIds()));
   const sweepToday = $derived(isSweepDay(board.now, board.prefs.sweep_weekday ?? 4));
@@ -78,9 +77,6 @@
       <h1>{greeting}{firstName ? `, ${firstName}` : ''}</h1>
       <p class="muted">{dateLine}</p>
     </div>
-    <button class="primary" onclick={() => document.getElementById('palette-open')?.click()}>
-      Search or run a command <kbd>{mod} K</kbd>
-    </button>
   </header>
 
   <div class="work-tiles">

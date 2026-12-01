@@ -27,7 +27,7 @@
     flag.state === 'working' && board.now.getTime() - new Date(flag.at).getTime() > WORK_FRESH_MS,
   );
   const pct = $derived(shownProgress(flag.progress));
-  const label = $derived(badgeLabel(flag, item, (id) => board.accountName(id), STATE_LABEL));
+  const label = $derived(badgeLabel(flag, item, (id) => board.accounts[id], STATE_LABEL));
   const waitingOnMe = $derived(
     flag.state === 'blocked' && !!item?.waiting_on_account_id && item.waiting_on_account_id === board.me?.account.id,
   );

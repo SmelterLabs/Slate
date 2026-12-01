@@ -14,6 +14,7 @@
   import { verb } from '../lib/history';
   import { leaseLine, movesPlan, planWhen, REASON_LABEL, type AgentPlan, type PlanOut } from '../lib/plan';
   import { board } from '../lib/store.svelte';
+  import { waitingOn } from '../lib/words';
   import type { AgentEntry, SlateEvent } from '../lib/types';
   import Icon from './Icon.svelte';
   import AgentManage from './agents/AgentManage.svelte';
@@ -205,10 +206,11 @@
             {#if a.working.length}
               <ul class="now">
                 {#each a.working as w (w.item_id)}
+                  {@const waits = w.state === 'blocked' ? board.items[w.item_id]?.waiting_on_account_id : null}
                   <li class="state-{w.state}">
                     <button class="link" onclick={() => board.open(w.item_id)}>
                       <span class="dot" aria-hidden="true"></span>
-                      <span class="what">{STATE_LABEL[w.state]}{#if shownProgress(w.progress) != null}&nbsp;{shownProgress(w.progress)}%{/if}</span>
+                      <span class="what">{waits ? waitingOn(board.accounts[waits]) : STATE_LABEL[w.state]}{#if shownProgress(w.progress) != null}&nbsp;{shownProgress(w.progress)}%{/if}</span>
                       <span class="title">{w.title}</span>
                     </button>
                     {#if w.note}<span class="note muted">{w.note}</span>{/if}

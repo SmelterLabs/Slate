@@ -288,7 +288,7 @@
     {/if}
     {#if show.has('waiting') && waitingFor && !waitingInBadge && !waitsOnMe}
       <span class="pill muted-pill" title="Waiting on {waitingFor.display_name}" data-waiting
-        ><Icon name="hourglass" />{waitingOn(waitingFor.display_name)}</span
+        ><Icon name="hourglass" />{waitingOn(waitingFor)}</span
       >
     {/if}
     {#if show.has('recurrence') && item.recurrence_id}

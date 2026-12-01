@@ -430,7 +430,7 @@
             <button class="doc-card" onclick={() => { newPlace = 'ws'; void create(t.key); }}>
               <span class="dc-icon">{t.icon || '📄'}</span>
               <span class="dc-title">{t.label}</span>
-              <span class="dc-meta muted">{t.body_md ? t.body_md.split('\n').find((l) => l.startsWith('## '))?.slice(3) ?? 'A ready outline' : 'An empty page'}</span>
+              <span class="dc-meta muted">{t.body_md ? t.body_md.split('\n').filter((l) => l.startsWith('## ')).map((l) => l.slice(3)).join(', ') || 'A ready outline' : 'An empty page'}</span>
             </button>
           {/each}
         </div>

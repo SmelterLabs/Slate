@@ -54,7 +54,7 @@ export function firstLine(md: string, max = 140): string {
 export function badgeLabel(
   flag: AgentFlag,
   item: Pick<Item, 'waiting_on_account_id' | 'open_asks'> | null | undefined,
-  nameOf: (id: string) => string | undefined,
+  nameOf: (id: string) => Parameters<typeof waitingOn>[0],
   labels: Record<string, string>,
 ): string {
   if (flag.state === 'blocked' && item) {
