@@ -84,6 +84,10 @@ class Settings(BaseSettings):
     ai_model: str = ""  # empty = provider default (claude-sonnet-5-5 / gemma4:latest)
     ai_timeout: float = 60.0
     ai_keep_alive: str = "60m"
+    # The token a host CLI bridge (scripts/ai_cli_bridge.py) was started with. Slate sends it as
+    # a Bearer token to an auto-detected bridge, and to a saved Bridge URL that has no key of its
+    # own. Same variable name the bridge reads, so one value in a shared env file serves both.
+    bridge_token: str = ""
     # Email notifications (service/email.py): any SMTP server. Port 465 is
     # implicit TLS, anything else uses STARTTLS when the server offers it. Empty host = off
     # (the board hides the Email column). `public_url` is the board's address, so a link in

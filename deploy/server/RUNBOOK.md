@@ -275,7 +275,10 @@ and click **Test connection**. Saved API keys and OAuth tokens are encrypted at 
 - **Host CLI bridge for Docker (Claude / Codex subscriptions):** when Slate runs in Docker, run
   `python3 /opt/slate/repo/scripts/ai_cli_bridge.py` on the host (listening on port `11435`),
   allow port `11435` from the `slate_default` Docker subnet if a host firewall is active, and set
-  the Bridge URL in **Settings** to `http://host.docker.internal:11435`.
+  the Bridge URL in **Settings** to `http://host.docker.internal:11435`. To require a token,
+  start the bridge with `SLATE_BRIDGE_TOKEN=<secret>` and put the same line in Slate's `.env`;
+  Slate sends it to the bridge (a key saved for that provider in Settings takes its place).
+  Settings says so when the bridge refuses Slate's token.
 - **Environment-variable defaults (`.env`):** you can still seed AI add via `SLATE_AI_API_KEY`
   (Anthropic Claude, default `claude-sonnet-5-5`) or `SLATE_AI_URL` (e.g.
   `http://host.docker.internal:11434` for local Ollama). For host Ollama behind a firewall, allow

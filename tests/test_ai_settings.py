@@ -455,3 +455,48 @@ def test_backup_provider_failover_and_claude_picker_models(
     assert "ollama" in v["status_reason"]
     # _read_codex_cli_models never returns a fake "Default (codex)" entry when missing
     assert ai_settings._read_codex_cli_models() == []
+
+
+def test_auto_detected_bridge_uses_the_servers_bridge_token(client, alex, todo, monkeypatch):
+    """A host bridge started with SLATE_BRIDGE_TOKEN answers only callers that send it; Slate
+    sends its own SLATE_BRIDGE_TOKEN on the health probe, the model list and every task."""
+    list_id = todo["id"]
+    monkeypatch.setattr(ai_settings.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(ai_settings, "_BRIDGE_CACHE", (0.0, {}))
+    seen: list[str] = []
+
+    def bridge(req: httpx.Request) -> httpx.Response:
+        if req.headers.get("Authorization") != "Bearer s3cret":
+            return httpx.Response(401, json={"error": "unauthorized"})
+        seen.append(req.url.path)
+        if req.url.path == "/health":
+            return httpx.Response(200, json={"ok": True, "claude": True, "codex": False})
+        if req.url.path == "/models":
+            return httpx.Response(200, json={"models": [{"id": "sonnet", "label": "Sonnet"}]})
+        return httpx.Response(
+            200, json={"text": json.dumps({"title": "Ping Jorn", "list_id": list_id})}
+        )
+
+    monkeypatch.setattr(ai_settings, "transport", httpx.MockTransport(bridge))
+    monkeypatch.setattr(aiadd, "transport", httpx.MockTransport(bridge))
+    client.put(
+        f"{API}/settings/ai",
+        json={"enabled": True, "provider": "claude-cli", "model": "sonnet"},
+        headers=alex,
+    )
+
+    # Without the token the bridge refuses, and Settings says why.
+    assert client.get(f"{API}/me", headers=alex).json()["ai_add"] is False
+    reason = client.get(f"{API}/settings/ai", headers=alex).json()["status_reason"]
+    assert "SLATE_BRIDGE_TOKEN" in reason
+
+    monkeypatch.setattr(settings, "bridge_token", "s3cret")
+    monkeypatch.setattr(ai_settings, "_BRIDGE_CACHE", (0.0, {}))
+    assert client.get(f"{API}/me", headers=alex).json()["ai_add"] is True
+    models = client.post(f"{API}/settings/ai/models", json={}, headers=alex).json()
+    assert models["models"] == [{"id": "sonnet", "label": "Sonnet"}]
+    r = client.post(f"{API}/items/ai", json={"text": "ping jorn"}, headers=alex)
+    assert r.status_code == 201
+    assert r.headers.get("X-Slate-AI-Fallback") is None
+    assert r.json()["title"] == "Ping Jorn"
+    assert {"/health", "/models", "/complete"} <= set(seen)

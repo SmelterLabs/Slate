@@ -86,6 +86,12 @@ _BRIDGE_CACHE: tuple[float, dict[str, Any]] = (0.0, {"url": None, "claude": Fals
 _BRIDGE_TTL = 15.0
 
 
+def bridge_headers(api_key: str = "") -> dict[str, str]:
+    """Auth for the host CLI bridge: the slot's saved key, else the server's SLATE_BRIDGE_TOKEN."""
+    token = api_key or settings.bridge_token.strip()
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
 def _probe_bridge(*, force: bool = False) -> dict[str, Any]:
     """Check if the optional host CLI bridge (`scripts/ai_cli_bridge.py`) is reachable."""
     now = time.monotonic()
@@ -97,7 +103,10 @@ def _probe_bridge(*, force: bool = False) -> dict[str, Any]:
     for base in BRIDGE_CANDIDATES:
         try:
             with httpx.Client(transport=transport, timeout=0.8, follow_redirects=False) as client:
-                r = client.get(base + "/health")
+                r = client.get(base + "/health", headers=bridge_headers())
+                if r.status_code == 401:
+                    found["refused"] = base
+                    continue
                 if r.status_code == 200:
                     data = r.json()
                     if isinstance(data, dict) and data.get("ok"):
@@ -297,6 +306,12 @@ def _slot_reason(cfg: ResolvedAI | None, label: str) -> str | None:
         cfg.oauth and (cfg.oauth.get("access_token") or cfg.oauth.get("refresh_token"))
     ):
         return f"{label}: click Sign in with ChatGPT to connect your account."
+    refused = _probe_bridge().get("refused")
+    if cfg.provider in ("claude-cli", "codex-cli") and refused and not slot_active(cfg):
+        return (
+            f"{label}: the host bridge at {refused} refused Slate's token — set "
+            "SLATE_BRIDGE_TOKEN in Slate's environment to the token the bridge was started with."
+        )
     if cfg.provider == "claude-cli" and not slot_active(cfg):
         return (
             f"{label}: claude CLI not detected on server or host bridge — run "
@@ -788,7 +803,11 @@ def discover_models(
             bridge = base or (None if shutil.which("claude") else detected_bridge_url())
             if bridge:
                 with httpx.Client(transport=transport, timeout=8.0) as client:
-                    r = client.get(bridge.rstrip("/") + "/models", params={"cli": "claude"})
+                    r = client.get(
+                        bridge.rstrip("/") + "/models",
+                        params={"cli": "claude"},
+                        headers=bridge_headers(key),
+                    )
                     r.raise_for_status()
                     return {"models": r.json().get("models") or _read_claude_cli_models()}
             if shutil.which("claude") is None:
@@ -805,7 +824,11 @@ def discover_models(
             bridge = base or (None if shutil.which("codex") else detected_bridge_url())
             if bridge:
                 with httpx.Client(transport=transport, timeout=8.0) as client:
-                    r = client.get(bridge.rstrip("/") + "/models", params={"cli": "codex"})
+                    r = client.get(
+                        bridge.rstrip("/") + "/models",
+                        params={"cli": "codex"},
+                        headers=bridge_headers(key),
+                    )
                     r.raise_for_status()
                     models = r.json().get("models") or _read_codex_cli_models()
                     if not models:
