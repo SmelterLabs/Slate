@@ -191,9 +191,9 @@ def test_slate_trusts_a_detected_bridge_only_when_it_demands_the_token(monkeypat
 
     monkeypatch.setattr(ai_settings, "transport", httpx.MockTransport(handler))
 
-    # No token configured: nothing is probed and nothing is detected.
+    # No token configured: only a bare health check is sent, and nothing is detected.
     assert ai_settings.detected_bridge_url("") is None
-    assert calls == []
+    assert all(auth is None for _, auth in calls)
 
     # Something answers ok to anyone: not a bridge Slate will send task text to.
     assert ai_settings.detected_bridge_url(TOKEN) is None

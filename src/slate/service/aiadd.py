@@ -729,9 +729,7 @@ def _call_cli(
     sys_json = system + "\n\nRespond with a single valid JSON object only. No prose or fences."
     bridge_url = cfg.url or ai_settings.detected_bridge_url(cfg.api_key)
     if bridge_url:
-        headers = {"Content-Type": "application/json"}
-        if cfg.api_key:
-            headers["Authorization"] = f"Bearer {cfg.api_key}"
+        headers = {"Content-Type": "application/json", **ai_settings.bridge_headers(cfg.api_key)}
         payload = {
             "cli": cli,
             "model": cfg.model,

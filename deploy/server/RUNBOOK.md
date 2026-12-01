@@ -277,7 +277,8 @@ and click **Test connection**. Saved API keys and OAuth tokens are encrypted at 
   `deploy/server/slate-ai-bridge.service` as a user unit (it listens on the Docker bridge address,
   port `11435`; the bridge refuses to start without the token), allow port `11435` from the
   `slate_default` Docker subnet only if a host firewall is active, and in **Settings** set the
-  Bridge URL to `http://host.docker.internal:11435` and paste the same value as the Bridge token.
+  Bridge URL to `http://host.docker.internal:11435`; give Slate the same value, either as
+  `SLATE_BRIDGE_TOKEN` in its `.env` or pasted as the Bridge token (that one wins).
   The CLI runs with every tool off in an empty folder, so it only turns words into a task.
 - **Environment-variable defaults (`.env`):** you can still seed AI add via `SLATE_AI_API_KEY`
   (Anthropic Claude, default `claude-sonnet-5-5`) or `SLATE_AI_URL` (e.g.

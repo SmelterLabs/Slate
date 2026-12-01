@@ -88,14 +88,20 @@ _BRIDGE_TTL = 15.0
 _NO_BRIDGE: dict[str, Any] = {"url": None, "claude": False, "codex": False}
 
 
+def bridge_headers(api_key: str = "") -> dict[str, str]:
+    """Auth for the host CLI bridge: the slot's saved key, else the server's SLATE_BRIDGE_TOKEN."""
+    token = api_key or settings.bridge_token.strip()
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
 def _probe_bridge(token: str) -> dict[str, Any]:
     """Find the optional host CLI bridge (`scripts/ai_cli_bridge.py`) at a well-known address.
 
-    Only with a bridge token, and only a bridge that refuses a request without it and accepts
-    this one: anything else answering on that port gets no task text and no credential.
+    Only a bridge that refuses a request without a token, and accepts Slate's (the slot's saved
+    key, else `SLATE_BRIDGE_TOKEN`): anything else answering on that port gets no task text and
+    no credential. A bridge that wants a token Slate lacks or got wrong is named under `refused`.
     """
-    if not token:
-        return _NO_BRIDGE
+    token = token or settings.bridge_token.strip()
     now = time.monotonic()
     with _BRIDGE_LOCK:
         ts, cached = _BRIDGE_CACHE.get(token, (0.0, _NO_BRIDGE))
@@ -106,8 +112,14 @@ def _probe_bridge(token: str) -> dict[str, Any]:
         try:
             with httpx.Client(transport=transport, timeout=0.8, follow_redirects=False) as client:
                 if client.get(base + "/health").status_code != 401:
+                    continue  # nothing there, or something that answers anyone
+                if not token:
+                    found = {**found, "refused": base}
                     continue
                 r = client.get(base + "/health", headers={"Authorization": f"Bearer {token}"})
+                if r.status_code == 401:
+                    found = {**found, "refused": base}
+                    continue
                 data = r.json() if r.status_code == 200 else None
                 if isinstance(data, dict) and data.get("ok"):
                     found = {
@@ -308,6 +320,12 @@ def _slot_reason(cfg: ResolvedAI | None, label: str) -> str | None:
         cfg.oauth and (cfg.oauth.get("access_token") or cfg.oauth.get("refresh_token"))
     ):
         return f"{label}: click Sign in with ChatGPT to connect your account."
+    refused = _probe_bridge(cfg.api_key).get("refused")
+    if cfg.provider in ("claude-cli", "codex-cli") and refused and not slot_active(cfg):
+        return (
+            f"{label}: the host bridge at {refused} refused Slate's token — set "
+            "SLATE_BRIDGE_TOKEN in Slate's environment to the token the bridge was started with."
+        )
     if cfg.provider == "claude-cli" and not slot_active(cfg):
         return (
             f"{label}: claude CLI not detected on server or host bridge — run "
@@ -807,7 +825,7 @@ def discover_models(
                     r = client.get(
                         bridge.rstrip("/") + "/models",
                         params={"cli": "claude"},
-                        headers={"Authorization": f"Bearer {key}"} if key else {},
+                        headers=bridge_headers(key),
                     )
                     r.raise_for_status()
                     return {"models": r.json().get("models") or _read_claude_cli_models()}
@@ -828,7 +846,7 @@ def discover_models(
                     r = client.get(
                         bridge.rstrip("/") + "/models",
                         params={"cli": "codex"},
-                        headers={"Authorization": f"Bearer {key}"} if key else {},
+                        headers=bridge_headers(key),
                     )
                     r.raise_for_status()
                     models = r.json().get("models") or _read_codex_cli_models()

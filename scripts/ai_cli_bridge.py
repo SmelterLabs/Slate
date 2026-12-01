@@ -13,6 +13,7 @@ Subscription)", set Bridge URL to `http://host.docker.internal:11435` and paste 
 
 The CLI runs with every tool off, in an empty folder, with a trimmed environment, so text sent
 to it can only produce text: the same command Slate runs itself (`slate.service.aiadd.CLI_ARGS`).
+Slate sends the token from its Settings, or from `SLATE_BRIDGE_TOKEN` in its own `.env`.
 """
 
 from __future__ import annotations
