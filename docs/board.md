@@ -44,6 +44,8 @@ Due columns: Overdue (open, due before today) · Today · `due_window_days` name
 
 All drops are optimistic through `#optimistic()` and roll back on refusal. Bulk edits use `POST /items/bulk` in chunks of 500. On a list page the status picker applies the exact status to local cards and the matching kind to cards from **Also show**. Saved views: `GET /views` at load; `view.*` events reload them (debounced 50 ms). Tags likewise: any `tag.*` event reloads `GET /tags` (debounced 50 ms) whether or not the tag manager is open, because a pill whose tag the board has not loaded falls back to the name-hash palette colour (`tagColor`). Unsaved changes live in `board.drafts[viewKey]`; a scope with no saved view shows `default:<scope>` (`defaultConfig()`), and saving it creates a view.
 
+A checkbox or select that saves as it changes is bound one way to the saved value and saves through `saveControl` (`lib/control.ts`), which puts it back when the save is refused: Svelte rewrites a one-way value only when that value changes. `setPrefs` puts a refused preference back too, except `view_drafts`, which are sent again. A load not finished after eight seconds shows "Can't reach Slate" while it keeps trying, and a list or section that does not exist says it is gone.
+
 ### Also show
 
 `board/prefs.svelte.ts` saves `also_show` through `PATCH /me/prefs` as a map from list IDs to
