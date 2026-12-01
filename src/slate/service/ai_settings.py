@@ -82,41 +82,50 @@ transport: httpx.BaseTransport | None = None
 
 BRIDGE_CANDIDATES = ("http://host.docker.internal:11435", "http://127.0.0.1:11435")
 _BRIDGE_LOCK = threading.Lock()
-_BRIDGE_CACHE: tuple[float, dict[str, Any]] = (0.0, {"url": None, "claude": False, "codex": False})
+# Per bridge token: (checked at, what was found).
+_BRIDGE_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _BRIDGE_TTL = 15.0
+_NO_BRIDGE: dict[str, Any] = {"url": None, "claude": False, "codex": False}
 
 
-def _probe_bridge(*, force: bool = False) -> dict[str, Any]:
-    """Check if the optional host CLI bridge (`scripts/ai_cli_bridge.py`) is reachable."""
+def _probe_bridge(token: str) -> dict[str, Any]:
+    """Find the optional host CLI bridge (`scripts/ai_cli_bridge.py`) at a well-known address.
+
+    Only with a bridge token, and only a bridge that refuses a request without it and accepts
+    this one: anything else answering on that port gets no task text and no credential.
+    """
+    if not token:
+        return _NO_BRIDGE
     now = time.monotonic()
     with _BRIDGE_LOCK:
-        ts, cached = _BRIDGE_CACHE
-        if not force and now - ts < _BRIDGE_TTL:
+        ts, cached = _BRIDGE_CACHE.get(token, (0.0, _NO_BRIDGE))
+        if now - ts < _BRIDGE_TTL:
             return cached
-    found: dict[str, Any] = {"url": None, "claude": False, "codex": False}
+    found = _NO_BRIDGE
     for base in BRIDGE_CANDIDATES:
         try:
             with httpx.Client(transport=transport, timeout=0.8, follow_redirects=False) as client:
-                r = client.get(base + "/health")
-                if r.status_code == 200:
-                    data = r.json()
-                    if isinstance(data, dict) and data.get("ok"):
-                        found = {
-                            "url": base,
-                            "claude": bool(data.get("claude")),
-                            "codex": bool(data.get("codex")),
-                        }
-                        break
+                if client.get(base + "/health").status_code != 401:
+                    continue
+                r = client.get(base + "/health", headers={"Authorization": f"Bearer {token}"})
+                data = r.json() if r.status_code == 200 else None
+                if isinstance(data, dict) and data.get("ok"):
+                    found = {
+                        "url": base,
+                        "claude": bool(data.get("claude")),
+                        "codex": bool(data.get("codex")),
+                    }
+                    break
         except Exception:  # noqa: BLE001
             continue
     with _BRIDGE_LOCK:
-        globals()["_BRIDGE_CACHE"] = (now, found)
+        _BRIDGE_CACHE[token] = (now, found)
     return found
 
 
-def detected_bridge_url() -> str | None:
-    """Return the auto-detected host CLI bridge URL, if one is running."""
-    url = _probe_bridge().get("url")
+def detected_bridge_url(token: str) -> str | None:
+    """The auto-detected host CLI bridge that accepts `token`, if one is running."""
+    url = _probe_bridge(token).get("url")
     return str(url) if url else None
 
 
@@ -141,12 +150,12 @@ def secret_key_ready() -> bool:
         return False
 
 
-def cli_detected() -> dict[str, bool]:
+def cli_detected(token: str) -> dict[str, bool]:
     local_claude = shutil.which("claude") is not None
     local_codex = shutil.which("codex") is not None
     if local_claude and local_codex:
         return {"claude": True, "codex": True}
-    bridge = _probe_bridge()
+    bridge = _probe_bridge(token)
     return {
         "claude": local_claude or bool(bridge.get("claude")),
         "codex": local_codex or bool(bridge.get("codex")),
@@ -277,11 +286,13 @@ def slot_active(cfg: ResolvedAI | None) -> bool:
         return (
             bool(cfg.url)
             or shutil.which("claude") is not None
-            or bool(_probe_bridge().get("claude"))
+            or bool(_probe_bridge(cfg.api_key).get("claude"))
         )
     if cfg.provider == "codex-cli":
         return (
-            bool(cfg.url) or shutil.which("codex") is not None or bool(_probe_bridge().get("codex"))
+            bool(cfg.url)
+            or shutil.which("codex") is not None
+            or bool(_probe_bridge(cfg.api_key).get("codex"))
         )
     return False
 
@@ -378,8 +389,8 @@ def view(session: Session) -> dict[str, Any]:
     return {
         **_redacted(cfg),
         "source": cfg.source,
-        "cli_detected": cli_detected(),
-        "bridge_url": detected_bridge_url(),
+        "cli_detected": cli_detected(cfg.api_key),
+        "bridge_url": detected_bridge_url(cfg.api_key),
         "status_reason": status_reason(cfg),
         "secret_key_ready": secret_key_ready(),
         "defaults": dict(DEFAULT_MODELS),
@@ -427,6 +438,9 @@ def save(session: Session, actor: Actor, changes: dict[str, Any]) -> dict[str, A
         prov = changes["provider"]
         if prov is not None and prov not in PROVIDERS:
             raise Invalid(f"provider must be one of {', '.join(PROVIDERS)}")
+        if prov != raw.get("provider"):
+            # A key belongs to the provider it was entered for; never send it to another.
+            raw.pop("api_key_enc", None)
         raw["provider"] = prov
     if "model" in changes and changes["model"] is not None:
         raw["model"] = str(changes["model"]).strip()[:200]
@@ -457,6 +471,8 @@ def save(session: Session, actor: Actor, changes: dict[str, Any]) -> dict[str, A
                 b_prov = b_in["provider"]
                 if b_prov is not None and b_prov not in PROVIDERS:
                     raise Invalid(f"backup provider must be one of {', '.join(PROVIDERS)}")
+                if b_prov != b_raw.get("provider"):
+                    b_raw.pop("api_key_enc", None)
                 b_raw["provider"] = b_prov
                 if b_prov is None:
                     b_raw["enabled"] = False
@@ -785,10 +801,14 @@ def discover_models(
 
     try:
         if prov == "claude-cli":
-            bridge = base or (None if shutil.which("claude") else detected_bridge_url())
+            bridge = base or (None if shutil.which("claude") else detected_bridge_url(key))
             if bridge:
                 with httpx.Client(transport=transport, timeout=8.0) as client:
-                    r = client.get(bridge.rstrip("/") + "/models", params={"cli": "claude"})
+                    r = client.get(
+                        bridge.rstrip("/") + "/models",
+                        params={"cli": "claude"},
+                        headers={"Authorization": f"Bearer {key}"} if key else {},
+                    )
                     r.raise_for_status()
                     return {"models": r.json().get("models") or _read_claude_cli_models()}
             if shutil.which("claude") is None:
@@ -802,10 +822,14 @@ def discover_models(
             return {"models": _read_claude_cli_models()}
 
         if prov == "codex-cli":
-            bridge = base or (None if shutil.which("codex") else detected_bridge_url())
+            bridge = base or (None if shutil.which("codex") else detected_bridge_url(key))
             if bridge:
                 with httpx.Client(transport=transport, timeout=8.0) as client:
-                    r = client.get(bridge.rstrip("/") + "/models", params={"cli": "codex"})
+                    r = client.get(
+                        bridge.rstrip("/") + "/models",
+                        params={"cli": "codex"},
+                        headers={"Authorization": f"Bearer {key}"} if key else {},
+                    )
                     r.raise_for_status()
                     models = r.json().get("models") or _read_codex_cli_models()
                     if not models:

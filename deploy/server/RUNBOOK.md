@@ -272,10 +272,13 @@ Google Gemini API key, Ollama, or any OpenAI-compatible server), pick a model fr
 and click **Test connection**. Saved API keys and OAuth tokens are encrypted at rest under
 `SLATE_SECRET_KEY`.
 
-- **Host CLI bridge for Docker (Claude / Codex subscriptions):** when Slate runs in Docker, run
-  `python3 /opt/slate/repo/scripts/ai_cli_bridge.py` on the host (listening on port `11435`),
-  allow port `11435` from the `slate_default` Docker subnet if a host firewall is active, and set
-  the Bridge URL in **Settings** to `http://host.docker.internal:11435`.
+- **Host CLI bridge for Docker (Claude / Codex subscriptions):** when Slate runs in Docker, put
+  `SLATE_BRIDGE_TOKEN=<long random secret>` in `~/.config/slate-ai-bridge.env` (mode 600), install
+  `deploy/server/slate-ai-bridge.service` as a user unit (it listens on the Docker bridge address,
+  port `11435`; the bridge refuses to start without the token), allow port `11435` from the
+  `slate_default` Docker subnet only if a host firewall is active, and in **Settings** set the
+  Bridge URL to `http://host.docker.internal:11435` and paste the same value as the Bridge token.
+  The CLI runs with every tool off in an empty folder, so it only turns words into a task.
 - **Environment-variable defaults (`.env`):** you can still seed AI add via `SLATE_AI_API_KEY`
   (Anthropic Claude, default `claude-sonnet-5-5`) or `SLATE_AI_URL` (e.g.
   `http://host.docker.internal:11434` for local Ollama). For host Ollama behind a firewall, allow

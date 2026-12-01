@@ -23,8 +23,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
 import weakref
@@ -63,6 +65,68 @@ DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
 DEFAULT_OLLAMA_MODEL = "gemma4:latest"
 # Tests swap in an `httpx.MockTransport`; None means real network.
 transport: httpx.BaseTransport | None = None
+# The CLI commands for the `claude-cli` and `codex-cli` providers, before `--model` and the
+# stdin marker `-`. Claude: no built-in tools, no MCP servers. Codex: no shell, no tool host,
+# no apps or browser, a read-only sandbox, nothing saved, user config and rules ignored.
+CLI_ARGS: dict[str, tuple[str, ...]] = {
+    "claude": ("claude", "-p", "--tools", "", "--strict-mcp-config"),
+    "codex": (
+        "codex",
+        "exec",
+        "--skip-git-repo-check",
+        "--ephemeral",
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--sandbox",
+        "read-only",
+        *(
+            arg
+            for feature in (
+                "shell_tool",
+                "unified_exec",
+                "code_mode_host",
+                "apps",
+                "browser_use",
+                "computer_use",
+                "in_app_browser",
+            )
+            for arg in ("--disable", feature)
+        ),
+    ),
+}
+# Environment names a CLI keeps (compared upper-case): enough to find the program, its home and
+# its own sign-in, and nothing of Slate's (`SLATE_*`, the database, the secret key).
+CLI_ENV = frozenset(
+    {
+        "PATH",
+        "PATHEXT",
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "SYSTEMROOT",
+        "SYSTEMDRIVE",
+        "COMSPEC",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_STATE_HOME",
+        "CLAUDE_CONFIG_DIR",
+        "CODEX_HOME",
+        "ANTHROPIC_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "SSL_CERT_FILE",
+    }
+)
 
 PRIORITIES = ("urgent", "high", "normal", "low")
 TRIGGERS = ("schedule", "on_done")
@@ -663,7 +727,7 @@ def _call_cli(
     cli: Literal["claude", "codex"], system: str, text: str, cfg: ai_settings.ResolvedAI
 ) -> dict[str, Any]:
     sys_json = system + "\n\nRespond with a single valid JSON object only. No prose or fences."
-    bridge_url = cfg.url or ai_settings.detected_bridge_url()
+    bridge_url = cfg.url or ai_settings.detected_bridge_url(cfg.api_key)
     if bridge_url:
         headers = {"Content-Type": "application/json"}
         if cfg.api_key:
@@ -687,23 +751,25 @@ def _call_cli(
             data = json.loads(_read_bounded(r))
         return _extract_json(str(data.get("text") or ""))
 
-    full = f"{sys_json}\n\n---\n\n{text}"
-    if cli == "claude":
-        cmd = ["claude", "-p", "-"]
-        if cfg.model and cfg.model != "default":
-            cmd += ["--model", cfg.model]
-    else:
-        cmd = ["codex", "exec", "-"]
-        if cfg.model and cfg.model != "default":
-            cmd += ["--model", cfg.model]
-    proc = subprocess.run(
-        cmd,
-        input=full,
-        capture_output=True,
-        text=True,
-        timeout=settings.ai_timeout,
-        check=False,
-    )
+    # The caller's words reach the model; the model must reach nothing. Every tool is off, the
+    # working folder is empty and the environment carries no server settings or secrets.
+    # `scripts/ai_cli_bridge.py` runs the same command (a test keeps the two equal).
+    cmd = [*CLI_ARGS[cli]]
+    if cfg.model and cfg.model != "default":
+        cmd += ["--model", cfg.model]
+    cmd.append("-")
+    env = {k: v for k, v in os.environ.items() if k.upper() in CLI_ENV}
+    with tempfile.TemporaryDirectory(prefix="slate-ai-") as empty:
+        proc = subprocess.run(
+            cmd,
+            input=f"{sys_json}\n\n---\n\n{text}",
+            capture_output=True,
+            text=True,
+            timeout=settings.ai_timeout,
+            check=False,
+            cwd=empty,
+            env=env,
+        )
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout).strip()[:300]
         raise RuntimeError(f"{cli} CLI exited {proc.returncode}: {detail}")
