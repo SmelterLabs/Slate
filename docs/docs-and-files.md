@@ -113,7 +113,9 @@ list. The same tree also holds **file docs**.
   text when the body has no hit. `compare(doc, from, to=current)`: CSV/TSV/XLSX → `kind: table`, one
   `SheetDiff` per sheet (rows aligned by index: `changed` cells, `added_rows`, `removed_rows`, both
   tables; a renamed single CSV is still one table); other text kinds → `kind: text`, a unified diff
-  of the stored text, `approximate: true` when either side is a PDF; images and the rest → `kind:
+  of the stored text (`doc_pages.unified`, which page versions share; past `MAX_DIFF_LINES`
+  lines on a side it gives only the counts of lines found on one side alone), `approximate: true`
+  when either side is a PDF; images and the rest → `kind:
   none` (the board shows them side by side with a swipe). `GET
   /docs/{id}/revisions/compare?from=&to=`, MCP `slate_doc compare_revisions`. Revisions carry
   `has_text`, read as a NULL test (`_file_rows`): listings never load the text, and a search reads it

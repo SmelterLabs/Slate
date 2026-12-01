@@ -220,7 +220,9 @@ def standing_line(text: str) -> str | None:
     """The first non-empty line of `text` as plain words: Markdown marks and link targets
     taken out, cut to STATUS_MAX characters. None for empty text."""
     for raw in text.splitlines():
-        line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", raw)
+        # Only the start of a line can reach STATUS_MAX characters; a whole long line made the
+        # link pattern rescan from every `[`.
+        line = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", raw[: STATUS_MAX * 8])
         line = re.sub(r"[*_`]", "", line).strip().lstrip("#>+- ").strip()
         if line:
             return line if len(line) <= STATUS_MAX else line[: STATUS_MAX - 1] + "…"

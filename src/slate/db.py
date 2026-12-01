@@ -228,9 +228,17 @@ def like_pattern(q: str) -> str:
     return f"%{body}%"
 
 
+MAX_QUERY = 200  # characters a text search may look for
+
+
 def contains(column: ColumnElement, q: str) -> ColumnElement[bool]:
     """`column` contains `q`, any case (Unicode, not only A-Z), `%` and `_` taken literally.
-    Every text search (tasks, docs, chat) matches through this."""
+    Every text search (tasks, docs, chat) matches through this. A match costs the text's length
+    times the query's, so `q` is at most MAX_QUERY characters (`Invalid`, a 422, past it)."""
+    if len(q) > MAX_QUERY:
+        from slate.service.errors import Invalid  # slate.service imports this module
+
+        raise Invalid(f"search text is longer than {MAX_QUERY} characters")
     return func.ulower(column).like(like_pattern(q), escape="\\")
 
 
