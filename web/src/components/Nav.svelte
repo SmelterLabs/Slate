@@ -718,7 +718,7 @@
     color: var(--text);
   }
   .nav-next-none {
-    color: var(--danger);
+    color: var(--danger-ink);
     font-weight: 600;
   }
 </style>

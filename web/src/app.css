@@ -13,14 +13,14 @@
   padding: 16px;
 }
 .error {
-  color: var(--danger);
+  color: var(--danger-ink);
 }
 .primary:disabled {
   opacity: 0.5;
   cursor: default;
 }
 .link.danger {
-  color: var(--danger);
+  color: var(--danger-ink);
 }
 .icon {
   font-size: 1.1rem;
@@ -36,7 +36,7 @@
 }
 .count.hot,
 h3.hot {
-  color: var(--overdue);
+  color: var(--danger-ink);
 }
 .chip {
   display: inline-flex;
@@ -45,7 +45,7 @@ h3.hot {
   background: var(--chip);
   border-radius: 999px;
   padding: 1px 8px;
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
 }
 .chip .x {
   color: var(--muted);
@@ -55,25 +55,25 @@ h3.hot {
   font-size: 0.8rem;
 }
 .prio-urgent {
-  color: var(--prio-urgent);
+  color: var(--danger-ink);
 }
 .prio-high {
-  color: var(--prio-high);
+  color: var(--review-ink);
 }
 .prio-low {
-  color: var(--prio-low);
+  color: var(--muted);
 }
 /* --- buttons --- */
 .primary {
   padding: 6px 14px;
-  background: var(--accent);
+  background: var(--accent-fill);
   color: #fff;
   border-radius: 6px;
   font-weight: 600;
   box-shadow: 0 1px 2px color-mix(in srgb, var(--accent) 40%, transparent);
 }
 .primary:hover:not(:disabled) {
-  background: var(--accent-hover);
+  background: var(--accent-fill-hover);
 }
 .primary:active:not(:disabled) {
   scale: 0.97;
@@ -173,7 +173,7 @@ button.ghost:hover {
 }
 .view-tab .fav-mark {
   color: var(--fav-star);
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
   margin-left: 4px;
 }
 
@@ -208,7 +208,7 @@ button.ghost:hover {
   background: var(--panel);
   border: 1px solid var(--line);
   color: var(--muted);
-  font-size: 0.76rem;
+  font-size: var(--fs-xs);
   font-weight: 600;
 }
 .list-head-center {
@@ -355,7 +355,7 @@ button.ghost:hover {
   color: var(--muted);
 }
 .due.overdue {
-  color: var(--overdue);
+  color: var(--danger-ink);
   font-weight: 600;
 }
 .avatars {
@@ -635,7 +635,7 @@ a.nav-heading.active {
   font-weight: 700;
 }
 .menu .danger {
-  color: var(--danger);
+  color: var(--danger-ink);
 }
 .chips {
   display: flex;
@@ -737,7 +737,7 @@ a.nav-heading.active {
   margin-top: 1px;
   border-radius: 50%;
   border: 1.5px solid var(--muted);
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   line-height: 1;
   display: inline-grid;
   place-items: center;
@@ -745,10 +745,10 @@ a.nav-heading.active {
 }
 .check:hover {
   border-color: var(--kind-done);
-  color: var(--kind-done);
+  color: var(--done-ink);
 }
 .check.done {
-  color: #fff;
+  color: var(--on-bright);
   background: var(--kind-done);
   border-color: var(--kind-done);
 }
@@ -796,14 +796,14 @@ a.nav-heading.active {
   padding: 0 5px;
 }
 .late {
-  color: var(--overdue);
+  color: var(--danger-ink);
   background: color-mix(in srgb, var(--overdue) 15%, transparent);
   border-radius: 4px;
   padding: 0 5px;
   font-weight: 600;
 }
 .column-head.hot {
-  color: var(--overdue);
+  color: var(--danger-ink);
 }
 .column-head .muted {
   white-space: nowrap;
@@ -920,7 +920,7 @@ a.nav-heading.active {
   outline: 2px dashed var(--accent);
 }
 .group-head.hot {
-  color: var(--overdue);
+  color: var(--danger-ink);
 }
 .caret {
   width: 12px;
@@ -1028,14 +1028,14 @@ a.nav-heading.active {
 }
 .bulk-bar .bb-btn.danger,
 .bulk-bar .bb-btn.danger .ic {
-  color: var(--danger);
+  color: var(--danger-ink);
 }
 .bulk-bar .bb-btn.danger:hover {
   border-color: color-mix(in srgb, var(--danger) 55%, var(--line));
   background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
 .bulk-bar .bb-btn.danger.solid {
-  background: var(--danger);
+  background: var(--danger-fill);
   border-color: var(--danger);
   color: #fff;
 }
@@ -1391,7 +1391,7 @@ a.nav-heading.active {
   cursor: default;
 }
 .menu-pop button.danger {
-  color: var(--danger);
+  color: var(--danger-ink);
 }
 
 /* list settings */
@@ -1444,7 +1444,7 @@ a.nav-heading.active {
 .updown {
   display: inline-flex;
   flex-direction: column;
-  font-size: 0.6rem;
+  font-size: var(--fs-xs);
   line-height: 1;
   color: var(--muted);
 }
@@ -1463,7 +1463,7 @@ a.nav-heading.active {
   border-color: var(--text);
 }
 .swatch.auto {
-  font-size: 0.6rem;
+  font-size: var(--fs-xs);
   color: #fff;
 }
 .swatches {
@@ -1518,7 +1518,7 @@ a.nav-heading.active {
 }
 .pick.on,
 .pick:hover {
-  background: var(--accent);
+  background: var(--accent-fill);
   color: #fff;
 }
 .tag-editor {
@@ -1645,7 +1645,7 @@ a.nav-heading.active {
   padding: 0 8px;
 }
 .toggle.on {
-  background: var(--accent);
+  background: var(--accent-fill);
   border-color: var(--accent);
   color: #fff;
 }
@@ -1788,8 +1788,8 @@ a.nav-heading.active {
   flex-wrap: wrap;
 }
 .blocked-badge {
-  color: var(--overdue);
-  font-size: 0.75rem;
+  color: var(--danger-ink);
+  font-size: var(--fs-xs);
   font-weight: 600;
 }
 
@@ -2321,7 +2321,7 @@ html.touch-dragging .kanban {
   bottom: 24px;
   padding: 10px 14px 10px 12px;
   border-radius: 10px;
-  background: var(--danger);
+  background: var(--danger-fill);
   color: #fff;
   font-size: var(--fs-sm);
   font-weight: 500;
@@ -2372,26 +2372,25 @@ html.touch-dragging .kanban {
   animation: fade-in var(--dur-2) var(--ease);
 }
 .banner .ic {
-  color: var(--warning);
+  color: var(--today-ink);
 }
 
 .avatar {
   width: 22px;
   height: 22px;
   border-radius: 50%;
-  background: var(--accent);
+  background: var(--accent-fill);
   color: #fff;
-  font-size: 0.65rem;
+  font-size: var(--fs-xs);
   display: inline-grid;
   place-items: center;
   margin-left: -4px;
   border: 2px solid var(--card);
   font-weight: 600;
-  letter-spacing: 0.02em;
 }
 .avatar.agent {
-  font-size: 0.75rem;
-  background: linear-gradient(135deg, #0fa58d, #3b82f6);
+  font-size: var(--fs-xs);
+  background: var(--agent-fill);
   color: #fff;
 }
 /* An agent with its name written out (board cards): the circle stretches into a chip. */
@@ -2404,7 +2403,7 @@ html.touch-dragging .kanban {
   max-width: 150px;
   padding: 0 8px 0 5px;
   border-radius: 11px;
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   letter-spacing: 0;
 }
 .avatar.agent.named .ic {
@@ -2464,7 +2463,7 @@ html.touch-dragging .kanban {
 /* The build's revision, small and quiet by the name; the commit is in its tooltip. */
 .nav-brand .brand-rev {
   flex: none;
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
   color: var(--faint);
   margin-right: 2px;
@@ -2584,16 +2583,16 @@ a.nav-heading,
   background: var(--space, var(--accent));
 }
 .space-mark.aud-personal {
-  --space: #7b68ee;
+  --space: #6a56e6;
 }
 .space-mark.aud-work {
-  --space: #3b82f6;
+  --space: #2563eb;
 }
 .space-mark.aud-ai {
-  --space: #0fa58d;
+  --space: #0b7a69;
 }
 .space-mark.aud-family {
-  --space: #f0803c;
+  --space: #b8500f;
 }
 .nav-heading.drop-into,
 .nav-list.drop-before {
@@ -2622,8 +2621,8 @@ a.nav-heading,
 .nav-star {
   display: inline-grid;
   place-items: center;
-  min-width: 22px;
-  height: 22px;
+  min-width: 24px;
+  height: 24px;
   padding: 0 3px;
 }
 .nav-foot {
@@ -2650,7 +2649,7 @@ a.nav-heading,
   height: 26px;
   font-size: 11px;
   flex: none;
-  background: linear-gradient(135deg, #3b82f6, #7b68ee);
+  background: linear-gradient(135deg, #2563eb, #6a56e6);
   color: #fff;
 }
 .me-text {
@@ -2749,8 +2748,7 @@ a.nav-heading,
 }
 .universal-search kbd {
   flex: none;
-  font-size: 0.74rem;
-  opacity: 0.9;
+  font-size: var(--fs-xs);
 }
 .tb-view-search {
   display: flex;
@@ -2964,4 +2962,28 @@ a.nav-heading,
   line-height: 16px;
   color: var(--muted);
   border: 1px solid var(--line);
+}
+
+.nav-item.active .count:not(.hot),
+.nav-list.active .count:not(.hot) {
+  color: var(--accent-ink);
+}
+
+/* Fingers: controls drawn small keep their look and take a bigger touch. */
+@media (pointer: coarse) {
+  .topbar .top-search,
+  .topbar .top-inbox {
+    display: inline-flex;
+    min-width: 40px;
+    min-height: 40px;
+    justify-content: center;
+    align-items: center;
+  }
+  .filter-chip .x {
+    min-width: 28px;
+    min-height: 28px;
+  }
+  .view-tab.add {
+    min-height: 36px;
+  }
 }

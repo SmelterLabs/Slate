@@ -35,7 +35,7 @@ describe('renderDoc', () => {
   it('renders checklists with their source line and nested lists', () => {
     const out = html('- [ ] one\n- [x] two\n  - child\n- three');
     expect(out).toContain('data-line="0"');
-    expect(out).toContain('class="md-check ticked"><input type="checkbox" class="md-task" data-line="1" checked>');
+    expect(out).toContain('class="md-check ticked"><input type="checkbox" class="md-task" aria-label="Done" data-line="1" checked>');
     expect(out).toMatch(/<li>.*two.*<ul><li>child<\/li><\/ul><\/li><li>three/);
   });
 

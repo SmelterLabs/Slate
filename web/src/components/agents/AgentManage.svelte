@@ -151,7 +151,7 @@
     background: var(--card-hover);
   }
   .danger {
-    background: var(--danger);
+    background: var(--danger-fill);
     border-color: var(--danger);
     color: #fff;
   }
@@ -178,7 +178,7 @@
   }
   .chip.warn {
     background: color-mix(in srgb, var(--danger) 18%, transparent);
-    color: var(--danger);
+    color: var(--danger-ink);
   }
   .chart {
     display: grid;
@@ -244,7 +244,7 @@
     width: 100%;
   }
   .danger-link {
-    color: var(--danger);
+    color: var(--danger-ink);
   }
   @media (max-width: 700px) {
     .manage {

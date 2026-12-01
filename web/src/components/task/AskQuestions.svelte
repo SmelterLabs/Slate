@@ -64,7 +64,6 @@
     margin: 0 0 8px;
     padding: 8px 10px 10px;
     border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent);
-    border-left: 3px solid var(--tone);
     border-radius: 8px;
     background: color-mix(in srgb, var(--tone) 10%, var(--panel));
   }

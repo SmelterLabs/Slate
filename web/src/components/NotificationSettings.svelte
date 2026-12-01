@@ -425,11 +425,11 @@
     color: var(--muted);
   }
   .ns-state[data-state='on'] {
-    color: var(--success);
+    color: var(--done-ink);
   }
   .ns-error {
     margin: 0;
-    color: var(--danger);
+    color: var(--danger-ink);
   }
   .ns-sent {
     margin: 0;

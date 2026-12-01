@@ -332,7 +332,7 @@
   .arch-where {
     flex: none;
     color: var(--muted);
-    font-size: 0.78rem;
+    font-size: var(--fs-xs);
   }
   .arch-when {
     display: flex;
@@ -342,7 +342,7 @@
   }
   .arch-purge {
     font-size: 11px;
-    color: var(--overdue);
+    color: var(--danger-ink);
   }
   .arch-actions {
     display: flex;
@@ -377,11 +377,11 @@
   }
   .icon-btn:hover {
     background: var(--chip);
-    color: var(--overdue);
+    color: var(--danger-ink);
   }
   .danger-btn {
     border: 1px solid var(--danger);
-    background: var(--danger);
+    background: var(--danger-fill);
     color: #fff;
     border-radius: 6px;
     padding: 4px 10px;

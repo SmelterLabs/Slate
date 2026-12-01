@@ -311,7 +311,7 @@
     border: 0;
     border-radius: 6px;
     padding: 6px 12px;
-    background: var(--accent);
+    background: var(--accent-fill);
     color: #fff;
     font-weight: 600;
     white-space: nowrap;

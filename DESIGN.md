@@ -21,11 +21,26 @@ Slate uses a **Crisp Utility** visual language: calm, fast, high-legibility surf
 | Primary Text | `--text` | `#e9eaee` | `#1f2329` |
 | Secondary Text | `--muted` | `#989ba5` | `#656b75` |
 | Chip / Pill Surface | `--chip` | `#2c2e35` | `#f0f1f4` |
+| Faint Text | `--faint` | `#8a8d97` | `#6b7079` |
 | Primary Accent | `--accent` | `#8b7cf8` | `#7b68ee` |
+| Accent under white text | `--accent-fill` | `#6a56e6` | `#6a56e6` |
+| Danger under white text | `--danger-fill` | `#cf343a` | `#cf343a` |
+| Agent identity | `--agent-fill` | teal to blue | teal to blue |
+| Accent as text | `--accent-ink` | `#b4abff` | `#5b48d6` |
+| Danger / overdue as text | `--danger-ink` | `#ff8a8a` | `#b42318` |
+| Review as text | `--review-ink` | `#ffab5c` | `#954a00` |
+| Today as text | `--today-ink` | `#f5b400` | `#835a00` |
+| Done as text | `--done-ink` | `#3ecf8e` | `#14733d` |
+| Text on a bright fill | `--on-bright` | `#1d2127` | `#1d2127` |
+
+**Text always reads (4.5:1 or better).** A status colour is for dots, borders and tints; its `-ink` token is for text. White text sits only on a `-fill`. A tag or status with its own colour takes dark or white text, whichever reads better (`textOn`, `statusInk`).
 
 ## Typography & Spacing
 
 - **Font stack:** `Inter var`, `Inter`, system sans (`14px` base, `1.45` line-height, `cv11`/`ss01`, `tabular-nums` on counts and timestamps).
+- **Smallest text:** `--fs-xs`, 11px. Nothing on the board is smaller.
+- **Targets:** 24px with a mouse; a small control keeps its look on a touch screen and takes a larger touch area.
+- **No side stripes** on bordered boxes: a tint or a full border says it. A card's priority edge is the one exception.
 - **Spacing scale:** 4px/8px grid (`--sp-1: 4px` through `--sp-6: 24px`).
 - **Radii:** `--radius-sm: 4px`, `--radius: 8px`, `--radius-lg: 12px`, `--radius-pill: 999px`.
 - **Motion:** Exponential ease-out only (`--ease` and `--ease-spring: cubic-bezier(0.16, 1, 0.3, 1)`), 120–260ms, disabled entirely under `prefers-reduced-motion: reduce`.

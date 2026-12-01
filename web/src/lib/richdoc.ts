@@ -344,6 +344,7 @@ export function normalizeChecklists(root: HTMLElement): void {
       box = root.ownerDocument.createElement('input');
       box.type = 'checkbox';
       box.className = 'md-task';
+      box.setAttribute('aria-label', 'Done');
       li.insertBefore(box, li.firstChild);
     } else if (box !== li.firstChild) {
       // A copy carried along by the browser when an entry was split: keep the first box only.

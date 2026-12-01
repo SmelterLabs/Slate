@@ -418,7 +418,7 @@
     margin-top: 3px;
   }
   .bad {
-    color: var(--danger);
+    color: var(--danger-ink);
     margin: 0;
   }
   .end {

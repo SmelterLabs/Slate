@@ -370,10 +370,10 @@
     color: var(--muted);
   }
   .stat.warn b {
-    color: var(--danger);
+    color: var(--danger-ink);
   }
   .stat.note b {
-    color: var(--prio-high);
+    color: var(--review-ink);
   }
   .ag-body {
     display: grid;
@@ -486,7 +486,7 @@
   }
   .chip.warn {
     background: color-mix(in srgb, var(--danger) 18%, transparent);
-    color: var(--danger);
+    color: var(--danger-ink);
   }
   .now {
     list-style: none;
@@ -498,6 +498,7 @@
   }
   .now li {
     --tone: var(--accent);
+    --ink: var(--accent-ink);
     display: flex;
     flex-direction: column;
     gap: 3px;
@@ -508,9 +509,11 @@
   .now li.state-blocked,
   .now li.state-failed {
     --tone: var(--danger);
+    --ink: var(--danger-ink);
   }
   .now li.state-review {
     --tone: var(--prio-high);
+    --ink: var(--review-ink);
   }
   .now .link {
     display: flex;
@@ -548,7 +551,7 @@
   .now .what {
     font-size: 12px;
     font-weight: 600;
-    color: var(--tone);
+    color: var(--ink);
     white-space: nowrap;
   }
   .now .title {
@@ -646,11 +649,11 @@
   }
   .plan-agent .reason-run_requested .when,
   .plan-agent .holding .when {
-    color: var(--accent);
+    color: var(--accent-ink);
     font-weight: 600;
   }
   .plan-agent .reason-ask .when {
-    color: var(--prio-high);
+    color: var(--review-ink);
   }
   .plan-agent .item {
     background: none;
@@ -713,7 +716,7 @@
     background: none;
     border: 0;
     padding: 0;
-    color: var(--accent);
+    color: var(--accent-ink);
     cursor: pointer;
     font: inherit;
     text-align: left;

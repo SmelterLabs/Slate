@@ -345,7 +345,7 @@ input.switch:checked::after {
 }
 .icon-x:hover {
   background: var(--chip);
-  color: var(--overdue);
+  color: var(--danger-ink);
 }
 
 /* Scope header: private chip, Share button, read-only banner */
@@ -356,7 +356,7 @@ input.switch:checked::after {
   padding: 1px 8px;
   border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--warning) 14%, transparent);
-  color: var(--warning);
+  color: var(--today-ink);
   font-size: var(--fs-xs);
   font-weight: 600;
 }
@@ -439,7 +439,7 @@ input.switch:checked::after {
   padding: 5px 14px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--accent);
+  background: var(--accent-fill);
   color: #fff;
   font-weight: 600;
   box-shadow: var(--shadow-md);
@@ -555,7 +555,7 @@ input.switch:checked::after {
 }
 .audit-change {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
 }
 .audit-detail {
   display: grid;
@@ -579,7 +579,7 @@ input.switch:checked::after {
   margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
   max-height: 220px;
   overflow: auto;
 }

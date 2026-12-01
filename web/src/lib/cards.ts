@@ -100,7 +100,7 @@ export function textOn(hex: string): string {
     return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
   };
   const L = 0.2126 * lin((n >> 16) & 255) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
-  return L > 0.4 ? '#1d2127' : '#fff';
+  return L > 0.2 ? '#1d2127' : '#fff'; // where dark and white text read equally well
 }
 
 /** A tag's pill colours: its own colour when it has one, else a stable pick from the palette. */

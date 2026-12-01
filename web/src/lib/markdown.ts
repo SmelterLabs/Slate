@@ -55,7 +55,7 @@ export function renderMarkdown(src: string, opts: { taskBoxes?: boolean; refs?: 
     },
     check: (ticked, line, html) =>
       opts.taskBoxes
-        ? `<input type="checkbox" class="md-task" data-line="${line}"${ticked ? ' checked' : ''}> ${html}`
+        ? `<input type="checkbox" class="md-task" aria-label="Done" data-line="${line}"${ticked ? ' checked' : ''}> ${html}`
         : `${ticked ? '☑' : '☐'} ${html}`,
   })
     .map((b) => (b.kind === 'html' ? b.html : ''))

@@ -80,7 +80,7 @@ describe('renderMarkdown: richer blocks', () => {
 
   it('keeps task boxes on their source line inside a nested list', () => {
     expect(renderMarkdown('- [ ] a\n  - [x] b', { taskBoxes: true })).toBe(
-      '<ul><li><input type="checkbox" class="md-task" data-line="0"> a<ul><li><input type="checkbox" class="md-task" data-line="1" checked> b</li></ul></li></ul>',
+      '<ul><li><input type="checkbox" class="md-task" aria-label="Done" data-line="0"> a<ul><li><input type="checkbox" class="md-task" aria-label="Done" data-line="1" checked> b</li></ul></li></ul>',
     );
     expect(renderMarkdown('- [x] b')).toBe('<ul><li>☑ b</li></ul>');
   });

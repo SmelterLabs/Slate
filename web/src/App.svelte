@@ -1,6 +1,6 @@
 <script lang="ts">
   import { workspaceFormatter } from './lib/timezone';
-  import { untrack } from 'svelte';
+  import { flushSync, untrack } from 'svelte';
   import { docOf, isKiosk, pageOf, parseRoute, type Page } from './lib/route';
   import { docs } from './lib/docs.svelte';
   import { inbox } from './lib/inbox.svelte';
@@ -346,7 +346,8 @@
           document.getElementById('view-search')?.focus();
         } else {
           document.getElementById('filter-btn')?.click();
-          setTimeout(() => document.getElementById('view-search')?.focus(), 20);
+          flushSync(); // the box is there before the next key is typed
+          document.getElementById('view-search')?.focus();
         }
         return;
       case 'c':
