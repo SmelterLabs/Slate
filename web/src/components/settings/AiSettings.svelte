@@ -376,11 +376,11 @@
 </script>
 
 {#if view}
-  <section class="ai-settings" aria-label="AI Task Creation">
+  <section class="ai-settings" aria-label="AI task creation">
     <div class="ai-head">
       <div>
         <div class="ai-title-row">
-          <strong>AI Task Creation</strong>
+          <strong>AI task creation</strong>
           <span class="ai-pill" class:ok={view.active} class:warn={view.enabled && !view.active}>{statusLabel}</span>
         </div>
         <span class="muted small">

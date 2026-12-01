@@ -1,12 +1,14 @@
 // One word per mechanism. The card, the task window, My Work,
 // Needs you, the Inbox, Everything and the pill all say these and no others:
-//   a person has to answer      -> "Waiting on Alex" (the person's first name)
+//   a person has to answer      -> "Waiting on Alex" (the person's first name; an agent's whole name)
 //   another task has to finish  -> "Depends on"
 //   an agent stopped, named nobody -> "Agent blocked"
 //   an agent says the work is done -> "Ready for review"
 //   an agent's run broke        -> "Could not run"
 // The person field in the task window keeps its label "Waiting on"; the dependency picker says
 // "Depends on". What leaving the board does is said once, here, and shown when you press it.
+
+import type { Account } from './types';
 
 export const DEPENDS_ON = 'Depends on';
 export const AGENT_BLOCKED = 'Agent blocked';
@@ -19,9 +21,10 @@ export function firstName(display: string | null | undefined): string {
   return display?.trim().split(/\s+/)[0] || 'someone';
 }
 
-/** "Waiting on Alex". */
-export function waitingOn(display: string | null | undefined): string {
-  return `Waiting on ${firstName(display)}`;
+/** "Waiting on Alex"; an agent keeps its whole name ("Waiting on My Agent"). */
+export function waitingOn(who: string | Pick<Account, 'display_name' | 'kind'> | null | undefined): string {
+  if (who && typeof who === 'object') return `Waiting on ${who.kind === 'agent' ? who.display_name : firstName(who.display_name)}`;
+  return `Waiting on ${firstName(who)}`;
 }
 
 /** What each way off the board does, in one sentence: the toast after the press and the

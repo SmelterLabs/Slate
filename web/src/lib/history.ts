@@ -95,7 +95,7 @@ export function verb(ev: SlateEvent, ctx: HistoryContext): string {
     case 'message.posted':
     case 'message.edited': {
       const a = (ev.after ?? {}) as { body_md?: string; parent_id?: string | null; channel_name?: string };
-      const text = taskRefs((a.body_md ?? '').replace(/\s+/g, ' ').trim(), ctx);
+      const text = taskRefs((a.body_md ?? '').replace(/\*\*|__|~~|`/g, '').replace(/\s+/g, ' ').trim(), ctx);
       const snippet = text.length > 80 ? `${text.slice(0, 79)}…` : text;
       const how = ev.type === 'message.edited' ? 'edited a message' : a.parent_id ? 'replied' : 'wrote';
       return snippet ? `${how}: “${snippet}”` : how;

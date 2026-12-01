@@ -155,7 +155,7 @@
     if (d.due_at) out.push(`Due ${shortDate(d.due_at, board.now)}`);
     else if (d.start_at) out.push(`Starts ${shortDate(d.start_at, board.now)}`);
     if (d.priority) out.push(d.priority[0].toUpperCase() + d.priority.slice(1));
-    if (d.waiting_on_account_id) out.push(waitingOn(board.accountName(d.waiting_on_account_id)));
+    if (d.waiting_on_account_id) out.push(waitingOn(board.accounts[d.waiting_on_account_id]));
     for (const t of d.tags.slice(0, 3)) out.push(`#${t}`);
     if (d.tags.length > 3) out.push(`+${d.tags.length - 3}`);
     if (d.recurrence_id) out.push('Repeats');

@@ -118,6 +118,7 @@ VERBS = {
     "share.granted": "shared {scope} with {who}",
     "share.changed": "changed {who}'s access to {scope}",
     "share.revoked": "stopped sharing {scope} with {who}",
+    "account.prefs_changed": "changed their settings",
     "account.role_changed": "made {subject} {after}",
     "account.created": "added {subject}",
     "account.updated": "renamed {subject}",
@@ -144,6 +145,15 @@ class _Names:
     scopes: dict[str, str]
 
 
+def _field(name: str) -> str:
+    """A column's name in words: `body_md` is "body"."""
+    if name == "waiting_on_account_id":
+        return "who it waits for"
+    for end in ("_md", "_json", "_at", "_id"):
+        name = name.removesuffix(end)
+    return name.replace("_", " ")
+
+
 def _describe(ev: Event, item: dict | None, names: _Names) -> str:
     """One short line in words: "changed title on “Buy milk”", "shared Work with alex"."""
     row = ev.after_json if isinstance(ev.after_json, dict) else (ev.before_json or {})
@@ -158,10 +168,10 @@ def _describe(ev: Event, item: dict | None, names: _Names) -> str:
     if verb is None:
         verb = ev.type.replace(".", " ").replace("_", " ")
         if ev.field:
-            verb = f"{verb} ({ev.field})"
+            verb = f"{verb} ({_field(ev.field)})"
     else:
         verb = verb.format(
-            field=(ev.field or "something").replace("_", " "),
+            field=_field(ev.field or "something"),
             scope=names.scopes.get(scope_id or "", "a list"),
             who=names.accounts.get(row.get("account_id") or "", "someone"),
             subject=names.accounts.get(ev.subject_id or "", "an account"),

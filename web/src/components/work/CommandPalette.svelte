@@ -101,6 +101,8 @@
   }
 
   const commands = $derived.by((): Command[] => {
+    // 'auto' follows the system, so what is on screen decides which way the command goes.
+    const dark = board.theme === 'dark' || (board.theme === 'auto' && !matchMedia('(prefers-color-scheme: light)').matches);
     const out: Command[] = [
       { kind: 'action', id: 'go-home', label: 'Go to My Work', hint: 'g h', keywords: 'home today mine', run: () => go('#/home') },
       { kind: 'action', id: 'go-inbox', label: 'Go to Inbox', hint: 'g i', keywords: 'notifications mentions', run: () => go('#/inbox') },
@@ -152,9 +154,9 @@
       {
         kind: 'action',
         id: 'theme',
-        label: board.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode',
-        keywords: 'theme appearance colors',
-        run: () => board.setTheme(board.theme === 'dark' ? 'light' : 'dark'),
+        label: dark ? 'Switch to light mode' : 'Switch to dark mode',
+        keywords: 'theme appearance colors light dark',
+        run: () => board.setTheme(dark ? 'light' : 'dark'),
       },
       { kind: 'action', id: 'monitor', label: 'Open monitor mode', keywords: 'kiosk tv wall', run: () => window.open(`${location.pathname}?kiosk=1${location.hash}`, '_blank') },
     ];

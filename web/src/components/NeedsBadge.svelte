@@ -131,9 +131,9 @@
     align-items: flex-end;
     gap: 8px;
   }
-  /* above the chat composer and its Send button */
-  :global(.shell:has(> .main > .chat-page, > .main > .chat-mode)) .nb-float {
-    bottom: 112px;
+  /* above the chat composer, its Send button and the line that says an agent is working */
+  :global(.shell:has(> .main > .chat-page, > .main > .chat-mode, > .chat-panel)) .nb-float {
+    bottom: 172px;
   }
   .nb-pill {
     display: inline-flex;

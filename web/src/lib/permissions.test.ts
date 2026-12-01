@@ -111,6 +111,14 @@ describe('affectsMyAccess', () => {
 });
 
 describe('audit helpers', () => {
+  it('a change line names the settings that changed and leaves ids and records to Details', () => {
+    const e = (over: object) => ({ type: 'item.updated', field: 'title', before: 'a', after: 'b', ...over }) as unknown as Parameters<typeof changeLine>[0];
+    expect(changeLine(e({}))).toBe('a → b');
+    expect(changeLine(e({ type: 'account.prefs_changed', field: 'prefs_json', before: { theme: 'dark', lead_days: 2 }, after: { theme: 'light', lead_days: 2 } }))).toBe('theme');
+    expect(changeLine(e({ field: 'waiting_on_account_id' }))).toBeNull();
+    expect(changeLine(e({ field: 'body_md', before: { chars: 1 }, after: { chars: 2 } }))).toBeNull();
+  });
+
   it('builds the query, with an inclusive end date and list over section', () => {
     const q = auditQuery({ ...NO_FILTERS, kind: 'agent', section: 's1', list: 'l1', type: 'share.', q: ' milk ' });
     const p = new URLSearchParams(q.slice(1));

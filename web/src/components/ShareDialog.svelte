@@ -123,7 +123,7 @@
       <span class="muted small"
         >{isPrivate
           ? `Only owners, admins and the people below see this ${kind}.`
-          : `Every member sees this ${kind}. Guests only see what is shared with them.`}</span
+          : `Every member sees this ${kind}; guests only what is shared with them. Turn on Private to keep it to owners, admins and the people you add below.`}</span
       >
     </span>
     <span class="muted small" aria-hidden="true">Private</span>
