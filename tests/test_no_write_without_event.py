@@ -71,6 +71,7 @@ READS = {
         "test_connection",
     },
     "slate.service.ai_settings": {
+        "bridge_headers",
         "cli_detected",
         "detected_bridge_url",
         "discover_models",

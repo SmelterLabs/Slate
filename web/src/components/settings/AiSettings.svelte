@@ -502,15 +502,15 @@
         </label>
       {/if}
 
-      {#if needsKey(provider) || optionalKey(provider)}
+      {#if needsKey(provider) || optionalKey(provider) || isCli(provider)}
         <div class="ai-field">
-          <span class="ai-label">{optionalKey(provider) ? 'API key (optional)' : 'API key'}</span>
+          <span class="ai-label">{isCli(provider) ? 'Bridge token (host bridge only)' : optionalKey(provider) ? 'API key (optional)' : 'API key'}</span>
           <div class="ai-inline">
             <input
               type="password"
               autocomplete="off"
               bind:value={apiKey}
-              placeholder={view.has_api_key && !clearApiKey ? 'Saved (enter a new key to replace)' : 'Paste API key'}
+              placeholder={view.has_api_key && !clearApiKey ? 'Saved (enter a new key to replace)' : isCli(provider) ? 'Paste SLATE_BRIDGE_TOKEN' : 'Paste API key'}
               disabled={busy || !view.secret_key_ready}
               oninput={() => { if (apiKey) clearApiKey = false; }}
             />
@@ -654,15 +654,15 @@
             </label>
           {/if}
 
-          {#if needsKey(backupProvider) || optionalKey(backupProvider)}
+          {#if needsKey(backupProvider) || optionalKey(backupProvider) || isCli(backupProvider)}
             <div class="ai-field">
-              <span class="ai-label">{optionalKey(backupProvider) ? 'Backup API key (optional)' : 'Backup API key'}</span>
+              <span class="ai-label">{isCli(backupProvider) ? 'Backup bridge token (host bridge only)' : optionalKey(backupProvider) ? 'Backup API key (optional)' : 'Backup API key'}</span>
               <div class="ai-inline">
                 <input
                   type="password"
                   autocomplete="off"
                   bind:value={backupApiKey}
-                  placeholder={view.backup.has_api_key && !backupClearApiKey ? 'Saved (enter a new key to replace)' : 'Paste API key'}
+                  placeholder={view.backup.has_api_key && !backupClearApiKey ? 'Saved (enter a new key to replace)' : isCli(backupProvider) ? 'Paste SLATE_BRIDGE_TOKEN' : 'Paste API key'}
                   disabled={busy || !view.secret_key_ready}
                   oninput={() => { if (backupApiKey) backupClearApiKey = false; }}
                 />

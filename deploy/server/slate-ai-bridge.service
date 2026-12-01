@@ -4,7 +4,10 @@ After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 /opt/slate/repo/scripts/ai_cli_bridge.py --host 0.0.0.0 --port 11435
+# SLATE_BRIDGE_TOKEN=<long random secret>, mode 600; the bridge refuses to start without it.
+EnvironmentFile=%h/.config/slate-ai-bridge.env
+# Loopback or the Docker bridge address (docker0, usually 172.17.0.1). Never 0.0.0.0.
+ExecStart=/usr/bin/python3 /opt/slate/repo/scripts/ai_cli_bridge.py --host 172.17.0.1 --port 11435
 Restart=on-failure
 RestartSec=3
 
