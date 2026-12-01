@@ -2019,7 +2019,7 @@ html {
       max(8px, env(safe-area-inset-left));
   }
   .topbar .menu {
-    min-width: 40px;
+    min-width: 36px; /* with the other top bar controls, fits a 320px phone */
     min-height: 40px;
   }
   .topbar .where {
@@ -2974,7 +2974,7 @@ a.nav-heading,
   .topbar .top-search,
   .topbar .top-inbox {
     display: inline-flex;
-    min-width: 40px;
+    min-width: 36px; /* with the other top bar controls, fits a 320px phone */
     min-height: 40px;
     justify-content: center;
     align-items: center;
