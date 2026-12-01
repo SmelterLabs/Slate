@@ -4,6 +4,7 @@
   // asks where they go first (the PUT's `fallback`). Opened by `board.openListSettings(id)`.
   import { untrack } from 'svelte';
   import { board } from '../lib/store.svelte';
+  import Icon from './Icon.svelte';
   import {
     SWATCHES,
     draftProblem,
@@ -185,9 +186,9 @@
 
   <div class="field" role="radiogroup" aria-label="Kind">
     <span class="muted small">Kind</span>
-    <div class="kind-row">
-      <button role="radio" aria-checked={(list.kind ?? 'tasks') === 'tasks'} class:on={(list.kind ?? 'tasks') === 'tasks'} onclick={() => void board.setListKind(list.id, 'tasks')}>☰ List of tasks</button>
-      <button role="radio" aria-checked={list.kind === 'drawer'} class:on={list.kind === 'drawer'} onclick={() => void board.setListKind(list.id, 'drawer')}>▣ Drawer of documents</button>
+    <div class="seg kind-row" style:justify-self="start">
+      <button role="radio" aria-checked={(list.kind ?? 'tasks') === 'tasks'} class:on={(list.kind ?? 'tasks') === 'tasks'} onclick={() => void board.setListKind(list.id, 'tasks')}><Icon name="list" size={13} /> List of tasks</button>
+      <button role="radio" aria-checked={list.kind === 'drawer'} class:on={list.kind === 'drawer'} onclick={() => void board.setListKind(list.id, 'drawer')}><Icon name="folder" size={13} /> Drawer of documents</button>
     </div>
     <span class="muted small">A list becomes a drawer only while it holds no tasks; a drawer's documents stay where they are either way.</span>
   </div>

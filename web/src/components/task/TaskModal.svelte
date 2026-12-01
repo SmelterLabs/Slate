@@ -17,6 +17,7 @@
   import { purgeLabel } from '../../lib/archive';
   import { docs } from '../../lib/docs.svelte';
   import type { DocSummary } from '../../lib/docs';
+  import { saveControl } from '../../lib/control';
   import { board } from '../../lib/store.svelte';
   import { task } from '../../lib/task.svelte';
   import { taskWindow } from '../../lib/taskwindow.svelte';
@@ -638,7 +639,11 @@
                 class="bare"
                 aria-label="Waiting on"
                 value={d.waiting_on_account_id ?? ''}
-                onchange={(e) => save({ waiting_on_account_id: e.currentTarget.value || null })}
+                onchange={(e) => {
+                  const el = e.currentTarget;
+                  const saved = () => board.detail?.waiting_on_account_id ?? '';
+                  void saveControl(el, saved, () => save({ waiting_on_account_id: el.value || null }));
+                }}
               >
                 <option value="">Nobody</option>
                 {#each accounts as a (a.id)}<option value={a.id}>{a.display_name}{a.kind === 'agent' ? ' 🤖' : ''}</option>{/each}
@@ -1286,8 +1291,9 @@
   .tw.stacked .crumb {
     max-width: 140px;
   }
-  .tw.stacked .meta {
-    display: none;
+  .tw.stacked .meta,
+  .tw.stacked .id {
+    display: none; /* Copy ID is in the ⋯ menu */
   }
   /* Phone and installed app: the window is the screen. */
   @media (max-width: 760px) {

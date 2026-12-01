@@ -2,6 +2,7 @@
   // Workspace default filing list (GET/PUT /settings/inbox), shown on the Members page for admins.
   import { onDestroy } from 'svelte';
   import { get, put } from '../../lib/api';
+  import { saveControl } from '../../lib/control';
   import { board } from '../../lib/store.svelte';
 
   let inboxId = $state<string | null>(null);
@@ -63,7 +64,10 @@
       aria-label="Default list"
       value={inboxId ?? ''}
       disabled={busy}
-      onchange={(e) => void save(e.currentTarget.value)}
+      onchange={(e) => {
+        const el = e.currentTarget;
+        void saveControl(el, () => inboxId ?? '', () => save(el.value));
+      }}
     >
       <option value="">None (pick a list each time)</option>
       {#each choices as c (c.section.id)}

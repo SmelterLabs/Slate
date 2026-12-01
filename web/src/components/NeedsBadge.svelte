@@ -131,6 +131,10 @@
     align-items: flex-end;
     gap: 8px;
   }
+  /* above the chat composer and its Send button */
+  :global(.shell:has(> .main > .chat-page, > .main > .chat-mode)) .nb-float {
+    bottom: 112px;
+  }
   .nb-pill {
     display: inline-flex;
     align-items: center;

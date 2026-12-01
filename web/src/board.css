@@ -1023,8 +1023,14 @@ input[type='checkbox'][role='switch']:checked::after {
   .selecting .card-select {
     display: inline-grid;
   }
-  .card.cu .card-title {
-    padding-right: 26px;
+  /* The tools stay on screen: the first line keeps clear of Complete and ⋯, and of Run. */
+  .card.cu .card-title,
+  .card.cu .card-parent {
+    padding-right: 52px;
+  }
+  .card.cu:has(.card-run) .card-title,
+  .card.cu:has(.card-run) .card-parent {
+    padding-right: 76px;
   }
   .tb-spacer {
     display: none;

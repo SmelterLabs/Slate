@@ -13,6 +13,24 @@
   height: 100%;
   min-height: 0;
 }
+/* The search row and any banner sit above the chat: it takes the height they leave, so the
+   composer is always on screen. */
+.main:has(> .chat-page, > .list-page.chat-mode) {
+  display: flex;
+  flex-direction: column;
+}
+.main:has(> .chat-page) > .page-search-row {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.main > .page-search-row,
+.main > .banner {
+  flex: none;
+}
+.main > .chat-page,
+.main > .list-page.chat-mode {
+  flex: 1 1 0;
+}
 .chat-channels {
   display: flex;
   flex-direction: column;
@@ -146,6 +164,11 @@
 }
 .chat-back {
   display: none;
+}
+.chat-main > .link.small {
+  flex: none;
+  padding: 6px;
+  border-bottom: 1px solid var(--line);
 }
 .chat-scroll,
 .chat-thread-scroll {
@@ -1182,7 +1205,7 @@
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-height: 34px;
+  min-height: 36px;
   padding: 0 12px;
   border: 1px solid var(--line-strong, var(--line));
   border-radius: 18px;

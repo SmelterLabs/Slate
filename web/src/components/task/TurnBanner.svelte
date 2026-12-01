@@ -132,7 +132,7 @@
           >
         {/each}
       {/if}
-      <button class:primary={!several} data-answer onclick={() => task.reveal(wait.commentId)}>{wait.structured ? 'Answer' : 'Reply'}</button>
+      <button class={several ? 'secondary' : 'primary'} data-answer onclick={() => task.reveal(wait.commentId)}>{several ? 'Reply in the thread' : wait.structured ? 'Answer' : 'Reply'}</button>
       <button class="link" data-not-waiting onclick={() => board.update(itemId, { waiting_on_account_id: null })}
         >Not waiting on me</button
       >

@@ -84,16 +84,16 @@ test('no reload when the deployed build is the one running', async ({ page }) =>
 test('waits for typing to finish before reloading', async ({ page }) => {
   await open(page);
   await page.evaluate(() => ((window as unknown as { stale: boolean }).stale = true));
-  const search = page.getByRole('searchbox').first();
-  await search.click();
-  await expect(search).toBeFocused();
+  const box = page.locator('#quick-add');
+  await box.click();
+  await expect(box).toBeFocused();
   await serveHealth(page, 'new-build', '/assets/index-NEWBUILD.js');
   await show(page);
   await answered(page, 'new-build');
   expect(await reloads(page), 'no reload while typing').toBe(0);
   expect(await page.evaluate(() => (window as unknown as { stale?: boolean }).stale)).toBe(true);
   const reloaded = page.waitForEvent('load');
-  await search.blur();
+  await box.blur();
   await reloaded;
   await expect(page.getByRole('link', { name: 'My Work' })).toBeVisible();
 });

@@ -3,6 +3,7 @@
   // Claude routed it to, due/recurrence details, and lets you move it to another list, open it,
   // or undo right from the bubble.
   import { shortDate } from '../lib/format';
+  import { saveControl } from '../lib/control';
   import { board } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
 
@@ -61,7 +62,10 @@
       title="Routed to this list — pick another to move"
       value={currentListId}
       disabled={moving}
-      onchange={(e) => void moveTo(e.currentTarget.value)}
+      onchange={(e) => {
+        const el = e.currentTarget;
+        void saveControl(el, () => currentListId ?? '', () => moveTo(el.value));
+      }}
     >
       {#each choices as c (c.section.id)}
         <optgroup label={c.section.name}>

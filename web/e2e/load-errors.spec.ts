@@ -22,3 +22,25 @@ test('load failures tell you which board data could not be refreshed', async ({ 
   await card.click();
   await expect(page.getByRole('alert')).toContainText('Could not load task details');
 });
+
+test('a refused save leaves the control showing what is saved', async ({ page }) => {
+  await page.route('**/api/v1/settings/agents', (route) =>
+    route.request().method() === 'PUT'
+      ? route.fulfill({ status: 503, json: { detail: 'Settings temporarily unavailable' } })
+      : route.continue(),
+  );
+  await signIn(page);
+  await page.goto('/#/members');
+  const box = page.locator('[data-agent-rule]').first();
+  const before = await box.isChecked();
+  await box.click();
+  await expect(page.getByRole('alert')).toContainText('Settings temporarily unavailable');
+  await expect(box).toBeChecked({ checked: before });
+});
+
+test('a list that does not exist says so instead of showing another page', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/#/list/nosuchlist01');
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'That list is gone' })).toBeVisible();
+});

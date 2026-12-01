@@ -43,20 +43,32 @@ export abstract class BoardPrefs extends BoardState {
       if (v === null) delete next[k];
       else next[k] = v;
     }
+    const me = this.me;
+    const before = $state.snapshot(me.prefs) as Record<string, unknown>;
     this.me.prefs = next as Prefs;
     try {
       const saved = await patch<Prefs>('/me/prefs', changes);
       if (this.me) this.me.prefs = this.takePrefs(saved);
       return true;
     } catch (e) {
-      this.flash(String(e));
+      this.flash(e instanceof Error ? e.message : String(e));
+      // Show what is saved, unless a newer change to the same setting is on its way. A view
+      // change stays: it is this device's draft, sent again with the next one.
+      const now = me.prefs as Record<string, unknown>;
+      for (const k of Object.keys(changes)) {
+        if (this.me !== me || k === 'view_drafts' || JSON.stringify(now[k]) !== JSON.stringify(next[k])) continue;
+        if (before[k] === undefined) delete now[k];
+        else now[k] = before[k];
+      }
       return false;
     }
   }
 
   setTheme(theme: Theme) {
     applyTheme(theme);
-    void this.setPrefs({ theme: theme === 'auto' ? null : theme });
+    void this.setPrefs({ theme: theme === 'auto' ? null : theme }).then((saved) => {
+      if (!saved) applyTheme(asTheme(this.prefs.theme));
+    });
   }
 
   collapsedFor(viewKey: string): Record<string, boolean> {
@@ -101,18 +113,12 @@ export abstract class BoardPrefs extends BoardState {
 
   async setAlsoShow(listId: string, setting: AlsoShowSetting) {
     if (!this.me || this.alsoShowSaving) return;
-    const me = this.me;
-    const before = me.prefs.also_show;
-    const all = { ...before };
+    const all = { ...this.me.prefs.also_show };
     if (setting.sections.length) all[listId] = setting;
     else delete all[listId];
     this.alsoShowSaving = true;
-    const saved = await this.setPrefs({ also_show: Object.keys(all).length ? all : null });
+    await this.setPrefs({ also_show: Object.keys(all).length ? all : null });
     this.alsoShowSaving = false;
-    if (!saved && this.me === me) {
-      if (before) me.prefs.also_show = before;
-      else delete me.prefs.also_show;
-    }
   }
 
   /** Before prefs lived on the account, each browser kept its own theme and folds. Hand any it
