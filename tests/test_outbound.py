@@ -274,3 +274,37 @@ def test_a_push_answer_is_read_up_to_a_cap(monkeypatch):
     status, error, _ = webpush.send("https://push.example.com/s/1", **keys, payload={"t": 1})
     assert status == 201 and error == ""
     assert pulled["chunks"] <= outbound.RESPONSE_CAP_BYTES // 4096 + 1
+
+
+def test_a_nat64_address_is_judged_by_the_address_it_carries(net):
+    assert outbound.is_private_host("64:ff9b::7f00:1")  # 127.0.0.1
+    assert outbound.is_private_host("64:ff9b::a9fe:a9fe")  # 169.254.169.254
+    assert not outbound.is_private_host("64:ff9b::5db8:d70e")  # 93.184.215.14
+    net.answers["nat64.example.com"] = ["64:ff9b::7f00:1"]
+    with pytest.raises(Invalid, match="private address"):
+        outbound.check_target("https://nat64.example.com/hook")
+
+
+def test_a_compressed_answer_is_counted_as_sent_never_inflated(net):
+    pulled = {"chunks": 0}
+    seen: list[httpx.Headers] = []
+
+    def endless():
+        while True:
+            pulled["chunks"] += 1
+            yield b"\x1f\x8b" + b"z" * 4094  # labelled gzip, not inflatable
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers)
+        return httpx.Response(200, headers={"Content-Encoding": "gzip"}, content=endless())
+
+    reply = outbound.post(
+        "https://hooks.example.com/x",
+        b"{}",
+        {"Content-Type": "application/json"},
+        timeout=5,
+        transport=httpx.MockTransport(answer),
+    )
+    assert reply.status == 200
+    assert pulled["chunks"] <= outbound.RESPONSE_CAP_BYTES // 4096 + 1
+    assert seen[0]["accept-encoding"] == "identity"

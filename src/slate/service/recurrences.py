@@ -47,6 +47,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from slate.models import (
+    Account,
     Checklist,
     ChecklistItem,
     Item,
@@ -60,6 +61,7 @@ from slate.models import (
     utcnow,
 )
 from slate.rrule_text import describe
+from slate.service import access
 from slate.service import items as items_svc
 from slate.service import lists as lists_svc
 from slate.service import reminders as reminders_svc
@@ -932,6 +934,19 @@ def _materialize_rule(session: Session, actor: Actor, rule_id: str, now: datetim
     with apply_change(session, actor) as cx:
         rule = session.get(Recurrence, rule_id)
         if rule is None or rule.paused_at or rule.ended_at or rule.next_run_at is None:
+            return spawned
+        # A rule files tasks with its creator's rights as they are now: a disabled creator, or
+        # one who can no longer edit the list (a removed share), pauses it until a person
+        # resumes it.
+        creator = session.get(Account, rule.created_by)
+        with access.unrestricted(session):
+            may_file = (
+                creator is not None
+                and creator.disabled_at is None
+                and access.compute(session, creator).list_level(rule.list_id) >= access.EDIT
+            )
+        if not may_file:
+            cx.set(rule, "paused_at", now, "recurrence.paused")
             return spawned
         # Local days, not 24-hour blocks: on the night clocks fall back a 48 h window ended an
         # hour before the second midnight and that day's instance waited a day.
