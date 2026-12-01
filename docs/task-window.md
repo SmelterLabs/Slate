@@ -326,8 +326,9 @@ selection").
   banner's heading, "My Agent asks", one button per option, **Answer** and **Not waiting on me**.
   With several questions the heading is "My Agent needs 3 answers from you"; each question is
   numbered with its options as single-select chips and a line to type an answer (typing wins
-  over a chip); **Send answers**, enabled once every question has an answer, posts one ordinary
-  comment, a numbered list with each answer in bold after its question, which is the answer the
+  over a chip); **Send answers**, enabled once one question has an answer, posts one ordinary
+  comment, a numbered list with each answer in bold after its question and "(no answer)" after
+  a question left blank, which is the answer the
   server takes (`POST /comments/{id}/answer` refuses an ask with several questions). A review
   whose `standing.move_id` is the viewer opens with an amber banner (`data-banner="review"`): the
   standing line (what to check) as its heading, "My Agent finished and asks you to check", the

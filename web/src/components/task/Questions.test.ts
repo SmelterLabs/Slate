@@ -125,7 +125,7 @@ describe('the waiting banner with several questions', () => {
   const flag: AgentFlag = { state: 'blocked', by: 'sc', at: '2026-10-29T10:00:00Z', url: 'https://example.com/s/1' };
   const wait = { structured: true, by: 'sc', commentId: 'C1', question: THREE.question, questions: THREE.questions };
 
-  it('asks for every answer and sends them as one comment', async () => {
+  it('sends every answer as one comment', async () => {
     const el = show(TurnBanner, { itemId: 'I1', wait, review: null, flag });
     const banner = el.querySelector('[data-banner="waiting"]')!;
     expect(text(banner.querySelector('.wq-heading'))).toBe('My Agent needs 3 answers from you');
@@ -152,12 +152,9 @@ describe('the waiting banner with several questions', () => {
     flushSync();
     expect(chip('main').getAttribute('aria-pressed')).toBe('true');
     expect(chip('next').getAttribute('aria-pressed')).toBe('false');
-    typeIn(1, 'Not until Friday');
-    expect(send.disabled).toBe(true);
-    typeIn(2, '   ');
-    expect(send.disabled).toBe(true);
-    typeIn(2, 'Alex');
     expect(send.disabled).toBe(false);
+    typeIn(1, 'Not until Friday');
+    typeIn(2, 'Alex');
 
     send.click();
     await vi.waitFor(() => expect(task.comment).toHaveBeenCalledTimes(1));
@@ -166,6 +163,27 @@ describe('the waiting banner with several questions', () => {
       '1. Which branch should I ship? **main**\n2. Tell the customer today? **Not until Friday**\n3. Who signs off the invoice? **Alex**',
     );
     expect(task.answer).not.toHaveBeenCalled();
+  });
+
+  it('sends as soon as one question is answered and marks the rest unanswered', async () => {
+    const el = show(TurnBanner, { itemId: 'I1', wait, review: null, flag });
+    const send = el.querySelector<HTMLButtonElement>('[data-send-answers]')!;
+    expect(text(el.querySelector('.wq-sub'))).toContain('Answer what you can, then send');
+    const inputs = el.querySelectorAll<HTMLInputElement>('.wq-type');
+    inputs[1].value = '   ';
+    inputs[1].dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(send.disabled).toBe(true);
+    inputs[1].value = 'Not until Friday';
+    inputs[1].dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(send.disabled).toBe(false);
+    send.click();
+    await vi.waitFor(() => expect(task.comment).toHaveBeenCalledTimes(1));
+    expect(task.comment).toHaveBeenCalledWith(
+      'I1',
+      '1. Which branch should I ship? (no answer)\n2. Tell the customer today? **Not until Friday**\n3. Who signs off the invoice? (no answer)',
+    );
   });
 
   it('renders punctuation in typed answers literally inside bold text', async () => {
