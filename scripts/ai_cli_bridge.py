@@ -8,8 +8,8 @@ Run on the Docker host (binds to 127.0.0.1 or the Docker bridge):
 Then in Slate Settings > AI Task Creation, pick "Claude (CLI Subscription)" or "Codex (CLI
 Subscription)" and set Bridge URL to `http://host.docker.internal:11435`.
 
-Optional auth: set `SLATE_BRIDGE_TOKEN=<secret>` in the environment and enter the same token
-as the API key in Slate Settings.
+Optional auth: set `SLATE_BRIDGE_TOKEN=<secret>` in the environment and put the same line in
+Slate's `.env` (or enter the token as the API key in Slate Settings).
 """
 
 from __future__ import annotations
