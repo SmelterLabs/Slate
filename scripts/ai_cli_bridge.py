@@ -2,30 +2,99 @@
 """Optional local host bridge so a Dockerized Slate can call host-installed `claude` or `codex`
 CLIs (using the host user's own signed-in subscription).
 
-Run on the Docker host (binds to 127.0.0.1 or the Docker bridge):
-    python3 scripts/ai_cli_bridge.py --host 0.0.0.0 --port 11435
+It needs a token: set `SLATE_BRIDGE_TOKEN=<long random secret>` in its environment and enter the
+same value as the Bridge token in Slate's Settings. Without one it refuses to start.
+
+Run on the Docker host, bound to loopback or the Docker bridge address only (never 0.0.0.0):
+    SLATE_BRIDGE_TOKEN=... python3 scripts/ai_cli_bridge.py --host 172.17.0.1 --port 11435
 
 Then in Slate Settings > AI Task Creation, pick "Claude (CLI Subscription)" or "Codex (CLI
-Subscription)" and set Bridge URL to `http://host.docker.internal:11435`.
+Subscription)", set Bridge URL to `http://host.docker.internal:11435` and paste the token.
 
-Optional auth: set `SLATE_BRIDGE_TOKEN=<secret>` in the environment and put the same line in
-Slate's `.env` (or enter the token as the API key in Slate Settings).
+The CLI runs with every tool off, in an empty folder, with a trimmed environment, so text sent
+to it can only produce text: the same command Slate runs itself (`slate.service.aiadd.CLI_ARGS`).
+Slate sends the token from its Settings, or from `SLATE_BRIDGE_TOKEN` in its own `.env`.
 """
 
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
+import tempfile
+import threading
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 MAX_BODY = 256 * 1024
+MAX_TIMEOUT = 300.0
+# CLI runs at once; a request past this gets 503 instead of another process.
+RUNNING = threading.BoundedSemaphore(4)
 TOKEN = os.environ.get("SLATE_BRIDGE_TOKEN", "").strip()
+# Kept equal to `slate.service.aiadd.CLI_ARGS` and `CLI_ENV` (tests/test_ai_cli_bridge.py).
+CLI_ARGS: dict[str, tuple[str, ...]] = {
+    "claude": ("claude", "-p", "--tools", "", "--strict-mcp-config"),
+    "codex": (
+        "codex",
+        "exec",
+        "--skip-git-repo-check",
+        "--ephemeral",
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--sandbox",
+        "read-only",
+        *(
+            arg
+            for feature in (
+                "shell_tool",
+                "unified_exec",
+                "code_mode_host",
+                "apps",
+                "browser_use",
+                "computer_use",
+                "in_app_browser",
+            )
+            for arg in ("--disable", feature)
+        ),
+    ),
+}
+CLI_ENV = frozenset(
+    {
+        "PATH",
+        "PATHEXT",
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "SYSTEMROOT",
+        "SYSTEMDRIVE",
+        "COMSPEC",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_STATE_HOME",
+        "CLAUDE_CONFIG_DIR",
+        "CODEX_HOME",
+        "ANTHROPIC_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "OPENAI_API_KEY",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "SSL_CERT_FILE",
+    }
+)
 
 
 def _ensure_cli_path() -> None:
@@ -110,25 +179,24 @@ def _codex_models() -> list[dict[str, str]]:
 
 
 def _run_cli(cli: str, model: str, system: str, prompt: str, timeout: float) -> str:
-    full = f"{system}\n\n---\n\n{prompt}"
-    if cli == "claude":
-        cmd = ["claude", "-p", "-"]
-        if model and model != "default":
-            cmd += ["--model", model]
-    elif cli == "codex":
-        cmd = ["codex", "exec", "-"]
-        if model and model != "default":
-            cmd += ["--model", model]
-    else:
+    if cli not in CLI_ARGS:
         raise ValueError(f"unsupported cli: {cli}")
-    proc = subprocess.run(
-        cmd,
-        input=full,
-        capture_output=True,
-        text=True,
-        timeout=timeout,
-        check=False,
-    )
+    cmd = [*CLI_ARGS[cli]]
+    if model and model != "default":
+        cmd += ["--model", model]
+    cmd.append("-")
+    env = {k: v for k, v in os.environ.items() if k.upper() in CLI_ENV}
+    with tempfile.TemporaryDirectory(prefix="slate-ai-") as empty:
+        proc = subprocess.run(
+            cmd,
+            input=f"{system}\n\n---\n\n{prompt}",
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+            cwd=empty,
+            env=env,
+        )
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout).strip()[:300]
         raise RuntimeError(f"{cli} exited {proc.returncode}: {detail}")
@@ -148,10 +216,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def _authorized(self) -> bool:
-        if not TOKEN:
-            return True
-        auth = self.headers.get("Authorization", "")
-        return auth == f"Bearer {TOKEN}"
+        auth = self.headers.get("Authorization", "").encode()
+        return hmac.compare_digest(auth, f"Bearer {TOKEN}".encode())
 
     def do_GET(self) -> None:  # noqa: N802
         if not self._authorized():
@@ -177,9 +243,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(401, {"error": "unauthorized"})
         if self.path != "/complete":
             return self._send(404, {"error": "not found"})
+        # JSON only: a browser cannot send this type cross-site without a preflight.
+        ctype = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            return self._send(415, {"error": "send application/json"})
         length = int(self.headers.get("Content-Length") or 0)
         if length <= 0 or length > MAX_BODY:
             return self._send(413, {"error": "payload too large"})
+        if not RUNNING.acquire(blocking=False):
+            return self._send(503, {"error": "busy, try again"})
         try:
             req = json.loads(self.rfile.read(length))
             text = _run_cli(
@@ -187,11 +259,13 @@ class Handler(BaseHTTPRequestHandler):
                 str(req.get("model") or ""),
                 str(req.get("system") or ""),
                 str(req.get("prompt") or ""),
-                float(req.get("timeout") or 60.0),
+                min(float(req.get("timeout") or 60.0), MAX_TIMEOUT),
             )
             return self._send(200, {"text": text})
         except Exception as exc:  # noqa: BLE001
             return self._send(500, {"error": str(exc)})
+        finally:
+            RUNNING.release()
 
 
 def main() -> None:
@@ -199,6 +273,8 @@ def main() -> None:
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=11435)
     args = ap.parse_args()
+    if not TOKEN:
+        sys.exit("Set SLATE_BRIDGE_TOKEN to a long random secret; the bridge does not run open.")
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
     print(f"Slate AI CLI bridge listening on http://{args.host}:{args.port}", flush=True)
     srv.serve_forever()

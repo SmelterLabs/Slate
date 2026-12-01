@@ -462,7 +462,7 @@ def test_auto_detected_bridge_uses_the_servers_bridge_token(client, alex, todo, 
     sends its own SLATE_BRIDGE_TOKEN on the health probe, the model list and every task."""
     list_id = todo["id"]
     monkeypatch.setattr(ai_settings.shutil, "which", lambda _name: None)
-    monkeypatch.setattr(ai_settings, "_BRIDGE_CACHE", (0.0, {}))
+    monkeypatch.setattr(ai_settings, "_BRIDGE_CACHE", {})
     seen: list[str] = []
 
     def bridge(req: httpx.Request) -> httpx.Response:
@@ -491,7 +491,7 @@ def test_auto_detected_bridge_uses_the_servers_bridge_token(client, alex, todo, 
     assert "SLATE_BRIDGE_TOKEN" in reason
 
     monkeypatch.setattr(settings, "bridge_token", "s3cret")
-    monkeypatch.setattr(ai_settings, "_BRIDGE_CACHE", (0.0, {}))
+    monkeypatch.setattr(ai_settings, "_BRIDGE_CACHE", {})
     assert client.get(f"{API}/me", headers=alex).json()["ai_add"] is True
     models = client.post(f"{API}/settings/ai/models", json={}, headers=alex).json()
     assert models["models"] == [{"id": "sonnet", "label": "Sonnet"}]
