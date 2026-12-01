@@ -118,9 +118,6 @@
 .health-card[data-status='warn'] {
   border-color: color-mix(in srgb, var(--h-warn) 60%, var(--line));
 }
-.health-card[data-status='off'] {
-  opacity: 0.75;
-}
 .health-card-head {
   display: flex;
   align-items: center;

@@ -149,7 +149,7 @@
     gap: 6px;
   }
   .dc-late {
-    color: var(--overdue);
+    color: var(--danger-ink);
     font-weight: 600;
   }
   .dc-actions {

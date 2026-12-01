@@ -80,7 +80,7 @@
 }
 .tone-overdue .col-name,
 .cu-board .column-head.hot .col-name {
-  color: var(--overdue);
+  color: var(--danger-ink);
 }
 .tone-today .col-name {
   color: var(--today-ink);
@@ -153,7 +153,7 @@
   white-space: nowrap;
 }
 .tone-overdue .strip-title {
-  color: var(--overdue);
+  color: var(--danger-ink);
 }
 .tone-today .strip-title {
   color: var(--today-ink);
@@ -340,7 +340,7 @@
   color: transparent;
 }
 .card-tools .check:hover {
-  color: var(--kind-done);
+  color: var(--done-ink);
 }
 .card-tools .check.done {
   color: #fff;
@@ -473,7 +473,7 @@
 }
 .card-copy.copied {
   opacity: 1;
-  color: var(--success);
+  color: var(--done-ink);
   background: color-mix(in srgb, var(--success) 14%, transparent);
 }
 .card-copy-tip {
@@ -484,10 +484,10 @@
   line-height: 1.4;
   padding: 2px 7px;
   border-radius: 999px;
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   font-weight: 600;
   white-space: nowrap;
-  color: #fff;
+  color: var(--on-bright);
   background: var(--success);
   box-shadow: 0 2px 6px rgb(0 0 0 / 0.2);
   pointer-events: none;
@@ -532,7 +532,7 @@
   font-size: 11px;
   font-weight: 700;
   color: #fff;
-  background: var(--danger);
+  background: var(--danger-fill);
 }
 .card-ask {
   align-self: flex-start;
@@ -540,7 +540,7 @@
   border-radius: 999px;
   font-size: 11px;
   font-weight: 700;
-  color: #fff;
+  color: var(--on-bright);
   background: var(--prio-high);
 }
 .card-tools .card-run {
@@ -619,11 +619,11 @@
 .dd-btn .pill {
   display: inline-block;
   min-height: 0;
-  background: var(--accent);
+  background: var(--accent-fill);
   color: #fff;
   border-radius: 999px;
   padding: 0 6px;
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
 }
 .pills .dd {
   display: inline-flex;
@@ -659,11 +659,11 @@
   font-weight: 500;
 }
 .due.tone-overdue {
-  color: var(--overdue);
+  color: var(--danger-ink);
   font-weight: 500;
 }
 .pills .dd-btn.pill-btn .due.tone-overdue {
-  color: var(--overdue);
+  color: var(--danger-ink);
 }
 .prio-flag-urgent .ic,
 .prio-flag-urgent.ic {
@@ -694,7 +694,7 @@
   max-width: 120px;
   padding: 1px 8px;
   border-radius: 10px;
-  font-size: 0.76rem;
+  font-size: var(--fs-xs);
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -756,7 +756,7 @@
 }
 .menu-label {
   padding: 6px 10px 2px;
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -843,7 +843,7 @@
   color: var(--muted);
 }
 .menu .menu-row.chips .chip-clear:hover {
-  color: var(--danger);
+  color: var(--danger-ink);
 }
 .menu .menu-row.prio-row button .ic {
   margin: 0;
@@ -937,7 +937,7 @@
 }
 .cz-head {
   margin-top: 6px;
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -1105,7 +1105,7 @@ input[type='checkbox'][role='switch']:checked::after {
   margin-left: 6px;
   padding: 0 6px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
@@ -1223,4 +1223,20 @@ input[type='checkbox'][role='switch']:checked::after {
   border: 1px solid var(--line);
   color: var(--text);
   font-weight: 600;
+}
+
+@media (pointer: coarse) {
+  /* the finger's target, taller than the small tool it belongs to */
+  .card-tools .check,
+  .card-tools .card-run,
+  .card-tools .dd-btn.icon {
+    position: relative;
+  }
+  .card-tools .check::after,
+  .card-tools .card-run::after,
+  .card-tools .dd-btn.icon::after {
+    content: '';
+    position: absolute;
+    inset: -6px -1px;
+  }
 }

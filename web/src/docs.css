@@ -260,7 +260,7 @@
   min-width: 0;
 }
 .danger-btn {
-  background: var(--danger);
+  background: var(--danger-fill);
   color: #fff;
   border-radius: 6px;
   padding: 4px 10px;
@@ -596,10 +596,10 @@
   margin-right: 6px;
 }
 .doc-save .ok {
-  color: var(--kind-done);
+  color: var(--done-ink);
 }
 .doc-save .retry {
-  color: var(--danger);
+  color: var(--danger-ink);
   font-size: var(--fs-xs);
 }
 .doc-outline-btn {
@@ -1093,7 +1093,7 @@ textarea.doc-title {
   gap: 4px;
 }
 .te-due.late {
-  color: var(--overdue);
+  color: var(--danger-ink);
   font-weight: 600;
 }
 .te-side {
@@ -1340,11 +1340,11 @@ textarea.doc-title {
 }
 .dh-count .add,
 .dl.add {
-  color: var(--success);
+  color: var(--done-ink);
 }
 .dh-count .del,
 .dl.del {
-  color: var(--danger);
+  color: var(--danger-ink);
 }
 .dh-title {
   margin: 0;
@@ -1352,7 +1352,7 @@ textarea.doc-title {
 }
 .dh-title ins {
   text-decoration: none;
-  color: var(--success);
+  color: var(--done-ink);
 }
 .dh-diff {
   margin: 0;
@@ -1822,7 +1822,7 @@ textarea.doc-title {
   border-radius: 8px;
   background: var(--chip);
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--fs-xs);
   line-height: 16px;
   text-align: center;
 }
@@ -2432,7 +2432,7 @@ textarea.doc-title {
   padding: 0 12px 8px;
 }
 .docs-tags .chip .muted {
-  font-size: 10px;
+  font-size: var(--fs-xs);
 }
 .doc-tags {
   margin: 4px 0 2px;
@@ -2627,7 +2627,7 @@ textarea.doc-title {
   border-radius: 3px;
 }
 .drawer-table .sort-ind {
-  font-size: 8px;
+  font-size: var(--fs-xs);
   opacity: 0;
 }
 .drawer-table .th-sort:hover .sort-ind {
@@ -2863,4 +2863,16 @@ textarea.doc-title {
 .doc-facts tr:last-child th,
 .doc-facts tr:last-child td {
   border-bottom: 0;
+}
+
+@media (pointer: coarse) {
+  .docs-tags .chip,
+  .docs-filters .chip,
+  .docs-sort {
+    min-height: 32px;
+  }
+  .doc-rendered .md-check input {
+    width: 20px;
+    height: 20px;
+  }
 }

@@ -145,7 +145,7 @@
     min-height: 26px;
   }
   .watch.on {
-    color: var(--accent);
+    color: var(--accent-ink);
     border-color: var(--accent);
   }
   .watch :global(.avatars) {

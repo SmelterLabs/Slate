@@ -82,7 +82,7 @@ export function renderDoc(src: string, ctx: DocCtx, opts: { split?: boolean } = 
       return `<h${level} id="h-${id}" data-line="${line}">${inline(text, ctx)}</h${level}>`;
     },
     check: (ticked, line, html) =>
-      `<span class="md-check${ticked ? ' ticked' : ''}"><input type="checkbox" class="md-task" data-line="${line}"${ticked ? ' checked' : ''}><span>${html}</span></span>`,
+      `<span class="md-check${ticked ? ' ticked' : ''}"><input type="checkbox" class="md-task" aria-label="Done" data-line="${line}"${ticked ? ' checked' : ''}><span>${html}</span></span>`,
     checkListClass: 'checks',
     embed: (line) => EMBED_LINE.exec(line)?.[1] ?? null,
     split: opts.split,

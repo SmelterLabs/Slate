@@ -15,8 +15,6 @@
   --col-bg: color-mix(in srgb, var(--text) 5%, var(--bg));
   --col-today: color-mix(in srgb, var(--warning) 9%, var(--col-bg));
   --col-overdue: color-mix(in srgb, var(--overdue) 9%, var(--col-bg));
-  --today-ink: var(--warning);
-  --done-ink: var(--success);
   --flag-urgent: #e5484d;
   --flag-high: #f5b400;
   --flag-normal: #4466ff;
@@ -34,11 +32,22 @@
   --line-strong: #3b3e46;
   --text: #e9eaee;
   --muted: #989ba5;
-  --faint: #6c6f79;
+  --faint: #8a8d97;
   /* brand: ClickUp-style violet */
   --accent: #8b7cf8;
   --accent-hover: #9d90fa;
   --accent-ink: #b4abff;
+  /* fills that carry white text, the same in both themes: the accent and danger themselves are
+     too light for it. `-ink` tokens are the readable text of a status colour. */
+  --accent-fill: #6a56e6;
+  --accent-fill-hover: #5b48d6;
+  --danger-fill: #cf343a;
+  --agent-fill: linear-gradient(135deg, #0b7a69, #2563eb);
+  --on-bright: #1d2127;
+  --danger-ink: #ff8a8a;
+  --review-ink: #ffab5c;
+  --today-ink: #f5b400;
+  --done-ink: #3ecf8e;
   --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
   --brand-gradient: linear-gradient(135deg, #8b7cf8 0%, #6a56e6 55%, #e5489d 130%);
   --danger: #f2555a;
@@ -75,7 +84,7 @@
   --sp-4: 16px;
   --sp-5: 20px;
   --sp-6: 24px;
-  --fs-xs: 0.75rem;
+  --fs-xs: 0.786rem; /* 11px: nothing on the board is smaller */
   --fs-sm: 0.857rem;
   --fs-md: 1rem;
   --fs-lg: 1.143rem;
@@ -115,10 +124,14 @@
     --line-strong: #d0d4da;
     --text: #1f2329;
     --muted: #656b75;
-    --faint: #9aa0a8;
+    --faint: #6b7079;
     --accent: #7b68ee;
     --accent-hover: #6a56e6;
     --accent-ink: #5b48d6;
+    --danger-ink: #b42318;
+    --review-ink: #954a00;
+    --today-ink: #835a00;
+    --done-ink: #14733d;
     --accent-soft: color-mix(in srgb, var(--accent) 11%, transparent);
     --danger: #e5484d;
     --overdue: #d92d20;
@@ -146,10 +159,14 @@
   --line-strong: #d0d4da;
   --text: #1f2329;
   --muted: #656b75;
-  --faint: #9aa0a8;
+  --faint: #6b7079;
   --accent: #7b68ee;
   --accent-hover: #6a56e6;
   --accent-ink: #5b48d6;
+  --danger-ink: #b42318;
+  --review-ink: #954a00;
+  --today-ink: #835a00;
+  --done-ink: #14733d;
   --accent-soft: color-mix(in srgb, var(--accent) 11%, transparent);
   --danger: #e5484d;
   --overdue: #d92d20;

@@ -106,6 +106,7 @@
 <style>
   .agent-badge {
     --tone: var(--accent);
+    --ink: var(--accent-ink);
     display: inline-flex;
     flex-direction: column;
     gap: 3px;
@@ -129,12 +130,15 @@
   }
   .state-blocked {
     --tone: var(--danger);
+    --ink: var(--danger-ink);
   }
   .state-review {
     --tone: var(--prio-high);
+    --ink: var(--review-ink);
   }
   .state-failed {
     --tone: var(--muted);
+    --ink: var(--muted);
   }
   .stale {
     opacity: 0.55;
@@ -179,7 +183,7 @@
     color: var(--muted);
   }
   .open {
-    color: var(--tone);
+    color: var(--ink);
     font-weight: 600;
     text-decoration: none;
   }
@@ -188,7 +192,7 @@
   }
   .bot {
     display: inline-flex;
-    color: var(--tone);
+    color: var(--ink);
   }
   .dot {
     width: 7px;

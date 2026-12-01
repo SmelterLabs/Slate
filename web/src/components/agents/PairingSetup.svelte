@@ -88,7 +88,7 @@
   li { margin-bottom: 16px; }
   pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--chip); padding: 10px; border-radius: var(--radius); }
   input { width: 100%; min-width: 0; }
-  .bad { color: var(--danger); }
+  .bad { color: var(--danger-ink); }
   .muted { font-size: var(--fs-sm); }
   .secondary { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
 </style>

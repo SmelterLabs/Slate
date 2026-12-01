@@ -4,7 +4,7 @@
   // an arrow to step to the next one, and a check to complete.
   import { board } from '../../lib/store.svelte';
   import type { ItemDetail, Status } from '../../lib/types';
-  import { statusColor as colorOf } from '../../lib/activity';
+  import { statusColor as colorOf, statusInk as inkOf } from '../../lib/activity';
   import Icon from '../Icon.svelte';
 
   let { item }: { item: ItemDetail } = $props();
@@ -34,7 +34,7 @@
 <svelte:document onmousedown={outside} />
 
 <div class="status" bind:this={root}>
-  <div class="pill" style="--c: {colorOf(current)}">
+  <div class="pill" style="--c: {colorOf(current)}; --ink: {inkOf(current)}">
     <button
       class="name"
       aria-label="Status: {current?.name ?? 'none'}"
@@ -64,7 +64,7 @@
       {#each statuses as s (s.id)}
         <li role="option" aria-selected={s.id === current?.id}>
           <!-- Each option is a whole pill in its status colour, like the button it lands on. -->
-          <button class="option" style="--c: {colorOf(s)}" onclick={() => pick(s)}>
+          <button class="option" style="--c: {colorOf(s)}; --ink: {inkOf(s)}" onclick={() => pick(s)}>
             {s.name}
             {#if s.id === current?.id}<span class="tick"><Icon name="check" size={14} /></span>{/if}
           </button>
@@ -85,7 +85,7 @@
     display: inline-flex;
     border-radius: 6px;
     background: var(--c);
-    color: #fff;
+    color: var(--ink);
     overflow: hidden;
   }
   .pill button {
@@ -100,7 +100,7 @@
   }
   .pill .step {
     padding: 5px 6px;
-    border-left: 1px solid rgb(255 255 255 / 0.35);
+    border-left: 1px solid color-mix(in srgb, var(--ink) 35%, transparent);
     display: inline-flex;
     align-items: center;
   }
@@ -119,13 +119,13 @@
     padding: 0;
   }
   .complete:hover {
-    color: var(--kind-done);
+    color: var(--done-ink);
     border-color: var(--kind-done);
   }
   .complete.on {
     background: var(--kind-done);
     border-color: var(--kind-done);
-    color: #fff;
+    color: var(--on-bright);
   }
   .menu {
     position: absolute;
@@ -153,7 +153,7 @@
     border: 0;
     border-radius: 6px;
     background: var(--c);
-    color: #fff;
+    color: var(--ink);
     text-align: left;
     font-size: 12px;
     font-weight: 600;

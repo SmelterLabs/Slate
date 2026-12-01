@@ -84,6 +84,8 @@ test.describe('desktop', () => {
     await expect(panel).toHaveAttribute('data-chat-panel', `list:${list.id}`);
     await expect(panel.getByRole('complementary', { name: 'Thread' })).toBeVisible();
 
+    await expect(panel.getByRole('textbox', { name: 'Reply…' })).toBeFocused(); // it takes the focus as it opens
+
     // The section's chat icon in the sidebar opens the panel on the section (by keyboard: the
     // row's hover actions sit over the icon's right end, as in chat.spec).
     await page.locator(`[data-section-chat="${section.id}"]`).focus();

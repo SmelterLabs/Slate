@@ -632,7 +632,6 @@
     gap: 8px;
     margin-right: 24px;
     padding: 8px 12px;
-    border-left: 3px solid var(--accent);
     border-radius: 8px;
     background: color-mix(in srgb, var(--accent) 8%, transparent);
     font-size: 13px;
@@ -656,7 +655,7 @@
   }
   .stop:hover:not(:disabled) {
     border-color: var(--danger);
-    color: var(--danger);
+    color: var(--danger-ink);
   }
   .stop:disabled {
     cursor: default;
@@ -725,7 +724,6 @@
     transition: box-shadow 0.3s;
   }
   .comment.chat.from-agent {
-    border-left: 3px solid var(--accent);
     margin-right: 24px;
   }
   .comment.chat:not(.from-agent) {
@@ -814,7 +812,6 @@
   .ev time {
     flex: none;
     font-size: 11px;
-    opacity: 0.85;
   }
   .ev .revert {
     flex: none;
@@ -837,14 +834,14 @@
   }
   .src {
     margin-left: 4px;
-    font-size: 10.5px;
+    font-size: var(--fs-xs);
     border: 1px solid var(--line);
     border-radius: 4px;
     padding: 0 4px;
   }
   .st {
     display: inline-block;
-    font-size: 10.5px;
+    font-size: var(--fs-xs);
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.02em;
@@ -913,7 +910,7 @@
     transform: rotate(-135deg);
   }
   .comment.mentions-me {
-    border-left: 3px solid var(--accent);
+    border-color: var(--accent);
   }
   .who {
     display: flex;

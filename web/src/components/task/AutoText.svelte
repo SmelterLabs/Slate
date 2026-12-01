@@ -272,12 +272,12 @@
     text-align: right;
   }
   .ok {
-    color: var(--kind-done);
+    color: var(--done-ink);
   }
   .retry {
     border: 0;
     background: none;
-    color: var(--danger);
+    color: var(--danger-ink);
     font-size: 11.5px;
     padding: 0;
   }

@@ -299,7 +299,7 @@
   }
   .time-chip {
     padding: 2px 7px;
-    font-size: 0.78rem;
+    font-size: var(--fs-xs);
   }
   .time-list {
     max-height: 180px;

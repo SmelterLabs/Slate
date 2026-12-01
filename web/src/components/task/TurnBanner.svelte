@@ -168,16 +168,17 @@
 <style>
   .turn {
     --tone: var(--danger);
+    --ink: var(--danger-ink);
     margin-bottom: 12px;
     padding: 8px 12px;
     border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent);
-    border-left: 3px solid var(--tone);
     border-radius: 8px;
     background: color-mix(in srgb, var(--tone) 8%, transparent);
     font-size: 13px;
   }
   .turn.review {
     --tone: var(--prio-high);
+    --ink: var(--review-ink);
   }
   .wq-heading {
     margin: 0 0 4px;
@@ -191,7 +192,7 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 6px;
-    color: var(--tone);
+    color: var(--ink);
   }
   .wq-sub {
     margin-bottom: 8px;
@@ -202,7 +203,7 @@
     color: var(--muted);
   }
   .wq-open {
-    color: var(--tone);
+    color: var(--ink);
     font-weight: 600;
     text-decoration: none;
   }
@@ -240,6 +241,11 @@
     font: inherit;
     font-size: 12.5px;
     cursor: pointer;
+  }
+  @media (pointer: coarse) {
+    .wq-chip {
+      min-height: 36px;
+    }
   }
   .wq-chip[aria-pressed='true'] {
     border-color: var(--tone);

@@ -149,12 +149,12 @@
   }
   .circle:hover {
     border-color: var(--kind-done);
-    color: var(--kind-done);
+    color: var(--done-ink);
   }
   .circle.on {
     background: var(--kind-done);
     border-color: var(--kind-done);
-    color: #fff;
+    color: var(--on-bright);
   }
   .sdot {
     width: 8px;
@@ -184,7 +184,7 @@
     font-size: 12px;
   }
   .due.overdue {
-    color: var(--overdue);
+    color: var(--danger-ink);
   }
   .flag {
     display: inline-flex;

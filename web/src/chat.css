@@ -248,7 +248,7 @@
   font-size: 12px;
 }
 .chat-time-hover {
-  font-size: 10px;
+  font-size: var(--fs-xs);
   line-height: 22px;
   opacity: 0;
   white-space: nowrap;
@@ -269,7 +269,7 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 10px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -364,7 +364,7 @@
   display: inline-flex;
 }
 .chat-task-card.done .chat-task-check {
-  color: var(--kind-done);
+  color: var(--done-ink);
 }
 .chat-task-main {
   display: flex;
@@ -379,7 +379,7 @@
   white-space: nowrap;
 }
 .chat-task-sub .overdue {
-  color: var(--overdue);
+  color: var(--danger-ink);
 }
 .chat-made {
   color: var(--accent-ink);
@@ -704,7 +704,7 @@
   height: 30px;
   border: 0;
   border-radius: var(--radius);
-  background: var(--accent);
+  background: var(--accent-fill);
   color: #fff;
   padding: 0;
 }
@@ -842,14 +842,14 @@
   border-radius: var(--radius-pill);
   background: var(--accent-soft);
   color: var(--accent-ink);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   font-weight: 700;
   text-decoration: none;
   font-variant-numeric: tabular-nums;
 }
 .nav-chat.hot {
   background: color-mix(in srgb, var(--overdue) 18%, transparent);
-  color: var(--overdue);
+  color: var(--danger-ink);
 }
 .nav-chat.quiet {
   /* a section's always-there chat link: just the icon, no pill, until something is unread */
@@ -1134,14 +1134,14 @@
   gap: 3px;
   padding: 0 6px;
   border-radius: 9px;
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   font-weight: 700;
   line-height: 18px;
   background: var(--card-hover);
   color: var(--text);
 }
 .wb-chip.wb-tags {
-  background: var(--accent);
+  background: var(--accent-fill);
   color: #fff;
 }
 .wb-chip.wb-msgs {
@@ -1177,7 +1177,7 @@
   background: var(--card-hover);
 }
 .wb-why {
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -1233,9 +1233,9 @@
   min-width: 16px;
   padding: 0 4px;
   border-radius: 8px;
-  background: var(--overdue);
+  background: var(--danger-fill);
   color: #fff;
-  font-size: 0.65rem;
+  font-size: var(--fs-xs);
   line-height: 16px;
   font-weight: 700;
 }
@@ -1289,7 +1289,7 @@
 /* An agent's chat wears the agent's colours in its head and at its start. */
 .chat-head-mark.agent,
 .chat-start-mark.agent {
-  background: linear-gradient(135deg, #0fa58d, #3b82f6);
+  background: var(--agent-fill);
   color: #fff;
 }
 

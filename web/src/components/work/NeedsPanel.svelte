@@ -175,15 +175,19 @@
   .need-waiting,
   .need-blocked {
     --tone: var(--t-waiting);
+    --ink: var(--danger-ink);
   }
   .need-asked {
     --tone: var(--t-asked);
+    --ink: var(--accent-ink);
   }
   .need-review {
     --tone: var(--t-review);
+    --ink: var(--review-ink);
   }
   .need-stalled {
     --tone: var(--t-stalled);
+    --ink: var(--muted);
   }
   .nd-head {
     display: flex;
@@ -279,7 +283,7 @@
     font-weight: 600;
     padding: 1px 7px;
     border-radius: 999px;
-    color: var(--tone);
+    color: var(--ink);
     background: color-mix(in srgb, var(--tone) 14%, transparent);
     border: 1px solid color-mix(in srgb, var(--tone) 35%, transparent);
   }
@@ -355,10 +359,15 @@
   .nd-act:hover {
     background: color-mix(in srgb, var(--tone) 28%, transparent);
   }
+  @media (pointer: coarse) {
+    .nd-row .nd-act {
+      min-height: 36px;
+    }
+  }
   .nd-act.ghost {
     border-color: transparent;
     background: none;
-    color: var(--tone);
+    color: var(--ink);
     cursor: inherit;
     pointer-events: none;
   }
@@ -378,7 +387,7 @@
     font-weight: 700;
     letter-spacing: 0.04em;
     text-transform: uppercase;
-    color: var(--tone);
+    color: var(--ink);
     margin: 6px 0 2px;
   }
   .nd-group h3 span {

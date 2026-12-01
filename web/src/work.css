@@ -25,7 +25,7 @@
 .nav-search kbd,
 .palette kbd,
 .work-head kbd {
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   padding: 1px 5px;
 }
 .topbar .top-search {
@@ -41,9 +41,9 @@
   min-width: 16px;
   padding: 0 4px;
   border-radius: 8px;
-  background: var(--overdue);
+  background: var(--danger-fill);
   color: #fff;
-  font-size: 0.65rem;
+  font-size: var(--fs-xs);
   line-height: 16px;
   text-align: center;
 }
@@ -57,7 +57,7 @@
 
 /* --- quick add preview --- */
 .qa-preview .chip.warn {
-  color: var(--danger);
+  color: var(--danger-ink);
 }
 
 /* --- command palette --- */
@@ -145,7 +145,7 @@
   border: 1px solid var(--line);
   background: var(--panel);
   color: var(--muted);
-  font-size: 0.76rem;
+  font-size: var(--fs-xs);
   font-weight: 500;
   cursor: pointer;
 }
@@ -179,7 +179,7 @@
 .palette-section {
   padding: 6px 10px 4px;
   color: var(--muted);
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -205,7 +205,7 @@
   flex: none;
   min-width: 58px;
   padding-top: 2px;
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -214,7 +214,7 @@
   color: var(--accent);
 }
 .palette-kind.kind-create {
-  color: var(--kind-done);
+  color: var(--done-ink);
 }
 .palette-main {
   flex: 1;
@@ -246,7 +246,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  font-size: 0.76rem;
+  font-size: var(--fs-xs);
   color: var(--muted);
 }
 .hit-where {
@@ -272,13 +272,13 @@
   border-radius: 4px;
   background: var(--accent-soft);
   color: var(--accent-ink, var(--accent));
-  font-size: 0.68rem;
+  font-size: var(--fs-xs);
   font-weight: 600;
 }
 .hit-date {
   flex: none;
   margin-left: auto;
-  font-size: 0.72rem;
+  font-size: var(--fs-xs);
   opacity: 0.8;
 }
 .hit-assignees {
@@ -293,7 +293,7 @@
   gap: 4px;
   padding: 1px 7px;
   border-radius: 999px;
-  font-size: 0.7rem;
+  font-size: var(--fs-xs);
   font-weight: 600;
   white-space: nowrap;
 }
@@ -309,7 +309,7 @@
   background: var(--accent-soft);
   color: var(--accent-ink, var(--accent));
   font-family: var(--mono, ui-monospace, monospace);
-  font-size: 0.68rem;
+  font-size: var(--fs-xs);
 }
 .hit-status {
   background: var(--bg);
@@ -406,7 +406,7 @@
   font-size: 0.8rem;
 }
 .work-tile.hot .n {
-  color: var(--overdue);
+  color: var(--danger-ink);
 }
 a.work-tile:hover {
   border-color: var(--accent);
@@ -460,7 +460,7 @@ a.work-tile:hover {
   rotate: 90deg;
 }
 .work-group-head .work-late {
-  color: var(--overdue);
+  color: var(--danger-ink);
 }
 .work-row {
   display: flex;
@@ -480,6 +480,7 @@ a.work-tile:hover {
   text-decoration: line-through;
 }
 .work-check {
+  position: relative;
   flex: none;
   width: 16px;
   height: 16px;
@@ -487,6 +488,11 @@ a.work-tile:hover {
   border: 2px solid var(--kind-open);
   background: transparent;
   padding: 0;
+}
+.work-check::after {
+  content: '';
+  position: absolute;
+  inset: -10px; /* the finger's target, round the small circle */
 }
 .work-check:hover,
 .work-check.done {
@@ -512,7 +518,7 @@ a.work-tile:hover {
 .work-list {
   flex: none;
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: var(--fs-xs);
 }
 .work-prio {
   flex: none;
@@ -541,7 +547,7 @@ a.work-tile:hover {
   font-variant-numeric: tabular-nums;
 }
 .work-due.late {
-  color: var(--overdue);
+  color: var(--danger-ink);
   font-weight: 600;
 }
 .work-note {
@@ -656,11 +662,11 @@ a.work-tile:hover {
 }
 .inbox-empty .big {
   font-size: 2.4rem;
-  color: var(--kind-done);
+  color: var(--done-ink);
 }
 
 .work-head .primary kbd {
-  background: rgb(255 255 255 / 0.2);
+  background: none;
   border-color: rgb(255 255 255 / 0.35);
   color: #fff;
 }

@@ -40,7 +40,7 @@ const HOSTILE = [
 
 const ATTRS = new Set([
   'href', 'target', 'rel', 'class', 'id', 'alt', 'src', 'loading', 'type', 'checked', 'start', 'style',
-  'data-task', 'data-doc', 'data-file', 'data-line',
+  'data-task', 'data-doc', 'data-file', 'data-line', 'aria-label',
 ]);
 const STYLE = /^(text-align:(left|center|right)|background:(#[0-9a-fA-F]{3,8}|[a-zA-Z]{3,20})?)$/;
 const HREF = /^(https?:|mailto:|obsidian:|#)/;
@@ -58,6 +58,7 @@ function problems(html: string): string[] {
       if (!ATTRS.has(a.name)) out.push(`attribute ${a.name} on ${el.tagName}`);
       if (a.name === 'style' && !STYLE.test(a.value)) out.push(`style ${a.value}`);
       if (a.name === 'href' && !HREF.test(a.value)) out.push(`href ${a.value}`);
+      if (a.name === 'aria-label' && a.value !== 'Done') out.push(`aria-label ${a.value}`);
       if (a.name === 'src' && !/^https:/.test(a.value)) out.push(`src ${a.value}`);
     }
   }
