@@ -119,4 +119,29 @@ describe('QuickAddBar list note help and AI routing', () => {
     await unmount(app);
     target.remove();
   });
+  it('the AI button says it is working while the model fills in the task', async () => {
+    board.me = { ...board.me!, ai_add: true };
+    let finish!: (v: { data: typeof BASE_ITEM; headers: Headers }) => void;
+    apiMetaMock.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(QuickAddBar, { target, props: { scope: { kind: 'list', id: 'L1' }, viewKey: 'list:L1' } });
+    const toggle = () => target.querySelector<HTMLButtonElement>('.ai-toggle')!;
+    expect(toggle().getAttribute('aria-busy')).toBe('false');
+
+    const input = target.querySelector<HTMLInputElement>('#quick-add')!;
+    input.value = 'ping Jorn tomorrow';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    target.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(toggle().getAttribute('aria-busy')).toBe('true'));
+    expect(toggle().textContent).toContain('Working');
+
+    finish({ data: BASE_ITEM, headers: new Headers() });
+    await vi.waitFor(() => expect(toggle().getAttribute('aria-busy')).toBe('false'));
+    expect(toggle().textContent).not.toContain('Working');
+
+    await unmount(app);
+    target.remove();
+  });
 });

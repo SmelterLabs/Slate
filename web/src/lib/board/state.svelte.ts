@@ -98,6 +98,8 @@ export class BoardState {
   toast = $state<string | null>(null);
   toastAction = $state<{ label: string; run: () => void } | null>(null);
   aiReceipt = $state<AiReceipt | null>(null);
+  /** AI adds sent and not yet answered: the AI button says it is working while this is above 0. */
+  aiWorking = $state(0);
 
   // A plain (non-proxy) copy of every item, kept in step with `items` by #sync. The views engine
   // and the cards read these: reading 3,000 items through Svelte proxies costs ~10x more.

@@ -95,6 +95,7 @@ export class BoardItems extends BoardStream {
     const payload: Record<string, unknown> = { text: text.trim(), defaults: extra };
     if (listId) payload.list_id = listId;
     if (opts.route !== undefined) payload.route = opts.route;
+    this.aiWorking += 1;
     try {
       const { data: made, headers } = await apiMeta<Item>('POST', '/items/ai', payload);
       this.storeItem(made);
@@ -116,6 +117,8 @@ export class BoardItems extends BoardStream {
     } catch (e) {
       this.flash(e instanceof Error ? e.message : String(e));
       return false;
+    } finally {
+      this.aiWorking -= 1;
     }
   }
 
