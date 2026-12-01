@@ -943,15 +943,17 @@ def _extract_rrule(text: str) -> tuple[str | None, str | None, str]:
             lambda m: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
         ),
         (
-            re.compile(r"\bevery\s+(?:(other)|(\d{1,2}))?\s*(day|week|month|year)s?\b", re.I),
+            re.compile(r"\bevery\s+(?:(?:(other)|(\d{1,2}))\s*)?(day|week|month|year)s?\b", re.I),
             _unit_rule,
         ),
         (
             re.compile(
-                r"\bevery\s+(?:(other)|(\d{1,2}))?\s*"
-                r"((?:(?:mon|tue(?:s)?|wed|thu(?:r|rs)?|fri|sat|sun)(?:day)?s?)"
+                # Each day name is read one way only (atomic, longest spelling first): read two
+                # ways ("tues" as tue+s or tues) a run of "thursand" took 2^n steps to fail.
+                r"\bevery\s+(?:(?:(other)|(\d{1,2}))\s*)?"
+                r"((?>mon|tues|tue|wed|thurs|thur|thu|fri|sat|sun)(?:day)?s?"
                 r"(?:\s*(?:,|and|&)\s*"
-                r"(?:mon|tue(?:s)?|wed|thu(?:r|rs)?|fri|sat|sun)(?:day)?s?)*)\b",
+                r"(?>mon|tues|tue|wed|thurs|thur|thu|fri|sat|sun)(?:day)?s?)*)\b",
                 re.I,
             ),
             lambda m: _weekday_rrule(m.group(1), m.group(2), m.group(3)),
@@ -1145,7 +1147,14 @@ def fallback_parse(a: Ask) -> dict[str, Any]:
     # Strip leading dictation filler and dangling prepositions.
     title_src = _FILLER_RE.sub("", work).strip()
     title_src = re.sub(r"\b(?:for\s+me|to\s+me)\b", "", title_src, flags=re.I)
-    title_src = re.sub(r"^[\s,.:;-]+|[\s,.:;-]+$", "", title_src)
+    # Spaces and , . : ; - trimmed off both ends (a scan, not `[...]+$`: that regex retried
+    # from every position of a long run that did not reach the end).
+    i, j = 0, len(title_src)
+    while i < j and (title_src[i].isspace() or title_src[i] in ",.:;-"):
+        i += 1
+    while j > i and (title_src[j - 1].isspace() or title_src[j - 1] in ",.:;-"):
+        j -= 1
+    title_src = title_src[i:j]
     title_src = re.sub(r"^(?:for|to|on)\s+", "", title_src, flags=re.I)
     title_src = " ".join(title_src.split())
     if title_src:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import timedelta
 from typing import Any
@@ -40,7 +41,17 @@ from slate.service.sections import get_section
 MAX_BODY = 500_000
 FOLD_MINUTES = 10
 EMBED_RE = re.compile(r"\[\[(task|doc):([0-9A-Za-z]{12})\]\]")
-_HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+_HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
+
+
+def _heading(line: str) -> tuple[int, str] | None:
+    """`(level, text)` of a Markdown heading line, closing `#`s and spaces taken off the text.
+    (The trailing marks are stripped here: `(.*?)\\s*#*\\s*$` took seconds per long line.)"""
+    m = _HEADING_RE.match(line)
+    if m is None:
+        return None
+    return len(m.group(1)), m.group(2).rstrip().rstrip("#").rstrip()
+
 
 # Starting points offered by "New doc" on the board and `template` on create.
 TEMPLATES: dict[str, dict[str, str]] = {
@@ -129,9 +140,9 @@ def outline(body: str) -> list[dict[str, Any]]:
         if line.startswith("```"):
             fenced = not fenced
             continue
-        m = None if fenced else _HEADING_RE.match(line)
-        if m and m.group(2):
-            out.append({"level": len(m.group(1)), "text": m.group(2), "line": n})
+        h = None if fenced else _heading(line)
+        if h and h[1]:
+            out.append({"level": h[0], "text": h[1], "line": n})
     return out
 
 
@@ -233,13 +244,27 @@ def diff(
     }
 
 
+MAX_DIFF_LINES = 3000  # per side; difflib's cost grows much faster than the line count
+
+
 def unified(before: str, after: str, from_label: str, to_label: str) -> tuple[str, int, int]:
     """A line-by-line unified diff and its added and removed line counts. Page versions and
-    file revisions (`doc_threads.compare`) are compared by the same rule."""
+    file revisions (`doc_threads.compare`) are compared by the same rule. Past MAX_DIFF_LINES
+    lines on a side there is no line diff, only the counts of lines found on one side alone."""
+    old, new = before.splitlines(), after.splitlines()
+    if max(len(old), len(new)) > MAX_DIFF_LINES:
+        gone, came = Counter(old) - Counter(new), Counter(new) - Counter(old)
+        added, removed = sum(came.values()), sum(gone.values())
+        return (
+            f"Too long to compare line by line ({len(old)} and {len(new)} lines): "
+            f"{added} lines only in {to_label}, {removed} only in {from_label}.",
+            added,
+            removed,
+        )
     lines = list(
         difflib.unified_diff(
-            before.splitlines(),
-            after.splitlines(),
+            old,
+            new,
             fromfile=from_label,
             tofile=to_label,
             lineterm="",
@@ -309,17 +334,17 @@ def replace_section(body: str, heading: str, content: str) -> str:
         if line.startswith("```"):
             fenced = not fenced
             continue
-        m = None if fenced else _HEADING_RE.match(line)
-        if m and " ".join(m.group(2).split()).lower() == want:
-            level = len(m.group(1))
+        h = None if fenced else _heading(line)
+        if h and " ".join(h[1].split()).lower() == want:
+            level = h[0]
             end = len(lines)
             inner = False
             for k in range(n + 1, len(lines)):
                 if lines[k].startswith("```"):
                     inner = not inner
                     continue
-                mk = None if inner else _HEADING_RE.match(lines[k])
-                if mk and len(mk.group(1)) <= level:
+                hk = None if inner else _heading(lines[k])
+                if hk and hk[0] <= level:
                     end = k
                     break
             block = ["", *content.strip("\n").split("\n"), ""] if content.strip() else [""]

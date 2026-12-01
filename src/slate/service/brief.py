@@ -95,12 +95,13 @@ ASKED_RULE = (
     "`SLATE: ask {asker}: Can you close this card or assign it to me?`"
 )
 
+# Matched against a line already stripped at both ends, so the text groups are greedy and run
+# to the end: lazy `(.+?)\s*$` retried the tail from every position of a long line.
 _LINE = re.compile(
-    r"^\s*SLATE:\s*(?:(done|review|later|answered)\s*(?::\s*(.+?)|\.?)"
-    r"|ask\s+@?([A-Za-z][A-Za-z0-9_-]{1,31})\s*:\s*(.+?))\s*$",
+    r"^SLATE:\s*(?:(done|review|later|answered)\s*(?::\s*(.+)|\.?)"
+    r"|ask\s+@?([A-Za-z][A-Za-z0-9_-]{1,31})\s*:\s*(.+))$",
     re.IGNORECASE,
 )
-_OPTIONS = re.compile(r"^(.*?)\s*\[([^\[\]]*)\]$")
 
 
 @dataclass(frozen=True)
@@ -118,7 +119,7 @@ def closing_line(text: str | None) -> ClosingLine | None:
     if not lines:
         return None
     # Tolerate the line wrapped in backticks or bold, as chat products like to render it.
-    m = _LINE.match(lines[-1].strip().strip("`*_ "))
+    m = _LINE.match(lines[-1].strip().strip("`*_ ").strip())
     if m is None:
         return None
     if m.group(1):
@@ -131,14 +132,17 @@ def closing_line(text: str | None) -> ClosingLine | None:
     for i in range(start, -1, -1):
         if not lines[i].strip():
             continue
-        m = _LINE.match(lines[i].strip().strip("`*_ "))
+        m = _LINE.match(lines[i].strip().strip("`*_ ").strip())
         if not m or not m.group(3) or m.group(3).lower() != who:
             break
         question, options = m.group(4), []
-        bracket = _OPTIONS.match(question)
-        if bracket is not None:
-            question = bracket.group(1)
-            options = [o.strip() for o in bracket.group(2).split("|")]
+        # Options are a trailing `[a | b]`: the last `[`, with no bracket between it and the end.
+        start_options = question.rfind("[")
+        if question.endswith("]") and start_options != -1 and "]" not in question[start_options:-1]:
+            question, options = (
+                question[:start_options],
+                [o.strip() for o in question[start_options + 1 : -1].split("|")],
+            )
         questions.append({"question": question.strip(), "options": options})
         start = i
     return ClosingLine("ask", who, questions[::-1], body="\n".join(lines[:start]).rstrip())

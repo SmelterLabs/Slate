@@ -27,11 +27,13 @@ _CTYPE = re.compile(r"^[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*$")
 
 MAX_BYTES = 25 * 1024 * 1024
 _UNSAFE = re.compile(r'[\x00-\x1f/\\"]+')
-# `![alt](data:type;base64,...)`, `[alt](data:...)` or a bare `data:type;base64,...`.
+# `![alt](data:type;base64,...)`, `[alt](data:...)` or a bare `data:type;base64,...` (one run of
+# base64 characters). Every quantifier ends where the next part cannot start, and the alt text is
+# capped, so a long line of `![` or of spaces is read in one pass, not once per position.
 _PASTED = re.compile(
-    r"(?:!?\[(?P<alt>[^\]\n]*)\]\(\s*)?"
-    r"data:(?P<ctype>[a-z]+/[a-z0-9.+-]+);base64,(?P<data>[A-Za-z0-9+/=\s]+?)"
-    r"(?(alt)\s*\)|(?=[^A-Za-z0-9+/=]|$))"
+    r"!?\[(?P<alt>[^\]\n]{0,200})\]\(\s*"
+    r"data:(?P<ctype>[a-z]+/[a-z0-9.+-]+);base64,(?P<data>[A-Za-z0-9+/=\s]+)\)"
+    r"|data:(?P<bare_ctype>[a-z]+/[a-z0-9.+-]+);base64,(?P<bare_data>\s?[A-Za-z0-9+/=]+)"
 )
 _NAME_JUNK = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -157,12 +159,12 @@ def split_pasted(text: str) -> tuple[str, list[Pasted]]:
 
     def cut(m: re.Match[str]) -> str:
         try:
-            data = decode_base64(re.sub(r"\s+", "", m["data"]))
+            data = decode_base64(re.sub(r"\s+", "", m["data"] or m["bare_data"]))
         except Invalid:
             return m[0]
         if not data:
             return m[0]
-        ctype = m["ctype"]
+        ctype = m["ctype"] or m["bare_ctype"]
         ext = mimetypes.guess_extension(ctype) or ""
         stem = _NAME_JUNK.sub("-", (m["alt"] or "").strip()).strip("-.")
         if not stem:
