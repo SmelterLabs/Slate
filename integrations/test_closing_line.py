@@ -55,8 +55,8 @@ def test_multiple_questions_cross_both_adapters_and_the_earlier_reply_path():
 
 # The grammar the server seat is told to use. Adapters keep their own copy of this string.
 CONTRACT_PATTERN = (
-    r"^\s*SLATE:\s*(?:(done|review|later|answered)\s*(?::\s*(.+?)|\.?)"
-    r"|ask\s+@?([A-Za-z][A-Za-z0-9_-]{1,31})\s*:\s*(.+?))\s*$"
+    r"^SLATE:\s*(?:(done|review|later|answered)\s*(?::\s*(.+)|\.?)"
+    r"|ask\s+@?([A-Za-z][A-Za-z0-9_-]{1,31})\s*:\s*(.+))$"
 )
 
 # (outcome, who, body, question, options, status)
@@ -157,3 +157,13 @@ def test_every_adapter_reads_the_line_as_slate_does(adapter, text):
         else None
     )
     assert mine == server
+
+
+def test_a_long_closing_line_is_read_once():
+    import time
+
+    for adapter in ADAPTERS:
+        t0 = time.perf_counter()
+        adapter.closing("SLATE: done: a" + " " * 60000 + "b")
+        adapter.closing("SLATE: ask alex: " + "[" * 30000 + "?" + " " * 30000)
+        assert time.perf_counter() - t0 < 1.0

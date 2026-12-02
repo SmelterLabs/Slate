@@ -64,9 +64,11 @@ ACTIVITY_EVERY = 1.0
 ACTIVITY_MAX = 300
 ACTIVITY_BATCH = 20
 DOWN_GRACE = 20.0
+# Matched against a line stripped at both ends (greedy groups run to the end: the lazy
+# `(.+?)\s*$` form retried a long line's tail from every position).
 SLATE_LINE = re.compile(
-    r"^\s*SLATE:\s*(?:(done|review|later|answered)\s*(?::\s*(.+?)|\.?)"
-    r"|ask\s+@?([A-Za-z][A-Za-z0-9_-]{1,31})\s*:\s*(.+?))\s*$",
+    r"^SLATE:\s*(?:(done|review|later|answered)\s*(?::\s*(.+)|\.?)"
+    r"|ask\s+@?([A-Za-z][A-Za-z0-9_-]{1,31})\s*:\s*(.+))$",
     re.IGNORECASE,
 )
 ENDINGS = (
@@ -255,7 +257,7 @@ def closing(
     lines = (text or "").strip().splitlines()
     if not lines:
         return None
-    m = SLATE_LINE.match(lines[-1].strip().strip("`*_ "))
+    m = SLATE_LINE.match(lines[-1].strip().strip("`*_ ").strip())
     if m is None:
         return None
     if m.group(1):
@@ -266,14 +268,17 @@ def closing(
     for i in range(start, -1, -1):
         if not lines[i].strip():
             continue
-        m = SLATE_LINE.match(lines[i].strip().strip("`*_ "))
+        m = SLATE_LINE.match(lines[i].strip().strip("`*_ ").strip())
         if not m or not m.group(3) or m.group(3).lower() != who:
             break
         question, options = m.group(4), []
-        bracket = re.fullmatch(r"(.*?)\s*\[([^\[\]]*)\]", question)
-        if bracket is not None:
-            question = bracket.group(1)
-            options = [o.strip() for o in bracket.group(2).split("|")]
+        # Options are a trailing `[a | b]`: the last `[`, with no bracket between it and the end.
+        start_options = question.rfind("[")
+        if question.endswith("]") and start_options != -1 and "]" not in question[start_options:-1]:
+            question, options = (
+                question[:start_options],
+                [o.strip() for o in question[start_options + 1 : -1].split("|")],
+            )
         questions.append({"question": question.strip(), "options": options})
         start = i
     return "ask", who, "\n".join(lines[:start]).rstrip(), questions[::-1], None

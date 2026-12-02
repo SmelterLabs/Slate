@@ -414,8 +414,14 @@ def revoke_token(session: Session, actor: Actor, *, token_id: str, by: Principal
     if not by.is_admin and token.account_id != by.account.id:
         raise Forbidden("only an admin or the token's own account can revoke it")
     caller = session.get(Token, by.token_id)
-    if caller is not None and caller.limit_json and token.id != caller.id:
-        raise Forbidden("a scoped credential can revoke only itself")
+    if (
+        caller is not None
+        and token.id != caller.id
+        and (caller.limit_json or not set(caller.scopes.split()) & {"write", "admin"})
+    ):
+        # A scoped or read-only token revokes only itself: a leaked read token must not be
+        # able to sign its account out everywhere.
+        raise Forbidden("a scoped or read-only credential can revoke only itself")
     _require_outranks(by, get_account(session, token.account_id), "revoke tokens of")
     if token.revoked_at is None:
         with apply_change(session, actor) as cx:

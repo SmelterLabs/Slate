@@ -1728,7 +1728,13 @@ def reconcile(
             row is None
             or not row.run_id
             or not secrets.compare_digest(row.run_id, run_id)
-            or (row.account_id != actor.account_id and account.role not in (Role.owner, Role.admin))
+            or (
+                row.account_id != actor.account_id
+                and (
+                    account.role not in (Role.owner, Role.admin)
+                    or account.kind != AccountKind.person
+                )
+            )
         ):
             raise Conflict("current run proof required for reconciliation")
         start = _turn_start(session, row.account_id, item_id)

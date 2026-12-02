@@ -118,6 +118,36 @@ def test_the_card_title_is_not_in_the_commands_environment():
     assert "x & calc" not in env.values()
 
 
+@pytest.mark.parametrize(
+    "task",
+    [
+        {"item": {"id": "i1 & calc", "title": "t", "list_id": "l1"}},
+        {"item": {"id": "i1", "title": "t", "list_id": "$(id)"}},
+        {"doc": {"doc_id": "d1", "thread_id": "t;1"}},
+        {"chat": {"channel": "general`x`", "thread_id": None}},
+    ],
+)
+def test_ids_that_are_not_plain_ids_never_reach_the_command(task):
+    from slate_runner import Runner, SlateHTTPError
+
+    r = Runner("https://slate.example.com", TOKEN_A, "python run.py", state_path=None)
+    with pytest.raises(SlateHTTPError):
+        r._env(task)
+    assert r._env({"chat": {"channel": "list:Ab12Cd34Ef56", "thread_id": "Gh78"}})
+
+
+def test_the_state_file_is_private(tmp_path):
+    import os
+
+    from slate_runner import Runner
+
+    path = tmp_path / "state.json"
+    r = Runner("https://slate.example.com", TOKEN_A, "python run.py", state_path=path)
+    r.save_cursor("c1")
+    if os.name == "posix":
+        assert path.stat().st_mode & 0o077 == 0
+
+
 @pytest.mark.parametrize("ref", ["%SLATE_ITEM_TITLE%", "$SLATE_ITEM_TITLE", "${SLATE_ITEM_TITLE}"])
 def test_an_exec_line_that_expands_the_title_is_refused(tmp_path, ref):
     import slate_runner
