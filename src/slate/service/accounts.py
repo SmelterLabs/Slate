@@ -372,6 +372,18 @@ def create_token(
         raise Invalid("`slate` is Slate's own account: it takes no tokens")
     if by is not None:
         _require_outranks(by, account, "issue tokens for")
+        if (
+            account.kind == AccountKind.person
+            and account.id != by.account.id
+            and by.account.role != Role.owner
+            and session.scalar(select(Token.id).where(Token.account_id == account.id).limit(1))
+        ):
+            # A token for another person lets its holder act as that person. An admin hands a
+            # newly invited person their first sign-in token (Invite); any later one is the
+            # owner's to issue (agents' tokens stay the admins' job).
+            raise Forbidden(
+                "only the workspace owner can issue another token for a person who already has one"
+            )
     if account.disabled_at is not None:
         raise Invalid("account is disabled")
     limit_json = _normalize_limit(session, limit)

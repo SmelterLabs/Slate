@@ -76,10 +76,22 @@ def test_admin_cannot_mint_a_token_on_the_owner_account(client, alex, world):
         ).status_code
         == 201
     )
+    # Nor for another person (it would act as them); an agent's token is still the admin's job.
     member, _ = world["account"]("member", "member")
     assert (
         client.post(
             f"{API}/accounts/{member['id']}/tokens", json={"scopes": ["write"]}, headers=admin
+        ).status_code
+        == 403
+    )
+    agent = client.post(
+        f"{API}/accounts",
+        json={"handle": "my-agent", "display_name": "Agent", "kind": "agent"},
+        headers=alex,
+    ).json()
+    assert (
+        client.post(
+            f"{API}/accounts/{agent['id']}/tokens", json={"scopes": ["write"]}, headers=admin
         ).status_code
         == 201
     )
