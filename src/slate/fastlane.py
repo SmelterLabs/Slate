@@ -221,7 +221,8 @@ def etag_for(cursor: str, scope: Scope, authorization: str) -> str:
 
 
 def _matches(if_none_match: str, etag: str) -> bool:
-    return any(tag.strip() in (etag, "*") for tag in if_none_match.split(","))
+    # Only the exact tag: `*` matched any tag, so a made-up token learned the newest event id.
+    return any(tag.strip() == etag for tag in if_none_match.split(","))
 
 
 class Conditional:
