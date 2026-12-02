@@ -9,7 +9,7 @@ RUN npm run build && test -s dist/index.html
 
 # Stage 1b: normal clones retain their revision; archives need no .git directory.
 # A worktree's .git file points outside the context: pass build args for its identity.
-FROM python:3.12-alpine@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89 AS rev
+FROM python:3.15-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd AS rev
 RUN apk add --no-cache git
 WORKDIR /src
 COPY . .
