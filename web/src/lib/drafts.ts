@@ -97,3 +97,19 @@ export const draftKey = {
 export function itemDraftKeys(itemId: string): string[] {
   return [draftKey.comment(itemId), draftKey.subtask(itemId), draftKey.handoff(itemId)];
 }
+
+/** Forget every draft (sign-out): they belong to the account that wrote them, and the next
+ *  person in this browser must not open them. */
+export function clearDrafts(store = storage()): void {
+  if (!store) return;
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < store.length; i++) {
+      const k = store.key(i);
+      if (k?.startsWith(DRAFT_PREFIX)) keys.push(k);
+    }
+    for (const k of keys) store.removeItem(k);
+  } catch {
+    // unreadable storage: nothing to clear
+  }
+}
