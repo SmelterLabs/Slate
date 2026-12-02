@@ -326,6 +326,17 @@ def _proof(got: dict[str, Any]) -> str | None:
     return lease.get("run_id")
 
 
+_SAFE_ID = re.compile(r"[A-Za-z0-9_:-]{1,80}")
+
+
+def _task_ids(task: dict[str, Any]) -> list[str]:
+    """Every server-supplied id the command's environment carries (thread ids may be empty)."""
+    if task.get("item"):
+        return [task["item"]["id"], task["item"]["list_id"]]
+    found = task.get("doc") or task.get("chat") or {}
+    return [str(found[k]) for k in ("doc_id", "channel", "thread_id") if found.get(k)]
+
+
 def task_key(task: dict[str, Any] | None) -> str | None:
     """What a `/work/next` answer is about: the item id, the chat turn's key, or None."""
     if not task:
@@ -457,6 +468,7 @@ class Runner:
             tmp.write_text(
                 json.dumps({"cursor": self._cursor, "runs": self._records}), encoding="utf-8"
             )
+            tmp.chmod(0o600)  # run ids prove this agent's attempts: the owner's eyes only
             swap(tmp, self.state_path)
 
     def _record(self, key: str, **values: Any) -> None:
@@ -566,6 +578,11 @@ class Runner:
             return got
 
     def _env(self, task: dict[str, Any]) -> dict[str, str]:
+        # Ids from the server go into a command run through a shell: only plain id characters
+        # (a channel key's `:`), so a value never reads as shell syntax however it is quoted.
+        bad = [v for v in _task_ids(task) if not _SAFE_ID.fullmatch(v)]
+        if bad:
+            raise SlateHTTPError(422, f"refusing a task whose ids are not plain ids: {bad!r}")
         base = os.environ if self.env is None else self.env
         env = {
             # The command's own token is SLATE_TOKEN; never another one this process can see.
