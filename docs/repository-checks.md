@@ -75,7 +75,7 @@ a 40-character commit; every checkout sets `persist-credentials: false`; every j
 `PRIVATE_TERMS_SHA256` secret reaches only the `private-terms` job, which checks out the base
 commit as `trusted`, runs no `uv`, `pip`, `npm` or `npx`, runs the copied checker with
 `python3 -I` and checks messages with `%ae` and `%ce`; the gitleaks download is checked against a
-SHA-256 and semgrep is pinned to a version; the `web` job caches `ms-playwright`, avoids
+SHA-256 and semgrep runs from its image pinned by digest; the `web` job caches `ms-playwright`, avoids
 `--with-deps` and retries the install; `.github/dependabot.yml` covers exactly `github-actions`,
 `uv` and `docker` at `/` and `npm` at `/web`. That config asks for updates weekly, each release
 at least 7 days old; the test does not check the schedule.
@@ -85,7 +85,7 @@ at least 7 days old; the test does not check the schedule.
 `.github/workflows/security.yml` runs on pull requests, pushes to `main` and `v*` tags, and by
 hand. Job `secrets` (15 min) downloads a pinned gitleaks release, verifies its SHA-256 and runs
 `gitleaks git --redact --exit-code 1` over all reachable history (`fetch-depth: 0`). Job `code`
-(20 min, pull requests only) installs a pinned semgrep and runs the `p/default` rules against the
+(20 min, pull requests only) runs in the semgrep image, pinned by digest, the `p/default` rules against the
 pull request's base commit (`--baseline-commit`), failing on any finding.
 
 ## How rule 5 is tested
