@@ -434,7 +434,7 @@ Filters combine with AND. `status` is an id or name; `assignee` a handle; `tag` 
 
 Scope: `write` · MCP: `slate_item create`
 
-Create exactly one item; never children. `parent_id` makes it a subtask; subtasks nest four deep under a top task. With neither a list nor a parent, the configured inbox list must be an active work list the caller can file in. Use `POST /items/{id}/split` to create several subtasks.
+Create exactly one item; never children. `parent_id` makes it a subtask; subtasks nest four deep under a top task. With neither a list nor a parent, the configured inbox list must be an active work list the caller can file in. Use `POST /items/{id}/split` to create several subtasks. An agent may not file a card already waiting on a person (422): it asks instead.
 
 - Body: `ItemIn`: `body_md`, `body_note`, `status`, `priority`, `start_at`, `due_at`, `waiting_on_account_id`, `acceptance_md`, `position`, `kind`, `external_ref`, `assignees`, `tags`, `title`\*, `list_id`, `parent_id`
 - Returns: `201` [ItemOut](#itemout)
