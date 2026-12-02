@@ -4,6 +4,7 @@
   import { board } from '../../lib/store.svelte';
   import AgentRules from '../members/AgentRules.svelte';
   import InboxSetting from '../members/InboxSetting.svelte';
+  import AgentDoneSetting from './AgentDoneSetting.svelte';
   import AiSettings from './AiSettings.svelte';
 </script>
 
@@ -23,6 +24,7 @@
   <div class="settings-stack">
     <InboxSetting />
     <AiSettings />
+    <AgentDoneSetting />
     <AgentRules />
   </div>
 </section>

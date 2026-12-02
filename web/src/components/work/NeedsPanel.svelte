@@ -6,6 +6,7 @@
   import { ago } from '../../lib/format';
   import { board } from '../../lib/store.svelte';
   import { task } from '../../lib/task.svelte';
+  import { OK_CLOSE } from '../../lib/words';
   import Icon, { type IconName } from '../Icon.svelte';
 
   let { layout = 'rows' }: { layout?: 'rows' | 'groups' } = $props();
@@ -15,7 +16,7 @@
   const LABEL = $derived(
     Object.fromEntries(NEEDS.map((n) => [n.key, needLabel(n.key, board.me?.account.display_name)])) as Record<Need, string>,
   );
-  const ICON: Record<Need, IconName> = { waiting: 'hourglass', blocked: 'alert', asked: 'at', review: 'eye', stalled: 'clock' };
+  const ICON: Record<Need, IconName> = { waiting: 'hourglass', blocked: 'alert', asked: 'at', review: 'eye', finished: 'check', stalled: 'clock' };
   let cleared = $state<Set<string>>(new Set());
 
   function when(a: Attention): string {
@@ -39,7 +40,12 @@
 </script>
 
 {#snippet action(a: Attention)}
-  {#if a.need === 'review'}
+  {#if a.need === 'finished'}
+    <button class="nd-act" data-ok-close onclick={(e) => {
+      e.stopPropagation();
+      void board.toggleComplete(a.item.id);
+    }}>{OK_CLOSE}</button>
+  {:else if a.need === 'review'}
     <button class="nd-act" data-mark-reviewed onclick={(e) => reviewed(e, a)}>✓ Mark reviewed</button>
   {:else if a.need === 'asked'}
     <span class="nd-act ghost">Reply →</span>
@@ -63,7 +69,7 @@
   {@const options = questions.length === 1 ? questions[0].options : []}
   {@const by = ask?.by_id ?? a.item.agent?.by}
   {@const who = by ? board.accountName(by) : null}
-  {@const note = a.need === 'review'
+  {@const note = a.need === 'review' || a.need === 'finished'
     ? a.item.standing?.line || a.item.agent?.note
     : a.item.ask && !ask ? null : a.item.agent?.note}
   <div
@@ -165,6 +171,7 @@
     --t-blocked: var(--need-blocked);
     --t-asked: var(--need-asked);
     --t-review: var(--need-review);
+    --t-finished: var(--need-finished);
     --t-stalled: var(--need-stalled);
     border: 1px solid var(--line);
     border-radius: 12px;
@@ -184,6 +191,10 @@
   .need-review {
     --tone: var(--t-review);
     --ink: var(--review-ink);
+  }
+  .need-finished {
+    --tone: var(--t-finished);
+    --ink: var(--done-ink);
   }
   .need-stalled {
     --tone: var(--t-stalled);

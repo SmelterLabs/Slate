@@ -204,6 +204,7 @@ READS = {
     "slate.service.watchers": {"watchers_of", "watcher_ids", "auto_watches"},
     "slate.service.reports": {
         "flag_of",
+        "holds_done",
         "check_url",
         "done_status",
         "check_thread",
@@ -1037,6 +1038,7 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         "report": lambda db, a, p: reports.report(
             db, a, _item(db, a).id, state="done", note="shipped", waiting_on=None
         ),
+        "set_hold_done": lambda db, a, p: reports.set_hold_done(db, a, True),
     },
     "slate.service.revert": {
         # The inverse change's event carries `session_ref` `revert:<event id>`, not the

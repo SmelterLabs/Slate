@@ -329,6 +329,11 @@ class AgentFlag(BaseModel):
     url: str | None = Field(
         default=None, description="Where the agent is working (its chat, session or PR)"
     )
+    finished: bool | None = Field(
+        default=None,
+        description="True on a review when the agent finished (done) and the workspace holds "
+        "the card open for a person's OK; closing the card is that OK",
+    )
 
 
 # A plain object, not a nested model: it is reused in MCP tool params, where a nested model

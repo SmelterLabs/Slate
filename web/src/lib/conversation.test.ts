@@ -92,6 +92,10 @@ describe('badgeLabel', () => {
   it('keeps the state label otherwise', () => {
     expect(badgeLabel({ ...flag, state: 'working' }, null, nameOf, labels)).toBe('Working');
   });
+  it('says Finished for a done held open for a person', () => {
+    expect(badgeLabel({ ...flag, state: 'review', finished: true }, null, nameOf, labels)).toBe('Finished');
+    expect(badgeLabel({ ...flag, state: 'review' }, null, nameOf, labels)).toBe('Ready for review');
+  });
 });
 
 describe('ages', () => {

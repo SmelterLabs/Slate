@@ -15,7 +15,7 @@
   // The most urgent reason colors the badge: red while anything is blocked on you.
   const top = $derived<Need | null>(list[0]?.need ?? (projectN ? 'blocked' : null));
   const tone = $derived(
-    top === 'waiting' || top === 'blocked' ? 'hot' : top === 'asked' ? 'ask' : top === 'review' ? 'review' : 'stalled',
+    top === 'waiting' || top === 'blocked' ? 'hot' : top === 'asked' ? 'ask' : top === 'review' ? 'review' : top === 'finished' ? 'finished' : 'stalled',
   );
   const me = $derived(board.me?.account.display_name);
   const parts = $derived(NEEDS.filter((x) => counts[x.key]).map((x) => `${counts[x.key]} ${needLabel(x.key, me)}`));
@@ -74,6 +74,9 @@
   .need-review {
     --tone: var(--need-review);
   }
+  .need-finished {
+    --tone: var(--need-finished);
+  }
   .need-stalled {
     --tone: var(--need-stalled);
   }
@@ -85,6 +88,9 @@
   }
   .tone-review {
     --lead: var(--need-review);
+  }
+  .tone-finished {
+    --lead: var(--need-finished);
   }
   .tone-stalled {
     --lead: var(--need-stalled);

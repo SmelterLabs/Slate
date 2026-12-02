@@ -356,6 +356,7 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
                         "note": item.agent_note,
                         "progress": item.agent_progress,
                         "url": item.agent_url,
+                        "finished": item.agent_finished,
                     }
                     if item.agent_state
                     else None

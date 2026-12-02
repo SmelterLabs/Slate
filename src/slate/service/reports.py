@@ -14,7 +14,10 @@ Side effects, each its own ordinary event in the same transaction:
   reads as conversation in the task window and `@mentions` in it reach the
   mentioned accounts' inboxes.
 - `done` moves the item to its list's first done-kind status unless `complete=False` or it is
-  already done or cancelled.
+  already done or cancelled. When the workspace holds agent completions (`holds_done`, the
+  `agents.hold_done` setting), an agent's `done` that would close the card leaves it open
+  instead, under a `review` flag marked `finished` for a person (chosen as for a review):
+  their close is the OK. An agent's later `idle` does not take that flag off.
 - `blocked` with `waiting_on` (a handle) sets the item's `waiting_on_account_id`. An ask for a
   person takes one to four `questions`, or `question` and optional `options` for one. Its
   comment (the `reply`, else the headline) carries the question list. The badge uses the
@@ -81,6 +84,7 @@ from slate.models import (
     Status,
     StatusKind,
     WorkLease,
+    WorkspaceSetting,
     utcnow,
 )
 from slate.service import comments
@@ -123,7 +127,31 @@ FLAG_FIELDS = (
     "agent_note",
     "agent_progress",
     "agent_url",
+    "agent_finished",
 )
+HOLD_DONE_KEY = "agents.hold_done"
+
+
+def holds_done(session: Session) -> bool:
+    """Whether an agent's `done` waits for a person's OK before the card closes."""
+    row = session.get(WorkspaceSetting, HOLD_DONE_KEY)
+    return row is not None and row.value_json is True
+
+
+def set_hold_done(session: Session, actor: Actor, hold: bool) -> None:
+    from slate.service import access
+
+    access.require_admin(session, "change what an agent's done does")
+    with apply_change(session, actor) as cx:
+        row = session.get(WorkspaceSetting, HOLD_DONE_KEY)
+        before = row is not None and row.value_json is True
+        if before == hold:
+            return
+        if row is None:
+            row = WorkspaceSetting(key=HOLD_DONE_KEY)
+            session.add(row)
+        row.value_json = hold
+        cx.record("settings.changed", field=HOLD_DONE_KEY, before=before, after=hold, covers=[row])
 
 
 def flag_of(item: Item) -> dict[str, Any] | None:
@@ -137,6 +165,7 @@ def flag_of(item: Item) -> dict[str, Any] | None:
         "note": item.agent_note,
         "progress": item.agent_progress,
         "url": item.agent_url,
+        "finished": bool(item.agent_finished),
     }
 
 
@@ -374,8 +403,16 @@ def report(
         if ask is not None and waiting.kind != AccountKind.person:
             raise Invalid("an ask waits on a person; blocked waits on an agent or on nobody")
         finished = None
+        reporter = session.get(Account, actor.account_id)
+        by_agent = reporter is not None and reporter.kind == AccountKind.agent
         if state == "done" and complete:
             finished = done_status(session, item)
+            if finished is not None and by_agent and holds_done(session):
+                # Held for a person's OK: their close finishes it.
+                reviewer, finished = _asker(session, actor, item.id), None
+    # What goes on the badge: a held done shows as a review.
+    flag = "review" if reviewer is not None else state
+    held_done = flag != state
     details = comments.ask_view(ask) if ask is not None else None
     ask_comment_id = _ask_comment_id or (new_id() if ask is not None and comment else None)
     headline = details["question"] if details else None
@@ -388,13 +425,15 @@ def report(
     )
     waiting_again = waiting is not None and item.waiting_on_account_id == waiting.id
     # Where the card stands: an agent's every report but `working` says it (module docstring).
-    reporter = session.get(Account, actor.account_id)
     standing = None
-    if state != "working" and reporter is not None and reporter.kind == AccountKind.agent:
+    if state != "working" and by_agent:
         standing = (
             (headline if len(headline) <= STATUS_MAX else headline[: STATUS_MAX - 1] + "…")
             if headline
-            else status or standing_line(reply or "") or standing_line(note or "") or LABELS[state]
+            else status
+            or standing_line(reply or "")
+            or standing_line(note or "")
+            or ("Finished" if held_done else LABELS[state])
         )
 
     with apply_change(session, actor) as cx:
@@ -419,42 +458,37 @@ def report(
             session.refresh(item)  # under the write lock: see a racing claim's commit
             _check_claim(session, item, actor.account_id)
         before = flag_of(item)
-        reporter = session.get(Account, actor.account_id)
         if (
-            state in ("done", "idle")
-            and item.agent_state_by not in (None, actor.account_id)
-            and reporter is not None
-            and reporter.kind == AccountKind.agent
+            by_agent
+            and flag in ("done", "idle")
+            and (
+                item.agent_state_by not in (None, actor.account_id)
+                or (flag == "idle" and before is not None and before["finished"])
+            )
         ):
             # One agent's done or idle is not another agent's: its badge stays (a person's
-            # Clear, or the badge's own agent, takes it off).
+            # Clear, or the badge's own agent, takes it off). And no agent's idle takes off
+            # a held finish: that is the person's to close.
             values: dict[str, Any] = {}
-        elif state in ("done", "idle"):
-            values = dict.fromkeys(
-                (
-                    "agent_state",
-                    "agent_state_by",
-                    "agent_state_at",
-                    "agent_note",
-                    "agent_progress",
-                    "agent_url",
-                )
-            )
+        elif flag in ("done", "idle"):
+            values = dict.fromkeys(FLAG_FIELDS)
         else:
             same_agent = item.agent_state_by == actor.account_id
             values = {
-                "agent_state": AgentState(state),
+                "agent_state": AgentState(flag),
                 "agent_state_by": actor.account_id,
                 "agent_state_at": utcnow(),
                 "agent_note": badge_note[:NOTE_MAX] if badge_note else None,
                 "agent_progress": progress,
                 # The link stays while the same agent keeps reporting without a new one.
                 "agent_url": url or (item.agent_url if same_agent else None),
+                "agent_finished": held_done or None,
             }
         for key, value in values.items():
             setattr(item, key, value)
         after: dict[str, Any] = {
-            "state": state,
+            "state": flag,
+            **({"finished": True} if held_done else {}),
             "note": badge_note,
             "progress": progress,
             "by": actor.account_id,
@@ -483,7 +517,8 @@ def report(
             if ask_comment_id is not None:
                 after["comment_id"] = ask_comment_id
         # Who a review is for goes with the review flag, whoever reports it.
-        item.review_for = reviewer.id if reviewer is not None else None
+        if values:
+            item.review_for = reviewer.id if reviewer is not None else None
         if standing is not None:
             item.standing_line, item.standing_by, item.standing_at = (
                 standing,

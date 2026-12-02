@@ -14,6 +14,7 @@ vi.mock('../lib/store.svelte', () => ({
     runMode: () => 'run',
     runLabel: () => 'Run now',
     runAction: vi.fn(),
+    toggleComplete: vi.fn(),
   },
 }));
 vi.mock('../lib/agents.svelte', () => ({
@@ -22,7 +23,22 @@ vi.mock('../lib/agents.svelte', () => ({
 }));
 vi.mock('../lib/task.svelte', () => ({ task: { clearAgentFlag: vi.fn() } }));
 
+import { board } from '../lib/store.svelte';
 import AgentBadge from './AgentBadge.svelte';
+
+describe('AgentBadge finished', () => {
+  it('reads Finished and its one button closes the card', async () => {
+    const target = document.createElement('div');
+    const flag = { state: 'review' as const, by: 'sc', at: '2026-10-29T10:00:00Z', finished: true };
+    const app = mount(AgentBadge, { target, props: { flag, item: item({ id: 'I1', agent: flag }), full: true } });
+    const badge = target.querySelector('[data-agent-state="review"]');
+    expect(badge?.getAttribute('data-agent-label')).toBe('Finished');
+    expect(target.querySelector('[data-mark-reviewed]')).toBeNull();
+    target.querySelector<HTMLButtonElement>('[data-ok-close]')!.click();
+    expect(board.toggleComplete).toHaveBeenCalledWith('I1');
+    await unmount(app);
+  });
+});
 
 describe('AgentBadge failed', () => {
   it('reads Could not run in a neutral tone with Run now', async () => {

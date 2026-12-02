@@ -33,6 +33,9 @@ describe('needOf', () => {
     expect(needOf(item({ created_by: ME, agent: flag('review') }), ME, accounts)).toBe('review');
     expect(needOf(item({ created_by: 'sc', agent: flag('review') }), ME, accounts)).toBe('review');
   });
+  it('a done held open for my OK is finished, not a review', () => {
+    expect(needOf(item({ created_by: ME, agent: { ...flag('review'), finished: true } }), ME, accounts)).toBe('finished');
+  });
   it("review on another person's card is theirs", () => {
     expect(needOf(item({ created_by: 'guest', agent: flag('review') }), ME, accounts)).toBeNull();
   });
@@ -111,7 +114,7 @@ describe('attention', () => {
       accounts,
     );
     expect(list.map((x) => x.item.id)).toEqual(['w', 'a', 'r1', 'r2', 's']);
-    expect(countBy(list)).toEqual({ waiting: 1, blocked: 0, asked: 1, review: 2, stalled: 1 });
+    expect(countBy(list)).toEqual({ waiting: 1, blocked: 0, asked: 1, review: 2, finished: 0, stalled: 1 });
   });
   it('nobody signed in: nothing', () => {
     expect(attention([item({ waiting_on_account_id: ME })], '', accounts)).toEqual([]);

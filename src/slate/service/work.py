@@ -1748,14 +1748,7 @@ def reconcile(
             raise Conflict("current run proof required for reconciliation")
         start = _turn_start(session, row.account_id, item_id)
         if item.agent_state_by == row.account_id:
-            for field in (
-                "agent_state",
-                "agent_state_by",
-                "agent_state_at",
-                "agent_note",
-                "agent_progress",
-                "agent_url",
-            ):
+            for field in reports.FLAG_FIELDS:
                 setattr(item, field, None)
         cx.record(
             "item.work_finished",

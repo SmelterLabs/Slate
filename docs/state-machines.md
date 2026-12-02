@@ -24,6 +24,13 @@ Read: `reports.flag_of(item)`. Shown: the card's badge, `agent` on the item view
 | `working`, `blocked`, `review` | sets it (who, when, note, progress, link) |
 | `failed` | sets it: the run broke; nobody is told, and the work loop retries the card |
 | `done`, `idle` | clears it; `done` also moves the card to its list's first done status |
+| an agent's `done`, the workspace holding completions | sets `review` marked `finished` (`items.agent_finished`) and leaves the card open: the person's close is the OK |
+
+`reports.holds_done(session)` reads the one setting (`agents.hold_done`, `PUT
+/settings/agent-done`, off unless an admin turns it on). A held finish is for the person a
+review would be for. An agent's later `idle` (an `answered` finish) leaves it on; a person's
+close, move or Clear, or the agent's next `working`, `review` or `blocked` report, takes it
+off. A status an agent sets directly is not held.
 
 A `blocked` report that waits on a person carries a structured ask of one to four questions.
 Its note is the question headline. Waiting on an agent, or on nobody, needs no ask.
@@ -61,7 +68,7 @@ A finish names one of `work.OUTCOMES`: `done`, `review`, `later`, `ask`, `answer
 
 | Outcome | Badge | Who the card waits on | Also |
 |---|---|---|---|
-| `done` | cleared | clears with completion | completes the card unless the agent took it only to answer a question |
+| `done` | cleared | clears with completion | completes the card unless the agent took it only to answer a question; where the workspace holds completions, the card stays open under a `review` flag marked `finished` (Agent badge, above) |
 | `review` | `review` | unchanged | needs a `status` (what to check); the person it is for is whose move it is |
 | `later` | cleared | unchanged | needs a run time still to come |
 | `ask` | `blocked`, note = the question headline | the person asked | the questions are one Ask to them |

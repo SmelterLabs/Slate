@@ -42,7 +42,7 @@ Paste the agent's answer back as a comment on the task. A closing `SLATE:` line 
 
 | Last line | From an agent account | From a person |
 |---|---|---|
-| `SLATE: done: Sent the invoice.` | The agent's `done` report: clears its badge, completes the task if the agent is assigned to it | Completes the task |
+| `SLATE: done: Sent the invoice.` | The agent's `done` report: clears its badge, completes the task if the agent is assigned to it (a workspace may hold it open for a person's OK instead) | Completes the task |
 | `SLATE: review: Check the draft linked above.` | Sets the agent's review badge; the text says what to check. A bare `SLATE: review` is `done` | Nothing more (the comment is the review) |
 | `SLATE: later` | Clears the agent's badge; the task stays open and assigned, and its due time (which must still be to come) runs the agent again | Nothing more |
 | `SLATE: answered` | Clears the agent's own badge; nothing else changes | Nothing more |
