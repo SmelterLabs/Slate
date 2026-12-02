@@ -143,6 +143,7 @@ def upload(
             f"you have {count} unsent uploads; send or take back some first (at most "
             f"{MAX_UNSENT_FILES} files and {MAX_UNSENT_BYTES // 2**20} MB wait to be sent)"
         )
+    attachments.check_storage(session, actor.account_id, len(data))
     with apply_change(session, actor) as cx:
         for old in stale:
             _discard(cx, old)

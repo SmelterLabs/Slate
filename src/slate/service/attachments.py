@@ -14,14 +14,24 @@ import mimetypes
 import re
 from typing import NamedTuple
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from slate.ids import new_id
-from slate.models import Attachment, AttachmentBlob, Item, utcnow
+from slate.models import (
+    Account,
+    Attachment,
+    AttachmentBlob,
+    DocFile,
+    Item,
+    MessageFile,
+    Role,
+    utcnow,
+)
 from slate.service.core import Actor, Change, apply_change
 from slate.service.errors import Invalid, NotFound
 from slate.service.items import get_item
+from slate.settings import settings
 
 _CTYPE = re.compile(r"^[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*$")
 
@@ -95,6 +105,31 @@ def add_attachment(
         return _attach(cx, item, filename, data, content_type)
 
 
+def check_storage(session: Session, account_id: str, adding: int) -> None:
+    """Refuse an upload that takes `account_id` past `SLATE_STORAGE_PER_ACCOUNT_BYTES` of stored
+    files (task attachments, doc files and their revisions, chat files). Owners and admins are
+    not limited; 0 turns the limit off. Every upload calls this before its row is written."""
+    cap = settings.storage_per_account_bytes
+    account = session.get(Account, account_id)
+    if not cap or account is None or account.role in (Role.owner, Role.admin):
+        return
+    from slate.service import access  # access imports this module's neighbours
+
+    with access.unrestricted(session):  # the account's own files, wherever they now are
+        used = sum(
+            session.scalar(
+                select(func.coalesce(func.sum(m.size), 0)).where(m.uploaded_by == account_id)
+            )
+            or 0
+            for m in (Attachment, DocFile, MessageFile)
+        )
+    if used + adding > cap:
+        raise Invalid(
+            f"this upload would pass your storage limit of {cap // 2**20} MB "
+            f"({used // 2**20} MB used); remove files you no longer need or ask an admin"
+        )
+
+
 def clean(
     filename: str | None,
     data: bytes,
@@ -122,6 +157,7 @@ def _attach(
     cx: Change, item: Item, filename: str, data: bytes, content_type: str | None
 ) -> Attachment:
     name, ctype = clean(filename, data, content_type)
+    check_storage(cx.session, cx.actor.account_id, len(data))
     att_id = new_id()
     att = Attachment(
         id=att_id,

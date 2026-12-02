@@ -238,6 +238,7 @@ def add_file(
     if doc_pages.get_doc(session, doc_id).kind == "folder":
         raise Invalid("a folder holds documents, not files; put the file in a doc inside it")
     name, ctype = _clean_file(filename, data, content_type, MAX_FILE_BYTES)
+    attachments_svc.check_storage(session, actor.account_id, len(data))
     f = DocFile(
         id=new_id(),
         doc_id=doc_id,
@@ -274,6 +275,7 @@ def _clean_file(
 
 
 def revision_row(
+    session: Session,
     actor: Actor,
     doc_id: str,
     filename: str,
@@ -287,6 +289,7 @@ def revision_row(
     """A new revision row. `extracted` is the (text, tables) already stored for these same
     bytes; without it the file is read here, so call this before `apply_change`."""
     name, ctype = _clean_file(filename, data, content_type, MAX_REVISION_BYTES)
+    attachments_svc.check_storage(session, actor.account_id, len(data))
     text, tables = extracted if extracted is not None else extract(name, ctype, data)
     return DocFile(
         id=new_id(),
@@ -380,7 +383,7 @@ def add_revision(
     from the history as it stands then, so two uploads at once get consecutive numbers."""
     doc = _file_doc(session, doc_id)
     text = _note(note)
-    rev = revision_row(actor, doc.id, filename, data, content_type, 0, text, restored_from)
+    rev = revision_row(session, actor, doc.id, filename, data, content_type, 0, text, restored_from)
     _store_revision(session, actor, doc, rev)
     return rev
 
@@ -447,7 +450,7 @@ def promote_attachment(
     # The file is read before the write lock; the four steps are then one change, so a step
     # the caller may not take (removing the attachment needs edit on the task's list) leaves
     # nothing behind.
-    rev = revision_row(actor, "", att.filename, data, att.content_type, 1, text)
+    rev = revision_row(session, actor, "", att.filename, data, att.content_type, 1, text)
     with apply_change(session, actor):
         doc = doc_pages.create_doc(
             session,
