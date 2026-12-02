@@ -1946,7 +1946,7 @@ Download a list (`list_id`), a section (`section_id`) or everything. JSON holds 
 
 Scope: `admin`
 
-A consistent copy of the whole database (SQLite), taken while Slate keeps running. Holds everything, token fingerprints and encrypted secrets included: admins only.
+A consistent copy of the whole database (SQLite), taken while Slate keeps running. Holds everything (every account's private views and events, token fingerprints, encrypted secrets), which is more than any admin may read: the owner only, as a person.
 
 - Returns: `200`
 

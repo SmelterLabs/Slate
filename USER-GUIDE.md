@@ -423,7 +423,7 @@ More detail: [shared-project collaboration](docs/shared-project-collaboration.md
 
 **Move to trash** is in a task's ⋯, a card's ⋯ and search. The task and its subtasks leave every board at once; **Undo** in the toast brings it back. In the trash, **Restore** puts it back where it was, and **Delete forever** removes it after you confirm. Anything left in the trash is deleted after 30 days (the administrator can change this); each row says how long it has left. Admins can **Empty trash**. A trashed task can still be opened, with a red banner and Restore. Its history stays even after it is deleted.
 
-**Export JSON** and **Export CSV** at the top of the Archive page download everything you can see; a list's or section's ⋯ exports just that. JSON keeps everything (comments, checklists, links, docs, and the chat of what you export) for a program to read; CSV is one row per task for a spreadsheet. Admins also get **Backup**, a copy of the whole database. A server installed with the deploy pack also backs itself up every night.
+**Export JSON** and **Export CSV** at the top of the Archive page download everything you can see; a list's or section's ⋯ exports just that. JSON keeps everything (comments, checklists, links, docs, and the chat of what you export) for a program to read; CSV is one row per task for a spreadsheet. The workspace owner also gets **Backup**, a copy of the whole database (it holds every account's private data, so other admins do not). A server installed with the deploy pack also backs itself up every night.
 
 ## The audit log
 

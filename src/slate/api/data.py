@@ -8,12 +8,12 @@ import tempfile
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Query
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, status
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
 from slate.api.auth import AdminAuth, DbSession, ReadAuth
-from slate.models import utcnow
+from slate.models import AccountKind, Role, utcnow
 from slate.service import export, trash
 
 router = APIRouter(tags=["data"])
@@ -67,7 +67,13 @@ def export_data(
 )
 def backup(auth: AdminAuth, session: DbSession, tasks: BackgroundTasks) -> FileResponse:
     """A consistent copy of the whole database (SQLite), taken while Slate keeps running.
-    Holds everything, token fingerprints and encrypted secrets included: admins only."""
+    Holds everything (every account's private views and events, token fingerprints, encrypted
+    secrets), which is more than any admin may read: the owner only, as a person."""
+    me = auth.principal.account
+    if me.role != Role.owner or me.kind != AccountKind.person:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "only the workspace owner can download a backup"
+        )
     folder = Path(tempfile.mkdtemp(prefix="slate-backup-"))
     name = f"slate-backup-{utcnow().strftime('%Y-%m-%d-%H%M')}.db"
     path = folder / name

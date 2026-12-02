@@ -235,3 +235,31 @@ def test_ordinary_tables_are_kept_whole():
     text, tables = doc_compare.extract("q.csv", "text/csv", b"item,price\nbolt,0.25\n")
     assert tables == [["q.csv", [["item", "price"], ["bolt", "0.25"]]]]
     assert "bolt" in text
+
+
+def test_empty_cells_count_against_the_table_budget():
+    from slate.service import doc_files
+
+    budget = doc_files._Budget()
+    rows = 0
+    while budget.cells([None] * doc_files.MAX_TABLE_COLS) is not None:
+        rows += 1
+    assert rows * doc_files.MAX_TABLE_COLS <= doc_files.MAX_TABLE_CELLS + doc_files.MAX_TABLE_COLS
+
+
+def test_an_ooxml_part_declaring_a_doctype_is_refused():
+    import io
+    import zipfile
+
+    import pytest
+
+    from slate.service import doc_files
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(
+            "xl/sharedStrings.xml",
+            '<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "aaaa">]><sst>&a;</sst>',
+        )
+    with pytest.raises(ValueError, match="DOCTYPE"):
+        doc_files._check_archive(buf.getvalue())
