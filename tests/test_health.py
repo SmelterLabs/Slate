@@ -177,7 +177,7 @@ def test_public_health_is_the_verdict_without_details(client, alex, monkeypatch)
     assert r.status_code == 200
     body = r.json()
     assert body["status"] in ("ok", "warn")
-    assert body["checks"] and set(body["checks"][0]) == {"key", "label", "status"}
+    assert set(body) == {"status", "at"}  # the verdict: no version, no list of checks
 
     monkeypatch.setattr(settings, "health_alert_after", 1)
 
@@ -191,12 +191,11 @@ def test_public_health_is_the_verdict_without_details(client, alex, monkeypatch)
     assert r.status_code == 503
     body = r.json()
     assert body["status"] == "fail"
-    gh = next(c for c in body["checks"] if c["key"] == "poller:reminders")
-    assert gh["status"] == "fail"
-    # Details stay behind the login. The error text is matched whole: a bare "401" can turn up
-    # in a timestamp or a duration of the public body.
-    assert "unauthorized-for-relay" not in json.dumps(body)
-    assert all(set(c) == {"key", "label", "status"} for c in body["checks"])
+    # Which check failed, and why, stay behind the login.
+    assert set(body) == {"status", "at"}
+    assert "reminders" not in json.dumps(body)
+    full = client.get("/api/v1/health", headers=alex).json()
+    assert next(c for c in full["checks"] if c["key"] == "poller:reminders")["status"] == "fail"
 
 
 def test_stuck_poller_shows_as_failing(client, alex):

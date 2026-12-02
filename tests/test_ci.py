@@ -89,7 +89,16 @@ def test_private_terms_check_runs_trusted_code_on_the_pr_as_data():
 def test_gitleaks_download_is_verified_and_semgrep_is_pinned():
     text = (ROOT / ".github" / "workflows" / "security.yml").read_text(encoding="utf-8")
     assert re.search(r"[0-9a-f]{64}  gitleaks_[\d.]+_linux_x64\.tar\.gz\" \| sha256sum -c", text)
-    assert re.search(r"pip install --quiet semgrep==\d+\.\d+\.\d+", text)
+    assert "pip install --quiet --require-hashes -r .github/semgrep/requirements.txt" in text
+    pins = (ROOT / ".github" / "semgrep" / "requirements.txt").read_text(encoding="utf-8")
+    assert re.search(r"^semgrep==\d+\.\d+\.\d+ \\\n    --hash=sha256:[0-9a-f]{64}", pins, re.M)
+
+
+def test_docker_base_images_are_pinned_by_digest():
+    text = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    images = re.findall(r"^(?:FROM|COPY --from=)\s*(\S+)", text, re.M)
+    external = [i for i in images if ":" in i]
+    assert external and all(re.search(r"@sha256:[0-9a-f]{64}$", i) for i in external), external
 
 
 def test_playwright_browser_is_cached_and_its_install_retried():
@@ -104,4 +113,10 @@ def test_playwright_browser_is_cached_and_its_install_retried():
 def test_dependabot_watches_every_ecosystem():
     config = _load(ROOT / ".github" / "dependabot.yml")
     seen = {(u["package-ecosystem"], u["directory"]) for u in config["updates"]}
-    assert seen == {("github-actions", "/"), ("uv", "/"), ("npm", "/web"), ("docker", "/")}
+    assert seen == {
+        ("github-actions", "/"),
+        ("uv", "/"),
+        ("npm", "/web"),
+        ("docker", "/"),
+        ("pip", "/.github/semgrep"),  # the scanner's hash-pinned requirements
+    }

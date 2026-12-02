@@ -590,14 +590,10 @@ def report(
 
 
 def summary(session: Session) -> dict[str, Any]:
-    """The checks without details, for anyone (`GET /health`)."""
+    """The verdict alone, for anyone (`GET /health`, no token): which checks exist and which
+    of them fail is a map of the installation, read with a token (`GET /api/v1/health`)."""
     r = report(session)
-    return {
-        "status": r["status"],
-        "version": r["version"],
-        "at": r["at"],
-        "checks": [{k: c[k] for k in ("key", "label", "status")} for c in r["checks"]],
-    }
+    return {"status": r["status"], "at": r["at"]}
 
 
 # --- alerts -----------------------------------------------------------------------------------
