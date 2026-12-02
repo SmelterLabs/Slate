@@ -24,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from slate.models import Account, Event, Item, ItemAssignee, ItemTag, Tag
+from slate.service import access
 from slate.service import items as items_svc
 from slate.service.core import Actor, apply_change, in_change, jsonable
 from slate.service.errors import Conflict, Invalid, NotFound
@@ -75,9 +76,9 @@ def _revert(session: Session, by: Actor, event_id: str) -> Item:
     item = items_svc.get_item(session, ev.item_id)
     current = _current(session, item, ev)
     if jsonable(current) != ev.after_json:
-        raise Conflict(
-            f"{_name(ev)} has changed since: it is now {_show(current)}, not {_show(ev.after_json)}"
-        )
+        # The values go through the caller's scrub: a guest reads no workspace agent here.
+        now, then = access.scrub(session, jsonable(current)), access.scrub(session, ev.after_json)
+        raise Conflict(f"{_name(ev)} has changed since: it is now {_show(now)}, not {_show(then)}")
     before = ev.before_json
     if ev.type == "item.moved":
         items_svc.bulk_update(session, by, [item.id], {"list_id": before})
