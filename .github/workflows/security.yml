@@ -37,5 +37,7 @@ jobs:
           persist-credentials: false
       - name: Scan the PR's changes for common security mistakes
         run: |
-          pip install --quiet semgrep==1.185.0
+          # Every package semgrep brings is pinned by hash (.github/semgrep/requirements.txt,
+          # made with `uv pip compile --universal --generate-hashes`).
+          pip install --quiet --require-hashes -r .github/semgrep/requirements.txt
           semgrep scan --config p/default --baseline-commit "${{ github.event.pull_request.base.sha }}" --error --metrics off

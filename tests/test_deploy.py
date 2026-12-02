@@ -86,7 +86,9 @@ def test_compose_runs_unprivileged():
 def test_dockerfile_runs_as_a_user_without_uv():
     text = (PACK.parents[1] / "Dockerfile").read_text(encoding="utf-8")
     assert ":latest" not in text
-    assert re.search(r"COPY --from=ghcr\.io/astral-sh/uv:\d+\.\d+\.\d+ /uv /bin/uv", text)
+    assert re.search(
+        r"COPY --from=ghcr\.io/astral-sh/uv:\d+\.\d+\.\d+@sha256:[0-9a-f]{64} /uv /bin/uv", text
+    )
     runtime = text.rsplit("\nFROM ", 1)[1]  # the last stage is what runs
     body = re.sub(r"UV_\w+|\.venv|uvicorn", "", runtime.split("\n", 1)[1])
     assert "uv" not in body  # no uv or uvx in the image that runs
