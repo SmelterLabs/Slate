@@ -37,11 +37,17 @@ def send(to: str, subject: str, text: str, html: str | None = None) -> str | Non
         else:
             conn = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=TIMEOUT)
         with conn:
-            if settings.smtp_port != 465:
+            encrypted = settings.smtp_port == 465
+            if not encrypted:
                 conn.ehlo()
                 if conn.has_extn("starttls"):
                     conn.starttls(context=ctx)
                     conn.ehlo()
+                    encrypted = True
+            if settings.smtp_user and not encrypted:
+                # A server that offers no STARTTLS (or a network that stripped it) never gets
+                # the password in the clear.
+                return "the SMTP server offered no encryption; refusing to send the login"
             if settings.smtp_user:
                 conn.login(settings.smtp_user, settings.smtp_password)
             conn.send_message(msg)
