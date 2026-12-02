@@ -52,7 +52,7 @@
       <h1>Join your project</h1>
       <p>Your invitation gives you guest access to edit one private project section: its work, ideas, docs and discussion.</p>
       <p class="muted">Only accept a link from someone you trust. This signs this browser in for 30 days. It does not verify an email address.</p>
-      {#if board.token}<p>This replaces the account signed in on this browser.</p>{/if}
+      {#if board.token}<p role="alert"><strong>You are already signed in on this browser.</strong> Accepting signs that account out here and signs you in as the invited guest. Choose Cancel to stay signed in.</p>{/if}
       <p class="muted">Invitation links are single-use and expire after seven days. Open this one in Safari or Chrome, not inside a messaging app; each device (phone, laptop, installed app) needs its own link.</p>
       {#if invitation === ''}<p role="alert">This invitation link is incomplete. Ask the person who invited you for a fresh invitation link.</p>{/if}
       {#if error}

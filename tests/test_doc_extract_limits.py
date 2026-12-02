@@ -263,3 +263,13 @@ def test_an_ooxml_part_declaring_a_doctype_is_refused():
         )
     with pytest.raises(ValueError, match="DOCTYPE"):
         doc_files._check_archive(buf.getvalue())
+
+
+def test_the_pdf_deadline_holds_inside_a_page(monkeypatch):
+    from slate.service import doc_files
+
+    ticks = iter([0.0, 0.0])  # the deadline is set, the first page starts in time
+
+    monkeypatch.setattr(doc_files.time, "monotonic", lambda: next(ticks, 10_000.0))
+    text = doc_files._pdf_text(_pdf(2, b"BT /F1 12 Tf 20 100 Td (Quarterly total) Tj ET", "/Fl"))
+    assert "Quarterly total" not in text

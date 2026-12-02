@@ -144,6 +144,12 @@ describe('checkOfficeBounds', () => {
     await expect(checkOfficeBounds(fine, 'xlsx')).resolves.toBeUndefined();
   });
 
+  it('counts every part against the inflate budget, not only the text parts', async () => {
+    const padded = await zip({ 'word/document.xml': '<w:document/>', 'word/styles.xml': 'x'.repeat(200_000) }, true);
+    await expect(checkOfficeBounds(padded, 'docx', 100_000)).rejects.toBeInstanceOf(TooLargeToPreview);
+    await expect(checkOfficeBounds(padded, 'docx', 1_000_000)).resolves.toBeUndefined();
+  });
+
   it('refuses a file that inflates past the limit', async () => {
     const big = await zip({ 'word/document.xml': `<w:document>${'x'.repeat(5000)}</w:document>` }, true);
     await expect(checkOfficeBounds(big, 'docx', 4000)).rejects.toBeInstanceOf(TooLargeToPreview);

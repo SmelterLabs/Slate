@@ -341,10 +341,12 @@ export async function checkOfficeBounds(buf: ArrayBuffer, kind: 'docx' | 'xlsx',
       : /^xl\/(worksheets\/[^/]+\.xml|sharedStrings\.xml)$/;
   let merged = 0;
   for (const e of zipEntries(buf)) {
-    if (!parts.test(e.name)) continue;
+    // Every part spends the budget (styles, numbering and media are inflated by the preview
+    // too); only the sheet parts are also scanned for merged cells.
+    const scanned = parts.test(e.name);
     let carry = '';
     await readEntry(buf, e, budget, (chunk) => {
-      if (kind !== 'xlsx') return;
+      if (kind !== 'xlsx' || !scanned) return;
       const s = carry + chunk;
       let last = 0;
       for (const m of s.matchAll(MERGE_REF)) {

@@ -322,7 +322,7 @@ list. The same tree also holds **file docs**.
   string, and one `MAX_TABLE_CELLS` (400,000) count that empty cells use up too (a sparse sheet
   would otherwise fill millions of empty cells for free); the searchable text is written up to `MAX_TEXT` and no further. `_pdf_text` reads at
   most `MAX_PDF_PAGES` (300) pages, stops at a `PDF_SECONDS` (15 s) deadline checked between
-  pages, and before opening a page measures its content streams and nested form XObjects through
+  pages and at each piece of text inside one, and before opening a page measures its content streams and nested form XObjects through
   their whole filter chain (abbreviated names such as `/Fl` normalised as pypdf reads them; Flate
   inflated with an output cap) against `min(cap, PDF_CONTENT_BYTES)` (16 MiB); a stream it cannot
   measure (LZW, run-length, broken data) leaves that page unread. Extraction still runs in the

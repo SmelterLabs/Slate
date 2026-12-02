@@ -376,14 +376,18 @@ def add_revision(
     note: str | None,
     content_type: str | None = None,
     restored_from: int | None = None,
+    extracted: tuple[str | None, Any] | None = None,
 ) -> DocFile:
     """The next revision of a file doc. The previous one is stamped superseded and kept.
+    `extracted` is the (text, tables) already read from these same bytes (a restore).
 
     The file is read before the write lock is taken; its number is chosen under the lock,
     from the history as it stands then, so two uploads at once get consecutive numbers."""
     doc = _file_doc(session, doc_id)
     text = _note(note)
-    rev = revision_row(session, actor, doc.id, filename, data, content_type, 0, text, restored_from)
+    rev = revision_row(
+        session, actor, doc.id, filename, data, content_type, 0, text, restored_from, extracted
+    )
     _store_revision(session, actor, doc, rev)
     return rev
 
@@ -426,6 +430,8 @@ def restore_revision(session: Session, actor: Actor, doc_id: str, revision_no: i
         note=f"Restored revision {revision_no}",
         content_type=old.content_type,
         restored_from=revision_no,
+        # The same bytes were read when they were uploaded: not read a second time.
+        extracted=(old.text, old.tables_json) if old.text is not None else None,
     )
 
 
@@ -834,7 +840,8 @@ class _OverBudget(Exception):
 
 def _pdf_text(data: bytes) -> str:
     """Pages' text, within fixed limits on the work: `MAX_TEXT` characters, `MAX_PDF_PAGES`
-    pages, `PDF_SECONDS` of reading, and the inflated-byte cap. pypdf decodes each page's
+    pages, `PDF_SECONDS` of reading (checked between pages and at each piece of text inside
+    one), and the inflated-byte cap. pypdf decodes each page's
     content streams to read it, so they are measured first and pages past the budget are
     never opened; a page whose streams cannot be measured is skipped."""
     from pypdf import PdfReader
@@ -844,6 +851,13 @@ def _pdf_text(data: bytes) -> str:
     chars = 0
     remaining = min(_cap(), PDF_CONTENT_BYTES)
     deadline = time.monotonic() + PDF_SECONDS
+
+    def on_time(*_: Any) -> None:
+        # Called by pypdf for each piece of text: the deadline holds inside a page too, not
+        # only between pages (one page can hold all of a file's work).
+        if time.monotonic() >= deadline:
+            raise _OverBudget()
+
     for n, page in enumerate(reader.pages, 1):
         if n > MAX_PDF_PAGES or time.monotonic() >= deadline:
             break
@@ -852,7 +866,7 @@ def _pdf_text(data: bytes) -> str:
                 remaining -= _decoded_size(stream, remaining)
                 if remaining < 0:
                     raise _OverBudget()
-            text = page.extract_text() or ""
+            text = page.extract_text(visitor_text=on_time) or ""
         except _OverBudget:
             break
         except Exception:  # noqa: BLE001 - a broken page must not sink the upload

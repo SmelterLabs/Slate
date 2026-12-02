@@ -116,6 +116,15 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
 - **Gotcha:** a new table with an `item_id` or `list_id` column is filtered automatically; a new
   table scoped some other way (like chat's `channel`) needs its own criteria in `read_criteria` and
   a branch in `check_object`.
+- **One hop away.** `CommentReaction`, `AttachmentBlob`, `MessageReaction` and `MessageFile` have
+  no `item_id` or channel to classify by: `read_criteria` follows the hop to their comment,
+  attachment or message (an unsent chat file is its uploader's alone).
+- **Saved views.** `views._may_share`: a view's scope must exist and be visible to the caller
+  (404 otherwise), and a guest or list-limited token shares a view only in a list or section it
+  can edit; anywhere else, the workspace-wide Everything scope included, its view is saved as its
+  own (`shared: false`).
+- **A project's next step** (`sections.next_step_for`) is chosen among the cards the caller can
+  see, never chosen over all cards and dropped afterwards.
 - **Rows that act on their scope.** An automation runs as
   the system agent over everything in its scope, so `check_object` makes a restricted caller scope
   it to a list or section it can edit (`access.check_scope`); a workspace-wide rule needs
