@@ -242,7 +242,9 @@ List create, patch and read bodies carry `note_md`, `default_assignee_id`,
 changes record one `list.updated` event per field. The common item insert applies
 the list's enabled default assignee when none are supplied and merges default tags
 with the item's tags. The list supplies the assignee independently of the filer's
-visibility. The usual guest projection applies to the resulting item.
+visibility, except that a guest's card never gets a workspace agent this way (it stays
+unassigned: that agent would work from the guest's text). Guests cannot change a list's note or
+filing defaults (`lists.update_list`). The usual guest projection applies to the resulting item.
 With neither a list nor a parent, filing uses the workspace's `inbox_list_id`
 when the caller can edit that active work list. Owners and admins manage it through
 `GET /settings/inbox` and `PUT /settings/inbox`. Work queries share

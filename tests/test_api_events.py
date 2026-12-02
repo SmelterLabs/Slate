@@ -327,11 +327,17 @@ async def test_subscriber_that_overflows_resyncs_from_the_database(live, monkeyp
             await stream.event(timeout=0.3)
 
 
-async def test_since_zero_replays_everything(live):
+async def test_since_zero_replays_everything_the_reader_may_see(live):
+    """The replay is the event list: other accounts' personal events stay out of both."""
     reader = live.token("reader")
-    with live.Session() as s:
-        all_ids = list(s.scalars(select(Event.id).order_by(Event.id)))
     async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+        listed = await client.get(
+            f"{API}/events",
+            params={"since": "0", "limit": 1000},
+            headers={"Authorization": f"Bearer {reader}"},
+        )
+        all_ids = [e["id"] for e in listed.json()["events"]]
+        assert all_ids
         stream = await _open(
             client, stack, f"{API}/events/stream", params={"token": reader, "since": "0"}
         )

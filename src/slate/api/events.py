@@ -323,8 +323,9 @@ def _read_page(since: str, filters: Filters, gate: access.EventGate | None = Non
             _fresh(gate, mark)
             if gate.denied:
                 return []
-            if gate.access is not None:
-                access.attach(session, gate.access)
+            # Always bound, unrestricted callers too: an unbound replay skipped the personal-
+            # event filter and the webhook-address mask that `GET /events` applies.
+            access.attach(session, gate.reader)
         return read_events(session, since, filters, REPLAY_PAGE)
 
 
