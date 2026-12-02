@@ -289,7 +289,9 @@ class FinishIn(BaseModel):
     outcome: Literal[
         "done", "review", "later", "ask", "answered", "failed", "blocked", "release"
     ] = Field(
-        description="done completes it; review (with status: what to check) leaves a 'ready "
+        description="done completes it (where the workspace holds agent completions, the "
+        "card stays open, marked finished, until a person closes it); review (with "
+        "status: what to check) leaves a 'ready "
         "for review' badge for finished work to check and cannot carry questions; later "
         "keeps it yours with no badge until its due time (which must still be to come) runs "
         "you again; ask carries every question a person must answer or decide; answered "

@@ -269,6 +269,8 @@ def watch_verb(ev: Event) -> str:
         return f"changed {FIELD_WORDS.get(field, field.replace('_', ' '))}"
     if ev.type == "item.reported":
         after = ev.after_json if isinstance(ev.after_json, dict) else {}
+        if after.get("finished"):
+            return "finished; it stays open until you close it"
         return REPORT_WORDS.get(str(after.get("state")), "reported")
     return WATCH_VERBS.get(ev.type, "changed a task you watch")
 

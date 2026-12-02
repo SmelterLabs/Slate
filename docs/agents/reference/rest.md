@@ -2,7 +2,7 @@
 
 # REST reference
 
-244 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+246 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
@@ -34,7 +34,7 @@
 - [data](#data) (3)
 - [health](#health) (1)
 - [search](#search) (1)
-- [settings](#settings) (11)
+- [settings](#settings) (13)
 - [events](#events) (3)
 - [recurrences](#recurrences) (10)
 
@@ -1998,6 +1998,23 @@ Set or clear the workspace's default filing list (admin). Choose an active work 
 - Body: `InboxListSetting`: `inbox_list_id`\*
 - Returns: `200` [InboxListSetting](#inboxlistsetting)
 
+### `GET /settings/agent-done`
+
+Scope: `admin`
+
+Read whether an agent's finished card waits for a person's OK.
+
+- Returns: `200` [AgentDoneSetting](#agentdonesetting)
+
+### `PUT /settings/agent-done`
+
+Scope: `admin`
+
+Choose what an agent's `done` does (admin). With `hold`, the card stays open under a `review` flag marked `finished`, for the person who asked this turn, else the owner; that person closing the card is the OK. A status an agent sets directly is not held.
+
+- Body: `AgentDoneSetting`: `hold`\*
+- Returns: `200` [AgentDoneSetting](#agentdonesetting)
+
 ### `GET /settings/agents`
 
 Scope: `admin` · MCP: `slate_account agent_rules`
@@ -2526,6 +2543,10 @@ The fields of each response above (see `/openapi.json` for types).
 ### InboxListSetting
 
 `inbox_list_id`: string?
+
+### AgentDoneSetting
+
+`hold`: boolean
 
 ### AgentRulesOut
 

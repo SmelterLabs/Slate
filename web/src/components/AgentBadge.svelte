@@ -13,6 +13,7 @@
   import { board } from '../lib/store.svelte';
   import { task } from '../lib/task.svelte';
   import type { AgentFlag, Item } from '../lib/types';
+  import { OK_CLOSE } from '../lib/words';
   import Icon from './Icon.svelte';
   import RunNow from './RunNow.svelte';
 
@@ -43,6 +44,7 @@
 
 <span
   class="agent-badge state-{flag.state}"
+  class:finished={flag.state === 'review' && flag.finished}
   class:full
   class:stale
   class:waiting-me={waitingOnMe}
@@ -68,7 +70,17 @@
       >{/if}
   </span>
   {#if full && note}<span class="note">{note}</span>{/if}
-  {#if full && item && flag.state === 'review'}
+  {#if full && item && flag.state === 'review' && flag.finished}
+    <button
+      class="reviewed"
+      data-ok-close
+      title="{who} finished this card. Close it, or leave it open while you check, ask or change something."
+      onclick={(e) => {
+        e.stopPropagation();
+        void board.toggleComplete(item.id);
+      }}>{OK_CLOSE}</button
+    >
+  {:else if full && item && flag.state === 'review'}
     <button
       class="reviewed"
       data-mark-reviewed
@@ -135,6 +147,10 @@
   .state-review {
     --tone: var(--prio-high);
     --ink: var(--review-ink);
+  }
+  .state-review.finished {
+    --tone: var(--success);
+    --ink: var(--done-ink);
   }
   .state-failed {
     --tone: var(--muted);

@@ -13,6 +13,7 @@
   import { board } from '../../lib/store.svelte';
   import { task } from '../../lib/task.svelte';
   import type { AgentFlag, AskQuestion, ItemStanding } from '../../lib/types';
+  import { OK_CLOSE } from '../../lib/words';
   import Icon from '../Icon.svelte';
 
   type Wait = {
@@ -147,20 +148,24 @@
     </div>
   </div>
 {:else if review}
-  <div class="turn review" data-banner="review">
+  <div class="turn review" class:finished={flag?.finished} data-banner="review">
     <p class="wq-heading" data-review-check>{review.line}</p>
     <div class="wq-head wq-sub">
-      <Icon name="eye" size={13} />
-      <span>{who} finished and asks you to check</span>
+      <Icon name={flag?.finished ? 'check' : 'eye'} size={13} />
+      <span>{flag?.finished ? `${who} finished. Close it when you are happy with it` : `${who} finished and asks you to check`}</span>
       {@render meta()}
     </div>
     <div class="wq-actions">
+      {#if flag?.finished}
+        <button class="primary" data-ok-close onclick={() => board.toggleComplete(itemId)}>{OK_CLOSE}</button>
+      {:else}
       <button
         class="primary"
         data-mark-reviewed
         title="You've checked {who}'s work: clear Ready for review. Changing the card's status clears it too."
         onclick={() => task.clearAgentFlag(itemId)}>✓ Mark reviewed</button
       >
+      {/if}
     </div>
   </div>
 {/if}
@@ -179,6 +184,10 @@
   .turn.review {
     --tone: var(--prio-high);
     --ink: var(--review-ink);
+  }
+  .turn.review.finished {
+    --tone: var(--success);
+    --ink: var(--done-ink);
   }
   .wq-heading {
     margin: 0 0 4px;

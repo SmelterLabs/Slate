@@ -107,7 +107,8 @@ clients, the skill), `docs/chat.md` (chat), `docs/notifications.md` (push).
 - **Board:** `AgentBadge.svelte` (card and task window), `AgentsPage.svelte` at `#/agents` (a page,
   not a scope: `parseRoute` returns `page: 'agents'` and the selected scope is left alone), store
   `lib/agents.svelte.ts` fed by the board store's `#apply`. The badge dims a `working` flag older
-  than six hours. The badge offers **Mark reviewed** on a `review` flag (also in Needs you) and
+  than six hours. A `review` flag marked `finished` (a held done) reads "Finished" in green and offers
+  **✓ OK, close** (`board.toggleComplete`) in the task window and in Needs you. The badge offers **Mark reviewed** on any other `review` flag (also in Needs you) and
   **✕ Clear** on a `blocked` flag; both call `task.clearAgentFlag`, an `idle` report by the viewer
   with `comment: false`. Clear takes off the badge only and leaves the card's Waiting on field as
   it is; a blocked badge that waits on nobody also shows Run now.

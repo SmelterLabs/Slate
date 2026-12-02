@@ -284,7 +284,7 @@ def test_added_view_fields_follow_the_shared_project(client, alex, world, who):
     assert views[card_id]["standing"]["move_id"] != world["agent"]["id"]
     assert not views[card_id]["stalled"] and not views[card_id]["later"]
     assert views[card_id]["parked_until"] is None and views[card_id]["parked_note"] is None
-    for path in ("/settings/inbox", "/health"):
+    for path in ("/settings/inbox", "/settings/agent-done", "/health"):
         _ok(client.get(f"{API}{path}", headers=headers), 403)
     _ok(client.get(f"{API}/today/sweep", headers=headers))
     prefs = _ok(client.get(f"{API}/me", headers=headers))["prefs"]

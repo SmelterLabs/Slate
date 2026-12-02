@@ -355,6 +355,9 @@ class Item(Base):
     # Where the agent is working (its chat, session or PR), shown as "Open" on the badge.
     # Set by a report or heartbeat with `url`, cleared with the flag.
     agent_url: Mapped[str | None] = mapped_column(String(2000))
+    # True on a `review` flag that is an agent's `done` held open for a person's OK
+    # (service/reports.py `holds_done`); null otherwise.
+    agent_finished: Mapped[bool | None] = mapped_column(Boolean)
     # The last "Run now" (item.run_requested) not yet taken: lets an agent take a task whose run
     # time has not come. Cleared by the take (service/work.py).
     run_requested_at: Mapped[datetime | None] = mapped_column(UTCDateTime)

@@ -259,6 +259,8 @@ export interface AgentFlag {
   progress?: number | null;
   /** Where the agent is working (its chat, session or PR): the badge's Open link. */
   url?: string | null;
+  /** On a review: the agent finished and the card is held open for a person's OK (closing it). */
+  finished?: boolean | null;
 }
 
 /** An agent's own session for a task in its runtime: opaque to Slate. */

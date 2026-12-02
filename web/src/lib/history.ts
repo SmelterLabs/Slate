@@ -201,7 +201,7 @@ export function verb(ev: SlateEvent, ctx: HistoryContext): string {
     }
     case 'item.reported': {
       // An agent's report; the note itself arrives as the comment beside it.
-      const r = obj(ev.after) as { state?: string; progress?: unknown };
+      const r = obj(ev.after) as { state?: string; progress?: unknown; finished?: boolean };
       const shown = shownProgress(r.progress);
       const pct = shown != null ? ` (${shown}%)` : '';
       switch (r.state) {
@@ -210,7 +210,7 @@ export function verb(ev: SlateEvent, ctx: HistoryContext): string {
         case 'blocked':
           return `is blocked on this${pct}`;
         case 'review':
-          return `marked this ready for review${pct}`;
+          return r.finished ? 'finished this; it stays open for a person to close' : `marked this ready for review${pct}`;
         case 'failed':
           return `could not run${why((r as { note?: string }).note)}`;
         case 'done':

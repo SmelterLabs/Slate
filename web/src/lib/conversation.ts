@@ -6,7 +6,7 @@
 
 import type { Account, AgentFlag, Comment, Item, SlateEvent } from './types';
 import type { Row } from './activity';
-import { waitingOn } from './words';
+import { FINISHED, waitingOn } from './words';
 import { PICKUP_WAIT_MS } from './pickup';
 
 /** Is this comment part of a conversation with an agent? */
@@ -61,6 +61,7 @@ export function badgeLabel(
     if (item.waiting_on_account_id) return waitingOn(nameOf(item.waiting_on_account_id));
     if (item.open_asks?.includes(flag.by)) return 'Answered';
   }
+  if (flag.state === 'review' && flag.finished) return FINISHED;
   return labels[flag.state] ?? flag.state;
 }
 

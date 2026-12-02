@@ -114,7 +114,8 @@ EVENT_DOCS: dict[str, str] = {
     "now (`after.lines` = `[{at, text}]`). It has no `id`, reaches only `/events/stream`, and "
     "is never replayed, polled or kept in history.",
     "item.reported": "An agent reported on an item: working, blocked, review, failed, done or "
-    "idle (`after` = the report, with `url` = where the agent is working; `thread` = its own "
+    "idle (`after` = the report, with `url` = where the agent is working; `finished` = true "
+    "on a review that is a done held open for a person's OK; `thread` = its own "
     "session `{ref, url}` when new or changed; `waiting_on` = who a blocked report waits on, "
     "`again` true when it already waited on them, which makes this report their inbox "
     "`waiting` entry; `questions` is the structured list for an ask of a person, `question` "
@@ -315,7 +316,8 @@ EVENT_DOCS: dict[str, str] = {
     "push.unsubscribed": "A device unsubscribed from push.",
     "push.expired": "A push subscription was dropped after the push service refused it.",
     "settings.changed": "A workspace setting changed. `field` is its key "
-    "(`agents.denied`, `inbox_list_id`, or `ai.config`), and `before`/`after` are its values.",
+    "(`agents.denied`, `agents.hold_done`, `inbox_list_id`, or `ai.config`), and "
+    "`before`/`after` are its values.",
 }
 
 _EVENT_RE = re.compile(r"^[a-z]+(_[a-z]+)*\.[a-z]+(_[a-z]+)*$")
@@ -329,6 +331,7 @@ _NOT_EVENTS = {
     "index.html",
     "build.json",
     "agents.denied",  # agent_rules.KEY, a workspace_settings key
+    "agents.hold_done",  # reports.HOLD_DONE_KEY, a workspace_settings key
     "ai.config",  # ai_settings.KEY, a workspace_settings key
     "models_cache.json",  # local CLI model cache filename
 }

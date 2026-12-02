@@ -4,6 +4,7 @@
 //   another task has to finish  -> "Depends on"
 //   an agent stopped, named nobody -> "Agent blocked"
 //   an agent says the work is done -> "Ready for review"
+//   an agent finished and the workspace holds the card for a person's OK -> "Finished"
 //   an agent's run broke        -> "Could not run"
 // The person field in the task window keeps its label "Waiting on"; the dependency picker says
 // "Depends on". What leaving the board does is said once, here, and shown when you press it.
@@ -13,6 +14,8 @@ import type { Account } from './types';
 export const DEPENDS_ON = 'Depends on';
 export const AGENT_BLOCKED = 'Agent blocked';
 export const READY_FOR_REVIEW = 'Ready for review';
+export const FINISHED = 'Finished';
+export const OK_CLOSE = '✓ OK, close';
 export const COULD_NOT_RUN = 'Could not run';
 export const STALLED = 'Stalled';
 

@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from slate.api.auth import AdminAuth, DbSession
 from slate.db import release
-from slate.service import agent_rules, ai_settings, aiadd, lists
+from slate.service import agent_rules, ai_settings, aiadd, lists, reports
 
 router = APIRouter(tags=["settings"])
 
@@ -41,6 +41,14 @@ class InboxListSetting(BaseModel):
     model_config = ConfigDict(extra="forbid")
     inbox_list_id: str | None = Field(
         description="Inbox list id, or null to require a list when filing"
+    )
+
+
+class AgentDoneSetting(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    hold: bool = Field(
+        description="True: an agent's done leaves the card open, marked finished, until a "
+        "person closes it. False: an agent's done closes the card"
     )
 
 
@@ -155,6 +163,21 @@ def set_inbox_list(body: InboxListSetting, auth: AdminAuth, session: DbSession) 
     """Set or clear the workspace's default filing list (admin). Choose an active work list
     you can file in."""
     lists.set_inbox_list(session, auth.actor, body.inbox_list_id)
+    return body
+
+
+@router.get("/settings/agent-done", response_model=AgentDoneSetting)
+def get_agent_done(_: AdminAuth, session: DbSession) -> AgentDoneSetting:
+    """Read whether an agent's finished card waits for a person's OK."""
+    return AgentDoneSetting(hold=reports.holds_done(session))
+
+
+@router.put("/settings/agent-done", response_model=AgentDoneSetting)
+def set_agent_done(body: AgentDoneSetting, auth: AdminAuth, session: DbSession) -> AgentDoneSetting:
+    """Choose what an agent's `done` does (admin). With `hold`, the card stays open under a
+    `review` flag marked `finished`, for the person who asked this turn, else the owner; that
+    person closing the card is the OK. A status an agent sets directly is not held."""
+    reports.set_hold_done(session, auth.actor, body.hold)
     return body
 
 
