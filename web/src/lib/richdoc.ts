@@ -28,7 +28,7 @@ export function isBlockNode(n: Node): boolean {
 function mark(inner: string, open: string, close = open): string {
   if (!inner.trim()) return inner;
   const lead = /^\s*/.exec(inner)![0];
-  const trail = /\s*$/.exec(inner)![0];
+  const trail = inner.slice(inner.trimEnd().length);
   return `${lead}${open}${inner.trim()}${close}${trail}`;
 }
 
@@ -114,7 +114,7 @@ function inlineNode(n: Node): string {
 function tidy(text: string): string {
   return text
     .split('\n')
-    .map((l) => l.replace(/\s+$/, ''))
+    .map((l) => l.trimEnd())
     .filter((l, i, all) => l.trim() || (i > 0 && i < all.length - 1 && all[i - 1].trim()))
     .join('\n')
     .replace(/\n{2,}/g, '\n')
@@ -319,7 +319,7 @@ export function editorMarkdown(root: HTMLElement, drawn: Drawn[], original: stri
   }
   flushRun();
   if (!changed && used.size === drawn.length) return out;
-  const body = out.replace(/\s+$/, '');
+  const body = out.trimEnd();
   return body + (original.endsWith('\n') && body ? '\n' : '');
 }
 

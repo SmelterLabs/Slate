@@ -9,7 +9,7 @@
 // point at an uploaded doc file carry `data-file` instead of `src`: the page fetches them with
 // the bearer token (lib/docs.svelte.ts `fileUrl`).
 
-import { FILE_URL, HEADING, escape, renderBlocks, renderInline, safeColor, type Block, type Keep } from './mdcore';
+import { FILE_URL, escape, heading, renderBlocks, renderInline, safeColor, type Block, type Keep } from './mdcore';
 
 export { escape, type Block };
 
@@ -25,7 +25,7 @@ export function slug(text: string): string {
   return (
     text
       .toLowerCase()
-      .replace(/<[^>]+>/g, '')
+      .replace(/<[^<>]+>/g, '')
       .replace(/&[a-z#0-9]+;/g, '')
       .replace(/[^\p{L}\p{N}]+/gu, '-')
       .replace(/^-+|-+$/g, '') || 'section'
@@ -106,14 +106,14 @@ export function headings(src: string): Heading[] {
       fenced = !fenced;
       return;
     }
-    const m = fenced ? null : HEADING.exec(line);
-    if (!m || !m[2]) return;
-    const base = slug(m[2]);
+    const m = fenced ? null : heading(line);
+    if (!m || !m[1]) return;
+    const base = slug(m[1]);
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
     out.push({
-      level: m[1].length,
-      text: m[2].replace(/\[\[(task|doc):[0-9A-Za-z]{12}\]\]/g, '…').replace(/[*_`~]/g, ''),
+      level: m[0],
+      text: m[1].replace(/\[\[(task|doc):[0-9A-Za-z]{12}\]\]/g, '…').replace(/[*_`~]/g, ''),
       id: `h-${n > 1 ? `${base}-${n}` : base}`,
       line: i,
     });
