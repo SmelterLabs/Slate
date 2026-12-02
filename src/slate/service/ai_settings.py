@@ -401,6 +401,31 @@ def _redacted(cfg: ResolvedAI) -> dict[str, Any]:
     }
 
 
+def _host(url: str) -> str:
+    return urllib.parse.urlsplit(url).hostname or ""
+
+
+def _for_event(cfg: ResolvedAI) -> dict[str, Any]:
+    """What a `settings.changed` event keeps of the AI settings. Every member reads that event,
+    so it holds an address's host only and whether an account is connected, not which."""
+    shown = _redacted(cfg)
+    shown["url"] = _host(cfg.url)
+    shown["backup"] = {**shown["backup"], "url": _host(cfg.backup.url if cfg.backup else "")}
+    shown.pop("oauth_account")
+    return shown
+
+
+def _clean_url(url: Any, what: str = "url") -> str:
+    url = str(url).strip()[:500]
+    if url and not re.match(r"^https?://", url, re.I):
+        raise Invalid(f"{what} must start with http:// or https://")
+    if url and "@" in urllib.parse.urlsplit(url).netloc:
+        raise Invalid(
+            f"{what} must not carry a user name or password; enter the key in its own box"
+        )
+    return url
+
+
 def view(session: Session) -> dict[str, Any]:
     """Admin-safe view of AI settings (never exposes plaintext credentials)."""
     cfg = resolve(session)
@@ -445,7 +470,7 @@ def _load_raw(session: Session) -> dict[str, Any]:
 def save(session: Session, actor: Actor, changes: dict[str, Any]) -> dict[str, Any]:
     """Update workspace AI settings, encrypting any API key with SLATE_SECRET_KEY."""
     require_admin_person(session, actor)
-    before = _redacted(resolve(session))
+    before = _for_event(resolve(session))
     raw = _load_raw(session)
     if not raw.get("host_id"):
         raw["host_id"] = str(uuid.uuid4())
@@ -463,9 +488,7 @@ def save(session: Session, actor: Actor, changes: dict[str, Any]) -> dict[str, A
     if "model" in changes and changes["model"] is not None:
         raw["model"] = str(changes["model"]).strip()[:200]
     if "url" in changes and changes["url"] is not None:
-        url = str(changes["url"]).strip()[:500]
-        if url and not re.match(r"^https?://", url, re.I):
-            raise Invalid("url must start with http:// or https://")
+        url = _clean_url(changes["url"])
         if url != (raw.get("url") or ""):
             # A saved key goes only to the address it was entered for: a new address needs it
             # entered again (in this same save).
@@ -501,9 +524,7 @@ def save(session: Session, actor: Actor, changes: dict[str, Any]) -> dict[str, A
             if "model" in b_in and b_in["model"] is not None:
                 b_raw["model"] = str(b_in["model"]).strip()[:200]
             if "url" in b_in and b_in["url"] is not None:
-                b_url = str(b_in["url"]).strip()[:500]
-                if b_url and not re.match(r"^https?://", b_url, re.I):
-                    raise Invalid("backup url must start with http:// or https://")
+                b_url = _clean_url(b_in["url"], "backup url")
                 if b_url != (b_raw.get("url") or ""):
                     b_raw.pop("api_key_enc", None)
                 b_raw["url"] = b_url
@@ -526,7 +547,7 @@ def save(session: Session, actor: Actor, changes: dict[str, Any]) -> dict[str, A
             row = WorkspaceSetting(key=KEY)
             session.add(row)
         row.value_json = raw
-        after = _redacted(_from_raw(raw))
+        after = _for_event(_from_raw(raw))
         cx.record("settings.changed", field=KEY, before=before, after=after, covers=[row])
     return view(session)
 
@@ -534,7 +555,8 @@ def save(session: Session, actor: Actor, changes: dict[str, Any]) -> dict[str, A
 # --- Sign in with ChatGPT (OpenAI OAuth 2.0 + PKCE dynamic_agent_client) --------------------
 
 _PENDING_LOCK = threading.Lock()
-_PENDING_OAUTH: dict[str, tuple[str, str, float]] = {}  # state -> (verifier, host_id, created_at)
+# state -> (verifier, host_id, created_at, the admin who started it)
+_PENDING_OAUTH: dict[str, tuple[str, str, float, str]] = {}
 _OAUTH_TTL = 900.0
 _MAX_PENDING = 32
 
@@ -577,7 +599,7 @@ def oauth_start(session: Session, actor: Actor) -> dict[str, str]:
         while len(_PENDING_OAUTH) >= _MAX_PENDING:
             oldest = min(_PENDING_OAUTH, key=lambda k: _PENDING_OAUTH[k][2])
             _PENDING_OAUTH.pop(oldest, None)
-        _PENDING_OAUTH[state] = (verifier, host_id, now)
+        _PENDING_OAUTH[state] = (verifier, host_id, now, actor.account_id)
 
     params = {
         "response_type": "code",
@@ -630,10 +652,14 @@ def oauth_complete(
         raise Invalid("SLATE_SECRET_KEY must be set on the server to store OAuth credentials")
     code, st = _extract_code_and_state(callback, state)
     with _PENDING_LOCK:
-        entry = _PENDING_OAUTH.pop(st, None)
+        entry = _PENDING_OAUTH.get(st)
+        if entry is not None and entry[3] == actor.account_id:
+            _PENDING_OAUTH.pop(st)
+        else:
+            entry = None  # unknown, or started by another admin: theirs to finish
     if entry is None or time.monotonic() - entry[2] > _OAUTH_TTL:
         raise Invalid("sign-in session expired or unknown; click Sign in with ChatGPT again")
-    verifier, host_id, _ = entry
+    verifier, host_id, _, _ = entry
 
     raw = _load_raw(session)
     existing_oauth = _decrypt_json(raw.get("oauth_enc")) or {}
@@ -668,7 +694,7 @@ def oauth_complete(
         "email": _jwt_email(tok.get("id_token")) or existing_oauth.get("email"),
     }
 
-    before = _redacted(resolve(session))
+    before = _for_event(resolve(session))
     raw["host_id"] = host_id
     raw["enabled"] = True
     raw["provider"] = "chatgpt-oauth"
@@ -682,7 +708,7 @@ def oauth_complete(
             row = WorkspaceSetting(key=KEY)
             session.add(row)
         row.value_json = raw
-        after = _redacted(_from_raw(raw))
+        after = _for_event(_from_raw(raw))
         cx.record("settings.changed", field=KEY, before=before, after=after, covers=[row])
     return view(session)
 
@@ -690,7 +716,7 @@ def oauth_complete(
 def oauth_disconnect(session: Session, actor: Actor) -> dict[str, Any]:
     """Remove stored ChatGPT OAuth credentials."""
     require_admin_person(session, actor)
-    before = _redacted(resolve(session))
+    before = _for_event(resolve(session))
     raw = _load_raw(session)
     raw.pop("oauth_enc", None)
     with apply_change(session, actor) as cx:
@@ -699,13 +725,14 @@ def oauth_disconnect(session: Session, actor: Actor) -> dict[str, Any]:
             row = WorkspaceSetting(key=KEY)
             session.add(row)
         row.value_json = raw
-        after = _redacted(_from_raw(raw))
+        after = _for_event(_from_raw(raw))
         cx.record("settings.changed", field=KEY, before=before, after=after, covers=[row])
     return view(session)
 
 
 def refresh_chatgpt_token(oauth: dict[str, Any]) -> dict[str, Any]:
-    """Refresh an expired ChatGPT OAuth token in memory (caller persists if desired)."""
+    """The sign-in with a usable access token: `oauth` itself while its token is good, else a
+    refreshed one, which is also stored (`_keep_refreshed`)."""
     refresh_token = str(oauth.get("refresh_token") or "").strip()
     if not refresh_token:
         return oauth
@@ -722,12 +749,34 @@ def refresh_chatgpt_token(oauth: dict[str, Any]) -> dict[str, Any]:
         r = client.post(OPENAI_TOKEN_URL, data=form)
         r.raise_for_status()
         tok = r.json()
-    return {
+    fresh = {
         **oauth,
         "access_token": str(tok.get("access_token") or oauth.get("access_token") or ""),
         "refresh_token": str(tok.get("refresh_token") or refresh_token),
         "expires_at": int(time.time()) + max(60, int(tok.get("expires_in") or 3600) - 60),
     }
+    _keep_refreshed(refresh_token, fresh)
+    return fresh
+
+
+def _keep_refreshed(used: str, fresh: dict[str, Any]) -> None:
+    """Store a refreshed ChatGPT token, so the next call starts from it: a provider that
+    rotates refresh tokens may end the sign-in when an old one is used again. Only while the
+    stored sign-in is still the one that was refreshed (not replaced or removed meanwhile)."""
+    from slate import db
+    from slate.service.due import system_actor
+
+    with db.SessionLocal() as session:
+        row = session.get(WorkspaceSetting, KEY)
+        raw = dict(row.value_json) if row is not None and isinstance(row.value_json, dict) else {}
+        stored = _decrypt_json(raw.get("oauth_enc")) or {}
+        if stored.get("refresh_token") != used:
+            return
+        shown = _for_event(_from_raw(raw))
+        raw["oauth_enc"] = crypto.encrypt(json.dumps(fresh), aad=KEY)
+        with apply_change(session, system_actor(session)) as cx:
+            row.value_json = raw
+            cx.record("settings.changed", field=KEY, before=shown, after=shown, covers=[row])
 
 
 # --- Live model discovery -------------------------------------------------------------------
