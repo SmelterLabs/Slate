@@ -509,7 +509,8 @@ def test_today_groups_and_sorts(client, alex, todo, make_account):
             priority="urgent",
         )
         _item(client, agent, todo["id"], "tomorrow", due_at="2026-10-24")
-        waiting = _item(client, agent, todo["id"], "ask alex", waiting_on_account_id="alex")
+        # A person files the card that waits on a person (an agent would ask instead).
+        waiting = _item(client, alex, todo["id"], "ask alex", waiting_on_account_id="alex")
         _item(client, agent, todo["id"], "ask agent", waiting_on_account_id="agent")
         done = _item(client, agent, todo["id"], "finished", due_at="2026-10-22", status="done")
         archived = _item(client, agent, todo["id"], "gone", due_at="2026-10-22")
