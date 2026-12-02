@@ -324,7 +324,9 @@ def test_saved_views_follow_their_scope(client, alex, world):
     assert g.get(f"{API}/views/{secret_view}").status_code == 404
     assert g.get(f"{API}/views/{priv_view}").status_code == 404
     assert g.get(f"{API}/views/{ws_view}").status_code == 404
-    assert len(client.get(f"{API}/views", headers=alex).json()) == 6 + len(SEED_VIEWS)
+    # The guest's workspace-wide view is the guest's alone: it is no tab on a member's board.
+    mine = {v["id"] for v in client.get(f"{API}/views", headers=alex).json()}
+    assert own not in mine and len(mine) == 5 + len(SEED_VIEWS)
 
 
 def test_doc_tags_follow_the_doc(client, alex, world, db):
@@ -355,6 +357,54 @@ def test_doc_tags_follow_the_doc(client, alex, world, db):
         ).all()
         != []
     )
+
+
+def test_rows_one_hop_from_a_hidden_task_or_message_are_hidden(client, alex, world, db):
+    """Reactions, attachment bytes and chat files carry no item or channel of their own; the
+    read filter follows the one hop to their comment, attachment or message."""
+    from slate.models import AttachmentBlob, CommentReaction, MessageFile, MessageReaction
+
+    g = world["guest"]
+    item = client.post(
+        f"{API}/items", json={"list_id": world["secret"]["id"], "title": "Hidden"}, headers=alex
+    ).json()
+    comment = client.post(
+        f"{API}/items/{item['id']}/comments", json={"body_md": "note"}, headers=alex
+    ).json()
+    client.post(
+        f"{API}/comments/{comment['id']}/reactions", json={"emoji": "👍"}, headers=alex
+    ).raise_for_status()
+    client.post(
+        f"{API}/items/{item['id']}/attachments",
+        params={"filename": "a.txt"},
+        content=b"secret bytes",
+        headers={**alex, "Content-Type": "text/plain"},
+    ).raise_for_status()
+    channel = f"list:{world['secret']['id']}"
+    up = client.post(
+        f"{API}/channels/{channel}/files",
+        params={"filename": "c.txt"},
+        content=b"chat bytes",
+        headers={**alex, "Content-Type": "text/plain"},
+    )
+    assert up.status_code == 201, up.text
+    msg = client.post(
+        f"{API}/channels/{channel}/messages",
+        json={"body_md": "see file", "file_ids": [up.json()["id"]]},
+        headers=alex,
+    )
+    assert msg.status_code == 201, msg.text
+    client.post(
+        f"{API}/messages/{msg.json()['id']}/reactions", json={"emoji": "👍"}, headers=alex
+    ).raise_for_status()
+
+    guest = db.get(Account, world["guest_id"])
+    found = access.compute(db, guest, db.get(Token, g.get(f"{API}/me").json()["token_id"]))
+    access.attach(db, found)
+    for model in (CommentReaction, AttachmentBlob, MessageFile, MessageReaction):
+        assert db.scalars(select(model)).all() == [], model.__name__
+        everything = db.scalars(select(model).execution_options(slate_unfiltered=True)).all()
+        assert everything != [], model.__name__
 
 
 # --- 4. Watchers and reminders are self-only below edit -------------------------------------
