@@ -529,11 +529,18 @@ def _check_archive(data: bytes) -> None:
                 raise ValueError(f"{info.filename} inflates {MAX_INFLATE_RATIO}x or more")
         seen = 0
         for info in archive.infolist():
+            xml = info.filename.lower().endswith((".xml", ".rels"))
             with archive.open(info) as source:
+                head = b""
                 while chunk := source.read(64 * 1024):
                     seen += len(chunk)
                     if seen > cap:
                         raise ValueError(f"the package inflates to over {cap} bytes")
+                    if xml and len(head) < 4096:
+                        head += chunk[: 4096 - len(head)]
+            # OOXML never declares a DOCTYPE; one here exists to define entities (expansion).
+            if xml and b"<!doctype" in head.lower():
+                raise ValueError(f"{info.filename} declares a DOCTYPE, which OOXML never does")
 
 
 _TEXT_EXT = re.compile(
