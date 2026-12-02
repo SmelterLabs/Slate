@@ -26,7 +26,7 @@ from slate.models import (
     WorkspaceSetting,
     utcnow,
 )
-from slate.service import sections
+from slate.service import guests, sections
 from slate.service.colors import clean_color
 from slate.service.core import Actor, Change, apply_change
 from slate.service.errors import Conflict, Forbidden, Invalid, NotFound
@@ -355,6 +355,9 @@ def update_list(
     becomes a task list at any time, its documents stay where they are."""
     lst = get_list(session, list_id)
     filing = _checked_filing(filing)
+    if filing and guests.is_guest(session, actor.account_id):
+        # The note and defaults steer every agent that files or works in this list.
+        raise Forbidden("guests cannot change a list's note or filing defaults")
     if kind is not None:
         kind = _kind(kind)
         if kind == "drawer" and lst.kind != "drawer":

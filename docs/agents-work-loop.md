@@ -116,7 +116,10 @@ clients, the skill), `docs/chat.md` (chat), `docs/notifications.md` (push).
 
 A task returned by `POST /work/next` or `slate_work next` includes the text
 `brief` also available from `GET /items/{id}/brief`. The task's list note appears
-at the start of the rules under “This list:” when set. Check-in lists carry
+at the start of the rules under “This list:” when set. When a project guest filed or edited the
+card (an `item.created`, `item.updated` or `checklist.*` event by a guest), the title, body,
+acceptance and checklists are quoted line by line (`> `) under a line naming the guest, as
+information rather than instructions; comments are always quoted with their author. Check-in lists carry
 `note_md`, `kind` and `reference` alongside their identifiers and names, so an
 agent can identify a work list and read its note before filing. Filing without
 a list or parent uses the configured inbox list when the caller can edit it

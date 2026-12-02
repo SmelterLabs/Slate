@@ -100,13 +100,13 @@ def test_own_reconcile_wakes_the_runner_for_a_waiting_ask(client, alex, todo, ma
         "after": ev.after_json,
     }
     me = SimpleNamespace(id=account["id"], handle="worker")
-    out = checkin._judge(SimpleNamespace(access=None), me, False, payload, set())
+    out = checkin._judge(SimpleNamespace(access=None, reader=None), me, False, payload, set())
     assert any(m.event == "work" for m in out), out
 
     assert payload["after"]["expired"] is True
 
     # An ordinary finish, or a reconcile giving back a live grant, never wakes it (no loop).
-    gate = SimpleNamespace(access=None)
+    gate = SimpleNamespace(access=None, reader=None)
     for after in ({"reconciled": False}, {"expired": False}):
         other = {**payload, "after": {**payload["after"], **after}}
         assert not any(m.event == "work" for m in checkin._judge(gate, me, False, other, set()))

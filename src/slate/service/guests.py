@@ -86,9 +86,9 @@ def may_reach(session: Session, actor_id: str | None, target: Account | None) ->
 
 def refuse(session: Session, actor_id: str | None, target: Account | None) -> None:
     if not may_reach(session, actor_id, target):
+        # Not named: a guest sees no trace of a workspace agent, error messages included.
         raise Forbidden(
-            f"{target.display_name} works for this workspace's members; ask the project's "
-            "agent instead"
+            "that agent works for this workspace's members; ask the project's agent instead"
         )
 
 

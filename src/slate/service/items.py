@@ -50,7 +50,7 @@ from slate.service import lists as lists_svc
 from slate.service import tags as tags_svc
 from slate.service import trash as trash_svc
 from slate.service.core import Actor, Change, apply_change, event_payload
-from slate.service.errors import ExternalRefTaken, Invalid, NotFound
+from slate.service.errors import Conflict, ExternalRefTaken, Invalid, NotFound
 
 UNDO_WINDOW = timedelta(minutes=10)
 STALE_PUSHES = 3
@@ -133,7 +133,7 @@ def _claim_ref(session: Session, ref: str | None, item_id: str | None = None) ->
 
     with access.unrestricted(session):
         stmt = (
-            select(Item.id, Item.trashed_at, Item.archived_at, Status.kind)
+            select(Item.id, Item.trashed_at, Item.archived_at, Status.kind, Item.list_id)
             .outerjoin(Status, Status.id == Item.status_id)
             .where(Item.external_ref == ref)
         )
@@ -142,7 +142,11 @@ def _claim_ref(session: Session, ref: str | None, item_id: str | None = None) ->
         row = session.execute(stmt.limit(1)).first()
     if row is None:
         return
-    existing, trashed_at, archived_at, kind = row
+    existing, trashed_at, archived_at, kind, list_id = row
+    caller = access.current(session)
+    if caller is not None and caller.list_level(list_id) < access.VIEW:
+        # The card is in a list this caller cannot see: say only that the reference is taken.
+        raise Conflict("external_ref is already used by a card you cannot see")
     if trashed_at is not None:
         state = "trashed"
     elif archived_at is not None:
@@ -849,7 +853,11 @@ def _insert(cx: Change, item: Item, fields: Mapping[str, Any]) -> Item:
         # This choice belongs to the list. Restore the caller's scope before writing.
         with access.unrestricted(session):
             account = session.get(Account, lst.default_assignee_id, populate_existing=True)
-        if lists_svc.valid_default_assignee(account):
+        # A guest's card does not go to a workspace agent: that agent would then work from text
+        # the guest wrote, the steering a guest is otherwise refused. It stays unassigned.
+        if lists_svc.valid_default_assignee(account) and guests.may_reach(
+            session, cx.actor.account_id, account
+        ):
             default = account
     tags = [*(fields.get("tags") or []), *lst.default_tags]
     _claim_ref(session, item.external_ref)
