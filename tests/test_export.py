@@ -105,10 +105,13 @@ def test_export_unknown_scope_is_404(client, alex):
     assert r.status_code == 422
 
 
-def test_backup_download_is_for_admins(client, alex, todo, make_account, tmp_path):
+def test_backup_download_is_for_the_owner(client, alex, todo, make_account, tmp_path):
     _, agent = make_account("agent", scopes=("write",))
+    admin, admin_hdr = make_account("pat", scopes=("admin",), kind="person")
+    client.patch(f"{API}/accounts/{admin['id']}", json={"role": "admin"}, headers=alex)
     new_item(client, alex, todo, title="Backed up")
     assert client.get(f"{API}/admin/backup", headers=agent).status_code == 403
+    assert client.get(f"{API}/admin/backup", headers=admin_hdr).status_code == 403
     r = client.get(f"{API}/admin/backup", headers=alex)
     assert r.status_code == 200, r.text
     assert r.headers["content-type"] == "application/vnd.sqlite3"

@@ -488,6 +488,9 @@ MAX_TABLE_SHEETS = 64
 # reading the cells out produces; this does. Past the budget the tables are cut short.
 MAX_CELL = 1_000
 MAX_TABLE_CHARS = 4_000_000
+# Cells kept in all of a revision's tables, empty ones included: a sparse sheet whose last cell
+# sits far out cost nothing against the character budget yet filled millions of empty cells.
+MAX_TABLE_CELLS = 400_000
 # A PDF is read for at most this many pages and seconds, and at most PDF_CONTENT_BYTES of
 # decoded page content (pypdf parses about a megabyte a second in pure Python, and the
 # deadline is only checked between pages), whatever its streams claim to weigh.
@@ -582,16 +585,18 @@ class _Budget:
 
     def __init__(self) -> None:
         self.left = MAX_TABLE_CHARS
+        self.cells_left = MAX_TABLE_CELLS
 
     def cells(self, values: Any) -> list[str] | None:
-        """One row's cells, each cut to `MAX_CELL`; None once the budget is spent."""
-        if self.left <= 0:
+        """One row's cells, each cut to `MAX_CELL`; None once either budget is spent."""
+        if self.left <= 0 or self.cells_left <= 0:
             return None
         out = []
         for v in values:
             cell = "" if v is None else str(v)[:MAX_CELL]
             self.left -= len(cell)
             out.append(cell)
+        self.cells_left -= len(out)
         return out
 
 
@@ -620,7 +625,7 @@ def _xlsx_sheets(data: bytes) -> list[tuple[str, list[list[str]]]]:
     wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=False)
     out: list[tuple[str, list[list[str]]]] = []
     for ws in wb.worksheets[:MAX_TABLE_SHEETS]:
-        if budget.left <= 0:
+        if budget.left <= 0 or budget.cells_left <= 0:
             break
         rows: list[list[str]] = []
         for row in ws.iter_rows(

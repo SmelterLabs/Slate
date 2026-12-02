@@ -36,6 +36,7 @@
   let confirm = $state<string | null>(null); // item id, or 'empty'
   let busy = $state(false);
   const admin = $derived(!!board.me?.scopes.includes('admin'));
+  const owner = $derived(admin && board.me?.account.role === 'owner' && board.me?.account.kind === 'person');
 
   async function load(which: Tab) {
     if (which === 'lists') {
@@ -163,8 +164,8 @@
       <button class="secondary" onclick={() => save(exportPath('csv'), 'slate-everything.csv')}
         ><Icon name="download" size={14} /> Export CSV</button
       >
-      {#if admin}
-        <button class="secondary" title="A copy of the whole database (admins)" onclick={() => save('/admin/backup', 'slate-backup.db')}
+      {#if owner}
+        <button class="secondary" title="A copy of the whole database (the owner)" onclick={() => save('/admin/backup', 'slate-backup.db')}
           ><Icon name="download" size={14} /> Backup</button
         >
       {/if}

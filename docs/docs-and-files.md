@@ -319,7 +319,8 @@ list. The same tree also holds **file docs**.
   cap) rather than `_check_archive`. Cells read out of a
   table are cut to `MAX_CELL` (1,000) characters and all of a revision's tables share one
   `MAX_TABLE_CHARS` (4 M) budget, because every cell of a workbook may point at one long shared
-  string; the searchable text is written up to `MAX_TEXT` and no further. `_pdf_text` reads at
+  string, and one `MAX_TABLE_CELLS` (400,000) count that empty cells use up too (a sparse sheet
+  would otherwise fill millions of empty cells for free); the searchable text is written up to `MAX_TEXT` and no further. `_pdf_text` reads at
   most `MAX_PDF_PAGES` (300) pages, stops at a `PDF_SECONDS` (15 s) deadline checked between
   pages, and before opening a page measures its content streams and nested form XObjects through
   their whole filter chain (abbreviated names such as `/Fl` normalised as pypdf reads them; Flate

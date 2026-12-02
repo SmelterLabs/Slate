@@ -235,3 +235,13 @@ def test_ordinary_tables_are_kept_whole():
     text, tables = doc_compare.extract("q.csv", "text/csv", b"item,price\nbolt,0.25\n")
     assert tables == [["q.csv", [["item", "price"], ["bolt", "0.25"]]]]
     assert "bolt" in text
+
+
+def test_empty_cells_count_against_the_table_budget():
+    from slate.service import doc_files
+
+    budget = doc_files._Budget()
+    rows = 0
+    while budget.cells([None] * doc_files.MAX_TABLE_COLS) is not None:
+        rows += 1
+    assert rows * doc_files.MAX_TABLE_COLS <= doc_files.MAX_TABLE_CELLS + doc_files.MAX_TABLE_COLS
