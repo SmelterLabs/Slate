@@ -8,7 +8,7 @@ from contextlib import nullcontext
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, true
 from sqlalchemy.orm import Session
 
 from slate.ids import slugify
@@ -96,6 +96,13 @@ def next_step_for(
     assigned = select(ItemAssignee.item_id).where(ItemAssignee.item_id == Item.id)
     if guest:
         assigned = assigned.where(ItemAssignee.account_id.not_in(guests.workspace_agents()))
+    # A restricted caller's next step is chosen among the cards it can see: chosen over every
+    # card and dropped afterwards, a hidden card blanked the answer (and showed it was there).
+    visible = (
+        Item.list_id.in_([lid for lid, level in caller.lists.items() if level > 0])
+        if caller is not None and caller.lists is not None
+        else true()
+    )
     with nullcontext() if guest else access.unrestricted(session):
         rows = session.execute(
             select(List.section_id, Item)
@@ -116,6 +123,7 @@ def next_step_for(
                     Status.kind.not_in([StatusKind.done, StatusKind.cancelled]),
                 ),
                 assigned.exists(),
+                visible,
             )
         ).all()
 
@@ -133,9 +141,6 @@ def next_step_for(
         cur = best.get(sid)
         if cur is None or _key(item) < _key(cur):
             best[sid] = item
-
-    if caller is not None and caller.lists is not None:
-        best = {sid: item for sid, item in best.items() if caller.list_level(item.list_id) > 0}
 
     if not best:
         return out

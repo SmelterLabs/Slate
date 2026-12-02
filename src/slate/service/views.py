@@ -11,7 +11,7 @@ from typing import Any, Literal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from slate.models import ScopeKind, View, utcnow
+from slate.models import Role, ScopeKind, View, utcnow
 from slate.service.core import Actor, apply_change
 from slate.service.errors import Forbidden, Invalid, NotFound
 
@@ -317,6 +317,35 @@ def _scope(scope_kind: str, scope_id: str | None) -> tuple[ScopeKind, str | None
     return kind, scope_id
 
 
+def _may_share(session: Session, kind: ScopeKind, scope_id: str | None) -> bool:
+    """Check the caller can see the view's scope (`NotFound` otherwise) and say whether its
+    view there may be shared. A shared view is a tab on everyone's board in that scope, so a
+    guest or a list-limited token shares one only in a list or section it can edit; anywhere
+    else (the workspace-wide Everything scope too) its view is its own."""
+    from slate.models import List, Section
+    from slate.service import access
+
+    if kind is not ScopeKind.everything:
+        model = List if kind is ScopeKind.list else Section
+        with access.unrestricted(session):
+            exists = session.scalar(select(model.id).where(model.id == scope_id))
+        if not exists:
+            raise NotFound(f"{kind.value} {scope_id} not found")
+    caller = access.current(session)
+    if caller is None or caller.lists is None:
+        return True
+    level = 0
+    if kind is ScopeKind.list:
+        level = caller.list_level(scope_id)
+    elif kind is ScopeKind.section:
+        level = caller.section_level(scope_id)
+    if kind is not ScopeKind.everything and level < access.VIEW:
+        raise NotFound(f"{kind.value} {scope_id} not found")
+    if caller.role == Role.guest or caller.limited:
+        return level >= access.EDIT
+    return True
+
+
 def create_view(
     session: Session,
     actor: Actor,
@@ -332,6 +361,7 @@ def create_view(
     if not name or len(name) > 100:
         raise Invalid("a view name is required (100 characters or fewer)")
     kind, scope_id = _scope(scope_kind, scope_id)
+    shared = shared and _may_share(session, kind, scope_id)
     clean = validate_config(config, scope_kind=kind.value)
     if position is None:
         position = len(
@@ -388,7 +418,8 @@ def update_view(session: Session, actor: Actor, view_id: str, changes: dict[str,
         if "position" in changes:
             changed |= cx.set(view, "position", int(changes["position"]), "view.updated")
         if "shared" in changes:
-            changed |= cx.set(view, "shared", bool(changes["shared"]), "view.updated")
+            share = bool(changes["shared"]) and _may_share(session, view.scope_kind, view.scope_id)
+            changed |= cx.set(view, "shared", share, "view.updated")
         if changed:
             cx.set(view, "updated_at", utcnow(), "view.updated")
     return view

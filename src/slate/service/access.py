@@ -59,6 +59,7 @@ from slate.models import (
     Checklist,
     ChecklistItem,
     Comment,
+    CommentReaction,
     Doc,
     DocComment,
     DocFile,
@@ -494,6 +495,7 @@ _items = Item.__table__
 _messages = Message.__table__
 _accounts = Account.__table__
 _comments = Comment.__table__
+_attachments = Attachment.__table__
 _doc_comments = DocComment.__table__
 _events = Event.__table__
 _docs = Doc.__table__
@@ -786,6 +788,68 @@ def read_criteria(state: ORMExecuteState) -> None:
             lambda c: (
                 c.from_item_id.in_(select(_items.c.id).where(_items.c.list_id.in_(lists)))
                 & c.to_item_id.in_(select(_items.c.id).where(_items.c.list_id.in_(lists)))
+            ),
+            include_aliases=True,
+        ),
+        # Rows one hop from a task or a message (no `item_id` or `channel` of their own to
+        # classify by): a reaction follows its comment or message, a file's bytes their
+        # attachment, a chat file its message (unsent, it is its uploader's alone).
+        with_loader_criteria(
+            CommentReaction,
+            lambda c: c.comment_id.in_(
+                select(_comments.c.id).where(
+                    _comments.c.item_id.in_(select(_items.c.id).where(_items.c.list_id.in_(lists)))
+                )
+            ),
+            include_aliases=True,
+        ),
+        with_loader_criteria(
+            AttachmentBlob,
+            lambda c: c.attachment_id.in_(
+                select(_attachments.c.id).where(
+                    _attachments.c.item_id.in_(
+                        select(_items.c.id).where(_items.c.list_id.in_(lists))
+                    )
+                )
+            ),
+            include_aliases=True,
+        ),
+        with_loader_criteria(
+            MessageReaction,
+            lambda c: c.message_id.in_(
+                select(_messages.c.id).where(
+                    _chat_visible(
+                        _messages.c,
+                        chat_channels,
+                        agent_chats,
+                        lists,
+                        full_sections,
+                        members,
+                        project_chats,
+                        all_project_chats,
+                    )
+                )
+            ),
+            include_aliases=True,
+        ),
+        with_loader_criteria(
+            MessageFile,
+            lambda c: or_(
+                and_(c.message_id.is_(None), c.uploaded_by == me),
+                c.message_id.in_(
+                    select(_messages.c.id).where(
+                        _chat_visible(
+                            _messages.c,
+                            chat_channels,
+                            agent_chats,
+                            lists,
+                            full_sections,
+                            members,
+                            project_chats,
+                            all_project_chats,
+                        )
+                    )
+                ),
             ),
             include_aliases=True,
         ),
