@@ -2036,7 +2036,7 @@ Save workspace AI provider, model, URL, and encrypted API key (admin people only
 
 Scope: `admin`
 
-Probe the selected AI provider and return its live available models.
+Probe the selected AI provider and return its live available models (an admin person; a saved key is sent only to the saved provider's saved address).
 
 - Body: `AiModelsIn`: `provider`, `url`, `api_key`, `slot`
 - Returns: `200` [AiModelsOut](#aimodelsout)
@@ -2045,7 +2045,7 @@ Probe the selected AI provider and return its live available models.
 
 Scope: `admin`
 
-Run a quick live round-trip against the configured or draft AI provider.
+Run a quick live round-trip against the configured or draft AI provider (an admin person; a saved key is sent only to the saved provider's saved address).
 
 - Body: `AiTestIn`: `provider`, `model`, `url`, `api_key`, `slot`
 - Returns: `200` [AiTestOut](#aitestout)

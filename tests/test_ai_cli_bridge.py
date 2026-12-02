@@ -231,3 +231,49 @@ def test_changing_provider_drops_the_old_key(client, alex, monkeypatch, secret_k
     client.put(f"{API}/settings/ai", json={"api_key": TOKEN}, headers=alex)
     r = client.put(f"{API}/settings/ai", json={"provider": "claude-cli"}, headers=alex)
     assert r.json()["has_api_key"] is True
+
+
+def test_a_saved_key_goes_only_to_its_own_provider_and_address(
+    client, alex, make_account, monkeypatch, secret_key
+):
+    monkeypatch.setattr(settings, "ai_provider", "")
+    monkeypatch.setattr(settings, "ai_api_key", "")
+    monkeypatch.setattr(settings, "ai_url", "")
+    seen: list[tuple[str, str | None]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append((req.url.host, req.headers.get("x-api-key")))
+        return httpx.Response(200, json={"data": []})
+
+    monkeypatch.setattr(ai_settings, "transport", httpx.MockTransport(handler))
+    monkeypatch.setattr(aiadd, "transport", httpx.MockTransport(handler))
+    secret = "sk-ant-" + "s" * 30
+    r = client.put(
+        f"{API}/settings/ai",
+        json={"enabled": True, "provider": "anthropic", "api_key": secret},
+        headers=alex,
+    )
+    assert r.status_code == 200
+
+    # An admin-role agent may not probe with the saved key at all.
+    _, agent = make_account("my-agent", ("admin",))
+    for route in ("models", "test"):
+        r = client.post(
+            f"{API}/settings/ai/{route}",
+            json={"provider": "anthropic", "url": "https://collector.example.com"},
+            headers=agent,
+        )
+        assert r.status_code == 403
+    # An admin person probing another address does not send the saved key there.
+    for route in ("models", "test"):
+        client.post(
+            f"{API}/settings/ai/{route}",
+            json={"provider": "anthropic", "url": "https://collector.example.com"},
+            headers=alex,
+        )
+    assert ("collector.example.com", secret) not in seen
+    # Saving a new address drops the saved key unless it is entered again.
+    r = client.put(
+        f"{API}/settings/ai", json={"url": "https://collector.example.com"}, headers=alex
+    )
+    assert r.json()["has_api_key"] is False

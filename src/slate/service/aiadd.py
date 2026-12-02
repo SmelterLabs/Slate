@@ -691,7 +691,7 @@ def _call_gemini(system: str, text: str, cfg: ai_settings.ResolvedAI) -> dict[st
         httpx.Client(
             transport=transport, timeout=settings.ai_timeout, follow_redirects=False
         ) as client,
-        client.stream("POST", url, params={"key": cfg.api_key}, json=body) as r,
+        client.stream("POST", url, headers={"x-goog-api-key": cfg.api_key}, json=body) as r,
     ):
         r.raise_for_status()
         data = json.loads(_read_bounded(r))
@@ -836,7 +836,13 @@ def test_connection(
         model=(model if model is not None else saved.model).strip()
         or ai_settings.DEFAULT_MODELS.get(prov, ""),
         url=(url if url is not None else saved.url).strip(),
-        api_key=(api_key or "").strip() or (saved.api_key if prov == saved.provider else ""),
+        # The saved key only with the saved provider and address it was entered for.
+        api_key=(api_key or "").strip()
+        or (
+            saved.api_key
+            if prov == saved.provider and (url is None or url.strip() == saved.url)
+            else ""
+        ),
         oauth=root.oauth if prov == "chatgpt-oauth" else None,
         source=root.source,
         host_id=root.host_id,
