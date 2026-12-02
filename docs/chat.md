@@ -191,7 +191,9 @@ One channel per list and per section, plus `general` (`service/chat.py`, `api/ch
   trailing `.,;:!?`, an unbalanced `)`/`]` and escaped quotes/angles so `(https://x/y).` links
   `https://x/y` but `…/Slate_(rock)` keeps its parens. Code spans, markdown links and the autolinks
   are stashed as `\u0000n\u0000` placeholders before the emphasis passes (same device as
-  `docmd.ts`), so `_` and `*` inside a URL never become `<em>`. Only `http`/`https` autolink;
+  `docmd.ts`), so `_` and `*` inside a URL never become `<em>`; a NUL in the source is dropped
+  first, so text cannot fake a placeholder. Link labels and image alt text are at most 500
+  characters, and every pass reads a line once (no pattern rescans a long run). Only `http`/`https` autolink;
   `mailto:` and `obsidian:` need `[text](url)`.
 - **Page and list links:** the `#` picker
   (`ChatComposer.svelte`, grouping in `lib/chat.ts` `hashPicks`, unit-tested) offers tasks, pages

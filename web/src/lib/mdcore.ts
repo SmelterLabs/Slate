@@ -55,19 +55,25 @@ function safeUrl(url: string, internal: boolean): { url: string; external: boole
 /** A bare `http(s)://` URL pasted into text (already HTML-escaped) ends before trailing
  * punctuation, a closing bracket that the URL itself did not open, or an escaped quote/angle. */
 function trimUrl(url: string): string {
+  // Bracket counts are kept as the end moves left, not recounted each step: a URL ending in a
+  // long run of `)` was rescanned once per character.
+  const open = { ')': count(url, '('), ']': count(url, '[') };
+  const close = { ')': count(url, ')'), ']': count(url, ']') };
+  let end = url.length;
   for (;;) {
-    const m = /(&quot;|&#39;|&lt;|&gt;)$/.exec(url);
-    if (m) {
-      url = url.slice(0, -m[0].length);
+    const entity = ['&quot;', '&#39;', '&lt;', '&gt;'].find((e) => url.endsWith(e, end));
+    if (entity) {
+      end -= entity.length;
       continue;
     }
-    const last = url[url.length - 1];
-    if ('.,;:!?'.includes(last)) {
-      url = url.slice(0, -1);
-    } else if ((last === ')' || last === ']') && count(url, last) > count(url, last === ')' ? '(' : '[')) {
-      url = url.slice(0, -1);
+    const last = url[end - 1];
+    if (last !== undefined && '.,;:!?'.includes(last)) {
+      end -= 1;
+    } else if ((last === ')' || last === ']') && close[last] > open[last]) {
+      close[last] -= 1;
+      end -= 1;
     } else {
-      return url;
+      return url.slice(0, end);
     }
   }
 }
@@ -85,20 +91,22 @@ export function renderInline(src: string, hooks: InlineHooks = {}): string {
     stash.push(html);
     return `\u0000${stash.length - 1}\u0000`;
   };
-  // Keep escaped punctuation literal before parsing emphasis, links and Slate tokens.
-  let out = escape(src).replace(/\\([\\`*_[\]~:])|`([^`]+)`/g, (_, literal: string | undefined, code: string) =>
+  // A NUL in the source would fake a placeholder (one pointing at itself grew without bound);
+  // only this function writes them. Keep escaped punctuation literal before parsing emphasis,
+  // links and Slate tokens.
+  let out = escape(src.replace(/\u0000/g, '')).replace(/\\([\\`*_[\]~:])|`([^`]+)`/g, (_, literal: string | undefined, code: string) =>
     keep(literal ?? `<code>${code}</code>`),
   );
   if (hooks.tokens) out = hooks.tokens(out, keep);
   if (hooks.image) {
     const image = hooks.image;
-    out = out.replace(/!\[([^\]\u0000]*)\]\(([^)\s\u0000]+)\)/g, (_, alt: string, url: string) => {
+    out = out.replace(/!\[([^\]\u0000]{0,500})\]\(([^)\s\u0000]+)\)/g, (_, alt: string, url: string) => {
       const img = image(alt, url);
       return img === null ? alt : keep(img);
     });
   }
   out = out
-    .replace(/\[([^\]]+)\]\(([^)\s\u0000]+)\)/g, (whole, text: string, raw: string) => {
+    .replace(/\[([^\]]{1,500})\]\(([^)\s\u0000]+)\)/g, (whole, text: string, raw: string) => {
       // `raw` is already escaped, so it is safe inside a quoted attribute as it stands.
       const ok = safeUrl(raw, !!hooks.internalLinks);
       if (!ok) return whole;
@@ -140,7 +148,14 @@ export interface BlockHooks {
   split?: boolean;
 }
 
-export const TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+/** A table's `| --- | :--: |` line: every cell is dashes (two or more) with optional colons.
+ * Read cell by cell; the single regex it replaces rescanned runs of spaces from every position. */
+export function isTableSep(line: string): boolean {
+  let t = line.trim();
+  if (t.startsWith('|')) t = t.slice(1);
+  if (t.endsWith('|')) t = t.slice(0, -1);
+  return t.split('|').every((c) => /^:?-{2,}:?$/.test(c.trim()));
+}
 
 export function cells(line: string): string[] {
   let t = line.trim();
@@ -151,7 +166,16 @@ export function cells(line: string): string[] {
 
 const FENCE = /^\s*```/;
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
-export const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
+/** `[level, text]` of a heading line, closing `#`s and spaces taken off the text in code
+ * (`(.*?)\s*#*\s*$` took seconds on one long line). */
+export function heading(line: string): [number, string] | null {
+  const m = /^(#{1,6})\s+(.*)$/.exec(line);
+  if (!m) return null;
+  const text = m[2].trimEnd();
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '#') end--;
+  return [m[1].length, text.slice(0, end).trimEnd()];
+}
 const BULLET = /^(\s*)[-*+]\s+(?:\[( |x|X)\](?:\s+|$))?(.*)$/;
 const NUMBERED = /^(\s*)(\d+)[.)]\s+(.*)$/;
 
@@ -220,13 +244,13 @@ export function renderBlocks(src: string, hooks: BlockHooks): Block[] {
       html.push('<hr>');
       continue;
     }
-    const heading = HEADING.exec(line);
-    if (heading) {
+    const title = heading(line);
+    if (title) {
       begin(i);
-      html.push(hooks.heading(heading[1].length, heading[2], i));
+      html.push(hooks.heading(title[0], title[1], i));
       continue;
     }
-    if (line.includes('|') && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1])) {
+    if (line.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
       begin(i);
       const head = cells(line);
       const align = cells(lines[i + 1]).map((c) =>

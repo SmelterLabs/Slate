@@ -220,7 +220,9 @@ export function commentFiles<T extends { filename: string }>(body: string, attac
   const files: T[] = [];
   const kept: string[] = [];
   for (const line of body.split('\n')) {
-    const name = /^\s*📎\s+(.+?)\s*$/u.exec(line)?.[1];
+    // `📎 name` (trimmed in code: the lazy `(.+?)\s*$` it replaces retried every position).
+    const t = line.trim();
+    const name = /^📎\s/u.test(t) ? t.slice('📎'.length).trim() || undefined : undefined;
     // The newest attachment of that name: the one just pasted.
     const hit = name ? [...attachments].reverse().find((a) => a.filename === name) : undefined;
     if (hit && !files.includes(hit)) files.push(hit);
