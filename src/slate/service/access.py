@@ -1476,6 +1476,9 @@ class EventGate:
         self.account_id = account_id
         self.token_id = token_id
         self.access: Access | None = None
+        # The caller's whole access, unrestricted ones included: what a read on the caller's
+        # behalf binds (`attach`), so personal events and webhook addresses stay theirs.
+        self.reader: Access | None = None
         self.denied = False
         self.narrowed = False
         self._loaded = False
@@ -1507,11 +1510,13 @@ class EventGate:
             self.access = Access(
                 self.account_id, Role.guest, VIEW, lists={}, sections={}, general=False
             )
+            self.reader = self.access
             self._admin = False
         else:
             with unrestricted(session):
                 found = compute(session, account, token)
             self.access = None if found.unrestricted else found
+            self.reader = found
             self._admin = found.is_admin
         now = self.access
         self.narrowed = bool(

@@ -311,7 +311,9 @@ def test_pending_due_fallback_only_releases_for_work_lists(client, alex, todo, d
     assert any(alert["reason"] == "due" for alert in alerts) is not reference
 
 
-def test_guest_filing_and_split_apply_the_hidden_default(client, alex, todo, make_account):
+def test_a_guests_card_does_not_go_to_a_workspace_agent_by_default(
+    client, alex, todo, make_account
+):
     agent, _ = make_account("my-agent")
     guest = client.post(
         f"{API}/accounts",
@@ -353,7 +355,10 @@ def test_guest_filing_and_split_apply_the_hidden_default(client, alex, todo, mak
     for item in (card, split.json()[0]):
         assert item["assignees"] == []
         full = client.get(f"{API}/items/{item['id']}", headers=alex).json()
-        assert [a["id"] for a in full["assignees"]] == [agent["id"]]
+        assert full["assignees"] == []
+    # A member's card still gets the list's default.
+    mine = file(client, alex, list_id=todo["id"])
+    assert [a["id"] for a in mine["assignees"]] == [agent["id"]]
 
 
 @pytest.mark.parametrize("invalid", ["disabled", "system"])

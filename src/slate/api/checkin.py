@@ -182,8 +182,8 @@ def _judge(
     out: list[ServerSentEvent] = []
     item_id = payload.get("item_id")
     with db.SessionLocal() as session:
-        if gate.access is not None:
-            access.attach(session, gate.access)
+        if gate.reader is not None:  # bound for unrestricted callers too (personal events)
+            access.attach(session, gate.reader)
         ev = work.as_event(payload)
         assigned, watched = checkin._held(session, me.id, {item_id} if item_id else set())
         reason = checkin.why(ev, me, assigned, watched)

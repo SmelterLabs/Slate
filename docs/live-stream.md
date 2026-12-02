@@ -14,7 +14,9 @@ Module: `src/slate/api/events.py`, mounted from `app.py` by `events.install(app)
   everything), `type` (comma list, exact match), `item_id`. The `Last-Event-ID` header, sent by
   EventSource on reconnect, beats `since` (the reconnect URL still carries the old `since`). After
   any replay the server sends a `: ready` comment carrying `retry: 2000`; tests and clients can
-  treat it as "now live". sse-starlette pings every 15 s; `send_timeout=30` drops a client whose
+  treat it as "now live". The replay reads through the caller's own access, bound for every
+  caller (unrestricted ones too), so it shows exactly what `GET /events` shows: no other
+  account's personal events, webhook addresses masked. sse-starlette pings every 15 s; `send_timeout=30` drops a client whose
   socket stops draining.
 - **`GET /api/v1/events`** (polling fallback): `since`, `type`, `item_id`, `limit` (default 100,
   1–1000). Returns `{events, next_since, has_more}`; pass `next_since` back as `since`. Header auth
