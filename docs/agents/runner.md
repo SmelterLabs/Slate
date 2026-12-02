@@ -192,9 +192,9 @@ for the take and any reply. Every agent finish except `failed` and `release` res
 in its settlement boundary. The boundary includes the take and the mid-run messages read in
 order. Stop settles messages sent before it. A human finish leaves questions open. An asked-only
 `done` leaves an open card open. In that turn Slate refuses (403) the agent's move to done
-or cancelled. If a person asks it to close the card, the brief tells the agent to name the
-assignees in its reply and provides an ask line requesting that the person close or reassign
-the card. Questions beyond the boundary stay pending. Leave settlement to the server.
+or cancelled. The brief tells the agent to answer what was asked and not to ask for the card
+to be closed or assigned to it; only when a person asks it to close the card does it name the
+assignees in its reply and end with an ask line requesting that the person close it. Questions beyond the boundary stay pending. Leave settlement to the server.
 
 The generic runner, Python/TypeScript clients, gateway/CLI and runner-example adapters all use the
 same finish endpoint with the runner's proof.

@@ -150,6 +150,8 @@ moves later.
 - An Ask (`comments.assignee_id` set) is open until `resolved_at` is set, and can be reopened.
   A resolved agent ask's view says how it ended (`ask.answered`: false when it was closed
   without an answer), which the task window shows as Answered or Closed.
+  A card moved to a done or cancelled status resolves every open agent ask on it, unanswered
+  (`comments.close_open_asks`, called from `lists.move_item_to_status`).
   Resolving or deleting an agent's ask (`ask_json`) that nobody answered withdraws it: when it
   was the last open one the card waited on that person for, `waiting_on_account_id` clears
   and the asking agent's `blocked` badge clears with it (`comments._withdrawn`), so the card

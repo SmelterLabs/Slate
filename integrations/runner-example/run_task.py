@@ -76,8 +76,9 @@ ENDINGS = (
     "line is answered and waits on nobody."
     " If you are only answering an Ask on a card outside your assignments, "
     "`SLATE: done` only answers the question and leaves the card open. Slate refuses a move "
-    "to done or cancelled. If a person asks you to close it, name the assignees in your reply "
-    "and use an ask line to ask them to close or reassign it."
+    "to done or cancelled. Do not ask for the card to be closed or assigned to you. Only when "
+    "a person asks you to close it, name the assignees in your reply and use an ask line to "
+    "ask them to close it."
 )
 
 Emit = Callable[[dict[str, Any]], None]

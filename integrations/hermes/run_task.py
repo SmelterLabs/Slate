@@ -85,10 +85,13 @@ ENDINGS = (
     "line is answered and waits on nobody."
     " If you are only answering an Ask on a card outside your assignments, "
     "`SLATE: done` only answers the question and leaves the card open. Slate refuses a move "
-    "to done or cancelled. If a person asks you to close it, name the assignees in your reply "
-    "and use an ask line to ask them to close or reassign it."
+    "to done or cancelled. Do not ask for the card to be closed or assigned to you. Only when "
+    "a person asks you to close it, name the assignees in your reply and use an ask line to "
+    "ask them to close it."
 )
 CONTINUE = "Continue the task. Put the SLATE: line or ask lines last, as before."
+# A session that began as a question on someone else's card still believes it cannot close it.
+OWNED = "This card is assigned to you now: `SLATE: done` closes it."
 
 STEER = (
     "A new message arrived on the Slate card while you were working on it. Read it now and "
@@ -1455,7 +1458,8 @@ def turn_text(task: dict[str, Any], who: str | None) -> str | None:
     reply = task.get("reply")
     if not isinstance(reply, dict) or not str(reply.get("body_md") or "").strip():
         return None
-    return f"{quoted(reply)}\n\n{CONTINUE}"
+    owned = f"\n\n{OWNED}" if task.get("why") == "assigned" else ""
+    return f"{quoted(reply)}\n\n{CONTINUE}{owned}"
 
 
 def _machine(note: str, ref: str | None, env: dict[str, str]) -> dict[str, Any]:

@@ -309,10 +309,10 @@ Slate stays the doorbell: it never launches an agent.
   ends with `brief.ASKED_RULE`: the agent cannot close the card. `done` answers and leaves it
   open, and `lists.move_item_to_status` refuses (403) a move to a done or cancelled status
   by an account in such a turn (`work.asked_turn`: a live `asked_only` lease it holds on a
-  card not assigned to it). The rule tells an agent asked to close the card to say it
-  cannot, name the assignees in its reply, and ask the person who requested the close to
-  close or reassign the card. Each question gets an ask line, up to four, and the card waits
-  on that person. Outside such a turn an agent closes cards as its access allows.
+  card not assigned to it). The rule tells the agent to answer what was asked and never to
+  ask for the card to be closed or assigned to it; only an agent asked to close the card says
+  it cannot, names the assignees in its reply, and asks the person who requested the close
+  to close it, and the card waits on that person. Outside such a turn an agent closes cards as its access allows.
   If a stalled turn ends `answered` too, on a card still open, unparked, on a work list and
   without a future start or due date, the finish sets
   `items.stalled_at` (the item view's `stalled: true`) and records `item.stalled` (`after =

@@ -209,7 +209,8 @@ def test_an_asked_agent_cannot_close_the_card_and_is_told_to_say_so(
     rule = ASKED_RULE.format(owners="other-agent", asker="alex")
     assert got["brief"].endswith(rule)
     assert "other-agent" in rule
-    question = "Can you close this card or assign it to me?"
+    question = "I can't close this card because it isn't assigned to me. Will you close it?"
+    assert "do not ask for it to be closed or assigned to you" in rule
     line = closing_line(rule)
     assert line is not None and line.outcome == "ask" and line.waiting_on == "alex"
     assert line.questions == [{"question": question, "options": []}]
@@ -252,6 +253,10 @@ def test_an_asked_agent_cannot_close_the_card_and_is_told_to_say_so(
     assert client.patch(f"{API}/items/{item['id']}", json={"status": "done"}, headers=alex).json()[
         "completed_at"
     ]
+    # A closed card asks nobody anything: the open question closes with it, unanswered.
+    thread = client.get(f"{API}/items/{item['id']}/comments", headers=alex).json()
+    [ask] = [comment for comment in thread if comment["ask"] is not None]
+    assert ask["resolved_at"] is not None and ask["ask"]["answered"] is False
     free = _item(client, alex, todo["id"], "Loose end", assignees=["other-agent"])
     r = client.patch(f"{API}/items/{free['id']}", json={"status": "done"}, headers=ch)
     assert r.status_code == 200, r.text

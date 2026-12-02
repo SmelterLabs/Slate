@@ -150,6 +150,9 @@ def move_item_to_status(cx: Change, item: Item, status: Status) -> None:
             if item.stalled_at is not None:
                 # A closed card is not stalled, and reopening it must not bring the mark back.
                 cx.set(item, "stalled_at", None, "item.updated")
+            from slate.service.comments import close_open_asks  # comments imports this module
+
+            close_open_asks(cx, item)
         if status.kind == StatusKind.done and item.recurrence_id:
             from slate.service import recurrences  # recurrences imports this module
 
