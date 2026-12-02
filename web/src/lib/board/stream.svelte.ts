@@ -13,6 +13,7 @@ import { applyEvent } from '../reducer';
 import { dotsChangedBy } from '../commentdots';
 import { applyTheme, asTheme } from '../theme';
 import { liveActivity } from '../liveactivity.svelte';
+import { clearDrafts } from '../drafts';
 import type { Me, Prefs, SlateEvent } from '../types';
 import { COOKIE_SESSION, inviteSecretFrom } from '../collaboration';
 import { workspaceDay } from '../quickadd';
@@ -98,6 +99,7 @@ export class BoardStream extends BoardLoad {
     setWorkspaceTimezone();
     for (const fn of this.#signOutListeners) fn();
     withStorage((storage) => storage.removeItem(TOKEN_KEY));
+    clearDrafts();
     this.token = null;
     this.me = null;
     this.ready = false;

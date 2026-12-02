@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  clearDrafts,
   DRAFT_MAX_CHARS,
   DRAFT_PREFIX,
   DRAFT_TTL_MS,
@@ -80,5 +81,15 @@ describe('drafts', () => {
   it('a card is marked for its comment, subtask and hand-off drafts', () => {
     expect(itemDraftKeys('i1')).toEqual([draftKey.comment('i1'), draftKey.subtask('i1'), draftKey.handoff('i1')]);
     expect(draftKey.chat('list:abc', null)).not.toBe(draftKey.chat('list:abc', 'm1'));
+  });
+
+  it('sign-out clears every draft and nothing else', () => {
+    const store = memory();
+    writeDraft('a', 'one', store);
+    writeDraft('b', 'two', store);
+    store.setItem('slate.theme', 'dark');
+    clearDrafts(store);
+    expect(liveDraftKeys(store)).toEqual([]);
+    expect(store.getItem('slate.theme')).toBe('dark');
   });
 });
