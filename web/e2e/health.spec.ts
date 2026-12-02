@@ -20,7 +20,8 @@ test('the owner reads Slate health; an agent call that failed is listed', async 
 
   const pub = await fetch(`${BASE_URL}/health`);
   expect(pub.status).toBe(200);
-  expect((await pub.json()).checks.length).toBeGreaterThan(3);
+  // Without a token: the verdict alone, no list of what this installation runs.
+  expect(Object.keys(await pub.json()).sort()).toEqual(['at', 'status']);
 
   await signIn(page);
   await page.goto('/#/health');
