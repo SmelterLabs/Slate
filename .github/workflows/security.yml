@@ -30,6 +30,10 @@ jobs:
     name: security mistakes (semgrep)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # The scanner and everything it brings, as one image pinned by digest (the tag is for
+    # people). To move it: take the new tag's digest from the registry and change both.
+    container:
+      image: semgrep/semgrep:1.187.0@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -37,7 +41,6 @@ jobs:
           persist-credentials: false
       - name: Scan the PR's changes for common security mistakes
         run: |
-          # Every package semgrep brings is pinned by hash (.github/semgrep/requirements.txt,
-          # made with `uv pip compile --universal --generate-hashes`).
-          pip install --quiet --require-hashes -r .github/semgrep/requirements.txt
+          # The checkout belongs to another user inside the container; git needs telling.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           semgrep scan --config p/default --baseline-commit "${{ github.event.pull_request.base.sha }}" --error --metrics off

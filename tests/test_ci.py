@@ -89,9 +89,11 @@ def test_private_terms_check_runs_trusted_code_on_the_pr_as_data():
 def test_gitleaks_download_is_verified_and_semgrep_is_pinned():
     text = (ROOT / ".github" / "workflows" / "security.yml").read_text(encoding="utf-8")
     assert re.search(r"[0-9a-f]{64}  gitleaks_[\d.]+_linux_x64\.tar\.gz\" \| sha256sum -c", text)
-    assert "pip install --quiet --require-hashes -r .github/semgrep/requirements.txt" in text
-    pins = (ROOT / ".github" / "semgrep" / "requirements.txt").read_text(encoding="utf-8")
-    assert re.search(r"^semgrep==\d+\.\d+\.\d+ \\\n    --hash=sha256:[0-9a-f]{64}", pins, re.M)
+    # One image pinned by digest, not a package list: a list of the scanner's own
+    # dependencies would be scanned as if Slate shipped them.
+    assert re.search(r"image: semgrep/semgrep:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}\n", text)
+    assert "pip install" not in text
+    assert not (ROOT / ".github" / "semgrep").exists()
 
 
 def test_docker_base_images_are_pinned_by_digest():
@@ -118,5 +120,4 @@ def test_dependabot_watches_every_ecosystem():
         ("uv", "/"),
         ("npm", "/web"),
         ("docker", "/"),
-        ("pip", "/.github/semgrep"),  # the scanner's hash-pinned requirements
     }
