@@ -1,6 +1,6 @@
 # Stage 1: board (Node is only ever present here, never on the host)
 # Base images are pinned by digest (the tag is for people; Dependabot moves both).
-FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a AS web
+FROM node:25-alpine@sha256:bdf2cca6fe3dabd014ea60163eca3f0f7015fbd5c7ee1b0e9ccb4ced6eb02ef4 AS web
 WORKDIR /web
 COPY web/package*.json ./
 RUN npm ci
