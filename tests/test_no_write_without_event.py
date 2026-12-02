@@ -72,6 +72,7 @@ READS = {
     },
     "slate.service.ai_settings": {
         "bridge_headers",
+        "require_admin_person",
         "cli_detected",
         "detected_bridge_url",
         "discover_models",

@@ -187,8 +187,10 @@ def set_ai_settings(body: AiSettingsIn, auth: AdminAuth, session: DbSession) -> 
 
 
 @router.post("/settings/ai/models", response_model=AiModelsOut)
-async def list_ai_models(body: AiModelsIn, _: AdminAuth, session: DbSession) -> Any:
-    """Probe the selected AI provider and return its live available models."""
+async def list_ai_models(body: AiModelsIn, auth: AdminAuth, session: DbSession) -> Any:
+    """Probe the selected AI provider and return its live available models (an admin person;
+    a saved key is sent only to the saved provider's saved address)."""
+    ai_settings.require_admin_person(session, auth.actor)
     release(session)
     return await run_in_threadpool(
         ai_settings.discover_models,
@@ -201,8 +203,10 @@ async def list_ai_models(body: AiModelsIn, _: AdminAuth, session: DbSession) -> 
 
 
 @router.post("/settings/ai/test", response_model=AiTestOut)
-async def test_ai_settings(body: AiTestIn, _: AdminAuth, session: DbSession) -> Any:
-    """Run a quick live round-trip against the configured or draft AI provider."""
+async def test_ai_settings(body: AiTestIn, auth: AdminAuth, session: DbSession) -> Any:
+    """Run a quick live round-trip against the configured or draft AI provider (an admin
+    person; a saved key is sent only to the saved provider's saved address)."""
+    ai_settings.require_admin_person(session, auth.actor)
     release(session)
     return await run_in_threadpool(
         aiadd.test_connection,

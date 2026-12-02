@@ -415,7 +415,7 @@ def view(session: Session) -> dict[str, Any]:
     }
 
 
-def _require_admin_person(session: Session, actor: Actor) -> None:
+def require_admin_person(session: Session, actor: Actor) -> None:
     access.require_admin(session, "change AI settings")
     from slate.models import Account  # noqa: PLC0415
 
@@ -444,7 +444,7 @@ def _load_raw(session: Session) -> dict[str, Any]:
 
 def save(session: Session, actor: Actor, changes: dict[str, Any]) -> dict[str, Any]:
     """Update workspace AI settings, encrypting any API key with SLATE_SECRET_KEY."""
-    _require_admin_person(session, actor)
+    require_admin_person(session, actor)
     before = _redacted(resolve(session))
     raw = _load_raw(session)
     if not raw.get("host_id"):
@@ -466,6 +466,10 @@ def save(session: Session, actor: Actor, changes: dict[str, Any]) -> dict[str, A
         url = str(changes["url"]).strip()[:500]
         if url and not re.match(r"^https?://", url, re.I):
             raise Invalid("url must start with http:// or https://")
+        if url != (raw.get("url") or ""):
+            # A saved key goes only to the address it was entered for: a new address needs it
+            # entered again (in this same save).
+            raw.pop("api_key_enc", None)
         raw["url"] = url
     if changes.get("clear_api_key"):
         raw.pop("api_key_enc", None)
@@ -500,6 +504,8 @@ def save(session: Session, actor: Actor, changes: dict[str, Any]) -> dict[str, A
                 b_url = str(b_in["url"]).strip()[:500]
                 if b_url and not re.match(r"^https?://", b_url, re.I):
                     raise Invalid("backup url must start with http:// or https://")
+                if b_url != (b_raw.get("url") or ""):
+                    b_raw.pop("api_key_enc", None)
                 b_raw["url"] = b_url
             if b_in.get("clear_api_key"):
                 b_raw.pop("api_key_enc", None)
@@ -554,7 +560,7 @@ def _jwt_email(id_token: str | None) -> str | None:
 
 def oauth_start(session: Session, actor: Actor) -> dict[str, str]:
     """Start Sign in with ChatGPT (OAuth 2.0 PKCE) and return the authorize URL."""
-    _require_admin_person(session, actor)
+    require_admin_person(session, actor)
     if not secret_key_ready():
         raise Invalid("SLATE_SECRET_KEY must be set on the server to store OAuth credentials")
     raw = _load_raw(session)
@@ -619,7 +625,7 @@ def oauth_complete(
     session: Session, actor: Actor, *, callback: str, state: str | None = None
 ) -> dict[str, Any]:
     """Complete Sign in with ChatGPT by exchanging the pasted code/URL for tokens."""
-    _require_admin_person(session, actor)
+    require_admin_person(session, actor)
     if not secret_key_ready():
         raise Invalid("SLATE_SECRET_KEY must be set on the server to store OAuth credentials")
     code, st = _extract_code_and_state(callback, state)
@@ -683,7 +689,7 @@ def oauth_complete(
 
 def oauth_disconnect(session: Session, actor: Actor) -> dict[str, Any]:
     """Remove stored ChatGPT OAuth credentials."""
-    _require_admin_person(session, actor)
+    require_admin_person(session, actor)
     before = _redacted(resolve(session))
     raw = _load_raw(session)
     raw.pop("oauth_enc", None)
@@ -811,8 +817,11 @@ def discover_models(
     saved = resolve(session)
     cfg = saved.backup if slot == "backup" and saved.backup is not None else saved
     prov = (provider or cfg.provider or "").strip()
-    key = (api_key or "").strip() or (cfg.api_key if prov == cfg.provider else "")
     base = (url or "").strip() or (cfg.url if prov == cfg.provider else "")
+    # The saved key only with the saved provider and address it was entered for.
+    key = (api_key or "").strip() or (
+        cfg.api_key if prov == cfg.provider and base == cfg.url else ""
+    )
 
     if prov not in PROVIDERS:
         return {"models": [], "error": "Select a provider first."}
@@ -920,7 +929,7 @@ def discover_models(
                 return {"models": [], "error": "Enter a Google Gemini API key to load models."}
             endpoint = (base or GEMINI_URL).rstrip("/") + "/v1beta/models"
             with httpx.Client(transport=transport, timeout=10.0) as client:
-                r = client.get(endpoint, params={"key": key, "pageSize": 50})
+                r = client.get(endpoint, params={"pageSize": 50}, headers={"x-goog-api-key": key})
                 r.raise_for_status()
                 items = r.json().get("models") or []
             models = []
