@@ -299,11 +299,12 @@ def test_an_admin_cannot_act_as_disable_or_rename_another_admin_or_the_owner(cli
         ).status_code
         == 200
     )
+    # Not a token for a member person: that would act as them (the owner hands those out).
     assert (
         client.post(
             f"{API}/accounts/{member['id']}/tokens", json={"scopes": ["write"]}, headers=ah
         ).status_code
-        == 201
+        == 403
     )
     assert (
         client.patch(

@@ -107,8 +107,16 @@ def test_export_unknown_scope_is_404(client, alex):
 
 def test_backup_download_is_for_the_owner(client, alex, todo, make_account, tmp_path):
     _, agent = make_account("agent", scopes=("write",))
-    admin, admin_hdr = make_account("pat", scopes=("admin",), kind="person")
-    client.patch(f"{API}/accounts/{admin['id']}", json={"role": "admin"}, headers=alex)
+    admin = client.post(
+        f"{API}/accounts",
+        json={"handle": "pat", "display_name": "Pat", "kind": "person", "role": "admin"},
+        headers=alex,
+    ).json()
+    tok = client.post(
+        f"{API}/accounts/{admin['id']}/tokens", json={"scopes": ["admin"]}, headers=alex
+    ).json()
+    admin_hdr = {"Authorization": f"Bearer {tok['token']}"}
+    assert client.get(f"{API}/settings/inbox", headers=admin_hdr).status_code == 200  # is admin
     new_item(client, alex, todo, title="Backed up")
     assert client.get(f"{API}/admin/backup", headers=agent).status_code == 403
     assert client.get(f"{API}/admin/backup", headers=admin_hdr).status_code == 403
