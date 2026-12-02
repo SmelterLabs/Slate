@@ -131,13 +131,9 @@ def move_item_to_status(cx: Change, item: Item, status: Status) -> None:
     close the card."""
     closing = status.kind in (StatusKind.done, StatusKind.cancelled)
     if closing and item.status_id != status.id:
-        from slate.service.work import asked_turn  # work imports this module
+        from slate.service.work import refuse_asked_close  # work imports this module
 
-        if asked_turn(cx.session, item, cx.actor.account_id):
-            raise Forbidden(
-                "this card is not assigned to you, so you cannot close it: tell whoever "
-                "asked that you cannot (end your turn with an ask to them saying so)"
-            )
+        refuse_asked_close(cx.session, item, cx.actor.account_id, "close")
     if cx.set(item, "status_id", status.id, "item.status_changed"):
         _set_completion(cx, item, status)
         if status.kind in (StatusKind.done, StatusKind.cancelled):

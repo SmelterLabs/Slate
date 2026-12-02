@@ -267,3 +267,32 @@ def test_an_answered_question_resolved_later_changes_no_wait(client, alex, todo,
     events = len(item_events(client, alex, item_id))
     assert client.post(f"{API}/comments/{asked['id']}/resolve", headers=alex).status_code == 200
     assert len(item_events(client, alex, item_id)) == events
+
+
+def test_an_asked_only_agent_cannot_archive_or_trash_the_card(client, alex, todo, make_account):
+    _, gh = make_account("agent2")
+    make_account("member", kind="person")
+    item = _item(client, alex, todo["id"], assignees=["member"])
+    _comment(client, alex, item["id"], "is this ready?", assignee="agent2")
+    _next(client, gh)
+    archived = client.post(f"{API}/items/{item['id']}/archive", headers=gh)
+    assert archived.status_code == 403 and "cannot archive" in archived.text
+    trashed = client.post(f"{API}/items/{item['id']}/trash", headers=gh)
+    assert trashed.status_code == 403 and "cannot trash" in trashed.text
+    got = client.get(f"{API}/items/{item['id']}", headers=alex).json()
+    assert got["archived_at"] is None
+
+
+def test_one_agents_done_does_not_clear_another_agents_badge(client, alex, todo, make_account, db):
+    from slate.models import Item
+
+    one, a1 = make_account("agent1")
+    _, a2 = make_account("agent2")
+    item = _item(client, alex, todo["id"])
+    r = client.post(
+        f"{API}/items/{item['id']}/report", json={"state": "working", "note": "x"}, headers=a1
+    )
+    assert r.status_code == 200, r.text
+    client.post(f"{API}/items/{item['id']}/report", json={"state": "idle"}, headers=a2)
+    db.expire_all()
+    assert db.get(Item, item["id"]).agent_state_by == one["id"]

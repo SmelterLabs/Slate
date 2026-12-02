@@ -309,7 +309,8 @@ Slate stays the doorbell: it never launches an agent.
   finish on the card was `failed`, it ends with `brief.FAILED_RULE` and that finish's note,
   quoted as information (`work.last_failure`), in `GET /items/{id}/brief` and in the brief of
   `POST /work/next`. A turn taken only to answer an Ask on an open card (lease `asked_only`)
-  ends with `brief.ASKED_RULE`: the agent cannot close the card. `done` answers and leaves it
+  ends with `brief.ASKED_RULE`: the agent cannot close, archive or trash the card
+  (`work.refuse_asked_close`). `done` answers and leaves it
   open, and `lists.move_item_to_status` refuses (403) a move to a done or cancelled status
   by an account in such a turn (`work.asked_turn`: a live `asked_only` lease it holds on a
   card not assigned to it). The rule tells the agent to answer what was asked and never to

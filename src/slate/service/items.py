@@ -1244,6 +1244,9 @@ def _apply_changes(cx: Change, item: Item, prepared: Mapping[str, Any]) -> None:
 def archive_item(session: Session, actor: Actor, item_id: str) -> Item:
     """Soft: hide the item (and its subtasks) from boards and default queries."""
     item = get_item(session, item_id)
+    from slate.service.work import refuse_asked_close  # work imports this module
+
+    refuse_asked_close(session, item, actor.account_id, "archive")
     with apply_change(session, actor) as cx:
         _set_archived(cx, [item], utcnow())
     return item
