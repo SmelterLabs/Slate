@@ -29,10 +29,27 @@ from slate.service.errors import Invalid
 # A 25 MB file as base64 (the JSON upload routes), and the whole request with room to spare.
 BASE64_MAX_CHARS = math.ceil(attachments.MAX_BYTES / 3) * 4
 MAX_REQUEST_BYTES = 36 * 1024 * 1024
+# A request with no credential (bootstrap, accepting an invitation, an agent pairing exchange,
+# or a stranger) carries a few small fields; its body is refused past this before anything
+# parses it, so nobody without a token can make the server hold a large body.
+MAX_ANONYMOUS_BYTES = 64 * 1024
 
 
 def _over(limit: int) -> str:
+    if limit < 1024 * 1024:
+        return f"request body is larger than {limit // 1024} KB"
     return f"request body is larger than {limit // (1024 * 1024)} MB"
+
+
+def _anonymous(headers: list[tuple[bytes, bytes]]) -> bool:
+    """No bearer token and no board session cookie (checked properly later; this only picks
+    the size limit)."""
+    for name, value in headers:
+        if name == b"authorization" and value.strip():
+            return False
+        if name == b"cookie" and b"slate_session=" in value:
+            return False
+    return True
 
 
 class BodyTooLarge(HTTPException):
@@ -54,8 +71,9 @@ class BodyLimit:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        limit = MAX_REQUEST_BYTES
-        for name, value in scope.get("headers") or ():
+        headers = scope.get("headers") or []
+        limit = MAX_ANONYMOUS_BYTES if _anonymous(headers) else MAX_REQUEST_BYTES
+        for name, value in headers:
             if name == b"content-length" and value.isdigit() and int(value) > limit:
                 await JSONResponse({"detail": _over(limit)}, 413)(scope, receive, send)
                 return
@@ -129,15 +147,26 @@ def file_response(filename: str, content_type: str, data: bytes, *, download: bo
     """A stored file's bytes: task attachments, chat files and doc files alike. Images, PDFs
     and text show inline unless `download`; HTML, SVG and XML always download; nothing is
     sniffed, cached or allowed to run a script."""
+    kind = content_type.split(";")[0].strip().lower()
     inline = (
         not download
-        and content_type.startswith(("image/", "application/pdf", "text/"))
-        and content_type.split(";")[0].strip().lower() not in _NEVER_INLINE
+        and kind.startswith(("image/", "application/pdf", "text/"))
+        and kind not in _NEVER_INLINE
+        and not kind.endswith("+xml")
     )
     disposition = "inline" if inline else "attachment"
+    # The type a browser acts on is never one it would run: text shows as plain text (an
+    # uploaded `.js` cannot be loaded as a script from Slate's own address), and a download
+    # is just bytes.
+    if inline and kind.startswith("text/"):
+        media = "text/plain; charset=utf-8"
+    elif inline:
+        media = content_type
+    else:
+        media = "application/octet-stream"
     return Response(
         content=data,
-        media_type=content_type,
+        media_type=media,
         headers={
             "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(filename)}",
             "X-Content-Type-Options": "nosniff",

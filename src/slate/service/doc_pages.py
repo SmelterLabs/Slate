@@ -687,6 +687,7 @@ def duplicate_doc(
         if f is None:
             return []
         rev = doc_files.revision_row(
+            cx.session,
             cx.actor,
             to.id,
             f.filename,

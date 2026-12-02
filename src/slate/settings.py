@@ -54,6 +54,9 @@ class Settings(BaseSettings):
     push_subject: str = ""
     # Per-token rate limits (slate.ratelimit): requests per minute, refilled continuously, with
     # a burst of the same size. 0 turns one off; rate_limit_enabled=false turns both off.
+    # Stored files (attachments, doc files and revisions, chat files) one member, guest or agent
+    # may upload in total; owners and admins are not limited. 0 turns the limit off.
+    storage_per_account_bytes: int = 2 * 1024**3
     rate_limit_enabled: bool = True
     rate_limit_reads_per_minute: int = 1200
     rate_limit_writes_per_minute: int = 300

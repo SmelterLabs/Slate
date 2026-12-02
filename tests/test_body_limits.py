@@ -139,3 +139,44 @@ def test_a_page_body_over_its_limit_is_refused(client, alex):
     page = client.post(f"{API}/docs", json={"title": "N"}, headers=alex).json()
     r = client.patch(f"{API}/docs/{page['id']}", json={"append_md": long}, headers=alex)
     assert r.status_code == 422
+
+
+def test_a_body_without_a_credential_is_refused_past_a_small_cap(client):
+    big = json.dumps({"handle": "x", "display_name": "y" * (100 * 1024)})
+    for path in ("/bootstrap", "/invitations/accept", "/items"):
+        r = client.post(f"{API}{path}", content=big, headers={"Content-Type": "application/json"})
+        assert r.status_code == 413, (path, r.status_code)
+    # A bearer header lifts only the size cap; the token itself is checked as always.
+    r = client.post(
+        f"{API}/items",
+        content=big,
+        headers={"Content-Type": "application/json", "Authorization": "Bearer nope"},
+    )
+    assert r.status_code == 401
+
+
+def test_storage_per_account_is_limited_for_members(client, alex, todo, make_account, monkeypatch):
+    from slate.settings import settings
+
+    monkeypatch.setattr(settings, "storage_per_account_bytes", 1000)
+    _, member = make_account("sam", ("write",), kind="person")
+    item = client.post(
+        f"{API}/items", json={"list_id": todo["id"], "title": "Files"}, headers=member
+    ).json()
+    upload = f"{API}/items/{item['id']}/attachments"
+
+    def put(name: str, headers: dict) -> object:
+        return client.post(
+            upload,
+            params={"filename": name},
+            content=b"x" * 600,
+            headers={**headers, "Content-Type": "text/plain"},
+        )
+
+    ok = put("a.txt", member)
+    assert ok.status_code == 201, ok.text
+    over = put("b.txt", member)
+    assert over.status_code == 422 and "storage limit" in over.text
+    # The owner is not limited.
+    mine = put("c.txt", alex)
+    assert mine.status_code == 201
