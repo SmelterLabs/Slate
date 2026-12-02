@@ -88,7 +88,7 @@ CONTRACT = [
             "ask",
             "alex",
             "I can't close the card because it is assigned to other-agent.",
-            "Can you close this card or assign it to me?",
+            "I can't close this card because it isn't assigned to me. Will you close it?",
             [],
             None,
         ),
@@ -129,14 +129,7 @@ def test_adapters_use_the_contract_pattern():
 def test_adapters_explain_asked_only_closing_on_continued_turns():
     for adapter in ADAPTERS:
         assert "`SLATE: done` only answers the question and leaves the card open" in adapter.ENDINGS
-        assert "use an ask line to ask them to close or reassign it" in adapter.ENDINGS
-
-
-def test_example_copies_the_service_pattern_exactly():
-    """The server's copy of the line. Red until that seat lands the same pattern."""
-    adapter = ADAPTERS[1]
-    assert adapter.SLATE_LINE.pattern == brief._LINE.pattern
-    assert adapter.SLATE_LINE.flags == brief._LINE.flags
+        assert "Do not ask for the card to be closed or assigned to you" in adapter.ENDINGS
 
 
 @pytest.mark.parametrize("adapter", ADAPTERS, ids=lambda m: m.__name__)

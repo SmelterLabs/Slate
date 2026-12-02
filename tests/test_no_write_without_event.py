@@ -419,6 +419,9 @@ INFRASTRUCTURE = {
     # Called inside a comment or item change (it takes the `cx`); each file records its own
     # `item.attachment_added` (tests/test_inline_media.py).
     "slate.service.attachments": {"attach_pasted"},
+    # Called inside the change that closes a card (it takes the `cx`); each question it closes
+    # records its own `comment.resolved` (tests/test_assigned_comments.py).
+    "slate.service.comments": {"close_open_asks"},
     # Called inside an item, assignment or comment change (it takes the `cx`); each watcher it
     # adds records its own `item.watched` (field "auto", tests/test_watchers.py).
     "slate.service.watchers": {"auto_watch"},

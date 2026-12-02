@@ -580,6 +580,16 @@ def assign_comment(
     return comment
 
 
+def close_open_asks(cx: Any, item: Item) -> None:
+    """The card closed: an agent's question still open on it closes unanswered, so no closed
+    card keeps asking a person something. Inside the caller's change."""
+    for ask in cx.session.scalars(
+        select(Comment).where(Comment.item_id == item.id, Comment.resolved_at.is_(None))
+    ):
+        if ask.ask_json is not None:  # a JSON null is not SQL NULL: test the value
+            _resolve(cx, ask, cx.actor.account_id, "resolved")
+
+
 def resolve_comment(
     session: Session, actor: Actor, comment_id: str, *, reason: str = "resolved"
 ) -> Comment:

@@ -60,8 +60,9 @@ finish except `failed` and `release` resolves questions the turn took, including
 messages it acknowledged. Stop advances the boundary through messages sent before Stop.
 Later messages and reassigned questions beyond the boundary stay pending. An asked-only
 `done` leaves the card's completion unchanged, and you cannot close a card you were only
-asked on. Slate refuses the status change. If a person asks you to close it, name the
-assignees in your reply and end with an ask for that person to close or reassign the card.
+asked on. Slate refuses the status change. Do not ask for the card to be closed or assigned to you. Only
+when a person asks you to close it, name the assignees in your reply and end with an ask for
+that person to close it.
 A human finish does not resolve questions. The server handles settlement.
 
 Keep replies concise and attach/link evidence. Preserve the native conversation using

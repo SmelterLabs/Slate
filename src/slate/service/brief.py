@@ -7,8 +7,8 @@ a chat product with no API), and what a runner adapter can send as its first tur
 due date, description, checklist, attached files and recent comments, then the run rule
 (RUN_RULE), and for the caller's own turn what it must know about it: the card stalled
 (STALLED_RULE), its question was closed unanswered (WITHDRAWN_RULE), its last run failed
-and why (FAILED_RULE), or it was only asked on a card
-that is not its own, which it cannot close and must say so (ASKED_RULE). The run rule
+and why (FAILED_RULE), or it was only asked on a card that is not its own, which it cannot
+close and says so only when asked to close it (ASKED_RULE). The run rule
 tells the agent to look in its own memory for related work first and to save what it learns
 (a card runs in a fresh session, so memory is how one card's work reaches the next), and
 asks it to end its answer with a line Slate understands, or one ask line per question:
@@ -86,13 +86,15 @@ FAILED_RULE = (
 FAILURE_CHARS = 1200
 ASKED_RULE = (
     "You were asked something on this card; it is not assigned to you (assigned to: {owners}). "
-    "You cannot close it: `SLATE: done` here only answers the question and leaves the card "
-    "open, and Slate refuses a move to done or cancelled from you. If whoever asked wants the "
-    "card closed or finished, do not try, do not assign it to yourself, and never write that "
-    "it is closed or that you are closing it. Make the first line of your answer say that you "
-    "cannot close it because it is assigned to {owners}. If a person asked, use one ask line "
-    "per question, up to four. Start with this question:\n"
-    "`SLATE: ask {asker}: Can you close this card or assign it to me?`"
+    "Answer what was asked and end as usual. You cannot close this card: `SLATE: done` here "
+    "only answers the question and leaves the card open, and Slate refuses a move to done or "
+    "cancelled from you. Do not assign it to yourself, never write that it is closed or that "
+    "you are closing it, and do not ask for it to be closed or assigned to you. The one "
+    "exception is when whoever asked wants the card closed or finished: then make the first "
+    "line of your answer say that you cannot close it because it is assigned to {owners}, and "
+    "if a person asked, end with this line:\n"
+    "`SLATE: ask {asker}: I can't close this card because it isn't assigned to me. Will you "
+    "close it?`"
 )
 
 # Matched against a line already stripped at both ends, so the text groups are greedy and run
