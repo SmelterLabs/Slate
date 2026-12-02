@@ -47,9 +47,11 @@ from slate.service.core import Actor, apply_change
 from slate.service.errors import Forbidden, Invalid, ServiceError
 
 MAX_OPS = 100
-# Nested batches are refused.
+# Nested batches are refused. So is running an automation: it commits each action on its own
+# and calls out to webhooks, which an atomic batch could neither hold nor roll back.
 EXCLUDED = {
     ("slate_batch", "run"),
+    ("slate_automation", "run"),
 }
 _REF = re.compile(r"^\$([a-z][a-z0-9_]{0,31})((?:\.[A-Za-z0-9_]+)*)$")
 

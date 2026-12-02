@@ -82,6 +82,9 @@ def trash_item(
 ) -> Item:
     """Move the item and its subtasks to the trash. Trashing twice is a no-op."""
     item = _get(session, item_id)
+    from slate.service.work import refuse_asked_close  # work imports this module
+
+    refuse_asked_close(session, item, actor.account_id, "trash")
     now = now or utcnow()
     targets = [item, *_children(session, item)]
     with apply_change(session, actor) as cx:

@@ -419,8 +419,18 @@ def report(
             session.refresh(item)  # under the write lock: see a racing claim's commit
             _check_claim(session, item, actor.account_id)
         before = flag_of(item)
-        if state in ("done", "idle"):
-            values: dict[str, Any] = dict.fromkeys(
+        reporter = session.get(Account, actor.account_id)
+        if (
+            state in ("done", "idle")
+            and item.agent_state_by not in (None, actor.account_id)
+            and reporter is not None
+            and reporter.kind == AccountKind.agent
+        ):
+            # One agent's done or idle is not another agent's: its badge stays (a person's
+            # Clear, or the badge's own agent, takes it off).
+            values: dict[str, Any] = {}
+        elif state in ("done", "idle"):
+            values = dict.fromkeys(
                 (
                     "agent_state",
                     "agent_state_by",
@@ -448,7 +458,7 @@ def report(
             "note": badge_note,
             "progress": progress,
             "by": actor.account_id,
-            "url": values["agent_url"],
+            "url": values.get("agent_url"),
         }
         covered: list[Any] = [item]
         if new_thread:

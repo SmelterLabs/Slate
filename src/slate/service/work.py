@@ -91,7 +91,7 @@ from slate.models import (
 )
 from slate.service import access, comments, guests, links, reports
 from slate.service.core import Actor, apply_change
-from slate.service.errors import Conflict, Invalid, NotFound
+from slate.service.errors import Conflict, Forbidden, Invalid, NotFound
 from slate.service.items import PRIORITY_RANK, get_item, resolve_account, update_item
 from slate.service.lists import WORK_LIST
 
@@ -666,6 +666,15 @@ def asked_turn(session: Session, item: Item, account_id: str) -> bool:
         and lease_state(row) != "expired"
         and not _is_assigned(session, item.id, account_id)
     )
+
+
+def refuse_asked_close(session: Session, item: Item, account_id: str, what: str) -> None:
+    """Closing, archiving and trashing all end the card: an asked-only turn may do none."""
+    if asked_turn(session, item, account_id):
+        raise Forbidden(
+            f"this card is not assigned to you, so you cannot {what} it: tell whoever "
+            "asked that you cannot (end your turn with an ask to them saying so)"
+        )
 
 
 def _waits_on_asker(session: Session, asks: list[Any], waiting_on: str) -> bool:

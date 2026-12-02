@@ -215,6 +215,7 @@ READS = {
         "refuse_person_wait",
     },
     "slate.service.work": {
+        "refuse_asked_close",
         "lease_seconds",
         "check_later",
         "last_failure",
