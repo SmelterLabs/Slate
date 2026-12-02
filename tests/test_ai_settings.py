@@ -176,6 +176,12 @@ def test_chatgpt_oauth_flow_and_refresh(client, alex, db, monkeypatch, secret_ke
     refreshed = ai_settings.refresh_chatgpt_token(expired)
     assert refreshed["access_token"] == "tok-access-2"
     assert refreshed["refresh_token"] == "tok-refresh-2"
+    # The refreshed sign-in is stored: the next call starts from the new refresh token.
+    db.expire_all()
+    assert ai_settings.resolve(db).oauth["refresh_token"] == "tok-refresh-2"
+    # No event shows the account's email or a full address to the whole workspace.
+    events = db.scalars(select(Event).where(Event.type == "settings.changed")).all()
+    assert events and "alex@example.com" not in json.dumps([e.after_json for e in events])
 
     # Disconnect removes OAuth state.
     disc = client.post(f"{API}/settings/ai/oauth/disconnect", headers=alex)
@@ -500,3 +506,54 @@ def test_auto_detected_bridge_uses_the_servers_bridge_token(client, alex, todo, 
     assert r.headers.get("X-Slate-AI-Fallback") is None
     assert r.json()["title"] == "Ping Jorn"
     assert {"/health", "/models", "/complete"} <= set(seen)
+
+
+def test_a_chatgpt_sign_in_is_finished_by_the_admin_who_started_it(
+    client, alex, monkeypatch, secret_key
+):
+    other = client.post(
+        f"{API}/accounts",
+        json={"handle": "pat", "display_name": "Pat", "kind": "person", "role": "admin"},
+        headers=alex,
+    ).json()
+    tok = client.post(
+        f"{API}/accounts/{other['id']}/tokens", json={"scopes": ["admin"]}, headers=alex
+    ).json()
+    pat = {"Authorization": f"Bearer {tok['token']}"}
+    state = client.post(f"{API}/settings/ai/oauth/start", headers=alex).json()["state"]
+    r = client.post(
+        f"{API}/settings/ai/oauth/complete",
+        json={
+            "callback": f"http://localhost:1455/auth/callback?code=x&state={state}",
+            "state": state,
+        },
+        headers=pat,
+    )
+    assert r.status_code == 422 and "expired or unknown" in r.text
+
+
+def test_an_ai_address_carries_no_login_and_events_keep_only_its_host(
+    client, alex, db, monkeypatch, secret_key
+):
+    monkeypatch.setattr(settings, "ai_provider", "")
+    monkeypatch.setattr(settings, "ai_api_key", "")
+    monkeypatch.setattr(settings, "ai_url", "")
+    r = client.put(
+        f"{API}/settings/ai",
+        json={"enabled": True, "provider": "ollama", "url": "http://user:pw@ai.example.com:11434"},
+        headers=alex,
+    )
+    assert r.status_code == 422 and "user name or password" in r.text
+    r = client.put(
+        f"{API}/settings/ai",
+        json={
+            "enabled": True,
+            "provider": "ollama",
+            "url": "http://ai.example.com:11434/v1/secret-path",
+        },
+        headers=alex,
+    )
+    assert r.status_code == 200 and r.json()["url"].endswith("/v1/secret-path")
+    db.expire_all()
+    after = db.scalars(select(Event).where(Event.type == "settings.changed")).all()[-1].after_json
+    assert after["url"] == "ai.example.com" and "secret-path" not in json.dumps(after)
