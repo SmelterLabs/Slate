@@ -137,7 +137,10 @@ Board side:
 
 - `TaskModal.svelte` is the shell (header, left column, `ActivityPanel`). Field editors are the
   board's `DatePicker`, `AssigneePicker`, `TagEditor` and `RecurrenceEditor`, plus `StatusPicker`
-  and `PriorityPicker`. Styles are component-scoped and use the `:root` tokens only, so a theme that
+  and `PriorityPicker`. Completing or moving the open task into a `done` or `cancelled` status
+  (**✓ OK, close**, **Mark complete**, `StatusPicker`, `e`, bulk status, or a `SLATE: done` comment)
+  closes the task window (`BoardItems.update` / `bulk`, `task.comment`); reopening a closed task or
+  completing a subtask inside the window leaves the window open. Styles are component-scoped and use the `:root` tokens only, so a theme that
   redefines the tokens restyles the window. Under 760 px it fills the screen (safe-area padding) and
   the activity column stacks under the task.
 - **The typing line** (`ActivityPanel.svelte`): while the agent holds the card

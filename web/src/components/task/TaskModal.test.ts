@@ -461,4 +461,22 @@ describe('TaskModal questions and reviews', () => {
       await close();
     }
   });
+
+  it('closes the task window when pressing OK, close on a held finished card', async () => {
+    const standing = { line: 'Drafted the quarterly memo', by_id: 'sc', at: '2026-10-29T11:00:00Z', move_id: 'me' };
+    const agent = { state: 'review' as const, finished: true, by: 'sc', at: '2026-10-29T11:00:00Z', note: 'Done.' };
+    const { patch } = await import('../../lib/api');
+    vi.mocked(patch).mockResolvedValueOnce({ ...item({ id: 'I1', list_id: 'L1', status: LIST.statuses[2] }) });
+    const { target, close } = await open(makeDetail({ waiting_on_account_id: null, ask: null, agent, standing }));
+    try {
+      const okBtn = target.querySelector<HTMLButtonElement>('[data-ok-close]')!;
+      expect(okBtn).not.toBeNull();
+      okBtn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(board.openId).toBeNull();
+    } finally {
+      await close();
+    }
+  });
 });

@@ -11,6 +11,7 @@ import { viewerKind } from './docs';
 import { isDocumentKind } from './office';
 import { board } from './store.svelte';
 import type { ActivityEntry, Assignee, Attachment, Checklist, Comment } from './types';
+import { isClosed } from './views';
 
 class TaskWindow {
   activity = $state<ActivityEntry[] | null>(null);
@@ -82,7 +83,18 @@ class TaskWindow {
   /** Post a comment; with `assignee` (a handle) it is an Ask for that account. */
   async comment(itemId: string, body: string, assignee: string | null = null): Promise<boolean> {
     const payload = assignee ? { body_md: body, assignee } : { body_md: body };
-    return (await this.#write(() => post<Comment>(`/items/${itemId}/comments`, payload))) !== null;
+    const wasOpen = board.openId === itemId && board.detail?.id === itemId && !isClosed(board.detail);
+    try {
+      await post<Comment>(`/items/${itemId}/comments`, payload);
+      await board.refreshDetail();
+      if (wasOpen && board.openId === itemId && board.detail?.id === itemId && isClosed(board.detail)) {
+        board.close();
+      }
+      return true;
+    } catch (e) {
+      board.flash(e instanceof Error ? e.message : String(e));
+      return false;
+    }
   }
 
   /** Dismiss an agent's "Ready for review" or blocked flag: an `idle` report by you, no comment. */

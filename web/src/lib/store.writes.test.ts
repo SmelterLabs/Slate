@@ -294,6 +294,55 @@ describe('bulk, trash and quick add', () => {
     expect(board.items.I1.trashed_at).toBeFalsy();
   });
 
+  it('completing or moving the open task to done/cancelled closes its window, while reopening or completing another card keeps it open', async () => {
+    const detail = (over: Partial<Item> = {}) => ({
+      ...item(over),
+      subtasks: [],
+      comments: [],
+      events: [],
+      checklists: [],
+      attachments: [],
+      watchers: [],
+    });
+    routes.set('/items/I1', () => detail());
+    acceptPatch('I1');
+    acceptPatch('I2');
+
+    await board.open('I1');
+    expect(board.openId).toBe('I1');
+
+    // Completing a different card (e.g. a subtask) leaves I1 open.
+    await board.toggleComplete('I2');
+    expect(board.openId).toBe('I1');
+
+    // Moving I1 to an active/open status keeps I1 open.
+    await board.moveToStatus('I1', LIST.statuses[1]);
+    expect(board.openId).toBe('I1');
+
+    // Completing I1 closes its window and offers Undo.
+    await board.toggleComplete('I1');
+    expect(board.openId).toBeNull();
+    expect(board.detail).toBeNull();
+    expect(board.toast).toBe(`Completed “Fix gutter”. ${LEAVES.complete}`);
+
+    // Reopening a closed card opened in the window keeps the window open.
+    routes.set('/items/I1', () => detail({ status: LIST.statuses[2] }));
+    await board.open('I1');
+    await board.toggleComplete('I1');
+    expect(board.openId).toBe('I1');
+    expect(board.items.I1.status?.id).toBe('st_open');
+
+    // A refused move to done keeps the window open.
+    routes.set('PATCH /items/I1', () => refuse('Read-only'));
+    await board.moveToStatus('I1', LIST.statuses[2]);
+    expect(board.openId).toBe('I1');
+
+    // Bulk-moving to done also closes the open window when the open card is in the batch.
+    routes.set('POST /items/bulk', () => [{ ...board.items.I1, status: LIST.statuses[2] }]);
+    await board.bulkKind(['I1'], 'done');
+    expect(board.openId).toBeNull();
+  });
+
   it('trashing many sends at most 500 ids per call', async () => {
     routes.set('POST /items/bulk', () => []);
     const ids = Array.from({ length: 501 }, (_, i) => `X${i}`);

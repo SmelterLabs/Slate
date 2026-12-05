@@ -7,7 +7,7 @@ import { type QuickAdd, workspaceDay } from '../quickadd';
 import { changeLabel, groupReverts, revertPatch } from '../undo';
 import { LEAVES } from '../words';
 import type { Item, LinkKind, List, Status } from '../types';
-import { dayOf, onDay, quickDays, reopenStatus, statusOfKind, workspaceInstant, type Drop } from '../views';
+import { dayOf, isClosed, onDay, quickDays, reopenStatus, statusOfKind, workspaceInstant, type Drop } from '../views';
 import { BoardStream } from './stream.svelte';
 
 export class BoardItems extends BoardStream {
@@ -15,10 +15,14 @@ export class BoardItems extends BoardStream {
     const pre = this.#pre.get(id) ?? (this.items[id] ? ($state.snapshot(this.items[id]) as Item) : null);
     this.#pre.delete(id);
     try {
-      this.storeItem(await patch<Item>(`/items/${id}`, changes));
+      const saved = await patch<Item>(`/items/${id}`, changes);
+      this.storeItem(saved);
       const back = pre && revertPatch(pre, changes);
       if (back) this.#remember(changeLabel(changes), () => this.#revert([[id, back]]));
-      if (this.openId === id) void this.refreshDetail();
+      if (this.openId === id) {
+        if ('status' in changes && isClosed(saved)) this.close();
+        else void this.refreshDetail();
+      }
       return true;
     } catch (e) {
       this.flash(e instanceof Error ? e.message : String(e));
@@ -26,14 +30,16 @@ export class BoardItems extends BoardStream {
     }
   }
 
-  /** Drag to a column: show it moved at once, put it back if Slate refuses. */
+  /** Drag to a column (or pick a status): show it moved at once, put it back if Slate refuses. */
   async moveToStatus(id: string, status: Status) {
-    const item = this.items[id];
+    const item = this.items[id] ?? (this.detail?.id === id ? this.detail : undefined);
     if (!item || item.status?.id === status.id) return;
     const before = item.status;
     this.#stash(id);
-    item.status = { ...status };
-    this.sync(id);
+    if (this.items[id]) {
+      this.items[id].status = { ...status };
+      this.sync(id);
+    }
     const ok = await this.update(id, { status: status.id });
     if (!ok && this.items[id]) {
       this.items[id].status = before;
@@ -502,10 +508,10 @@ export class BoardItems extends BoardStream {
 
   /** The circle on a card: to the list's first done status, or back again. */
   async toggleComplete(id: string) {
-    const item = this.items[id];
+    const item = this.items[id] ?? (this.detail?.id === id ? this.detail : undefined);
     const list = item && this.lists[item.list_id];
     if (!item || !list) return;
-    const closed = item.status?.kind === 'done' || item.status?.kind === 'cancelled';
+    const closed = isClosed(item);
     const target = closed ? reopenStatus(list) : statusOfKind(list, 'done');
     if (!target) return this.flash(`${list.name} has no ${closed ? 'open' : 'done'} status`);
     const before = item.status;
@@ -530,6 +536,15 @@ export class BoardItems extends BoardStream {
       for (let i = 0; i < ids.length; i += 500) {
         const out = await post<Item[]>('/items/bulk', { ids: ids.slice(i, i + 500), changes });
         for (const item of out) this.storeItem(item);
+      }
+      if (
+        this.openId &&
+        ids.includes(this.openId) &&
+        ('status' in changes || 'status_kind' in changes) &&
+        this.items[this.openId] &&
+        isClosed(this.items[this.openId])
+      ) {
+        this.close();
       }
       if (backs.length === ids.length) {
         const label = changeLabel(changes, ids.length);
