@@ -34,9 +34,9 @@ One look across every screen, ClickUp-style, with a violet brand.
   that reuses the global `.swatch`). It fills the section's letter mark in the nav
   (`.space-mark`, `--space`) in place of the audience colour, and its "Also show" switch. On every
   page, a card or list row whose section has a colour (`BoardState.sectionColours`) gets
-  `.section-tint` and `--section-color`: a wash of the colour from the left, 18% `color-mix` into
-  transparent and gone by 80% of the width, painted to the padding box only, so the 3px left edge keeps its priority or
-  overdue colour (board.css, end of file). On a page that mixes sections (Everything, or a list
+  `.section-tint` and `--section-color`: a flat, translucent wash of the colour across the whole
+  card or row (`13%` `color-mix` into `--card`, `17%` into `--card-hover` on hover; `board.css`,
+  end of file), while the opaque 3px left edge keeps its priority or overdue colour. On a page that mixes sections (Everything, or a list
   page with another section switched on in "Also show"), its `.section-pill` (a `.pill.muted-pill`
   holding a `.section-dot` and the section's name) shows when the `list` card field is on, and always on a card a list
   page brings in from another section, colour or not. Whether the page mixes, and each section's

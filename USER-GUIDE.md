@@ -198,7 +198,7 @@ in Notifications sets when Decide moves to the top and appears in your digest. T
 
 *Depends on*, agents still working and overdue dates are not counted. **The number** on My Work in the menu, the pill (bottom right on a computer, top bar on a phone), the window title **(3) Slate** and the installed app's taskbar or dock icon is this same count. Click the pill for the list. Each list in the menu shows a small count when it holds cards that need you. Unread chat has its own badge on **Chat**; overdue and due today are the badge on **Everything**.
 
-**Inbox** (`g i`): mentions, questions, assignments, reminders, due nudges and changes on tasks you are assigned to or watch, from people and agents. On a computer the bell at the top right shows **@** and a count when someone mentioned or asked you something, and a chat bubble with a count for unread replies and chat; click it to jump straight there or mark everything read. Opening a task marks it read; **Clear** removes it.
+**Inbox** (`g i`): mentions, questions, assignments, reminders, due nudges and changes on tasks you are assigned to or watch, from people and agents. Opening a task marks it read; **Clear** removes it. On a computer, **Messages** at the top right (beside **Agents**) lights up only for unread chats and explicit `@mentions` (`@` with a count for `@mentions`, and a count for unread messages in agent chats or channels); click it to open the chat in the side panel, jump to the `@mention`, or mark them all read.
 
 **Undo.** **Ctrl Z** puts back the last change you made on the board (status, dates, priority, moves, put away, bulk edits, a task you just added). Completing, putting away, trashing and moving also show **Undo** next to a sentence that says what happened.
 
