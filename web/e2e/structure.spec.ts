@@ -247,14 +247,18 @@ test('drawer editors: due date quick pick and time, tags with autocomplete, assi
   await expect(drawer.locator('.assignee-picker .chip .avatar.agent svg')).toBeVisible();
   await shot(page, 'task-window-fields');
 
-  // One-click complete, and back.
+  // One-click complete closes the window; opening the Done card and pressing Reopen keeps it open.
   await drawer.getByRole('button', { name: 'Mark complete' }).click();
+  await expect(drawer).toHaveCount(0);
   await expect.poll(async () => (await got()).status.name).toBe('Done');
   expect((await got()).completed_at).not.toBeNull();
+  await page.locator('.card', { hasText: 'Sharpen the mower blade' }).click();
+  await expect(drawer).toBeVisible();
   await drawer.getByRole('button', { name: 'Reopen' }).click();
   await expect.poll(async () => (await got()).status.name).toBe('To do');
 
-  // Move to another list.
+  // Move to another list (reopening an agent card folds Details: open it for the List field).
+  await drawer.locator('[data-refs-toggle]').click();
   await drawer.getByRole('button', { name: 'Move to list' }).click();
   await drawer.getByLabel('Find a list').fill('Shed');
   await drawer.getByLabel('Find a list').press('Enter');

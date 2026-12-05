@@ -23,7 +23,7 @@
 
   function pick(s: Status) {
     open = false;
-    if (s.id !== current?.id) void board.moveToStatus(item.id, s).then(() => board.refreshDetail());
+    if (s.id !== current?.id) void board.moveToStatus(item.id, s);
   }
 
   function outside(e: MouseEvent) {
@@ -55,7 +55,7 @@
       aria-pressed={done}
       title={done ? 'Reopen' : `Mark complete. ${LEAVES.complete}`}
       aria-label={done ? 'Reopen' : 'Mark complete'}
-      onclick={() => board.toggleComplete(item.id).then(() => board.refreshDetail())}
+      onclick={() => void board.toggleComplete(item.id)}
       ><Icon name="check" size={15} /></button
     >
   {/if}
