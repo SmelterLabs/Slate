@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 // Section colours on cards and rows (docs/design-system.md "Section colour"): which pages mix
 // sections, and where a card then shows its section's wash and pill.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { mount, unmount } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LIST, item } from '../lib/fixtures';
@@ -133,5 +135,15 @@ describe('a card on a page that mixes sections', () => {
       expect(brought.el.classList.contains('section-tint')).toBe(false);
       await brought.done();
     }
+  });
+
+  it('paints a flat translucent tint across the card with no gradient', () => {
+    const css = readFileSync(join(__dirname, '..', 'board.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const rules = [...css.matchAll(/([^{}]+section-tint[^{}]*)\{([^}]*)\}/g)];
+    expect(rules.length).toBeGreaterThan(0);
+    for (const [, , decls] of rules) {
+      expect(decls).not.toMatch(/gradient\s*\(/i);
+    }
+    expect(rules[0][2]).toMatch(/color-mix\s*\(\s*in srgb,\s*var\(--section-color\)/);
   });
 });
