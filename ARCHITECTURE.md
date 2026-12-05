@@ -546,7 +546,7 @@ section titles or bold paragraph labels that code comments cite as `ARCHITECTURE
 | Task window, drafts, palette and quick add, My Work, inbox, undo, one search, revert ("Task window") | `docs/task-window.md` |
 | Design system, polish, phone and installed app: tokens, motion, icons, the build revision, PWA, touch drag, share target ("Scoped class names"; "The date rule" is above, in this file) | `docs/design-system.md` |
 | Automations | `docs/automations.md` |
-| Notification loudness, quiet hours, escalation, reminders, the digest, push receipts, email and the waiting bell | `docs/notifications.md` |
+| Notification loudness, quiet hours, escalation, reminders, the digest, push receipts, email and the Messages pill | `docs/notifications.md` |
 | Docs & Files: pages, file docs, drawers, threads, compare, facts, collaboration correctness, extraction caps | `docs/docs-and-files.md` |
 | Trash, Archive page, export, backup, duplicates | `docs/trash-and-export.md` |
 | Chat, files on messages and agent chats | `docs/chat.md` |
