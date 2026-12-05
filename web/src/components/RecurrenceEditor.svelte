@@ -69,7 +69,9 @@
   let customNote = $state('');
   let title = $state('');
   let policy = $state<MissedPolicy>('spawn_always');
-  let lead = $state(0);
+  let lead = $state(7);
+  /** A new rule's lead follows the server's default for its pattern until the person types one. */
+  let leadChosen = $state(false);
   let trigger = $state<RecurTrigger>('schedule');
   let skipWeekends = $state(false);
   let reopen = $state(false);
@@ -121,7 +123,8 @@
     customNote = '';
     title = rule?.title_template ?? item.title;
     policy = rule?.missed_policy ?? 'spawn_always';
-    lead = rule?.lead_days ?? 0;
+    lead = rule?.lead_days ?? 7;
+    leadChosen = !!rule;
     trigger = rule?.trigger ?? 'schedule';
     skipWeekends = rule?.skip_weekends ?? false;
     reopen = rule?.reopen ?? false;
@@ -185,6 +188,7 @@
         if (mine !== seq) return;
         preview = p;
         previewError = '';
+        if (!leadChosen) lead = p.default_lead_days;
       } catch (e) {
         if (mine !== seq) return;
         preview = null;
@@ -524,7 +528,7 @@
 
     <label class="inline small">
       <span>Create each one</span>
-      <input class="num" type="number" min="0" max="366" aria-label="Lead days" bind:value={lead} />
+      <input class="num" type="number" min="0" max="366" aria-label="Lead days" bind:value={lead} oninput={() => (leadChosen = true)} />
       <span>day{lead === 1 ? '' : 's'} ahead</span>
     </label>
     {/if}

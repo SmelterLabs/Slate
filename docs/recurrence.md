@@ -17,8 +17,11 @@ MONTHLY or YEARLY (sub-daily is refused: a task board does not need 300 hourly i
 `dtstart` is its own field. `dtstart` takes `YYYY-MM-DD` (midnight in the rule's zone; default
 today), naive ISO (rule's zone) or aware ISO. `UNTIL` may be `...Z` (UTC) or a bare date (through
 the end of that local day). `tags_json` holds tag names (created on first spawn);
-`assignee_ids_json` holds account ids (the API accepts handles). `lead_days` defaults to 0 (the card appears on the day it is due; set it to make cards appear earlier) and
-must be between 0 and `MAX_LEAD_DAYS` (366).
+`assignee_ids_json` holds account ids (the API accepts handles). `lead_days` is how long before it is due a card appears, between 0 and `MAX_LEAD_DAYS` (366). A
+rule created without one gets `default_lead_days(rule)`: `WEEK_AHEAD` (7), so a board showing the
+coming week has the card, or 0 when any two of the rule's first six occurrences are less than
+seven days apart (a daily rule a week ahead would keep eight cards open). `preview()` returns the
+same number as `default_lead_days`; the board's editor shows it until the person types another.
 
 **Occurrences and DST.** `occurrences(rule, start)` runs dateutil on *naive local wall time* from
 `dtstart` in the rule's zone, then attaches the zone (`ZoneInfo`, `fold=0`) and converts to UTC. So
@@ -54,8 +57,17 @@ person resumes it, and nothing is spawned. Then:
 Then the cursor moves to the first occurrence not dealt with (or `None` when COUNT/UNTIL is
 exhausted). Waiting rather than skipping is deliberate: with a lead longer than the interval (say 14 days on a weekly rule) the rule always has
 the next occurrence in the window while this week's is open; deciding at window entry would skip or
-roll every week even when the person is on time. Completing an instance never touches the rule; the next
-tick simply finds nothing open.
+roll every week even when the person is on time. 
+
+**Closing the newest instance makes the next one.** `lists.move_item_to_status` calls
+`recurrences.on_item_done(cx, item)` in the change that marks an item done. For an active
+`schedule` rule whose latest instance (highest `occurrence_at`) this is, it spawns the first
+occurrence at or after the cursor that is later than this one, whatever the lead, with the done
+item as checklist source, and moves the cursor past it; the scheduler steps over it when its day
+comes. So a repeating task always has its next card on the board, and a card closed by mistake
+does not leave the rule empty until its lead comes round. Closing an older instance, or one of a
+paused, ended or exhausted rule, makes nothing; reopening and closing again makes nothing new,
+because the item is no longer the latest.
 
 **Spawning** reuses `items._new_item()`/`items._insert()` (so position, default status, tags,
 assignees and the first body version behave exactly like `POST /items`) and sets

@@ -168,24 +168,6 @@ def test_paused_on_done_rule_makes_nothing(db, actor, chores):
     assert len(_instances(db, rule)) == 1
 
 
-def test_schedule_rule_ignores_done(db, actor, chores):
-    now = ct(2026, 11, 1)
-    rule = recurrences.create_recurrence(
-        db,
-        actor,
-        list_id=chores.id,
-        title_template="Trash",
-        rrule="FREQ=WEEKLY;BYDAY=WE",
-        dtstart="2026-11-01",
-        lead_days=4,
-        now=now,
-    )
-    recurrences.materialize(db, now=now)
-    (first,) = _instances(db, rule)
-    items.update_item(db, actor, first.id, {"status": "done"})
-    assert len(_instances(db, rule)) == 1
-
-
 def test_done_past_until_ends_the_rule(db, actor, chores):
     until = (_today() + timedelta(days=1)).strftime("%Y%m%d")
     rule = _on_done_rule(db, actor, chores, rrule=f"FREQ=DAILY;INTERVAL=3;UNTIL={until}")
@@ -393,3 +375,93 @@ def test_view_has_options(db, actor, chores):
     assert view["skip_weekends"] is True
     assert view["reopen"] is False
     assert view["copy_checklists"] is True
+
+
+# --- a week ahead by default, and the next one when the current one is closed ---------------
+
+
+def _plain_rule(db, actor, chores, **fields):
+    return recurrences.create_recurrence(
+        db, actor, list_id=chores.id, title_template="Review", **fields
+    )
+
+
+@pytest.mark.parametrize(
+    ("rrule", "lead"),
+    [
+        ("FREQ=WEEKLY;BYDAY=FR", 7),
+        ("FREQ=MONTHLY;BYMONTHDAY=1", 7),
+        ("FREQ=MONTHLY;BYDAY=2WE,4WE", 7),
+        ("FREQ=YEARLY", 7),
+        ("FREQ=DAILY", 0),  # a week of daily cards at once is a pile, not a plan
+        ("FREQ=WEEKLY;BYDAY=MO,WE,FR", 0),
+        ("FREQ=MONTHLY;BYMONTHDAY=1,10,12", 0),  # the short gap is not the first one
+        ("FREQ=DAILY;INTERVAL=7", 7),
+    ],
+)
+def test_a_new_rule_shows_its_card_a_week_ahead_unless_it_repeats_more_often(
+    db, actor, chores, rrule, lead
+):
+    rule = _plain_rule(db, actor, chores, rrule=rrule, dtstart="2026-11-02")
+    assert rule.lead_days == lead
+    assert recurrences.preview(rrule, dtstart="2026-11-02")["default_lead_days"] == lead
+
+
+def test_a_lead_the_caller_names_is_kept(db, actor, chores):
+    assert _plain_rule(db, actor, chores, rrule="FREQ=WEEKLY", lead_days=0).lead_days == 0
+    assert _plain_rule(db, actor, chores, rrule="FREQ=DAILY", lead_days=3).lead_days == 3
+
+
+def test_closing_a_scheduled_card_makes_the_next_one_at_once(db, actor, chores):
+    now = ct(2026, 11, 2, 9)  # a Monday
+    rule = _plain_rule(
+        db, actor, chores, rrule="FREQ=WEEKLY;BYDAY=FR", dtstart="2026-11-02", now=now
+    )
+    recurrences.materialize(db, now=now)
+    (first,) = _instances(db, rule)
+    assert _local_day(first.due_at) == date(2026, 11, 6)
+    items.update_item(db, actor, first.id, {"status": "done"})
+    got = _instances(db, rule)
+    assert [_local_day(i.due_at) for i in got] == [date(2026, 11, 6), date(2026, 11, 13)]
+    assert rule.next_run_at == ct(2026, 11, 20)
+    types = [e.type for e in db.scalars(select(Event).where(Event.item_id == got[-1].id))]
+    assert "recurrence.spawned" in types
+    # The scheduler does not make it a second time when its own day comes.
+    recurrences.materialize(db, now=ct(2026, 11, 7, 9))
+    assert len(_instances(db, rule)) == 2
+
+
+def test_closing_an_older_scheduled_card_makes_nothing(db, actor, chores):
+    now = ct(2026, 11, 6, 9)  # Friday: this week's card and next week's both exist
+    rule = _plain_rule(
+        db, actor, chores, rrule="FREQ=WEEKLY;BYDAY=FR", dtstart="2026-11-02", now=now
+    )
+    recurrences.materialize(db, now=now)
+    first, second = _instances(db, rule)
+    items.update_item(db, actor, first.id, {"status": "done"})
+    assert len(_instances(db, rule)) == 2
+    # Closing, reopening and closing the newest again still makes one next card, not two.
+    items.update_item(db, actor, second.id, {"status": "done"})
+    items.update_item(db, actor, second.id, {"status": "to do"})
+    items.update_item(db, actor, second.id, {"status": "done"})
+    assert [_local_day(i.due_at) for i in _instances(db, rule)] == [
+        date(2026, 11, 6),
+        date(2026, 11, 13),
+        date(2026, 11, 20),
+    ]
+
+
+def test_closing_a_card_of_a_paused_or_finished_rule_makes_nothing(db, actor, chores):
+    now = ct(2026, 11, 2, 9)
+    paused = _plain_rule(
+        db, actor, chores, rrule="FREQ=WEEKLY;BYDAY=FR", dtstart="2026-11-02", now=now
+    )
+    last = _plain_rule(
+        db, actor, chores, rrule="FREQ=WEEKLY;BYDAY=FR;COUNT=1", dtstart="2026-11-02", now=now
+    )
+    recurrences.materialize(db, now=now)
+    recurrences.pause_recurrence(db, actor, paused.id)
+    for rule in (paused, last):
+        (only,) = _instances(db, rule)
+        items.update_item(db, actor, only.id, {"status": "done"})
+        assert len(_instances(db, rule)) == 1

@@ -406,6 +406,7 @@ READS = {
         "list_recurrences",
         "occurrences",
         "next_occurrences",
+        "default_lead_days",
         "recurrence_view",
         "render",
         "preview",

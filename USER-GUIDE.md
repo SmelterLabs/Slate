@@ -311,7 +311,7 @@ The speech-bubble button on any page or file opens the **Discussion** panel (its
 
 ## Recurring tasks
 
-A recurring rule makes a fresh item on a schedule: the bulk trash every other Wednesday, the filter change on the 1st. Tell an agent in plain words and it writes the rule, or set it yourself. Each item it makes is a normal item; finishing one never changes the rule.
+A recurring rule makes a fresh item on a schedule: the bulk trash every other Wednesday, the filter change on the 1st. Tell an agent in plain words and it writes the rule, or set it yourself. Each item it makes is a normal item; finishing one never changes what the rule repeats.
 
 **From the board.** Open an item and press **↻ Make recurring** (next to Repeats). Pick how it repeats:
 
@@ -325,9 +325,9 @@ A recurring rule makes a fresh item on a schedule: the bulk trash every other We
 | Yearly on a date, or on a weekday | March 15; the 2nd Sunday of May |
 | Custom (RRULE) | anything else, as an RFC 5545 rule |
 
-Then choose when it **ends** (never, after a number of times, on a date), what each new one is **called** (`{date}` adds its date: "Bulk trash {date}" becomes "Bulk trash Wed Nov 11"), who each is **assigned to** (the rule keeps its own list, starting as this item's assignees), what happens **if one is missed**, and how many days **ahead** each appears (two weeks by default). The box shows the rule in plain words and its next five dates as you choose. A rule Slate cannot use says why before you can save it, including one that matches no day at all, such as February 30.
+Then choose when it **ends** (never, after a number of times, on a date), what each new one is **called** (`{date}` adds its date: "Bulk trash {date}" becomes "Bulk trash Wed Nov 11"), who each is **assigned to** (the rule keeps its own list, starting as this item's assignees), what happens **if one is missed**, and how many days **ahead** each appears. That starts at 7, so the board shows the week that is coming; a rule that repeats more often than weekly starts at 0 (each one appears on its day) so its items do not pile up. The box shows the rule in plain words and its next five dates as you choose. A rule Slate cannot use says why before you can save it, including one that matches no day at all, such as February 30.
 
-- **On a schedule** (the default) makes one for every date, done or not. **When done** makes the next only when you finish this one, counted from that day, so "every 3 months" means three months after you last did it. With *When done*, **Reopen this task** reuses the same item: it goes back to open with the next date and its checklist unticked.
+- **On a schedule** (the default) makes one for every date, done or not. Finishing the newest one makes the next right away, however far off its date is, so a repeating task always has its next item on the board. **When done** makes the next only when you finish this one, counted from that day, so "every 3 months" means three months after you last did it. With *When done*, **Reopen this task** reuses the same item: it goes back to open with the next date and its checklist unticked.
 - **If you miss one**: *still create the next one* (the default; the missed one stays overdue), *move it forward* (the missed item's date jumps to the next date), or *skip while one is open*.
 - A rule with no time of day makes items due at 5 pm workspace time; daylight saving never moves a given time.
 - **Skip weekends** moves a Saturday or Sunday date to the Monday after. **Carry checklists over** (on by default) gives each new item the last one's checklists, unticked. Before-due alerts always carry over.

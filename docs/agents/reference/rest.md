@@ -2578,7 +2578,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### PreviewOut
 
-`rrule`: string, `description`: string, `timezone`: string, `dtstart`: date-time, `occurrences`: [OccurrenceOut]
+`rrule`: string, `description`: string, `timezone`: string, `dtstart`: date-time, `default_lead_days`: integer, `occurrences`: [OccurrenceOut]
 
 ### UpcomingOut
 

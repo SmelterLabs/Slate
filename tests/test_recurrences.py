@@ -106,7 +106,7 @@ def test_defaults(db, actor, chores):
         dtstart="2026-11-11",
     )
     assert rule.timezone == "America/Chicago"
-    assert rule.lead_days == 0  # a card appears on the day it is due
+    assert rule.lead_days == 7  # a card is on the board a week before it is due
     assert rule.missed_policy.value == "spawn_always"
     assert rule.dtstart == ct(2026, 11, 11)  # date-only dtstart = local midnight
     assert rule.next_run_at == ct(2026, 11, 11)
@@ -225,7 +225,7 @@ def test_no_backfill_before_the_day_the_rule_was_created(db, actor, chores):
     assert [i.occurrence_at for i in _instances(db, rule)] == [ct(2026, 11, 20)]
 
 
-def test_completing_an_instance_never_touches_the_rule(db, actor, chores):
+def test_completing_an_instance_only_moves_the_rule_on(db, actor, chores):
     now = ct(2026, 11, 10)
     rule = _rule(db, actor, chores, now)
     [item] = recurrences.materialize(db, now)
@@ -235,7 +235,10 @@ def test_completing_an_instance_never_touches_the_rule(db, actor, chores):
         select(Event.type).where(Event.subject_id == rule.id, Event.item_id.is_(None))
     )
     assert list(rule_events) == ["recurrence.created"]
-    assert recurrences.recurrence_view(db, rule, now) == before
+    after = recurrences.recurrence_view(db, rule, now)
+    # The next card exists now, so the cursor is past it; nothing else about the rule changed.
+    assert {k for k in before if before[k] != after[k]} == {"next_run_at"}
+    assert len(_instances(db, rule)) == 2
 
 
 # --- missed policies -----------------------------------------------------------------------
