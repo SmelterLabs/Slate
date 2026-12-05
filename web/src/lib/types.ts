@@ -436,6 +436,8 @@ export interface RulePreview {
   description: string;
   timezone: string;
   dtstart: string;
+  /** The lead a new rule gets unless its maker names one: 7, or 0 when it repeats more often. */
+  default_lead_days: number;
   occurrences: Occurrence[];
 }
 

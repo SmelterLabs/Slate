@@ -41,12 +41,19 @@ class _RuleFields(BaseModel):
         default=None,
         description="IANA zone; defaults to the workspace timezone (SLATE_TIMEZONE)",
     )
-    lead_days: int | None = Field(default=None, ge=0, le=recurrences.MAX_LEAD_DAYS)
+    lead_days: int | None = Field(
+        default=None,
+        ge=0,
+        le=recurrences.MAX_LEAD_DAYS,
+        description="How many days before it is due each item appears. Default 7, or 0 for a "
+        "rule that repeats more often than weekly",
+    )
     missed_policy: MissedPolicy | None = None
     trigger: Trigger | None = Field(
         default=None,
-        description="schedule (default): one item per date. on_done: the next one is made when "
-        "the current one is marked done, dated from that day",
+        description="schedule (default): one item per date, and marking the newest one done "
+        "makes the next at once. on_done: the next one is made when the current one is marked "
+        "done, dated from that day",
     )
     skip_weekends: bool | None = Field(
         default=None, description="Move a Saturday or Sunday date to the Monday after"
@@ -126,6 +133,10 @@ class PreviewOut(BaseModel):
     description: str = Field(description='Plain English, e.g. "every month on the 2nd Wednesday"')
     timezone: str
     dtstart: datetime
+    default_lead_days: int = Field(
+        description="The lead_days this rule gets when created without one: 7, or 0 for a "
+        "rule that repeats more often than weekly"
+    )
     occurrences: list[OccurrenceOut] = Field(description="The next ones whose due is ahead")
 
 

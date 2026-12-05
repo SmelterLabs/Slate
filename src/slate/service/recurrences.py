@@ -39,6 +39,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import MAXYEAR, UTC, date, datetime, time, timedelta
 from functools import lru_cache
+from itertools import islice, pairwise
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -75,6 +76,7 @@ log = logging.getLogger(__name__)
 DEFAULT_TIMEZONE = "UTC"
 DUE_AT = time(17, 0)  # local due time when the rule carries no time of its own
 MAX_LEAD_DAYS = 366
+WEEK_AHEAD = 7  # days; see `default_lead_days`
 # A rule never spawns more than this in one tick (one transaction under the write lock); the
 # rest follows next tick from the cursor.
 MAX_SPAWN_PER_TICK = 100
@@ -493,6 +495,15 @@ def describe_rule(rule: Recurrence) -> str:
     return words
 
 
+def default_lead_days(rule: Recurrence) -> int:
+    """The lead a rule gets when its maker names none: a week, so the card is on the board
+    before the week it is due in. A rule whose occurrences come closer together than that
+    would keep several cards open at once, so its card appears on the day."""
+    days = [o.local.date() for o in islice(occurrences(rule, rule.dtstart), 6)]
+    gaps = [(b - a).days for a, b in pairwise(days)]
+    return WEEK_AHEAD if all(gap >= WEEK_AHEAD for gap in gaps) else 0
+
+
 def preview(
     rrule: str,
     *,
@@ -527,6 +538,7 @@ def preview(
         "description": describe_rule(rule),
         "timezone": tz.key,
         "dtstart": rule.dtstart,
+        "default_lead_days": default_lead_days(rule),
         "occurrences": [_occurrence_out(o) for o in occs],
     }
 
@@ -639,7 +651,8 @@ def create_recurrence(
 
     `dtstart` is ISO 8601 or YYYY-MM-DD (midnight in `timezone`; default today). `tags` are
     names, `assignees` handles or ids (stored as ids). Optional: `body_template_md`,
-    `priority`, `lead_days` (default 0: the card appears on the day it is due),
+    `priority`, `lead_days` (how long before it is due a card appears; default
+    `default_lead_days`: a week, or 0 for a rule that repeats more often than weekly),
     `missed_policy` (default spawn_always), `trigger` (schedule | on_done), `skip_weekends`,
     `reopen` (on_done only), `copy_checklists`.
 
@@ -667,7 +680,6 @@ def create_recurrence(
         now,
     )
     rule = Recurrence(
-        lead_days=0,
         missed_policy=MissedPolicy.spawn_always,
         trigger=RecurTrigger.schedule,
         skip_weekends=False,
@@ -679,6 +691,8 @@ def create_recurrence(
         setattr(rule, key, value)
     _check_combination(rule.trigger, rule.reopen)
     _require_occurs(rule)
+    if "lead_days" not in values:
+        rule.lead_days = default_lead_days(rule)
     rule.next_run_at = _anchor(session, rule, now)
     with apply_change(session, actor) as cx:
         cx.create(rule, "recurrence.created")
@@ -1080,20 +1094,34 @@ def _reopen(cx: Change, rule: Recurrence, item: Item, occ: Occurrence) -> None:
 
 
 def on_item_done(cx: Change, item: Item) -> Item | None:
-    """Called in the change that marks `item` done. For an active `on_done` rule whose latest
-    instance this is, make the next one (or reopen this one); otherwise nothing. Returns the
-    item that now holds the next occurrence, if any. A rule with no date left ends."""
+    """Called in the change that marks `item` done. For an active rule whose latest instance
+    this is, make the next one; otherwise nothing. Returns the item that now holds the next
+    occurrence, if any.
+
+    A `schedule` rule's next card is the occurrence at its cursor, made now instead of when its
+    lead comes round: whoever closes the current one sees the next at once, and a card closed by
+    mistake does not leave the rule with nothing on the board. An `on_done` rule dates the next
+    one from the day this one was done (or reopens this one); with no date left it ends."""
     session = cx.session
     rule = session.get(Recurrence, item.recurrence_id) if item.recurrence_id else None
-    if rule is None or rule.trigger != RecurTrigger.on_done:
-        return None
-    if rule.paused_at is not None or rule.ended_at is not None:
+    if rule is None or rule.paused_at is not None or rule.ended_at is not None:
         return None
     latest = session.scalar(
         select(func.max(Item.occurrence_at)).where(Item.recurrence_id == rule.id)
     )
     if item.occurrence_at is None or item.occurrence_at != latest:
         return None  # an older instance: the newest one is the rule's current one
+    if rule.trigger == RecurTrigger.schedule:
+        if rule.next_run_at is None:
+            return None
+        ahead = occurrences(rule, max(rule.next_run_at, latest + timedelta(seconds=1)))
+        occ = next(ahead, None)
+        if occ is None:
+            return None
+        made = _spawn(cx, rule, occ, source=item)
+        following = next(ahead, None)
+        rule.next_run_at = following.at if following else None  # covered by recurrence.spawned
+        return made
     occ = next_after_done(rule, item.completed_at or utcnow(), item.occurrence_at)
     if occ is None:
         cx.set(rule, "ended_at", utcnow(), "recurrence.ended")
