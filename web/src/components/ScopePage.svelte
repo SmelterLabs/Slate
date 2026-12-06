@@ -152,6 +152,7 @@
       {@const listId = scope.id}
       <AlsoShow
         options={board.alsoShowOptions(listId)}
+        own={board.alsoShowOwn(listId)}
         setting={board.alsoShowFor(listId)}
         saving={board.alsoShowSaving}
         onchange={(setting) => board.setAlsoShow(listId, setting)}

@@ -109,6 +109,8 @@ export type Scope =
 export interface AlsoShowSetting {
   sections: string[];
   everyone: boolean;
+  /** The list's own cards are hidden, leaving the ones brought in. Only while a section is on. */
+  hide_own?: boolean;
 }
 
 export interface Ctx {
@@ -830,12 +832,14 @@ export function runView(all: Iterable<Item>, scope: Scope, config: ViewConfig, c
     const on = new Set(setting.sections);
     for (const [id, section] of sourceLists) if (!on.has(section)) sourceLists.delete(id);
   }
+  // The list's own cards step aside only while something else is brought in to look at.
+  const hideOwn = !!setting?.hide_own && !!sourceLists?.size;
   const shown: Item[] = [];
   for (const item of all) {
     if (item.archived_at) continue;
     if (item.parent_id && !config.show_subtasks) continue;
-    if (!inScope(item, scope, ctx.lists) &&
-        !(sourceLists?.has(item.list_id) && alsoShowMatches(item, everyone, ctx.me))) continue;
+    if (inScope(item, scope, ctx.lists) ? hideOwn
+        : !(sourceLists?.has(item.list_id) && alsoShowMatches(item, everyone, ctx.me))) continue;
     if (!config.show_closed && isClosed(item) && finishedBefore(item, today)) continue;
     const qId = q.startsWith('#') ? q.slice(1) : q;
     if (

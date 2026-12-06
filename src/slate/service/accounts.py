@@ -592,17 +592,18 @@ def _validate_prefs(prefs: dict[str, Any]) -> None:
         and all(
             isinstance(list_id, str)
             and isinstance(entry, dict)
-            and entry.keys() <= {"sections", "everyone"}
+            and entry.keys() <= {"sections", "everyone", "hide_own"}
             and isinstance(section_ids := entry.get("sections"), list)
             and len(section_ids) <= 100
             and all(isinstance(section_id, str) for section_id in section_ids)
             and isinstance(entry.get("everyone", False), bool)
+            and isinstance(entry.get("hide_own", False), bool)
             for list_id, entry in also_show.items()
         )
     ):
         raise Invalid(
             "also_show must map list ids to objects with sections (up to 100 string ids) "
-            "and optional everyone (true or false)"
+            "and optional everyone and hide_own (true or false)"
         )
     lead_days = prefs.get("lead_days")
     if lead_days is not None and (

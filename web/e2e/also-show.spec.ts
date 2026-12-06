@@ -69,3 +69,47 @@ test('brings in cards by section, saves the switches and drags within the source
     await api('PATCH', `/sections/${section.id}`, { archived: true });
   }
 });
+
+test("the list's own section is a pill: off shows only what is brought in, and filing a card brings it back", async ({ page }) => {
+  const { listId } = seed();
+  const prefs = (await api<{ prefs: Prefs }>('GET', '/me')).prefs;
+  const section = await api<{ id: string }>('POST', '/sections', { name: 'Own pill lab', audience: 'work' });
+  let sourceId: string | undefined;
+  try {
+    const source = await api<List>('POST', '/lists', { section_id: section.id, name: 'Own pill source' });
+    sourceId = source.id;
+    const brought = await api<Item>('POST', '/items', { list_id: source.id, title: 'Brought in card', assignees: ['alex'] });
+    await signedIn(page, `/#/list/${listId}`);
+    const bar = page.getByRole('group', { name: 'Also show', exact: true });
+    const own = bar.getByRole('button', { name: /^Personal/ });
+    const other = bar.getByRole('button', { name: /^Own pill lab/ });
+    const local = page.locator('.card', { hasText: 'Pay the water bill' });
+
+    // On to start with, and it cannot leave the board empty.
+    await expect(own).toHaveAttribute('aria-pressed', 'true');
+    await expect(own).toHaveAttribute('aria-disabled', 'true');
+    await other.click();
+    await expect(page.locator(`.card[data-item="${brought.id}"]`)).toBeVisible();
+    await expect(local).toBeVisible();
+
+    await own.click();
+    await expect(own).toHaveAttribute('aria-pressed', 'false');
+    await expect(local).toHaveCount(0);
+    await expect(page.locator(`.card[data-item="${brought.id}"]`)).toBeVisible();
+    await page.reload();
+    await expect(own).toHaveAttribute('aria-pressed', 'false');
+    await expect(local).toHaveCount(0);
+
+    // A card filed on this page must be seen on it.
+    const title = `Filed while hidden ${Date.now()}`;
+    await page.locator('#quick-add').fill(title);
+    await page.keyboard.press('Enter');
+    await expect(page.locator('.card', { hasText: title })).toBeVisible();
+    await expect(own).toHaveAttribute('aria-pressed', 'true');
+    await expect(local).toBeVisible();
+  } finally {
+    await api('PATCH', '/me/prefs', { also_show: prefs.also_show ?? null });
+    if (sourceId) await api('PATCH', `/lists/${sourceId}`, { archived: true });
+    await api('PATCH', `/sections/${section.id}`, { archived: true });
+  }
+});

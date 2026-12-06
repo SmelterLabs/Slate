@@ -484,7 +484,7 @@ export interface Prefs {
   lead_days?: number;
   /** Weekly sweep day for old overdue cards (0 = Monday .. 6 = Sunday; default 4, Friday). */
   sweep_weekday?: number;
-  also_show?: Record<string, { sections: string[]; everyone?: boolean }>;
+  also_show?: Record<string, { sections: string[]; everyone?: boolean; hide_own?: boolean }>;
 }
 
 export interface Me {

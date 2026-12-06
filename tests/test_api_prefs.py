@@ -97,6 +97,7 @@ def test_also_show_round_trips_and_null_removes_it(client, alex):
         "list-a": {"sections": ["section-a"] * 100, "everyone": True},
         "list-b": {"sections": ["section-b"], "everyone": False},
         "list-c": {"sections": ["section-c"]},
+        "list-d": {"sections": ["section-d"], "hide_own": True},
     }
     prefs = {"also_show": settings}
     r = client.patch(f"{API}/me/prefs", json=prefs, headers=alex)
@@ -118,6 +119,7 @@ def test_also_show_round_trips_and_null_removes_it(client, alex):
         {"list-a": {"sections": ["section-a"] * 101}},
         {"list-a": {"sections": ["section-a"], "everyone": 1}},
         {"list-a": {"sections": ["section-a"], "everyone": None}},
+        {"list-a": {"sections": ["section-a"], "hide_own": 1}},
         {"list-a": {"sections": ["section-a"], "extra": False}},
     ],
 )
