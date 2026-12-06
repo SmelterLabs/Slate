@@ -119,7 +119,8 @@ touched by it: every Quiet glass rule is scoped to `<html data-style="glass">`.
   ghost buttons, rounded rows, cursor-only text focus, which things are frosted. It contains no
   colour. `themes/glass-dark.css` and `themes/glass-light.css` are palettes only, each keyed on
   `[data-style='glass'][data-scheme=…]`. A palette fills the fixed set of roles the shape reads
-  (`--glass-ambient` the page's glow, `--glass-wash`/`-hover`/`-active`, `--glass-panel`,
+  (`--glass-ambient` the page's glow, `--glass-wash`/`-hover`/`-active`, `--glass-bar`/`-hover`
+  for the bars that rest on the page itself, `--glass-panel`,
   `--glass-card`/`-hover`, `--glass-float`, `--glass-selected`, `--glass-fill`/
   `-hover`, `--glass-on-fill`, `--glass-edge`, `--glass-sheen`, `--glass-hairline`/
   `-strong`, `--glass-shadow`, `--glass-lift`/`-near`, `--glass-tint-text`) and points the board's
@@ -131,8 +132,10 @@ touched by it: every Quiet glass rule is scoped to `<html data-style="glass">`.
   `<html>`; surfaces that used to paint `--bg` are made clear so it shows). Panes that rest on it
   (cards, rows, the sidebar, home panels) are translucent with `--g-pane`: a rim, a sheen along
   the top and a soft shadow that lifts the pane, and no border. On the light palette the rim is
-  white and the page a pale lavender under strong glows, because a white pane on a near-white
-  page has nothing to show through; the veil behind a window is the palette's `--scrim`, light
+  white and the page a pale grey-lavender under calm glows: enough colour for a white pane to
+  show against, calm enough that a card's section wash keeps its hue. Bars on the page (search,
+  quick add, the view switch, the Show cards from bar) are white frost there, lighter than the
+  page, while washes inside a pane or window stay a trace of ink so they show on white; the veil behind a window is the palette's `--scrim`, light
   in the light palette, so a frosted window stays bright. Things that float (menus, dropdowns, the task window, the
   palette, every `.settings` and `.picker` dialog, toasts, the phone sidebar drawer) get
   `--glass-float` and a backdrop blur.
