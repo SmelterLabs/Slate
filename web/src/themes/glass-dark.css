@@ -28,6 +28,8 @@
   --glass-hairline: rgb(255 255 255 / 0.065);
   --glass-hairline-strong: rgb(255 255 255 / 0.1);
   --glass-shadow: rgb(0 0 0 / 0.55);
+  --glass-lift: rgb(0 0 0 / 0.4);
+  --glass-lift-near: rgb(0 0 0 / 0.12);
   --glass-tint-text: #e4e2ee;
 
   /* The board's tokens, in this palette. */

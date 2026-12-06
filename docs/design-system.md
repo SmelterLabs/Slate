@@ -122,14 +122,18 @@ touched by it: every Quiet glass rule is scoped to `<html data-style="glass">`.
   (`--glass-ambient` the page's glow, `--glass-wash`/`-hover`/`-active`, `--glass-panel`,
   `--glass-card`/`-hover`, `--glass-float`, `--glass-selected`, `--glass-fill`/
   `-hover`, `--glass-on-fill`, `--glass-edge`, `--glass-sheen`, `--glass-hairline`/
-  `-strong`, `--glass-shadow`, `--glass-tint-text`) and points the board's tokens (`--bg`,
+  `-strong`, `--glass-shadow`, `--glass-lift`/`-near`, `--glass-tint-text`) and points the board's
+  tokens (`--bg`, `--scrim`,
   `--card`, `--line`, `--muted`, …) at them, which is what carries most screens. The dark palette
   is its own indigo-charcoal with one violet; the light one keeps Classic light's colours. A new
   palette is a new file filling the same roles.
 - **Three depths.** The page is `--bg` lit by `--glass-ambient` (fixed radial glows painted on
   `<html>`; surfaces that used to paint `--bg` are made clear so it shows). Panes that rest on it
-  (cards, rows, the sidebar, home panels) are translucent with `--g-pane`, a faint edge and a
-  sheen along the top, and no border. Things that float (menus, dropdowns, the task window, the
+  (cards, rows, the sidebar, home panels) are translucent with `--g-pane`: a rim, a sheen along
+  the top and a soft shadow that lifts the pane, and no border. On the light palette the rim is
+  white and the page a pale lavender under strong glows, because a white pane on a near-white
+  page has nothing to show through; the veil behind a window is the palette's `--scrim`, light
+  in the light palette, so a frosted window stays bright. Things that float (menus, dropdowns, the task window, the
   palette, every `.settings` and `.picker` dialog, toasts, the phone sidebar drawer) get
   `--glass-float` and a backdrop blur.
   Blur is kept off still panes on purpose: it costs on every scroll. Sticky headers content scrolls
