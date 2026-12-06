@@ -1095,19 +1095,6 @@ a.nav-heading.active {
 .sheet h3 {
   margin: 0;
 }
-.sheet .keys {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 8px 14px;
-  align-items: baseline;
-  margin: 0;
-}
-.sheet .keys dt {
-  text-align: right;
-}
-.sheet .keys dd {
-  margin: 0;
-}
 
 /* monitor (kiosk) mode: ?kiosk=1 */
 .shell.kiosk {
@@ -1352,13 +1339,6 @@ a.nav-heading.active {
   border: 1px solid var(--danger);
   border-radius: 6px;
   font-size: 0.85rem;
-}
-.nav-archived {
-  display: grid;
-  gap: 4px;
-  padding: 8px 10px;
-  border-top: 1px solid var(--line);
-  font-size: 0.9rem;
 }
 
 /* ⋯ menus */
@@ -2273,8 +2253,7 @@ html.touch-dragging .kanban {
   animation: fade-in var(--dur-2) var(--ease);
 }
 .sheet,
-.settings,
-.tag-manager {
+.settings {
   animation: rise-in var(--dur-3) var(--ease);
 }
 .tw {
@@ -2669,15 +2648,12 @@ a.nav-heading,
   color: var(--muted);
   white-space: nowrap;
 }
-.foot-tools {
-  display: inline-flex;
-  gap: 2px;
-}
 .foot-btn {
   display: inline-grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  flex: none;
+  width: 30px;
+  height: 30px;
   border-radius: 6px;
   color: var(--muted);
 }

@@ -44,7 +44,9 @@ test('token screen signs in and shows the board columns', async ({ page }) => {
   await expect(page).toHaveTitle('Slate');
   await shot(page, 'board');
 
-  // Signing out clears the token and returns to the token screen.
+  // Signing out (Settings, Account) clears the token and returns to the token screen.
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByRole('link', { name: 'Account', exact: true }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByLabel('Token')).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('slate.token'))).toBeNull();

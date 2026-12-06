@@ -149,7 +149,6 @@ export function groupEntries(entries: InboxEntry[]): InboxGroup[] {
 }
 
 class Inbox {
-  settingsOpen = $state(false);
   entries = $state<InboxEntry[]>([]);
   unread = $state(0);
   loaded = $state(false);

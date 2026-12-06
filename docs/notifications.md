@@ -49,7 +49,8 @@ Reminders and before-due alerts, the daily digest, Web Push (VAPID key, the push
 - **Board**: `components/task/Reminders.svelte` (chips + "Remind me" menu: "Before due" toggles
   `BEFORE_DUE` (at due, 5 min … 1 week) plus a custom amount (`customLead`), which keep the menu
   open, then the fixed-time `presets` from `lib/reminders.ts`; live on `item.reminder*` events),
-  `components/NotificationSettings.svelte` (bell in the sidebar footer and the palette; state in
+  `components/NotificationSettings.svelte` (Settings → Notifications, also reached from the bell's
+  menu and the palette; state in
   `lib/notify.svelte.ts`), `lib/push.ts` (subscribe, unsubscribe, `syncPush` on start).
   `public/sw.js` shows the notification and, on tap, focuses an open window and posts `{type:
   'slate-open', url}` (App routes it) or opens one. iPhone gets push only in the installed app (iOS

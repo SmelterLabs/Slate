@@ -46,7 +46,9 @@
     const stored = withStorage((storage) => storage.getItem(key), null);
     if (stored !== null) moreOpen = stored === 'true';
   });
-  const secondary = $derived(moreDestination(page));
+  // Settings and its categories (Members, Health, Audit log) are reached from the gear, not More.
+  const settingsPage = $derived(page === 'settings' || page === 'members' || page === 'audit' || page === 'health');
+  const secondary = $derived(moreDestination(page) && !settingsPage);
   $effect(() => { if (secondary) moreOpen = true; });
   const todayCount = $derived(board.todayCount);
   const canReorder = $derived(canCreateSections(board.me));
@@ -77,7 +79,6 @@
   let draft = $state('');
   let audience = $state<Section['audience']>('personal');
   let confirming = $state<string | null>(null);
-  let showArchived = $state(false);
   /** Which ⋯ menu is open ("section:<id>" / "list:<id>"); right-click opens it too. */
   let menuFor = $state<string | null>(null);
   /** The section whose colour swatches are open under its heading. */
@@ -163,11 +164,6 @@
       e.stopPropagation();
       cancel();
     }
-  }
-
-  async function toggleArchived() {
-    showArchived = !showArchived;
-    if (showArchived) await board.loadArchived();
   }
 
   /** A section's own top-level pages, in tree order: a doc filed "here" is reachable from here,
@@ -404,22 +400,6 @@
   <a class="nav-item" href="#/archive" onclick={onpick} class:active={page === 'archive'}>
     <span class="nav-label"><Icon name="archive" size={15} /><span>Archive</span></span>
   </a>
-  {#if board.canManage}
-    <a class="nav-item" href="#/members" onclick={onpick} class:active={page === 'members'}>
-      <span class="nav-label"><Icon name="users" size={15} /><span>Members</span></span>
-    </a>
-  {/if}
-  <a class="nav-item" href="#/audit" onclick={onpick} class:active={page === 'audit'}>
-    <span class="nav-label"><Icon name="history" size={15} /><span>Audit log</span></span>
-  </a>
-  {#if board.canManage}
-    <a class="nav-item" href="#/health" onclick={onpick} class:active={page === 'health'}>
-      <span class="nav-label"><Icon name="pulse" size={15} /><span>Health</span></span>
-    </a>
-    <a class="nav-item" href="#/settings" onclick={onpick} class:active={page === 'settings'}>
-      <span class="nav-label"><Icon name="gear" size={15} /><span>Settings</span></span>
-    </a>
-  {/if}
   </div>
   {#each board.sections as section, si (section.id)}
     {@const lists = board.listsOf(section.id)}
@@ -643,26 +623,6 @@
     <button class="nav-new-button" onclick={() => start('new')}><Icon name="plus" size={13} />New section</button>
   {/if}
 
-  {#if showArchived}
-    <div class="nav-archived" aria-label="Archived">
-      {#if !board.archivedSections.length && !board.archivedLists.length}
-        <p class="muted small">Nothing archived.</p>
-      {/if}
-      {#each board.archivedSections as s (s.id)}
-        <div class="nav-row">
-          <span class="muted">{s.name} <span class="small">(section)</span></span>
-          <button class="link small" onclick={() => board.setSectionArchived(s.id, false)}>Restore</button>
-        </div>
-      {/each}
-      {#each board.archivedLists as l (l.id)}
-        <div class="nav-row">
-          <span class="muted">{l.name}</span>
-          <button class="link small" onclick={() => board.setListArchived(l.id, false)}>Restore</button>
-        </div>
-      {/each}
-    </div>
-  {/if}
-
   <div class="nav-foot">
     <span class="me" title={board.me?.account.display_name ?? ''}>
       <span class="avatar me-avatar" aria-hidden="true">{initials(board.me?.account.display_name ?? '')}</span>
@@ -674,28 +634,16 @@
         {/if}
       </span>
     </span>
-    <span class="foot-tools">
-      <button
-        class="foot-btn"
-        aria-label="Notifications"
-        title="Notifications"
-        onclick={() => (inbox.settingsOpen = true)}><Icon name="bell" size={15} /></button
-      >
-      <button class="foot-btn" aria-label="Tags" title="Tags" onclick={() => board.openTagManager()}
-        ><Icon name="tag" size={15} /></button
-      >
-      <button
-        class="foot-btn"
-        class:on={showArchived}
-        aria-label="Archived"
-        title="Archived"
-        aria-expanded={showArchived}
-        onclick={toggleArchived}><Icon name="archive" size={15} /></button
-      >
-      <button class="foot-btn" aria-label="Sign out" title="Sign out" onclick={() => board.logout()}
-        ><Icon name="logout" size={15} /></button
-      >
-    </span>
+    <!-- Everything that is a setting lives behind this one gear (Settings, `#/settings`). -->
+    <a
+      class="foot-btn"
+      class:on={settingsPage}
+      href="#/settings"
+      aria-label="Settings"
+      title="Settings"
+      aria-current={settingsPage ? 'page' : undefined}
+      onclick={onpick}><Icon name="gear" size={17} /></a
+    >
   </div>
 </nav>
 

@@ -104,8 +104,11 @@ test('admin invitation UI, guest project, cookie reload, docs, discussion, logou
   await guest.getByRole('link', { name: 'Open chat' }).click(); // the chat panel, over the project home
   await expect(guest.getByRole('complementary', { name: 'Chat panel' })).toHaveAttribute('data-chat-panel', `section:${section.id}`);
   await expect(guest).toHaveURL(new RegExp(`#/section/${section.id}$`));
-  // Sign out shows the token form at once and then reloads the page; wait for that reload, or
-  // the next goto races it and is interrupted.
+  // Sign out (Settings, Account, from the gear at the foot of the sidebar) shows the token form
+  // at once and then reloads the page; wait for that reload, or the next goto races it and is
+  // interrupted.
+  await guest.locator('.nav-foot').getByRole('link', { name: 'Settings' }).click();
+  await guest.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'Account' }).click();
   const reloaded = guest.waitForEvent('load');
   await guest.getByRole('button', { name: /Sign out/ }).click();
   await reloaded;

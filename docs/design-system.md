@@ -64,8 +64,8 @@ One look across every screen, ClickUp-style, with a violet brand.
   `lib/classnames.test.ts` fails when two global sheets style the same class, unless the class
   is in its `LAYERED` list with the reason. A selector lives in one sheet.
 - **Escape**: `Dropdown` and `Menu` listen in the capture phase and stop the event, so Escape closes
-  the open panel only; App's window handler then closes the palette, sheet, tag manager, task window
-  or selection, one per press.
+  the open panel only; App's window handler then closes the palette, sheet, task window or
+  selection, one per press.
 - **Shared pieces**: `Skeleton.svelte` (first load), `EmptyState.svelte` (icon, title, hint,
   optional action buttons as children). ScopePage shows "No tasks match" when a search or filter
   hides everything, and "Nothing here yet" for empty list and table layouts (the board keeps its
@@ -87,12 +87,24 @@ One look across every screen, ClickUp-style, with a violet brand.
 - **Shell**: the nav runs the full height on the left (`grid-row: 2 / 4`); the favorites bar sits
   over the main column (`grid-column: 2`, full width on phones). The nav has a brand header with the
   live/reconnecting dot, sections as spaces with a coloured initial by audience
-  (`.space-mark.aud-*`), and a footer with the person's avatar and icon buttons named Tags, Archived
-  and Sign out.
+  (`.space-mark.aud-*`), and a footer with the person's avatar and one gear, a link named Settings.
+- **Settings** (`components/settings/SettingsPage.svelte`, `#/settings[/<category>]`): the one home
+  for anything that is a setting, so nothing of the kind is added to the sidebar, its footer or a
+  toolbar menu. A category list on the left (`lib/route.ts SETTINGS_CATEGORIES`, read by
+  `settingsCategoryOf`), grouped "You" (Appearance, Notifications, Shortcuts, Account) and
+  "Workspace" (Tags, General, AI task creation, Agent rules, Members, Health, Audit log; the ones
+  marked `admin` are listed for an owner or admin only, and say "Owners and admins only" to anyone
+  else who opens their address). `#/members`, `#/health` and `#/audit` stay valid addresses and
+  open as their category. Notifications, Tags, Members, Health and the Audit log are each their
+  own chunk (`pages.*`), drawn as a `.work-page` section, not a dialog. A new category is an entry
+  in `SETTINGS_CATEGORIES` and in the page's `GROUPS`. Below 860 px the list is one drop-down
+  (`.set-pick`) that names every category. The toolbar's **Customize** menu holds only what belongs to the view (`config`): the
+  card details as chips (`.cz-chip`, each still a `role="switch"` checkbox that fills the chip),
+  card size and the column options. e2e `settings.spec.ts`.
 
 ## Quiet glass
 
-A second style a person can pick beside Classic: **Customize → Style** (or `>` in the command
+A second style a person can pick beside Classic: **Settings → Appearance → Style** (or `>` in the command
 palette), saved on the account as `prefs.style` (`classic`, the default and stored as absent, or
 `glass`; `service/accounts.STYLES`), so it follows them to every device like the theme. Light and
 dark still come from the theme, so Quiet glass has a light and a dark palette. Classic is never
@@ -118,7 +130,8 @@ touched by it: every Quiet glass rule is scoped to `<html data-style="glass">`.
   `<html>`; surfaces that used to paint `--bg` are made clear so it shows). Panes that rest on it
   (cards, rows, the sidebar, home panels) are translucent with `--g-pane`, a faint edge and a
   sheen along the top, and no border. Things that float (menus, dropdowns, the task window, the
-  palette, dialogs, toasts, the phone sidebar drawer) get `--glass-float` and a backdrop blur.
+  palette, every `.settings` and `.picker` dialog, toasts, the phone sidebar drawer) get
+  `--glass-float` and a backdrop blur.
   Blur is kept off still panes on purpose: it costs on every scroll. Sticky headers content scrolls
   under get a plain blur (`--g-frost`, the board's column heads and the sidebar ends) or an
   opaque-ish wash (`--g-sticky`, table and drawer heads).
@@ -143,7 +156,7 @@ touched by it: every Quiet glass rule is scoped to `<html data-style="glass">`.
   are sampled on a grid; menus are also checked over a card, since they are see-through), for
   `--text`, `--muted` and `--accent-ink`, plus the filled button,
   status tints and the default tag palette. `lib/theme.test.ts` covers the attributes; e2e
-  `wide-board.spec.ts` picks the style in Customize and watches a second device follow.
+  `wide-board.spec.ts` picks the style in Settings and watches a second device follow.
 
 ## Phone and installed app (PWA)
 

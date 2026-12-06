@@ -930,8 +930,8 @@
   font-weight: 600;
 }
 .tb-panel.customize {
-  width: 300px;
-  max-height: 72vh;
+  width: 340px;
+  max-height: 82vh;
   overflow-y: auto;
   gap: 6px;
 }
@@ -946,9 +946,56 @@
   letter-spacing: 0.04em;
   color: var(--muted);
 }
-.cz-fields {
+/* A card detail: a chip that is lit while the card shows it. The switch itself fills the chip,
+   unseen, so a click or the keyboard reaches it. */
+.cz-chips {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.cz-chip {
+  position: relative;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--muted);
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+.cz-chip input[type='checkbox'][role='switch'] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.cz-chip:hover {
+  color: var(--text);
+}
+.cz-chip:has(input:checked) {
+  background: var(--accent-soft);
+  box-shadow: none;
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.cz-chip:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.cz-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.88rem;
+}
+.cz-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 8px;
 }
 .switch-row {
   display: flex;

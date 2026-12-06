@@ -43,8 +43,8 @@ test('the owner reads Slate health; an agent call that failed is listed', async 
   await main.getByRole('heading', { name: /^Agents and tokens/ }).scrollIntoViewIfNeeded();
   await shot(page, 'health-desktop-agents');
 
-  // The nav has it for an owner.
-  await expect(page.locator('nav').first().getByRole('link', { name: 'Health', exact: true })).toBeVisible();
+  // Settings lists it for an owner.
+  await expect(page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'Health', exact: true })).toHaveAttribute('aria-current', 'page');
 });
 
 test('the palette opens Health, and a phone shows the same sections', async ({ page }) => {

@@ -106,12 +106,11 @@ test('rename, reorder, archive and restore lists from their menus', async ({ pag
   await expect(section.locator('.nav-item')).toHaveText([/Beta/]);
   expect((await api<ListOut>('GET', `/lists/${list.id}`)).archived_at).not.toBeNull();
 
-  // Restore from the Archived footer.
-  await page.getByRole('button', { name: 'Archived' }).click();
-  const archived = page.locator('.nav-archived');
-  await expect(archived).toContainText('Alpha one');
+  // Restore from the Archive page's Lists and sections tab.
+  await page.goto('/#/archive?tab=lists');
+  const archived = page.getByRole('region', { name: 'Archive' });
   await archived
-    .locator('.nav-row', { hasText: 'Alpha one' })
+    .getByRole('listitem').filter({ hasText: 'Alpha one' })
     .getByRole('button', { name: 'Restore' })
     .click();
   await expect(section.locator('.nav-item')).toHaveText([/Beta/, /Alpha one/]);

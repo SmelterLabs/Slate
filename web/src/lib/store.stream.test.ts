@@ -208,8 +208,7 @@ describe('applying events', () => {
     expect(detail()).toBe(before + 1);
   });
 
-  it('a tag created or recoloured elsewhere reloads the tag list with the manager closed', async () => {
-    expect(board.tagManagerOpen).toBe(false);
+  it('a tag created or recoloured elsewhere reloads the tag list', async () => {
     routes.set('/tags', () => [{ id: 'T1', name: 'garden', color: '#C8102E' }]);
     const tagLoads = () => calls.filter((p) => p === '/tags').length;
     const before = tagLoads();

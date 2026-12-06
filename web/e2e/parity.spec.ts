@@ -94,8 +94,9 @@ test('Item panel: add a dependency', async ({ page }) => {
 test('Tag manager: recolour, merge and delete', async ({ page }) => {
   const b = await setup();
   await openList(page, b.listId);
-  await page.locator('.nav-foot').getByRole('button', { name: 'Tags' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Tags' });
+  await page.locator('.nav-foot').getByRole('link', { name: 'Settings' }).click();
+  await page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'Tags' }).click();
+  const dialog = page.getByRole('region', { name: 'Tags' });
   const rowA = dialog.locator('.tag-row[data-tag="parity-a"]');
   await expect(rowA).toContainText('1 item');
   await rowA.getByRole('button', { name: 'Merge' }).click();

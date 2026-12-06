@@ -117,13 +117,7 @@
       <a class="link" href="#/chat" onclick={openAllChat}>Open Chat</a>
       <a class="link" href="#/inbox" onclick={() => (open = false)}>Open Inbox</a>
       {#if total}<button class="link" onclick={() => void markAllRead()}>Mark all read</button>{/if}
-      <button
-        class="link"
-        onclick={() => {
-          open = false;
-          inbox.settingsOpen = true;
-        }}>Notification settings</button
-      >
+      <a class="link" href="#/settings/notifications" onclick={() => (open = false)}>Notification settings</a>
     </div>
   </div>
 </Dropdown>

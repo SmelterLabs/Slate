@@ -47,8 +47,13 @@ test('folded columns and the theme follow the account to another device', async 
   const day = addDays(today(), 3);
   await column(page, day).locator('.column-strip').click();
   await expect(column(page, day)).not.toHaveClass(/collapsed/);
-  await page.getByRole('button', { name: 'Customize' }).click();
-  await page.getByLabel('Customize view').getByRole('button', { name: 'Dark', exact: true }).click();
+  // The theme is the person's, not the view's: Settings, Appearance (a second tab of this device).
+  const settings = await page.context().newPage();
+  await settings.clock.setFixedTime(calendarNow());
+  await signIn(settings);
+  await settings.goto('/#/settings/appearance');
+  const theme = settings.getByRole('group', { name: 'Theme' });
+  await theme.getByRole('button', { name: 'Dark', exact: true }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 
   // A second device: its own, empty storage, signed in with the same account.
@@ -63,17 +68,18 @@ test('folded columns and the theme follow the account to another device', async 
   await column(page, day).getByRole('button', { name: 'Column options' }).click();
   await page.getByRole('button', { name: 'Collapse column' }).click();
   await expect(column(phone, day)).toHaveClass(/collapsed/);
-  await page.getByRole('button', { name: 'Customize' }).click();
-  await page.getByLabel('Customize view').getByRole('button', { name: 'Auto', exact: true }).click();
+  await theme.getByRole('button', { name: 'Auto', exact: true }).click();
   await expect(phone.locator('html')).not.toHaveAttribute('data-theme', /.+/);
   await other.close();
 });
 
-test('the Quiet glass style is picked in Customize and follows the account to another device', async ({ page, browser }) => {
+test('the Quiet glass style is picked in Settings and follows the account to another device', async ({ page, browser }) => {
   await labBoard(page);
   await expect(page.locator('html')).not.toHaveAttribute('data-style', /.+/);
-  await page.getByRole('button', { name: 'Customize' }).click();
-  const style = page.getByLabel('Customize view').getByRole('group', { name: 'Style' });
+  // From the board: the gear at the foot of the sidebar, then Appearance (where Settings opens).
+  await page.locator('.nav-foot').getByRole('link', { name: 'Settings' }).click();
+  await expect(page.getByRole('heading', { name: 'Appearance', level: 1 })).toBeVisible();
+  const style = page.getByRole('group', { name: 'Style' });
   await style.getByRole('button', { name: 'Quiet glass' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-style', 'glass');
   await expect(style.getByRole('button', { name: 'Quiet glass' })).toHaveAttribute('aria-pressed', 'true');
