@@ -74,6 +74,9 @@ export class BoardItems extends BoardStream {
         return true;
       }
       const made = await post<Item>('/items', body);
+      // A card filed here must be seen here: if this list's own cards are hidden, show them again.
+      const also = this.alsoShowFor(listId);
+      if (also.hide_own) void this.setAlsoShow(listId, { sections: also.sections, everyone: also.everyone });
       this.#remember(`Added “${made.title}”`, async () => {
         await api('DELETE', `/items/${made.id}`);
         delete this.items[made.id];

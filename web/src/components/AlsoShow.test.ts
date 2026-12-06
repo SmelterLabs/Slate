@@ -37,7 +37,7 @@ it('shows section toggles and shows Mine / Everyone only when a section is on', 
     expect(mine.getAttribute('aria-pressed')).toBe('true');
     everyone.click();
     expect(onchange).toHaveBeenLastCalledWith({ sections: ['S2'], everyone: true });
-    const hideAll = [...target.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Hide all')!;
+    const hideAll = [...target.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Hide others')!;
     hideAll.click();
     expect(onchange).toHaveBeenLastCalledWith({ sections: [], everyone: false });
   } finally {
@@ -52,4 +52,49 @@ it('renders nothing without an eligible section', async () => {
   } });
   expect(target.childElementCount).toBe(0);
   await unmount(app);
+});
+
+it('the page\'s own section is a pill that is on to start with and hides the list\'s own cards', async () => {
+  const target = document.createElement('div');
+  const onchange = vi.fn();
+  const own = { section: { ...section, id: 'S1', name: 'Personal', color: '#7b68ee' }, list: 'Todo', count: 12 };
+  const options = [{ section, count: 3 }];
+  const off = mount(AlsoShow, { target, props: { setting: { sections: [], everyone: false }, options, own, onchange } });
+  try {
+    const [mine, work] = target.querySelectorAll('button');
+    expect(mine.textContent).toMatch(/Personal · Todo\s+12/);
+    expect(mine.getAttribute('aria-pressed')).toBe('true');
+    // Nothing else is on, so hiding this list's cards would leave an empty board: it stays on.
+    expect(mine.getAttribute('aria-disabled')).toBe('true');
+    mine.click();
+    expect(onchange).not.toHaveBeenCalled();
+    expect(work.textContent).toMatch(/Work\s+3/);
+  } finally {
+    await unmount(off);
+  }
+
+  const on = mount(AlsoShow, { target, props: { setting: { sections: ['S2'], everyone: false }, options, own, onchange } });
+  try {
+    const [mine] = target.querySelectorAll('button');
+    expect(mine.getAttribute('aria-disabled')).toBeNull();
+    mine.click();
+    expect(onchange).toHaveBeenLastCalledWith({ sections: ['S2'], everyone: false, hide_own: true });
+  } finally {
+    await unmount(on);
+  }
+
+  const hidden = mount(AlsoShow, { target, props: {
+    setting: { sections: ['S2'], everyone: false, hide_own: true }, options, own, onchange,
+  } });
+  try {
+    const [mine, work] = target.querySelectorAll('button');
+    expect(mine.getAttribute('aria-pressed')).toBe('false');
+    mine.click();
+    expect(onchange).toHaveBeenLastCalledWith({ sections: ['S2'], everyone: false });
+    // Turning the last other section off brings the list's own cards back.
+    work.click();
+    expect(onchange).toHaveBeenLastCalledWith({ sections: [], everyone: false });
+  } finally {
+    await unmount(hidden);
+  }
 });

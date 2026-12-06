@@ -49,7 +49,13 @@ A checkbox or select that saves as it changes is bound one way to the saved valu
 ### Also show
 
 `board/prefs.svelte.ts` saves `also_show` through `PATCH /me/prefs` as a map from list IDs to
-`{ sections, everyone }`. Turning off the last section removes the list's entry. An empty map
+`{ sections, everyone, hide_own }`. Turning off the last section removes the list's entry.
+The bar's first chip is the list's own section (`alsoShowOwn`: the section, the list's name and how many
+of the list's own cards the board shows). It is on unless `hide_own` is true, which hides the list's
+own cards and leaves the ones brought in; `hide_own` counts only while a section is on
+(`alsoShowFor` drops it otherwise, and `runView` ignores it when nothing is brought in), so the
+board is never emptied by it. `quickAdd` on a list with `hide_own` clears it, so a card filed on
+the page is seen on the page. An empty map
 is sent as `null`. A switch's count is what switching it on brings to the board: top-level cards that are open
 or were finished today, assigned to the viewer or waiting on the viewer under **Mine**, all of
 them under **Everyone**. Counts precede view filters. `board.reposition` writes nothing when a

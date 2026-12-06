@@ -98,7 +98,22 @@ export abstract class BoardPrefs extends BoardState {
     if (!saved?.sections.length) return { sections: [], everyone: false };
     const eligible = new Set(alsoShowLists(listId, this.lists, this.sections).values());
     const sections = saved.sections.filter((id) => eligible.has(id));
-    return { sections, everyone: sections.length > 0 && saved.everyone === true };
+    const setting: AlsoShowSetting = { sections, everyone: sections.length > 0 && saved.everyone === true };
+    if (sections.length && saved.hide_own === true) setting.hide_own = true;
+    return setting;
+  }
+
+  /** The list's own section, its name and how many of its own cards a board shows: its pill in
+   *  the Also show bar. */
+  alsoShowOwn(listId: string) {
+    const list = this.lists[listId];
+    const section = this.sections.find((s) => s.id === list?.section_id);
+    if (!list || !section) return undefined;
+    let count = 0;
+    for (const item of this.plainItems) {
+      if (item.list_id === listId && !item.archived_at && !item.parent_id && !hiddenAsFinished(item, this.now)) count++;
+    }
+    return { section, list: list.name, count };
   }
 
   alsoShowOptions(listId: string) {

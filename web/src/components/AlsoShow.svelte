@@ -3,8 +3,12 @@
   import type { Section } from '../lib/types';
   import type { AlsoShowSetting } from '../lib/views';
 
-  let { options, setting, saving = false, onchange }: {
+  // The bar under a list page's toolbar that says where the cards on the board come from: the
+  // list's own section first (on to start with; off hides the list's own cards, which it can be
+  // only while another section is on, or the board would be empty), then every other section.
+  let { options, own, setting, saving = false, onchange }: {
     options: { section: Section; count: number }[];
+    own?: { section: Section; list: string; count: number };
     setting: AlsoShowSetting;
     saving?: boolean;
     onchange: (setting: AlsoShowSetting) => void;
@@ -14,14 +18,38 @@
     const sections = setting.sections.includes(id)
       ? setting.sections.filter((section) => section !== id)
       : [...setting.sections, id];
-    if (!saving) onchange({ ...setting, sections });
+    if (!saving) onchange(sections.length ? { ...setting, sections } : { sections, everyone: setting.everyone });
   }
   const anyOn = $derived(setting.sections.length > 0);
+  const ownOn = $derived(!setting.hide_own);
+  function toggleOwn() {
+    if (saving || !anyOn) return;
+    const { hide_own: _, ...rest } = setting;
+    onchange(ownOn ? { ...rest, hide_own: true } : rest);
+  }
 </script>
 
 {#if options.length}
   <div class="also-show" role="group" aria-label="Also show">
-    <span class="label">Also show cards from</span>
+    <span class="label">Show cards from</span>
+    {#if own}
+      <button
+        type="button"
+        aria-pressed={ownOn}
+        aria-disabled={saving || !anyOn || undefined}
+        class="chip own"
+        style:--chip={safeColor(own.section.color, 'var(--accent)')}
+        title={!anyOn
+          ? `${own.list}'s own cards. Switch on another section to be able to hide them.`
+          : ownOn
+            ? `Showing ${own.list}'s own cards. Click to hide them.`
+            : `${own.list}'s own cards are hidden. Click to show them.`}
+        onclick={toggleOwn}
+      >
+        {#if ownOn}<span class="tick" aria-hidden="true">✓</span>{:else}<span class="dot" aria-hidden="true"></span>{/if}
+        {own.section.name} · {own.list} <span class="count">{own.count}</span>
+      </button>
+    {/if}
     {#each options as { section, count } (section.id)}
       {@const pressed = setting.sections.includes(section.id)}
       <button
@@ -53,8 +81,8 @@
           onclick={() => !saving && !setting.everyone && onchange({ ...setting, everyone: true })}
         >Everyone</button>
       </div>
-      <button type="button" class="clear" aria-disabled={saving || undefined} onclick={() => !saving && onchange({ ...setting, sections: [] })}
-        >Hide all</button
+      <button type="button" class="clear" aria-disabled={saving || undefined} onclick={() => !saving && onchange({ sections: [], everyone: setting.everyone })}
+        >Hide others</button
       >
     {/if}
   </div>

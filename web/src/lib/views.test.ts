@@ -96,6 +96,17 @@ describe('Also show', () => {
     expect(shown([])).toEqual(['Local']);
   });
 
+  it('hides the list\'s own cards when its own pill is off, keeping the ones brought in', () => {
+    const lists = { L1: LIST, L2: OTHER };
+    const cards = [item({ title: 'Local' }), item({ title: 'Brought in', list_id: 'L2', assignees: [ALEX] })];
+    const shown = (alsoShow: { sections: string[]; everyone: boolean; hide_own?: boolean }) =>
+      runView(cards, scope, view, ctx(FRI, { lists, alsoShow })).flatMap((g) => g.items.map((i) => i.title)).sort();
+    expect(shown({ sections: ['S2'], everyone: false, hide_own: true })).toEqual(['Brought in']);
+    expect(shown({ sections: ['S2'], everyone: false })).toEqual(['Brought in', 'Local']);
+    // With no other section on there would be nothing to see: the list's own cards stay.
+    expect(shown({ sections: [], everyone: false, hide_own: true })).toEqual(['Local']);
+  });
+
   it('maps to the first status of the same kind and keeps ordinary view filters', () => {
     const firstDone = { ...done, id: 'first_done', position: -1 };
     const lists = { L1: { ...LIST, statuses: [...LIST.statuses, firstDone] }, L2: OTHER };

@@ -210,8 +210,9 @@ already maps `.webmanifest` to `application/manifest+json`).
   never in localStorage. A browser that still holds a theme or folds in localStorage hands them to
   the account on its next load (`#adoptLocalPrefs`).
   The list page's Also show switches use the `also_show` pref. It maps list ids to objects with
-  `sections` (up to 100 string section ids) and optional `everyone` (false for Mine, true for
-  Everyone). An omitted `everyone` means Mine. The board omits a list entry when all its switches
+  `sections` (up to 100 string section ids), optional `everyone` (false for Mine, true for
+  Everyone) and optional `hide_own` (true hides the list's own cards while a section is on). An
+  omitted `everyone` means Mine. The board omits a list entry when all its switches
   are off and sends `also_show: null` to remove the map when it is empty.
 - `index.html`: `viewport-fit=cover`, theme-color per colour scheme, Apple web-app metas and the
   apple-touch-icon. iOS status bar style is `default`, so content never sits under the clock.
