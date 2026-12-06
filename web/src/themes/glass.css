@@ -31,8 +31,11 @@
   /* Sticky headers over the lit page: a plain blur, so the glow behind them does not deepen. */
   --g-frost: blur(14px);
   --g-ease: 160ms ease;
-  /* A glass pane's edge: a faint outline and a brighter line of light along the top. */
-  --g-pane: inset 0 0 0 1px var(--glass-edge), inset 0 1px 0 var(--glass-sheen);
+  /* A glass pane: a faint rim, a brighter line of light along the top, and a soft shadow that
+     lifts it off the page (what makes a pale pane on a pale page read as glass). */
+  --g-pane:
+    inset 0 0 0 1px var(--glass-edge), inset 0 1px 0 var(--glass-sheen), 0 12px 28px -18px var(--glass-lift),
+    0 1px 2px var(--glass-lift-near);
   /* What a sticky header that must hide what scrolls under it paints (table and drawer heads);
      the board's column heads and the sidebar ends stay clear and only frost what passes under. */
   --g-sticky: color-mix(in srgb, var(--bg) 72%, transparent);
@@ -479,4 +482,10 @@
     backdrop-filter: var(--g-blur);
     box-shadow: var(--g-pane), var(--shadow-modal);
   }
+}
+
+/* ---------- The veil behind a window: the palette's, so light glass stays light ---------- */
+
+:root[data-style='glass'] :is(.tw-scrim, .palette-scrim) {
+  background: var(--scrim);
 }
