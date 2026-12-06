@@ -97,8 +97,8 @@ One look across every screen, ClickUp-style, with a violet brand.
   else who opens their address). `#/members`, `#/health` and `#/audit` stay valid addresses and
   open as their category. Notifications, Tags, Members, Health and the Audit log are each their
   own chunk (`pages.*`), drawn as a `.work-page` section, not a dialog. A new category is an entry
-  in `SETTINGS_CATEGORIES` and in the page's `GROUPS`. Below 860 px the list becomes one row to
-  swipe. The toolbar's **Customize** menu holds only what belongs to the view (`config`): the
+  in `SETTINGS_CATEGORIES` and in the page's `GROUPS`. Below 860 px the list is one drop-down
+  (`.set-pick`) that names every category. The toolbar's **Customize** menu holds only what belongs to the view (`config`): the
   card details as chips (`.cz-chip`, each still a `role="switch"` checkbox that fills the chip),
   card size and the column options. e2e `settings.spec.ts`.
 

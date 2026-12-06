@@ -69,6 +69,19 @@
 <div class="settings-shell">
   <nav class="set-nav" aria-label="Settings">
     <h2 class="set-title">Settings</h2>
+    <!-- A narrow window has no room for the list: one drop-down names every category. -->
+    <select
+      class="set-pick"
+      aria-label="Settings category"
+      value={category}
+      onchange={(e) => (location.hash = `#/settings/${e.currentTarget.value}`)}
+    >
+      {#each groups as g (g.label)}
+        <optgroup label={g.label}>
+          {#each g.entries as e (e.key)}<option value={e.key}>{e.name}</option>{/each}
+        </optgroup>
+      {/each}
+    </select>
     {#each groups as g (g.label)}
       <div class="set-group-label">{g.label}</div>
       {#each g.entries as e (e.key)}
@@ -188,6 +201,9 @@
   .set-nav-item.active :global(.ic) {
     color: var(--accent);
   }
+  .set-pick {
+    display: none;
+  }
   .set-content {
     min-width: 0;
   }
@@ -202,22 +218,27 @@
     .settings-shell {
       grid-template-columns: minmax(0, 1fr);
     }
-    /* The category list becomes one row to swipe along the top. */
+    /* The category list becomes the heading and one drop-down. */
     .set-nav {
       position: static;
       flex-direction: row;
       align-items: center;
-      gap: 4px;
-      overflow-x: auto;
-      padding: 10px 12px 4px;
-      scrollbar-width: none;
+      gap: 12px;
+      padding: 14px 12px 0;
     }
-    .set-title,
-    .set-group-label {
-      display: none;
+    .set-title {
+      padding: 0;
     }
+    .set-pick {
+      display: block;
+      flex: 1;
+      min-width: 0;
+      max-width: 320px;
+      font-weight: 600;
+    }
+    .set-group-label,
     .set-nav-item {
-      flex: none;
+      display: none;
     }
   }
 </style>

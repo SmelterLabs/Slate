@@ -34,6 +34,20 @@ test('the gear opens Settings on Appearance; each category has its own address',
   await expect(page.getByRole('region', { name: 'Shortcuts' })).toContainText('Search everything and run commands');
 });
 
+test('a narrow window picks the category from one drop-down that names them all', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page);
+  await page.goto('/#/settings');
+  const pick = page.getByRole('combobox', { name: 'Settings category' });
+  await expect(pick).toBeVisible();
+  await expect(pick).toHaveValue('appearance');
+  await expect(pick.locator('option')).toHaveCount(11);
+  await expect(page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'Health' })).toBeHidden();
+  await pick.selectOption({ label: 'Account' });
+  await expect(page).toHaveURL(/#\/settings\/account$/);
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+});
+
 test('the Members, Health and Audit log addresses open as categories of Settings', async ({ page }) => {
   await signIn(page);
   const list = page.getByRole('navigation', { name: 'Settings' });
