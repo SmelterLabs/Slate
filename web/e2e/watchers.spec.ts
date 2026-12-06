@@ -52,8 +52,7 @@ test.describe('phone', () => {
 
 test('notifications settings turn auto-watch off per kind', async ({ page }) => {
   await signIn(page);
-  await page.goto('/#/home');
-  await page.getByRole('button', { name: /Notifications/ }).first().click();
+  await page.goto('/#/settings/notifications');
   const block = page.getByRole('region', { name: 'Watch tasks automatically' });
   await expect(block.getByLabel('Tasks I create')).toBeChecked();
   await block.getByLabel('Tasks I comment on').uncheck();
