@@ -113,6 +113,12 @@
   background: var(--glass-wash-hover);
   border-color: transparent;
 }
+/* Boxes that wrap a text field show nothing on focus either: the cursor is the cue. */
+:root[data-style='glass'] :is(.composer, .chat-composer, .search-box, .tb-view-search, .time-input-wrap, .docs-search):focus-within {
+  border-color: transparent;
+  box-shadow: none;
+  outline: none;
+}
 :root[data-style='glass'] .universal-search {
   border: 0;
   background: var(--glass-wash);

@@ -132,13 +132,16 @@ touched by it: every Quiet glass rule is scoped to `<html data-style="glass">`.
 - **Gotchas.** A new component that draws a bordered box or a coloured edge looks Classic inside
   Quiet glass until it is added to the matching list in `glass.css`. `backdrop-filter` makes an
   element the containing block of its `position: fixed` children, so a pop-up inside a frosted
-  element must portal out (`Dropdown`'s `float` does). A panel that becomes translucent and also
+  element must portal out (`Dropdown`'s `float` does). A box that wraps a text field (the
+  composer, chat composer, search boxes) is listed in the `:focus-within` rule so it shows no ring.
+  A panel that becomes translucent and also
   masks content scrolling under it needs a sticky treatment, not just a wash.
 - **Tests**: `themes/glass.test.ts` fails on a colour written in `glass.css`, on a selector not
   scoped to Quiet glass, on a palette missing a role, and on text under 4.5:1. The contrast check
   composites every surface text sits on (page, sidebar, card, hovered and selected rows, menus,
   task window regions) over both the plain page and the brightest point of the glow (the glows
-  are sampled on a grid), for `--text`, `--muted` and `--accent-ink`, plus the filled button,
+  are sampled on a grid; menus are also checked over a card, since they are see-through), for
+  `--text`, `--muted` and `--accent-ink`, plus the filled button,
   status tints and the default tag palette. `lib/theme.test.ts` covers the attributes; e2e
   `wide-board.spec.ts` picks the style in Customize and watches a second device follow.
 

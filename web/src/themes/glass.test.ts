@@ -139,6 +139,8 @@ describe('Quiet glass palettes', () => {
       ['pressed wash on a card', ['--glass-card', '--glass-wash-active']],
       ['selected card', ['--glass-card', '--glass-selected']],
       ['menu', ['--glass-float']],
+      ['menu over a card', ['--glass-card', '--glass-float']],
+      ['menu over a selected card', ['--glass-card', '--glass-selected', '--glass-float']],
       ['menu, hovered item', ['--glass-float', '--glass-wash-hover']],
       ['task window region', ['--glass-float', '--glass-wash', '--glass-wash-hover']],
     ];
