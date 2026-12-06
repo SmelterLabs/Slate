@@ -64,13 +64,14 @@
 .palette-scrim {
   position: fixed;
   inset: 0;
-  z-index: 40;
+  /* Over everything that floats (menus 60, the media viewer 60): it is the top modal. */
+  z-index: 62;
   background: rgb(0 0 0 / 0.35);
   border: 0;
 }
 .palette {
   position: fixed;
-  z-index: 41;
+  z-index: 63;
   top: 6vh;
   left: 50%;
   transform: translateX(-50%);

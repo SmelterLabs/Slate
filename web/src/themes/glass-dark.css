@@ -18,13 +18,13 @@
   --glass-panel: rgb(255 255 255 / 0.035);
   --glass-card: rgb(236 232 255 / 0.055);
   --glass-card-hover: rgb(236 232 255 / 0.085);
-  --glass-float: rgb(30 28 44 / 0.6);
+  --glass-float: rgb(30 28 44 / 0.44);
   --glass-selected: rgb(144 128 248 / 0.2);
   --glass-fill: #9080f8;
   --glass-fill-hover: #a596ff;
   --glass-on-fill: #15141d;
-  --glass-edge: rgb(255 255 255 / 0.045);
-  --glass-sheen: rgb(255 255 255 / 0.1);
+  --glass-edge: rgb(255 255 255 / 0.03);
+  --glass-sheen: rgb(255 255 255 / 0.08);
   --glass-hairline: rgb(255 255 255 / 0.065);
   --glass-hairline-strong: rgb(255 255 255 / 0.1);
   --glass-shadow: rgb(0 0 0 / 0.55);

@@ -28,6 +28,26 @@ test('Ctrl+K opens a chat channel, and "Open the trash" works from the Archive p
   await expect(page).toHaveURL(new RegExp(`#/chat/list:${list.id}`));
 });
 
+test('the palette opens over a card menu that is still open', async ({ page }) => {
+  const list = await newList('Palette over menu');
+  await api('POST', '/items', { list_id: list.id, title: 'Menu under the palette' });
+  await page.goto(`/#/list/${list.id}`);
+  const card = page.locator('.card', { hasText: 'Menu under the palette' });
+  await card.hover();
+  await card.getByRole('button', { name: 'Task actions' }).click();
+  const menu = page.locator('.dd-panel.floating');
+  await expect(menu).toBeVisible();
+  const box = (await menu.boundingBox())!;
+  await page.keyboard.press('Control+k');
+  await expect(page.locator('.palette')).toBeVisible();
+  // Where the menu was, the palette (or its scrim) is now on top.
+  const top = await page.evaluate(
+    ([x, y]) => !!document.elementFromPoint(x, y)?.closest('.palette, .palette-scrim'),
+    [box.x + box.width / 2, box.y + box.height / 2],
+  );
+  expect(top).toBe(true);
+});
+
 test('a marked duplicate shows on its card', async ({ page }) => {
   const list = await newList('Dup card');
   const keep = await api<{ id: string }>('POST', '/items', { list_id: list.id, title: 'Clean the gutters' });
