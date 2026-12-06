@@ -705,7 +705,7 @@
   border: 0;
   border-radius: var(--radius);
   background: var(--accent-fill);
-  color: #fff;
+  color: var(--on-accent-fill);
   padding: 0;
 }
 .chat-composer .send:disabled {
@@ -1165,7 +1165,7 @@
 }
 .wb-chip.wb-tags {
   background: var(--accent-fill);
-  color: #fff;
+  color: var(--on-accent-fill);
 }
 .wb-chip.wb-msgs {
   background: color-mix(in srgb, var(--accent) 22%, transparent);

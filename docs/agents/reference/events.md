@@ -18,7 +18,7 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 | `account.digest` | The daily digest was sent to an account (`after` = its summary). Check-in news `digest`. |
 | `account.disabled` | An account was disabled: its tokens stop working at once. |
 | `account.enabled` | A disabled account was enabled again. |
-| `account.prefs_changed` | Board prefs changed (theme, folded columns). Reaches the account's other devices live. |
+| `account.prefs_changed` | Board prefs changed (theme, style, folded columns). Reaches the account's other devices live. |
 | `account.role_changed` | An account's role changed (`field` = `role`: owner, admin, member, guest). Its access changes at once; a stream recomputes it. |
 | `account.updated` | An account was renamed (`field` = `display_name`). |
 

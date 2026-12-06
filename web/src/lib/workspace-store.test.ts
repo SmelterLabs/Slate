@@ -7,6 +7,7 @@ import type { Me } from './types';
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn(), length: 0 });
 vi.stubGlobal('window', { addEventListener: vi.fn() });
 vi.stubGlobal('document', { documentElement: { dataset: {} } });
+vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn() }));
 // The store waits for the stream to open before its first REST reads: open on the next tick.
 vi.stubGlobal('EventSource', class {
   onopen: ((e: unknown) => void) | null = null;

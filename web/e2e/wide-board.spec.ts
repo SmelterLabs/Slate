@@ -69,6 +69,27 @@ test('folded columns and the theme follow the account to another device', async 
   await other.close();
 });
 
+test('the Quiet glass style is picked in Customize and follows the account to another device', async ({ page, browser }) => {
+  await labBoard(page);
+  await expect(page.locator('html')).not.toHaveAttribute('data-style', /.+/);
+  await page.getByRole('button', { name: 'Customize' }).click();
+  const style = page.getByLabel('Customize view').getByRole('group', { name: 'Style' });
+  await style.getByRole('button', { name: 'Quiet glass' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-style', 'glass');
+  await expect(style.getByRole('button', { name: 'Quiet glass' })).toHaveAttribute('aria-pressed', 'true');
+
+  const other = await browser.newContext({ timezoneId: WORKSPACE_TIMEZONE });
+  const phone = await other.newPage();
+  await phone.clock.setFixedTime(calendarNow());
+  await labBoard(phone);
+  await expect(phone.locator('html')).toHaveAttribute('data-style', 'glass');
+
+  // Back to Classic on the first device: the second follows live.
+  await style.getByRole('button', { name: 'Classic' }).click();
+  await expect(phone.locator('html')).not.toHaveAttribute('data-style', /.+/);
+  await other.close();
+});
+
 test('+ Add Task in a day column files a task due that day, with quick-add syntax', async ({ page }) => {
   await labBoard(page);
   const tomorrow = addDays(today(), 1);

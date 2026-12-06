@@ -4,7 +4,7 @@
   // the view's draft (board.setConfig); the view tabs offer Save and Revert.
   import { describeRule } from '../lib/filterfields';
   import { board } from '../lib/store.svelte';
-  import type { Theme } from '../lib/theme';
+  import type { Style, Theme } from '../lib/theme';
   import {
     ALL_CARD_FIELDS,
     CARD_FIELD_NAMES,
@@ -42,6 +42,11 @@
   let filterOpen = $state(false);
   let groupOpen = $state(false);
   const theme = $derived(board.theme);
+  const style = $derived(board.style);
+  const STYLES: [Style, string][] = [
+    ['classic', 'Classic'],
+    ['glass', 'Quiet glass'],
+  ];
 
   const cardName = (f: CardField) => CARD_FIELD_NAMES[f];
   // "Me": a top-level "assignee is me" rule, toggled from one button as in ClickUp.
@@ -273,10 +278,16 @@
           /></label
         >
       {/if}
-      <div class="cz-head">Theme <span class="muted small">(this browser)</span></div>
+      <div class="cz-head">Theme</div>
       <div class="seg" role="group" aria-label="Theme">
         {#each ['auto', 'light', 'dark'] as const as t (t)}
-          <button class:on={theme === t} onclick={() => pickTheme(t)}>{t[0].toUpperCase() + t.slice(1)}</button>
+          <button class:on={theme === t} aria-pressed={theme === t} onclick={() => pickTheme(t)}>{t[0].toUpperCase() + t.slice(1)}</button>
+        {/each}
+      </div>
+      <div class="cz-head">Style</div>
+      <div class="seg" role="group" aria-label="Style">
+        {#each STYLES as [s, label] (s)}
+          <button class:on={style === s} aria-pressed={style === s} onclick={() => board.setStyle(s)}>{label}</button>
         {/each}
       </div>
     </div>

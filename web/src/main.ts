@@ -7,12 +7,18 @@ import './work.css';
 import './docs.css';
 import './chat.css';
 import './members.css';
+// Quiet glass: its bundled Inter (the family 'Inter Variable', which Classic never names), one shape sheet and a palette per scheme, drawn only under <html data-style="glass">.
+import '@fontsource-variable/inter';
+import './themes/glass.css';
+import './themes/glass-dark.css';
+import './themes/glass-light.css';
 import App from './App.svelte';
-import { applyTheme } from './lib/theme';
+import { applyStyle, applyTheme } from './lib/theme';
 import { installTouchDrag } from './lib/touchdrag';
 import { installKeyboardInset } from './lib/viewport';
 
 applyTheme();
+applyStyle();
 installTouchDrag();
 installKeyboardInset();
 

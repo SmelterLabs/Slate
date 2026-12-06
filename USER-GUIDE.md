@@ -20,7 +20,7 @@ Open Slate's address (for example `https://slate.example.com`) in any browser, o
 
 **The left menu.** Four entries stay at the top: **My Work, Inbox, Chat, Everything**. The other pages (**Docs & Files**, **Agents**, **Archive**, **Members**, **Audit log**, **Health**) are under **More**, which remembers whether it is open. Below come your sections, each with its lists, open-item counts and its own pages. At the bottom are your name and four buttons: **Notifications** (the bell), **Tags**, **Archived** (archived sections and lists) and **Sign out**. On a phone the menu hides behind ☰.
 
-**The look.** Slate follows your system's light or dark setting; **Customize → Theme** picks one for your account on every device. The small `r129`-style number by the logo is the build that is running (hover it for the commit), and the dot beside it is green while the board is live and amber while it reconnects. Animations are short and stop if your system asks for reduced motion.
+**The look.** Slate follows your system's light or dark setting; **Customize → Theme** picks one for your account on every device. **Customize → Style** switches between **Classic** and **Quiet glass**: rounded translucent cards over a softly lit page, frosted menus and windows, and fewer lines. Both styles come in light and dark, and your choice follows you to every device. The small `r129`-style number by the logo is the build that is running (hover it for the commit), and the dot beside it is green while the board is live and amber while it reconnects. Animations are short and stop if your system asks for reduced motion.
 
 **Live.** Changes from agents and other screens appear within a second; you never reload. If the connection drops, a yellow "Reconnecting…" bar appears; when it clears, everything that changed meanwhile has been applied. After a new version of Slate is deployed, an open board reloads itself into it, on a computer and a phone alike; if you are typing, it waits until you leave the box.
 
@@ -135,7 +135,7 @@ Click a card to open it in a large window (full screen on a phone): the task on 
 - **Sort**: one or more keys, each up or down; items with no value go last.
 - **Filter** (`f`): rules such as "Tag has any of #home", "Due date is in the next 7 days", "Assignee is me", combined with all/any and nested ("high priority **and** (tagged home **or** assigned to me)"). Only complete rules count; an unfinished one says **Incomplete — choose a value** and changes nothing. **Me (current viewer)** follows whoever opens the view; a named person always means that account. **Clear filters** removes them all.
 - **Subtasks** shows subtasks as their own small cards, "Subtask of …" above the title and a thin line to the parent card; hover either to light the line up. **Closed** brings back items finished on earlier days. **Me** shows only what is assigned to you.
-- **Customize**: which details cards show, title lines, compact cards, fold or hide empty columns, how many days the due board names, and the theme.
+- **Customize**: which details cards show, title lines, compact cards, fold or hide empty columns, how many days the due board names, the theme and the style.
 - **Search** (`/`) narrows the view; it is not saved with it.
 
 **Moving a task to another list.** Pick **Move to…** in a card's ⋯, press **Move** in the task window, or click its **List** field. Type part of a list or section name, use the arrow keys and press Enter. The task lands in the new list's column of the same kind, its subtasks move with it, and **Undo** puts it back.
@@ -162,7 +162,7 @@ The thin bar across the top holds your favorites: one click opens a list, a sect
 
 ## Search, My Work, Needs you and Inbox
 
-**Search everything.** Press **Ctrl K** (⌘K on a Mac), or tap ⌕ on a phone. Type part of a task, list, view or tag. After two letters Slate also searches task descriptions, doc pages, the text inside files, and chat, grouped under **Tasks**, **Docs** and **Chat**: a doc opens on its page, a chat hit opens its thread. Start with `>` for commands (go to Inbox, dark mode, undo, manage tags, health), `#` for tags. If nothing matches, the last row creates the task.
+**Search everything.** Press **Ctrl K** (⌘K on a Mac), or tap ⌕ on a phone. Type part of a task, list, view or tag. After two letters Slate also searches task descriptions, doc pages, the text inside files, and chat, grouped under **Tasks**, **Docs** and **Chat**: a doc opens on its page, a chat hit opens its thread. Start with `>` for commands (go to Inbox, dark mode, Quiet glass, undo, manage tags, health), `#` for tags. If nothing matches, the last row creates the task.
 
 **My Work** (`g h`) says what to do next: **Needs you** first, then your tasks by due date, what depends on another task, what you handed to others, your newest notifications and what you finished this week.
 

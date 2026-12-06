@@ -50,6 +50,18 @@ def test_bad_prefs_are_refused(client, alex):
     assert client.patch(f"{API}/me/prefs", json=huge, headers=alex).status_code in (400, 422)
 
 
+def test_style_is_classic_or_quiet_glass(client, alex):
+    r = client.patch(f"{API}/me/prefs", json={"style": "glass", "theme": "light"}, headers=alex)
+    assert r.status_code == 200, r.text
+    assert client.get(f"{API}/me", headers=alex).json()["prefs"] == {
+        "style": "glass",
+        "theme": "light",
+    }
+    assert client.patch(f"{API}/me/prefs", json={"style": "neon"}, headers=alex).status_code == 422
+    r = client.patch(f"{API}/me/prefs", json={"style": None}, headers=alex)
+    assert r.json() == {"theme": "light"}
+
+
 def test_read_token_cannot_change_prefs(client, make_account):
     _, reader = make_account("reader", scopes=("read",))
     assert (

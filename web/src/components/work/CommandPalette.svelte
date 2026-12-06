@@ -6,6 +6,7 @@
   import { shortDate } from '../../lib/format';
   import { type Candidate, type Hit, pushRecent, rank, segments } from '../../lib/palette';
   import { parseQuickAdd } from '../../lib/quickadd';
+  import { schemeOf } from '../../lib/theme';
   import { docs } from '../../lib/docs.svelte';
   import type { DocSummary } from '../../lib/docs';
   import {
@@ -102,7 +103,7 @@
 
   const commands = $derived.by((): Command[] => {
     // 'auto' follows the system, so what is on screen decides which way the command goes.
-    const dark = board.theme === 'dark' || (board.theme === 'auto' && !matchMedia('(prefers-color-scheme: light)').matches);
+    const dark = schemeOf(board.theme) === 'dark';
     const out: Command[] = [
       { kind: 'action', id: 'go-home', label: 'Go to My Work', hint: 'g h', keywords: 'home today mine', run: () => go('#/home') },
       { kind: 'action', id: 'go-inbox', label: 'Go to Inbox', hint: 'g i', keywords: 'notifications mentions', run: () => go('#/inbox') },
@@ -157,6 +158,13 @@
         label: dark ? 'Switch to light mode' : 'Switch to dark mode',
         keywords: 'theme appearance colors light dark',
         run: () => board.setTheme(dark ? 'light' : 'dark'),
+      },
+      {
+        kind: 'action',
+        id: 'style',
+        label: board.style === 'glass' ? 'Switch to the Classic style' : 'Switch to the Quiet glass style',
+        keywords: 'style look appearance glass classic theme',
+        run: () => board.setStyle(board.style === 'glass' ? 'classic' : 'glass'),
       },
       { kind: 'action', id: 'monitor', label: 'Open monitor mode', keywords: 'kiosk tv wall', run: () => window.open(`${location.pathname}?kiosk=1${location.hash}`, '_blank') },
     ];

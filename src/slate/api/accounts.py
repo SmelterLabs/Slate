@@ -81,6 +81,9 @@ class Prefs(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     theme: Literal["auto", "light", "dark"] | None = None
+    style: Literal["classic", "glass"] | None = Field(
+        default=None, description="How the board is drawn: classic (absent) or glass (Quiet glass)"
+    )
     collapsed: dict[str, dict[str, StrictBool]] | None = Field(
         default=None, description="Per view key: column key -> folded (true) or open (false)"
     )

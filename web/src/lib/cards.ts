@@ -69,7 +69,7 @@ export function cardStart(iso: string, now: Date): string {
 }
 
 // ClickUp's tag palette: saturated pills with white or dark text.
-const PALETTE = [
+export const TAG_PALETTE = [
   '#1f9d55', // green
   '#e8590c', // orange
   '#f2c200', // yellow
@@ -106,7 +106,7 @@ export function textOn(hex: string): string {
 /** A tag's pill colours: its own colour when it has one, else a stable pick from the palette. */
 export function tagColor(name: string, tags: Record<string, Tag>): { bg: string; fg: string } {
   const own = tags[name]?.color;
-  const bg = own && /^#[0-9a-f]{6}$/i.test(own) ? own : PALETTE[hash(name) % PALETTE.length];
+  const bg = own && /^#[0-9a-f]{6}$/i.test(own) ? own : TAG_PALETTE[hash(name) % TAG_PALETTE.length];
   return { bg, fg: textOn(bg) };
 }
 

@@ -312,7 +312,7 @@
     border-radius: 6px;
     padding: 6px 12px;
     background: var(--accent-fill);
-    color: #fff;
+    color: var(--on-accent-fill);
     font-weight: 600;
     white-space: nowrap;
     font-size: 13px;

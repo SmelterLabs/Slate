@@ -544,7 +544,7 @@ section titles or bold paragraph labels that code comments cite as `ARCHITECTURE
 | Fast lane, batch and performance at scale: ETags, projections, `views: "final"`, `SerialCursor`, the item cache ("Item cache"; "Querying items" is above, in this file) | `docs/fast-lane.md` |
 | The board's views and layouts: structure editors, the views engine, Board/List/Table, favorites and dependencies | `docs/views.md` |
 | Task window, drafts, palette and quick add, My Work, inbox, undo, one search, revert ("Task window") | `docs/task-window.md` |
-| Design system, polish, phone and installed app: tokens, motion, icons, the build revision, PWA, touch drag, share target ("Scoped class names"; "The date rule" is above, in this file) | `docs/design-system.md` |
+| Design system, polish, phone and installed app: tokens, motion, icons, the Quiet glass style, the build revision, PWA, touch drag, share target ("Scoped class names"; "The date rule" is above, in this file) | `docs/design-system.md` |
 | Automations | `docs/automations.md` |
 | Notification loudness, quiet hours, escalation, reminders, the digest, push receipts, email and the Messages pill | `docs/notifications.md` |
 | Docs & Files: pages, file docs, drawers, threads, compare, facts, collaboration correctness, extraction caps | `docs/docs-and-files.md` |

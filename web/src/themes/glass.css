@@ -1,0 +1,444 @@
+/* Quiet glass: the shape of the Quiet glass style, shared by its light and dark palettes
+   (glass-light.css and glass-dark.css). Every rule here is scoped to <html data-style="glass">,
+   so the Classic style never sees it.
+
+   The rules:
+   - Three depths only: the page, cards resting on it, and things that float (menus, dialogs,
+     pop-overs). The page is lit by a faint glow (the palette's --glass-ambient); cards and panels
+     are translucent panes it shows through, with a faint edge and a sheen along the top. Cards
+     are rounded and the page shows between them: the gap separates, not a border.
+   - Frosted glass (a blur behind a translucent fill) is for floating things only, and for the
+     few sticky headers that content scrolls under. Panels that sit still are a flat translucent
+     wash with no blur: a blur behind the whole board is paid for on every scroll.
+   - Lines are few, 1px and nearly invisible. No boxes inside boxes, no coloured stripe down the
+     side of a card or row.
+   - Toolbar buttons are ghosts; rows are rounded pills inset from the edges; the selected row is
+     a soft tint of the accent. One filled colour for the primary action.
+   - Text inputs show only their cursor on focus; buttons keep a visible focus ring.
+   - Status and tag colours are a soft tint behind matching text, never a solid chip.
+
+   No colour is written in this file: only the palette's roles (--glass-*) and the board's
+   tokens. A test fails on a colour literal here. */
+
+:root[data-style='glass'] {
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --g-card-radius: 13px;
+  --g-row-radius: 8px;
+  --g-float-radius: 14px;
+  --g-blur: blur(22px) saturate(1.6);
+  /* Sticky headers over the lit page: a plain blur, so the glow behind them does not deepen. */
+  --g-frost: blur(14px);
+  --g-ease: 160ms ease;
+  /* A glass pane's edge: a faint outline and a brighter line of light along the top. */
+  --g-pane: inset 0 0 0 1px var(--glass-edge), inset 0 1px 0 var(--glass-sheen);
+  /* What a sticky header that must hide what scrolls under it paints (table and drawer heads);
+     the board's column heads and the sidebar ends stay clear and only frost what passes under. */
+  --g-sticky: color-mix(in srgb, var(--bg) 72%, transparent);
+  --dur-1: 160ms;
+  --dur-2: 160ms;
+  --ease: ease;
+  --ease-spring: ease;
+  --shadow-sm: var(--g-pane);
+  --card-shadow: var(--g-pane);
+  --card-shadow-hover: var(--g-pane);
+  --focus-ring: none;
+  /* Inter, bundled (main.ts imports it), so Quiet glass looks the same on every machine. */
+  font-family: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  background: var(--glass-ambient), var(--bg);
+  background-attachment: fixed;
+}
+
+/* ---------- Page, type and icons ---------- */
+
+:root[data-style='glass'] body {
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: 'cv11', 'ss03';
+}
+:root[data-style='glass'] svg.ic {
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+:root[data-style='glass'] ::selection {
+  background: var(--glass-selected);
+}
+:root[data-style='glass'] kbd {
+  border: 0;
+  box-shadow: none;
+  background: var(--glass-wash-hover);
+}
+/* Surfaces that painted the page colour let the lit page through instead. */
+:root[data-style='glass'] :is(.favbar, .chat-view, .search-box, .tb-view-search) {
+  background: transparent;
+}
+
+/* ---------- Motion: quick, small, nothing bounces ---------- */
+
+:root[data-style='glass'] :is(button, a, [role='button'], .card, .row, .nav-item, .nav-list) {
+  transition:
+    background-color var(--g-ease),
+    color var(--g-ease),
+    border-color var(--g-ease),
+    box-shadow var(--g-ease),
+    opacity var(--g-ease);
+}
+:root[data-style='glass'] .primary:active:not(:disabled) {
+  scale: 0.98;
+}
+
+/* ---------- Focus: buttons keep a ring, text inputs show only the cursor ---------- */
+
+:root[data-style='glass'] :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+:root[data-style='glass'] :is(input, select, textarea, [contenteditable='true']):focus,
+:root[data-style='glass'] :is(input, select, textarea, [contenteditable='true']):focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+/* ---------- Text inputs: a wash, no box ---------- */
+
+:root[data-style='glass']
+  :where(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color']), select, textarea) {
+  background: var(--glass-wash);
+  border-color: transparent;
+  border-radius: var(--g-row-radius);
+}
+:root[data-style='glass']
+  :where(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color']), select, textarea):is(:hover, :focus) {
+  background: var(--glass-wash-hover);
+  border-color: transparent;
+}
+:root[data-style='glass'] .universal-search {
+  border: 0;
+  background: var(--glass-wash);
+  box-shadow: var(--g-pane);
+}
+:root[data-style='glass'] .universal-search:hover {
+  background: var(--glass-wash-hover);
+}
+
+/* ---------- Buttons ---------- */
+
+/* The one filled button. */
+:root[data-style='glass'] .primary {
+  background: var(--glass-fill);
+  color: var(--glass-on-fill);
+  border-radius: var(--g-row-radius);
+  box-shadow: none;
+}
+:root[data-style='glass'] .primary:hover:not(:disabled) {
+  background: var(--glass-fill-hover);
+}
+
+/* Everything else is a ghost: no border and no fill at rest, a wash on hover, a stronger one
+   when pressed or open. */
+:root[data-style='glass']
+  :is(.dd-btn, .icon, button.ghost, .secondary, .btn-like, .chip-btn, .pill-btn, .foot-btn, .menu-button, .nav-add, .nav-star, .share-btn, .topbar-btn) {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  border-radius: var(--g-row-radius);
+}
+:root[data-style='glass']
+  :is(.dd-btn, .icon, button.ghost, .secondary, .btn-like, .chip-btn, .pill-btn, .foot-btn, .menu-button, .nav-add, .nav-star, .share-btn, .topbar-btn):hover:not(:disabled) {
+  background: var(--glass-wash-hover);
+}
+:root[data-style='glass']
+  :is(.dd-btn, .icon, button.ghost, .secondary, .btn-like, .chip-btn, .pill-btn, .foot-btn, .menu-button, .nav-add, .share-btn, .topbar-btn):is(:active, [aria-expanded='true'], .active) {
+  background: var(--glass-wash-active);
+  border-color: transparent;
+}
+
+/* A segmented switch: one wash, the picked part a pane. */
+:root[data-style='glass'] .seg {
+  border: 0;
+  border-radius: var(--g-row-radius);
+  background: var(--glass-wash);
+}
+:root[data-style='glass'] .seg button {
+  border-radius: 6px;
+}
+:root[data-style='glass'] .seg button:hover:not(.on) {
+  background: var(--glass-wash-hover);
+}
+:root[data-style='glass'] .seg button.on {
+  background: var(--glass-card-hover);
+  box-shadow: var(--g-pane);
+}
+
+/* ---------- Shell: the sidebar is one translucent step, no rule beside it ---------- */
+
+:root[data-style='glass'] .nav {
+  background: var(--glass-panel);
+  border-right: 0;
+}
+:root[data-style='glass'] :is(.nav-brand, .nav-foot) {
+  background: transparent;
+  -webkit-backdrop-filter: var(--g-frost);
+  backdrop-filter: var(--g-frost);
+  border: 0;
+}
+:root[data-style='glass'] :is(.topbar, .favbar) {
+  border-bottom: 0;
+}
+:root[data-style='glass'] :is(.nav-item, .nav-list, .nav-doc, .nav-chat) {
+  border-radius: var(--g-row-radius);
+}
+:root[data-style='glass'] :is(.nav-item, .nav-list:not(.active), .nav-doc, .nav-chat):hover {
+  background: var(--glass-wash-hover);
+}
+:root[data-style='glass'] :is(.nav-item.active, .nav-list.active) {
+  background: var(--glass-selected);
+}
+:root[data-style='glass'] :is(.nav-list .nav-item, .nav-list .nav-item:hover, .nav-list.active .nav-item) {
+  background: transparent;
+}
+
+/* Favourites and view tabs: pills, no underline and no rule under the bar. */
+:root[data-style='glass'] .fav-chip {
+  border: 0;
+  border-radius: var(--g-row-radius);
+}
+:root[data-style='glass'] :is(.fav-chip:hover, .fav-chip.active) {
+  background: var(--glass-wash-hover);
+}
+:root[data-style='glass'] .view-tabs {
+  border-bottom: 0;
+  gap: 2px;
+}
+:root[data-style='glass'] .view-tab {
+  border-bottom: 0;
+  border-radius: var(--g-row-radius);
+}
+:root[data-style='glass'] .view-tab:hover {
+  background: var(--glass-wash-hover);
+}
+:root[data-style='glass'] .view-tab.on {
+  background: var(--glass-wash-active);
+}
+
+/* ---------- Panes resting on the page ---------- */
+
+:root[data-style='glass'] .cu-board .column {
+  border-radius: var(--g-card-radius);
+}
+:root[data-style='glass'] .cu-board .column-head {
+  background: transparent;
+  -webkit-backdrop-filter: var(--g-frost);
+  backdrop-filter: var(--g-frost);
+  border-radius: var(--g-card-radius);
+}
+:root[data-style='glass'] .cu-board :is(.column.tone-today, .column.tone-overdue) .column-head {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root[data-style='glass'] :is(.card.cu, .row) {
+  border: 0;
+  border-radius: var(--g-card-radius);
+  background: var(--glass-card);
+  box-shadow: var(--g-pane);
+}
+:root[data-style='glass'] :is(.card.cu, .row):hover {
+  background: var(--glass-card-hover);
+  box-shadow: var(--g-pane);
+}
+/* A section's colour still washes its cards and rows (board.css --tint), over the glass pane. */
+:root[data-style='glass'] :is(.card.cu, .row).section-tint {
+  background: var(--tint);
+}
+:root[data-style='glass'] :is(.card.cu, .row).section-tint:hover {
+  background: color-mix(in srgb, var(--section-color) 17%, var(--glass-card-hover));
+}
+:root[data-style='glass'] :is(.row.selected, .card.cu.selected) {
+  background: var(--glass-selected);
+}
+:root[data-style='glass'] .column:not(.cu-board .column) {
+  border: 0;
+  border-radius: var(--g-card-radius);
+  background: var(--glass-panel);
+}
+/* A strip of controls rests on the page, not in a box. */
+:root[data-style='glass'] .also-show {
+  border: 0;
+  background: var(--glass-wash);
+  border-radius: var(--g-row-radius);
+}
+/* Panels that hold a page's content: a pane with no drawn border. */
+:root[data-style='glass']
+  :is(.work-tile, .work-card, .work-side, .work-group, .inbox-list, .inbox-side, .member-row, .members-page .member-list, .token-card, .health-card, .settings-card) {
+  border-color: transparent;
+  background: var(--glass-card);
+  box-shadow: var(--g-pane);
+  border-radius: var(--g-card-radius);
+}
+
+/* ---------- Inside a pane: no boxes inside boxes ---------- */
+
+/* The task window: regions are a step of tone, not ruled off. */
+:root[data-style='glass'] .tw :is(.tw-top, .compose) {
+  border-color: transparent;
+}
+:root[data-style='glass'] .tw .activity {
+  border-left: 0;
+  background: var(--glass-wash);
+}
+:root[data-style='glass'] .tw :is(.refs-toggle, .rows, .comment, .composer) {
+  border-color: transparent;
+  background: var(--glass-wash);
+  border-radius: var(--g-card-radius);
+}
+:root[data-style='glass'] .tw .refs-toggle:hover {
+  background: var(--glass-wash-hover);
+}
+:root[data-style='glass'] .tw .rows > li + li {
+  border-top-color: transparent;
+}
+:root[data-style='glass'] .tw :is(.adders button, .complete, .id, .run-now, .revert, .watch) {
+  border-color: transparent;
+  background: var(--glass-wash);
+  border-radius: var(--g-row-radius);
+}
+:root[data-style='glass'] .tw :is(.adders button, .run-now, .revert, .watch):hover {
+  background: var(--glass-wash-hover);
+}
+/* A question or a turn waiting on someone keeps its colour as a tint, without a frame. */
+:root[data-style='glass'] :is(.turn, .aq, .needs) {
+  border-color: transparent;
+  border-radius: var(--g-card-radius);
+}
+:root[data-style='glass'] :is(.aq-opt, .nd-act) {
+  border-color: transparent;
+  background: var(--glass-wash-hover);
+  border-radius: var(--g-row-radius);
+}
+:root[data-style='glass'] :is(.aq-opt, .nd-act):hover {
+  background: var(--glass-wash-active);
+}
+
+/* No coloured stripe down the side of a row or card: the row's heading or its own tint says
+   what kind it is. (A quote's bar in written text stays: that is typography, not a row.) */
+:root[data-style='glass'] .nd-row::before {
+  display: none;
+}
+:root[data-style='glass'] :is(.card.cu.subtask:not(.selected), .chat-task-card, .task-embed, .dd-reply, .health-verdict, .chat-msg.mentions-me) {
+  border-left-color: transparent;
+  box-shadow: var(--g-pane);
+}
+:root[data-style='glass'] .chat-msg.mentions-me {
+  box-shadow: none;
+  background: var(--glass-selected);
+  border-radius: var(--g-row-radius);
+}
+
+/* Docs and chat. */
+:root[data-style='glass'] .doc-card {
+  border-color: transparent;
+  background: var(--glass-card);
+  box-shadow: var(--g-pane);
+  border-radius: var(--g-card-radius);
+}
+:root[data-style='glass'] .doc-card:hover {
+  background: var(--glass-card-hover);
+}
+:root[data-style='glass'] :is(.docs-search, .chat-composer) {
+  border-color: transparent;
+  background: var(--glass-wash);
+  border-radius: var(--g-card-radius);
+}
+:root[data-style='glass'] :is(.chat-channels, .docs-side) {
+  border-right: 0;
+  background: var(--glass-panel);
+}
+:root[data-style='glass'] .chat-head {
+  border-bottom: 0;
+}
+:root[data-style='glass'] .chat-tools {
+  border-color: transparent;
+  background: var(--glass-float);
+  -webkit-backdrop-filter: var(--g-blur);
+  backdrop-filter: var(--g-blur);
+  box-shadow: var(--g-pane), var(--shadow-pop);
+}
+
+/* ---------- Floating things: the only frosted glass ---------- */
+
+:root[data-style='glass']
+  :is(.menu-pop, .dd-panel, .sheet, .tw, .suggest, .picker-pop, .tag-manager, .palette, .chat-dialog, .chat-pick, .chat-react-pop, .nb-pop, .watch-pop, .slash-menu, .doc-linkform, .doc-newtask, .icon-grid, .doc-bubble, .bulk-bar, .wb-menu, .agent-chat-menu, .page-load.dialog, .chat-panel) {
+  background: var(--glass-float);
+  -webkit-backdrop-filter: var(--g-blur);
+  backdrop-filter: var(--g-blur);
+  border: 0;
+  border-radius: var(--g-float-radius);
+  box-shadow: var(--g-pane), var(--shadow-pop);
+}
+:root[data-style='glass'] :is(.sheet, .tw, .palette, .chat-dialog, .page-load.dialog) {
+  box-shadow: var(--g-pane), var(--shadow-modal);
+}
+:root[data-style='glass'] :is(.menu-pop, .dd-panel, .suggest, .picker-pop, .slash-menu) :is(button, [role='menuitem'], [role='option'], li > a) {
+  border-radius: 7px;
+}
+:root[data-style='glass'] :is(.menu-pop, .dd-panel, .suggest, .picker-pop, .slash-menu) :is(button, [role='menuitem'], [role='option']):hover:not(:disabled) {
+  background: var(--glass-wash-hover);
+}
+:root[data-style='glass'] .toast.soft {
+  background: var(--glass-float);
+  -webkit-backdrop-filter: var(--g-blur);
+  backdrop-filter: var(--g-blur);
+  color: var(--text);
+  border: 0;
+  border-radius: var(--g-float-radius);
+  box-shadow: var(--g-pane), var(--shadow-pop);
+}
+/* Sticky headers content scrolls under: frosted, so the rows behind blur instead of showing. */
+:root[data-style='glass']
+  :is(.grid-table thead th, .drawer-top, .doc-history, .file-table thead th, .drawer-rail, .doc-toolbar) {
+  background: var(--g-sticky);
+  -webkit-backdrop-filter: var(--g-blur);
+  backdrop-filter: var(--g-blur);
+}
+
+/* ---------- Chips, tags and status: a soft tint behind matching text ---------- */
+
+:root[data-style='glass'] .chip {
+  background: var(--glass-wash-hover);
+}
+:root[data-style='glass'] :is(.pill, .chip, .standing-move, .agent-badge, .aq-state, .nb-pill) {
+  border-color: transparent;
+}
+:root[data-style='glass'] .card-needs {
+  background: color-mix(in srgb, var(--danger) 20%, transparent);
+  color: var(--danger-ink);
+}
+:root[data-style='glass'] .card-ask {
+  background: color-mix(in srgb, var(--prio-high) 22%, transparent);
+  color: var(--review-ink);
+}
+/* Tag colours are the tag owner's; the pill takes a tint of it, the text a deeper shade. */
+:root[data-style='glass'] .tag-pill[style*='--tag'] {
+  background: color-mix(in srgb, var(--tag) 20%, transparent) !important;
+  color: color-mix(in srgb, var(--tag) 40%, var(--glass-tint-text)) !important;
+}
+:root[data-style='glass'] .avatar.agent.named {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  color: var(--accent-ink);
+}
+:root[data-style='glass'] .banner {
+  border-bottom: 0;
+}
+
+/* ---------- Phone: the sidebar slides over the page, so it floats ---------- */
+
+@media (max-width: 760px) {
+  :root[data-style='glass'] .nav {
+    background: var(--glass-float);
+    -webkit-backdrop-filter: var(--g-blur);
+    backdrop-filter: var(--g-blur);
+    box-shadow: var(--g-pane), var(--shadow-modal);
+  }
+}
