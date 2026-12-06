@@ -103,16 +103,17 @@ export abstract class BoardPrefs extends BoardState {
     return setting;
   }
 
-  /** The list's own section and how many of the list's own cards a board shows: its pill in
+  /** The list's own section, its name and how many of its own cards a board shows: its pill in
    *  the Also show bar. */
   alsoShowOwn(listId: string) {
-    const section = this.sections.find((s) => s.id === this.lists[listId]?.section_id);
-    if (!section) return undefined;
+    const list = this.lists[listId];
+    const section = this.sections.find((s) => s.id === list?.section_id);
+    if (!list || !section) return undefined;
     let count = 0;
     for (const item of this.plainItems) {
       if (item.list_id === listId && !item.archived_at && !item.parent_id && !hiddenAsFinished(item, this.now)) count++;
     }
-    return { section, count };
+    return { section, list: list.name, count };
   }
 
   alsoShowOptions(listId: string) {

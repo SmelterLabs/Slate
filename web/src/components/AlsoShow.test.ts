@@ -37,7 +37,7 @@ it('shows section toggles and shows Mine / Everyone only when a section is on', 
     expect(mine.getAttribute('aria-pressed')).toBe('true');
     everyone.click();
     expect(onchange).toHaveBeenLastCalledWith({ sections: ['S2'], everyone: true });
-    const hideAll = [...target.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Hide all')!;
+    const hideAll = [...target.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Hide others')!;
     hideAll.click();
     expect(onchange).toHaveBeenLastCalledWith({ sections: [], everyone: false });
   } finally {
@@ -57,12 +57,12 @@ it('renders nothing without an eligible section', async () => {
 it('the page\'s own section is a pill that is on to start with and hides the list\'s own cards', async () => {
   const target = document.createElement('div');
   const onchange = vi.fn();
-  const own = { section: { ...section, id: 'S1', name: 'Personal', color: '#7b68ee' }, count: 12 };
+  const own = { section: { ...section, id: 'S1', name: 'Personal', color: '#7b68ee' }, list: 'Todo', count: 12 };
   const options = [{ section, count: 3 }];
   const off = mount(AlsoShow, { target, props: { setting: { sections: [], everyone: false }, options, own, onchange } });
   try {
     const [mine, work] = target.querySelectorAll('button');
-    expect(mine.textContent).toMatch(/Personal\s+12/);
+    expect(mine.textContent).toMatch(/Personal · Todo\s+12/);
     expect(mine.getAttribute('aria-pressed')).toBe('true');
     // Nothing else is on, so hiding this list's cards would leave an empty board: it stays on.
     expect(mine.getAttribute('aria-disabled')).toBe('true');

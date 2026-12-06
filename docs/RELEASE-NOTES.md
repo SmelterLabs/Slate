@@ -6,7 +6,7 @@ How to deploy a new version is in `deploy/server/RUNBOOK.md`.
 ## Unreleased
 
 - The list page's bar of section switches now reads **Show cards from** and starts with a chip
-  for the list's own section, on by default. With another section on, switching it off hides
+  for the list itself (its section and name), on by default. "Hide all" is now "Hide others". With another section on, switching it off hides
   the list's own cards, so a list page can be a board for other sections' work (`hide_own` in
   the `also_show` pref).
 - **Settings is one page.** A gear at the bottom of the left menu opens it, with categories on

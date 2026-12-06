@@ -8,7 +8,7 @@
   // only while another section is on, or the board would be empty), then every other section.
   let { options, own, setting, saving = false, onchange }: {
     options: { section: Section; count: number }[];
-    own?: { section: Section; count: number };
+    own?: { section: Section; list: string; count: number };
     setting: AlsoShowSetting;
     saving?: boolean;
     onchange: (setting: AlsoShowSetting) => void;
@@ -40,14 +40,14 @@
         class="chip own"
         style:--chip={safeColor(own.section.color, 'var(--accent)')}
         title={!anyOn
-          ? `This list's own cards. Switch on another section to be able to hide them.`
+          ? `${own.list}'s own cards. Switch on another section to be able to hide them.`
           : ownOn
-            ? `Showing this list's own cards. Click to hide them.`
-            : `This list's own cards are hidden. Click to show them.`}
+            ? `Showing ${own.list}'s own cards. Click to hide them.`
+            : `${own.list}'s own cards are hidden. Click to show them.`}
         onclick={toggleOwn}
       >
         {#if ownOn}<span class="tick" aria-hidden="true">✓</span>{:else}<span class="dot" aria-hidden="true"></span>{/if}
-        {own.section.name} <span class="count">{own.count}</span>
+        {own.section.name} · {own.list} <span class="count">{own.count}</span>
       </button>
     {/if}
     {#each options as { section, count } (section.id)}
@@ -82,7 +82,7 @@
         >Everyone</button>
       </div>
       <button type="button" class="clear" aria-disabled={saving || undefined} onclick={() => !saving && onchange({ sections: [], everyone: setting.everyone })}
-        >Hide all</button
+        >Hide others</button
       >
     {/if}
   </div>
