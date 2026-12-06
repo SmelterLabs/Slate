@@ -16,8 +16,8 @@
   --glass-wash-hover: rgb(31 35 41 / 0.065);
   --glass-wash-active: rgb(31 35 41 / 0.095);
   --glass-panel: rgb(255 255 255 / 0.4);
-  --glass-card: rgb(255 255 255 / 0.55);
-  --glass-card-hover: rgb(255 255 255 / 0.74);
+  --glass-card: rgb(255 255 255 / 0.46);
+  --glass-card-hover: rgb(255 255 255 / 0.66);
   --glass-float: rgb(255 255 255 / 0.64);
   --glass-selected: rgb(123 104 238 / 0.14);
   --glass-fill: #6a56e6;
@@ -42,7 +42,7 @@
   --line-strong: var(--glass-hairline-strong);
   --muted: #474c57;
   --accent-ink: #4636b4;
-  --faint: #5f6570;
+  --faint: #50555f;
   --accent-soft: var(--glass-selected);
   --accent-fill: var(--glass-fill);
   --accent-fill-hover: var(--glass-fill-hover);
