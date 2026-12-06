@@ -31,6 +31,8 @@ SCOPE_RANK = {"read": 1, "write": 2, "admin": 3}
 HANDLE_RE = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
 TOKEN_RE = re.compile(r"^slate_([0-9A-Za-z]{12})_([A-Za-z0-9_-]{20,})$")
 THEMES = ("auto", "light", "dark")
+# How the board is drawn: Classic, or Quiet glass. Absent is Classic.
+STYLES = ("classic", "glass")
 # Inbox reasons a person can choose to get as phone/desktop notifications (service/push.py).
 PUSH_REASONS = (
     "mention",
@@ -521,6 +523,9 @@ def _validate_prefs(prefs: dict[str, Any]) -> None:
     theme = prefs.get("theme")
     if theme is not None and theme not in THEMES:
         raise Invalid(f"theme must be one of {list(THEMES)}")
+    style = prefs.get("style")
+    if style is not None and style not in STYLES:
+        raise Invalid(f"style must be one of {list(STYLES)}")
     collapsed = prefs.get("collapsed")
     if collapsed is not None:
         ok = isinstance(collapsed, dict) and all(

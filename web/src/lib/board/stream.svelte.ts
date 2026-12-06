@@ -11,7 +11,7 @@ import { agents } from '../agents.svelte';
 import { affectsMyAccess } from '../permissions';
 import { applyEvent } from '../reducer';
 import { dotsChangedBy } from '../commentdots';
-import { applyTheme, asTheme } from '../theme';
+import { applyLook } from '../theme';
 import { liveActivity } from '../liveactivity.svelte';
 import { clearDrafts } from '../drafts';
 import type { Me, Prefs, SlateEvent } from '../types';
@@ -131,7 +131,7 @@ export class BoardStream extends BoardLoad {
       if (gen !== this.#startGen) return;
       this.me = me;
       setWorkspaceTimezone(me.timezone);
-      applyTheme(asTheme(me.prefs?.theme));
+      applyLook(me.prefs ?? {});
       void this.adoptLocalPrefs();
       if (this.viewId) this.rememberView(this.selection, this.viewId);
       await this.loadAll();
@@ -369,7 +369,7 @@ export class BoardStream extends BoardLoad {
     if (ev.type === 'account.prefs_changed' && this.me && ev.subject_id === this.me.account.id) {
       const leadDays = this.prefs.lead_days;
       this.me.prefs = this.takePrefs((ev.after ?? {}) as Prefs);
-      applyTheme(asTheme(this.me.prefs.theme));
+      applyLook(this.me.prefs);
       if (this.prefs.lead_days !== leadDays) this.refreshLater();
       return;
     }

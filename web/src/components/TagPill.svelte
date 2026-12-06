@@ -9,4 +9,4 @@
   const c = $derived(tagColor(name, board.tagMap));
 </script>
 
-<span class="tag-pill" style:background={c.bg} style:color={c.fg}>{name}{@render children?.()}</span>
+<span class="tag-pill" style:background={c.bg} style:color={c.fg} style:--tag={c.bg}>{name}{@render children?.()}</span>

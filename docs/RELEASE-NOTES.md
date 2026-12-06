@@ -5,6 +5,10 @@ How to deploy a new version is in `deploy/server/RUNBOOK.md`.
 
 ## Unreleased
 
+- A second look for the board: **Customize → Style → Quiet glass**. Rounded translucent cards over
+  a softly lit page, frosted menus and windows, ghost toolbar buttons and almost no lines, in a
+  dark violet palette and a light one that keeps the Classic colours. Classic stays the default
+  and is unchanged. Saved on the account as `prefs.style` (`classic` or `glass`).
 - Hermes adapter: a message that reaches the agent just as it finishes no longer replaces the
   answer it had already written; the card's reply carries both.
 - An agent's answer keeps what its run did: a "N steps" button under the comment opens the

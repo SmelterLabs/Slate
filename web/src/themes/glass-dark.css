@@ -1,0 +1,68 @@
+/* Quiet glass, dark: a deep indigo-charcoal page lit by a faint violet glow, translucent cards
+   that let that light through, soft off-white text and one soft violet accent. A palette only:
+   it fills the colour roles that themes/glass.css reads (the --glass-* set) and points the
+   board's own colour tokens at the same colours, so every screen follows. The shape is all in
+   glass.css. */
+
+:root[data-style='glass'][data-scheme='dark'] {
+  color-scheme: dark;
+
+  /* The glass roles. Every Quiet glass palette fills each one. */
+  --glass-ambient:
+    radial-gradient(95% 120% at 0% 0%, rgb(144 128 248 / 0.2), transparent 75%),
+    radial-gradient(85% 100% at 100% 100%, rgb(111 155 255 / 0.15), transparent 75%),
+    radial-gradient(55% 70% at 78% 0%, rgb(205 120 230 / 0.1), transparent 75%);
+  --glass-wash: rgb(255 255 255 / 0.04);
+  --glass-wash-hover: rgb(255 255 255 / 0.075);
+  --glass-wash-active: rgb(255 255 255 / 0.11);
+  --glass-panel: rgb(255 255 255 / 0.035);
+  --glass-card: rgb(236 232 255 / 0.055);
+  --glass-card-hover: rgb(236 232 255 / 0.085);
+  --glass-float: rgb(30 28 44 / 0.44);
+  --glass-selected: rgb(144 128 248 / 0.2);
+  --glass-fill: #9080f8;
+  --glass-fill-hover: #a596ff;
+  --glass-on-fill: #15141d;
+  --glass-edge: rgb(255 255 255 / 0.03);
+  --glass-sheen: rgb(255 255 255 / 0.08);
+  --glass-hairline: rgb(255 255 255 / 0.065);
+  --glass-hairline-strong: rgb(255 255 255 / 0.1);
+  --glass-shadow: rgb(0 0 0 / 0.55);
+  --glass-tint-text: #e4e2ee;
+
+  /* The board's tokens, in this palette. */
+  --bg: #15141d;
+  --panel: var(--glass-panel);
+  --raised: var(--glass-float);
+  --card: var(--glass-card);
+  --card-hover: var(--glass-card-hover);
+  --line: var(--glass-hairline);
+  --line-strong: var(--glass-hairline-strong);
+  --text: #e4e2ee;
+  --muted: #c0bdd3;
+  --faint: #9693ad;
+  --accent: #9080f8;
+  --accent-hover: #a596ff;
+  --accent-ink: #c4baff;
+  --accent-fill: var(--glass-fill);
+  --accent-fill-hover: var(--glass-fill-hover);
+  --on-accent-fill: var(--glass-on-fill);
+  --accent-soft: var(--glass-selected);
+  --brand-gradient: linear-gradient(135deg, #a596ff, #7466e0);
+  --chip: var(--glass-wash-hover);
+  --col-bg: transparent;
+  --danger: #f2738c;
+  --danger-ink: #f9a0b1;
+  --overdue: #f2738c;
+  --success: #5fd39a;
+  --done-ink: #86e3b6;
+  --warning: #ebb565;
+  --today-ink: #f3cb8c;
+  --review-ink: #f3b98c;
+  --inverse: #2a2938;
+  --inverse-text: #e4e2ee;
+  --shadow-md: 0 10px 28px -14px var(--glass-shadow);
+  --shadow-pop: 0 18px 44px -16px var(--glass-shadow);
+  --shadow-modal: 0 28px 70px -20px var(--glass-shadow);
+  --scrim: rgb(9 8 14 / 0.5);
+}

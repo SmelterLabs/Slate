@@ -1,0 +1,53 @@
+/* Quiet glass, light: the Classic light colours (white, cool grey ink, the violet accent) laid out
+   as glass. The page is a pale grey lit by a faint violet and blue glow, cards are frosted white
+   panes it shows through, washes are a trace of the ink, and the filled button is the Classic
+   violet that carries white text. A palette only: it fills the colour roles themes/glass.css
+   reads and leaves every other Classic light token as it is. */
+
+:root[data-style='glass'][data-scheme='light'] {
+  color-scheme: light;
+
+  /* The glass roles. Every Quiet glass palette fills each one. */
+  --glass-ambient:
+    radial-gradient(95% 120% at 0% 0%, rgb(123 104 238 / 0.17), transparent 75%),
+    radial-gradient(85% 100% at 100% 100%, rgb(76 141 255 / 0.15), transparent 75%),
+    radial-gradient(55% 70% at 78% 0%, rgb(229 72 157 / 0.08), transparent 75%);
+  --glass-wash: rgb(31 35 41 / 0.04);
+  --glass-wash-hover: rgb(31 35 41 / 0.065);
+  --glass-wash-active: rgb(31 35 41 / 0.095);
+  --glass-panel: rgb(255 255 255 / 0.45);
+  --glass-card: rgb(255 255 255 / 0.4);
+  --glass-card-hover: rgb(255 255 255 / 0.62);
+  --glass-float: rgb(255 255 255 / 0.64);
+  --glass-selected: rgb(123 104 238 / 0.14);
+  --glass-fill: #6a56e6;
+  --glass-fill-hover: #5b48d6;
+  --glass-on-fill: #ffffff;
+  --glass-edge: rgb(31 35 41 / 0.06);
+  --glass-sheen: rgb(255 255 255 / 0.9);
+  --glass-hairline: rgb(31 35 41 / 0.08);
+  --glass-hairline-strong: rgb(31 35 41 / 0.12);
+  --glass-shadow: rgb(16 20 28 / 0.16);
+  --glass-tint-text: #1f2329;
+
+  /* The board's tokens that the glass layout moves; the rest stay Classic light. */
+  --bg: #f1f2f6;
+  --panel: var(--glass-panel);
+  --raised: var(--glass-float);
+  --card: var(--glass-card);
+  --card-hover: var(--glass-card-hover);
+  --line: var(--glass-hairline);
+  --line-strong: var(--glass-hairline-strong);
+  --muted: #575c66;
+  --accent-ink: #5040c4;
+  --faint: #5f6570;
+  --accent-soft: var(--glass-selected);
+  --accent-fill: var(--glass-fill);
+  --accent-fill-hover: var(--glass-fill-hover);
+  --on-accent-fill: var(--glass-on-fill);
+  --chip: var(--glass-wash-hover);
+  --col-bg: transparent;
+  --shadow-md: 0 8px 22px -12px var(--glass-shadow);
+  --shadow-pop: 0 16px 40px -14px var(--glass-shadow);
+  --shadow-modal: 0 26px 64px -18px var(--glass-shadow);
+}

@@ -42,6 +42,7 @@
      too light for it. `-ink` tokens are the readable text of a status colour. */
   --accent-fill: #6a56e6;
   --accent-fill-hover: #5b48d6;
+  --on-accent-fill: #fff;
   --danger-fill: #cf343a;
   --agent-fill: linear-gradient(135deg, #0b7a69, #2563eb);
   --on-bright: #1d2127;

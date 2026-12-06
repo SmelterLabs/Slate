@@ -183,8 +183,9 @@ view code is in `web/`; the server's part is `comment_count` on `ItemOut` (batch
   (fixed, flipped up near the bottom); card menus and pickers use it.
 - **Cheap cards**: the pickers and the ⋯ menu mount on first hover (`armed`); until then the pills
   are plain spans.
-- **Theme**: `:root[data-theme=light|dark]` overrides the system preference; Customize → Theme sets
-  it per browser.
+- **Theme and style**: `:root[data-theme=light|dark]` overrides the system preference;
+  Customize → Theme sets it and Customize → Style picks Classic or Quiet glass, both on the
+  account so every device shows the same (`docs/design-system.md`, Quiet glass).
 
 ## Layouts
 

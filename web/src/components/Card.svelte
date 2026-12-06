@@ -265,7 +265,8 @@
         ><Icon name="tag" />{#each item.tags as t (t)}{@const c = tagColor(t, tagMap)}<span
             class="tag-pill"
             style:background={c.bg}
-            style:color={c.fg}>{t}</span
+            style:color={c.fg}
+            style:--tag={c.bg}>{t}</span
           >{/each}</span
       >
     {/if}

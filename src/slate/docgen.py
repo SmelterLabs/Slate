@@ -50,7 +50,7 @@ EVENT_DOCS: dict[str, str] = {
     "account.updated": "An account was renamed (`field` = `display_name`).",
     "account.disabled": "An account was disabled: its tokens stop working at once.",
     "account.enabled": "A disabled account was enabled again.",
-    "account.prefs_changed": "Board prefs changed (theme, folded columns). Reaches the "
+    "account.prefs_changed": "Board prefs changed (theme, style, folded columns). Reaches the "
     "account's other devices live.",
     "account.digest": "The daily digest was sent to an account (`after` = its summary). "
     "Check-in news `digest`.",

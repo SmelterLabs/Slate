@@ -1,10 +1,10 @@
-// Board preferences. Theme, folded columns, the last view per scope and unsaved view
+// Board preferences. Theme and style, folded columns, the last view per scope and unsaved view
 // changes live on the account (`PATCH /me/prefs`), so every device shows the same; the
 // quick-add list per view and the AI add switch are kept on this device.
 
 import { patch } from '../api';
 import { withStorage } from '../storage';
-import { applyTheme, asTheme, type Theme } from '../theme';
+import { applyStyle, applyTheme, asStyle, asTheme, type Style, type Theme } from '../theme';
 import type { Prefs } from '../types';
 import { hiddenAsFinished } from '../format';
 import { alsoShowLists, alsoShowMatches, type AlsoShowSetting, type Scope } from '../views';
@@ -68,6 +68,17 @@ export abstract class BoardPrefs extends BoardState {
     applyTheme(theme);
     void this.setPrefs({ theme: theme === 'auto' ? null : theme }).then((saved) => {
       if (!saved) applyTheme(asTheme(this.prefs.theme));
+    });
+  }
+
+  get style(): Style {
+    return asStyle(this.prefs.style);
+  }
+
+  setStyle(style: Style) {
+    applyStyle(style);
+    void this.setPrefs({ style: style === 'classic' ? null : style }).then((saved) => {
+      if (!saved) applyStyle(asStyle(this.prefs.style));
     });
   }
 

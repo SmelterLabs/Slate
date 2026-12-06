@@ -1,7 +1,8 @@
 # Design system, polish, phone and installed app
 
-The look (tokens, motion, icons, shared pieces, the build revision) and everything the phone
-and the installed app (PWA) need: manifest, service worker, touch drag, sheets, share target.
+The look (tokens, motion, icons, shared pieces, the Quiet glass style, the build revision) and
+everything the phone and the installed app (PWA) need: manifest, service worker, touch drag,
+sheets, share target.
 
 ## Design system and polish
 
@@ -15,7 +16,9 @@ One look across every screen, ClickUp-style, with a violet brand.
   `--focus-ring`), shape (`--radius-sm|radius|radius-lg|radius-pill`), rhythm (`--sp-1..6`,
   `--fs-xs..xl`) and motion (`--ease`, `--ease-spring`, `--dur-1..3`). Dark is `:root`; light is the
   same list twice (the system-preference media block and `:root[data-theme='light']`), so change
-  both. Use tokens, not raw colours, in new styles. Base type is 14 px.
+  both. Use tokens, not raw colours, in new styles: the Quiet glass style (below) re-points them,
+  and a raw colour is one it cannot reach. A label on `--accent-fill` uses `--on-accent-fill`
+  (white in Classic, dark on Quiet glass's softer dark-scheme violet). Base type is 14 px.
 - **`web/src/design.css`** is imported first by `main.ts` and holds the tokens and what spans
   components: focus and selection, scrollbars, hover and press feedback, menu and window
   entrances, skeletons, empty states and `.sr-only`. The sidebar, favorites bar, toast, reconnect
@@ -86,6 +89,61 @@ One look across every screen, ClickUp-style, with a violet brand.
   live/reconnecting dot, sections as spaces with a coloured initial by audience
   (`.space-mark.aud-*`), and a footer with the person's avatar and icon buttons named Tags, Archived
   and Sign out.
+
+## Quiet glass
+
+A second style a person can pick beside Classic: **Customize → Style** (or `>` in the command
+palette), saved on the account as `prefs.style` (`classic`, the default and stored as absent, or
+`glass`; `service/accounts.STYLES`), so it follows them to every device like the theme. Light and
+dark still come from the theme, so Quiet glass has a light and a dark palette. Classic is never
+touched by it: every Quiet glass rule is scoped to `<html data-style="glass">`.
+
+- **Drawn by `lib/theme.ts`**: `applyStyle` sets `data-style`, `applyTheme` sets `data-theme` (when a
+  theme is picked) and always `data-scheme`, the light or dark actually on screen (`schemeOf`;
+  `auto` follows the system through a `matchMedia` listener). `applyLook(prefs)` does both, from
+  `/me` and from each `account.prefs_changed` event. localStorage `slate.style` only serves the
+  first paint.
+- **Shape and colour are split.** `web/src/themes/glass.css` holds the shape: radii, the pane edge,
+  ghost buttons, rounded rows, cursor-only text focus, which things are frosted. It contains no
+  colour. `themes/glass-dark.css` and `themes/glass-light.css` are palettes only, each keyed on
+  `[data-style='glass'][data-scheme=…]`. A palette fills the fixed set of roles the shape reads
+  (`--glass-ambient` the page's glow, `--glass-wash`/`-hover`/`-active`, `--glass-panel`,
+  `--glass-card`/`-hover`, `--glass-float`, `--glass-selected`, `--glass-fill`/
+  `-hover`, `--glass-on-fill`, `--glass-edge`, `--glass-sheen`, `--glass-hairline`/
+  `-strong`, `--glass-shadow`, `--glass-tint-text`) and points the board's tokens (`--bg`,
+  `--card`, `--line`, `--muted`, …) at them, which is what carries most screens. The dark palette
+  is its own indigo-charcoal with one violet; the light one keeps Classic light's colours. A new
+  palette is a new file filling the same roles.
+- **Three depths.** The page is `--bg` lit by `--glass-ambient` (fixed radial glows painted on
+  `<html>`; surfaces that used to paint `--bg` are made clear so it shows). Panes that rest on it
+  (cards, rows, the sidebar, home panels) are translucent with `--g-pane`, a faint edge and a
+  sheen along the top, and no border. Things that float (menus, dropdowns, the task window, the
+  palette, dialogs, toasts, the phone sidebar drawer) get `--glass-float` and a backdrop blur.
+  Blur is kept off still panes on purpose: it costs on every scroll. Sticky headers content scrolls
+  under get a plain blur (`--g-frost`, the board's column heads and the sidebar ends) or an
+  opaque-ish wash (`--g-sticky`, table and drawer heads).
+- **No boxes in boxes, no side stripes.** Classic's bordered panels, card priority stripes and the
+  coloured left edges of rows are switched off by name in `glass.css`; a status keeps its colour as
+  a tint behind matching text (`.card-needs`, `.card-ask`, tags). Tags carry their colour as
+  `--tag` on the pill (`TagPill.svelte`, `Card.svelte`) because the pill's inline style would
+  otherwise win. A section colour still washes its cards (`--tint`, re-applied over the pane).
+- **Type and icons**: Inter is bundled (`@fontsource-variable/inter`, the `Inter Variable` family,
+  which Classic never names, so Classic's font is unchanged); icons draw at a 1.6 stroke.
+- **Gotchas.** A new component that draws a bordered box or a coloured edge looks Classic inside
+  Quiet glass until it is added to the matching list in `glass.css`. `backdrop-filter` makes an
+  element the containing block of its `position: fixed` children, so a pop-up inside a frosted
+  element must portal out (`Dropdown`'s `float` does). A box that wraps a text field (the
+  composer, chat composer, search boxes) is listed in the `:focus-within` rule so it shows no ring.
+  A panel that becomes translucent and also
+  masks content scrolling under it needs a sticky treatment, not just a wash.
+- **Tests**: `themes/glass.test.ts` fails on a colour written in `glass.css`, on a selector not
+  scoped to Quiet glass, on a palette missing a role, and on text under 4.5:1. The contrast check
+  composites every surface text sits on (page, sidebar, card, hovered and selected rows, menus,
+  task window regions) over both the plain page and the brightest point of the glow (the glows
+  are sampled on a grid; menus are also checked over a card, since they are see-through), for
+  `--text`, `--muted` and `--accent-ink`, plus the filled button,
+  status tints and the default tag palette. `lib/theme.test.ts` covers the attributes; e2e
+  `wide-board.spec.ts` picks the style in Customize and watches a second device follow.
 
 ## Phone and installed app (PWA)
 
