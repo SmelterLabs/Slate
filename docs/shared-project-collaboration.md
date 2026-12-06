@@ -43,7 +43,7 @@ Guests can post in that chat. **Guest-role project agents wake only on an explic
 
 ## Sidebar
 
-The five primary entries are **My Work, Inbox, Docs, Chat, Everything**. All other navigation entries live under an accessible **More** disclosure, keeping their role/access conditions. Expansion preference is local to this browser **and account**. Opening a secondary deep link expands More and labels it with the selected destination; collapsing it still identifies that destination. Selecting an entry closes the phone drawer.
+The five primary entries are **My Work, Inbox, Docs, Chat, Everything**. The other places to work live under an accessible **More** disclosure, keeping their role/access conditions; Settings and its categories (Members, Health, the Audit log) are behind the gear in the sidebar footer. Expansion preference is local to this browser **and account**. Opening a secondary deep link expands More and labels it with the selected destination; collapsing it still identifies that destination. Selecting an entry closes the phone drawer.
 
 Drag a section heading above/below another heading to reorder entire sections. A distinct drag type prevents collision with list dragging. Drop indicators show placement. **⋯ → Move up / Move down** is the keyboard/touch fallback. Both use atomic `/batch` section position updates, the ordinary service events, and readback; reload and second boards retain ordering. Lists never change section during a section drag. Guests/limited tokens get no drag or enabled section-order controls.
 

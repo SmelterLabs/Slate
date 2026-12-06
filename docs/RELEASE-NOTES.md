@@ -5,7 +5,14 @@ How to deploy a new version is in `deploy/server/RUNBOOK.md`.
 
 ## Unreleased
 
-- A second look for the board: **Customize → Style → Quiet glass**. Rounded translucent cards over
+- **Settings is one page.** A gear at the bottom of the left menu opens it, with categories on
+  the left: Appearance, Notifications, Shortcuts and Account for you; Tags, General, AI task
+  creation, Agent rules, Members, Health and the Audit log for the workspace. It replaces the
+  four footer buttons, the Settings, Members, Health and Audit log rows under More, the
+  Notifications and Tags dialogs, and the theme switch in Customize. The old `#/members`,
+  `#/health` and `#/audit` addresses still open. An archived list is restored from Archive →
+  Lists and sections. Customize shows a view's card details as chips and nothing else.
+- A second look for the board: **Settings → Appearance → Style → Quiet glass**. Rounded translucent cards over
   a softly lit page, frosted menus and windows, ghost toolbar buttons and almost no lines, in a
   dark violet palette and a light one that keeps the Classic colours. Classic stays the default
   and is unchanged. Saved on the account as `prefs.style` (`classic` or `glass`).

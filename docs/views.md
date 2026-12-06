@@ -184,8 +184,9 @@ view code is in `web/`; the server's part is `comment_count` on `ItemOut` (batch
 - **Cheap cards**: the pickers and the ⋯ menu mount on first hover (`armed`); until then the pills
   are plain spans.
 - **Theme and style**: `:root[data-theme=light|dark]` overrides the system preference;
-  Customize → Theme sets it and Customize → Style picks Classic or Quiet glass, both on the
-  account so every device shows the same (`docs/design-system.md`, Quiet glass).
+  Settings → Appearance sets it and picks the style, Classic or Quiet glass, both on the account
+  so every device shows the same (`docs/design-system.md`, Settings and Quiet glass). Customize
+  holds only this view's options.
 
 ## Layouts
 
@@ -263,7 +264,7 @@ source; `DELETE /tags/{tag}` untags items and docs the same way, then deletes (`
 **Views.** `layout` includes `table`. The `blocked` filter matches items waiting on an open item.
 
 **Board.** `TableView`/`TableRow` (editors mount on hover, with an item count per group), `DependenciesPanel`
-(the task window passes it `item`), and `TagManager` (nav foot "Tags"). Store methods are in the
+(the task window passes it `item`), and `TagManager` (Settings → Tags). Store methods are in the
 "ClickUp parity" block; CSS is the "ClickUp parity" block in `app.css`. The reducer sets
 `fx.tags` for `tag.*` events and refetches on link changes; an item a status change unblocks
 hears its own `item.unblocked`.

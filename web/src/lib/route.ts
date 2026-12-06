@@ -32,9 +32,11 @@ export function parseRoute(hash: string): Route {
 /** The board's own pages outside any scope: `#/home` (My Work), `#/inbox`, `#/agents`,
  * `#/archive` (`?tab=archived|lists|trash`),
  * `#/docs[/<id>]` (the page tree, or one page; `docOf` reads the id) and
- * `#/chat[/<channel>]` (chat; `chatChannelOf` in lib/chat.ts reads the channel), `#/members`
- * (roles and sharing, owners and admins), `#/audit` (the audit log) and `#/health` (pollers,
- * agent errors, slow calls and storage; owners and admins). */
+ * `#/chat[/<channel>]` (chat; `chatChannelOf` in lib/chat.ts reads the channel) and
+ * `#/settings[/<category>]` (Settings, one page with a category on the left;
+ * `settingsCategoryOf` reads it). `#/members` (roles and sharing, owners and admins), `#/audit`
+ * (the audit log) and `#/health` (pollers, agent errors, slow calls and storage; owners and
+ * admins) keep their own addresses and open as that category of Settings. */
 export type Page =
   | 'home'
   | 'inbox'
@@ -58,8 +60,32 @@ export function pageOf(hash: string): Page | null {
   if (/^\/members\/?$/.test(path)) return 'members';
   if (/^\/audit\/?$/.test(path)) return 'audit';
   if (/^\/health\/?$/.test(path)) return 'health';
-  if (/^\/settings\/?$/.test(path)) return 'settings';
+  if (/^\/settings(\/[^/]+)?\/?$/.test(path)) return 'settings';
   return null;
+}
+
+/** The categories of the Settings page, in the order its list shows them. */
+export const SETTINGS_CATEGORIES = [
+  'appearance',
+  'notifications',
+  'shortcuts',
+  'account',
+  'tags',
+  'workspace',
+  'ai',
+  'agents',
+  'members',
+  'health',
+  'audit',
+] as const;
+export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
+
+/** The category `#/settings/<category>` names (Appearance when it names none or an unknown
+ * one); `#/members`, `#/health` and `#/audit` are their own categories. */
+export function settingsCategoryOf(hash: string): SettingsCategory {
+  const path = hash.replace(/^#/, '').split('?')[0];
+  const named = (/^\/(members|health|audit)\/?$/.exec(path) ?? /^\/settings\/([^/]+)/.exec(path))?.[1];
+  return SETTINGS_CATEGORIES.find((c) => c === named) ?? 'appearance';
 }
 
 /** The page id in `#/docs/<id>`, or null for `#/docs`. */

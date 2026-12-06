@@ -1,7 +1,7 @@
 <script lang="ts">
   import { workspaceFormatter } from './lib/timezone';
   import { flushSync, untrack } from 'svelte';
-  import { docOf, isKiosk, pageOf, parseRoute, type Page } from './lib/route';
+  import { docOf, isKiosk, pageOf, parseRoute, settingsCategoryOf, type Page } from './lib/route';
   import { docs } from './lib/docs.svelte';
   import { inbox } from './lib/inbox.svelte';
   import { chat } from './lib/chat.svelte';
@@ -45,6 +45,7 @@
   let page = $state<Page | null>(pageOf(location.hash));
   const kiosk = isKiosk(location.search, location.hash);
   let docId = $state<string | null>(docOf(location.hash));
+  let settingsCategory = $state(settingsCategoryOf(location.hash));
   let chatChannel = $state<string | null>(chatChannelOf(location.hash));
   let chatThread = $state<string | null>(threadOf(location.hash));
   /** A list or section on its Channel tab (`#/list/<id>/chat`). */
@@ -64,6 +65,7 @@
     page = pageOf(location.hash);
     navOpen = false;
     docId = docOf(location.hash);
+    settingsCategory = settingsCategoryOf(location.hash);
     chatChannel = chatChannelOf(location.hash);
     chatThread = threadOf(location.hash);
     scopeChat = r.chat ?? false;
@@ -296,7 +298,6 @@
       if (task.viewing) task.closeViewer();
       else if (palette) palette = false;
       else if (sheet) sheet = false;
-      else if (board.tagManagerOpen) board.closeTagManager();
       else if (board.openId) board.close();
       else if (board.selected.size) board.clearSelection();
       else navOpen = false;
@@ -437,30 +438,9 @@
       {:else if page === 'archive' && !kiosk}
         {@const ArchivePage = pages.archive.component}
         {#if ArchivePage}<ArchivePage />{:else}<PageLoad page={pages.archive} />{/if}
-      {:else if page === 'members' && !kiosk}
-        {@const MembersPage = pages.members.component}
-        {#if !board.canManage}
-          <EmptyState icon="lock" title="Owners and admins only" hint="Ask an owner or admin to change roles or sharing." />
-        {:else if MembersPage}
-          <MembersPage />
-        {:else}
-          <PageLoad page={pages.members} />
-        {/if}
-      {:else if page === 'audit' && !kiosk}
-        {@const AuditPage = pages.audit.component}
-        {#if AuditPage}<AuditPage />{:else}<PageLoad page={pages.audit} />{/if}
-      {:else if page === 'health' && !kiosk}
-        {@const HealthPage = pages.health.component}
-        {#if HealthPage}<HealthPage />{:else}<PageLoad page={pages.health} />{/if}
-      {:else if page === 'settings' && !kiosk}
+      {:else if (page === 'settings' || page === 'members' || page === 'audit' || page === 'health') && !kiosk}
         {@const SettingsPage = pages.settings.component}
-        {#if !board.canManage}
-          <EmptyState icon="lock" title="Owners and admins only" hint="Ask an owner or admin to change workspace settings." />
-        {:else if SettingsPage}
-          <SettingsPage />
-        {:else}
-          <PageLoad page={pages.settings} />
-        {/if}
+        {#if SettingsPage}<SettingsPage category={settingsCategory} />{:else}<PageLoad page={pages.settings} />{/if}
       {:else if page === 'chat' && !kiosk}
         {@const ChatPage = pages.chat.component}
         {#if ChatPage}<ChatPage channelKey={chatChannel} threadId={chatThread} />{:else}<PageLoad page={pages.chat} />{/if}
@@ -498,16 +478,8 @@
       {@const ShortcutSheet = pages.shortcuts.component}
       {#if ShortcutSheet}<ShortcutSheet onclose={() => (sheet = false)} />{:else}<PageLoad page={pages.shortcuts} dialog />{/if}
     {/if}
-    {#if board.tagManagerOpen}
-      {@const TagManager = pages.tags.component}
-      {#if TagManager}<TagManager />{:else}<PageLoad page={pages.tags} dialog />{/if}
-    {/if}
     {#if board.shareTarget}
       <ShareDialog kind={board.shareTarget.kind} id={board.shareTarget.id} />
-    {/if}
-    {#if inbox.settingsOpen}
-      {@const NotificationSettings = pages.notifications.component}
-      {#if NotificationSettings}<NotificationSettings />{:else}<PageLoad page={pages.notifications} dialog />{/if}
     {/if}
     {#if !kiosk}<AiReceipt />{/if}
     {#if board.toast}

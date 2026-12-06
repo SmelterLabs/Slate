@@ -6,7 +6,6 @@
   // prefs, so phone and PC show the same; only "this device" is per browser.
   import { onMount } from 'svelte';
   import { api, get } from '../lib/api';
-  import { inbox } from '../lib/inbox.svelte';
   import {
     DEFAULT_EMAIL_REASONS,
     DEFAULT_PUSH_REASONS,
@@ -27,7 +26,6 @@
   import { board } from '../lib/store.svelte';
   import { ago } from '../lib/format';
   import Icon from './Icon.svelte';
-  import { trapFocus } from '../lib/focustrap';
 
   // `unknown`: Slate did not answer the check (the key read failed), so this window cannot say.
   let pstate = $state<PushState | 'unknown' | null>(null);
@@ -153,18 +151,15 @@
     if (field.reportValidity()) void board.setPrefs({ quiet_hours: { ...quietHours, [key]: field.value } });
     else field.value = quietHours[key];
   }
-
-  function close() {
-    inbox.settingsOpen = false;
-  }
 </script>
 
-<button class="drawer-scrim" aria-label="Close" tabindex="-1" onclick={close}></button>
-<div class="settings notify-settings" role="dialog" aria-label="Notifications" aria-modal="true" use:trapFocus={{ onescape: close }}>
-  <div class="drawer-top">
-    <h2>Notifications</h2>
-    <button class="icon" aria-label="Close" onclick={close}><Icon name="x" size={16} /></button>
-  </div>
+<section class="work-page notify-settings" aria-label="Notifications">
+  <header class="work-head">
+    <div>
+      <h1>Notifications</h1>
+      <p class="muted">What reaches you, on which device, and when Slate stays quiet.</p>
+    </div>
+  </header>
 
   <section class="ns-block" aria-label="This device">
     <h3><Icon name="bell" size={15} /> Phone and desktop</h3>
@@ -392,10 +387,7 @@
           <li>
             <button
               class="link"
-              onclick={() => {
-                close();
-                void board.open(r.item_id);
-              }}>{r.item_title ?? 'A task'}</button
+              onclick={() => void board.open(r.item_id)}>{r.item_title ?? 'A task'}</button
             >
             <span class="muted small">{whenText(r, board.now)}{r.note ? ` · ${r.note}` : ''}</span>
           </li>
@@ -403,9 +395,15 @@
       </ul>
     {/if}
   </section>
-</div>
+</section>
 
 <style>
+  .notify-settings {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    max-width: 640px;
+  }
   .ns-block {
     display: flex;
     flex-direction: column;

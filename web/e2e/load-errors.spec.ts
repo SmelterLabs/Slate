@@ -30,7 +30,7 @@ test('a refused save leaves the control showing what is saved', async ({ page })
       : route.continue(),
   );
   await signIn(page);
-  await page.goto('/#/members');
+  await page.goto('/#/settings/agents');
   const box = page.locator('[data-agent-rule]').first();
   const before = await box.isChecked();
   await box.click();

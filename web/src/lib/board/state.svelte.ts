@@ -378,5 +378,4 @@ export class BoardState {
   listSettingsId = $state<string | null>(null);
   /** The sharing dialog's target (owners and admins). */
   shareTarget = $state<{ kind: 'section' | 'list'; id: string } | null>(null);
-  tagManagerOpen = $state(false);
 }

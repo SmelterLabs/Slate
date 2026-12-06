@@ -92,8 +92,9 @@ test('several alerts before due from the toggles, and a custom one', async ({ pa
 test('notification settings follow the account', async ({ page }) => {
   await signIn(page);
   await page.goto('/#/home');
-  await page.getByRole('button', { name: 'Notifications' }).click();
-  const panel = page.getByRole('dialog', { name: 'Notifications' });
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'Notifications' }).click();
+  const panel = page.getByRole('region', { name: 'Notifications' });
   await expect(panel).toBeVisible();
   await expect(panel.locator('.ns-state')).not.toHaveText('Checking…');
   await expect(panel.getByLabel('Nudge again about unread chat')).toHaveCount(0);
@@ -114,6 +115,4 @@ test('notification settings follow the account', async ({ page }) => {
       push_reasons: ['reply', 'chat', 'assigned', 'waiting', 'failed', 'stalled', 'due', 'unblocked', 'nudge', 'reminder', 'digest', 'health', 'access', 'comment', 'watching'],
     });
   await expect(panel.getByText('Upcoming reminders')).toBeVisible();
-  await panel.getByRole('button', { name: 'Close' }).click();
-  await expect(panel).toHaveCount(0);
 });

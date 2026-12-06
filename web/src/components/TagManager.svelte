@@ -1,13 +1,14 @@
 <script lang="ts">
-  // Tag manager (ClickUp's "Tags" settings): every tag with how many items carry it, its colour,
+  // Settings → Tags (ClickUp's "Tags" settings): every tag with how many items carry it, its colour,
   // rename in place, merge into another tag, delete, and + New tag. Each action is one REST call
   // (PATCH /tags/{tag}, POST /tags/{tag}/merge, DELETE /tags/{tag}); every board hears it live.
+  import { onMount } from 'svelte';
   import { board } from '../lib/store.svelte';
   import { SWATCHES } from '../lib/structure';
   import type { Tag } from '../lib/types';
-  import Icon from './Icon.svelte';
   import TagPill from './TagPill.svelte';
-  import { trapFocus } from '../lib/focustrap';
+
+  onMount(() => void board.loadTags());
 
   let q = $state('');
   let renaming = $state<string | null>(null);
@@ -47,21 +48,21 @@
   }
 </script>
 
-<button class="drawer-scrim" aria-label="Close" tabindex="-1" onclick={() => board.closeTagManager()}></button>
-<div class="settings tag-manager" role="dialog" aria-label="Tags" aria-modal="true" use:trapFocus={{ onescape: () => board.closeTagManager() }}>
-  <div class="drawer-top">
-    <h2>Tags</h2>
-    <button class="icon" aria-label="Close" onclick={() => board.closeTagManager()}><Icon name="x" size={16} /></button>
-  </div>
-  <p class="muted small">
-    Tags cut across every list.
-    {#if board.canManage}
-      Rename one and every item keeps it; merge folds one tag into another; delete takes it off every
-      item. Recurring rules follow along.
-    {:else}
-      Only an owner or admin recolours, renames, merges or deletes one; you can add a tag.
-    {/if}
-  </p>
+<section class="work-page tags-settings" aria-label="Tags">
+  <header class="work-head">
+    <div>
+      <h1>Tags</h1>
+      <p class="muted">
+        Tags cut across every list.
+        {#if board.canManage}
+          Rename one and every item keeps it; merge folds one tag into another; delete takes it off
+          every item. Recurring rules follow along.
+        {:else}
+          Only an owner or admin recolours, renames, merges or deletes one; you can add a tag.
+        {/if}
+      </p>
+    </div>
+  </header>
 
   <input type="search" aria-label="Find tag" placeholder="Find a tag…" bind:value={q} />
 
@@ -178,4 +179,13 @@
     </span>
     <button class="primary" type="submit" disabled={!newName.trim()}>Add tag</button>
   </form>
-</div>
+</section>
+
+<style>
+  .tags-settings {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    max-width: 640px;
+  }
+</style>

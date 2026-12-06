@@ -41,13 +41,4 @@ export class BoardSelection extends BoardEditors {
   closeListSettings() {
     this.listSettingsId = null;
   }
-
-  openTagManager() {
-    this.tagManagerOpen = true;
-    void this.loadTags();
-  }
-
-  closeTagManager() {
-    this.tagManagerOpen = false;
-  }
 }

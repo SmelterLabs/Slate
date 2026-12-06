@@ -36,7 +36,8 @@ test('Notifications shows the Tell me when grid and saves a row', async ({ page 
   await signIn(page);
   await page.goto(`/#/home`);
   await page.locator('.favbar-end .waiting-bell').click();
-  await page.getByRole('button', { name: 'Notification settings' }).click();
+  await page.getByRole('link', { name: 'Notification settings' }).click();
+  await expect(page).toHaveURL(/#\/settings\/notifications$/);
   const grid = page.locator('.ns-grid');
   await expect(grid).toBeVisible();
   const row = grid.locator('tr[data-group="watching"] input[type="checkbox"]').first();

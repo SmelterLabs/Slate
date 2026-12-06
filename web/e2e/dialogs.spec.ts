@@ -118,9 +118,6 @@ test('the board: list settings, tags, shortcuts and the command palette', async 
     options,
   );
 
-  const tags = page.locator('.nav-foot').getByRole('button', { name: 'Tags' });
-  await checkDialog(page, page.getByRole('dialog', { name: 'Tags' }), () => tags.click(), tags);
-
   await page.locator('.card').first().focus();
   await page.locator('.card').first().press('?');
   await checkDialog(page, page.getByRole('dialog', { name: 'Keyboard shortcuts' }), async () => {});
@@ -128,15 +125,11 @@ test('the board: list settings, tags, shortcuts and the command palette', async 
   await checkDialog(page, page.getByRole('dialog', { name: 'Search and commands' }), () => page.keyboard.press('Control+k'));
 });
 
-test('notifications, sharing, member access and adding an agent', async ({ page }) => {
+test('sharing, member access and adding an agent', async ({ page }) => {
   const project = `Trap project ${fresh()}`;
   const section = await api<{ id: string }>('POST', '/sections', { name: project, audience: 'work' });
   await api('PATCH', `/sections/${section.id}`, { private: true }); // a project that can be shared
-  await signedIn(page, '/#/home');
-  const bell = page.getByRole('button', { name: 'Notifications' });
-  await checkDialog(page, page.getByRole('dialog', { name: 'Notifications' }), () => bell.click(), bell);
-
-  await page.goto(`/#/section/${section.id}`);
+  await signedIn(page, `/#/section/${section.id}`);
   const share = page.getByRole('button', { name: 'Share & invite', exact: true });
   await checkDialog(page, page.getByRole('dialog', { name: `Share ${project}` }), () => share.click(), share);
 

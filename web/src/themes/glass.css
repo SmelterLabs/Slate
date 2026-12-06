@@ -372,10 +372,42 @@
   box-shadow: var(--g-pane), var(--shadow-pop);
 }
 
+/* Settings: its category list is rows like the sidebar's; its cards are panes. */
+:root[data-style='glass'] .set-nav-item {
+  border-radius: var(--g-row-radius);
+}
+:root[data-style='glass'] .set-nav-item:hover {
+  background: var(--glass-wash-hover);
+}
+:root[data-style='glass'] .set-nav-item.active {
+  background: var(--glass-selected);
+}
+:root[data-style='glass'] .foot-btn.on {
+  background: var(--glass-wash-active);
+}
+:root[data-style='glass'] :is(.agent-rules, .ai-settings, .style-pick) {
+  border-color: transparent;
+  background: var(--glass-card);
+  box-shadow: var(--g-pane);
+  border-radius: var(--g-card-radius);
+}
+:root[data-style='glass'] .style-pick.on {
+  box-shadow:
+    var(--g-pane),
+    0 0 0 2px var(--accent);
+}
+:root[data-style='glass'] .cz-chip {
+  box-shadow: inset 0 0 0 1px var(--glass-hairline-strong);
+}
+:root[data-style='glass'] .cz-chip:has(input:checked) {
+  box-shadow: none;
+  background: var(--glass-selected);
+}
+
 /* ---------- Floating things: the only frosted glass ---------- */
 
 :root[data-style='glass']
-  :is(.menu-pop, .dd-panel, .sheet, .tw, .suggest, .picker-pop, .tag-manager, .palette, .chat-dialog, .chat-pick, .chat-react-pop, .nb-pop, .watch-pop, .slash-menu, .doc-linkform, .doc-newtask, .icon-grid, .doc-bubble, .bulk-bar, .wb-menu, .agent-chat-menu, .page-load.dialog, .chat-panel) {
+  :is(.menu-pop, .dd-panel, .sheet, .settings, .picker, .tw, .suggest, .picker-pop, .time-list, .mentions, .react-pop, .dd-people, .palette, .chat-dialog, .chat-pick, .chat-react-pop, .nb-pop, .watch-pop, .slash-menu, .doc-linkform, .doc-newtask, .icon-grid, .doc-bubble, .bulk-bar, .wb-menu, .agent-chat-menu, .page-load.dialog, .chat-panel) {
   background: var(--glass-float);
   -webkit-backdrop-filter: var(--g-blur);
   backdrop-filter: var(--g-blur);
@@ -383,7 +415,7 @@
   border-radius: var(--g-float-radius);
   box-shadow: var(--g-pane), var(--shadow-pop);
 }
-:root[data-style='glass'] :is(.sheet, .tw, .palette, .chat-dialog, .page-load.dialog) {
+:root[data-style='glass'] :is(.sheet, .settings, .picker, .tw, .palette, .chat-dialog, .page-load.dialog) {
   box-shadow: var(--g-pane), var(--shadow-modal);
 }
 :root[data-style='glass'] :is(.menu-pop, .dd-panel, .suggest, .picker-pop, .slash-menu) :is(button, [role='menuitem'], [role='option'], li > a) {

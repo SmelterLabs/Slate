@@ -4,7 +4,6 @@
   // the view's draft (board.setConfig); the view tabs offer Save and Revert.
   import { describeRule } from '../lib/filterfields';
   import { board } from '../lib/store.svelte';
-  import type { Style, Theme } from '../lib/theme';
   import {
     ALL_CARD_FIELDS,
     CARD_FIELD_NAMES,
@@ -41,14 +40,14 @@
   const activeRules = $derived(config.filter.rules.map((rule, i) => ({ rule, i })).filter(({ rule }) => isActiveFilter(rule)));
   let filterOpen = $state(false);
   let groupOpen = $state(false);
-  const theme = $derived(board.theme);
-  const style = $derived(board.style);
-  const STYLES: [Style, string][] = [
-    ['classic', 'Classic'],
-    ['glass', 'Quiet glass'],
-  ];
 
   const cardName = (f: CardField) => CARD_FIELD_NAMES[f];
+  // The Customize menu groups a card's details by what they tell you.
+  const cardGroups: { label: string; fields: CardField[] }[] = [
+    { label: 'When and who', fields: ['due', 'start', 'recurrence', 'assignees', 'waiting'] },
+    { label: 'Labels', fields: ['priority', 'tags', 'status', 'list'] },
+    { label: 'Counts and marks', fields: ['description', 'subtasks', 'comments', 'checklist', 'attachments', 'blocked'] },
+  ];
   // "Me": a top-level "assignee is me" rule, toggled from one button as in ClickUp.
   const isMeRule = (r: FilterRule | (typeof config.filter.rules)[number]) =>
     !isGroup(r) && r.field === 'assignee' && r.cmp === 'is' && JSON.stringify(r.value) === '["me"]';
@@ -75,9 +74,6 @@
     if (on) set.add(f);
     else set.delete(f);
     board.setConfig({ card_fields: cardOptions.filter((x) => set.has(x)) });
-  }
-  function pickTheme(t: Theme) {
-    board.setTheme(t);
   }
   const sortLabel = $derived(
     config.sort.length && config.sort[0].field !== 'manual'
@@ -201,35 +197,43 @@
   <Dropdown float title="Customize" cls="chip-btn" align="right">
     {#snippet label()}<Icon name="gear" /> Customize{/snippet}
     <div class="tb-panel customize" aria-label="Customize view">
-      <div class="cz-head">Show on cards</div>
-      <div class="cz-fields">
-        {#each cardOptions as f (f)}
-          <label class="switch-row"
-            ><span>{cardName(f)}</span><input
-              type="checkbox"
-              role="switch"
-              checked={config.card_fields.includes(f)}
-              onchange={(e) => toggleField(f, e.currentTarget.checked)}
-            /></label
-          >
-        {/each}
+      <!-- What a card shows: each detail is a chip that is lit when on, grouped by kind. -->
+      {#each cardGroups as g (g.label)}
+        <div class="cz-head">{g.label}</div>
+        <div class="cz-chips">
+          {#each g.fields as f (f)}
+            <label class="cz-chip"
+              ><input
+                type="checkbox"
+                role="switch"
+                checked={config.card_fields.includes(f)}
+                onchange={(e) => toggleField(f, e.currentTarget.checked)}
+              /><span>{cardName(f)}</span></label
+            >
+          {/each}
+        </div>
+      {/each}
+      <div class="cz-head">Card size</div>
+      <div class="cz-row">
+        <span>Title</span>
+        <div class="seg" role="group" aria-label="Title lines">
+          {#each [1, 2, 3, 0] as n (n)}
+            <button class:on={config.title_lines === n} onclick={() => board.setConfig({ title_lines: n })}
+              >{n ? `${n} line${n > 1 ? 's' : ''}` : 'Full'}</button
+            >
+          {/each}
+        </div>
       </div>
-      <div class="cz-head">Task name</div>
-      <div class="seg" role="group" aria-label="Title lines">
-        {#each [1, 2, 3, 0] as n (n)}
-          <button class:on={config.title_lines === n} onclick={() => board.setConfig({ title_lines: n })}
-            >{n ? `${n} line${n > 1 ? 's' : ''}` : 'Full'}</button
+      <div class="cz-row">
+        <span>Spacing</span>
+        <div class="seg" role="group" aria-label="Density">
+          <button class:on={config.density === 'comfortable'} onclick={() => board.setConfig({ density: 'comfortable' })}
+            >Comfortable</button
           >
-        {/each}
-      </div>
-      <div class="cz-head">Cards</div>
-      <div class="seg" role="group" aria-label="Density">
-        <button class:on={config.density === 'comfortable'} onclick={() => board.setConfig({ density: 'comfortable' })}
-          >Comfortable</button
-        >
-        <button class:on={config.density === 'compact'} onclick={() => board.setConfig({ density: 'compact' })}
-          >Compact</button
-        >
+          <button class:on={config.density === 'compact'} onclick={() => board.setConfig({ density: 'compact' })}
+            >Compact</button
+          >
+        </div>
       </div>
       <div class="cz-head">Columns</div>
       <label class="switch-row"
@@ -278,18 +282,8 @@
           /></label
         >
       {/if}
-      <div class="cz-head">Theme</div>
-      <div class="seg" role="group" aria-label="Theme">
-        {#each ['auto', 'light', 'dark'] as const as t (t)}
-          <button class:on={theme === t} aria-pressed={theme === t} onclick={() => pickTheme(t)}>{t[0].toUpperCase() + t.slice(1)}</button>
-        {/each}
-      </div>
-      <div class="cz-head">Style</div>
-      <div class="seg" role="group" aria-label="Style">
-        {#each STYLES as [s, label] (s)}
-          <button class:on={style === s} aria-pressed={style === s} onclick={() => board.setStyle(s)}>{label}</button>
-        {/each}
-      </div>
+      <!-- Theme and style are the person's, not this view's: Settings, Appearance. -->
+      <a class="link small cz-more" href="#/settings/appearance"><Icon name="sun" size={13} /> Theme and style are in Settings</a>
     </div>
   </Dropdown>
 

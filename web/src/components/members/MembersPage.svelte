@@ -1,9 +1,9 @@
 <script lang="ts">
-  // The Members page (`#/members`, owners and admins): every person and agent with their role,
+  // Settings → Members (`#/members`, owners and admins): every person and agent with their role,
   // reach and last activity. Change a role, open an account's access, disable or enable it,
   // and invite a person or guest (the sign-in token is shown once). Agents are minted on the
-  // Agents page (Add my agent); they appear here too, with the same roles. "Agents may
-  // not…" (AgentRules) is the workspace's agent deny-list.
+  // Agents page (Add my agent); they appear here too, with the same roles. The workspace's
+  // default list and its agent deny-list ("Agents may not…") are their own Settings categories.
   import { onDestroy } from 'svelte';
   import { get, patch, post, put } from '../../lib/api';
   import { ago } from '../../lib/format';
@@ -13,8 +13,6 @@
   import type { Account, Level, Member, Role } from '../../lib/types';
   import EmptyState from '../EmptyState.svelte';
   import Icon from '../Icon.svelte';
-  import AgentRules from './AgentRules.svelte';
-  import InboxSetting from './InboxSetting.svelte';
   import MemberAccess from './MemberAccess.svelte';
 
   const HANDLE_PATTERN = '[a-z][a-z0-9_\\-]{1,31}';
@@ -248,9 +246,6 @@
       </span>
     </form>
   {/if}
-
-  <InboxSetting />
-  <AgentRules />
 
   <div class="inbox-tabs" role="tablist">
     {#each TABS as t (t.key)}
