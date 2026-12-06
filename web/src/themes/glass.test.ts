@@ -130,6 +130,8 @@ describe('Quiet glass palettes', () => {
     // Every surface text can sit on: a page, then the panes and washes that rest on it.
     const stacks: [string, string[]][] = [
       ['page', []],
+      ['bar on the page', ['--glass-bar']],
+      ['bar on the page, hovered', ['--glass-bar-hover']],
       ['sidebar', ['--glass-panel']],
       ['sidebar, hovered row', ['--glass-panel', '--glass-wash-hover']],
       ['sidebar, selected row', ['--glass-panel', '--glass-selected']],

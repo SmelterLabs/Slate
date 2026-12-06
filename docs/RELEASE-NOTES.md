@@ -5,6 +5,10 @@ How to deploy a new version is in `deploy/server/RUNBOOK.md`.
 
 ## Unreleased
 
+- Light Quiet glass has a calmer backdrop, so a card's section colour keeps its hue, and the
+  bars that rest on the page (search, quick add, the view switch, Show cards from) are white
+  frost.
+
 - The list page's bar of section switches now reads **Show cards from** and starts with a chip
   for the list itself (its section and name), on by default. "Hide all" is now "Hide others". With another section on, switching it off hides
   the list's own cards, so a list page can be a board for other sections' work (`hide_own` in

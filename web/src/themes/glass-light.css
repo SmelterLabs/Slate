@@ -1,6 +1,8 @@
 /* Quiet glass, light: the Classic light colours (white, cool grey ink, the violet accent) laid out
-   as glass. The page is a pale grey lit by a faint violet and blue glow, cards are frosted white
-   panes it shows through, washes are a trace of the ink, and the filled button is the Classic
+   as glass. The page is a pale grey-lavender under a calm violet and blue glow: calm on purpose,
+   because a card carries its section's colour as a wash and a strong backdrop muddies it. Cards
+   are frosted white panes with a white rim and a soft lift, the bars that rest on the page are
+   white frost, washes inside a pane are a trace of the ink, and the filled button is the Classic
    violet that carries white text. A palette only: it fills the colour roles themes/glass.css
    reads and leaves every other Classic light token as it is. */
 
@@ -9,13 +11,15 @@
 
   /* The glass roles. Every Quiet glass palette fills each one. */
   --glass-ambient:
-    radial-gradient(95% 120% at 0% 0%, rgb(123 104 238 / 0.36), transparent 75%),
-    radial-gradient(85% 100% at 100% 100%, rgb(76 141 255 / 0.32), transparent 75%),
-    radial-gradient(60% 75% at 80% 0%, rgb(229 72 157 / 0.16), transparent 75%);
+    radial-gradient(95% 120% at 0% 0%, rgb(123 104 238 / 0.24), transparent 75%),
+    radial-gradient(85% 100% at 100% 100%, rgb(76 141 255 / 0.22), transparent 75%),
+    radial-gradient(60% 75% at 80% 0%, rgb(160 150 240 / 0.1), transparent 75%);
   --glass-wash: rgb(31 35 41 / 0.04);
   --glass-wash-hover: rgb(31 35 41 / 0.065);
   --glass-wash-active: rgb(31 35 41 / 0.095);
-  --glass-panel: rgb(255 255 255 / 0.4);
+  --glass-bar: rgb(255 255 255 / 0.45);
+  --glass-bar-hover: rgb(255 255 255 / 0.64);
+  --glass-panel: rgb(255 255 255 / 0.32);
   --glass-card: rgb(255 255 255 / 0.46);
   --glass-card-hover: rgb(255 255 255 / 0.66);
   --glass-float: rgb(255 255 255 / 0.64);
@@ -33,7 +37,7 @@
   --glass-tint-text: #1f2329;
 
   /* The board's tokens that the glass layout moves; the rest stay Classic light. */
-  --bg: #e8eaf4;
+  --bg: #e9ebf3;
   --panel: var(--glass-panel);
   --raised: var(--glass-float);
   --card: var(--glass-card);

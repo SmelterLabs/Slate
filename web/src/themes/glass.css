@@ -124,11 +124,20 @@
 }
 :root[data-style='glass'] .universal-search {
   border: 0;
-  background: var(--glass-wash);
+  background: var(--glass-bar);
   box-shadow: var(--g-pane);
 }
 :root[data-style='glass'] .universal-search:hover {
-  background: var(--glass-wash-hover);
+  background: var(--glass-bar-hover);
+}
+/* Bars that rest on the page itself (search, quick add, the view switch) take the palette's
+   --glass-bar: on a light page that is white frost, lighter than the page as glass should be.
+   Fields and washes inside a pane or a window keep --glass-wash, which must show on white. */
+:root[data-style='glass'] :is(.quick-add :is(input, textarea), .toolbar .seg) {
+  background: var(--glass-bar);
+}
+:root[data-style='glass'] .quick-add :is(input, textarea):is(:hover, :focus) {
+  background: var(--glass-bar-hover);
 }
 
 /* ---------- Buttons ---------- */
@@ -275,7 +284,7 @@
 /* A strip of controls rests on the page, not in a box. */
 :root[data-style='glass'] .also-show {
   border: 0;
-  background: var(--glass-wash);
+  background: var(--glass-bar);
   border-radius: var(--g-row-radius);
 }
 /* Panels that hold a page's content: a pane with no drawn border. */
