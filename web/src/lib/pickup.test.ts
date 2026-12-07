@@ -118,4 +118,21 @@ describe('initial-load due gate', () => {
   it('does not infer due-gate pickup for a parked card', () => {
     expect(pickupSince({ ...waiting, parked_until: '2026-11-10', parked_note: 'Vendor' }, undefined, now)).toBeUndefined();
   });
+
+  it('does not infer due-gate pickup when an agent already reported at or after the due gate', () => {
+    const answered = {
+      ...waiting,
+      standing: { line: 'Checked everything.', by_id: 'P', at: '2026-10-28T15:18:00Z' },
+    };
+    expect(pickupSince(answered, undefined, now)).toBeUndefined();
+    expect(pickupSince(answered, Date.parse('2026-10-28T15:14:00Z'), now)).toBeUndefined();
+    expect(pickupSince(answered, now.getTime(), now)).toBe(now.getTime());
+
+    // An older standing report from before the due gate does not suppress today's pickup check.
+    const earlier = {
+      ...waiting,
+      standing: { line: 'Runs tomorrow.', by_id: 'P', at: '2026-10-27T15:18:00Z' },
+    };
+    expect(pickupSince(earlier, undefined, now)).toBe(since);
+  });
 });
