@@ -642,6 +642,51 @@ def test_closing(text, want):
     assert run_task.closing(text) == want
 
 
+def test_task_result_reads_closing_line_above_file_mutation_verifier_trailer():
+    trailer = (
+        "⚠️ File-mutation verifier: 1 file edit(s) FAILED this turn despite any wording above.\n"
+        "  • `config.md` — [patch] BLOCKED: approval prompt timed out."
+    )
+    ask_reply = (
+        "Checks passed, but one edit was blocked.\n\n"
+        "SLATE: ask alex: Apply the change? [Yes, apply it | Not yet]\n\n"
+        f"{trailer}"
+    )
+    out = run_task.task_result(ask_reply)
+    assert out == {
+        "outcome": "ask",
+        "waiting_on": "alex",
+        "question": "Apply the change?",
+        "options": ["Yes, apply it", "Not yet"],
+        "reply": f"Checks passed, but one edit was blocked.\n\n{trailer}",
+    }
+
+    done_reply = f"All set.\nSLATE: done: Finished.\n\n{trailer}"
+    assert run_task.task_result(done_reply) == {
+        "outcome": "done",
+        "status": "Finished.",
+        "reply": f"All set.\n\n{trailer}",
+    }
+
+    plain_reply = f"No closing line here.\n\n{trailer}"
+    assert run_task.task_result(plain_reply) == {
+        "outcome": "answered",
+        "reply": plain_reply,
+    }
+
+    # Earlier steered answer with a verifier trailer keeps the trailer and forwards the ask.
+    joined = run_task.with_earlier([ask_reply], "Followed up on the steer.")
+    assert run_task.task_result(joined) == {
+        "outcome": "ask",
+        "waiting_on": "alex",
+        "question": "Apply the change?",
+        "options": ["Yes, apply it", "Not yet"],
+        "reply": (
+            f"Checks passed, but one edit was blocked.\n\n{trailer}\n\nFollowed up on the steer."
+        ),
+    }
+
+
 @pytest.mark.parametrize(
     ("body", "want"),
     [({"id": "a"}, "a"), ({"session_id": "b"}, "b"), ({"data": {"id": "c"}}, "c"), ({}, None)],

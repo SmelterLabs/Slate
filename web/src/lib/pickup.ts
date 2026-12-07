@@ -29,16 +29,27 @@ export function dueRunAt(item: Pick<Item, 'due_at' | 'due_date_only'>): number |
   return item.due_date_only ? workspaceInstant(workspaceDay(due), 6).getTime() : due.getTime();
 }
 
+/** Latest timestamp of an agent report on the card (live badge or standing line from an idle finish). */
+function reportedAt(item: Item): number | undefined {
+  const times = [item.agent?.at, item.standing?.at]
+    .map((v) => (v ? Date.parse(v) : NaN))
+    .filter((t) => Number.isFinite(t));
+  return times.length ? Math.max(...times) : undefined;
+}
+
 /** Explicit requests, or a due task with no report yet (also works on a fresh page). */
 export function pickupSince(item: Item, requested: number | undefined, now: Date): number | undefined {
   if (isClosed(item) || item.archived_at || item.agent?.state === 'working') return;
-  if (requested != null && Number.isFinite(requested) && (!item.agent || requested > Date.parse(item.agent.at))) return requested;
+  const reported = reportedAt(item);
+  if (requested != null && Number.isFinite(requested) && (reported == null || requested > reported)) return requested;
   if (item.agent || item.stalled || item.blocked || item.waiting_on_account_id || item.parked_until || !item.due_at) return;
   if (item.start_at && Date.parse(item.start_at) > now.getTime()) return;
   const at = dueRunAt(item);
   if (at != null && at <= now.getTime()) {
     const created = Date.parse(item.created_at);
-    return Math.max(at, Number.isFinite(created) ? created : at);
+    const since = Math.max(at, Number.isFinite(created) ? created : at);
+    if (reported != null && reported >= since) return;
+    return since;
   }
 }
 

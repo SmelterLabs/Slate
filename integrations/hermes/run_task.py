@@ -71,6 +71,9 @@ SLATE_LINE = re.compile(
     r"|ask\s+@?([A-Za-z][A-Za-z0-9_-]{1,31})\s*:\s*(.+))$",
     re.IGNORECASE,
 )
+# Hermes appends a post-turn notice after the assistant's text when a file edit failed; look past
+# that trailing block when reading the SLATE: closing line and keep the notice in the reply body.
+RUNTIME_TRAILER = re.compile(r"(?:\r?\n)+(?=(?:⚠️|⚠)\s*File-mutation verifier:)")
 ENDINGS = (
     "Put the closing line or lines last. For non-ask endings, the words after the colon "
     "are the status (where the card stands); review needs them:\n"
@@ -282,6 +285,27 @@ def closing(
         questions.append({"question": question.strip(), "options": options})
         start = i
     return "ask", who, "\n".join(lines[:start]).rstrip(), questions[::-1], None
+
+
+def _closing_with_trailer(
+    text: str,
+) -> tuple[str, str | None, str, list[dict[str, Any]] | None, str | None] | None:
+    """Like `closing()`, but tolerates a Hermes runtime notice appended after the closing line,
+    keeping that notice at the end of the returned reply body."""
+    found = closing(text)
+    if found is not None or not text:
+        return found
+    matches = list(RUNTIME_TRAILER.finditer(text))
+    if not matches:
+        return None
+    cut = matches[-1].start()
+    found = closing(text[:cut])
+    if found is None:
+        return None
+    outcome, who, body, questions, standing = found
+    trailer = text[cut:].strip()
+    full_body = f"{body}\n\n{trailer}" if body else trailer
+    return outcome, who, full_body, questions, standing
 
 
 def sse(lines: Iterator[str]) -> Iterator[tuple[str, dict[str, Any]]]:
@@ -603,7 +627,7 @@ def with_earlier(earlier: list[str], reply: str) -> str:
     still stands, including every question in its ask run."""
     parts, line = [], None
     for text in earlier:
-        found = closing(text)
+        found = _closing_with_trailer(text)
         if found:
             outcome, who, _before, questions, standing = found
             if questions:
@@ -620,7 +644,7 @@ def with_earlier(earlier: list[str], reply: str) -> str:
         body = (found[2] if found else text).strip()
         if body and body not in parts and body not in reply:
             parts.append(body)
-    if closing(reply) or line is None:
+    if _closing_with_trailer(reply) or line is None:
         line = None
     return "\n\n".join([*parts, reply.rstrip(), *([line] if line else [])])
 
@@ -1402,7 +1426,7 @@ def run_chat(
         return release(
             "Hermes chat requires native approval; its control identity remains pending."
         )
-    found = closing(reply) if reply else None
+    found = _closing_with_trailer(reply) if reply else None
     if found and found[0] == "done" and found[2]:
         return {"outcome": "done", "reply": found[2][:REPLY_MAX]}
     return release("Hermes chat did not return a nonempty answer ending with SLATE: done.")
@@ -1523,7 +1547,7 @@ def result(
 
 def task_result(reply: str) -> dict[str, Any]:
     """Translate the ending of a confirmed task reply for the resident runner."""
-    found = closing(reply)
+    found = _closing_with_trailer(reply)
     if found is not None:
         outcome, who, body, questions, standing = found
         standing = (standing or "").strip()[:140]
