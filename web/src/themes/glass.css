@@ -28,6 +28,8 @@
   --g-row-radius: 8px;
   --g-float-radius: 14px;
   --g-blur: blur(22px) saturate(1.6);
+  /* Task window: a deeper frost so coloured cards behind the modal diffuse into a soft wash. */
+  --g-window-blur: blur(30px) saturate(1.4);
   /* Sticky headers over the lit page: a plain blur, so the glow behind them does not deepen. */
   --g-frost: blur(14px);
   --g-ease: 160ms ease;
@@ -419,7 +421,7 @@
 /* ---------- Floating things: the only frosted glass ---------- */
 
 :root[data-style='glass']
-  :is(.menu-pop, .dd-panel, .sheet, .settings, .picker, .tw, .suggest, .picker-pop, .time-list, .mentions, .react-pop, .dd-people, .palette, .chat-dialog, .chat-pick, .chat-react-pop, .nb-pop, .watch-pop, .slash-menu, .doc-linkform, .doc-newtask, .icon-grid, .doc-bubble, .bulk-bar, .wb-menu, .agent-chat-menu, .page-load.dialog, .chat-panel) {
+  :is(.menu-pop, .dd-panel, .sheet, .settings, .picker, .suggest, .picker-pop, .time-list, .mentions, .react-pop, .dd-people, .palette, .chat-dialog, .chat-pick, .chat-react-pop, .nb-pop, .watch-pop, .slash-menu, .doc-linkform, .doc-newtask, .icon-grid, .doc-bubble, .bulk-bar, .wb-menu, .agent-chat-menu, .page-load.dialog, .chat-panel) {
   background: var(--glass-float);
   -webkit-backdrop-filter: var(--g-blur);
   backdrop-filter: var(--g-blur);
@@ -427,7 +429,18 @@
   border-radius: var(--g-float-radius);
   box-shadow: var(--g-pane), var(--shadow-pop);
 }
-:root[data-style='glass'] :is(.sheet, .settings, .picker, .tw, .palette, .chat-dialog, .page-load.dialog) {
+:root[data-style='glass'] :is(.sheet, .settings, .picker, .palette, .chat-dialog, .page-load.dialog) {
+  box-shadow: var(--g-pane), var(--shadow-modal);
+}
+/* The task window is a reading surface: a shade less transparent and more frosted than a menu so
+   coloured cards behind it stay soft instead of bleeding through the text, while .activity keeps
+   its subtle tonal step (--glass-wash) on top. */
+:root[data-style='glass'] .tw {
+  background: var(--glass-window);
+  -webkit-backdrop-filter: var(--g-window-blur);
+  backdrop-filter: var(--g-window-blur);
+  border: 0;
+  border-radius: var(--g-float-radius);
   box-shadow: var(--g-pane), var(--shadow-modal);
 }
 :root[data-style='glass'] :is(.menu-pop, .dd-panel, .suggest, .picker-pop, .slash-menu) :is(button, [role='menuitem'], [role='option'], li > a) {
