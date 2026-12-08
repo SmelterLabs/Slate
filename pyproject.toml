@@ -8,17 +8,17 @@ license = { text = "MIT" }
 # Floors are the versions uv.lock pins and the tests run; a cap keeps the next major (the next
 # minor for SQLAlchemy, 1.0 for a 0.x package) out of a wheel install until it is tested.
 dependencies = [
-    "fastapi>=0.161.1,<1",
+    "fastapi>=0.165.0,<1",
     "uvicorn[standard]>=0.54.0,<1",
-    "sqlalchemy>=2.1.6,<2.2",
+    "sqlalchemy>=2.1.9,<2.2",
     "alembic>=1.20.1,<2",
-    "pydantic>=2.14.1,<3",
-    "pydantic-settings>=2.16.1,<3",
+    "pydantic>=2.14.4,<3",
+    "pydantic-settings>=2.16.3,<3",
     "python-dateutil>=3.0.0,<4",
-    "httpx>=0.28.1,<1",
-    "sse-starlette>=3.5.0,<4",
+    "httpx>=0.29.0,<1",
+    "sse-starlette>=3.7.1,<4",
     "mcp>=2.3.0,<3",
-    "tzdata>=2026.5",
+    "tzdata>=2026.6",
     "cryptography>=50.0.2,<51",
     "openpyxl>=3.1.5,<4",
     "pypdf>=6.21.4,<7",
@@ -30,12 +30,12 @@ slate-mcp = "slate.mcp_server:main"
 
 [dependency-groups]
 dev = [
-    "pytest>=8",
-    "pytest-asyncio>=0.23",
-    "hypothesis>=6",
-    "ruff>=0.5",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "hypothesis>=6.170.27",
+    "ruff>=0.17.6",
     "freezegun>=1.5",
-    "pyyaml>=6.0.3",
+    "pyyaml>=6.0.4",
 ]
 
 [build-system]
