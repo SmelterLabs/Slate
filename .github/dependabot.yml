@@ -61,6 +61,12 @@ updates:
       interval: monthly
     cooldown:
       default-days: 7
+    # Base images stay on their Python and Node release lines; only rebuilds of the same line
+    # (new digests and patch tags) arrive here. Moving a line is a deliberate change, because CI
+    # tests the code on its own Python and Node, not inside these images.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       docker-images:
         patterns: ["*"]
