@@ -3,19 +3,65 @@
    Colours come from the :root tokens, so light, dark and the theme switch all apply. */
 
 /* --- page: the board fills the window and each column scrolls on its own --- */
-.list-page.board-mode {
-  height: 100%;
+/* The search row and any banner sit above the board: .list-page takes the height they leave,
+   so the board's horizontal scrollbar stays inside the viewport instead of sitting below the fold. */
+.main:has(> .list-page.board-mode) {
+  display: flex;
+  flex-direction: column;
   min-height: 0;
 }
-.board-mode .kanban {
+.main > .page-search-row,
+.main > .banner {
+  flex: none;
+}
+.main > .list-page.board-mode {
+  flex: 1 1 0;
+  height: auto;
   min-height: 0;
+  min-width: 0;
+}
+.list-page.board-mode > :not(.kanban) {
+  flex-shrink: 0;
+}
+.board-mode .kanban {
+  flex: 1 1 0;
+  min-height: 0;
+  min-width: 0;
+}
+/* A private section puts ProjectHome above the board: let the page scroll past it so the board
+   keeps room for its columns and horizontal scrollbar. */
+.main > .list-page.board-mode:has(> .project-home) {
+  flex: 1 0 auto;
+}
+.list-page.board-mode:has(> .project-home) .kanban {
+  flex: 1 0 auto;
+  max-height: 75vh;
 }
 
 /* --- columns --- */
 .kanban.cu-board {
   gap: 10px;
   align-items: stretch;
-  padding-bottom: 6px;
+  padding-bottom: 8px;
+  scrollbar-width: auto;
+  scrollbar-color: color-mix(in srgb, var(--muted) 55%, transparent)
+    color-mix(in srgb, var(--line) 45%, transparent);
+}
+.kanban.cu-board::-webkit-scrollbar {
+  height: 12px;
+}
+.kanban.cu-board::-webkit-scrollbar-track {
+  background: color-mix(in srgb, var(--line) 45%, transparent);
+  border-radius: 999px;
+}
+.kanban.cu-board::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+.kanban.cu-board::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--muted) 75%, transparent);
 }
 .cu-board .column {
   flex: 0 0 248px;

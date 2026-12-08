@@ -155,3 +155,94 @@ test('right-click opens the card menu; priority from there', async ({ page }) =>
   await page.getByRole('button', { name: 'Priority low' }).click();
   await expect(card(page, 'Lab today').locator('.prio')).toHaveText('Low');
 });
+
+test('overflowing due-date board keeps its horizontal scrollbar in view across styles and viewports', async ({ page }) => {
+  const wideSection = (await api<{ id: string }>('POST', '/sections', { name: `Wide scroll ${Date.now()}`, audience: 'personal' })).id;
+  const wideList = (await api<{ id: string }>('POST', '/lists', { section_id: wideSection, name: 'Combo' })).id;
+  try {
+    await api('POST', '/items', { list_id: wideList, title: 'Past task', due_at: addDays(today(), -2) });
+    for (let i = 0; i < 12; i++) {
+      await api('POST', '/items', { list_id: wideList, title: `Today card ${i + 1}`, due_at: today() });
+    }
+    for (let d = 1; d <= 6; d++) {
+      await api('POST', '/items', { list_id: wideList, title: `Day +${d} task`, due_at: addDays(today(), d) });
+    }
+    await api('POST', '/items', { list_id: wideList, title: 'Later task', due_at: addDays(today(), 14) });
+    await api('POST', '/items', { list_id: wideList, title: 'No date card' });
+
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await signIn(page);
+    await page.goto(`/#/section/${wideSection}`);
+    await expect(column(page, 'today')).toBeVisible();
+    await expect(column(page, 'none')).toBeAttached();
+
+    const checkHorizontalScroll = async () => {
+      const layout = await page.evaluate(() => {
+        const main = document.querySelector<HTMLElement>('main.main')!;
+        const kanban = document.querySelector<HTMLElement>('.kanban.cu-board')!;
+        const mainRect = main.getBoundingClientRect();
+        const kanbanRect = kanban.getBoundingClientRect();
+        const style = getComputedStyle(kanban);
+        return {
+          mainOverflowY: main.scrollHeight - main.clientHeight,
+          kanbanBottom: kanbanRect.bottom,
+          mainBottom: mainRect.bottom,
+          viewportHeight: window.innerHeight,
+          overflowX: style.overflowX,
+          scrollWidth: kanban.scrollWidth,
+          clientWidth: kanban.clientWidth,
+        };
+      });
+      expect(layout.mainOverflowY).toBeLessThanOrEqual(1);
+      expect(layout.kanbanBottom).toBeLessThanOrEqual(layout.mainBottom + 1);
+      expect(layout.kanbanBottom).toBeLessThanOrEqual(layout.viewportHeight + 1);
+      expect(layout.overflowX).toBe('auto');
+      expect(layout.scrollWidth).toBeGreaterThan(layout.clientWidth + 100);
+
+      // Scroll right to the "No due date" column and confirm it enters the visible board.
+      const scrolled = await page.evaluate(() => {
+        const kanban = document.querySelector<HTMLElement>('.kanban.cu-board')!;
+        const noneCol = kanban.querySelector<HTMLElement>('.column[data-group="none"]')!;
+        noneCol.scrollIntoView({ inline: 'center', block: 'nearest' });
+        const kr = kanban.getBoundingClientRect();
+        const nr = noneCol.getBoundingClientRect();
+        return { scrollLeft: kanban.scrollLeft, colLeft: nr.left, colRight: nr.right, boardLeft: kr.left, boardRight: kr.right };
+      });
+      expect(scrolled.scrollLeft).toBeGreaterThan(0);
+      expect(scrolled.colLeft).toBeGreaterThanOrEqual(scrolled.boardLeft - 1);
+      expect(scrolled.colRight).toBeLessThanOrEqual(scrolled.boardRight + 1);
+
+      // Reset scroll and verify per-column vertical scrolling + sticky header on Today.
+      const colScroll = await page.evaluate(() => {
+        const kanban = document.querySelector<HTMLElement>('.kanban.cu-board')!;
+        kanban.scrollLeft = 0;
+        const todayCol = kanban.querySelector<HTMLElement>('.column[data-group="today"]')!;
+        const head = todayCol.querySelector<HTMLElement>('.column-head')!;
+        const cards = todayCol.querySelector<HTMLElement>('.cards')!;
+        const beforeTop = head.getBoundingClientRect().top;
+        cards.scrollTop = 200;
+        const afterTop = head.getBoundingClientRect().top;
+        return { scrollHeight: cards.scrollHeight, clientHeight: cards.clientHeight, scrollTop: cards.scrollTop, beforeTop, afterTop };
+      });
+      expect(colScroll.scrollHeight).toBeGreaterThan(colScroll.clientHeight);
+      expect(colScroll.scrollTop).toBeGreaterThan(0);
+      expect(Math.abs(colScroll.afterTop - colScroll.beforeTop)).toBeLessThanOrEqual(1);
+    };
+
+    // Classic style at desktop width.
+    await checkHorizontalScroll();
+
+    // Quiet glass style at desktop width.
+    await page.evaluate(() => {
+      document.documentElement.dataset.style = 'glass';
+      document.documentElement.dataset.scheme = 'dark';
+    });
+    await checkHorizontalScroll();
+
+    // Narrow / phone viewport: horizontal scrolling still reaches "No due date" inside the viewport.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await checkHorizontalScroll();
+  } finally {
+    await api('PATCH', `/sections/${wideSection}`, { archived: true });
+  }
+});
