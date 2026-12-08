@@ -144,7 +144,10 @@ describe('Quiet glass palettes', () => {
       ['menu over a card', ['--glass-card', '--glass-float']],
       ['menu over a selected card', ['--glass-card', '--glass-selected', '--glass-float']],
       ['menu, hovered item', ['--glass-float', '--glass-wash-hover']],
-      ['task window region', ['--glass-float', '--glass-wash', '--glass-wash-hover']],
+      ['task window', ['--glass-window']],
+      ['task window over a card', ['--glass-card', '--glass-window']],
+      ['task window activity', ['--glass-window', '--glass-wash']],
+      ['task window region', ['--glass-window', '--glass-wash', '--glass-wash-hover']],
     ];
     const surfaces = stacks.flatMap(([name, layers]) =>
       [
@@ -175,6 +178,34 @@ describe('Quiet glass palettes', () => {
         const ink = mix(tag, 0.4, c('--glass-tint-text'));
         expect(contrast(ink, tinted(tag, 0.2)), `tag ${hex}`).toBeGreaterThanOrEqual(4.5);
       }
+    });
+
+    it(`${scheme}: task window stays frosted, denser than menus, readable over tinted cards, and distinct from activity`, () => {
+      const floatA = c('--glass-float')[3];
+      const win = c('--glass-window');
+      expect(win[3]).toBeGreaterThan(floatA);
+      expect(win[3]).toBeLessThan(0.9);
+
+      const left = over(win, bg);
+      const activity = over(c('--glass-wash'), left);
+      expect(Math.abs(lum(activity) - lum(left))).toBeGreaterThan(0.004);
+
+      const card = over(c('--glass-card'), bg);
+      for (const hex of TAG_PALETTE) {
+        const tintedCard = over(mix(parse(hex, t), 0.13, c('--glass-card')), bg);
+        const overCard = over(win, tintedCard);
+        for (const ink of ['--text', '--muted', '--accent-ink']) {
+          expect(contrast(c(ink), overCard), `${ink} on task window over tinted card ${hex}`).toBeGreaterThanOrEqual(4.5);
+        }
+        // Also check over a lit backdrop with a tinted card behind the modal.
+        const litTinted = over(mix(parse(hex, t), 0.13, c('--glass-card')), lit);
+        const overLitCard = over(win, litTinted);
+        for (const ink of ['--text', '--muted', '--accent-ink']) {
+          expect(contrast(c(ink), overLitCard), `${ink} on task window over lit tinted card ${hex}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+      // Unused variable guard: verify against plain card as well.
+      expect(contrast(c('--text'), over(win, card))).toBeGreaterThanOrEqual(4.5);
     });
   }
 });
