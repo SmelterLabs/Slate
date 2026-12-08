@@ -9,7 +9,7 @@ license = { text = "MIT" }
 # minor for SQLAlchemy, 1.0 for a 0.x package) out of a wheel install until it is tested.
 dependencies = [
     "fastapi>=0.165.0,<1",
-    "uvicorn[standard]>=0.54.0,<1",
+    "uvicorn[standard]>=0.55.0,<1",
     "sqlalchemy>=2.1.9,<2.2",
     "alembic>=1.20.1,<2",
     "pydantic>=2.14.4,<3",
