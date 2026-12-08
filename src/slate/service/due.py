@@ -158,12 +158,35 @@ def pending_stages(
     return out
 
 
-def _ran_since(item: Item, run: Stage) -> bool:
-    """Has one of the run stage's agents taken or reported on the item since its run time?"""
-    return (
+def _skip_due_run(item: Item, run: Stage, now: datetime) -> bool:
+    """Skip the scheduled due-run stage when an agent already ran it at or after the run time,
+    or the card is in a state the work loop ignores on a scheduled wake (working, review,
+    failed, waiting on someone else, blocked by another card, not started yet, or in its
+    blocked pause)."""
+    from slate.service.work import BLOCKED_PAUSE
+
+    if (
         item.agent_state_by in run.after["for"]
         and item.agent_state_at is not None
         and item.agent_state_at >= run.at
+    ):
+        return True
+    if item.blocked_since is not None:
+        return True
+    if item.start_at is not None and item.start_at > now:
+        return True
+    if (
+        item.waiting_on_account_id is not None
+        and item.waiting_on_account_id not in run.after["for"]
+    ):
+        return True
+    if item.agent_state in (AgentState.working, AgentState.review, AgentState.failed):
+        return True
+    return (
+        item.agent_state == AgentState.blocked
+        and item.agent_state_by in run.after["for"]
+        and item.agent_state_at is not None
+        and item.agent_state_at > now - BLOCKED_PAUSE
     )
 
 
@@ -236,10 +259,10 @@ def emit_due_events(session: Session, *, now: datetime) -> int:
             if not todo:
                 continue
         run = next((s for s in todo if s.key == "run"), None)
-        if run and _ran_since(item, run):
-            # One of its agents already took it after the run time (assigning it woke one):
-            # asking again would only add a confusing second request. Nothing is written, so
-            # the next stage (due) moves `last_due_event` past the run.
+        if run and _skip_due_run(item, run, now):
+            # One of its agents already took it after the run time, or the card is already
+            # held/waiting/not runnable (review, failed, waiting on a person, blocked, not
+            # started): asking again would only add a confusing request the runner ignores.
             todo = [s for s in todo if s is not run]
             run = None
             if not todo:

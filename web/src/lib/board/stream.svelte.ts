@@ -395,7 +395,19 @@ export class BoardStream extends BoardLoad {
       clearTimeout(this.#dotsTimer);
       this.#dotsTimer = setTimeout(() => void this.loadCommentDots(), 150);
     }
-    if (ev.item_id && ev.type === 'item.run_requested') this.runRequested[ev.item_id] = Date.parse(ev.at);
+    if (ev.item_id && ev.type === 'item.run_requested') {
+      const reason = (ev.after as { reason?: string } | null)?.reason;
+      const item = this.items[ev.item_id];
+      const blockedByState =
+        reason === 'due' &&
+        item != null &&
+        (item.waiting_on_account_id != null ||
+          item.blocked ||
+          item.agent?.state === 'review' ||
+          item.agent?.state === 'failed' ||
+          item.agent?.state === 'working');
+      if (!blockedByState) this.runRequested[ev.item_id] = Date.parse(ev.at);
+    }
     if (ev.item_id && ev.type === 'item.reported' && ev.item_id in this.runRequested) {
       const state = (ev.after as { state?: string } | null)?.state;
       if (state && state !== 'idle') delete this.runRequested[ev.item_id];

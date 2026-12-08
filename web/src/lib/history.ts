@@ -139,8 +139,13 @@ export function verb(ev: SlateEvent, ctx: HistoryContext): string {
       const how = end.outcome === 'failed' ? base + why(end.note, 600) : base;
       return steps ? `${how} (${steps} step${steps === 1 ? '' : 's'})` : how;
     }
-    case 'item.run_requested':
-      return obj(ev.after).reason === 'retry' ? 'ran this again after a failed run' : 'pressed Run now';
+    case 'item.run_requested': {
+      const reason = obj(ev.after).reason;
+      if (reason === 'retry') return 'ran this again after a failed run';
+      if (reason === 'due') return 'started the scheduled run';
+      if (reason === 'stalled') return 'asked the agent to continue';
+      return 'pressed Run now';
+    }
     case 'comment.assigned': {
       const to = obj(ev.after).assignee_id;
       return to ? `asked ${ctx.name(to) ?? 'someone'}` : 'took an Ask off a comment';

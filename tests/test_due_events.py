@@ -286,7 +286,7 @@ def test_a_take_before_the_run_time_does_not_cancel_the_run(db, world):
         db, world["actor"], handle="agent", display_name="Agent", kind="agent"
     )
     # Due tomorrow, so the take and finish (real clock: finish checks the lease against it)
-    # come before the 6am run time.
+    # come before the 6am run time. Deferring until due leaves the card runnable at 6am.
     tomorrow = (utcnow().astimezone(LOCAL) + timedelta(days=1)).date()
     item = items.create_item(
         db,
@@ -300,10 +300,105 @@ def test_a_take_before_the_run_time_does_not_cancel_the_run(db, world):
     agent_actor = Actor(account_id=agent.id, source=Source.api)
     lease = work.take(db, agent_actor, item.id)
     work.finish(
-        db, agent_actor, item.id, outcome="review", status="Check the result", run_id=lease.run_id
+        db,
+        agent_actor,
+        item.id,
+        outcome="later",
+        status="Will run on the due day",
+        run_id=lease.run_id,
     )
     due.emit_due_events(db, now=six)
     assert len(_runs(db, item.id)) == 1
+
+
+def test_no_run_request_when_card_is_already_held_or_waiting(db, world):
+    """A card already in review (including a held done), failed, or waiting on a person is
+    skipped by the work loop on a scheduled due wake; emitting `item.run_requested` at 6am
+    would only produce a false 'Not picked up yet' warning on the board."""
+    from slate.service import reports as reports_svc
+
+    agent = accounts.create_account(
+        db, world["actor"], handle="agent", display_name="Agent", kind="agent"
+    )
+    agent_actor = Actor(account_id=agent.id, source=Source.api)
+    tomorrow = (utcnow().astimezone(LOCAL) + timedelta(days=1)).date()
+    six = datetime(tomorrow.year, tomorrow.month, tomorrow.day, 6, tzinfo=LOCAL).astimezone(UTC)
+
+    # 1. Held finish (`hold_agent_done` keeps a finished card open in `review`).
+    reports_svc.set_hold_done(db, world["actor"], True)
+    held_done = items.create_item(
+        db,
+        world["actor"],
+        list_id=world["todo"].id,
+        title="Held done",
+        due_at=tomorrow.isoformat(),
+        assignees=["agent"],
+    )
+    lease = work.take(db, agent_actor, held_done.id)
+    work.finish(
+        db,
+        agent_actor,
+        held_done.id,
+        outcome="done",
+        status="Updated and verified",
+        run_id=lease.run_id,
+    )
+
+    # 2. Explicit review before 6am.
+    in_review = items.create_item(
+        db,
+        world["actor"],
+        list_id=world["todo"].id,
+        title="In review",
+        due_at=tomorrow.isoformat(),
+        assignees=["agent"],
+    )
+    lease = work.take(db, agent_actor, in_review.id)
+    work.finish(
+        db,
+        agent_actor,
+        in_review.id,
+        outcome="review",
+        status="Check the result",
+        run_id=lease.run_id,
+    )
+
+    # 3. Waiting on a person (`ask`).
+    asked = items.create_item(
+        db,
+        world["actor"],
+        list_id=world["todo"].id,
+        title="Needs answer",
+        due_at=tomorrow.isoformat(),
+        assignees=["agent"],
+    )
+    lease = work.take(db, agent_actor, asked.id)
+    work.finish(
+        db,
+        agent_actor,
+        asked.id,
+        outcome="ask",
+        question="Which version should I deploy?",
+        run_id=lease.run_id,
+    )
+
+    # 4. Failed run (retries handle failed runs, not the due stage).
+    failed = items.create_item(
+        db,
+        world["actor"],
+        list_id=world["todo"].id,
+        title="Failed early",
+        due_at=tomorrow.isoformat(),
+        assignees=["agent"],
+    )
+    lease = work.take(db, agent_actor, failed.id)
+    work.finish(
+        db, agent_actor, failed.id, outcome="failed", note="Connection refused", run_id=lease.run_id
+    )
+
+    due.emit_due_events(db, now=six)
+    for card in (held_done, in_review, asked, failed):
+        assert _runs(db, card.id) == [], f"unexpected due run request for {card.title}"
 
 
 def test_a_renamed_or_disabled_system_account_is_put_back(db, world):
