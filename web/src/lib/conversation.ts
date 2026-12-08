@@ -232,6 +232,24 @@ export function unreadMidRun(
   return events.some((e) => e.type === 'comment.assigned' && e.subject_id === comment.id && e.id > start);
 }
 
+export type AgentAskStatus = 'handled' | 'working' | 'open';
+
+/** Status of an Ask addressed to an agent, for the comment's pill: 'handled' once resolved,
+ * 'working' while that agent's active run is handling it (sent before the run began, or read
+ * mid-run), else 'open' (not yet picked up, or sent mid-run and still unread). */
+export function agentAskStatus(
+  comment: Pick<Comment, 'id' | 'assignee_id' | 'resolved_at' | 'seen_at'>,
+  pending: { id: string; picked: boolean } | null,
+  events: Pick<SlateEvent, 'id' | 'type' | 'subject_id'>[],
+  start: string | null,
+): AgentAskStatus {
+  if (comment.resolved_at) return 'handled';
+  if (pending?.picked && pending.id === comment.assignee_id && !unreadMidRun(comment, events, pending.id, start)) {
+    return 'working';
+  }
+  return 'open';
+}
+
 /** An Ask no agent has taken within the pickup wait: the thread says so instead of showing
  * typing dots, because nothing may be listening (no runner, or an agent that only reads Slate
  * when someone opens its session). */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Row } from './activity';
-import { badgeLabel, collapsedChat, askFor, defaultAsk, firstLine, isChat, mentionedAgent, pendingAgent, runNow, safeAgentUrl, unpickedAsk, unreadMidRun, shortAge, shownProgress, updatedAgo, waitingContext } from './conversation';
+import { agentAskStatus, badgeLabel, collapsedChat, askFor, defaultAsk, firstLine, isChat, mentionedAgent, pendingAgent, runNow, safeAgentUrl, unpickedAsk, unreadMidRun, shortAge, shownProgress, updatedAgo, waitingContext } from './conversation';
 import type { Account, AgentFlag, Comment } from './types';
 
 const AGENTS = new Set(['agent', 'agent2']);
@@ -201,6 +201,18 @@ describe('the run going on now', () => {
     expect(unreadMidRun(late, events, 'agent', '05')).toBe(false); // the run began with it
     expect(unreadMidRun(late, events, 'agent2', '03')).toBe(false);
     expect(unreadMidRun(late, events, 'agent', null)).toBe(false);
+  });
+  it('an agent Ask reads working while that agent is handling it, not not-handled-yet', () => {
+    const ask = { id: 'early', assignee_id: 'agent', resolved_at: null, seen_at: null };
+    const late = { id: 'late', assignee_id: 'agent', resolved_at: null, seen_at: null };
+    const picked = { id: 'agent', picked: true };
+    expect(agentAskStatus({ ...ask, resolved_at: '2026-10-26T20:10:00Z' }, picked, events, '03')).toBe('handled');
+    expect(agentAskStatus(ask, picked, events, '03')).toBe('working');
+    expect(agentAskStatus(late, picked, events, '03')).toBe('open');
+    expect(agentAskStatus({ ...late, seen_at: '2026-10-26T20:05:00Z' }, picked, events, '03')).toBe('working');
+    expect(agentAskStatus(ask, { id: 'agent', picked: false }, events, null)).toBe('open');
+    expect(agentAskStatus(ask, { id: 'agent2', picked: true }, events, '03')).toBe('open');
+    expect(agentAskStatus(ask, null, events, null)).toBe('open');
   });
 });
 
