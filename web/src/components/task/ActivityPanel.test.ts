@@ -69,3 +69,41 @@ it('shows earlier comments as cards and toggles their previews in place', async 
     await unmount(app);
   }
 });
+
+it('marks an open agent Ask as working while the agent is handling it, and keeps unread mid-run Asks open', async () => {
+  const target = document.createElement('div');
+  const activeComments: Comment[] = [
+    { id: 'c1', item_id: 'I1', author_id: 'alex', body_md: 'Raise the limit?', created_at: '2026-10-20T10:00:00Z', edited_at: null, assignee_id: 'my-agent' },
+    { id: 'c2', item_id: 'I1', author_id: 'alex', body_md: 'Also check logs.', created_at: '2026-10-20T10:02:00Z', edited_at: null, assignee_id: 'my-agent' },
+  ];
+  const events = [
+    { id: '01', item_id: 'I1', subject_id: 'c1', type: 'comment.assigned', actor_id: 'alex', source: 'ui', at: '2026-10-20T10:00:00Z', field: null, before: null, after: null },
+    { id: '02', item_id: 'I1', subject_id: 'I1', type: 'item.work_started', actor_id: 'my-agent', source: 'api', at: '2026-10-20T10:00:05Z', field: null, before: null, after: {} },
+    { id: '03', item_id: 'I1', subject_id: 'c2', type: 'comment.assigned', actor_id: 'alex', source: 'ui', at: '2026-10-20T10:02:00Z', field: null, before: null, after: null },
+  ] as import('../../lib/types').SlateEvent[];
+  const app = mount(ActivityPanel, {
+    target,
+    props: {
+      item: {
+        ...item(),
+        agent: { state: 'working', by: 'my-agent', at: '2026-10-20T10:00:05Z', note: null, progress: null, url: null, finished: false },
+        subtasks: [],
+        comments: activeComments,
+        events,
+      },
+      onattach: vi.fn(),
+    },
+  });
+
+  try {
+    const handledNow = target.querySelector<HTMLElement>('article[data-comment="c1"] .ask-pill')!;
+    expect(handledNow.textContent).toContain('Sent to My Agent · Working on it');
+    expect(handledNow.classList.contains('working')).toBe(true);
+
+    const midRun = target.querySelector<HTMLElement>('article[data-comment="c2"] .ask-pill')!;
+    expect(midRun.textContent).toContain('Sent to My Agent · Not handled yet');
+    expect(midRun.classList.contains('working')).toBe(false);
+  } finally {
+    await unmount(app);
+  }
+});

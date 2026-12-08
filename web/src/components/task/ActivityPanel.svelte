@@ -18,7 +18,7 @@
     timeline,
   } from '../../lib/activity';
   import { automationNames, automationOf } from '../../lib/automationref.svelte';
-  import { collapsedChat, defaultAsk, isChat, pendingAgent, runNow, shortAge, shownProgress, unpickedAsk, unreadMidRun, updatedAgo } from '../../lib/conversation';
+  import { agentAskStatus, collapsedChat, defaultAsk, isChat, pendingAgent, runNow, shortAge, shownProgress, unpickedAsk, unreadMidRun, updatedAgo } from '../../lib/conversation';
   import { draftKey, readDraft } from '../../lib/drafts';
   import { hasDraft, saveDraft } from '../../lib/drafts.svelte';
   import { fullStamp } from '../../lib/format';
@@ -376,11 +376,17 @@
             <time class="muted" datetime={c.created_at} title={fullStamp(c.created_at)}>{stamp(c.created_at, board.now)}</time>
             {#if c.edited_at}<span class="muted" title="Edited {fullStamp(c.edited_at)}">(edited)</span>{/if}
             {#if c.assignee_id && !c.ask}
-              <span class="ask-pill" class:resolved={!!c.resolved_at} data-ask={c.resolved_at ? 'resolved' : 'open'}>
+              {@const agentAsk = board.accounts[c.assignee_id]?.kind === 'agent' ? agentAskStatus(c, pending, allEvents, run.start) : null}
+              <span
+                class="ask-pill"
+                class:resolved={!!c.resolved_at}
+                class:working={agentAsk === 'working'}
+                data-ask={c.resolved_at ? 'resolved' : 'open'}
+              >
                 <Avatars people={person(c.assignee_id)} />
-                {#if board.accounts[c.assignee_id]?.kind === 'agent'}
+                {#if agentAsk}
                   <!-- For an agent this is its next turn (an ask, or a reply to its question). -->
-                  Sent to {board.accountName(c.assignee_id) ?? 'the agent'} · {c.resolved_at ? 'Handled' : 'Not handled yet'}
+                  Sent to {board.accountName(c.assignee_id) ?? 'the agent'} · {agentAsk === 'handled' ? 'Handled' : agentAsk === 'working' ? 'Working on it' : 'Not handled yet'}
                 {:else}
                   Asked {board.accountName(c.assignee_id) ?? 'someone'} · {c.resolved_at ? 'Resolved' : 'Open'}
                 {/if}
@@ -740,6 +746,10 @@
     font-size: 12px;
     border: 1px solid color-mix(in srgb, var(--prio-high) 45%, transparent);
     background: color-mix(in srgb, var(--prio-high) 12%, transparent);
+  }
+  .ask-pill.working {
+    border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
   }
   .ask-pill.resolved {
     border-color: var(--line);

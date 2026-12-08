@@ -416,8 +416,9 @@ item's assignees and `waiting_on`.
   `waiting_on`, so the answer (an ask's question included) is a comment and the card gets no
   badge and no wait.
 - **Board**: Composer "Ask…" select (people and agents) turns Send into "Ask <name>";
-  `ActivityPanel` shows "Asked X · Open/Resolved" (`data-ask`) for all Asks, plus Resolve for the
-  assignee or author. Typing uses the work-finish receipt, not merely unresolved state. Reducer
+  `ActivityPanel` shows "Sent to X · Not handled yet / Working on it / Handled" for agent Asks
+  and "Asked X · Open/Resolved" for people (`data-ask`), plus Resolve for the assignee or author.
+  Typing uses the work-finish receipt, not merely unresolved state. Reducer
   refetches on Ask/work events. The picker lists every pickable account except the viewer and
   starts on `conversation.defaultAsk`: the card's agent assignee, then the card's project agents
   (`board.projectAgents`, guest-role agents first), the agent last asked on the card, the agent
