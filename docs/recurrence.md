@@ -177,7 +177,10 @@ The scheduler runs `due.run_due_checks` after recurrence materialization. `servi
 emits `item.due_soon` 24 hours before the due time, `item.due` at that time and `item.overdue`
 at midnight at the end of the due day for a date-only due date, or one hour after the due time
 otherwise. For cards assigned to agents, `item.run_requested` comes at the scheduled run
-time (06:00 workspace time for a date-only due date). The actor is Slate's system account.
+time (06:00 workspace time for a date-only due date), unless the card is already in a state the
+work loop skips on a scheduled wake (`working`, `review`, `failed`, waiting on someone else,
+blocked by another card, not started yet, or in its blocked pause) or an agent already reported on
+it at or after the run time. The actor is Slate's system account.
 
 The item records its last emitted stage so repeating a tick or restarting does not duplicate
 events. A tick after the due time skips the due-soon stage. Moving the due date later starts

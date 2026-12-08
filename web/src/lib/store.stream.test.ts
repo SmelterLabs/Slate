@@ -337,4 +337,15 @@ describe('applying events', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(board.items.I1.title).toBe('One');
   });
+
+  it('a scheduled due run request on a card already in review does not arm the pickup warning', async () => {
+    board.items.I1 = {
+      ...board.items.I1,
+      agent: { state: 'review', note: 'Finished', progress: null, by: 'P', at: '2026-10-23T04:00:00Z', url: null, finished: true },
+    };
+    await emit(ev({ type: 'item.run_requested', at: '2026-10-23T11:00:00Z', after: { reason: 'due', for: ['P'] } }));
+    expect(board.runRequested.I1).toBeUndefined();
+    await emit(ev({ type: 'item.run_requested', at: '2026-10-23T11:05:00Z', after: { reason: 'now', for: ['P'] } }));
+    expect(board.runRequested.I1).toBe(Date.parse('2026-10-23T11:05:00Z'));
+  });
 });

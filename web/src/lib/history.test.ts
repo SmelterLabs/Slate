@@ -29,6 +29,8 @@ describe('verb', () => {
     expect(verb(ev({ type: 'item.work_finished', after: { outcome: 'later' } }), ctx)).toBe('ended the run until the card is due');
     expect(verb(ev({ type: 'item.work_finished', after: { outcome: 'release', expired: true } }), ctx)).toBe('ended the run: it stopped reporting');
     expect(verb(ev({ type: 'item.run_requested', after: { reason: 'now' } }), ctx)).toBe('pressed Run now');
+    expect(verb(ev({ type: 'item.run_requested', after: { reason: 'due' } }), ctx)).toBe('started the scheduled run');
+    expect(verb(ev({ type: 'item.run_requested', after: { reason: 'stalled' } }), ctx)).toBe('asked the agent to continue');
     expect(verb(ev({ type: 'comment.resolved', after: { reason: 'answered', ask: true } }), ctx)).toBe('answered an Ask');
     expect(verb(ev({ type: 'comment.resolved', after: { reason: 'resolved', ask: true } }), ctx)).toBe('closed a question without answering it');
     expect(verb(ev({ type: 'comment.resolved', after: { reason: 'resolved' } }), ctx)).toBe('resolved an Ask');
