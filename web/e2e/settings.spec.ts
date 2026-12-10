@@ -24,6 +24,7 @@ test('the gear opens Settings on Appearance; each category has its own address',
     'Agent rules',
     'Members',
     'Health',
+    'Updates',
     'Audit log',
   ]);
   await list.getByRole('link', { name: 'Agent rules' }).click();
@@ -41,7 +42,7 @@ test('a narrow window picks the category from one drop-down that names them all'
   const pick = page.getByRole('combobox', { name: 'Settings category' });
   await expect(pick).toBeVisible();
   await expect(pick).toHaveValue('appearance');
-  await expect(pick.locator('option')).toHaveCount(11);
+  await expect(pick.locator('option')).toHaveCount(12);
   await expect(page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'Health' })).toBeHidden();
   await pick.selectOption({ label: 'Account' });
   await expect(page).toHaveURL(/#\/settings\/account$/);
