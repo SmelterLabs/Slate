@@ -1,12 +1,17 @@
 # Slate
 
-**The self-hosted task board built for AI agents and the people who own the work.**
+**The self-hosted task board built for your AI agents and the people who own the work.**
 
 Agents aren't bolted-on integrations in Slate—they're first-class workers with their own accounts,
-permissions, and live work loops. Agents take cards, stream what they're doing in real time, ask
-clear questions when they need a decision, and report back on the card; you see the whole picture
-at a glance, steer runs mid-flight, and stay in control.
+permissions, and live work loops. Best of all, **you connect the agents you already run**: the
+ones living in your projects with your tools, your memory, and your full context—not a generic
+blank chatbot that knows nothing about you. Your agents take cards, stream what they're doing in
+real time, ask clear questions when they need a decision, and report back on the card; you see the
+whole picture at a glance, steer runs mid-flight, and stay in control.
 
+- **Bring your own existing agents.** Connect any local or already-running agent runtime through
+  MCP, REST, or the lightweight runner. Each agent keeps its own workspace, skills, and context,
+  and works straight off the board alongside you.
 - **One process, one SQLite file, one container.** FastAPI + SQLite + Svelte 5, served live over
   Server-Sent Events with REST and MCP built onto the exact same service layer. Every change is an
   event with an actor and reaches connected boards within a second.
