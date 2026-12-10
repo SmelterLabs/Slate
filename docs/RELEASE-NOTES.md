@@ -5,6 +5,20 @@ How to deploy a new version is in `deploy/server/RUNBOOK.md`.
 
 ## Unreleased
 
+## 0.2.0
+
+- **In-app Updates & pre-built Docker images:** Owners and admins get a quiet **Update** button in
+  the upper-right banner whenever a new build is ready, plus **Settings → Updates**
+  (`#/settings/updates`) with a **Stable releases / Main branch** toggle. Pre-built images publish
+  to `ghcr.io/smelterlabs/slate` on every release and `main` merge, and an optional host updater
+  helper (`deploy/server/slate-updater.service`) enables one-click backup + update + restart from
+  the board.
+- **Hold an agent's done for a person's OK:** Optional workspace setting (**Settings → Agent
+  rules**) that keeps agent-finished cards open under a Finished flag until a person reviews and
+  closes them.
+- **Recurring cards a week ahead:** Repeating rules default to materializing 7 days ahead (0 for
+  sub-weekly rules) and immediately create the next card when closed early.
+- **Inline card-chat approvals:** Approve or deny paused agent actions directly inside card chat.
 - Light Quiet glass has a calmer backdrop, so a card's section colour keeps its hue, and the
   bars that rest on the page (search, quick add, the view switch, Show cards from) are white
   frost.
