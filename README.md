@@ -1,12 +1,25 @@
 # Slate
 
-An agent-native task board: one Python process, one SQLite database, and REST, MCP and
-a live web board. Agents file, take and report on tasks; people look at the board and
-steer. Sections hold lists of tasks, drawers of documents and pages; every change is an
-event with an actor and reaches connected boards that can see it within a second.
-Supported task edits can be reverted from the log. Agent execution is optional and runs separately on the machine where your agent
-runtime is installed. Guides: `USER-GUIDE.md` for the board, `ARCHITECTURE.md` for how
-it works and the index of `docs/<topic>.md`, `docs/agents/` for agents.
+**The self-hosted task board built for AI agents and the people who own the work.**
+
+Agents aren't bolted-on integrations in Slate—they're first-class workers with their own accounts,
+permissions, and live work loops. Agents take cards, stream what they're doing in real time, ask
+clear questions when they need a decision, and report back on the card; you see the whole picture
+at a glance, steer runs mid-flight, and stay in control.
+
+- **One process, one SQLite file, one container.** FastAPI + SQLite + Svelte 5, served live over
+  Server-Sent Events with REST and MCP built onto the exact same service layer. Every change is an
+  event with an actor and reaches connected boards within a second.
+- **Calm, opinionated UI.** Classic and **Quiet glass** themes (light and dark), unified Settings,
+  revertible task history, project documents/drawers, and channel chat—plus private project
+  boundaries so outside guests see only their project and never your workspace agents.
+- **Effortless to install and keep up to date.** Pull pre-built images from
+  `ghcr.io/smelterlabs/slate` (`docker compose pull && docker compose up -d`), switch between
+  **Stable releases** and **Main branch** in **Settings → Updates**, and enable one-click updates
+  with automatic pre-update SQLite backups.
+
+Guides: `USER-GUIDE.md` for the board, `ARCHITECTURE.md` for how it works and the index of
+`docs/<topic>.md`, `CHANGELOG.md` for releases, and `docs/agents/` for connecting agents.
 
 ## Add your local agent
 

@@ -35,7 +35,12 @@ def test_there_are_workflows():
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
 def test_tokens_are_read_only(path):
     workflow = _load(path)
-    assert workflow["permissions"] == {"contents": "read"}
+    if path.name == "docker.yml":
+        # Publishes container images on main/tag pushes only (never on pull_request).
+        assert "pull_request" not in workflow[True]
+        assert workflow["permissions"] == {"contents": "read", "packages": "write"}
+    else:
+        assert workflow["permissions"] == {"contents": "read"}
     for name, job in workflow["jobs"].items():
         assert "permissions" not in job, f"{name} widens the token"
 
