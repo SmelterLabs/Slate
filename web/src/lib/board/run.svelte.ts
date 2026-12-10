@@ -102,4 +102,15 @@ export class BoardRun extends BoardItems {
       return false;
     }
   }
+
+  /** Approve or deny a pending command approval for the agent working on the task. */
+  async decideApproval(id: string, requestId: string, choice: 'once' | 'session' | 'deny'): Promise<boolean> {
+    try {
+      await post(`/items/${id}/approval`, { request_id: requestId, choice });
+      return true;
+    } catch (e) {
+      this.flash(e instanceof ApiError ? e.message : 'Could not send approval decision');
+      return false;
+    }
+  }
 }

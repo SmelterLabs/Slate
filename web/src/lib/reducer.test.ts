@@ -344,7 +344,7 @@ describe('applyEvent', () => {
   });
   it('keeps agent_threads current from a report, per agent, and past done', () => {
     const d = data(item());
-    const thread = { ref: 'sess-1', url: 'hermes://chat/sess-1?profile=agent' };
+    const thread = { ref: 'sess-1', url: 'iris://session/sess-1?profile=agent' };
     applyEvent(d, ev({ type: 'item.reported', actor_id: 'AGENT', after: { state: 'working', by: 'AGENT', thread } }));
     expect(d.items.I1.agent_threads).toEqual([{ account_id: 'AGENT', ...thread }]);
     // The same agent's changed thread replaces its row; another agent's is added beside it.

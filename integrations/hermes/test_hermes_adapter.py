@@ -198,7 +198,7 @@ def test_the_thread_carries_a_desktop_link_on_the_owning_profile(state_file):
         "HERMES_SESSION_LINK": "1",
     }
     out, lines, _ = go(gw, env=env)
-    link = "hermes://chat/sess-new?profile=agent"
+    link = "iris://session/sess-new?profile=agent"
     assert lines[0]["thread"] == {"ref": "sess-new", "url": link}
     assert out["thread"] == {"ref": "sess-new", "url": link}
     # HERMES_PROFILE wins; a plain gateway URL is the default profile; the id is URL-encoded.
@@ -207,7 +207,13 @@ def test_the_thread_carries_a_desktop_link_on_the_owning_profile(state_file):
     assert run_task.profile_of({"HERMES_API_URL": "http://127.0.0.1:8642"}) == "default"
     assert run_task.thread_ref("a b/c", {"HERMES_SESSION_LINK": "1"}) == {
         "ref": "a b/c",
-        "url": "hermes://chat/a%20b%2Fc?profile=default",
+        "url": "iris://session/a%20b%2Fc?profile=default",
+    }
+    assert run_task.thread_ref(
+        "sess-1", {"HERMES_SESSION_LINK": "1", "HERMES_HOST": "pc-1", "HERMES_PROFILE": "agent"}
+    ) == {
+        "ref": "sess-1",
+        "url": "iris://session/sess-1?host=pc-1&profile=agent",
     }
     assert run_task.thread_ref("s", {"HERMES_SESSION_LINK": "0"}) == {"ref": "s"}
 
@@ -499,9 +505,9 @@ def test_run_again_without_an_answer_resends_the_brief_in_the_same_session(state
 def test_an_approval_stays_pending_when_answered_on_the_card(state_file):
     gw = Gateway(events=[("approval.request", {"id": "ap1", "command": "FAKE_COMMAND"})])
     out, lines, _ = go(gw, env=env_with(state_file))
-    assert out["outcome"] == "ask" and "native" in out["reply"] and "waiting_on" not in out
+    assert out["outcome"] == "ask" and "iris" in out["reply"].lower() and "waiting_on" not in out
     assert "FAKE_COMMAND" not in str(out)
-    assert any("Waiting on an approval" in ln.get("note", "") for ln in lines)
+    assert any("Waiting for approval" in ln.get("note", "") for ln in lines)
     pending = run_task.load_pending(env_with(state_file), "it1")
     task = {
         "item": ITEM,
@@ -524,7 +530,7 @@ def test_legacy_approval_never_becomes_a_natural_language_authorization(state_fi
     }
     out, _, _ = go(gw, task=task, env=env_with(state_file))
     assert not gw.turns and not gw.settled
-    assert out["outcome"] == "ask" and "native" in out["reply"] and "waiting_on" not in out
+    assert out["outcome"] == "ask" and "iris" in out["reply"].lower() and "waiting_on" not in out
 
 
 # --- The watchdog ------------------------------------------------------------------------------

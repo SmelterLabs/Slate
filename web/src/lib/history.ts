@@ -121,6 +121,12 @@ export function verb(ev: SlateEvent, ctx: HistoryContext): string {
       const who = arr((ev.after as { for?: string[] } | null)?.for).map((id) => ctx.name(String(id)) ?? 'the agent');
       return `asked ${list(who) || 'the agent'} to stop`;
     }
+    case 'item.approval_decided': {
+      const choice = String((ev.after as { choice?: string } | null)?.choice ?? '');
+      if (choice === 'deny') return 'denied a command approval';
+      if (choice === 'session') return 'allowed commands for this session';
+      return 'approved a command (once)';
+    }
     case 'comment.seen':
       return 'read a message while working';
     case 'item.run_failed': {

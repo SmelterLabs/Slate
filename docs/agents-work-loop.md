@@ -545,9 +545,9 @@ Slate holds only generic pieces; everything runtime-specific is in `integrations
   `check_url` and `/me` drop them even so. Slate knows nothing about any agent runtime: the
   scheme is configuration on the server, and the adapter decides what link it sends. The
   bundled Hermes adapter (`integrations/hermes/run_task.py` `thread_ref`) is what sends
-  `hermes://chat/<session id>?profile=<profile>` (profile from `HERMES_PROFILE`, else the
-  `/p/<profile>` tail of `HERMES_API_URL`), which Hermes Desktop's `hermes://chat` deep link opens
-  on the owning profile. `HERMES_SESSION_LINK=0` keeps the ref without the url for a Slate that
+  `iris://session/<session id>?profile=<profile>` (with `host=<host>` when `HERMES_HOST` is set;
+  profile from `HERMES_PROFILE`, else the `/p/<profile>` tail of `HERMES_API_URL`), which Iris's
+  `iris://session` deep link opens directly in that session. `HERMES_SESSION_LINK=0` keeps the ref without the url for a Slate that
   lacks the scheme (a refused url is a 422 on the whole report).
 - **Reply** (`report`/`finish` `reply`, ≤ 20,000): one plain comment by the agent instead of the
   labelled `**Blocked** · note`; the badge note is `note` or the reply's first line.

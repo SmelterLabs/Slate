@@ -1685,6 +1685,7 @@ class EventGate:
         "item.run_failed",
         "item.stalled",
         "item.stop_requested",
+        "item.approval_decided",
         "item.watched",
         "item.unwatched",
         "comment.",

@@ -63,14 +63,14 @@ describe('safeAgentUrl', () => {
   it('allows http(s) when the server said nothing', () => {
     expect(safeAgentUrl('https://chat.example/c/1', undefined)).toBe('https://chat.example/c/1');
     expect(safeAgentUrl('HTTP://x.example/', [])).toBe('HTTP://x.example/');
-    expect(safeAgentUrl('hermes://chat/abc?profile=agent2', undefined)).toBeNull();
+    expect(safeAgentUrl('iris://session/abc?profile=agent2', undefined)).toBeNull();
     expect(safeAgentUrl('javascript:alert(1)', undefined)).toBeNull();
     expect(safeAgentUrl(null, undefined)).toBeNull();
   });
   it('follows a desktop scheme only when the server allows it', () => {
-    const schemes = ['http', 'https', 'hermes'];
-    expect(safeAgentUrl('hermes://chat/abc?profile=agent2', schemes)).toBe('hermes://chat/abc?profile=agent2');
-    expect(safeAgentUrl('hermes:chat', schemes)).toBeNull(); // no host part
+    const schemes = ['http', 'https', 'iris'];
+    expect(safeAgentUrl('iris://session/abc?host=pc-1&profile=agent2', schemes)).toBe('iris://session/abc?host=pc-1&profile=agent2');
+    expect(safeAgentUrl('iris:session', schemes)).toBeNull(); // no host part
     expect(safeAgentUrl('file:///etc/passwd', schemes)).toBeNull();
   });
 });

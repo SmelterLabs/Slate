@@ -47,7 +47,7 @@ CAPABILITIES = {
     "version": 1,
     "work_kinds": ["task", "chat", "doc"],
     "resume": "session",
-    "approvals": "native-ui-only",
+    "approvals": "inline-and-native",
     "remote_stop": True,
     "mid_run_messages": True,
     "probe": "nonce-v1",
@@ -238,7 +238,7 @@ def activity_line(kind: str, data: dict[str, Any]) -> str | None:
     if kind == "assistant.delta":
         return "Writing"
     if kind == "approval.request":
-        return "Waiting on an approval in the native Hermes UI"
+        return "Waiting for approval"
     if kind == "run.started":
         return "Turn started"
     return None
@@ -517,20 +517,27 @@ def profile_of(env: dict[str, str]) -> str:
     return m.group(1) if m else "default"
 
 
-def session_link(session_id: str, profile: str) -> str:
-    """`hermes://chat/<session id>?profile=<profile>`: opens the session in Hermes Desktop on
-    the profile that owns it. The board shows it only when Slate's `SLATE_LINK_SCHEMES` lists
-    `hermes`; otherwise the server refuses the url and the thread is kept by ref alone."""
-    from urllib.parse import quote
+def session_link(session_id: str, profile: str, host: str | None = None) -> str:
+    """`iris://session/<session id>?profile=<profile>` (with `host=<host>` when known): opens
+    the session directly in Iris. The board shows it only when Slate's `SLATE_LINK_SCHEMES`
+    lists `iris`; otherwise the server refuses the url and the thread is kept by ref alone."""
+    from urllib.parse import quote, urlencode
 
-    return f"hermes://chat/{quote(session_id, safe='')}?profile={quote(profile, safe='')}"
+    params: list[tuple[str, str]] = []
+    if host:
+        params.append(("host", host))
+    if profile:
+        params.append(("profile", profile))
+    query = f"?{urlencode(params)}" if params else ""
+    return f"iris://session/{quote(session_id, safe='')}{query}"
 
 
 def thread_ref(session_id: str, env: dict[str, str]) -> dict[str, str]:
-    """Keep the portable session ref; Desktop links require explicit server/operator opt-in."""
+    """Keep the portable session ref; Iris deep links require explicit server/operator opt-in."""
     out = {"ref": session_id}
     if (env.get("HERMES_SESSION_LINK") or "0").strip().lower() in ("1", "true", "yes", "on"):
-        out["url"] = session_link(session_id, profile_of(env))
+        host = (env.get("HERMES_HOST") or "").strip() or None
+        out["url"] = session_link(session_id, profile_of(env), host=host)
     return out
 
 
@@ -649,17 +656,48 @@ def with_earlier(earlier: list[str], reply: str) -> str:
     return "\n\n".join([*parts, reply.rstrip(), *([line] if line else [])])
 
 
+def _valid_generation(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _pending_approval_from_run(
+    state: dict[str, Any] | None,
+) -> tuple[int | None, dict[str, Any] | None]:
+    """Read `(execution_generation, pending_approval_control)` from `GET /v1/runs/{run_id}`."""
+    if not isinstance(state, dict):
+        return None, None
+    gen = _valid_generation(state.get("execution_generation"))
+    controls = state.get("pending_controls")
+    if isinstance(controls, list):
+        for ctrl in controls:
+            if isinstance(ctrl, dict) and ctrl.get("kind") == "approval":
+                return gen, ctrl
+    return gen, None
+
+
+def _normalize_choices(raw: Any) -> list[str]:
+    allowed = ("once", "session", "deny")
+    if isinstance(raw, list):
+        picked = [c for c in raw if isinstance(c, str) and c in allowed]
+        if picked:
+            return list(dict.fromkeys(picked))
+    return ["once", "deny"]
+
+
 class Control:
     """What a person did on the card while this run is going, read from the runner's control
-    file (JSON lines: `{"message": <comment>}`, `{"stop": {"by": handle}}`).
+    file (JSON lines: `{"message": <comment>}`, `{"stop": {"by": handle}}`,
+    `{"approval": {"request_id": ..., "choice": ...}}`).
 
     A message is steered into the live Hermes run (`POST /v1/runs/{run_id}/steer`: the agent
     reads it with its next tool result) and reported as `{"seen": [id]}`. One that could not be
     steered, or that the run ended without reading (`pending_steer`), is handed back by
     `unread()` for one more turn. Either way the answer the agent had already given is kept:
     the card's reply is that answer followed by the one that read the message.
-    Stop is `POST /v1/runs/{run_id}/stop`, retried until the
-    gateway takes it. Without a control file every method is a no-op."""
+    Stop is `POST /v1/runs/{run_id}/stop`, retried until the gateway takes it.
+    An inline approval decision is `POST /v1/runs/{run_id}/approval` with the exact 3-key body
+    `{"request_id", "execution_generation", "choice"}`. Without a control file every method is
+    a no-op."""
 
     def __init__(self, path: str | None, hermes: httpx.Client, emit: Emit) -> None:
         self.path = Path(path) if path else None
@@ -672,6 +710,21 @@ class Control:
         self.stop_sent = False
         self.steers = 0  # how many messages a live run accepted
         self.run_id: str | None = None
+        self.pending_approvals: dict[str, dict[str, Any]] = {}
+        self.approval_decisions: list[dict[str, Any]] = []
+        self.approvals_sent: set[str] = set()
+
+    def register_approval(self, approval: dict[str, Any]) -> None:
+        with self.lock:
+            req = approval.get("request_id") or approval.get("id")
+            if req:
+                self.pending_approvals[str(req)] = {
+                    "request_id": str(req),
+                    "execution_generation": _valid_generation(
+                        approval.get("execution_generation")
+                    ),
+                }
+                self.act()
 
     def read(self) -> None:
         if self.path is None:
@@ -693,6 +746,13 @@ class Control:
                 self.waiting.append(message)
             if isinstance(row.get("stop"), dict) and self.stop is None:
                 self.stop = row["stop"]
+            decision = row.get("approval")
+            if (
+                isinstance(decision, dict)
+                and decision.get("request_id")
+                and decision.get("choice") in ("once", "session", "deny")
+            ):
+                self.approval_decisions.append(decision)
 
     def stop_asked(self) -> bool:
         with self.lock:
@@ -727,6 +787,46 @@ class Control:
                     if self.stop_sent:
                         self.emit({"note": "Stopping the Hermes run"})
                 return
+            for decision in list(self.approval_decisions):
+                orig_req = str(decision["request_id"])
+                choice = str(decision["choice"])
+                if orig_req in self.approvals_sent:
+                    self.approval_decisions.remove(decision)
+                    continue
+                known = self.pending_approvals.get(orig_req) or {}
+                req_id: str | None = known.get("request_id") or orig_req
+                gen = _valid_generation(known.get("execution_generation"))
+                if gen is None or not req_id:
+                    fetched_gen, ctrl = _pending_approval_from_run(
+                        run_state(self.hermes, self.run_id)
+                    )
+                    if gen is None:
+                        gen = fetched_gen
+                    if ctrl is not None and ctrl.get("prompt_id"):
+                        req_id = str(ctrl["prompt_id"])
+                if gen is None or not req_id:
+                    continue
+                status = self._post_status(
+                    "approval",
+                    {
+                        "request_id": req_id,
+                        "execution_generation": gen,
+                        "choice": choice,
+                    },
+                )
+                if status is None:
+                    continue  # transient network error: retry next poll
+                self.approval_decisions.remove(decision)
+                self.approvals_sent.add(orig_req)
+                self.approvals_sent.add(req_id)
+                self.pending_approvals.pop(orig_req, None)
+                self.pending_approvals.pop(req_id, None)
+                self.emit({"approval": None})
+                if status < 300:
+                    label = "Denied in Slate" if choice == "deny" else "Approved in Slate"
+                    self.emit({"note": label})
+                else:
+                    self.emit({"note": f"Hermes rejected approval (HTTP {status})"})
             for message in list(self.waiting):
                 if not self._post("steer", {"text": f"{STEER}\n\n{quoted(message)}"}):
                     break  # not accepted (the run is ending): it becomes the next turn
@@ -735,12 +835,16 @@ class Control:
                 self.steers += 1
                 self.emit({"seen": [message.get("id")], "note": "Passed a new message to Hermes"})
 
-    def _post(self, what: str, body: dict[str, Any]) -> bool:
+    def _post_status(self, what: str, body: dict[str, Any]) -> int | None:
         try:
             r = self.hermes.post(f"/v1/runs/{self.run_id}/{what}", json=body, timeout=15.0)
         except httpx.HTTPError:
-            return False
-        return r.status_code < 300
+            return None
+        return r.status_code
+
+    def _post(self, what: str, body: dict[str, Any]) -> bool:
+        status = self._post_status(what, body)
+        return status is not None and status < 300
 
     def unread(self) -> list[dict[str, Any]]:
         """The messages no live run read, for a turn of their own; they are seen with it."""
@@ -816,7 +920,80 @@ def run_turn(
     ended = False
     failed: str | None = None
     terminal_failure = False
+    active_approval_id: str | None = None
     deadline = clock() + timeout
+
+    def clear_inline_approval() -> None:
+        nonlocal active_approval_id
+        if active_approval_id is not None:
+            active_approval_id = None
+            if control is not None:
+                emit({"approval": None})
+
+    def handle_approval(data: dict[str, Any], *, from_state: dict[str, Any] | None = None) -> None:
+        nonlocal active_approval_id
+        effective_run = str(data.get("run_id") or run_id or "") or None
+        request_id = (
+            data.get("prompt_id")
+            or data.get("request_id")
+            or data.get("id")
+            or data.get("approval_id")
+        )
+        gen = _valid_generation(data.get("execution_generation"))
+        tool = data.get("tool_name") or data.get("tool") or data.get("name")
+        command = data.get("command")
+        description = data.get("description")
+        choices = data.get("choices")
+        if (request_id is None or gen is None) and effective_run:
+            state_obj = from_state if from_state is not None else run_state(hermes, effective_run)
+            fetched_gen, ctrl = _pending_approval_from_run(state_obj)
+            if gen is None:
+                gen = fetched_gen
+            if ctrl is not None:
+                if request_id is None:
+                    request_id = ctrl.get("prompt_id") or ctrl.get("request_id") or ctrl.get("id")
+                if not tool:
+                    tool = ctrl.get("tool_name") or ctrl.get("tool") or ctrl.get("name")
+                if not command:
+                    command = ctrl.get("command")
+                if not description:
+                    description = ctrl.get("description")
+                if not choices:
+                    choices = ctrl.get("choices")
+        what = str(command or description or "a command")
+        record = {
+            "id": request_id,
+            "request_id": request_id,
+            "session_id": session_id,
+            "run_id": effective_run,
+            "execution_generation": gen,
+            "command": what[:500],
+            "command_sha256": hashlib.sha256(what.encode("utf-8")).hexdigest(),
+        }
+        approvals.append(record)
+        if on_approval is not None:
+            try:
+                on_approval(record)
+            except OSError as e:
+                raise Stopped(
+                    "Local approval state could not be saved; inspect the session before "
+                    "retrying. Remote outcome is unconfirmed."
+                ) from e
+        if control is not None and request_id:
+            active_approval_id = str(request_id)
+            control.register_approval(record)
+            emit(
+                {
+                    "approval": {
+                        "request_id": str(request_id),
+                        "tool": str(tool)[:120] if tool else None,
+                        "command": str(command)[:1000] if command else None,
+                        "description": str(description)[:1000] if description else None,
+                        "choices": _normalize_choices(choices),
+                    }
+                }
+            )
+        notes("Waiting for approval", force=True)
 
     def observed_lines(lines: Iterator[str]) -> Iterator[str]:
         # Keepalives count against the budget (only an event resets it); a socket read
@@ -857,41 +1034,18 @@ def run_turn(
                     else:
                         activity.flush()
                 if kind == "tool.started":
+                    clear_inline_approval()
                     name = data.get("tool_name") or data.get("name") or data.get("tool") or "a tool"
                     notes(f"Hermes is using {name}")
                 elif kind == "approval.request":
-                    what = str(data.get("command") or data.get("description") or "a command")
-                    request_id = (
-                        data.get("prompt_id")
-                        or data.get("request_id")
-                        or data.get("id")
-                        or data.get("approval_id")
-                    )
-                    approvals.append(
-                        {
-                            "id": request_id,
-                            "request_id": request_id,
-                            "session_id": session_id,
-                            "run_id": data.get("run_id"),
-                            "execution_generation": data.get("execution_generation"),
-                            "command": what[:500],
-                            "command_sha256": hashlib.sha256(what.encode("utf-8")).hexdigest(),
-                        }
-                    )
-                    if on_approval is not None:
-                        try:
-                            on_approval(approvals[-1])
-                        except OSError as e:
-                            raise Stopped(
-                                "Local approval state could not be saved; inspect the native "
-                                "session before retrying. Remote outcome is unconfirmed."
-                            ) from e
-                    notes("Waiting on an approval in the native Hermes UI", force=True)
-                    # Disconnect interrupts the native executor. Keep observing while
-                    # the native UI settles the control; never accept card/chat approval.
+                    handle_approval(data)
+                elif kind == "approval.resolved":
+                    clear_inline_approval()
                 elif kind == "assistant.completed":
+                    clear_inline_approval()
                     reply = _text_of(data) or reply
                 elif kind in ("run.failed", "run.cancelled", "run.incomplete", "run.interrupted"):
+                    clear_inline_approval()
                     terminal_failure = True
                     why = str(data.get("turn_exit_reason") or "")
                     limit = step_limit(why)
@@ -899,6 +1053,7 @@ def run_turn(
                         raise limit
                     failed = str(data.get("error") or data.get("message") or why or kind)
                 elif kind == "run.completed":
+                    clear_inline_approval()
                     if data.get("status") not in (None, "completed"):
                         failed = str(data["status"])
                         terminal_failure = failed in (
@@ -921,8 +1076,10 @@ def run_turn(
     except httpx.HTTPError:
         pass  # the turn may keep running in Hermes without us: poll for its end below
     finally:
-        if control is not None and (ended or failed or terminal_failure):
-            control.detach()
+        if ended or failed or terminal_failure:
+            clear_inline_approval()
+            if control is not None:
+                control.detach()
         if activity is not None:
             activity.flush(force=True)
     if failed:
@@ -953,7 +1110,29 @@ def run_turn(
             # Transcript text is not execution-success evidence; the run's own status is.
             last_reply(hermes, session_id)
             state = run_state(hermes, run_id) if run_id else None
+            if state is not None and state["status"] == "waiting_for_approval":
+                gen, ctrl = _pending_approval_from_run(state)
+                pid = (
+                    str(ctrl.get("prompt_id") or ctrl.get("request_id") or ctrl.get("id") or "")
+                    if ctrl
+                    else ""
+                )
+                if pid and pid != active_approval_id:
+                    handle_approval(
+                        {
+                            **(ctrl or {}),
+                            "run_id": run_id,
+                            "execution_generation": gen,
+                        },
+                        from_state=state,
+                    )
+                    if activity is not None:
+                        activity("Waiting for approval")
+                    deadline = clock() + timeout
+            elif state is not None and state["status"] != "waiting_for_approval":
+                clear_inline_approval()
             if state is not None and state["status"] in RUN_OVER:
+                clear_inline_approval()
                 if control is not None:
                     if state.get("pending_steer"):
                         control.not_read()
@@ -1383,7 +1562,7 @@ def run_chat(
         def progress(line: dict[str, Any]) -> None:
             # Chat progress only keeps the lease; never send card thread refs or commands.
             text = str(line.get("note") or "Hermes chat in progress")
-            if text.startswith("Waiting on an approval"):
+            if text.startswith(("Waiting for approval", "Waiting on an approval")):
                 text = "Hermes chat requires approval"
             notes(text[:280], force=text == "Hermes chat requires approval")
 
@@ -1500,12 +1679,12 @@ def _machine(note: str, ref: str | None, env: dict[str, str]) -> dict[str, Any]:
 
 
 APPROVAL_QUESTION = (
-    "Hermes is waiting for you to approve or deny a command in Hermes itself. "
-    "Reply here once you have."
+    "Hermes is waiting for you to approve or deny a command. "
+    "Approve or deny it in Slate or in Iris, then reply here if it paused."
 )
 APPROVAL_REPLY = (
-    "Hermes stopped for an approval. Approve or deny it in the native Hermes approval UI for "
-    "this exact session; a reply on this card cannot approve or deny a runtime control. Reply "
+    "Hermes stopped for an approval. Approve or deny it in Slate or in Iris for "
+    "this session; a plain text reply on this card cannot approve or deny a command. Reply "
     "here afterwards: the work carries on once Hermes shows that turn is over."
 )
 

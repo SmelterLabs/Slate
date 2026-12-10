@@ -147,6 +147,10 @@ EVENT_DOCS: dict[str, str] = {
     "item.stop_requested": "Stop: someone asked the agent working on the item to stop "
     "(`after.for` = the account holding the lease). A `control` message on that agent's "
     "stream and `stop` on its next heartbeat; the run ends with the agent's own finish.",
+    "item.approval_decided": "Approval decision: a workspace member approved or denied a "
+    "pending command approval for the agent working on the item (`after.for` = the account "
+    "holding the lease, `request_id`, `choice`). Reaches the runner via `control` and `approvals` "
+    "on its next heartbeat.",
     "item.watched": "Someone started watching an item.",
     "item.read": "An account opened an item; its comments so far are no longer new to it (the "
     "card's comment dot). `subject_id` is the account, `after.item_id` the item.",

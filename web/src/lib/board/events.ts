@@ -123,6 +123,7 @@ export const EVENT_TYPES = [
   'item.run_failed',
   'item.stalled',
   'item.stop_requested',
+  'item.approval_decided',
   'automation.created',
   'automation.updated',
   'automation.deleted',

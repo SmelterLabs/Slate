@@ -147,3 +147,95 @@ def test_stop_and_the_activity_feed(client, alex, todo, make_account):
     assert "comment.seen" not in kinds  # shown on the comment itself
     shown = next(e["comment"] for e in feed if e["kind"] == "comment")
     assert shown["seen_at"] is not None
+
+
+def test_inline_approval_round_trip_and_permissions(client, alex, todo, make_account):
+    agent, ch = make_account("agent")
+    item = _item(client, alex, todo["id"], assignees=["agent"])
+
+    # No run in progress -> 409
+    r = client.post(
+        f"{API}/items/{item['id']}/approval",
+        headers=alex,
+        json={"request_id": "ap-1", "choice": "once"},
+    )
+    assert r.status_code == 409
+
+    taken = _next(client, ch)
+    run_id = taken["lease"]["run_id"]
+
+    # Agent publishes pending approval prompt
+    r = client.post(
+        f"{API}/work/{item['id']}/approval",
+        headers=ch,
+        json={
+            "run_id": run_id,
+            "approval": {
+                "request_id": "ap-1",
+                "tool": "terminal",
+                "command": "rm -rf /tmp/demo",
+                "description": "Clean temp folder",
+                "choices": ["once", "session", "deny"],
+            },
+        },
+    )
+    assert r.status_code == 204, r.text
+
+    act = client.get(f"{API}/work/{item['id']}/activity", headers=alex).json()
+    assert act["approval"]["request_id"] == "ap-1"
+    assert act["approval"]["tool"] == "terminal"
+    assert act["approval"]["command"] == "rm -rf /tmp/demo"
+    assert act["approval"]["choices"] == ["once", "session", "deny"]
+    assert act["approval"]["decided"] is None
+
+    # Agents cannot approve their own commands
+    r = client.post(
+        f"{API}/items/{item['id']}/approval",
+        headers=ch,
+        json={"request_id": "ap-1", "choice": "once"},
+    )
+    assert r.status_code == 403
+
+    # Person decides approval -> event recorded, live state updated, heartbeat delivers decision
+    r = client.post(
+        f"{API}/items/{item['id']}/approval",
+        headers=alex,
+        json={"request_id": "ap-1", "choice": "once"},
+    )
+    assert r.status_code == 202, r.text
+    ev = r.json()
+    assert ev["type"] == "item.approval_decided"
+    assert ev["after"] == {"for": [agent["id"]], "request_id": "ap-1", "choice": "once"}
+
+    # Idempotent repeat for the same request_id returns the first decision
+    r2 = client.post(
+        f"{API}/items/{item['id']}/approval",
+        headers=alex,
+        json={"request_id": "ap-1", "choice": "deny"},
+    )
+    assert r2.status_code == 202 and r2.json()["id"] == ev["id"]
+
+    act = client.get(f"{API}/work/{item['id']}/activity", headers=alex).json()
+    assert act["approval"]["decided"]["choice"] == "once"
+    assert act["approval"]["decided"]["by"] == "alex"
+
+    beat = _beat(client, ch, item["id"])
+    assert len(beat["approvals"]) == 1
+    assert beat["approvals"][0]["request_id"] == "ap-1"
+    assert beat["approvals"][0]["choice"] == "once"
+    assert beat["approvals"][0]["by"] == "alex"
+
+    # Agent clears the approval prompt once forwarded
+    r = client.post(
+        f"{API}/work/{item['id']}/approval",
+        headers=ch,
+        json={"run_id": run_id, "approval": None},
+    )
+    assert r.status_code == 204
+    assert client.get(f"{API}/work/{item['id']}/activity", headers=alex).json()["approval"] is None
+
+    # Finishing clears any leftover approval and next run starts clean
+    _finish(client, ch, item["id"], outcome="answered", reply="Done")
+    client.post(f"{API}/items/{item['id']}/run", headers=alex)
+    assert _next(client, ch)["item"]["id"] == item["id"]
+    assert _beat(client, ch, item["id"])["approvals"] == []

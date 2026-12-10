@@ -451,6 +451,33 @@ def stop(item_id: str, auth: WriteAuth, session: DbSession) -> Any:
     return event_payload(work.request_stop(session, auth.actor, item_id))
 
 
+class ApprovalDecisionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    request_id: str = Field(min_length=1, max_length=128)
+    choice: Literal["once", "session", "deny"]
+
+
+@router.post(
+    "/items/{item_id}/approval", response_model=EventOut, status_code=status.HTTP_202_ACCEPTED
+)
+def decide_approval(
+    item_id: str, body: ApprovalDecisionIn, auth: WriteAuth, session: DbSession
+) -> Any:
+    """Approve or deny a pending command approval for the agent working on the item. Only
+    workspace members (not agents or guests) may call this. Records `item.approval_decided`
+    (`after.for`, `request_id`, `choice`), which reaches its runner at once via `control` and
+    the next heartbeat. 409 when no agent is working on the item."""
+    return event_payload(
+        work.decide_approval(
+            session,
+            auth.actor,
+            item_id,
+            request_id=body.request_id,
+            choice=body.choice,
+        )
+    )
+
+
 class BriefOut(BaseModel):
     text: str
     ask: str

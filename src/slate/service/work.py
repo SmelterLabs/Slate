@@ -493,6 +493,8 @@ def turn_asks(session: Session, account_id: str, item_id: str) -> list[Comment]:
 # heartbeat answer carries it (`stop`), and the agent's own finish ends the run.
 
 STOP_TYPE = "item.stop_requested"
+APPROVAL_DECIDED_TYPE = "item.approval_decided"
+APPROVAL_CHOICES = frozenset({"once", "session", "deny"})
 SEEN_TYPE = "comment.seen"
 
 
@@ -565,9 +567,41 @@ def _stop_of(session: Session, account_id: str, item_id: str) -> Event | None:
     return None
 
 
+def _approvals_of(session: Session, account_id: str, item_id: str) -> list[dict[str, Any]]:
+    """Approval decisions made during the account's current run on the item, oldest first."""
+    start = _turn_start(session, account_id, item_id)
+    if start is None:
+        return []
+    out: list[dict[str, Any]] = []
+    for event in session.scalars(
+        select(Event)
+        .where(
+            Event.type == APPROVAL_DECIDED_TYPE,
+            Event.item_id == item_id,
+            Event.id > start.id,
+        )
+        .order_by(Event.id)
+    ):
+        after = event.after_json or {}
+        if account_id not in (after.get("for") or []):
+            continue
+        who = session.get(Account, event.actor_id)
+        out.append(
+            {
+                "request_id": str(after.get("request_id") or ""),
+                "choice": str(after.get("choice") or ""),
+                "by": who.handle if who else None,
+                "by_id": event.actor_id,
+                "at": event.at,
+            }
+        )
+    return out
+
+
 def turn_control(session: Session, account_id: str, item_id: str) -> dict[str, Any]:
     """What the running agent should know now (the heartbeat's answer): `stop` (who asked the
-    run to stop and when, or None) and `messages` (comment views, oldest first)."""
+    run to stop and when, or None), `messages` (comment views, oldest first), and `approvals`
+    (inline approval decisions made during this run, oldest first)."""
     stop = _stop_of(session, account_id, item_id)
     who = session.get(Account, stop.actor_id) if stop is not None else None
     return {
@@ -575,6 +609,7 @@ def turn_control(session: Session, account_id: str, item_id: str) -> dict[str, A
         if stop is not None
         else None,
         "messages": comments.comment_views(session, turn_messages(session, account_id, item_id)),
+        "approvals": _approvals_of(session, account_id, item_id),
     }
 
 
@@ -605,6 +640,65 @@ def request_stop(
         if already is not None:
             return already
         return cx.record(STOP_TYPE, item_id=item.id, after={"for": [row.account_id]})
+
+
+def decide_approval(
+    session: Session,
+    actor: Actor,
+    item_id: str,
+    *,
+    request_id: str,
+    choice: str,
+    now: datetime | None = None,
+) -> Event:
+    """Approve or deny a pending runtime command approval for the agent working on the item.
+    Only workspace members (people, not agents or guests) may decide. Records one
+    `item.approval_decided` event (`after` carries `for`, `request_id`, `choice`), which reaches
+    the agent's runner at once (`control` message + next heartbeat `approvals`). Repeating the
+    same `request_id` during the same run returns the first decision. `Conflict` (409) when no
+    agent is working on it."""
+    req = (request_id or "").strip()
+    if not req or len(req) > 128:
+        raise Invalid("request_id must be 1..128 characters")
+    if choice not in APPROVAL_CHOICES:
+        raise Invalid(f"choice must be one of {', '.join(sorted(APPROVAL_CHOICES))}")
+    actor_account = session.get(Account, actor.account_id)
+    if (
+        actor_account is None
+        or actor_account.kind != AccountKind.person
+        or actor_account.role == Role.guest
+    ):
+        raise Forbidden("only workspace members may approve or deny agent commands")
+    item = get_item(session, item_id)
+    now = now or utcnow()
+    with apply_change(session, actor) as cx:
+        row = session.get(WorkLease, item.id, populate_existing=True)
+        if row is None or lease_state(row, now) == "expired":
+            raise Conflict("no agent is working on this item")
+        guests.refuse(session, actor.account_id, session.get(Account, row.account_id))
+        start = _turn_start(session, row.account_id, item.id)
+        if start is not None:
+            for existing in session.scalars(
+                select(Event)
+                .where(
+                    Event.type == APPROVAL_DECIDED_TYPE,
+                    Event.item_id == item.id,
+                    Event.id > start.id,
+                )
+                .order_by(Event.id)
+            ):
+                after = existing.after_json or {}
+                if row.account_id in (after.get("for") or []) and after.get("request_id") == req:
+                    return existing
+        event = cx.record(
+            APPROVAL_DECIDED_TYPE,
+            item_id=item.id,
+            after={"for": [row.account_id], "request_id": req, "choice": choice},
+        )
+    liveactivity.live.resolve_approval(
+        item.id, req, choice, by=actor_account.handle, now=now
+    )
+    return event
 
 
 def _turn_start(session: Session, account_id: str, item_id: str) -> Event | None:
@@ -1596,10 +1690,10 @@ def live_activity(session: Session, item_id: str) -> dict[str, Any]:
     item = get_item(session, item_id)
     access.check_object(session, item)
     if item.agent_state != AgentState.working or not item.agent_state_by:
-        return {"by": None, "lines": []}
+        return {"by": None, "lines": [], "approval": None}
     hidden = guests.workspace_agent_ids(session) if guests.viewer_is_guest(session) else ()
     if item.agent_state_by in hidden:
-        return {"by": None, "lines": []}
+        return {"by": None, "lines": [], "approval": None}
     return liveactivity.live.lines(item.id, item.agent_state_by)
 
 

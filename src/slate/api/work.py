@@ -128,6 +128,14 @@ class StopOut(BaseModel):
     at: datetime
 
 
+class ApprovalDecisionOut(BaseModel):
+    request_id: str = Field(description="The runtime approval prompt id")
+    choice: Literal["once", "session", "deny"]
+    by: str | None = Field(description="Handle of who decided")
+    by_id: str
+    at: datetime
+
+
 class HeartbeatOut(LeaseOut):
     stop: StopOut | None = Field(
         default=None,
@@ -139,6 +147,11 @@ class HeartbeatOut(LeaseOut):
         description="Asks addressed to you since you took the task that you have not marked "
         "`seen`: pass each to the running agent, then heartbeat with `seen`. One never marked "
         "is your next turn after this finish",
+    )
+    approvals: list[ApprovalDecisionOut] = Field(
+        default_factory=list,
+        description="Inline approval decisions made by a person (`POST /items/{id}/approval`) "
+        "during this run, oldest first: forward each to the agent runtime",
     )
 
 
@@ -747,9 +760,50 @@ class LiveLine(BaseModel):
     text: str
 
 
+class ApprovalPromptIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    request_id: str = Field(min_length=1, max_length=128)
+    tool: str | None = Field(default=None, max_length=120)
+    command: str | None = Field(default=None, max_length=1000)
+    description: str | None = Field(default=None, max_length=1000)
+    choices: list[Literal["once", "session", "deny"]] = Field(
+        default_factory=lambda: ["once", "deny"],
+        max_length=3,
+    )
+
+
+class LiveApprovalIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    run_id: str | None = Field(default=None, max_length=64)
+    approval: ApprovalPromptIn | None = Field(
+        default=None,
+        description="Pending command approval prompt for the card chat, or null to clear it",
+    )
+
+
+class ApprovalDecidedOut(BaseModel):
+    choice: Literal["once", "session", "deny"]
+    by: str | None = None
+    at: datetime
+
+
+class ApprovalPromptOut(BaseModel):
+    request_id: str
+    tool: str | None = None
+    command: str | None = None
+    description: str | None = None
+    choices: list[Literal["once", "session", "deny"]]
+    at: datetime
+    decided: ApprovalDecidedOut | None = None
+
+
 class LiveActivityOut(BaseModel):
     by: str | None = Field(description="The agent working on the task, or null")
     lines: list[LiveLine] = Field(description="Its current run's lines, oldest first")
+    approval: ApprovalPromptOut | None = Field(
+        default=None,
+        description="Pending command approval prompt for this run, or null",
+    )
 
 
 @router.post("/work/{item_id}/activity", status_code=204)
@@ -761,6 +815,21 @@ def post_activity(item_id: str, body: LiveActivityIn, auth: WriteAuth, session: 
     line. 409 means you do not hold the task."""
     work.holds(session, auth.actor, item_id, body.run_id)
     liveactivity.live.add(item_id, auth.actor.account_id, body.run_id or "", body.lines)
+
+
+@router.post("/work/{item_id}/approval", status_code=204)
+def post_approval(item_id: str, body: LiveApprovalIn, auth: WriteAuth, session: DbSession) -> None:
+    """Publish or clear a pending runtime approval prompt for a task you hold: open task
+    windows show an inline approval card in the card chat and send the person's choice back via
+    `POST /items/{id}/approval` (delivered on the agent stream and next heartbeat). Pass
+    `approval: null` to clear once resolved. 409 means you do not hold the task."""
+    work.holds(session, auth.actor, item_id, body.run_id)
+    liveactivity.live.set_approval(
+        item_id,
+        auth.actor.account_id,
+        body.run_id or "",
+        body.approval.model_dump() if body.approval is not None else None,
+    )
 
 
 @router.get("/work/{item_id}/activity", response_model=LiveActivityOut)
