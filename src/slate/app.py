@@ -243,6 +243,7 @@ def create_app() -> FastAPI:
             "version": __version__,
             "rev": build["rev"],
             "commit": build["commit"],
+            "commits_ahead": build.get("commits_ahead"),
             "db": "ok",
             "scheduler_last_tick_age_s": age,
             "board": board_bundle(),

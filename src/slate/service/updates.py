@@ -24,10 +24,11 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 import httpx
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from slate import __version__, build
-from slate.models import Account, AccountKind, WorkspaceSetting
+from slate.models import Account, AccountKind, WorkLease, WorkspaceSetting, utcnow
 from slate.service import access
 from slate.service.core import Actor, apply_change
 from slate.service.errors import Forbidden, Invalid, Unavailable
@@ -52,6 +53,23 @@ def clear_cache() -> None:
     """Drop all cached update checks (used on channel change and in tests)."""
     with _cache_lock:
         _cache.clear()
+
+
+def active_run_count(session: Session) -> int:
+    """Number of currently active agent task leases (work that a restart would interrupt)."""
+    now = utcnow()
+    return int(
+        session.scalar(select(func.count()).select_from(WorkLease).where(WorkLease.until > now))
+        or 0
+    )
+
+
+def format_version(version: str, commits_ahead: int | None, commit: str | None) -> str:
+    """`v0.2.0` on a tagged release, or `v0.2.0+N · <sha>` when ahead of the last tag."""
+    base = f"v{version.lstrip('v')}"
+    if commits_ahead and commits_ahead > 0:
+        return f"{base}+{commits_ahead} · {commit}" if commit else f"{base}+{commits_ahead}"
+    return base
 
 
 def require_admin_person(session: Session, actor: Actor) -> None:
@@ -129,8 +147,10 @@ def _github_headers() -> dict[str, str]:
     }
 
 
-def _fetch_github(repo: str, ch: Literal["stable", "main"]) -> dict[str, Any]:
-    """Query GitHub for the latest release (stable) or main tip commit (main)."""
+def _fetch_github(
+    repo: str, ch: Literal["stable", "main"], current_commit: str | None = None
+) -> dict[str, Any]:
+    """Query GitHub for the latest release (stable) or main tip commit / delta (main)."""
     if not _REPO_RE.match(repo):
         return {"error": f"Invalid SLATE_UPDATE_REPO: {repo!r}"}
 
@@ -147,6 +167,7 @@ def _fetch_github(repo: str, ch: Literal["stable", "main"]) -> dict[str, Any]:
                         "notes_md": None,
                         "release_url": f"https://github.com/{repo}/releases",
                         "published_at": None,
+                        "commits_behind": None,
                         "target_ref": None,
                         "checked_at": now_iso,
                         "error": None,
@@ -164,12 +185,71 @@ def _fetch_github(repo: str, ch: Literal["stable", "main"]) -> dict[str, Any]:
                     "notes_md": body or None,
                     "release_url": str(data.get("html_url") or "") or None,
                     "published_at": str(data.get("published_at") or "") or None,
+                    "commits_behind": None,
                     "target_ref": tag,
                     "checked_at": now_iso,
                     "error": None,
                 }
 
-            # channel == "main"
+            # channel == "main": try /compare/{current_commit}...main for exact commit delta first.
+            commits_behind: int | None = None
+            if current_commit and re.match(r"^[0-9a-fA-F]{7,40}$", current_commit):
+                cmp_url = f"https://api.github.com/repos/{repo}/compare/{current_commit}...main"
+                cmp_resp = client.get(cmp_url, headers=_github_headers())
+                if cmp_resp.status_code == 200:
+                    cmp_data = cmp_resp.json()
+                    ahead_by = cmp_data.get("ahead_by")
+                    if isinstance(ahead_by, int) and ahead_by >= 0:
+                        commits_behind = ahead_by
+                    commits = cmp_data.get("commits") or []
+                    if commits:
+                        tip = commits[-1]
+                        sha = str(tip.get("sha") or "").strip()
+                        short = sha[:8] if sha else None
+                        commit_obj = tip.get("commit") or {}
+                        full_msg = str(commit_obj.get("message") or "").strip()
+                        first_line = full_msg.splitlines()[0].strip() if full_msg else None
+                        committer = commit_obj.get("committer") or {}
+                        published_at = str(committer.get("date") or "") or None
+                        # Summarize up to the latest 8 commit titles for the pre-update prompt.
+                        summary_lines = []
+                        for item in reversed(commits[-8:]):
+                            msg = str((item.get("commit") or {}).get("message") or "")
+                            subj = (msg.splitlines() or [""])[0].strip()
+                            if subj:
+                                summary_lines.append(f"- {subj}")
+                        notes = "\n".join(summary_lines)
+                        if len(commits) > 8:
+                            notes += f"\n…and {len(commits) - 8} more commit(s)"
+                        return {
+                            "latest_version": short,
+                            "latest_sha": sha or None,
+                            "latest_title": first_line,
+                            "notes_md": notes[:NOTES_MAX_CHARS] or None,
+                            "release_url": str(
+                                cmp_data.get("html_url") or tip.get("html_url") or ""
+                            )
+                            or None,
+                            "published_at": published_at,
+                            "commits_behind": commits_behind,
+                            "target_ref": "main",
+                            "checked_at": now_iso,
+                            "error": None,
+                        }
+                    if commits_behind == 0:
+                        return {
+                            "latest_version": current_commit[:8],
+                            "latest_sha": current_commit,
+                            "latest_title": None,
+                            "notes_md": None,
+                            "release_url": f"https://github.com/{repo}/commits/main",
+                            "published_at": None,
+                            "commits_behind": 0,
+                            "target_ref": "main",
+                            "checked_at": now_iso,
+                            "error": None,
+                        }
+
             url = f"https://api.github.com/repos/{repo}/commits/main"
             resp = client.get(url, headers=_github_headers())
             resp.raise_for_status()
@@ -190,6 +270,7 @@ def _fetch_github(repo: str, ch: Literal["stable", "main"]) -> dict[str, Any]:
                 "notes_md": full_msg or None,
                 "release_url": str(data.get("html_url") or "") or None,
                 "published_at": published_at,
+                "commits_behind": commits_behind,
                 "target_ref": "main",
                 "checked_at": now_iso,
                 "error": None,
@@ -232,12 +313,15 @@ def status(
     *,
     force: bool = False,
     include_updater: bool = True,
+    active_runs: int = 0,
 ) -> dict[str, Any]:
     """Return update availability for `ch`. Safe to run off-session (network I/O)."""
     info = build.build_info()
     current_version = __version__
     current_rev = info["rev"]
     current_commit = info["commit"]
+    commits_ahead = info.get("commits_ahead")
+    display_version = format_version(current_version, commits_ahead, current_commit)
     enabled = bool(settings.update_check_enabled)
     repo = settings.update_repo.strip() or "SmelterLabs/Slate"
     configured = _updater_configured()
@@ -251,7 +335,7 @@ def status(
         if not force and entry is not None and (now - entry[0]) < CACHE_TTL_SECONDS:
             remote = entry[1]
         else:
-            remote = _fetch_github(repo, ch)
+            remote = _fetch_github(repo, ch, current_commit=current_commit)
             # Cache clean responses for 6 hours; do not cache transient errors so retry works.
             if not remote.get("error"):
                 with _cache_lock:
@@ -259,13 +343,16 @@ def status(
 
     latest_version = remote.get("latest_version")
     target_ref = remote.get("target_ref")
+    commits_behind = remote.get("commits_behind")
     available = False
     if enabled and not remote.get("error") and latest_version:
         if ch == "stable":
             available = _is_newer_release(current_version, latest_version)
         else:
-            latest_sha = str(remote.get("latest_sha") or latest_version)
-            if current_commit:
+            if isinstance(commits_behind, int):
+                available = commits_behind > 0
+            elif current_commit:
+                latest_sha = str(remote.get("latest_sha") or latest_version)
                 available = not latest_sha.lower().startswith(current_commit.lower())
 
     updater_state = _fetch_updater_status() if include_updater else None
@@ -276,6 +363,10 @@ def status(
         "current_version": current_version,
         "current_rev": current_rev,
         "current_commit": current_commit,
+        "commits_ahead": commits_ahead,
+        "commits_behind": commits_behind,
+        "display_version": display_version,
+        "active_runs": active_runs,
         "available": available,
         "latest_version": latest_version,
         "latest_title": remote.get("latest_title"),

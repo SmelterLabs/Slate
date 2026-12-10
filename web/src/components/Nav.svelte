@@ -351,7 +351,16 @@
     <span class="logo" aria-hidden="true">S</span>
     <span class="brand-name">Slate</span>
     {#if build.label}
-      <span class="brand-rev" title={build.commit ? `Build ${build.commit}` : 'Build'}>{build.label}</span>
+      {#if board.canManage}
+        <a
+          class="brand-rev"
+          href="#/settings/updates"
+          title="Slate {build.fullLabel} — click for version & updates"
+          onclick={onpick}>{build.label}</a
+        >
+      {:else}
+        <span class="brand-rev" title="Slate {build.fullLabel}">{build.label}</span>
+      {/if}
     {/if}
     <span class="conn-dot conn-{board.conn}" title={board.conn === 'live' ? 'Live' : 'Reconnecting'}></span>
   </div>

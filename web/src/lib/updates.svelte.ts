@@ -21,6 +21,10 @@ export interface UpdateStatus {
   current_version: string;
   current_rev: string;
   current_commit: string | null;
+  commits_ahead: number | null;
+  commits_behind: number | null;
+  display_version: string;
+  active_runs: number;
   available: boolean;
   latest_version: string | null;
   latest_title: string | null;
@@ -57,6 +61,7 @@ class UpdatesStore {
   checking = $state(false);
   savingChannel = $state(false);
   applying = $state(false);
+  dialogOpen = $state(false);
   error = $state<string | null>(null);
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private baselineCommit: string | null = null;
@@ -115,6 +120,19 @@ class UpdatesStore {
     } finally {
       this.savingChannel = false;
     }
+  }
+
+  async openDialog(): Promise<void> {
+    if (!board.canManage) return;
+    this.dialogOpen = true;
+    // Refresh against remote before confirming an update so commit counts & active runs are fresh.
+    if (!this.isRunning) {
+      await this.checkNow();
+    }
+  }
+
+  closeDialog(): void {
+    this.dialogOpen = false;
   }
 
   async apply(): Promise<void> {

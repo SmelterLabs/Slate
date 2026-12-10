@@ -172,21 +172,34 @@ def test_updates_main_branch_commit_comparison(
 ) -> None:
     admin = _bootstrap(client)
     monkeypatch.setattr(settings, "update_check_enabled", True)
-    monkeypatch.setattr(build, "build_info", lambda: {"rev": "140", "commit": "11112222"})
-
-    transport = httpx.MockTransport(
-        lambda req: httpx.Response(
-            200,
-            json={
-                "sha": "aaaa33334444555566667777888899990000aaaa",
-                "html_url": "https://github.com/SmelterLabs/Slate/commit/aaaa3333",
-                "commit": {
-                    "message": "Board: polish updates\n\nExtra details",
-                    "committer": {"date": "2026-12-09T18:00:00Z"},
-                },
-            },
-        )
+    monkeypatch.setattr(
+        build,
+        "build_info",
+        lambda: {"rev": "140", "commit": "11112222", "commits_ahead": 2},
     )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "/compare/" in request.url.path:
+            return httpx.Response(
+                200,
+                json={
+                    "ahead_by": 3,
+                    "html_url": "https://github.com/SmelterLabs/Slate/compare/11112222...main",
+                    "commits": [
+                        {
+                            "sha": "aaaa33334444555566667777888899990000aaaa",
+                            "html_url": "https://github.com/SmelterLabs/Slate/commit/aaaa3333",
+                            "commit": {
+                                "message": "Board: polish updates\n\nExtra details",
+                                "committer": {"date": "2026-12-09T18:00:00Z"},
+                            },
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
     orig_client = httpx.Client
     monkeypatch.setattr(
         updates.httpx,
@@ -199,6 +212,10 @@ def test_updates_main_branch_commit_comparison(
     body = r.json()
     assert body["channel"] == "main"
     assert body["available"] is True
+    assert body["commits_ahead"] == 2
+    assert body["commits_behind"] == 3
+    assert body["display_version"].endswith("+2 · 11112222")
+    assert body["active_runs"] == 0
     assert body["latest_version"] == "aaaa3333"
     assert body["latest_title"] == "Board: polish updates"
     assert body["target_ref"] == "main"

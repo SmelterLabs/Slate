@@ -286,6 +286,10 @@ class UpdateStatusOut(BaseModel):
     current_version: str
     current_rev: str
     current_commit: str | None
+    commits_ahead: int | None = None
+    commits_behind: int | None = None
+    display_version: str
+    active_runs: int = 0
     available: bool
     latest_version: str | None
     latest_title: str | None
@@ -304,24 +308,27 @@ class UpdateStatusOut(BaseModel):
 async def get_update_status(_: AdminAuth, session: DbSession) -> Any:
     """Read the workspace's update channel and whether a newer Slate build is available (admin)."""
     ch = updates.channel(session)
+    active = updates.active_run_count(session)
     release(session)
-    return await run_in_threadpool(updates.status, ch)
+    return await run_in_threadpool(updates.status, ch, active_runs=active)
 
 
 @router.put("/settings/updates", response_model=UpdateStatusOut)
 async def set_update_channel(body: UpdateChannelIn, auth: AdminAuth, session: DbSession) -> Any:
     """Switch the workspace's update channel between `stable` releases and `main` (admin person)."""
     ch = updates.set_channel(session, auth.actor, body.channel)
+    active = updates.active_run_count(session)
     release(session)
-    return await run_in_threadpool(updates.status, ch, force=True)
+    return await run_in_threadpool(updates.status, ch, force=True, active_runs=active)
 
 
 @router.post("/settings/updates/check", response_model=UpdateStatusOut)
 async def check_updates_now(_: AdminAuth, session: DbSession) -> Any:
     """Bypass the cache and check GitHub for a newer Slate build right now (admin)."""
     ch = updates.channel(session)
+    active = updates.active_run_count(session)
     release(session)
-    return await run_in_threadpool(updates.status, ch, force=True)
+    return await run_in_threadpool(updates.status, ch, force=True, active_runs=active)
 
 
 @router.post("/settings/updates/apply")

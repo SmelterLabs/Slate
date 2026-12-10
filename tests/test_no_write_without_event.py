@@ -138,7 +138,9 @@ READS = {
     # The deny-list check runs inside every change (core.Change); it only reads.
     "slate.service.agent_rules": {"denied", "view", "covering", "check", "check_read"},
     "slate.service.updates": {
+        "active_run_count",
         "clear_cache",
+        "format_version",
         "require_admin_person",
         "channel",
         "status",

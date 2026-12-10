@@ -15,7 +15,8 @@ WORKDIR /src
 COPY . .
 ARG SLATE_REV=""
 ARG SLATE_COMMIT=""
-RUN python scripts/build_metadata.py --output /build.json --rev "$SLATE_REV" --commit "$SLATE_COMMIT"
+ARG SLATE_COMMITS_AHEAD=""
+RUN python scripts/build_metadata.py --output /build.json --rev "$SLATE_REV" --commit "$SLATE_COMMIT" --commits-ahead "$SLATE_COMMITS_AHEAD"
 
 # Stage 2: the Python environment. uv (pinned; Dependabot moves it) exists only in this stage.
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS app

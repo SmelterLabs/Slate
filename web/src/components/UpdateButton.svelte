@@ -1,24 +1,39 @@
 <script lang="ts">
-  // Upper-right banner Update button (owners and admins only). Appears quietly when a newer build
-  // is available on the workspace's chosen channel, or while an update is in progress.
+  // Upper-right banner Update button + shared pre-update confirmation dialog (owners and admins
+  // only). Appears quietly only when a newer build is ready on the chosen channel or while an
+  // update is running.
   import { board } from '../lib/store.svelte';
   import { stageLabel, updates } from '../lib/updates.svelte';
   import Icon from './Icon.svelte';
 
   let { mode = 'desktop' }: { mode?: 'desktop' | 'mobile' } = $props();
-  let open = $state(false);
   let copied = $state(false);
 
   const visible = $derived(
     board.canManage && Boolean(updates.status?.available || updates.isRunning),
   );
-  const label = $derived(
-    updates.isRunning
-      ? 'Updating…'
-      : updates.status?.latest_version
-        ? `Update ${updates.status.latest_version}`
-        : 'Update available',
-  );
+  const label = $derived.by(() => {
+    if (updates.isRunning) return 'Updating…';
+    const s = updates.status;
+    if (!s) return 'Update available';
+    if (s.channel === 'main' && typeof s.commits_behind === 'number' && s.commits_behind > 0) {
+      return `Update · ${s.commits_behind} behind`;
+    }
+    return s.latest_version ? `Update ${s.latest_version}` : 'Update available';
+  });
+
+  const targetSummary = $derived.by(() => {
+    const s = updates.status;
+    if (!s) return '';
+    if (s.channel === 'main') {
+      const delta =
+        typeof s.commits_behind === 'number' && s.commits_behind > 0
+          ? ` (${s.commits_behind} commit${s.commits_behind === 1 ? '' : 's'} behind main)`
+          : '';
+      return `main · ${s.latest_version ?? 'latest'}${delta}`;
+    }
+    return s.latest_version ?? 'latest release';
+  });
 
   async function copyCommand() {
     const cmd = updates.status?.manual_command;
@@ -39,88 +54,124 @@
       type="button"
       class={mode === 'mobile' ? 'icon upd-trigger-icon' : 'upd-pill'}
       class:running={updates.isRunning}
+      title={updates.status
+        ? `Slate ${updates.status.display_version} → ${targetSummary}`
+        : label}
       aria-label={label}
-      aria-expanded={open}
-      onclick={() => (open = !open)}
+      onclick={() => void updates.openDialog()}
     >
       <Icon name={updates.isRunning ? 'refresh' : 'download'} size={mode === 'mobile' ? 18 : 14} />
       {#if mode === 'desktop'}<span>{label}</span>{/if}
     </button>
+  </div>
+{/if}
 
-    {#if open}
-      <button
-        type="button"
-        class="upd-backdrop"
-        aria-label="Close update panel"
-        tabindex="-1"
-        onclick={() => (open = false)}
-      ></button>
-      <div class="upd-pop" role="dialog" aria-label="Slate update">
-        <div class="upd-head">
-          <div>
-            <strong>
-              {#if updates.isRunning}
-                Updating Slate
-              {:else}
-                Update available{updates.status?.latest_version ? ` (${updates.status.latest_version})` : ''}
-              {/if}
-            </strong>
+{#if mode === 'desktop' && updates.dialogOpen && board.canManage}
+  {@const s = updates.status}
+  <div
+    class="upd-modal-backdrop"
+    role="presentation"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) updates.closeDialog();
+    }}
+  >
+    <div class="upd-modal" role="dialog" aria-modal="true" aria-label="Update Slate">
+      <div class="upd-head">
+        <div>
+          <h3>{updates.isRunning ? 'Updating Slate' : 'Update Slate'}</h3>
+          {#if s}
             <div class="muted small">
-              Current: v{updates.status?.current_version}
-              {#if updates.status?.current_rev && updates.status.current_rev !== 'dev'}
-                · r{updates.status.current_rev}
+              <strong>Slate {s.display_version}</strong>
+              {#if s.available}
+                <span> → <strong>{targetSummary}</strong></span>
               {/if}
-              · {updates.status?.channel === 'main' ? 'Main branch' : 'Stable'}
             </div>
-          </div>
-          <button type="button" class="icon" aria-label="Close" onclick={() => (open = false)}>
-            <Icon name="x" size={14} />
-          </button>
+          {/if}
         </div>
+        <button
+          type="button"
+          class="icon"
+          aria-label="Close"
+          onclick={() => updates.closeDialog()}
+        >
+          <Icon name="x" size={16} />
+        </button>
+      </div>
 
-        {#if updates.status?.latest_title}
-          <p class="upd-title">{updates.status.latest_title}</p>
-        {/if}
-        {#if updates.status?.notes_md}
-          <pre class="upd-notes">{updates.status.notes_md}</pre>
+      {#if updates.checking && !updates.isRunning}
+        <p class="muted small">Refreshing against GitHub…</p>
+      {/if}
+
+      {#if s}
+        <ul class="upd-checklist">
+          <li>
+            <strong>What happens next:</strong>
+            {#if s.updater_configured}
+              Slate backs up the SQLite database, pulls and rebuilds the container, restarts Slate, and reloads this tab.
+            {:else}
+              Run the command below on your Slate host to pull the new image and restart the container.
+            {/if}
+          </li>
+          <li>
+            <strong>Connected services:</strong>
+            The Slate server restarts (~15–45 s). Connected agent runners stay running and reconnect automatically.
+          </li>
+          <li class:upd-warn={s.active_runs > 0}>
+            <strong>Active work:</strong>
+            {#if s.active_runs > 0}
+              {s.active_runs} active agent run{s.active_runs === 1 ? '' : 's'} in progress — active leases will pause briefly while Slate restarts.
+            {:else}
+              No active agent runs right now — safe to update.
+            {/if}
+          </li>
+        </ul>
+
+        {#if s.notes_md}
+          <pre class="upd-notes">{s.notes_md}</pre>
         {/if}
 
         {#if updates.isRunning}
           <div class="upd-progress" role="status">
             <Icon name="refresh" size={14} />
-            <span>{stageLabel(updates.status?.updater_status?.stage)}</span>
+            <span>{stageLabel(s.updater_status?.stage)}</span>
           </div>
-        {:else if updates.status?.updater_configured}
+        {:else if !s.available}
+          <p class="muted small">Slate is already up to date on the {s.channel === 'main' ? 'Main' : 'Stable'} channel.</p>
+        {:else if s.updater_configured}
           <div class="upd-actions">
             <button type="button" class="primary" onclick={() => void updates.apply()}>
               <Icon name="download" size={14} />
               <span>Update now</span>
             </button>
-            {#if updates.status?.release_url}
+            <button type="button" class="secondary" onclick={() => updates.closeDialog()}>Cancel</button>
+            {#if s.release_url}
               <a
-                class="secondary"
-                href={updates.status.release_url}
+                class="upd-link"
+                href={s.release_url}
                 target="_blank"
                 rel="noopener noreferrer"
-              >Release notes</a>
+              >View on GitHub</a>
             {/if}
           </div>
-          <p class="muted small">Backs up the database automatically before restarting.</p>
         {:else}
           <div class="upd-cmd-box">
-            <code>{updates.status?.manual_command}</code>
+            <code>{s.manual_command}</code>
             <button type="button" class="secondary small" onclick={() => void copyCommand()}>
               <Icon name={copied ? 'check' : 'copy'} size={13} />
               <span>{copied ? 'Copied' : 'Copy'}</span>
             </button>
           </div>
-          <p class="muted small">
-            Run on your Slate host to update, or enable one-click updates in
-            <a href="#/settings/updates" onclick={() => (open = false)}>Settings → Updates</a>.
-          </p>
+          <div class="upd-actions">
+            <button type="button" class="secondary" onclick={() => updates.closeDialog()}>Close</button>
+            <a
+              class="upd-link"
+              href="#/settings/updates"
+              onclick={() => updates.closeDialog()}
+            >Settings → Updates</a>
+          </div>
         {/if}
-      </div>
-    {/if}
+      {/if}
+    </div>
   </div>
 {/if}
 
@@ -152,45 +203,58 @@
   .upd-trigger-icon {
     color: var(--accent);
   }
-  .upd-backdrop {
+  .upd-modal-backdrop {
     position: fixed;
     inset: 0;
-    border: 0;
-    background: transparent;
-    z-index: 48;
-    cursor: default;
+    background: rgba(0, 0, 0, 0.45);
+    backdrop-filter: blur(4px);
+    z-index: 90;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
   }
-  .upd-pop {
-    position: absolute;
-    top: calc(100% + 8px);
-    right: 0;
-    width: min(360px, calc(100vw - 24px));
-    padding: 14px;
-    border-radius: 12px;
+  .upd-modal {
+    width: min(480px, 100%);
+    padding: 18px 20px;
+    border-radius: 14px;
     background: var(--panel);
     border: 1px solid var(--line);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
-    z-index: 49;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     text-align: left;
   }
   .upd-head {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 8px;
+    gap: 12px;
   }
-  .upd-title {
+  .upd-head h3 {
+    margin: 0 0 2px;
+    font-size: 16px;
+  }
+  .upd-checklist {
     margin: 0;
+    padding: 10px 12px 10px 26px;
+    border-radius: 10px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
     font-size: 13px;
-    font-weight: 500;
+    line-height: 1.45;
+  }
+  .upd-warn {
+    color: var(--warn, #b45309);
   }
   .upd-notes {
     margin: 0;
     padding: 8px 10px;
-    max-height: 150px;
+    max-height: 160px;
     overflow: auto;
     border-radius: 8px;
     background: var(--bg);
@@ -207,14 +271,20 @@
     gap: 8px;
     flex-wrap: wrap;
   }
+  .upd-link {
+    margin-left: auto;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
   .upd-progress {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 10px;
+    padding: 10px 12px;
     border-radius: 8px;
-    background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+    background: color-mix(in srgb, var(--accent) 12%, var(--bg));
     font-size: 13px;
+    font-weight: 500;
   }
   .upd-cmd-box {
     display: flex;

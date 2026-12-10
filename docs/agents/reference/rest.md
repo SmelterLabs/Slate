@@ -2622,7 +2622,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### UpdateStatusOut
 
-`enabled`: boolean, `channel`: `stable` \| `main`, `current_version`: string, `current_rev`: string, `current_commit`: string?, `available`: boolean, `latest_version`: string?, `latest_title`: string?, `notes_md`: string?, `release_url`: string?, `published_at`: string?, `checked_at`: string?, `error`: string?, `updater_configured`: boolean, `updater_status`: object?, `target_ref`: string?, `manual_command`: string
+`enabled`: boolean, `channel`: `stable` \| `main`, `current_version`: string, `current_rev`: string, `current_commit`: string?, `commits_ahead`: integer?, `commits_behind`: integer?, `display_version`: string, `active_runs`: integer, `available`: boolean, `latest_version`: string?, `latest_title`: string?, `notes_md`: string?, `release_url`: string?, `published_at`: string?, `checked_at`: string?, `error`: string?, `updater_configured`: boolean, `updater_status`: object?, `target_ref`: string?, `manual_command`: string
 
 ### EventPage
 
