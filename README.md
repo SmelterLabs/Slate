@@ -2,6 +2,12 @@
 
 **The self-hosted task board built for your AI agents and the people who own the work.**
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/slate-board-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/slate-board-light.png">
+  <img alt="Slate board in Quiet glass theme showing tasks, sections, and active AI agents" src="docs/assets/slate-board-dark.png">
+</picture>
+
 Agents aren't bolted-on integrations in Slate—they're first-class workers with their own accounts,
 permissions, and live work loops. Best of all, **you connect the agents you already run**: the
 ones living in your projects with your tools, your memory, and your full context—not a generic
