@@ -2,6 +2,10 @@
 name: slate-portable
 services:
   slate:
+    # Pre-built image from GitHub Container Registry (`latest` = latest stable release,
+    # `main` = latest commit on main). `docker compose pull && docker compose up -d` updates
+    # in seconds; `docker compose up --build -d` still builds locally from source.
+    image: ghcr.io/smelterlabs/slate:${SLATE_IMAGE_TAG:-latest}
     build:
       context: .
       args:

@@ -18,6 +18,7 @@
   import AgentDoneSetting from './AgentDoneSetting.svelte';
   import AiSettings from './AiSettings.svelte';
   import Appearance from './Appearance.svelte';
+  import UpdatesSettings from './UpdatesSettings.svelte';
 
   let { category }: { category: SettingsCategory } = $props();
 
@@ -47,6 +48,7 @@
         { key: 'agents', name: 'Agent rules', icon: 'robot', admin: true },
         { key: 'members', name: 'Members', icon: 'users', admin: true },
         { key: 'health', name: 'Health', icon: 'pulse', admin: true },
+        { key: 'updates', name: 'Updates', icon: 'download', admin: true },
         { key: 'audit', name: 'Audit log', icon: 'history' },
       ],
     },
@@ -133,6 +135,8 @@
                 {#if board.me?.timezone}Workspace time is <code>{board.me.timezone}</code>, set on the server.{/if}
               {:else if category === 'ai'}
                 The model that turns a sentence typed into quick add into a filed task.
+              {:else if category === 'updates'}
+                Choose whether Slate tracks stable releases or the main branch, and apply updates.
               {:else}
                 What agents may do here, and when their finished work needs a person.
               {/if}
@@ -143,6 +147,8 @@
           <InboxSetting />
         {:else if category === 'ai'}
           <AiSettings />
+        {:else if category === 'updates'}
+          <UpdatesSettings />
         {:else}
           <AgentDoneSetting />
           <AgentRules />

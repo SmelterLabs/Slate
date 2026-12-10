@@ -1,0 +1,208 @@
+// Shared reactive state for Slate self-update checks, channel toggle, and one-click updates.
+import { get, post, put } from './api';
+import { board } from './store.svelte';
+
+export type UpdateChannel = 'stable' | 'main';
+
+export interface UpdaterJobStatus {
+  state: 'idle' | 'running' | 'done' | 'failed' | 'unreachable';
+  stage?: string;
+  ref?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+  error?: string | null;
+  detail?: string | null;
+  log_tail?: string[];
+}
+
+export interface UpdateStatus {
+  enabled: boolean;
+  channel: UpdateChannel;
+  current_version: string;
+  current_rev: string;
+  current_commit: string | null;
+  available: boolean;
+  latest_version: string | null;
+  latest_title: string | null;
+  notes_md: string | null;
+  release_url: string | null;
+  published_at: string | null;
+  checked_at: string | null;
+  error: string | null;
+  updater_configured: boolean;
+  updater_status: UpdaterJobStatus | null;
+  target_ref: string | null;
+  manual_command: string;
+}
+
+const STAGE_LABELS: Record<string, string> = {
+  starting: 'Starting update…',
+  fetching: 'Fetching new version…',
+  backing_up: 'Backing up database…',
+  restarting: 'Rebuilding and restarting Slate…',
+  verifying: 'Waiting for Slate to come back…',
+  done: 'Update complete — reloading…',
+  failed: 'Update failed',
+  unreachable: 'Updater helper is not responding',
+};
+
+export function stageLabel(stage?: string | null): string {
+  if (!stage) return 'Updating…';
+  return STAGE_LABELS[stage] ?? 'Updating…';
+}
+
+class UpdatesStore {
+  status = $state<UpdateStatus | null>(null);
+  loading = $state(false);
+  checking = $state(false);
+  savingChannel = $state(false);
+  applying = $state(false);
+  error = $state<string | null>(null);
+  private pollTimer: ReturnType<typeof setTimeout> | null = null;
+  private baselineCommit: string | null = null;
+  private loadedForAccount: string | null = null;
+
+  get isRunning(): boolean {
+    return this.applying || this.status?.updater_status?.state === 'running';
+  }
+
+  async load(force = false): Promise<void> {
+    if (!board.canManage) return;
+    const meId = board.me?.account.id ?? null;
+    if (!force && this.status && this.loadedForAccount === meId) return;
+    this.loading = true;
+    this.error = null;
+    try {
+      const data = await get<UpdateStatus>('/settings/updates');
+      this.status = data;
+      this.loadedForAccount = meId;
+      if (data.updater_status?.state === 'running') {
+        this.applying = true;
+        this.baselineCommit = data.current_commit;
+        this.schedulePoll();
+      }
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : String(e);
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  async checkNow(): Promise<void> {
+    if (!board.canManage || this.checking) return;
+    this.checking = true;
+    this.error = null;
+    try {
+      this.status = await post<UpdateStatus>('/settings/updates/check');
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : String(e);
+      board.flash(this.error);
+    } finally {
+      this.checking = false;
+    }
+  }
+
+  async setChannel(ch: UpdateChannel): Promise<void> {
+    if (!board.canManage || this.savingChannel || this.status?.channel === ch) return;
+    this.savingChannel = true;
+    this.error = null;
+    try {
+      this.status = await put<UpdateStatus>('/settings/updates', { channel: ch });
+      board.flash(ch === 'main' ? 'Switched updates to main branch.' : 'Switched updates to stable releases.');
+    } catch (e) {
+      this.error = e instanceof Error ? e.message : String(e);
+      board.flash(this.error);
+    } finally {
+      this.savingChannel = false;
+    }
+  }
+
+  async apply(): Promise<void> {
+    if (!board.canManage || this.applying) return;
+    this.applying = true;
+    this.error = null;
+    this.baselineCommit = this.status?.current_commit ?? null;
+    try {
+      const job = await post<UpdaterJobStatus>('/settings/updates/apply', {
+        ref: this.status?.target_ref ?? undefined,
+      });
+      if (this.status) {
+        this.status = { ...this.status, updater_status: job };
+      }
+      this.schedulePoll();
+    } catch (e) {
+      this.applying = false;
+      this.error = e instanceof Error ? e.message : String(e);
+      board.flash(this.error);
+    }
+  }
+
+  stopPolling(): void {
+    if (this.pollTimer !== null) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
+  }
+
+  private schedulePoll(): void {
+    this.stopPolling();
+    this.pollTimer = setTimeout(() => void this.pollOnce(), 2500);
+  }
+
+  private async pollOnce(): Promise<void> {
+    if (!this.applying) return;
+    // First probe /healthz so we detect the new container even while the API session resets.
+    try {
+      const h = await fetch('/healthz', { cache: 'no-store' });
+      if (h.ok) {
+        const body = (await h.json()) as { commit?: string | null };
+        if (this.baselineCommit && body.commit && body.commit !== this.baselineCommit) {
+          this.applying = false;
+          this.stopPolling();
+          board.flash('Slate updated — reloading…');
+          setTimeout(() => location.reload(), 600);
+          return;
+        }
+      }
+    } catch {
+      // Container is likely restarting right now; keep waiting.
+      if (this.status) {
+        this.status = {
+          ...this.status,
+          updater_status: {
+            ...(this.status.updater_status ?? { state: 'running' }),
+            state: 'running',
+            stage: 'restarting',
+          },
+        };
+      }
+      this.schedulePoll();
+      return;
+    }
+
+    try {
+      const fresh = await get<UpdateStatus>('/settings/updates');
+      this.status = fresh;
+      const job = fresh.updater_status;
+      if (job?.state === 'done') {
+        this.applying = false;
+        this.stopPolling();
+        board.flash('Slate updated — reloading…');
+        setTimeout(() => location.reload(), 600);
+        return;
+      }
+      if (job?.state === 'failed') {
+        this.applying = false;
+        this.stopPolling();
+        this.error = job.error ?? 'Update failed.';
+        board.flash(this.error);
+        return;
+      }
+    } catch {
+      // Transient error during restart; keep polling.
+    }
+    this.schedulePoll();
+  }
+}
+
+export const updates = new UpdatesStore();

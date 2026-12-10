@@ -76,6 +76,7 @@ export const SETTINGS_CATEGORIES = [
   'agents',
   'members',
   'health',
+  'updates',
   'audit',
 ] as const;
 export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];

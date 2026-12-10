@@ -1,0 +1,16 @@
+[Unit]
+Description=Slate Updater Helper (one-click backup and update from the board)
+After=network-online.target
+
+[Service]
+Type=simple
+Environment=SLATE_HOME=/opt/slate
+# Reads SLATE_UPDATER_TOKEN from $SLATE_HOME/.env (mode 600); refuses to start without it.
+EnvironmentFile=/opt/slate/.env
+# Bind to loopback or the Docker bridge address (docker0, usually 172.17.0.1). Never 0.0.0.0.
+ExecStart=/usr/bin/python3 /opt/slate/repo/scripts/slate_updater.py --host 172.17.0.1 --port 11436
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

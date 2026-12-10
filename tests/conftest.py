@@ -10,6 +10,7 @@ os.environ.setdefault("SLATE_DATABASE_PATH", ":memory:")
 os.environ.setdefault("SLATE_SCHEDULER_ENABLED", "false")
 os.environ.setdefault("SLATE_AUTOMATIONS_ENABLED", "false")
 os.environ.setdefault("SLATE_PUSH_ENABLED", "false")
+os.environ.setdefault("SLATE_UPDATE_CHECK_ENABLED", "false")
 # One fixed sample zone with daylight saving, so date rules are tested across a clock change.
 os.environ.setdefault("SLATE_TIMEZONE", "America/Chicago")
 # Tests hammer the API far faster than any agent; the rate-limit tests turn limits back on.
@@ -26,7 +27,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from slate import models  # noqa: E402, F401
 from slate.app import create_app  # noqa: E402
 from slate.db import Base, SessionLocal, engine  # noqa: E402
-from slate.service import item_cache  # noqa: E402
+from slate.service import item_cache, updates  # noqa: E402
 
 item_cache.VERIFY = True  # every cached GET /items is checked against a fresh build
 
@@ -35,6 +36,7 @@ item_cache.VERIFY = True  # every cached GET /items is checked against a fresh b
 def fresh_schema():
     Base.metadata.create_all(engine)
     item_cache.cache.clear()
+    updates.clear_cache()
     yield
     # lists.default_status_id <-> statuses.list_id is circular, so drop with FKs off.
     with engine.connect() as conn:

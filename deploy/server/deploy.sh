@@ -69,10 +69,15 @@ main() {
   mkdir -p "$units"
   # The units in the repo name the default /opt/slate; install them for this SLATE_HOME.
   local unit
-  for unit in slate.service slate-backup.service slate-backup.timer; do
+  for unit in slate.service slate-backup.service slate-backup.timer slate-updater.service; do
     sed "s|/opt/slate|$home|g" "$repo/deploy/server/$unit" > "$units/$unit"
   done
   systemctl --user daemon-reload
+  # Enable the optional one-click updater helper automatically when SLATE_UPDATER_TOKEN is set.
+  if grep -Eq '^SLATE_UPDATER_TOKEN=.+' "$home/.env"; then
+    step "enabling and restarting slate-updater.service"
+    systemctl --user enable --now slate-updater.service
+  fi
 
   local was_active=no
   systemctl --user is-active --quiet slate.service && was_active=yes

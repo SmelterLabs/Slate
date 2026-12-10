@@ -91,6 +91,12 @@ class Settings(BaseSettings):
     # a Bearer token to an auto-detected bridge, and to a saved Bridge URL that has no key of its
     # own. Same variable name the bridge reads, so one value in a shared env file serves both.
     bridge_token: str = ""
+    # Self-update checks and optional host updater helper (service/updates.py).
+    # Set update_check_enabled=false on air-gapped or private installs.
+    update_check_enabled: bool = True
+    update_repo: str = "SmelterLabs/Slate"
+    updater_url: str = ""
+    updater_token: str = ""
     # Email notifications (service/email.py): any SMTP server. Port 465 is
     # implicit TLS, anything else uses STARTTLS when the server offers it. Empty host = off
     # (the board hides the Email column). `public_url` is the board's address, so a link in
