@@ -97,6 +97,7 @@ def test_the_lines_end_with_the_run_and_the_next_run_starts_over(client, alex, t
     assert client.get(f"{API}/work/{task['id']}/activity", headers=alex).json() == {
         "by": None,
         "lines": [],
+        "approval": None,
     }
 
     assert client.post(f"{API}/items/{task['id']}/run", headers=alex).status_code == 202
@@ -116,7 +117,7 @@ def test_lines_are_one_line_each_capped_and_the_box_keeps_the_newest():
         store.add("item", "acct", "run", [f"line {n}"])
     kept = store.lines("item", "acct")["lines"]
     assert len(kept) == liveactivity.KEEP and kept[-1]["text"] == f"line {liveactivity.KEEP + 4}"
-    assert store.lines("item", "someone-else") == {"by": None, "lines": []}
+    assert store.lines("item", "someone-else") == {"by": None, "lines": [], "approval": None}
     store.add("item", "acct", "run-2", ["fresh"])
     assert [line["text"] for line in store.lines("item")["lines"]] == ["fresh"]
 
@@ -196,7 +197,7 @@ def test_a_guest_never_sees_a_workspace_agents_lines(client, alex, world, db):  
 
     assert client.get(f"{API}/work/{card}/activity", headers=alex).json()["lines"]
     seen = client.get(f"{API}/work/{card}/activity", headers=world["guests"]["guest"])
-    assert seen.status_code == 200 and seen.json() == {"by": None, "lines": []}
+    assert seen.status_code == 200 and seen.json() == {"by": None, "lines": [], "approval": None}
 
     line = {
         "type": "item.activity",

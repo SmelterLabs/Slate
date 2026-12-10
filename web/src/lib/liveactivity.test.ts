@@ -52,10 +52,31 @@ describe('the stream', () => {
     expect(heard).toEqual([]);
     expect(calls.length).toBe(asked);
 
-    routes.set('/work/I1/activity', () => ({ by: 'A_agent', lines: [line(1, 'terminal: ls'), line(2, 'read_file: a.md')] }));
+    routes.set('/work/I1/activity', () => ({
+      by: 'A_agent',
+      lines: [line(1, 'terminal: ls'), line(2, 'read_file: a.md')],
+      approval: {
+        request_id: 'ap-1',
+        tool: 'terminal',
+        command: 'rm -rf /tmp/demo',
+        description: 'Clean temp dir',
+        choices: ['once', 'session', 'deny'],
+        at: line(2).at,
+        decided: null,
+      },
+    }));
     await liveActivity.load('I1');
     expect(liveActivity.lines.I1.map((l) => l.text)).toEqual(['terminal: ls', 'read_file: a.md']);
+    expect(liveActivity.approvals.I1?.request_id).toBe('ap-1');
+
+    const cleared = { type: 'item.activity', item_id: 'I1', subject_id: 'I1', actor_id: 'A_agent', at: line(3).at, after: { approval: null } };
+    FakeEventSource.last.emit(cleared as unknown as SlateEvent);
+    await vi.advanceTimersByTimeAsync(60);
+    await settle();
+    expect(liveActivity.approvals.I1).toBeNull();
+
     liveActivity.clear('I1');
     expect(liveActivity.lines.I1).toBeUndefined();
+    expect(liveActivity.approvals.I1).toBeUndefined();
   });
 });

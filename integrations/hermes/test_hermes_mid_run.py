@@ -30,10 +30,15 @@ class Live(Gateway):
         super().__init__(*a, **kw)
         self.steer_status = steer_status
         self.controls: list[tuple[str, str, dict]] = []
+        self.runs: dict[str, dict] = {}
 
     def handle(self, req: httpx.Request) -> httpx.Response:
         parts = req.url.path.strip("/").split("/")
-        if parts[:2] == ["v1", "runs"]:
+        if req.method == "GET" and parts[:2] == ["v1", "runs"] and len(parts) == 3:
+            if parts[2] in self.runs:
+                return httpx.Response(200, json=self.runs[parts[2]])
+            return httpx.Response(404, json={"error": {"code": "run_not_found"}})
+        if req.method == "POST" and parts[:2] == ["v1", "runs"] and len(parts) == 4:
             self.controls.append((parts[2], parts[3], json.loads(req.content)))
             return httpx.Response(self.steer_status if parts[3] == "steer" else 200, json={})
         return super().handle(req)
@@ -182,3 +187,110 @@ def test_without_a_control_file_nothing_changes(state_file):  # noqa: F811
     gw = Live(events=DONE)
     out, _, _ = go(gw, env=env_with(state_file))
     assert out["outcome"] == "done" and gw.controls == [] and len(gw.turns) == 1
+
+
+def test_inline_approval_posts_exact_three_key_body(tmp_path, state_file):  # noqa: F811
+    """When a person clicks Approve Once in Slate, the adapter POSTs the exact 3-key body
+    required by Hermes's session-authority contract to POST /v1/runs/{run_id}/approval."""
+    gw = Live(
+        events=[
+            ("run.started", {"run_id": "run_1"}),
+            (
+                "approval.request",
+                {
+                    "run_id": "run_1",
+                    "prompt_id": "prm_42",
+                    "execution_generation": 9,
+                    "tool_name": "terminal",
+                    "command": "echo hi",
+                    "description": "Print greeting",
+                    "choices": ["once", "session", "deny"],
+                },
+            ),
+            ("assistant.completed", {"run_id": "run_1", "content": "Done.\nSLATE: done"}),
+            ("run.completed", {"run_id": "run_1"}),
+        ]
+    )
+    env = env_with(
+        state_file,
+        SLATE_CONTROL=control_file(
+            tmp_path, {"approval": {"request_id": "prm_42", "choice": "once", "by": "alex"}}
+        ),
+    )
+    out, lines, _ = go(gw, env=env)
+    assert out["outcome"] == "done"
+    assert gw.controls == [
+        (
+            "run_1",
+            "approval",
+            {"request_id": "prm_42", "execution_generation": 9, "choice": "once"},
+        )
+    ]
+    assert set(gw.controls[0][2].keys()) == {"request_id", "execution_generation", "choice"}
+    assert any(
+        isinstance(ln.get("approval"), dict)
+        and ln["approval"]["request_id"] == "prm_42"
+        and ln["approval"]["tool"] == "terminal"
+        and ln["approval"]["choices"] == ["once", "session", "deny"]
+        for ln in lines
+    )
+    assert any("approval" in ln and ln["approval"] is None for ln in lines)
+
+
+def test_inline_approval_fetches_run_state_when_sse_frame_omits_generation(
+    tmp_path,
+    state_file,  # noqa: F811
+):
+    """If execution_generation or request_id was omitted on the SSE frame, fetch
+    GET /v1/runs/{run_id} and read execution_generation and pending_controls."""
+    gw = Live(
+        events=[
+            ("run.started", {"run_id": "run_7"}),
+            (
+                "approval.request",
+                {
+                    "run_id": "run_7",
+                    "tool_name": "terminal",
+                    "command": "ls -la",
+                },
+            ),
+            ("assistant.completed", {"run_id": "run_7", "content": "Listed.\nSLATE: done"}),
+            ("run.completed", {"run_id": "run_7"}),
+        ]
+    )
+    gw.runs["run_7"] = {
+        "status": "waiting_for_approval",
+        "execution_generation": 42,
+        "pending_controls": [
+            {
+                "kind": "approval",
+                "prompt_id": "prm_from_run",
+                "tool_name": "terminal",
+                "command": "ls -la",
+                "description": "List directory",
+                "choices": ["once", "deny"],
+            }
+        ],
+    }
+    env = env_with(
+        state_file,
+        SLATE_CONTROL=control_file(
+            tmp_path,
+            {"approval": {"request_id": "prm_from_run", "choice": "once", "by": "alex"}},
+        ),
+    )
+    out, lines, _ = go(gw, env=env)
+    assert out["outcome"] == "done"
+    assert gw.controls == [
+        (
+            "run_7",
+            "approval",
+            {"request_id": "prm_from_run", "execution_generation": 42, "choice": "once"},
+        )
+    ]
+    assert any(
+        isinstance(ln.get("approval"), dict)
+        and ln["approval"]["request_id"] == "prm_from_run"
+        and ln["approval"]["description"] == "List directory"
+        for ln in lines
+    )

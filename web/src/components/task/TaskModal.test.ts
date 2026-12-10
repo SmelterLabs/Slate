@@ -26,7 +26,7 @@ vi.mock('../../lib/docs.svelte', () => ({
 }));
 
 vi.mock('../../lib/liveactivity.svelte', () => ({
-  liveActivity: { load: vi.fn(), clear: vi.fn(), lines: {} },
+  liveActivity: { load: vi.fn(), clear: vi.fn(), lines: {}, approvals: {} },
 }));
 
 import { board } from '../../lib/store.svelte';

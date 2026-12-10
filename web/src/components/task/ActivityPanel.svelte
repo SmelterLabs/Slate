@@ -36,6 +36,7 @@
   import AskQuestions from './AskQuestions.svelte';
   import Composer from './Composer.svelte';
   import Icon from '../Icon.svelte';
+  import InlineApprovalCard from './InlineApprovalCard.svelte';
   import LiveActivity from './LiveActivity.svelte';
   import WatchersPicker from './WatchersPicker.svelte';
 
@@ -134,6 +135,7 @@
     else liveActivity.clear(id);
   });
   const liveLines = $derived(workingBy ? (liveActivity.lines[item.id] ?? []) : []);
+  const liveApproval = $derived(workingBy ? (liveActivity.approvals[item.id] ?? null) : null);
   // Who the Ask picker starts on (the card's agent, else the one you asked last).
   const askDefault = $derived(defaultAsk(item, allComments, board.pickable, lastAsk(), board.projectAgents(item.list_id)));
 
@@ -157,6 +159,7 @@
     const viewport = feed;
     void pending;
     void (liveLines.length > 0); // the box appearing grows the feed once; its lines never do
+    void liveApproval?.request_id;
     if (!pinned || !viewport) return;
     void tick().then(() => {
       if (viewport !== feed || !pinned) return;
@@ -550,12 +553,12 @@
         </span>
       </div>
     {:else if pending && task.filter !== 'events'}
-      <div class="typing" class:has-lines={liveLines.length > 0} data-agent-pending={pending.picked ? 'working' : 'sent'}>
+      <div class="typing" class:has-lines={liveLines.length > 0 || !!liveApproval} data-agent-pending={pending.picked ? 'working' : 'sent'}>
         <div class="typing-head" role="status" aria-live="polite">
           <span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>
           <span>
             <strong>{board.accountName(pending.id) ?? 'The agent'}</strong>
-            {stopping ? 'is stopping…' : 'is typing…'}
+            {stopping ? 'is stopping…' : liveApproval && !liveApproval.decided ? 'is waiting for approval…' : 'is typing…'}
           </span>
           {#if pending.picked && run.start}
             <button class="stop" data-stop-run disabled={stopping}
@@ -565,6 +568,7 @@
             </button>
           {/if}
         </div>
+        {#if liveApproval}<InlineApprovalCard itemId={item.id} approval={liveApproval} />{/if}
         {#if liveLines.length}<LiveActivity lines={liveLines} />{/if}
       </div>
     {/if}

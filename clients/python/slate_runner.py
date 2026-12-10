@@ -430,6 +430,7 @@ class Runner:
         self.status_path = self.state_path.with_suffix(".status.json") if self.state_path else None
         self._admission_closed = False
         self._no_activity = False  # set once a server answers that it has no live activity
+        self._no_approval = False  # set once a server answers that it has no live approval endpoint
 
     # --- HTTP -------------------------------------------------------------------------------
 
@@ -671,6 +672,25 @@ class Runner:
         except httpx.HTTPError:
             pass
 
+    def approval(self, item_id: str, prompt: Any) -> None:
+        """Publish or clear a pending runtime approval prompt for the task window. Best effort;
+        chat and doc turns have no inline approval card."""
+        if self._no_approval or turn_ref(item_id) is not None:
+            return
+        if prompt is not None and not isinstance(prompt, dict):
+            return
+        try:
+            self.call(
+                "POST",
+                f"/work/{item_id}/approval",
+                {"run_id": self._records.get(item_id, {}).get("run_id"), "approval": prompt},
+            )
+        except SlateHTTPError as e:
+            if e.status in (404, 405):
+                self._no_approval = True
+        except httpx.HTTPError:
+            pass
+
     def _open_control(self, item_id: str) -> None:
         """The running command's control file (`SLATE_CONTROL`), empty until there is news."""
         fd, path = tempfile.mkstemp(prefix="slate-control-", suffix=".jsonl")
@@ -679,6 +699,7 @@ class Runner:
             "path": Path(path),
             "lock": threading.Lock(),
             "sent": set(),
+            "approvals_sent": set(),
             "stop": None,
             "stop_deadline": None,
             "kick": threading.Event(),
@@ -701,6 +722,13 @@ class Runner:
                 if isinstance(message, dict) and message.get("id") not in control["sent"]:
                     control["sent"].add(message.get("id"))
                     lines.append({"message": message})
+            for decision in got.get("approvals") or []:
+                req = decision.get("request_id") if isinstance(decision, dict) else None
+                if req and req not in control["approvals_sent"]:
+                    control["approvals_sent"].add(req)
+                    lines.append({"approval": decision})
+                    who = decision.get("by")
+                    self.log(f"approval {decision.get('choice')} for {item_id} ({req}) by {who}")
             stop = got.get("stop")
             if isinstance(stop, dict) and control["stop"] is None:
                 control["stop"] = stop
@@ -835,6 +863,8 @@ class Runner:
                         else:
                             if obj.get("activity"):
                                 self.activity(item_id, obj["activity"])
+                            if "approval" in obj:
+                                self.approval(item_id, obj["approval"])
                             if any(k in obj for k in PROGRESS_KEYS):
                                 progress = {k: obj.get(k) for k in PROGRESS_KEYS}
                                 self.heartbeat(item_id, **progress)

@@ -134,6 +134,7 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 | Type | Meaning |
 |---|---|
 | `item.activity` | Not a stored event: lines an agent's run posted about what it is doing now (`after.lines` = `[{at, text}]`). It has no `id`, reaches only `/events/stream`, and is never replayed, polled or kept in history. |
+| `item.approval_decided` | Approval decision: a workspace member approved or denied a pending command approval for the agent working on the item (`after.for` = the account holding the lease, `request_id`, `choice`). Reaches the runner via `control` and `approvals` on its next heartbeat. |
 | `item.archived` | An item was archived. |
 | `item.assigned` | Assignees changed (`before`/`after` = sorted handles). Check-in news `assigned`/`unassigned`. |
 | `item.attachment_added` | A file was attached. |

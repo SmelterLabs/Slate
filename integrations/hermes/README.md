@@ -15,7 +15,7 @@ python integrations/hermes/run_task_cli.py --capabilities
 
 | Adapter | `work_kinds` | `resume` | `approvals` | `remote_stop` |
 |---|---|---|---|---|
-| `hermes-gateway` | `task`, `chat`, `doc` | `session` | `native-ui-only` | `true` (card turns) |
+| `hermes-gateway` | `task`, `chat`, `doc` | `session` | `inline-and-native` | `true` (card turns) |
 | `hermes-cli` | `task` | `fresh-process` | `native-ui-only` | `false` |
 
 The declaration also includes `version: 1`. It is an offline declaration, not a live readiness
@@ -57,8 +57,9 @@ Settings:
   thinking and its commentary go to the task window's live box, at most one request per this
   many seconds (default 1, minimum 0.2). These lines are not history.
 - `HERMES_SESSION_LINK`: default **0**, preserving a portable `thread.ref` without a URL.
-  Set `1` only when Slate explicitly permits `hermes` links. `HERMES_PROFILE`, otherwise the
-  gateway URL's `/p/<profile>`, otherwise `default`, determines the optional Desktop link.
+  Set `1` only when Slate explicitly permits `iris` links. Sends
+  `iris://session/<session id>?profile=<profile>` (plus `host=<host>` when `HERMES_HOST` is set;
+  profile from `HERMES_PROFILE`, otherwise the gateway URL's `/p/<profile>`, otherwise `default`).
 
 New sessions send only a title. There is no per-card model override and no model-setting
 mutation. New sessions use the configured runtime default; reused sessions keep their
@@ -128,15 +129,21 @@ and names nobody; it does not claim the remote turn stopped.
 Natural-language card/chat replies never settle a runtime control. There is no keyword
 parser, guessed approval endpoint, or “owner approved; run it now” fallback.
 
-On `approval.request`, progress points to the **native Hermes approval UI** and the adapter
-keeps the turn's SSE stream open. Disconnecting this native endpoint interrupts its executor;
-an approval is not a detach point. The generic runner continues heartbeating its held work.
+On `approval.request` (or `GET /v1/runs/{run_id}` returning `status: "waiting_for_approval"`),
+the adapter publishes the pending approval prompt (`request_id`, `tool`, `command`, `description`,
+`choices`) to Slate so the card chat renders an inline approval card with Approve Once / Deny
+(and Allow Session when offered), while keeping the turn's SSE stream open. When a workspace
+member clicks a button in Slate, the runner delivers `{"approval": {"request_id", "choice"}}`
+through `SLATE_CONTROL` and the adapter forwards the exact 3-key body
+`{"request_id", "execution_generation", "choice"}` to `POST /v1/runs/{run_id}/approval`
+(fetching `GET /v1/runs/{run_id}` first if `execution_generation` or `request_id` was omitted
+from the SSE frame). Disconnecting this native endpoint interrupts its executor; an approval is
+not a detach point. The generic runner continues heartbeating its held work.
 Pending state retains the session, exact request ID when supplied (`prompt_id`, `request_id`,
 `id` or `approval_id`), execution generation, run ID, command digest, runtime/profile and item scope.
 Unknown fields are not invented. Control identity is saved atomically as soon as observed,
-before waiting for the native decision. Progress does not echo command text. If observation
-ends without a terminal result, the identity stays pending across subsequent replies and
-session replacement attempts. The native UI authenticates the approving person.
+before waiting for a decision. If observation ends without a terminal result, the identity stays
+pending across subsequent replies and session replacement attempts.
 
 Current authoritative API reference:
 <https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server>.

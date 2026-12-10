@@ -91,7 +91,7 @@ def test_approval_read_timeout_keeps_identity_and_blocks_retry(tmp_path):
 
     gw.handle = handle
     first, _, _ = go(gw, env=settings)
-    assert first["outcome"] == "ask" and "native" in first["reply"]
+    assert first["outcome"] == "ask" and "iris" in first["reply"].lower()
     assert run_task.load_pending(settings, "it1")["request_id"] == "p1"
     second, _, _ = go(gw, env=settings)
     assert second["outcome"] == "ask" and len(gw.turns) == 1
@@ -185,7 +185,15 @@ def test_native_approval_keeps_observing_until_terminal(tmp_path, chat, terminal
     assert reached_after_approval and stream.closed
     assert not gw.settled and len(gw.turns) == 1
     assert any("approval" in line.get("note", "").lower() for line in lines)
-    assert "PRIVATE_FAKE_COMMAND" not in json.dumps(lines)
+    if chat:
+        assert "PRIVATE_FAKE_COMMAND" not in json.dumps(lines)
+    else:
+        assert any(
+            isinstance(line.get("approval"), dict)
+            and line["approval"].get("request_id") == "p1"
+            and line["approval"].get("command") == "PRIVATE_FAKE_COMMAND"
+            for line in lines
+        )
     assert out["outcome"] == (
         "done"
         if terminal == "run.completed"

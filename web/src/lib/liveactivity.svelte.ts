@@ -9,6 +9,18 @@ export interface LiveLine {
   text: string;
 }
 
+export type ApprovalChoice = 'once' | 'session' | 'deny';
+
+export interface LiveApproval {
+  request_id: string;
+  tool?: string | null;
+  command?: string | null;
+  description?: string | null;
+  choices: ApprovalChoice[];
+  at: string;
+  decided?: { choice: ApprovalChoice; by?: string | null; at: string } | null;
+}
+
 /** How far back the box scrolls (the server keeps the same number per run). */
 export const LIVE_KEEP = 60;
 
@@ -30,19 +42,27 @@ export function lineTime(at: string): string {
 
 class LiveActivity {
   lines = $state<Record<string, LiveLine[]>>({});
+  approvals = $state<Record<string, LiveApproval | null>>({});
 
   /** An `item.activity` message from the stream. */
   take(ev: { item_id?: string | null; after?: unknown }) {
-    const more = (ev.after as { lines?: LiveLine[] } | null)?.lines;
-    if (!ev.item_id || !Array.isArray(more)) return;
-    this.lines[ev.item_id] = mergeLines(this.lines[ev.item_id] ?? [], more);
+    if (!ev.item_id) return;
+    const after = ev.after as { lines?: LiveLine[]; approval?: LiveApproval | null } | null;
+    if (!after) return;
+    if (Array.isArray(after.lines)) {
+      this.lines[ev.item_id] = mergeLines(this.lines[ev.item_id] ?? [], after.lines);
+    }
+    if ('approval' in after) {
+      this.approvals[ev.item_id] = after.approval ?? null;
+    }
   }
 
-  /** The current run's lines so far, for a task opened while its agent works. */
+  /** The current run's lines and any pending approval so far, for a task opened mid-run. */
   async load(itemId: string) {
     try {
-      const got = await get<{ lines: LiveLine[] }>(`/work/${itemId}/activity`);
+      const got = await get<{ lines: LiveLine[]; approval?: LiveApproval | null }>(`/work/${itemId}/activity`);
       this.lines[itemId] = mergeLines(this.lines[itemId] ?? [], got.lines ?? []);
+      this.approvals[itemId] = got.approval ?? null;
     } catch {
       // the box fills from the stream instead
     }
@@ -51,6 +71,7 @@ class LiveActivity {
   /** The run is over: the next one starts an empty box. */
   clear(itemId: string) {
     if (itemId in this.lines) delete this.lines[itemId];
+    if (itemId in this.approvals) delete this.approvals[itemId];
   }
 }
 

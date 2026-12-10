@@ -28,6 +28,8 @@ KEEP = 60  # lines the live box shows (it scrolls back this far)
 LOG_KEEP = 400  # lines remembered per run, for the run log kept with its answer
 MAX_LINES = 20  # per post
 MAX_CHARS = 300  # per line
+APPROVAL_TEXT_MAX = 1000
+APPROVAL_CHOICES = ("once", "session", "deny")
 STALE = timedelta(hours=6)  # a run this quiet is over; its lines are dropped
 
 
@@ -45,11 +47,22 @@ def clean(lines: list[str]) -> list[str]:
     return out
 
 
+def _clean_approval_text(value: Any, limit: int = APPROVAL_TEXT_MAX) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
 class LiveActivity:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         # item id -> (run id, account id, last post, lines)
         self._runs: dict[str, tuple[str, str, datetime, deque[dict[str, str]]]] = {}
+        # item id -> (run id, account id, last post, approval prompt dict)
+        self._approvals: dict[str, tuple[str, str, datetime, dict[str, Any]]] = {}
 
     def add(
         self,
@@ -83,14 +96,109 @@ class LiveActivity:
         )
         return added
 
+    def set_approval(
+        self,
+        item_id: str,
+        account_id: str,
+        run_id: str,
+        approval: dict[str, Any] | None,
+        now: datetime | None = None,
+    ) -> dict[str, Any] | None:
+        """Publish or clear a pending runtime approval prompt for open boards."""
+        now = now or utcnow()
+        stamp = _stamp(now)
+        payload: dict[str, Any] | None = None
+        if approval is not None:
+            request_id = _clean_approval_text(approval.get("request_id"), 128)
+            if request_id:
+                raw_choices = approval.get("choices") or []
+                choices = [c for c in raw_choices if isinstance(c, str) and c in APPROVAL_CHOICES]
+                if not choices:
+                    choices = ["once", "deny"]
+                payload = {
+                    "request_id": request_id,
+                    "tool": _clean_approval_text(approval.get("tool"), 120),
+                    "command": _clean_approval_text(approval.get("command")),
+                    "description": _clean_approval_text(approval.get("description")),
+                    "choices": list(dict.fromkeys(choices)),
+                    "at": stamp,
+                    "decided": None,
+                }
+        with self._lock:
+            for key in [k for k, v in self._approvals.items() if now - v[2] > STALE]:
+                del self._approvals[key]
+            if payload is None:
+                self._approvals.pop(item_id, None)
+            else:
+                self._approvals[item_id] = (run_id, account_id, now, payload)
+        bus.publish_live(
+            {
+                "type": TYPE,
+                "item_id": item_id,
+                "subject_id": item_id,
+                "actor_id": account_id,
+                "at": stamp,
+                "after": {"approval": payload},
+            }
+        )
+        return payload
+
+    def resolve_approval(
+        self,
+        item_id: str,
+        request_id: str,
+        choice: str,
+        *,
+        by: str | None = None,
+        now: datetime | None = None,
+    ) -> None:
+        """Mark the matching pending approval as decided so open boards update at once."""
+        now = now or utcnow()
+        stamp = _stamp(now)
+        updated: dict[str, Any] | None = None
+        actor_id: str | None = None
+        with self._lock:
+            held = self._approvals.get(item_id)
+            if held is not None and held[3].get("request_id") == request_id:
+                updated = {**held[3], "decided": {"choice": choice, "by": by, "at": stamp}}
+                actor_id = held[1]
+                self._approvals[item_id] = (held[0], held[1], now, updated)
+        if updated is not None:
+            bus.publish_live(
+                {
+                    "type": TYPE,
+                    "item_id": item_id,
+                    "subject_id": item_id,
+                    "actor_id": actor_id,
+                    "at": stamp,
+                    "after": {"approval": updated},
+                }
+            )
+
     def lines(self, item_id: str, account_id: str | None = None) -> dict[str, Any]:
-        """The current run's lines, oldest first; none unless `account_id` (who works on the
-        task now) is the one that posted them."""
+        """The current run's lines and any pending approval, oldest first; none unless
+        `account_id` (who works on the task now) is the one that posted them."""
         with self._lock:
             held = self._runs.get(item_id)
-            if held is None or (account_id is not None and held[1] != account_id):
-                return {"by": None, "lines": []}
-            return {"by": held[1], "lines": list(held[3])[-KEEP:]}
+            ap = self._approvals.get(item_id)
+            lines = (
+                list(held[3])[-KEEP:]
+                if held is not None and (account_id is None or held[1] == account_id)
+                else []
+            )
+            approval = (
+                ap[3] if ap is not None and (account_id is None or ap[1] == account_id) else None
+            )
+            by = (
+                held[1]
+                if held is not None and (account_id is None or held[1] == account_id)
+                else (
+                    ap[1]
+                    if ap is not None and (account_id is None or ap[1] == account_id)
+                    else None
+                )
+            )
+            return {"by": by, "lines": lines, "approval": approval}
 
     def run_lines(self, item_id: str, account_id: str) -> list[dict[str, str]]:
         """Every line remembered of the account's run on the task, oldest first."""
@@ -101,10 +209,12 @@ class LiveActivity:
     def clear(self, item_id: str) -> None:
         with self._lock:
             self._runs.pop(item_id, None)
+            self._approvals.pop(item_id, None)
 
     def reset(self) -> None:
         with self._lock:
             self._runs.clear()
+            self._approvals.clear()
 
 
 live = LiveActivity()

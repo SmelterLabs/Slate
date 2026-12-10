@@ -2,7 +2,7 @@
 
 # REST reference
 
-246 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+248 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
@@ -12,7 +12,7 @@
 - [permissions](#permissions) (11)
 - [sections](#sections) (4)
 - [lists](#lists) (5)
-- [items](#items) (24)
+- [items](#items) (25)
 - [comments](#comments) (11)
 - [checklists](#checklists) (7)
 - [attachments](#attachments) (5)
@@ -27,7 +27,7 @@
 - [batch](#batch) (1)
 - [agents](#agents) (2)
 - [checkin](#checkin) (2)
-- [work](#work) (15)
+- [work](#work) (16)
 - [automations](#automations) (10)
 - [reminders](#reminders) (12)
 - [docs](#docs) (40)
@@ -614,6 +614,15 @@ Scope: `write` · MCP: `slate_item stop`
 
 Stop: ask the agent working on the item to stop what it is doing. Records `item.stop_requested` (`after.for` = the account running it), which reaches its runner at once; the run ends when the agent finishes it (answered, saying where it stopped), and a reply or Run now carries on. Pressing it again during the same run returns the first request. 409 when no agent is working on the item.
 
+- Returns: `202` [slate__api__schemas__EventOut](#slate__api__schemas__eventout)
+
+### `POST /items/{item_id}/approval`
+
+Scope: `write`
+
+Approve or deny a pending command approval for the agent working on the item. Only workspace members (not agents or guests) may call this. Records `item.approval_decided` (`after.for`, `request_id`, `choice`), which reaches its runner at once via `control` and the next heartbeat. 409 when no agent is working on the item.
+
+- Body: `ApprovalDecisionIn`: `request_id`\*, `choice`\*
 - Returns: `202` [slate__api__schemas__EventOut](#slate__api__schemas__eventout)
 
 ### `GET /items/{item_id}/brief`
@@ -1378,6 +1387,15 @@ Scope: `write` · MCP: `slate_work activity`
 Say what you are doing on a task you hold, as it happens: the task window shows the lines in a small box while you work. They are not stored and not history (no event, no comment); the last 60 of the current run are kept in memory for a board that opens the task mid-run, and a new run starts over. Send a few lines at a time, not one request per line. 409 means you do not hold the task.
 
 - Body: `LiveActivityIn`: `run_id`, `lines`\*
+- Returns: `204`
+
+### `POST /work/{item_id}/approval`
+
+Scope: `write`
+
+Publish or clear a pending runtime approval prompt for a task you hold: open task windows show an inline approval card in the card chat and send the person's choice back via `POST /items/{id}/approval` (delivered on the agent stream and next heartbeat). Pass `approval: null` to clear once resolved. 409 means you do not hold the task.
+
+- Body: `LiveApprovalIn`: `run_id`, `approval`
 - Returns: `204`
 
 ### `GET /work/{item_id}/activity`
@@ -2418,11 +2436,11 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### HeartbeatOut
 
-`run_id`: string?, `item_id`: string, `account_id`: string, `claimed_at`: date-time, `until`: date-time, `state`: `working` \| `expired`, `stop`: StopOut?, `messages`: [CommentOut]
+`run_id`: string?, `item_id`: string, `account_id`: string, `claimed_at`: date-time, `until`: date-time, `state`: `working` \| `expired`, `stop`: StopOut?, `messages`: [CommentOut], `approvals`: [ApprovalDecisionOut]
 
 ### LiveActivityOut
 
-`by`: string?, `lines`: [LiveLine]
+`by`: string?, `lines`: [LiveLine], `approval`: ApprovalPromptOut?
 
 ### FinishOut
 

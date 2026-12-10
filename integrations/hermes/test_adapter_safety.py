@@ -49,7 +49,7 @@ def test_pending_approval_never_turns_card_words_into_authorization(tmp_path, ki
     }
     out, _, _ = go(gw, task=task, env=settings)
     assert out["outcome"] == "ask" and "waiting_on" not in out
-    assert "native" in out["reply"].lower() and "FAKE_COMMAND" not in str(out)
+    assert "iris" in out["reply"].lower() and "FAKE_COMMAND" not in str(out)
     assert gw.settled == [] and gw.turns == [] and gw.created == []
     assert out["thread"]["ref"] == "sess-old"
     assert run_task.load_pending(settings, "it1") == pending
@@ -260,7 +260,8 @@ def test_readable_capabilities_claim_only_the_control_they_have(
     assert adapter.CAPABILITIES["work_kinds"] == work_kinds
     assert adapter.CAPABILITIES["resume"] == resume
     assert adapter.CAPABILITIES["remote_stop"] is remote_stop
-    assert adapter.CAPABILITIES["approvals"] == "native-ui-only"
+    expected_approvals = "inline-and-native" if adapter is run_task else "native-ui-only"
+    assert adapter.CAPABILITIES["approvals"] == expected_approvals
 
 
 @pytest.mark.parametrize("bad", ["not-json", "[]", '"broken"'])

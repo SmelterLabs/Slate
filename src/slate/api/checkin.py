@@ -258,7 +258,10 @@ def _judge(
             item_id
             and not own
             and (
-                (payload["type"] == work.STOP_TYPE and me.id in (after.get("for") or []))
+                (
+                    payload["type"] in (work.STOP_TYPE, work.APPROVAL_DECIDED_TYPE)
+                    and me.id in (after.get("for") or [])
+                )
                 or (
                     payload["type"] == "comment.assigned"
                     and after.get("assignee_id") == me.id
