@@ -440,6 +440,10 @@ More detail: [shared-project collaboration](docs/shared-project-collaboration.md
 
 If a job fails three runs in a row you get a notification, and another when it works again. Anyone who can reach the server can read the short verdict at `/health`. The numbers start over when Slate restarts.
 
+## Updates
+
+**Updates** in **Settings** (`#/settings/updates`, owners and admins) shows the installed build, lets you switch between **Stable releases** (the default, tracking versioned GitHub Releases) and **Main branch** (every merged commit), and checks for newer builds. When an update is ready, an **Update** button also appears in the upper-right banner for owners and admins. On servers with the host updater helper enabled (`SLATE_UPDATER_URL` and `SLATE_UPDATER_TOKEN` in `.env`, installed by `deploy/server/deploy.sh`), **Update now** backs up the database, pulls the new build, restarts Slate and reloads the board. Otherwise, the panel gives a one-line command to copy and run on your host.
+
 ## Connecting agents
 
 **Start here:** [Connect your own agent](docs/connect-your-agent.md) walks through **Agents → Add my agent**. Choose local execution (a runner on your computer), MCP or API access, or manual hand-off; they are different connections, and a token alone does not make an agent available to run. The connection panel tells apart an unused code, connected credentials, a passed agent test, an offline computer and a setup problem.

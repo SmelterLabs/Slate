@@ -1,0 +1,68 @@
+# Publish pre-built Docker images to GitHub Container Registry (ghcr.io).
+# - Push to main: publishes `:main` and `:sha-<short>`
+# - Push a `v*` tag (a GitHub Release): publishes `:<tag>`, `:latest` and `:stable`
+name: docker
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository_owner != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Log in to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Build and push image
+        env:
+          REPO: ${{ github.repository }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')"
+          SHORT="${SHA:0:8}"
+          REV="$(git rev-list --count HEAD)"
+
+          TAGS=(-t "${IMAGE}:sha-${SHORT}")
+          if [ "$REF_TYPE" = "tag" ]; then
+            TAGS+=(-t "${IMAGE}:${REF_NAME}" -t "${IMAGE}:latest" -t "${IMAGE}:stable")
+            CLEAN="${REF_NAME#v}"
+            if [ "$CLEAN" != "$REF_NAME" ]; then
+              TAGS+=(-t "${IMAGE}:${CLEAN}")
+            fi
+          elif [ "$REF_NAME" = "main" ]; then
+            TAGS+=(-t "${IMAGE}:main")
+          fi
+
+          docker buildx build \
+            --platform linux/amd64 \
+            --build-arg "SLATE_REV=${REV}" \
+            --build-arg "SLATE_COMMIT=${SHORT}" \
+            --label "org.opencontainers.image.source=https://github.com/${REPO}" \
+            --label "org.opencontainers.image.revision=${SHA}" \
+            "${TAGS[@]}" \
+            --push \
+            .

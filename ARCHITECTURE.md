@@ -92,6 +92,7 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 | `service/chat_files.py` | Files on chat messages: upload to a channel, send with a message, read where the message is read (`docs/chat.md`, "Files on messages"). |
 | `service/doc_pages.py`, `doc_files.py`, `doc_threads.py` | Page and drawer trees, versions, links and views; uploads, file revisions and text extraction; discussion, review and file comparison (`docs/docs-and-files.md`). |
 | `service/health.py` | The health report. |
+| `service/updates.py` | Self-update checks (`stable` GitHub Releases or `main` branch, cached 6 h) and optional one-click updates through the host updater helper (`scripts/slate_updater.py`). |
 | `api/auth.py`, `api/schemas.py`, `api/uploads.py`, `api/longpoll.py` | `require(scope)` and the `Auth` aliases; the core request/response models and the text-field limits; the app-wide request body cap (`BodyLimit`), counted raw upload bodies, and `file_response`, the safe response every stored file is served with; the long-poll helpers. |
 | `api/*.py` (the rest) | One router per resource: accounts, connections, collaboration, permissions, sections, lists, items, comments, checklists, attachments, tags, today, views, favorites, inbox, chat, links, stats, batch, agents, checkin, work, automations, reminders, docs, doc_comments, data (export, backup, empty trash), health, search, settings (workspace inbox, AI settings, agent deny-list); plus `events` and `recurrences`. |
 

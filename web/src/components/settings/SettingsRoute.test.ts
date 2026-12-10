@@ -12,6 +12,7 @@ describe('settings route', () => {
   it('reads the category, and opens Appearance when none or an unknown one is named', () => {
     expect(settingsCategoryOf('#/settings')).toBe('appearance');
     expect(settingsCategoryOf('#/settings/tags')).toBe('tags');
+    expect(settingsCategoryOf('#/settings/updates')).toBe('updates');
     expect(settingsCategoryOf('#/settings/notifications?x=1')).toBe('notifications');
     expect(settingsCategoryOf('#/settings/nonsense')).toBe('appearance');
   });

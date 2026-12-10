@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from slate.api.auth import AdminAuth, DbSession
 from slate.db import release
-from slate.service import agent_rules, ai_settings, aiadd, lists, reports
+from slate.service import agent_rules, ai_settings, aiadd, lists, reports, updates
 
 router = APIRouter(tags=["settings"])
 
@@ -260,3 +260,77 @@ async def complete_ai_oauth(body: OAuthCompleteIn, auth: AdminAuth, session: DbS
 def disconnect_ai_oauth(auth: AdminAuth, session: DbSession) -> Any:
     """Disconnect and delete stored ChatGPT OAuth credentials."""
     return ai_settings.oauth_disconnect(session, auth.actor)
+
+
+class UpdateChannelIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    channel: Literal["stable", "main"] = Field(
+        description="Update channel: 'stable' tracks GitHub Releases; 'main' tracks the main branch"
+    )
+
+
+class UpdateApplyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ref: str | None = Field(
+        default=None,
+        max_length=120,
+        description="Optional tag or branch to update to (defaults to the channel's latest)",
+    )
+
+
+class UpdateStatusOut(BaseModel):
+    enabled: bool
+    channel: Literal["stable", "main"]
+    current_version: str
+    current_rev: str
+    current_commit: str | None
+    available: bool
+    latest_version: str | None
+    latest_title: str | None
+    notes_md: str | None
+    release_url: str | None
+    published_at: str | None
+    checked_at: str | None
+    error: str | None
+    updater_configured: bool
+    updater_status: dict[str, Any] | None
+    target_ref: str | None
+    manual_command: str
+
+
+@router.get("/settings/updates", response_model=UpdateStatusOut)
+async def get_update_status(_: AdminAuth, session: DbSession) -> Any:
+    """Read the workspace's update channel and whether a newer Slate build is available (admin)."""
+    ch = updates.channel(session)
+    release(session)
+    return await run_in_threadpool(updates.status, ch)
+
+
+@router.put("/settings/updates", response_model=UpdateStatusOut)
+async def set_update_channel(body: UpdateChannelIn, auth: AdminAuth, session: DbSession) -> Any:
+    """Switch the workspace's update channel between `stable` releases and `main` (admin person)."""
+    ch = updates.set_channel(session, auth.actor, body.channel)
+    release(session)
+    return await run_in_threadpool(updates.status, ch, force=True)
+
+
+@router.post("/settings/updates/check", response_model=UpdateStatusOut)
+async def check_updates_now(_: AdminAuth, session: DbSession) -> Any:
+    """Bypass the cache and check GitHub for a newer Slate build right now (admin)."""
+    ch = updates.channel(session)
+    release(session)
+    return await run_in_threadpool(updates.status, ch, force=True)
+
+
+@router.post("/settings/updates/apply")
+async def apply_update_now(
+    auth: AdminAuth, session: DbSession, body: UpdateApplyIn | None = None
+) -> dict[str, Any]:
+    """Trigger the host-side updater helper to back up, pull and restart Slate (admin person)."""
+    updates.require_admin_person(session, auth.actor)
+    ch = updates.channel(session)
+    ref = body.ref if body else None
+    release(session)
+    return await run_in_threadpool(updates.apply_update, ch, ref)

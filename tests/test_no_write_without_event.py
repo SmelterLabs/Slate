@@ -47,6 +47,7 @@ from slate.service import (
     sections,
     tags,
     trash,
+    updates,
     views,
     watchers,
     work,
@@ -136,6 +137,13 @@ READS = {
     "slate.service.tags": {"normalize", "list_tags", "get_tag", "usage_counts"},
     # The deny-list check runs inside every change (core.Change); it only reads.
     "slate.service.agent_rules": {"denied", "view", "covering", "check", "check_read"},
+    "slate.service.updates": {
+        "clear_cache",
+        "require_admin_person",
+        "channel",
+        "status",
+        "apply_update",
+    },
     "slate.service.links": {"links_of", "blocked_item_ids"},
     # Builds item views it is missing with items.views(); writes only its in-memory cache.
     "slate.service.item_cache": {"render", "warm", "trim"},
@@ -1101,6 +1109,9 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         # tests/test_ai_settings.py.
         "oauth_complete": None,
         "oauth_disconnect": lambda db, a, p: ai_settings.oauth_disconnect(db, a),
+    },
+    "slate.service.updates": {
+        "set_channel": lambda db, a, p: updates.set_channel(db, a, "main"),
     },
     "slate.service.recurrences": {
         "create_recurrence": lambda db, a, p: _rule(db, a),

@@ -12,6 +12,8 @@
   import ChatPanel from './components/chat/ChatPanel.svelte';
   import { board, scopeKey } from './lib/store.svelte';
   import { checkForNewBuild } from './lib/freshness';
+  import { updates } from './lib/updates.svelte';
+  import UpdateButton from './components/UpdateButton.svelte';
   import { takeInvitation } from './lib/collaboration';
   import { takeShare } from './lib/share';
   import { share } from './lib/share.svelte';
@@ -152,6 +154,7 @@
   // deploy restarts the server) and when the tab is shown again (lib/freshness.ts).
   $effect(() => {
     if (board.conn === 'live') untrack(() => void checkForNewBuild());
+    if (board.ready && board.canManage) untrack(() => void updates.load());
   });
   $effect(() => {
     const onShow = () => {
@@ -394,6 +397,7 @@
         <span class="brand">Slate</span>
         <span class="where">{page === 'home' ? 'My Work' : page === 'inbox' ? 'Inbox' : page === 'agents' ? 'Agents' : page === 'docs' ? 'Docs' : page === 'archive' ? 'Archive' : page === 'chat' ? 'Chat' : page === 'members' ? 'Members' : page === 'audit' ? 'Audit log' : page === 'health' ? 'Health' : page === 'settings' ? 'Settings' : where}</span>
         <button class="icon top-search" aria-label="Search" onclick={() => (palette = true)}><Icon name="search" size={18} /></button>
+        <UpdateButton mode="mobile" />
         <NeedsBadge mode="top" />
         <AgentChatButton cls="top-agent" />
         <a class="icon top-inbox" href="#/inbox" aria-label="Inbox{inbox.unread ? `, ${inbox.unread} unread` : ''}"
@@ -421,6 +425,9 @@
       {#if board.ready && !kiosk}
         <div class="page-search-row">
           <SearchBar onsearch={() => (palette = true)} />
+          <div class="page-search-row-right">
+            <UpdateButton mode="desktop" />
+          </div>
         </div>
       {/if}
       {#if !board.ready && slow}

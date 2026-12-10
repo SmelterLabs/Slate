@@ -319,8 +319,8 @@ EVENT_DOCS: dict[str, str] = {
     "push.subscribed": "A device subscribed to Web Push notifications.",
     "push.unsubscribed": "A device unsubscribed from push.",
     "push.expired": "A push subscription was dropped after the push service refused it.",
-    "settings.changed": "A workspace setting changed. `field` is its key "
-    "(`agents.denied`, `agents.hold_done`, `inbox_list_id`, or `ai.config`), and "
+    "settings.changed": "A workspace setting changed. `field` is its key (`agents.denied`, "
+    "`agents.hold_done`, `inbox_list_id`, `ai.config`, or `updates.channel`), and "
     "`before`/`after` are its values.",
 }
 
@@ -337,6 +337,7 @@ _NOT_EVENTS = {
     "agents.denied",  # agent_rules.KEY, a workspace_settings key
     "agents.hold_done",  # reports.HOLD_DONE_KEY, a workspace_settings key
     "ai.config",  # ai_settings.KEY, a workspace_settings key
+    "updates.channel",  # updates.CHANNEL_KEY, a workspace_settings key
     "models_cache.json",  # local CLI model cache filename
 }
 

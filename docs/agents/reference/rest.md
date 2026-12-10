@@ -2,7 +2,7 @@
 
 # REST reference
 
-248 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+252 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
@@ -34,7 +34,7 @@
 - [data](#data) (3)
 - [health](#health) (1)
 - [search](#search) (1)
-- [settings](#settings) (13)
+- [settings](#settings) (17)
 - [events](#events) (3)
 - [recurrences](#recurrences) (10)
 
@@ -2110,6 +2110,40 @@ Disconnect and delete stored ChatGPT OAuth credentials.
 
 - Returns: `200` [AiSettingsOut](#aisettingsout)
 
+### `GET /settings/updates`
+
+Scope: `admin`
+
+Read the workspace's update channel and whether a newer Slate build is available (admin).
+
+- Returns: `200` [UpdateStatusOut](#updatestatusout)
+
+### `PUT /settings/updates`
+
+Scope: `admin`
+
+Switch the workspace's update channel between `stable` releases and `main` (admin person).
+
+- Body: `UpdateChannelIn`: `channel`\*
+- Returns: `200` [UpdateStatusOut](#updatestatusout)
+
+### `POST /settings/updates/check`
+
+Scope: `admin`
+
+Bypass the cache and check GitHub for a newer Slate build right now (admin).
+
+- Returns: `200` [UpdateStatusOut](#updatestatusout)
+
+### `POST /settings/updates/apply`
+
+Scope: `admin`
+
+Trigger the host-side updater helper to back up, pull and restart Slate (admin person).
+
+- Body: JSON (see `/openapi.json`)
+- Returns: `200`
+
 ## events
 
 ### `GET /events`
@@ -2585,6 +2619,10 @@ The fields of each response above (see `/openapi.json` for types).
 ### OAuthStartOut
 
 `authorize_url`: string, `state`: string, `redirect_uri`: string
+
+### UpdateStatusOut
+
+`enabled`: boolean, `channel`: `stable` \| `main`, `current_version`: string, `current_rev`: string, `current_commit`: string?, `available`: boolean, `latest_version`: string?, `latest_title`: string?, `notes_md`: string?, `release_url`: string?, `published_at`: string?, `checked_at`: string?, `error`: string?, `updater_configured`: boolean, `updater_status`: object?, `target_ref`: string?, `manual_command`: string
 
 ### EventPage
 
