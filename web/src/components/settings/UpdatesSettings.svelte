@@ -37,15 +37,12 @@
     <section class="upd-card" aria-label="Current version">
       <div class="upd-row">
         <div>
-          <div class="upd-k">Installed build</div>
+          <div class="upd-k">Installed version</div>
           <div class="upd-v">
-            <strong>v{s.current_version}</strong>
-            {#if s.current_rev && s.current_rev !== 'dev'}
-              <span class="muted">· r{s.current_rev}</span>
-            {/if}
-            {#if s.current_commit}
-              <code class="upd-sha">{s.current_commit}</code>
-            {/if}
+            <strong>Slate {s.display_version}</strong>
+            <span class="muted small">
+              · {s.channel === 'main' ? 'Main channel' : 'Stable channel'}
+            </span>
           </div>
         </div>
         <button
@@ -69,7 +66,11 @@
         <div class="upd-banner">
           <div class="upd-banner-head">
             <strong>
-              New version available: {s.latest_version}
+              {#if s.channel === 'main' && typeof s.commits_behind === 'number' && s.commits_behind > 0}
+                {s.commits_behind} commit{s.commits_behind === 1 ? '' : 's'} behind main ({s.latest_version})
+              {:else}
+                New version available: {s.latest_version}
+              {/if}
             </strong>
             {#if s.release_url}
               <a href={s.release_url} target="_blank" rel="noopener noreferrer">View on GitHub</a>
@@ -89,11 +90,11 @@
             </div>
           {:else if s.updater_configured}
             <div class="upd-actions">
-              <button type="button" class="primary" onclick={() => void updates.apply()}>
+              <button type="button" class="primary" onclick={() => void updates.openDialog()}>
                 <Icon name="download" size={14} />
                 <span>Update now</span>
               </button>
-              <span class="muted small">Takes a database backup automatically before restarting.</span>
+              <span class="muted small">Opens a confirmation summary before backing up and restarting.</span>
             </div>
           {:else}
             <div class="upd-cmd-box">
@@ -199,13 +200,6 @@
     align-items: center;
     gap: 6px;
     font-size: 15px;
-  }
-  .upd-sha {
-    font-size: 12px;
-    padding: 2px 6px;
-    border-radius: 6px;
-    background: var(--bg);
-    border: 1px solid var(--line);
   }
   .upd-banner {
     padding: 12px;

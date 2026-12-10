@@ -45,9 +45,11 @@ jobs:
           IMAGE="ghcr.io/$(printf '%s' "$REPO" | tr '[:upper:]' '[:lower:]')"
           SHORT="${SHA:0:8}"
           REV="$(git rev-list --count HEAD)"
+          AHEAD="$(git describe --tags --match 'v*' --long 2>/dev/null | awk -F- '{print $(NF-1)}' || true)"
 
           TAGS=(-t "${IMAGE}:sha-${SHORT}")
           if [ "$REF_TYPE" = "tag" ]; then
+            AHEAD="0"
             TAGS+=(-t "${IMAGE}:${REF_NAME}" -t "${IMAGE}:latest" -t "${IMAGE}:stable")
             CLEAN="${REF_NAME#v}"
             if [ "$CLEAN" != "$REF_NAME" ]; then
@@ -61,6 +63,7 @@ jobs:
             --platform linux/amd64 \
             --build-arg "SLATE_REV=${REV}" \
             --build-arg "SLATE_COMMIT=${SHORT}" \
+            --build-arg "SLATE_COMMITS_AHEAD=${AHEAD}" \
             --label "org.opencontainers.image.source=https://github.com/${REPO}" \
             --label "org.opencontainers.image.revision=${SHA}" \
             "${TAGS[@]}" \
