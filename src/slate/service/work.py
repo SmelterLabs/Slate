@@ -695,9 +695,7 @@ def decide_approval(
             item_id=item.id,
             after={"for": [row.account_id], "request_id": req, "choice": choice},
         )
-    liveactivity.live.resolve_approval(
-        item.id, req, choice, by=actor_account.handle, now=now
-    )
+    liveactivity.live.resolve_approval(item.id, req, choice, by=actor_account.handle, now=now)
     return event
 
 

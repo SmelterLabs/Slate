@@ -720,9 +720,7 @@ class Control:
             if req:
                 self.pending_approvals[str(req)] = {
                     "request_id": str(req),
-                    "execution_generation": _valid_generation(
-                        approval.get("execution_generation")
-                    ),
+                    "execution_generation": _valid_generation(approval.get("execution_generation")),
                 }
                 self.act()
 

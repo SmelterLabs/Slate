@@ -112,9 +112,7 @@ class LiveActivity:
             request_id = _clean_approval_text(approval.get("request_id"), 128)
             if request_id:
                 raw_choices = approval.get("choices") or []
-                choices = [
-                    c for c in raw_choices if isinstance(c, str) and c in APPROVAL_CHOICES
-                ]
+                choices = [c for c in raw_choices if isinstance(c, str) and c in APPROVAL_CHOICES]
                 if not choices:
                     choices = ["once", "deny"]
                 payload = {
