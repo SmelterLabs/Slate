@@ -966,14 +966,22 @@ class Runner:
     ) -> tuple[dict[str, Any], dict[str, Any] | None]:
         """`later` needs a due time still to come. Without one it is sent as `answered`.
         A `later` that still looks open keeps a same-proof `answered` body for a 422: the
-        server is the judge of a date-only run time, and that refusal must not wait on anyone."""
+        server is the judge of a date-only run time, and that refusal must not wait on anyone.
+        The due time is read from the card now, not from the take: an agent that moved it
+        during the run (the usual way to schedule its next check) ends `later` as it meant."""
         if body.get("outcome") != "later":
             return body, None
         said = str(body.get("reply") or body.get("note") or "").strip()
         answered = {k: v for k, v in body.items() if k not in ("waiting_on", "note")}
         answered["outcome"] = "answered"
         answered["reply"] = said or "No due time is still to come."
-        due = (task.get("item") or {}).get("due_at")
+        item = task.get("item") or {}
+        due = item.get("due_at")
+        if item.get("id"):
+            try:
+                due = (self.call("GET", f"/items/{item['id']}") or {}).get("due_at")
+            except (SlateHTTPError, httpx.HTTPError) as exc:
+                self.log(f"{item['id']}: reading the current due time failed: {exc}")
         still = False
         if isinstance(due, str) and due:
             try:

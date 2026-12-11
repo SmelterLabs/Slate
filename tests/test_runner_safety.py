@@ -308,7 +308,7 @@ def test_drain_closes_admission_but_never_kills_existing_work(
         worker.join(5)
 
 
-def _later_run(client, alex, todo, make_account, tmp_path, monkeypatch, due_at=None):
+def _later_run(client, alex, todo, make_account, tmp_path, monkeypatch, due_at=None, moved_to=None):
     import slate_runner
 
     _, h = make_account("agent")
@@ -321,6 +321,9 @@ def _later_run(client, alex, todo, make_account, tmp_path, monkeypatch, due_at=N
         assert client.post(f"/api/v1/items/{item['id']}/run", headers=alex).status_code == 202
     runner = _runner(client, h, tmp_path)
     task = runner.take(item["id"])
+    if moved_to:  # the agent schedules its next check during the run
+        moved = client.patch(f"/api/v1/items/{item['id']}", json={"due_at": moved_to}, headers=h)
+        assert moved.status_code == 200, moved.text
     child = Child()
     child.stdout = io.StringIO('{"outcome":"later","reply":"Posting at the due time."}\n')
     child.finish()
@@ -340,6 +343,21 @@ def test_runner_delivers_later(client, alex, todo, make_account, tmp_path, monke
     assert "waiting_on" not in saved
     assert view["agent"] is None and view["waiting_on_account_id"] is None
     assert view["completed_at"] is None
+
+
+def test_runner_delivers_later_when_the_run_moved_the_due_time(
+    client, alex, todo, make_account, tmp_path, monkeypatch
+):
+    """Taken with no due time still to come, then the agent sets the next one during the
+    run: the finish is `later`, read against the card as it is now, not as it was taken."""
+    from datetime import UTC, datetime, timedelta
+
+    moved = (datetime.now(UTC) + timedelta(hours=12)).isoformat()
+    outcome, view, saved = _later_run(
+        client, alex, todo, make_account, tmp_path, monkeypatch, moved_to=moved
+    )
+    assert outcome == "later" and saved["outcome"] == "later"
+    assert view["agent"] is None and view["completed_at"] is None
 
 
 def test_runner_sends_later_without_a_due_time_as_answered(
