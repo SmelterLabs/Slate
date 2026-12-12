@@ -154,6 +154,42 @@ test('My Work shows my tasks by due date', async ({ page }) => {
   await expect.poll(async () => (await api<{ status: { kind: string } }>('GET', `/items/${id}`)).status.kind).not.toBe('done');
 });
 
+test('keyboard shortcut does not complete a card after navigating away or leaving hover', async ({ page }) => {
+  const listId = await scratch('StaleFocus');
+  const item = await api<Item>('POST', '/items', { list_id: listId, title: 'Check delivery' });
+  await signedIn(page, `/#/list/${listId}`, { ready: true });
+  const card = page.locator(`[data-item="${item.id}"]`);
+  await expect(card).toBeVisible();
+
+  // Hover then navigate to My Work (where the unassigned task is not shown): `e` must do nothing.
+  await card.hover();
+  await page.keyboard.press('g');
+  await page.keyboard.press('h');
+  await expect(page.getByRole('region', { name: 'My Work' })).toBeVisible();
+  await expect(page.getByText('Check delivery')).toHaveCount(0);
+  await page.mouse.move(1, 1);
+  await page.keyboard.press('e');
+  await page.waitForTimeout(250);
+  expect((await api<{ status: { kind: string } }>('GET', `/items/${item.id}`)).status.kind).toBe('open');
+
+  // Back on the list: hover then move the pointer off the card; `e` must still do nothing.
+  await page.goto(`/#/list/${listId}`);
+  await expect(card).toBeVisible();
+  await card.hover();
+  await page.mouse.move(1, 1);
+  await page.keyboard.press('e');
+  await page.waitForTimeout(250);
+  expect((await api<{ status: { kind: string } }>('GET', `/items/${item.id}`)).status.kind).toBe('open');
+
+  // Opening the task intentionally and pressing `e` still completes it.
+  await card.click();
+  await expect(page.getByRole('dialog', { name: /Check delivery/ })).toBeVisible();
+  const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().endsWith(`/items/${item.id}`));
+  await page.keyboard.press('e');
+  await saved;
+  await expect.poll(async () => (await api<{ status: { kind: string } }>('GET', `/items/${item.id}`)).status.kind).toBe('done');
+});
+
 test('put away from the task window can be undone from the toast', async ({ page }) => {
   const listId = await scratch('Undo');
   const item = await api<Item>('POST', '/items', { list_id: listId, title: 'Keep me' });

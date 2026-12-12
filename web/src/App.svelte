@@ -55,6 +55,7 @@
 
   // The URL names the scope and view: it survives a reload, and the back button works.
   function readHash() {
+    board.focusId = null;
     if (location.hash.startsWith('#/invite?')) invitation = takeInvitation();
     // The phone's share sheet (`/?title=…&url=…`, manifest share_target) or `#/share?…`: read
     // it into a quick-add draft, strip it from the address and land where quick add is.
@@ -283,6 +284,18 @@
     next.scrollIntoView({ block: 'nearest' });
   }
 
+  /** The hovered or j/k-focused task, only while it is still rendered and visible on this page. */
+  function focusedItemId(): string | null {
+    const id = board.focusId;
+    if (!id) return null;
+    const el = [...document.querySelectorAll<HTMLElement>('main [data-item]')].find(
+      (node) => node.dataset.item === id && node.offsetParent,
+    );
+    if (el) return id;
+    board.focusId = null;
+    return null;
+  }
+
   // `g` then a letter jumps: g h My Work, g i Inbox, g e Everything.
   let chord = 0;
 
@@ -323,7 +336,7 @@
     }
     chord = 0;
     // With the task window open, only the keys about that task act; the board behind stays put.
-    if (board.openId && !['e', 's', 't', 'g', '?'].includes(e.key)) return;
+    if (board.openId && !['e', 's', 'g', '?'].includes(e.key)) return;
     switch (e.key) {
       case 'g':
         chord = Date.now();
@@ -334,16 +347,20 @@
       case 'k':
         e.preventDefault();
         return step(-1);
-      case 'Enter':
-        if (board.focusId && !board.openId && document.activeElement === document.body) {
+      case 'Enter': {
+        const id = !board.openId && document.activeElement === document.body ? focusedItemId() : null;
+        if (id) {
           e.preventDefault();
-          void board.open(board.focusId);
+          void board.open(id);
         }
         return;
-      case 'e':
+      }
+      case 'e': {
         // Done: complete the open task, or the one under the pointer or the j/k cursor.
-        if (board.openId ?? board.focusId) void board.toggleComplete((board.openId ?? board.focusId)!);
+        const id = board.openId ?? focusedItemId();
+        if (id) void board.toggleComplete(id);
         return;
+      }
       case '/':
         e.preventDefault();
         if (document.getElementById('view-search')) {
@@ -363,12 +380,14 @@
         e.preventDefault();
         document.getElementById('filter-btn')?.click();
         return;
-      case 'x':
-        if (board.focusId) board.toggleSelect(board.focusId);
+      case 'x': {
+        const id = focusedItemId();
+        if (id) board.toggleSelect(id);
         return;
+      }
       case 's': {
         // Star: pin the open task, or the card under the pointer, to the favorites bar.
-        const id = board.openId ?? board.focusId;
+        const id = board.openId ?? focusedItemId();
         if (id) void board.toggleFavorite('item', id);
         return;
       }

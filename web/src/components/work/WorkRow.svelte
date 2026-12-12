@@ -40,6 +40,11 @@
     class="work-title"
     onclick={() => board.open(item.id)}
     onmouseenter={() => (board.focusId = item.id)}
+    onmouseleave={(e) => {
+      if (board.focusId === item.id && !e.currentTarget.closest('[data-item]')?.classList.contains('kb-focus')) {
+        board.focusId = null;
+      }
+    }}
   >
     {#if item.priority && item.priority !== 'normal'}
       <span class="work-prio prio-{item.priority}" title="{priorityLong(item.priority)}"></span>
