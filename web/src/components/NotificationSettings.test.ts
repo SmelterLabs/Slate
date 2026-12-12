@@ -113,6 +113,58 @@ it('reports invalid or empty settings and restores the saved inputs', async () =
   }
 });
 
+it('preserves API-only notification reasons when toggling grid checkboxes', async () => {
+  let saved: Prefs = {
+    push_reasons: ['archived', 'moved', 'reply'],
+    email_reasons: ['archived', 'moved'],
+    email_to: 'alex@example.com',
+  };
+  patch.mockImplementation(async (_path: string, changes: Prefs) => {
+    saved = { ...saved, ...changes };
+    if (board.me) board.me.prefs = structuredClone(saved);
+    return structuredClone(saved);
+  });
+  board.me = {
+    account: { id: 'P1', handle: 'alex', display_name: 'Alex', kind: 'person' },
+    token_id: 'T1',
+    scopes: ['write'],
+    email: true,
+    prefs: structuredClone(saved),
+  };
+  const target = document.createElement('div');
+  document.body.appendChild(target);
+  const app = mount(NotificationSettings, { target });
+
+  const toggle = async (label: string, checked: boolean) => {
+    const box = target.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+    box.checked = checked;
+    box.dispatchEvent(new Event('change', { bubbles: true }));
+    await Promise.resolve();
+    flushSync();
+  };
+
+  try {
+    const messagesPush = target.querySelector<HTMLInputElement>('input[aria-label="Replies, comments and chat: toast / push"]')!;
+    expect(messagesPush.indeterminate).toBe(true);
+
+    await toggle("I'm mentioned or asked something: toast / push", true);
+    expect(saved.push_reasons).toEqual(expect.arrayContaining(['mention', 'reply', 'archived', 'moved']));
+
+    await toggle("I'm mentioned or asked something: toast / push", false);
+    expect(saved.push_reasons).toEqual(expect.arrayContaining(['reply', 'archived', 'moved']));
+    expect(saved.push_reasons).not.toContain('mention');
+
+    await toggle('Replies, comments and chat: toast / push', true);
+    expect(saved.push_reasons).toEqual(expect.arrayContaining(['reply', 'comment', 'chat', 'archived', 'moved']));
+
+    await toggle("I'm mentioned or asked something: email", true);
+    expect(saved.email_reasons).toEqual(expect.arrayContaining(['mention', 'archived', 'moved']));
+  } finally {
+    await unmount(app);
+    target.remove();
+  }
+});
+
 describe('this device', () => {
   const ALEX = { account: { id: 'P1', handle: 'alex', display_name: 'Alex', kind: 'person' as const }, token_id: 'T1', scopes: ['write'], prefs: {} };
   const OFFLINE = () => new ApiError(0, 'You are offline: showing what was already loaded');

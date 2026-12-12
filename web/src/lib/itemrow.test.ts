@@ -52,6 +52,22 @@ describe('rowHandlers (a card and a list row)', () => {
     expect(k.menu).not.toHaveBeenCalled();
   });
 
+  it('leaving a hovered row clears focusId unless it holds keyboard focus or moved elsewhere', () => {
+    const h = rowHandlers('I1', hooks());
+    h.onmouseenter();
+    expect(board.focusId).toBe('I1');
+    h.onmouseleave(mouse({ currentTarget: { classList: { contains: () => false } } as unknown as EventTarget }));
+    expect(board.focusId).toBeNull();
+
+    board.focusId = 'I1';
+    h.onmouseleave(mouse({ currentTarget: { classList: { contains: (c: string) => c === 'kb-focus' } } as unknown as EventTarget }));
+    expect(board.focusId).toBe('I1');
+
+    board.focusId = 'I2';
+    h.onmouseleave(mouse({ currentTarget: { classList: { contains: () => false } } as unknown as EventTarget }));
+    expect(board.focusId).toBe('I2');
+  });
+
   it("a right-click opens the row's menu instead of the browser's", () => {
     const k = hooks();
     const e = mouse();

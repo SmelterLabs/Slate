@@ -38,6 +38,11 @@ export function rowHandlers(id: string, hooks: RowHooks) {
       hooks.menu();
     },
     onmouseenter: arm,
+    onmouseleave: (e?: MouseEvent) => {
+      if (board.focusId === id && !(e?.currentTarget as HTMLElement | null)?.classList?.contains('kb-focus')) {
+        board.focusId = null;
+      }
+    },
     onfocusin: arm,
   };
 }

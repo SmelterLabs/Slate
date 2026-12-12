@@ -118,8 +118,8 @@
   }
 
   function togglePush(keys: string[], on: boolean) {
-    const next = PUSH_REASONS.map((r) => r.key).filter((k) => (keys.includes(k) ? on : reasons.has(k)));
-    void board.setPrefs({ push_reasons: next });
+    const known = [...new Set([...PUSH_REASONS.map((r) => r.key), ...reasons])];
+    void board.setPrefs({ push_reasons: known.filter((k) => (keys.includes(k) ? on : reasons.has(k))) });
   }
 
   function toggleMail(keys: string[], on: boolean) {

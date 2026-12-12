@@ -93,3 +93,21 @@ test('Customize holds only what belongs to the view', async ({ page }) => {
   await panel.getByRole('link', { name: /Theme and style are in Settings/ }).click();
   await expect(page).toHaveURL(/#\/settings\/appearance$/);
 });
+
+test('toggling one notification checkbox preserves API-only push reasons', async ({ page }) => {
+  const handle = `notify-prefs-${Date.now()}`;
+  const acct = await api<{ id: string }>('POST', '/accounts', { handle, display_name: 'Prefs User', kind: 'person', role: 'member' });
+  const { token } = await api<{ token: string }>('POST', `/accounts/${acct.id}/tokens`, { scopes: ['write'] });
+  await api('PATCH', '/me/prefs', { push_reasons: ['archived', 'moved'] }, token);
+
+  await signIn(page, token);
+  await page.goto('/#/settings/notifications');
+  const box = page.getByRole('checkbox', { name: "I'm mentioned or asked something: toast / push" });
+  await expect(box).toBeVisible();
+  const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().endsWith('/me/prefs'));
+  await box.check();
+  await saved;
+
+  const me = await api<{ prefs: { push_reasons?: string[] } }>('GET', '/me', undefined, token);
+  expect(me.prefs.push_reasons).toEqual(expect.arrayContaining(['mention', 'archived', 'moved']));
+});

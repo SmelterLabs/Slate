@@ -60,6 +60,9 @@
     armed = true;
     board.focusId = item.id;
   }}
+  onmouseleave={(e) => {
+    if (board.focusId === item.id && !e.currentTarget.classList.contains('kb-focus')) board.focusId = null;
+  }}
   onfocusin={() => {
     armed = true;
     board.focusId = item.id;
