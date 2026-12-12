@@ -196,7 +196,7 @@ def test_archive_build_metadata_and_git_identity(tmp_path, request):
     checked(
         sys.executable, str(script), "--source", str(archive), "--output", str(output), cwd=tmp_path
     )
-    assert json.loads(output.read_text()) == {"rev": "dev", "commit": None}
+    assert json.loads(output.read_text()) == {"rev": "dev", "commit": None, "commits_ahead": None}
     checked(
         sys.executable,
         str(script),
@@ -208,18 +208,30 @@ def test_archive_build_metadata_and_git_identity(tmp_path, request):
         "42",
         "--commit",
         "abc1234",
+        "--commits-ahead",
+        "2",
         cwd=tmp_path,
     )
-    assert json.loads(output.read_text()) == {"rev": "42", "commit": "abc1234"}
+    assert json.loads(output.read_text()) == {"rev": "42", "commit": "abc1234", "commits_ahead": 2}
     request.getfixturevalue("git_checkout")  # the rest reads this checkout's own identity
     checked(
         sys.executable, str(script), "--source", str(ROOT), "--output", str(output), cwd=tmp_path
     )
     expected_commit = checked("git", "rev-parse", "--short", "HEAD", cwd=ROOT).strip()
     expected_rev = checked("git", "rev-list", "--count", "HEAD", cwd=ROOT).strip()
+    expected_ahead = None
     if checked("git", "rev-parse", "--is-shallow-repository", cwd=ROOT).strip() == "true":
         expected_rev = "dev"
-    assert json.loads(output.read_text()) == {"rev": expected_rev, "commit": expected_commit}
+    else:
+        tag = run("git", "describe", "--tags", "--match", "v*", "--abbrev=0", cwd=ROOT)
+        if tag.returncode == 0:
+            commits = checked("git", "rev-list", "--count", f"{tag.stdout.strip()}..HEAD", cwd=ROOT)
+            expected_ahead = int(commits)
+    assert json.loads(output.read_text()) == {
+        "rev": expected_rev,
+        "commit": expected_commit,
+        "commits_ahead": expected_ahead,
+    }
 
 
 def test_portable_compose_and_archive_docker_contract():

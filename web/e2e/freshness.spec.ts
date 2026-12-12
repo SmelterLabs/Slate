@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { signIn } from './support';
+import { signIn, streamLive } from './support';
 
 // A board left open across a deploy reloads into the new build by itself, but never while
 // someone is typing. The server names its bundle in /healthz `board`.
@@ -17,32 +17,41 @@ async function open(page: import('@playwright/test').Page) {
       sessionStorage.setItem('reloads', String(Number(sessionStorage.getItem('reloads') ?? 0) + 1));
     });
   });
-  // The SSE connection starts a build check too. Let it finish before simulating
-  // visibility: freshness intentionally coalesces a check while one is in flight.
-  const initialCheck = page.waitForResponse((r) => new URL(r.url()).pathname === '/healthz');
+  // Going live and loading the workspace can both trigger a check. Keep the first
+  // in flight until both have happened, then wait for its visible acknowledgement.
+  // Otherwise a visibility change can be coalesced with a second startup request.
+  let release!: () => void;
+  const ready = new Promise<void>((resolve) => { release = resolve; });
+  await serveHealth(page, '9.8.0', undefined, ready);
   await page.goto('/#/everything');
-  const response = await initialCheck;
-  expect(response.ok()).toBe(true);
-  await response.finished();
+  await streamLive(page);
   await expect(page.getByRole('toolbar', { name: 'View options' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'My Work' })).toBeVisible();
+  release();
+  await expect(page.locator('.nav-brand .brand-rev')).toHaveText('v9.8.0');
 }
 
 const reloads = (page: import('@playwright/test').Page) =>
   page.evaluate(() => Number(sessionStorage.getItem('reloads') ?? 0));
 
-/** The next check gets a /healthz that names `board` (the real one when omitted) and a marked
- * rev, so the test sees in the corner label that the board has read the answer. A reload, if
- * the answer calls for one, starts in the same turn as that read. */
-async function serveHealth(page: import('@playwright/test').Page, rev: string, board?: string) {
+// Change the visible version, not the internal revision, to prove the board consumed this
+// response. Only the served bundle determines whether the page should actually reload.
+async function serveHealth(
+  page: import('@playwright/test').Page,
+  version: string,
+  board?: string,
+  ready?: Promise<void>,
+) {
   await page.route('**/healthz', async (route) => {
     const res = await route.fetch();
     const body = await res.json();
-    await route.fulfill({ response: res, json: { ...body, rev, board: board ?? body.board } });
+    await ready;
+    await route.fulfill({
+      response: res,
+      json: { ...body, version, commits_ahead: 0, board: board ?? body.board },
+    });
   }, { times: 1 });
 }
-const answered = (page: import('@playwright/test').Page, rev: string) =>
-  expect(page.locator('.brand-rev').first()).toHaveText(rev);
 
 /** The next check sees the server name a different bundle, as after a deploy. */
 async function deployNewBuild(page: import('@playwright/test').Page) {
@@ -74,9 +83,9 @@ test('an open board reloads into a new deploy when the tab is shown again', asyn
 test('no reload when the deployed build is the one running', async ({ page }) => {
   await open(page);
   await page.evaluate(() => ((window as unknown as { stale: boolean }).stale = true));
-  await serveHealth(page, 'same-build');
+  await serveHealth(page, '9.8.1');
   await show(page);
-  await answered(page, 'same-build');
+  await expect(page.locator('.nav-brand .brand-rev')).toHaveText('v9.8.1');
   expect(await reloads(page)).toBe(0);
   expect(await page.evaluate(() => (window as unknown as { stale?: boolean }).stale)).toBe(true);
 });
@@ -87,13 +96,15 @@ test('waits for typing to finish before reloading', async ({ page }) => {
   const box = page.locator('#quick-add');
   await box.click();
   await expect(box).toBeFocused();
-  await serveHealth(page, 'new-build', '/assets/index-NEWBUILD.js');
+  await serveHealth(page, '9.8.2', '/assets/index-NEWBUILD.js');
   await show(page);
-  await answered(page, 'new-build');
+  await expect(page.locator('.nav-brand .brand-rev')).toHaveText('v9.8.2');
   expect(await reloads(page), 'no reload while typing').toBe(0);
   expect(await page.evaluate(() => (window as unknown as { stale?: boolean }).stale)).toBe(true);
   const reloaded = page.waitForEvent('load');
   await box.blur();
   await reloaded;
+  expect(await reloads(page), 'one reload after leaving the field').toBe(1);
+  expect(await page.evaluate(() => (window as unknown as { stale?: boolean }).stale)).toBeUndefined();
   await expect(page.getByRole('link', { name: 'My Work' })).toBeVisible();
 });
