@@ -12,7 +12,7 @@ Vocabulary (also served by `catalog()` so the board and agents build rules from 
                 priority_changed {to?}, due_arrives, due_passes, comment_added {mentions?},
                 moved_in, task_unblocked, task_blocked,
                 agent_reported {state?} (an agent's badge changes state: working, blocked,
-                review, done or idle; a new note in the same state is not a change)
+                review, failed, done or idle; a new note in the same state is not a change)
     conditions  {field: priority|tag|assignee|status|status_kind|list, op: is|is_not, value}
     actions     set_status {status}, set_priority {priority}, assign {account},
                 unassign {account}, add_tag {tag}, remove_tag {tag}, move_list {list_id},
@@ -138,7 +138,7 @@ TRIGGERS: dict[str, tuple[str, str, dict[str, tuple[str, bool, str]]]] = {
     "task_blocked": ("item.blocked", "Task becomes blocked (waits on an open task)", {}),
     "agent_reported": (
         "item.reported",
-        "Agent reports a new state (working, blocked, review, failed, done)",
+        "Agent reports a new state (idle, working, blocked, review, failed, done)",
         {"state": ("agent_state", False, "this state (any change if empty)")},
     ),
 }

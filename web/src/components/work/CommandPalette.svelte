@@ -1,5 +1,6 @@
 <script lang="ts">
   import { chat } from '../../lib/chat.svelte';
+  import { copyText } from '../../lib/clipboard';
   import { priorityLabel } from '../../lib/priority';
   import { chatHref } from '../../lib/chat';
   import { inbox } from '../../lib/inbox.svelte';
@@ -170,7 +171,7 @@
       },
       { kind: 'action', id: 'monitor', label: 'Open monitor mode', keywords: 'kiosk tv wall', run: () => window.open(`${location.pathname}?kiosk=1${location.hash}`, '_blank') },
     ];
-    const hidden = new Set(board.canManage ? [] : ['go-members', 'go-health', 'go-settings']);
+    const hidden = new Set(board.canManage ? [] : ['go-members', 'go-health']);
     for (let i = out.length - 1; i >= 0; i--) if (hidden.has(out[i].id)) out.splice(i, 1);
     if (openId && board.items[openId]) {
       const it = board.items[openId];
@@ -183,7 +184,10 @@
           id: 'task-link',
           label: 'Copy link to this task',
           keywords: 'share url',
-          run: () => void navigator.clipboard?.writeText(`${location.origin}${location.pathname}#/list/${it.list_id}?task=${it.id}`).then(() => board.flash('Link copied')),
+          run: () => {
+            const url = `${location.origin}${location.pathname}#/list/${it.list_id}?task=${it.id}`;
+            void copyText(url).then((ok) => board.flash(ok ? 'Link copied' : url));
+          },
         },
       );
     }

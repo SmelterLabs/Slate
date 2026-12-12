@@ -136,7 +136,7 @@ class UpdatesStore {
   }
 
   async apply(): Promise<void> {
-    if (!board.canManage || this.applying) return;
+    if (!board.canManage || this.applying || this.checking) return;
     this.applying = true;
     this.error = null;
     this.baselineCommit = this.status?.current_commit ?? null;

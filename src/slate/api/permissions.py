@@ -228,7 +228,8 @@ TypeQ = Annotated[
 ]
 IdQ = Annotated[str | None, Query(max_length=12)]
 TextQ = Annotated[
-    str | None, Query(max_length=200, description="Text in the task title or session_ref")
+    str | None,
+    Query(max_length=200, description="Text in the task title, session_ref or event type"),
 ]
 
 

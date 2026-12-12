@@ -294,3 +294,33 @@ def test_inline_approval_fetches_run_state_when_sse_frame_omits_generation(
         and ln["approval"]["description"] == "List directory"
         for ln in lines
     )
+
+
+def test_approval_ask_does_not_tell_user_to_approve_in_slate():
+    out = run_task.approval_ask("sess-1", {})
+    assert out["outcome"] == "ask"
+    assert "in Slate" not in out["question"]
+    assert "Approve or deny it in Slate" not in out["reply"]
+
+
+def test_liveactivity_set_approval_is_idempotent_and_restores_after_clear():
+    from slate.liveactivity import LiveActivity
+
+    live = LiveActivity()
+    prompt = {
+        "request_id": "prm_1",
+        "tool": "terminal",
+        "command": "echo hi",
+        "choices": ["once", "deny"],
+    }
+    first = live.set_approval("I1", "A1", "run_1", prompt)
+    assert first is not None and first["decided"] is None
+    live.resolve_approval("I1", "prm_1", "once", by="alex")
+    # Re-publishing the same pending request_id must not clobber the decided state.
+    again = live.set_approval("I1", "A1", "run_1", prompt)
+    assert again is not None and again["decided"]["choice"] == "once"
+    # After a clear (simulating server restart), re-publishing restores the prompt.
+    live.clear("I1")
+    restored = live.set_approval("I1", "A1", "run_1", prompt)
+    assert restored is not None
+    assert restored["request_id"] == "prm_1" and restored["decided"] is None

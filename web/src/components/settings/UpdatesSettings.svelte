@@ -1,6 +1,7 @@
 <script lang="ts">
   // Settings > Updates: choose Stable releases vs Main branch, check for updates, and apply
   // one-click updates when the host updater helper is configured.
+  import { copyText } from '../../lib/clipboard';
   import { board } from '../../lib/store.svelte';
   import { stageLabel, updates, type UpdateChannel } from '../../lib/updates.svelte';
   import Icon from '../Icon.svelte';
@@ -14,11 +15,10 @@
   async function copyCommand() {
     const cmd = updates.status?.manual_command;
     if (!cmd) return;
-    try {
-      await navigator.clipboard.writeText(cmd);
+    if (await copyText(cmd)) {
       copied = true;
       setTimeout(() => (copied = false), 2000);
-    } catch {
+    } else {
       board.flash('Could not copy command.');
     }
   }

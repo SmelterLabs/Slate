@@ -6,7 +6,8 @@
     task = slate.next(wait=30, kinds=["task"])
     while task["item"]:
         item = task["item"]
-        ...                                # do the work; slate.heartbeat(item["id"]) if long
+        # do the work; call slate.heartbeat(item["id"], run_id=task["lease"]["run_id"]) if long
+        ...
         slate.finish(item["id"], "done", note="Shipped: https://...",
                      run_id=task["lease"]["run_id"])
         task = slate.next(wait=30, kinds=["task"])
@@ -368,10 +369,11 @@ class Slate:
     def agent_stream(
         self, since: str | None = None, *, pool: bool = False
     ) -> Iterator[dict[str, Any]]:
-        """Your check-in, live (`GET /checkin/stream`): yields `{"event": "news" | "work",
-        "id": cursor, "data": {...}}`. `news` concerns you (with `why`); `work` means a task you
-        could take with `next()` just became free. Replays what you missed after `since`;
-        reconnect by calling again with the last `id`."""
+        """Your check-in, live (`GET /checkin/stream`): yields
+        `{"event": "news" | "work" | "control", "id": cursor, "data": {...}}`. `news` concerns
+        you (with `why`); `work` means a task you could take with `next()` just became free;
+        `control` carries live mid-run controls (steers, approvals, stop). Replays what you
+        missed after `since`; reconnect by calling again with the last `id`."""
         query = {k: _param(v) for k, v in {"since": since, "pool": pool}.items() if v is not None}
         headers = {**self.headers, "Accept": "text/event-stream"}
         with self.http.stream(

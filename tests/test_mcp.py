@@ -148,8 +148,12 @@ async def test_lists_one_tool_per_resource_with_hints_and_the_one_item_rule(alex
     assert tools["slate_search"].annotations.read_only_hint is True
     assert tools["slate_item"].annotations.read_only_hint is False
     assert tools["slate_item"].annotations.destructive_hint is True
+    assert tools["slate_comment"].annotations.destructive_hint is True
     assert tools["slate_tag"].annotations.destructive_hint is True
     assert tools["slate_recurrence"].annotations.destructive_hint is False
+    for name, spec in mcp_tools.TOOLS.items():
+        if "delete" in spec.actions:
+            assert tools[name].annotations.destructive_hint is True, name
     item_schema = tools["slate_item"].input_schema
     assert "split" in item_schema["properties"]["action"]["enum"]
     create = _branches(item_schema)["create"]["properties"]["params"]["properties"]

@@ -919,17 +919,19 @@ def run_turn(
     failed: str | None = None
     terminal_failure = False
     active_approval_id: str | None = None
+    active_approval_payload: dict[str, Any] | None = None
     deadline = clock() + timeout
 
     def clear_inline_approval() -> None:
-        nonlocal active_approval_id
+        nonlocal active_approval_id, active_approval_payload
         if active_approval_id is not None:
             active_approval_id = None
+            active_approval_payload = None
             if control is not None:
                 emit({"approval": None})
 
     def handle_approval(data: dict[str, Any], *, from_state: dict[str, Any] | None = None) -> None:
-        nonlocal active_approval_id
+        nonlocal active_approval_id, active_approval_payload
         effective_run = str(data.get("run_id") or run_id or "") or None
         request_id = (
             data.get("prompt_id")
@@ -979,18 +981,15 @@ def run_turn(
                 ) from e
         if control is not None and request_id:
             active_approval_id = str(request_id)
+            active_approval_payload = {
+                "request_id": str(request_id),
+                "tool": str(tool)[:120] if tool else None,
+                "command": str(command)[:1000] if command else None,
+                "description": str(description)[:1000] if description else None,
+                "choices": _normalize_choices(choices),
+            }
             control.register_approval(record)
-            emit(
-                {
-                    "approval": {
-                        "request_id": str(request_id),
-                        "tool": str(tool)[:120] if tool else None,
-                        "command": str(command)[:1000] if command else None,
-                        "description": str(description)[:1000] if description else None,
-                        "choices": _normalize_choices(choices),
-                    }
-                }
-            )
+            emit({"approval": active_approval_payload})
         notes("Waiting for approval", force=True)
 
     def observed_lines(lines: Iterator[str]) -> Iterator[str]:
@@ -1126,6 +1125,15 @@ def run_turn(
                     )
                     if activity is not None:
                         activity("Waiting for approval")
+                    deadline = clock() + timeout
+                elif (
+                    pid
+                    and pid == active_approval_id
+                    and control is not None
+                    and active_approval_payload
+                ):
+                    # Republish idempotently so a Slate restart restores the inline prompt.
+                    emit({"approval": active_approval_payload})
                     deadline = clock() + timeout
             elif state is not None and state["status"] != "waiting_for_approval":
                 clear_inline_approval()
@@ -1678,11 +1686,12 @@ def _machine(note: str, ref: str | None, env: dict[str, str]) -> dict[str, Any]:
 
 APPROVAL_QUESTION = (
     "Hermes is waiting for you to approve or deny a command. "
-    "Approve or deny it in Slate or in Iris, then reply here if it paused."
+    "Approve or deny it in Iris, then reply here if it paused."
 )
 APPROVAL_REPLY = (
-    "Hermes stopped for an approval. Approve or deny it in Slate or in Iris for "
-    "this session; a plain text reply on this card cannot approve or deny a command. Reply "
+    "Hermes stopped for an approval. Approve or deny it in Iris for this session "
+    "(the inline approval box on this card is only active while the run is live; "
+    "a plain text reply on this card cannot approve or deny a command). Reply "
     "here afterwards: the work carries on once Hermes shows that turn is over."
 )
 

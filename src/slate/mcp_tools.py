@@ -1717,6 +1717,7 @@ TOOLS: dict[str, ToolSpec] = {
             "The conversation on a task. @handle mentions an account.",
             {"action": "add", "params": {"id": "Ab12Cd34Ef56", "body_md": "Done, @alex"}},
             COMMENT_ACTIONS,
+            destructive=True,
         ),
         ToolSpec(
             "slate_chat",

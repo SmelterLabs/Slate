@@ -1018,12 +1018,20 @@ def _materialize_rule(session: Session, actor: Actor, rule_id: str, now: datetim
     return spawned
 
 
-def materialize(session: Session, now: datetime | None = None) -> list[Item]:
+class MaterializeResult(list[Item]):
+    """List of spawned items plus any per-rule errors surfaced to the Health poller."""
+
+    def __init__(self, items: list[Item] = (), errors: list[str] = ()) -> None:
+        super().__init__(items)
+        self.errors = list(errors)
+
+
+def materialize(session: Session, now: datetime | None = None) -> MaterializeResult:
     """Spawn every active rule's due instances up to `now + lead_days`. Safe to run any time.
 
     Each rule is its own short transaction, acted by the rule's creator with source `system`
-    and `session_ref` `recurrence:<id>`. A rule that fails is logged and skipped; the others
-    still run, and it is retried on the next tick.
+    and `session_ref` `recurrence:<id>`. A rule that fails is logged, recorded in `.errors`
+    for Health monitoring, and skipped so other rules still run; it is retried on the next tick.
     """
     now = now or utcnow()
     rows = session.execute(
@@ -1037,13 +1045,15 @@ def materialize(session: Session, now: datetime | None = None) -> list[Item]:
     ).all()
     session.rollback()  # end the read; each rule is re-read under the write lock
     spawned: list[Item] = []
+    errors: list[str] = []
     for rule_id, creator in rows:
         actor = Actor(creator, Source.system, session_ref=f"recurrence:{rule_id}")
         try:
             spawned += _materialize_rule(session, actor, rule_id, now)
-        except Exception:
+        except Exception as exc:
             log.exception("recurrence %s failed to materialize; retrying next tick", rule_id)
-    return spawned
+            errors.append(f"recurrence {rule_id}: {type(exc).__name__}: {exc}")
+    return MaterializeResult(spawned, errors)
 
 
 # --- Recur when done -------------------------------------------------------------------------

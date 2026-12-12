@@ -37,14 +37,28 @@ describe('cardDue', () => {
 
 describe('tag colours', () => {
   it('uses the tag colour, else a stable palette pick', () => {
-    const tags = { home: { id: 't1', name: 'home', color: '#ffffff' } };
+    const tags = {
+      home: { id: 't1', name: 'home', color: '#ffffff' },
+      short: { id: 't2', name: 'short', color: '#fff' },
+      shortAlpha: { id: 't3', name: 'shortAlpha', color: '#0008' },
+      fullAlpha: { id: 't4', name: 'fullAlpha', color: '#ffeeaa80' },
+      named: { id: 't5', name: 'named', color: 'red' },
+      bad: { id: 't6', name: 'bad', color: 'not-a-color!' },
+    };
     expect(tagColor('home', tags)).toEqual({ bg: '#ffffff', fg: '#1d2127' });
+    expect(tagColor('short', tags)).toEqual({ bg: '#fff', fg: '#1d2127' });
+    expect(tagColor('shortAlpha', tags)).toEqual({ bg: '#0008', fg: '#fff' });
+    expect(tagColor('fullAlpha', tags)).toEqual({ bg: '#ffeeaa80', fg: '#1d2127' });
+    expect(tagColor('named', tags).bg).toBe('red');
+    expect(tagColor('bad', tags).bg).toMatch(/^#[0-9a-f]{6}$/);
     expect(tagColor('agent', {})).toEqual(tagColor('agent', {}));
     expect(tagColor('agent', {}).bg).toMatch(/^#[0-9a-f]{6}$/);
   });
 
   it('picks readable text', () => {
     expect(textOn('#000000')).toBe('#fff');
+    expect(textOn('#fff')).toBe('#1d2127');
+    expect(textOn('#ffffff80')).toBe('#1d2127');
     expect(textOn('#f2c200')).toBe('#1d2127');
     expect(textOn('nonsense')).toBe('#fff');
   });
