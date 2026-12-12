@@ -33,8 +33,15 @@ function acceptPatch(id = 'I1') {
 /** POST /items/bulk answering with each item as the change leaves it. */
 function acceptBulk() {
   routes.set('POST /items/bulk', (body) => {
-    const { ids, changes } = body as { ids: string[]; changes: Partial<Item> };
-    return ids.filter((id) => board.items[id]).map((id) => ({ ...board.items[id], ...changes }));
+    const { ids, changes } = body as { ids: string[]; changes: Record<string, unknown> };
+    const { status, ...rest } = changes;
+    return ids
+      .filter((id) => board.items[id])
+      .map((id) => {
+        const out = { ...JSON.parse(JSON.stringify(board.items[id])), ...rest } as Item;
+        if (typeof status === 'string') out.status = LIST.statuses.find((s) => s.id === status) ?? null;
+        return out;
+      });
   });
 }
 
@@ -238,12 +245,13 @@ describe('drops', () => {
 
   it("dropping on Done completes the card, and the toast's Undo reopens it", async () => {
     acceptPatch();
+    acceptBulk();
     await board.applyDrop('I1', { kind: 'done' });
     expect(lastWrite()?.body).toEqual({ status: 'st_done' });
     expect(board.toast).toBe(`Completed “Fix gutter”. ${LEAVES.complete}`);
     board.toastAction!.run();
     await settle();
-    expect(lastWrite()?.body).toEqual({ status: 'st_open' });
+    expect(lastWrite()?.body).toEqual({ ids: ['I1'], changes: { status: 'st_open' } });
     expect(board.items.I1.status?.id).toBe('st_open');
   });
 
@@ -385,6 +393,73 @@ describe('bulk, trash and quick add', () => {
     await board.quickAdd('L1', { title: 'Bins out', tags: [], assignees: [], priority: null, due: '2026-11-16', start: null, list: null, rrule: 'FREQ=WEEKLY;BYDAY=MO' });
     expect(writes().map((w) => w.path)).toEqual(['/recurrences']);
     expect(lastWrite()?.body).toEqual({ list_id: 'L1', title_template: 'Bins out', rrule: 'FREQ=WEEKLY;BYDAY=MO', dtstart: '2026-11-16' });
+  });
+
+  it('repeating quick add preserves shared body_md, column due_at and start date', async () => {
+    routes.set('POST /recurrences', () => ({ id: 'R2' }));
+    await board.quickAdd(
+      'L1',
+      { title: 'Weekly review', tags: [], assignees: [], priority: null, due: null, start: null, list: null, rrule: 'FREQ=WEEKLY;BYDAY=FR' },
+      { due_at: '2026-11-20', body_md: 'https://example.com', priority: 'high' },
+    );
+    expect(lastWrite()?.body).toEqual({
+      list_id: 'L1',
+      title_template: 'Weekly review',
+      rrule: 'FREQ=WEEKLY;BYDAY=FR',
+      dtstart: '2026-11-20',
+      priority: 'high',
+      body_template_md: 'https://example.com',
+    });
+  });
+
+  it('archive closes only if the archived card is the open task window', async () => {
+    routes.set('/items/I1', () => ({ ...item(), subtasks: [], comments: [], events: [], checklists: [], attachments: [], watchers: [] }));
+    routes.set('POST /items/I2/archive', () => item({ id: 'I2', title: 'Other', archived_at: '2026-11-13T12:00:00Z' }));
+    routes.set('POST /items/I1/archive', () => item({ id: 'I1', archived_at: '2026-11-13T12:00:00Z' }));
+    await board.open('I1');
+    expect(board.openId).toBe('I1');
+    await board.archive('I2');
+    expect(board.openId).toBe('I1');
+    await board.archive('I1');
+    expect(board.openId).toBeNull();
+  });
+
+  it('snooze and complete Undo target their own entry even after an intervening edit', async () => {
+    routes.set('PATCH /items/I1', (body) => {
+      const { status, due_at, ...rest } = body as Record<string, unknown>;
+      const out = { ...JSON.parse(JSON.stringify(board.items.I1)), ...rest } as Item;
+      if (typeof status === 'string') out.status = LIST.statuses.find((s) => s.id === status) ?? null;
+      if (typeof due_at === 'string') out.due_at = due_at.includes('T') ? due_at : `${due_at}T17:00:00Z`;
+      else if (due_at === null) out.due_at = null;
+      return out;
+    });
+    acceptPatch('I2');
+    acceptBulk();
+    board.items.I1 = item({ id: 'I1', due_at: null });
+    board.items.I2 = item({ id: 'I2', title: 'Other', priority: null });
+
+    await board.snooze('I1');
+    const snoozeUndo = board.toastAction!;
+    expect(snoozeUndo.label).toBe('Undo');
+    expect(board.items.I1.due_at).toBeTruthy();
+
+    // Intervening edit on I2 must not be undone by I1's snooze Undo.
+    await board.setPriority('I2', 'high');
+    expect(board.items.I2.priority).toBe('high');
+
+    snoozeUndo.run();
+    await settle();
+    expect(board.items.I1.due_at).toBeNull();
+    expect(board.items.I2.priority).toBe('high');
+
+    // Complete toast Undo removes its own stack entry instead of bypassing the undo stack.
+    const depthBefore = board.undoDepth;
+    await board.toggleComplete('I1');
+    expect(board.undoDepth).toBe(depthBefore + 1);
+    board.toastAction!.run();
+    await settle();
+    expect(board.items.I1.status?.id).toBe('st_open');
+    expect(board.undoDepth).toBe(depthBefore);
   });
 });
 

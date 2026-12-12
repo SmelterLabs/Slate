@@ -264,8 +264,9 @@ engines = Pollers()
 
 
 def outcome(result: Any) -> tuple[bool, str | None]:
-    """(ran, error) from what a scheduler hook returned. Hooks catch their own network errors
-    and report them in the result: `{"errors": [...]}` or `{"error": "..."}`."""
+    """(ran, error) from what a scheduler hook returned. Hooks catch their own network or
+    per-row errors and report them in the result: `{"errors": [...]}`, `{"error": "..."}`,
+    or an `.errors` attribute."""
     if result is None:
         return False, None
     if isinstance(result, dict):
@@ -274,6 +275,9 @@ def outcome(result: Any) -> tuple[bool, str | None]:
             return True, "; ".join(str(e) for e in list(errors)[:3])
         if result.get("error"):
             return True, str(result["error"])
+    errors = getattr(result, "errors", None)
+    if errors:
+        return True, "; ".join(str(e) for e in list(errors)[:3])
     return True, None
 
 

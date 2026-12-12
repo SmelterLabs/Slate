@@ -426,6 +426,8 @@ def test_next_occurrences(db, actor, chores):
 
 
 def test_one_failing_rule_does_not_block_the_others(db, actor, chores, monkeypatch):
+    from slate import monitor
+
     now = ct(2026, 11, 10)
     bad = _rule(db, actor, chores, now)
     good = _rule(db, actor, chores, now)
@@ -437,12 +439,18 @@ def test_one_failing_rule_does_not_block_the_others(db, actor, chores, monkeypat
         return real(cx, rule, occ)
 
     monkeypatch.setattr(recurrences, "_spawn", spawn)
-    recurrences.materialize(db, now)
+    first = recurrences.materialize(db, now)
     assert _instances(db, bad) == []
     assert len(_instances(db, good)) == 1
+    assert len(first) == 1
+    assert len(first.errors) == 1 and bad.id in first.errors[0] and "boom" in first.errors[0]
+    ran, err = monitor.outcome(first)
+    assert ran is True and err is not None and bad.id in err
     monkeypatch.setattr(recurrences, "_spawn", real)
-    recurrences.materialize(db, now)  # retried on the next tick
+    second = recurrences.materialize(db, now)  # retried on the next tick
     assert len(_instances(db, bad)) == 1
+    assert second.errors == []
+    assert monitor.outcome(second) == (True, None)
 
 
 def test_before_due_alerts_follow_to_the_next_instance(db, actor, chores):

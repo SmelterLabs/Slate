@@ -87,7 +87,10 @@ def test_updates_permissions_and_channel_toggle(client: TestClient) -> None:
     r = client.put("/api/v1/settings/updates", json={"channel": "main"}, headers=admin)
     assert r.status_code == 200, r.text
     assert r.json()["channel"] == "main"
-    assert "SLATE_IMAGE_TAG=main" in r.json()["manual_command"]
+    assert (
+        r.json()["manual_command"]
+        == "SLATE_IMAGE_TAG=main docker compose pull && SLATE_IMAGE_TAG=main docker compose up -d"
+    )
 
     r2 = client.put("/api/v1/settings/updates", json={"channel": "stable"}, headers=admin)
     assert r2.status_code == 200, r2.text

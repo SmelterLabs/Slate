@@ -2,7 +2,7 @@
   // "+ Add Task" at the foot of a column. The new task takes the column's meaning (its due day,
   // status, priority, assignee or list) and understands quick-add syntax (#tag !high @who due:fri)
   // on top. Enter files it and keeps the box open for the next one; Esc closes.
-  import { parseQuickAdd } from '../lib/quickadd';
+  import { matchList, parseQuickAdd } from '../lib/quickadd';
   import { draftKey } from '../lib/drafts';
   import { persisted } from '../lib/drafts.svelte';
   import { board } from '../lib/store.svelte';
@@ -59,12 +59,22 @@
       busy = false;
       return;
     }
-    if (!listId) return;
-    const defaults = board.columnDefaults(group.drop, listId);
     const parsed = parseQuickAdd(draft.value);
     if (!parsed.title) return;
+    let targetListId = listId;
+    if (parsed.list) {
+      const editable = Object.values(board.lists).filter((l) => board.levelOn(l.id) === 'edit');
+      const named = matchList(parsed.list, editable);
+      if (!named) {
+        board.flash(`No list matches “~${parsed.list}”`);
+        return;
+      }
+      targetListId = named.id;
+    }
+    if (!targetListId) return;
+    const defaults = board.columnDefaults(group.drop, targetListId);
     busy = true;
-    if (await board.quickAdd(listId, parsed, defaults)) draft.value = '';
+    if (await board.quickAdd(targetListId, parsed, defaults)) draft.value = '';
     busy = false;
   }
 </script>

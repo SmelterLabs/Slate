@@ -89,10 +89,7 @@
     <button
       type="button"
       class="ai-receipt-act"
-      onclick={() => {
-        board.dismissAiReceipt();
-        void board.undoLast();
-      }}
+      onclick={() => board.undoAiReceipt()}
     >Undo</button>
     <button
       type="button"

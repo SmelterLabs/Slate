@@ -91,8 +91,8 @@ self.addEventListener('fetch', (e) => {
 });
 
 // Push: Slate's server sends one encrypted JSON notification per inbox entry (service/push.py
-// notification_for): {title, body, url, tag, silent}. One tag per task, so a busy task replaces its
-// last notification instead of stacking.
+// notification_for): {title, body, url, tag, silent, ...metadata}. One tag per task, so a busy
+// task replaces its last notification instead of stacking.
 self.addEventListener('push', (e) => {
   let n = {};
   try {

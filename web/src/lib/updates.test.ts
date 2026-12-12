@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { build } from './build.svelte';
-import { stageLabel } from './updates.svelte';
+import { board } from './store.svelte';
+import { stageLabel, updates } from './updates.svelte';
 
 describe('updates stage labels', () => {
   it('maps updater stages to plain words', () => {
@@ -23,5 +24,27 @@ describe('build version display', () => {
     build.take({ version: '0.2.0', rev: '158', commit: '47fa165', commits_ahead: 3 });
     expect(build.label).toBe('v0.2.0+3');
     expect(build.fullLabel).toBe('v0.2.0+3 · 47fa165');
+  });
+});
+
+describe('updates.apply guard', () => {
+  it('refuses to start an update while a refresh check is still in flight', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    board.me = {
+      account: { id: 'P1', handle: 'alex', display_name: 'Alex', kind: 'person', role: 'owner' },
+      token_id: 'T1',
+      scopes: ['admin'],
+      prefs: {},
+    };
+    updates.checking = true;
+    try {
+      await updates.apply();
+      expect(updates.applying).toBe(false);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      updates.checking = false;
+      board.me = null;
+      fetchSpy.mockRestore();
+    }
   });
 });

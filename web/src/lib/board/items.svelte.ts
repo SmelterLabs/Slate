@@ -66,9 +66,14 @@ export class BoardItems extends BoardStream {
           list_id: listId,
           title_template: q.title,
           rrule: q.rrule,
-          dtstart: q.due ?? workspaceDay(new Date()),
+          dtstart:
+            q.due ??
+            q.start ??
+            (typeof body.due_at === 'string' ? body.due_at : undefined) ??
+            workspaceDay(new Date()),
         };
         for (const k of ['tags', 'assignees', 'priority']) if (body[k]) rule[k] = body[k];
+        if (typeof body.body_md === 'string' && body.body_md) rule.body_template_md = body.body_md;
         await post('/recurrences', rule);
         this.flash(`Added: repeats ${describeRrule(q.rrule)}`);
         return true;
@@ -110,12 +115,13 @@ export class BoardItems extends BoardStream {
       this.storeItem(made);
       if (made.recurrence_id) void this.loadRule(made.recurrence_id);
       const fallback = headers.get('x-slate-ai-fallback') === '1';
-      this.#remember(`Added “${made.title}”`, async () => {
+      const entry = this.#remember(`Added “${made.title}”`, async () => {
         await api('DELETE', `/items/${made.id}`);
         delete this.items[made.id];
         this.sync(made.id);
         if (this.aiReceipt?.itemId === made.id) this.dismissAiReceipt();
       });
+      this.#aiReceiptUndo = entry ? { itemId: made.id, entry } : null;
       this.showAiReceipt({
         itemId: made.id,
         title: made.title,
@@ -173,7 +179,7 @@ export class BoardItems extends BoardStream {
     try {
       const item = await post<Item>(`/items/${itemId}/archive`);
       this.storeItem(item);
-      this.close();
+      if (this.openId === itemId) this.close();
       this.#remember(
         `Put away “${item.title}”`,
         async () => {
@@ -242,6 +248,7 @@ export class BoardItems extends BoardStream {
 
   #undo: { label: string; run: () => Promise<unknown> }[] = [];
   #undoing = false;
+  #aiReceiptUndo: { itemId: string; entry: { label: string; run: () => Promise<unknown> } } | null = null;
   /** The item as it was before an optimistic local edit, so the revert sees the old values. */
   #pre = new Map<string, Item>();
   /** How many changes can be undone (shown in the shortcuts sheet and the palette). */
@@ -252,10 +259,19 @@ export class BoardItems extends BoardStream {
     if (item && !this.#pre.has(id)) this.#pre.set(id, $state.snapshot(item) as Item);
   }
 
+  #undoEntry(entry: { label: string; run: () => Promise<unknown> }) {
+    const i = this.#undo.indexOf(entry);
+    if (i >= 0) {
+      this.#undo.splice(i, 1);
+      this.undoDepth = this.#undo.length;
+      void this.#run(entry);
+    }
+  }
+
   /** `say`: what the change does, one sentence after the label in the toast (lib/words.ts
    * LEAVES); the undo history keeps the bare label. */
   #remember(label: string, run: () => Promise<unknown>, toast = false, say = '') {
-    if (this.#undoing) return;
+    if (this.#undoing) return null;
     const entry = { label, run };
     this.#undo.push(entry);
     if (this.#undo.length > 50) this.#undo.shift();
@@ -263,15 +279,20 @@ export class BoardItems extends BoardStream {
     if (toast) {
       this.flash(say ? `${label}. ${say}` : label, {
         label: 'Undo',
-        run: () => {
-          const i = this.#undo.indexOf(entry);
-          if (i >= 0) {
-            this.#undo.splice(i, 1);
-            this.undoDepth = this.#undo.length;
-            void this.#run(entry);
-          }
-        },
+        run: () => this.#undoEntry(entry),
       });
+    }
+    return entry;
+  }
+
+  /** Undo the specific item created by the currently visible AI receipt, even after later edits. */
+  undoAiReceipt() {
+    const cur = this.aiReceipt;
+    this.dismissAiReceipt();
+    if (cur && this.#aiReceiptUndo?.itemId === cur.itemId) {
+      const { entry } = this.#aiReceiptUndo;
+      this.#aiReceiptUndo = null;
+      this.#undoEntry(entry);
     }
   }
 
@@ -299,6 +320,7 @@ export class BoardItems extends BoardStream {
    * next sign-in on this page can never replay another account's revert. */
   override signOut() {
     this.#undo = [];
+    this.#aiReceiptUndo = null;
     this.#pre.clear();
     this.undoDepth = 0;
     super.signOut();
@@ -498,10 +520,17 @@ export class BoardItems extends BoardStream {
     if (!item) return;
     const day = quickDays(this.now).tomorrow;
     if (item.due_at && dayOf(item.due_at) === day) return this.flash(`“${item.title}” is already due tomorrow`);
+    const prev = this.#undo.at(-1);
     await this.reschedule(id, day);
+    const entry = this.#undo.at(-1) !== prev ? this.#undo.at(-1) : undefined;
     const now = this.items[id]?.due_at;
     if (now && dayOf(now) === day) {
-      this.flash(`Snoozed “${item.title}” to tomorrow`, { label: 'Undo', run: () => void this.undoLast() });
+      this.flash(`Snoozed “${item.title}” to tomorrow`, {
+        label: 'Undo',
+        run: () => {
+          if (entry) this.#undoEntry(entry);
+        },
+      });
     }
   }
 
@@ -518,11 +547,16 @@ export class BoardItems extends BoardStream {
     const target = closed ? reopenStatus(list) : statusOfKind(list, 'done');
     if (!target) return this.flash(`${list.name} has no ${closed ? 'open' : 'done'} status`);
     const before = item.status;
+    const prev = this.#undo.at(-1);
     await this.moveToStatus(id, target);
+    const entry = this.#undo.at(-1) !== prev ? this.#undo.at(-1) : undefined;
     if (!closed && before && this.items[id]?.status?.id === target.id) {
       this.flash(`Completed “${item.title}”. ${LEAVES.complete}`, {
         label: 'Undo',
-        run: () => void this.moveToStatus(id, before),
+        run: () => {
+          if (entry) this.#undoEntry(entry);
+          else void this.moveToStatus(id, before);
+        },
       });
     }
   }

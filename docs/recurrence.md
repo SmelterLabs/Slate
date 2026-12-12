@@ -86,7 +86,8 @@ constraint, the lookup in step 1, and the monotone cursor. A restart or double r
 the cursor already moved; a stale read loses at the database. Tests:
 `test_materialize_twice_is_idempotent`, `test_database_refuses_a_second_instance_of_one_occurrence`.
 
-**Failure isolation:** a rule that raises is logged and skipped; the others still run and it is
+**Failure isolation:** a rule that raises is logged, recorded on the returned `MaterializeResult.errors`
+so `monitor.outcome()` reports the failure to Health, and skipped so the others still run; it is
 retried next tick.
 
 **Bounds:** `_clean_rrule` refuses `INTERVAL < 1` (dateutil yields the same instant
@@ -120,8 +121,8 @@ and `chat_files.sweep_unsent`. `due.run_due_checks` is five steps in one hook: `
 `docs/agents-work-loop.md`, "Failed runs"), `clear_stale_badges` (a `working` badge with no
 lease and no report for 30 minutes), `poke_stalled` (`docs/state-machines.md`, Stalled card) and
 `unpark_due` (below). `scheduler.POLLERS` names each hook on the Health page.
-A hook that catches its own per-row failure (as `materialize` does for one rule) still reports
-a successful run, so such a failure shows in the log, not on the Health page.
+`materialize` surfaces per-rule failures via `MaterializeResult.errors` so `monitor.outcome()`
+records them on the `recurring` Health poller while keeping other rules running.
 **Adding one:** write `fn(session, now)` (idempotent, writes through `apply_change()`) and add it to
 the `hooks` list in `scheduler.py`. Do not edit `_loop` or `tick`. Work that needs a faster cadence
 than the tick runs as its own task in `lifespan`.

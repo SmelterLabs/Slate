@@ -32,6 +32,7 @@
   const LAG_LABEL: Record<string, string> = {
     automations: 'Automations engine',
     push: 'Push notifications',
+    email: 'Email notifications',
   };
 
   let report = $state<HealthReport | null>(null);

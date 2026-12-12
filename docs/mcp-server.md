@@ -144,7 +144,7 @@ the stdio bridge test.
 **Annotations are per tool, not per action.** `readOnlyHint` (`read_only=True` in `TOOLS`):
 `slate_checkin`, `slate_agents`, `slate_health`, `slate_events`, `slate_audit`,
 `slate_search`. `destructiveHint: true`: `slate_item` (archive, trash, purge),
-`slate_chat`, `slate_checklist`, `slate_view`, `slate_automation`, `slate_list` (archive, removes
+`slate_comment` (delete), `slate_chat`, `slate_checklist`, `slate_view`, `slate_automation`, `slate_list` (archive, removes
 statuses), `slate_section` (archive), `slate_tag` (merge, delete), `slate_doc`, `slate_batch`,
 `slate_export` (empty_trash). Every other tool sets `destructiveHint: false` explicitly (the spec
 defaults it to true for tools that are not read-only). `openWorldHint: false` everywhere.

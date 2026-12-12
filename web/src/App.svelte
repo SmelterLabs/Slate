@@ -93,7 +93,8 @@
       page === 'archive' ||
       page === 'members' ||
       page === 'audit' ||
-      page === 'health'
+      page === 'health' ||
+      page === 'settings'
     )
       return;
     if (scopeKey(r.scope) !== scopeKey(board.selection)) {

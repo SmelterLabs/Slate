@@ -2,6 +2,7 @@
   // Upper-right banner Update button + shared pre-update confirmation dialog (owners and admins
   // only). Appears quietly only when a newer build is ready on the chosen channel or while an
   // update is running.
+  import { copyText } from '../lib/clipboard';
   import { board } from '../lib/store.svelte';
   import { stageLabel, updates } from '../lib/updates.svelte';
   import Icon from './Icon.svelte';
@@ -38,11 +39,10 @@
   async function copyCommand() {
     const cmd = updates.status?.manual_command;
     if (!cmd) return;
-    try {
-      await navigator.clipboard.writeText(cmd);
+    if (await copyText(cmd)) {
       copied = true;
       setTimeout(() => (copied = false), 2000);
-    } catch {
+    } else {
       board.flash('Could not copy command.');
     }
   }
@@ -139,7 +139,7 @@
           <p class="muted small">Slate is already up to date on the {s.channel === 'main' ? 'Main' : 'Stable'} channel.</p>
         {:else if s.updater_configured}
           <div class="upd-actions">
-            <button type="button" class="primary" onclick={() => void updates.apply()}>
+            <button type="button" class="primary" disabled={updates.checking} onclick={() => void updates.apply()}>
               <Icon name="download" size={14} />
               <span>Update now</span>
             </button>

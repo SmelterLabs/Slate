@@ -90,11 +90,28 @@ function hash(s: string): number {
   return Math.abs(h);
 }
 
+const CSS_COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$|^[a-z]{3,20}$/i;
+
+function expandHex(color: string): string | null {
+  const s = color.trim();
+  const short = /^#?([0-9a-f]{3})[0-9a-f]?$/i.exec(s);
+  if (short) return `#${short[1][0]}${short[1][0]}${short[1][1]}${short[1][1]}${short[1][2]}${short[1][2]}`;
+  const full = /^#?([0-9a-f]{6})(?:[0-9a-f]{2})?$/i.exec(s);
+  return full ? `#${full[1]}` : null;
+}
+
+function isValidCssColor(color: string): boolean {
+  const s = color.trim();
+  if (!CSS_COLOR.test(s)) return false;
+  if (s.startsWith('#')) return true;
+  return typeof CSS === 'undefined' || !CSS.supports || CSS.supports('color', s);
+}
+
 /** Dark text on light backgrounds, white on dark (WCAG relative luminance). */
 export function textOn(hex: string): string {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) return '#fff';
-  const n = parseInt(m[1], 16);
+  const full = expandHex(hex);
+  if (!full) return '#fff';
+  const n = parseInt(full.slice(1), 16);
   const lin = (c: number) => {
     const v = c / 255;
     return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
@@ -106,7 +123,7 @@ export function textOn(hex: string): string {
 /** A tag's pill colours: its own colour when it has one, else a stable pick from the palette. */
 export function tagColor(name: string, tags: Record<string, Tag>): { bg: string; fg: string } {
   const own = tags[name]?.color;
-  const bg = own && /^#[0-9a-f]{6}$/i.test(own) ? own : TAG_PALETTE[hash(name) % TAG_PALETTE.length];
+  const bg = own && isValidCssColor(own) ? own.trim() : TAG_PALETTE[hash(name) % TAG_PALETTE.length];
   return { bg, fg: textOn(bg) };
 }
 

@@ -128,7 +128,8 @@ def _is_newer_release(current: str, latest: str) -> bool:
 
 def _manual_command(ch: Literal["stable", "main"], target_ref: str | None) -> str:
     if ch == "main":
-        return "SLATE_IMAGE_TAG=main docker compose pull && docker compose up -d"
+        tag = "SLATE_IMAGE_TAG=main"
+        return f"{tag} docker compose pull && {tag} docker compose up -d"
     if target_ref:
         return "docker compose pull && docker compose up -d"
     return "docker compose pull && docker compose up -d"

@@ -130,6 +130,15 @@ class LiveActivity:
             if payload is None:
                 self._approvals.pop(item_id, None)
             else:
+                held = self._approvals.get(item_id)
+                if (
+                    held is not None
+                    and held[0] == run_id
+                    and held[1] == account_id
+                    and held[3].get("request_id") == payload["request_id"]
+                ):
+                    self._approvals[item_id] = (held[0], held[1], now, held[3])
+                    return held[3]
                 self._approvals[item_id] = (run_id, account_id, now, payload)
         bus.publish_live(
             {
