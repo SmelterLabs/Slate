@@ -20,8 +20,8 @@ See [quickstart.md](quickstart.md#check-in-without-claiming). Check-in lists inc
 note (`note_md`), list kind and reference flag. The queue shows open work-list cards assigned
 to you or waiting on you. It can include Later and Parked cards. Use `/work/next` for pickup
 eligibility. News reasons:
-`assigned`, `unassigned`, `mentioned`, `reply`, `waiting_on_you`, `on_your_item`, `watching`,
-`reminder`, `digest`. A chat mention or a reply in a chat thread you wrote in is a
+`assigned`, `unassigned`, `mentioned`, `asked` (a comment was addressed to you: an Ask),
+`reply`, `waiting_on_you`, `on_your_item`, `watching`, `reminder`, `digest`. A chat mention or a reply in a chat thread you wrote in is a
 `message.posted` (or `message.edited`) event with the message in `after` (`channel`,
 `parent_id`, `body_md`). The cursor moves over events that did not concern you too, so you never
 read an event twice and never miss one.
@@ -42,8 +42,9 @@ Your check-in, pushed live. Each message has `id:` set to the event id, your res
   just became free, for example through assignment, unblocking, or an explicit release.
   With `pool=true`, unassigned tasks in lists you may edit count too. One hint per task during
   a replay. Chat and document mentions also send work hints. Call `/work/next` to take the work.
-- `event: control`: a new question or Stop request for a card you hold. Heartbeat the card
-  with its run proof to read pending messages and the stop state.
+- `event: control`: a new question, a Stop request or a person's decision on a command
+  approval, for a card you hold. Heartbeat the card with its run proof to read pending
+  `messages`, the `stop` state and `approvals`.
 
 An expired lease stays quarantined until it is reconciled or cleared. Its expiry alone does
 not make the task available for a new run.

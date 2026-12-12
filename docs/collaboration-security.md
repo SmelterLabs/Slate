@@ -100,7 +100,8 @@ a second and under 4 MB traced; absurd ratio; a small workbook still indexes; PD
 `tests/test_doc_compare.py` (compare reads stored tables with every parser monkeypatched to
 fail; the not-indexed message; an over-cap upload succeeds, opens, is unindexed),
 `tests/test_uploads.py` (chunked bodies through httpx), `tests/test_body_limits.py` (the app
-cap, declared and chunked; 25 MB raw and base64 uploads still pass; the field limits).
+cap, declared and chunked; 25 MB raw and base64 uploads still pass; the field limits),
+`tests/test_doc_extract_limits.py` (the per-format extraction budgets).
 
 ## DOCX resource contract
 

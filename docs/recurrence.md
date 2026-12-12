@@ -48,6 +48,7 @@ person resumes it, and nothing is spawned. Then:
 1. If an item with `(recurrence_id, occurrence_at)` already exists, step over it.
 2. `spawn_always`: spawn. Otherwise look for the open instance (latest by `occurrence_at`; not
    archived, status kind not done/cancelled). None open: spawn.
+   (`missed_policy` is `spawn_always`, the default, `skip_if_open` or `roll_forward`.)
 3. Open and `skip_if_open`: if this occurrence's `due_at` has passed, record `recurrence.skipped`
    and step on; else stop here (decided on a later tick).
 4. Open and `roll_forward`: if the open instance is overdue, move its `due_at` and `occurrence_at`
@@ -114,21 +115,31 @@ tick (for `/healthz`).
 **Hooks** (`scheduler.hooks`, in order): `recurrences.materialize`, `due.run_due_checks`,
 `reminders.fire_reminders`, `attention.escalate`, `reminders.send_digests`, `trash.purge_expired`,
 `work.expire_leases`, `turns.expire` for chat and then doc, `sessions.notify_expiring`,
-and `chat_files.sweep_unsent`
-(`due.run_due_checks` also runs `due.retry_failed_runs`, which offers a failed agent run
-again at its retry time: `docs/agents-work-loop.md`, "Failed runs"); `scheduler.POLLERS` names
-each on
-the Health page.
+and `chat_files.sweep_unsent`. `due.run_due_checks` is five steps in one hook: `emit_due_events`,
+`retry_failed_runs` (offers a failed agent run again at its retry time:
+`docs/agents-work-loop.md`, "Failed runs"), `clear_stale_badges` (a `working` badge with no
+lease and no report for 30 minutes), `poke_stalled` (`docs/state-machines.md`, Stalled card) and
+`unpark_due` (below). `scheduler.POLLERS` names each hook on the Health page.
+A hook that catches its own per-row failure (as `materialize` does for one rule) still reports
+a successful run, so such a failure shows in the log, not on the Health page.
 **Adding one:** write `fn(session, now)` (idempotent, writes through `apply_change()`) and add it to
 the `hooks` list in `scheduler.py`. Do not edit `_loop` or `tick`. Work that needs a faster cadence
 than the tick runs as its own task in `lifespan`.
+
+**Engines.** `scheduler.start_engines()` (called from `lifespan`, whatever
+`scheduler_enabled` says) starts the three event-log engines on `slate/engine.py`'s shared
+loop: `automations` (5 s, `SLATE_AUTOMATIONS_ENABLED`), `push` (5 s, `SLATE_PUSH_ENABLED` and a
+`SLATE_SECRET_KEY`) and `email` (30 s, `SLATE_SMTP_HOST` and `SLATE_SMTP_FROM`). Each step
+runs in a worker thread, is woken early by any bus event, and is tracked by `monitor.track`
+with the reason when it is off (`docs/health.md`).
 
 **Preview and adopt.** `GET /recurrences/preview?rrule=&dtstart=&timezone=&count=` (read
 scope; `count` 1-50, default 5) runs `recurrences.preview()`: the same
 `_clean_rrule`/`_zone`/`_dtstart` validation as create (a bad rule is a 422 with a plain-English
 `detail`), a transient unsaved `Recurrence`, `next_occurrences()`, and `rrule_text.describe()`. It
-returns `{rrule, description, timezone, dtstart, occurrences}`; rule views carry `description`
-too. `adopt_instance(rule, item)` (REST `POST /recurrences/{id}/adopt {item_id}`, MCP `adopt`, and
+returns `{rrule, description, timezone, dtstart, default_lead_days, occurrences}` (also
+`trigger` and `skip_weekends` as query options); rule views carry `description` too.
+`adopt_instance(rule, item)` (REST `POST /recurrences/{id}/adopt {item_id}`, MCP `adopt`, and
 `adopt_item_id` on create, all in one change) makes an existing item the rule's current occurrence:
 it sets `recurrence_id` and `occurrence_at` (the rule's occurrence on the item's due day, else the
 due instant itself; an undated item takes the next occurrence and its due date), then re-anchors the
@@ -156,20 +167,38 @@ repeats on a calendar; the board does not call it. The board loads every rule at
 (`board.loadRules`) for the card label (`lib/rrule.ts` `shortRule`).
 
 **REST** (`/api/v1/recurrences`): `GET` (filters `list_id`, `include_ended`), `POST` (201),
-`PATCH /{id}` (any field; `ended: true` ends the rule for good, `false` is 422), `POST
-/{id}/pause|resume|run-now` (the REST path is `run-now` only; the MCP action is named `run_now`).
+`PATCH /recurrences/{id}` (any field; `ended: true` ends the rule for good, `false` is 422), `POST /recurrences/{id}/pause`,
+`POST /recurrences/{id}/resume` and `POST /recurrences/{id}/run-now` (the REST path is `run-now` only; the MCP action is named `run_now`).
 Writes need `write`. Every response carries `next_occurrences`: the next
 5 whose due time is still ahead, each `{local, utc, due_at}` (empty once ended). `run_now` returns
 `{recurrence, spawned: [items]}` and is 422 on a paused or ended rule. It materializes the rule
 exactly as a scheduler tick would, as the caller: it spawns only occurrences that fall inside
 `now + lead_days` and applies the same `missed_policy`, so it can return an empty `spawned` list.
-`GET /{id}` exists because the MCP `get` action's stdio binding calls it. `GET
-/preview` and `POST /{id}/adopt` are described above; `/preview` is declared before `/{rule_id}` so
+`GET /recurrences/{id}` exists because the MCP `get` action's stdio binding calls it. `GET
+/preview` and `POST /recurrences/{id}/adopt` are described above; `/preview` is declared before `/{rule_id}` so
 the path is not read as an id.
+
+**MCP**: `slate_recurrence` (preview, upcoming, list, get, create, update, pause, resume, adopt,
+run_now); ending is `update` with `ended: true`. There is no delete.
+
+**On the board** (`components/RecurrenceEditor.svelte` in the task window, actions in
+`lib/board/editors.svelte.ts`): **↻ Make recurring** on a top-level item creates a rule from the
+item (`POST /recurrences` with its list, title, description, priority, tags, assignees and
+`adopt_item_id`), with a live preview (`GET /recurrences/preview`). The editor sets the trigger
+(On a schedule / When done), the pattern (presets or a raw RRULE), the end (never, COUNT,
+UNTIL), skip weekends, reopen (When done only), carry checklists, the title template, the
+assignees, and for a schedule rule `missed_policy` and `lead_days` (When done hides both). A
+rule's line has Edit, Pause/Resume and End (`PATCH ended: true`, after a confirm). API and MCP
+only: a rule's own run now, `upcoming`, a standalone `adopt`, `GET /recurrences/{id}`, and a
+rule's timezone or `dtstart` other than what the editor derives.
 
 **Testing recurrence:** service functions take `now=` so tests never sleep or freeze the clock.
 `tests/test_recurrence_properties.py` gives each hypothesis example its own in-memory engine
-(`fresh_db()`), because hypothesis cannot reuse function-scoped fixtures.
+(`fresh_db()`), because hypothesis cannot reuse function-scoped fixtures. The rest:
+`tests/test_recurrences.py`, `test_recurrence_options.py` (on_done, reopen, skip weekends,
+closing the newest card, lead days), `test_recurrence_never.py`, `test_api_recurrences.py`,
+`test_rrule_text.py`, `test_scheduler.py`, `test_due_events.py`; the board's editor is
+`web/e2e/recurring.spec.ts`.
 
 ## Due events
 

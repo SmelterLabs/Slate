@@ -11,16 +11,15 @@ Module: `src/slate/api/events.py`, mounted from `app.py` by `events.install(app)
 
 - **`GET /api/v1/events/stream`** (SSE, `sse-starlette`). One message per event: `id` = event id,
   `event` = event type, `data` = `core.event_payload()` as JSON. Query: `since` (event id; `0` =
-  everything), `type` (comma list, exact match), `item_id`. The `Last-Event-ID` header, sent by
+  everything), `type` (comma list, exact match), `item_id`, `actor` (handle or ID). The `Last-Event-ID` header, sent by
   EventSource on reconnect, beats `since` (the reconnect URL still carries the old `since`). After
   any replay the server sends a `: ready` comment carrying `retry: 2000`; tests and clients can
   treat it as "now live". The replay reads through the caller's own access, bound for every
   caller (unrestricted ones too), so it shows exactly what `GET /events` shows: no other
   account's personal events, webhook addresses masked. sse-starlette pings every 15 s; `send_timeout=30` drops a client whose
   socket stops draining.
-- **`GET /api/v1/events`** (polling fallback): `since`, `type`, `item_id`, `limit` (default 100,
-  1–1000). Returns `{events, next_since, has_more}`; pass `next_since` back as `since`. Header auth
-  only.
+- **`GET /api/v1/events`** (polling fallback): `since`, `type`, `item_id`, `actor`, `actor_kind` (`person` or `agent`), `limit` (default 100,
+  1–1000). Returns `{events, next_since, has_more}`; pass `next_since` back as `since`. Use bearer or browser-session authentication, not a query token. `tail=true` returns the newest page in chronological order with `has_more=false`; use ordinary forward paging for catch-up.
 
 **Why "id > cursor" is a complete answer.** `apply_change()` holds a process-wide `threading.RLock`
 (`core.write_lock`) from the start of the outermost block to the end of its publishes. Event ids
@@ -72,7 +71,7 @@ the process; one more is a 429 before the stream starts.
 
 **Token in the query string.** `?token=` exists only because browsers' EventSource cannot set
 headers; the polling endpoint does not accept it. It goes through the same
-`accounts.resolve_token()` as the header (header wins if both). Auth runs as a dependency in its own
+`accounts.authenticate()` path as the header. The bearer header wins, then a query token, then the browser session cookie. Auth runs as a dependency in its own
 short-lived session before the response starts, so failures are ordinary 401/403 JSON, never an
 opened stream. `RedactTokenQuery` (installed on the `uvicorn.access` logger) replaces the value with
 `REDACTED` in access-log lines. Anything else that logs URLs (a reverse proxy, Tailscale Serve) is

@@ -60,7 +60,19 @@ One channel per list and per section, plus `general` (`service/chat.py`, `api/ch
   the thread).
 - **Edit and delete.** Only the author edits a message; the author or an owner or admin deletes
   one (`chat.delete`, the same rule as card comments; the board's message menu offers it to an
-  admin as "Delete <name>'s message"). `message.deleted` keeps the text in `before`.
+  admin as "Delete <name>'s message"). `message.deleted` keeps the text in `before`; the row stays
+  (body emptied, `deleted_at` set) so its thread holds. A message body is at most 20,000
+  characters (`chat.MAX_BODY`).
+- **Members-only messages.** A message a guest must not read (a workspace agent's post, a
+  member's post that @mentions one, every reply in such a thread) carries `members_only`
+  (`chat.members_only_post`); message views carry it and `MessageItem` marks it
+  **· hidden from guests** for everyone who can read it. The rule and its filters are in
+  `docs/collaboration.md`, "Members-only chat".
+- **Make a task.** `chat.make_task` (`POST /messages/{id}/task`, MCP `slate_chat task`) files one
+  item (rule 1) in `list_id`, else the channel's own list (General, section and agent chats
+  need a `list_id`); its body quotes the message and names the channel and author, the
+  message's files are copied onto it as attachments, and the message gets `item_id`
+  (`message.task_created`). A message already made into a live task is refused (422).
 - **Mentions name only accounts the writer can see.** `comments.mentions_in` (chat, card
   comments, doc threads and page bodies) keeps an `@handle` only when it is one of the caller's
   `access.participant_ids` when the caller is restricted, so a guest's `@someone` never confirms
@@ -185,7 +197,8 @@ One channel per list and per section, plus `general` (`service/chat.py`, `api/ch
   `<ul><li>…` and `input.md-task[data-line]` keyed to the source line, which `AutoText`
   toggles. Styles live under `.md` in `app.css` (the doc page keeps
   its own `.doc-rendered` copies). Unit tests in `markdown.test.ts`.
-- **Bare URLs are links:** `inline()` in `markdown.ts` turns any `http(s)://…` run into
+- **Bare URLs are links:** `inline()` in `markdown.ts` (through `mdcore.ts` `renderInline`,
+  where `trimUrl` lives) turns any `http(s)://…` run into
   `<a target=_blank rel=noopener>` wherever it was typed (description, comment, chat, doc
   discussion, table cell, list), matching what `docmd.ts` does on pages. `trimUrl` drops
   trailing `.,;:!?`, an unbalanced `)`/`]` and escaped quotes/angles so `(https://x/y).` links
@@ -206,6 +219,11 @@ One channel per list and per section, plus `general` (`service/chat.py`, `api/ch
   usual gone screen answers). Server side nothing resolves them: `chat.readable()` (push text) turns
   the tokens into "a page" / "a list", never a title, because the recipient may not see that page.
   E2E: `chat.spec.ts` "# links a page and a list".
+- **Tests:** channels, threads, reactions, mentions and task links `tests/test_chat.py`; exact
+  exposure `tests/test_chat_exposure.py`, `web/e2e/chat-exposure.spec.ts`,
+  `chat-exposure-batch.spec.ts`, `chat-inbox-occlusion.spec.ts`, `chat-large-message.spec.ts`;
+  unread counts in SQL `tests/test_chat_unread_counts.py`; rules shared with the rest of Slate
+  `tests/test_chat_shared_rules.py`; guests in chat `tests/test_guest_chat.py`.
 
 ## Files on messages
 
@@ -316,5 +334,6 @@ Slate without a card.
   minimum widens the entire phone layout when all controls are populated. `e2e/topbar-width.spec.ts`
   asserts populated controls stay reachable without horizontal overflow at 390 and 360px.
 - Tests: `tests/test_agent_chat.py` (members, project guests, view-only, a list share, unsharing, a
-  guest-role agent, the live gate), `web/src/lib/chat.test.ts`, `web/e2e/agent-chat.spec.ts`
+  guest-role agent, the live gate), `tests/test_project_agent_mentions.py` (a project agent
+  wakes only on an explicit `@handle`), `web/src/lib/chat.test.ts`, `web/e2e/agent-chat.spec.ts`
   (desktop, phone, a project guest).

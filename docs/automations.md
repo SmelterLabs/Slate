@@ -9,10 +9,11 @@ frozen: the engine keeps running rules but gains no features.
 ClickUp-style "when this happens, if these hold, do that" rules.
 
 - **Rule** (`automations` table): name, scope (`list_id`, else `section_id`, else every list),
-  `trigger_json` `{type, ...}`, `conditions_json` `[{field, op, value}]` (all must hold, judged on
-  the item as it is when the rule runs), `actions_json` `[{type, ...}]` (1-10), `enabled`. The
+  `trigger_json` `{type, ...}`, `conditions_json` `[{field, op, value}]` (0-10, all must hold,
+  judged on the item as it is when the rule runs), `actions_json` `[{type, ...}]` (1-10),
+  `enabled`. A workspace keeps at most 200 rules (`MAX_RULES`). The
   vocabulary is `service/automations.py` `TRIGGERS`/`CONDITION_FIELDS`/`ACTIONS`, served as `GET
-  /automations/catalog` so the board and agents build rules from one list. Validation names handles,
+  /automations/catalog` so agents and scripts build rules from one list. Validation names handles,
   tags, priorities and lists in plain English (handles and tag names are normalised on save).
 - **Engine**: `automations.process(session, send=)` reads every event after the `engine_cursors` row
   `automations` (first start = newest event, so history is never replayed), runs the rules each one
@@ -20,7 +21,9 @@ ClickUp-style "when this happens, if these hold, do that" rules.
   otherwise. A rule that already has a run logged for an event is not run for it again, so a
   restart between a run and the cursor's commit repeats nothing; a crash in the middle of a rule's
   actions, before its run is logged, can run that rule once more after the restart (each action
-  is its own change). An event that cannot be handled at all is logged and skipped.
+  is its own change). An event that cannot be handled at all is logged and skipped. While no
+  rule is enabled the cursor jumps to the newest event, so enabling a rule never replays what
+  happened while it was off.
   The scheduler registers the step with `engine.run`. The shared loop runs it in a worker
   thread, wakes it on bus events, and polls every 5 s as a backstop. The engine runs when
   `SLATE_AUTOMATIONS_ENABLED` (default on; off in pytest; on in the board e2e, which keeps the
@@ -71,16 +74,27 @@ ClickUp-style "when this happens, if these hold, do that" rules.
 - **Triggers on items in archived lists or sections, and archived items, do nothing.** `moved_in`
   fires only when the item comes from a list outside the rule's scope.
 - **`agent_reported {state?}`** fires on `item.reported` only when the agent's badge state changes
-  (`before.state` differs from `after.state`; `state` is one of `working`, `blocked`, `review`,
-  `done`, `idle`); a new note or progress in the same state does not fire it, and with no `state`
+  (`before.state` differs from `after.state`; `state` is one of `reports.STATES`: `working`,
+  `blocked`, `review`, `failed`, `done`, `idle`); a new note or progress in the same state does
+  not fire it, and with no `state`
   it fires on any change. A list can use it to move a card to its own active column when an agent
   starts working, while the badge itself stays a flag.
 - **Board**: no automations page (`#/automations` opens Everything). The task window's activity
   names the rule behind a change ("by automation “…”") from the event's `automation:<id>`
   `session_ref`; `lib/automationref.svelte.ts` reads the rule names once (`GET /automations`) when
-  an activity first needs one. The Health page lists failed runs by rule name.
-- **MCP**: `slate_automation` (catalog, list, get, create, update, delete, run, runs).
+  an activity first needs one. The Health page lists the last day's failed and partly failed
+  runs by rule name.
+- **REST** (`api/automations.py`): `GET /automations/catalog`, `GET|POST /automations`,
+  `GET|PATCH|DELETE /automations/{id}`, `POST /automations/{id}/run`,
+  `POST /automations/{id}/secret`, `GET /automations/{id}/runs`, `GET /automation-runs`.
+  **MCP**: `slate_automation` (catalog, list, get, create, update, delete, run, rotate_secret,
+  runs). Every one of these is API-only; agent accounts may be barred from changing automations
+  by the workspace's agent rules.
 - **Adding a trigger or action**: add it to `TRIGGERS` (event type, label, params) or `ACTIONS` and
-  handle it in `trigger_fires()` or `_do()`; the catalog, validation, MCP schema and the board's
-  builder pick it up. Param kinds the builder knows: status, status_kind, account, tag, priority,
-  list, number, text, url.
+  handle it in `trigger_fires()` or `_do()`; the catalog, validation and MCP schema pick it up.
+  Param kinds in the catalog: status, status_kind, account, tag, priority, list, number, text,
+  url, agent_state.
+- **Tests**: `tests/test_automations.py`, `tests/test_automation_authority.py`,
+  `tests/test_automation_webhook_urls.py`, `tests/test_outbound.py`; the board side is
+  `web/e2e/automations.spec.ts` (a rule made through the API fires and the task window names
+  it).

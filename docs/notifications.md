@@ -13,7 +13,11 @@ Reminders and before-due alerts, the daily digest, Web Push (VAPID key, the push
   `reminders.fire_reminders()` records `item.reminder` as the `slate`
   system agent (`after = {reminder_id, account_id, account, note, at, due_at}`) for open items only.
   `fired_for` stores the time it fired for, so a lead-time reminder fires again when the due date
-  moves later. `GET /reminders` lists your unfired ones.
+  moves later. `GET /reminders` lists your unfired ones (`limit` 1-500, default 50; the board's
+  settings page asks for 20). Limits: 20 reminders per item, `before_minutes` 0 to 86,400 (60
+  days), a note of at most 280 characters. A before-due alert needs a due date; reminding
+  another account needs edit on the item's list. A before-due alert fires only on a work list;
+  a fixed-time reminder fires on any open item. Parking does not hold a reminder.
 - **Alerts before due**: any number per item, none by default. `add_reminder`
   with a `before_minutes` the same account already has on that item returns that row (no event), so
   the board's toggles and agent retries never duplicate. A date-only due date (`due_date_only`,
@@ -22,27 +26,40 @@ Reminders and before-due alerts, the daily digest, Web Push (VAPID key, the push
   each new instance (`reminders.copy_due_alerts`, one `item.reminder_set` each, always, not behind
   `copy_checklists`); fixed-time reminders are not copied. Reopen and roll-forward keep the same
   item, so its alerts re-arm because the due date moved.
-- **Daily digest**: hook `reminders.send_digests()`. Once per day, at the account's
-  prefs `digest_hour` in the workspace timezone (default 7; prefs `digest` defaults on for people,
-  off for agents) it records `account.digest` with what is overdue and due today (assigned to you;
-  later, parked, reference-list, and stale >14d-overdue cards excluded) and waiting on you. On the
-  account's sweep day (prefs `sweep_weekday`, 0 = Monday .. 6 = Sunday, default 4 Friday), stale
-  cards appear under `decide` oldest first. Project sections the account manages that currently
-  have no `next_step` appear under `projects_without_next_step` (never pushed on their own).
-  Open questions appear first, oldest first, with their text and age.
-  Nothing on an empty day; an account found empty is checked again at most once an hour that day
-  (`QUIET_RECHECK`), not every tick. Idempotent by the `date` in the last digest event.
-  `GET /me/digest` previews it.
+- **Daily digest**: hook `reminders.send_digests()`. Once per day, on the first tick at or after
+  the account's prefs `digest_hour` in the workspace timezone (default 7; prefs `digest` defaults
+  on for people, off for agents) it records `account.digest` with what is overdue and due today
+  (assigned to you; later, parked, reference-list, and stale >14d-overdue cards excluded) and
+  waiting on you. On the account's sweep day (prefs `sweep_weekday`, 0 = Monday .. 6 = Sunday,
+  default 4 Friday), stale cards appear under `decide` oldest first. Project sections the account
+  manages that currently have no `next_step` appear under `projects_without_next_step`. `agents`
+  (Agents today) lists what each agent runs by the end of the day (`agents.plan`). Open questions
+  appear first, oldest first, with their text and age.
+  Nothing is recorded when every part is empty; an account found empty is checked again at most
+  once an hour that day (`QUIET_RECHECK`, process memory), not every tick. A digest whose only
+  content is `decide`, `projects_without_next_step` or `agents` reaches the inbox but makes no
+  device or email alert (`push.notification_for` returns nothing without counts or questions).
+  Idempotent by the `date` in the last digest event. `GET /me/digest` previews it (plus `enabled`
+  and `hour`).
 - **Where they land**: inbox reasons `reminder` and `digest` (`inbox.reason_for`, checked before the
   "own events are not news" rule), check-in `why` `reminder`/`digest` (also in the check-in SQL
   prefilter) and push.
 - A card returns from parking at 06:00 workspace time with an `item.unparked` event. The attention
   policy releases it as a reminder. Projects with no next step and the Decide panel are level 0.
-- **Web Push** derives its VAPID key from `SLATE_SECRET_KEY`. It uses the shared attention
-  stream, applies `push_reasons` and checks access again on every attempt. Its payload contains
-  `title`, `body`, `url`, `tag`, `loudness` and `silent`.
-  The endpoint allowlist and outbound address checks also apply on send. A device that
-  returns 404 or 410, or reaches ten consecutive failures, records `push.expired`.
+- **Web Push** (`slate/webpush.py`, `service/push.py`) derives its VAPID key from
+  `SLATE_SECRET_KEY` (no key: `GET /push/key` says `enabled: false` and subscribe and test are
+  503); changing the key makes every browser subscribe again, which `syncPush` does on the next
+  board load. The VAPID contact is `SLATE_PUSH_SUBJECT`, else an https `SLATE_PUBLIC_URL`, else
+  a placeholder. It uses the shared attention stream, applies `push_reasons` (default
+  `push.DEFAULT_REASONS`) and checks access again on every attempt. The encrypted payload is
+  the released alert: `title`, `body`, `url`, `tag`, `reason`, `loudness`, `silent`, `cursor`,
+  `event_id`, `item_id`, and `question` on an open ask; the service worker uses `title`,
+  `body`, `tag`, `silent` and `url`. TTL is 24 hours.
+  A subscription must be https on a host matching `SLATE_PUSH_ENDPOINT_HOSTS` (globs; the
+  common browser push services by default), at most 20 devices per account; the allowlist and
+  outbound address checks apply again on send. A device that returns 404 or 410, or reaches ten
+  consecutive failures, records `push.expired`. `POST /push/test` sends to each device at once,
+  with no receipt, and its failures count toward that limit.
 - **REST**: `/items/{id}/reminders`, `/reminders`, `/reminders/{id}`, `/me/digest`, `/push/key`,
   `/push/subscriptions` (GET, POST, DELETE `/{id}`), `/push/unsubscribe {endpoint}`, `/push/test`.
   **MCP**: `slate_reminder` (add, list, upcoming, remove, digest).
@@ -50,8 +67,7 @@ Reminders and before-due alerts, the daily digest, Web Push (VAPID key, the push
   `BEFORE_DUE` (at due, 5 min … 1 week) plus a custom amount (`customLead`), which keep the menu
   open, then the fixed-time `presets` from `lib/reminders.ts`; live on `item.reminder*` events),
   `components/NotificationSettings.svelte` (Settings → Notifications, also reached from the bell's
-  menu and the palette; state in
-  `lib/notify.svelte.ts`), `lib/push.ts` (subscribe, unsubscribe, `syncPush` on start).
+  menu and the palette; device state is local to the component and preferences come from `board.prefs`), `lib/push.ts` (subscribe, unsubscribe, `syncPush` on start).
   `public/sw.js` shows the notification and, on tap, focuses an open window and posts `{type:
   'slate-open', url}` (App routes it) or opens one. iPhone gets push only in the installed app (iOS
   16.4+).
@@ -78,7 +94,8 @@ Reminders and before-due alerts, the daily digest, Web Push (VAPID key, the push
 An urgent card adds one, capped at 4. No next step and Decide stay at level 0 even for urgent
 work. Level-0 inbox entries do not release an alert. Push levels 1 and 2
 are silent, and levels 3 and 4 have sound. Email requires at least level 3 and five minutes
-unseen. The alert bridge uses level 2 or higher and sends level 4 to the phone.
+unseen. The optional alert bridge (`integrations/push/bridge.py`) relays levels 2 to 4 with the
+level as the broker's `severity`; the broker decides how each level is presented.
 Per-channel reason filters still apply at every level.
 
 When a person receives entries from an agent's leased run, the card's alerts wait
@@ -98,19 +115,28 @@ has the same wording as the push, with its level, reason and source inbox entry.
 summaries represent multiple entries and have no item or source entry. The route rechecks access.
 Push, email and the alert bridge apply their own delivery filters to these releases.
 
+**Where releases happen.** `attention.release` collects new inbox entries into
+`attention_alerts` and releases them. It runs at the start of every push engine step, every
+email engine step and the scheduler's `attention.escalate` hook, so releases continue when
+push and email are off; with the scheduler and both engines off, nothing is released. The walk
+(`cursors.follow`, cursor row `push`) covers events at most a day old and skips a description
+save by the same author on the same item within ten minutes of the last (`cursors.EDIT_QUIET`).
+
 The scheduler records a recipient-only `inbox.escalated` event once per original entry.
 An open task question with the card still waiting on its recipient, or an unread chat message or
-mention by a person, reaches level 4 after
+explicit mention (chat, task comment or doc) written by a person, reaches level 4 after
 `escalate_after_minutes` (120 by default, 0 to disable). The escalation keeps its original
-reason and begins "Still waiting: ". A due card with no person assignee also reaches its
-person creator or the workspace owner.
+reason and begins "Still waiting: ".
+
+`item.due` and `item.overdue` on a card with no person assignee name its person creator, else
+the workspace owner, in `after.notify`, so someone still hears.
 
 ## Push delivery receipts
 
 `push_deliveries` holds one receipt per subscription/event/kind:
 five attempts maximum in a 24-hour window, 30-second
-exponential backoff capped at one hour, and Retry-After seconds/HTTP dates capped at six hours.
-Each drain attempts at most 100 devices and expires at most 100 receipts. New subscriptions
+exponential backoff (×4) capped at one hour, and Retry-After seconds/HTTP dates capped at six
+hours. Each drain attempts at most 100 receipts and expires at most 100. New subscriptions
 never receive earlier events. The attention stream starts at the newest event on first activation,
 and events older than a day are skipped. Retries survive restart, recheck account, access, preferences and subscription ownership,
 and render task-reference titles with the recipient's read filter. Receipts are bookkeeping
@@ -146,10 +172,24 @@ and `tests/test_push_retry.py`.
   preview, plus **Open Chat**, **Open Inbox**, **Mark all read** (marks unread chats and `@mentions`
   read) and **Notification settings**. No new endpoint: it reads `inbox` and `chat` state, already
   live.
-- **Tell me when** (`NotificationSettings.svelte`): seven rows (`lib/push.ts NOTIFY_GROUPS`)
-  against Toast / push and Email, rather than one checkbox per reason. A row stands for several
-  server reasons; its box is checked when all are chosen, indeterminate when some are, and ticking
-  it sets them all. The server stores the reasons themselves (`push_reasons` is the stored truth).
+- **Tell me when** (`NotificationSettings.svelte`): nine rows (`lib/push.ts NOTIFY_GROUPS`)
+  against Toast / push and Email, rather than one checkbox per reason: mentioned or asked
+  (`mention`); replies, comments and chat (`reply`, `comment`, `chat`); assigned (`assigned`,
+  `nudge`); waiting on me (`waiting`, `unblocked`); could not run (`failed`); stopped without
+  finishing (`stalled`); due dates, reminders and my day (`due`, `reminder`, `digest`); tasks I
+  watch (`status`, `update`, `watching`); Slate alerts and project access (`health`, `access`).
+  A row's box is checked when all its reasons are chosen, indeterminate when some are, and
+  ticking it sets them all. The Email column never offers `chat` and is disabled until an
+  address is saved. The server stores the reasons themselves (`push_reasons` and
+  `email_reasons` are the stored truth, validated against `accounts.PUSH_REASONS`); `archived`
+  and `moved` have no row and are set only through `PATCH /me/prefs`. Check those values after changing the grid: `togglePush` rebuilds the array from the visible options and can discard API-only choices. `toggleMail` retains extra keys.
+- **The rest of Settings → Notifications** (all account prefs through `PATCH /me/prefs`, so
+  every device shows the same; only "this device" is per browser): this device's push state with
+  Turn on / Send a test / Turn off here, the device list with a remove button, quiet hours
+  (`quiet_hours`, default 22:00 to 07:00 when switched on), the escalation minutes
+  (`escalate_after_minutes`), Watch tasks automatically (`auto_watch`), the daily digest switch
+  and hour with today's preview, Planning (`lead_days`, `sweep_weekday`) and the next 20
+  reminders.
 - **Email** (`service/email.py` and `slate/mailer.py`): prefs `email_to` (one
   address) and `email_reasons` (same reason words as push, default mention and waiting),
   validated in `accounts._validate_prefs`. `email.process()` queues `email_deliveries` (account,
@@ -157,10 +197,14 @@ and `tests/test_push_retry.py`.
   once the alert is released and the event is at least five minutes old. The
   account still has not seen it (`email.seen`: inbox `read_through`/mark, `item_reads.read_at`
   after the event, or the chat message read or exposed); every due row for one account goes as
-  ONE email (subject is the single title, or "N things in Slate need you"). Access and prefs are
-  rechecked at send time and text is `push.notification_for` under the recipient's read filter.
+  ONE email (subject is the single title, or "N things in Slate need you"; at most 20 listed,
+  then "…and N more"). Access and prefs are rechecked at send time and text is
+  `push.notification_for` under the recipient's read filter.
   Failed sends retry every 5 min up to 4 times within a day. Receipts are bookkeeping (no
-  events). The scheduler starts it when `SLATE_SMTP_HOST` and `SLATE_SMTP_FROM` are set
-  (`SLATE_PUSH_ENABLED` is Web Push only); the Health page tracks it as "Email notifications" with a cursor.
+  events). `scheduler.start_engines` runs it as the `email` engine (woken by the bus, polling
+  every 30 s) when `SLATE_SMTP_HOST` and `SLATE_SMTP_FROM` are set (`SLATE_PUSH_ENABLED` is Web
+  Push only); port 465 uses implicit TLS, other ports STARTTLS when offered, and a login is
+  never sent unencrypted (the send fails instead). The Health page
+  tracks it as "Email notifications".
   `GET /me` says `email: true` so the board shows the column; `POST /email/test` sends a test.
   `SLATE_PUBLIC_URL` makes the links absolute. Agents (kind `agent`) are never emailed.

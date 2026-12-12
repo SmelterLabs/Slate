@@ -9,13 +9,13 @@ views after commit, the serial cursor, the item cache and the regression budgets
 The agent-facing guide (which calls to make, measured latencies) is **`docs/agents/`** (start at its
 README). The internals:
 
-- **`src/slate/fastlane.py`**, installed last in `create_app()` (so outermost): `Timing` (pure ASGI;
+- **`src/slate/fastlane.py`**, inside the request body and runner-protocol middleware: `Timing` (pure ASGI;
   `Server-Timing: app;dur=` on `/api/v1` and `/mcp`, last 1,000 samples per route template in
   memory, read by `GET /api/v1/stats` in `api/stats.py`), Starlette's GZip at level 1 (min 1 KB; SSE
   is excluded by Starlette), and `Conditional`: every API `GET` gets `X-Slate-Cursor` (max event id,
   read on the event loop through `engine.connect()` before the route runs) and the reads matched by
   `CACHEABLE` get a weak `ETag` = hash(cursor, path, query, Authorization). A matching
-  `If-None-Match` from an authenticated caller is a `304` before the route runs. This is only
+  `If-None-Match` with an Authorization header is a `304` before the route runs. This is only
   correct because every visible change is an event (rule 3): **a new GET route whose answer depends
   on the clock or on bookkeeping rows (token `last_used_at`, notification receipts) must stay out of
   `CACHEABLE`**; a new event-backed read can join it. Item lists, item detail and check-in
@@ -28,11 +28,10 @@ README). The internals:
   call instead of FastAPI's per-route path; `response_model` stays for OpenAPI.
   `tests/test_fastlane.py` checks the full shape still equals `ItemOut`.
 - **`src/slate/batch.py`** + `api/batch.py` + MCP `slate_batch`: an op is an MCP call run through
-  the tool table's `local` binding (`mcp_tools.TOOLS`), so batch has no action table of its own: **a
-  new MCP action is batchable for free**. Atomic mode wraps every op in one outer `apply_change()`
+  the tool table's `local` binding (`mcp_tools.TOOLS`), so batch has no action table of its own: a batch admits up to 100 operations with local bindings and checks each scope. Atomic mode wraps every op in one outer `apply_change()`
   (inner service blocks join it; one commit; publishes only on success); `BatchFailed(index, cause)`
   maps to the cause's HTTP status plus `failed_op` (`api.status_of()`). Non-atomic rolls back the
-  failed op only. `EXCLUDED` refuses nested batches.
+  failed op only. `EXCLUDED` refuses nesting and explicit automation runs. Send a revert alone or non-atomically.
   Batch rejects waiting actions, and `longpoll.wait_*` refuses to wait inside a change. A
   rollback or commit under an open `apply_change()` fails the change (`ChangeRolledBack`), so
   a batch never answers `ok` for writes that were thrown away. `$ref.path` substitution only replaces strings that are exactly a
@@ -47,9 +46,8 @@ README). The internals:
   for free; one that reads keys out of the view must pass `now=True`.
 - **Fewer thread hops:** `db.get_session` and `auth.require()` are `async` (a sync dependency costs
   a worker-thread round trip each, ~0.3 ms). Token lookup is two primary-key reads on the loop;
-  `accounts.resolve_token(touch=False)` + `needs_touch()`/`touch_token()` keep the once-a-minute
-  `last_used_at` write in the threadpool so a busy writer never blocks the loop. Routes stay sync
-  (they write; writes take the process write lock). `GET /me` went from ~4.2 to ~2.3 ms.
+  `accounts.authenticate(..., touch=False)` + `needs_touch()`/`touch_token()` keep the once-a-minute
+  `last_used_at` write in the threadpool so a busy writer never blocks the loop. Many routes are synchronous; async routes offload blocking work. `GET /me` went from ~4.2 to ~2.3 ms.
 - **Measured hot spots fixed:** `UTCDateTime` parses with `datetime.fromisoformat` (strptime was
   ~40% of a 2,000-item list read); `links.links_of` builds its `aliased()` constructs once at import
   and skips the blocker query when no item has blockers (aliasing copied every column, ~2 ms per
@@ -70,7 +68,7 @@ Measured numbers and the story are in `docs/PERFORMANCE.md`. What a fresh agent 
   connection (outside the lock) so the event loop never waits behind it; `:memory:` databases fall
   back to the engine.
 - **Item cache** (`service/item_cache.py`, the module-level `cache`). Holds each item's `ItemOut`
-  JSON bytes. `core.apply_change` calls `cache.invalidate(session, events)` after commit, under the
+  JSON bytes. Restricted list access bypasses shared renders; `_apply_later` recomputes the time-dependent flag for the reader. Link edits invalidate the whole cache. `core.apply_change` calls `cache.invalidate(session, events)` after commit, under the
   write lock, before publishing. Rules: event types in `NO_EFFECT` change nothing an item view
   shows; item-scoped events (`item.*`, `comment.*`, `checklist.*` with an `item_id`) drop the item,
   its parent, any parent named in the snapshots or a `parent_id` change, and every item whose view

@@ -29,7 +29,7 @@ Where work goes when it leaves the board, and how data leaves Slate.
   `order=position|completed|archived|trashed|updated|created` (anything but position is newest
   first, nulls last). Reading one item by id still works when it is trashed (the task window shows a
   Restore banner).
-- **REST**: `POST /items/{id}/trash|restore` (item), `POST /items/{id}/purge` (204), `POST
+- **REST**: `POST /items/{id}/trash` and `POST /items/{id}/restore` (item), `POST /items/{id}/purge` (204), `POST
   /trash/empty` (admin, `{purged}`), `GET
   /export?format=json|csv&list_id=|section_id=&include_archived=` (attachment; CSV has a BOM for
   Excel, and a text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a
@@ -42,12 +42,14 @@ Where work goes when it leaves the board, and how data leaves Slate.
   checklists, checklist_items, links, docs, messages, message_reactions}`; chat follows the scope (a
   list's channel; a section's channel and its lists' channels; every channel, General too, for
   everything), replies are messages with `parent_id`, read cursors are left out; never token hashes
-  or secrets. CSV is one row per task (`CSV_COLUMNS`), names instead of ids. The backup holds
-  everything, which is why it is admin-only.
+  or secrets. CSV is one row per task (`CSV_COLUMNS`), names instead of ids. The JSON contains current document data and file revision metadata, not file bytes,
+  every historical revision, or a restorable database. Exports omit trashed tasks. The SQLite
+  backup includes file bytes and private data and requires a person with the owner role and an
+  unrestricted admin token. Preserve the server secret key separately.
 - **Board**: `ArchivePage.svelte` at `#/archive` (`?tab=archived|lists|trash`): Done
-  (`closed=true&archived=false&order=completed`), Archived tasks, Lists and sections (the
+  (`closed=true&archived=false&order=completed`), Put away, Lists and sections (the
   archived ones), Trash (Restore, Delete forever with a confirm, admin Empty trash,
-  days left). Header: Export JSON/CSV and admin Backup, downloaded through a blob because they need
+  days left). Header: Export JSON/CSV and owner Backup, downloaded through a blob because they need
   the token (`lib/archive.ts`). It reloads on item events (250 ms debounce). "Move to trash" is in
   the task window ⋯, the card menu and the palette, with Undo (restore) in the toast; list and
   section ⋯ menus export that scope. The reducer treats `item.trashed`/`item.restored` like archive

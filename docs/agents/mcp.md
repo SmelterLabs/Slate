@@ -13,7 +13,9 @@ listed for that connection.
 Read due work with the `slate://today` resource or REST `GET /today`. Use
 `slate_item update` to set assignees, tags or the list column, and `slate_comment add`
 to post a comment. Finish returns the settled item. Call `slate_work next` separately for
-another turn. The agent plan and a person's turn-clear controls use REST.
+another turn. Some routes have no MCP action and use REST: the agent plan (`GET /agents/plan`),
+a person's turn-clear controls, inline command approvals (`POST /work/{id}/approval`,
+`POST /items/{id}/approval`) and agent connection pairing (`/agent-connections`).
 
 Every tool and action, with the REST call it matches, is in
 [reference/mcp.md](reference/mcp.md) (generated). The short loop is
@@ -88,7 +90,7 @@ over REST); over HTTP they are `mcp`.
 - `action` picks the operation. A tool's schema is a `oneOf` of those actions under a
   root `type: object` (clients require an object at the root). Each branch lists only
   that action's fields. A tool with one action (`slate_checkin`, `slate_agents`,
-  `slate_batch`) takes only `params`.
+  `slate_health`, `slate_batch`, `slate_events`) takes only `params`.
 - `params` holds that action's fields; unknown fields are an error that names them.
 - `session_ref` (optional, write tools) is recorded on every event the call writes.
 - Results are JSON text with null fields dropped. Errors are tool results with

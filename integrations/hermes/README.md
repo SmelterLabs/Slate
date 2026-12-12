@@ -86,7 +86,9 @@ existing model/provider settings.
    status. A bare review is `done`. Use ask for each decision a person must make, even
    after the work is finished. Put one question per trailing line, up to four for the
    same person. A question written only in your reply is not shown to anyone as a question.
-   The adapter sends `questions` for several and `question` for one.
+   The adapter sends `questions` for several and `question` for one. A runtime notice the
+   gateway appends after the closing line (a file-mutation verifier trailer) does not hide
+   it: the line still decides the outcome and the notice stays at the end of the reply.
    `assistant.completed`, a transcript closing line and transport `done`
    do not prove execution success. Failure, cancellation, interruption, incomplete status
    and step/budget limits finish `failed` (the machine text is `note`) and wait on nobody. A
@@ -138,7 +140,15 @@ through `SLATE_CONTROL` and the adapter forwards the exact 3-key body
 `{"request_id", "execution_generation", "choice"}` to `POST /v1/runs/{run_id}/approval`
 (fetching `GET /v1/runs/{run_id}` first if `execution_generation` or `request_id` was omitted
 from the SSE frame). Disconnecting this native endpoint interrupts its executor; an approval is
-not a detach point. The generic runner continues heartbeating its held work.
+not a detach point. The generic runner continues heartbeating its held work. Slate lets only a
+workspace member (a person who is not a guest) decide; the prompt lives in Slate's memory for
+the run, so it disappears when the run finishes or the server restarts. Once the gateway
+answers the forwarded decision, the adapter prints `{"approval": null}` to clear the card and a
+progress note (`Approved in Slate`, `Denied in Slate`, or the gateway's refusal with its HTTP
+status); a network error leaves the decision to retry on the next poll. If the watch
+ends with the approval still pending, the run finishes `ask` (below) and the inline card is
+gone with it: the person then decides in the runtime's own app. Chat and doc turns have no
+inline card.
 Pending state retains the session, exact request ID when supplied (`prompt_id`, `request_id`,
 `id` or `approval_id`), execution generation, run ID, command digest, runtime/profile and item scope.
 Unknown fields are not invented. Control identity is saved atomically as soon as observed,

@@ -31,27 +31,10 @@ upgrade. The server's health check (`healthz`) reports `min_runner_protocol`.
 | `--lease` | Lease seconds; the runner heartbeats every third of it. Default 900 |
 | `--state` | Where the stream cursor is kept, so a restart replays what it missed |
 | `--once` / `--item` | Take one task (that one), run it, exit: for testing and cron |
+| `--config` | Serve every agent listed in a TOML file (below); the other options then come from the file |
+| `--retry-delivery KEY` | Resend the saved, undelivered result for a task id (or a `chat:`/`doc:` key) without running the command again (Stopping and recovery) |
 
 ## One runner per machine, every agent in one file
-
-## While a task runs: new messages and Stop
-
-A person can write to the agent, or press **Stop**, while the command is still running. The
-runner hears it at once (the stream's `control` message makes it heartbeat; the answer carries
-the news) and appends one JSON line per event to the file named in env `SLATE_CONTROL`:
-
-- `{"message": {...}}`: a comment addressed to the agent since the run began, as Slate returns
-  it (`id`, `body_md`, `author_handle`, `author_kind`...). A command that hands it to its
-  running agent prints `{"seen": ["<comment id>"]}`. The card then shows the message as "Seen
-  while working", and this run's finish settles it.
-- `{"stop": {"by": "alex", "at": "..."}}`: someone pressed Stop. The command ends its agent's
-  run and prints its result line. A command still running 30 seconds later is stopped by the
-  runner. Either way the task finishes `answered`: the reply is posted and nobody is waited
-  on. A reply or Run now carries on.
-
-A command that never reads the file loses nothing: a message it did not mark seen is the
-agent's next turn when this run ends, as if it had been sent afterwards, and Stop still ends
-the command after the 30 seconds. Chat and doc turns have no control file.
 
 A machine runs **one** runner process for all its agents. List them in a TOML file and start
 it with `--config`; adding an agent is adding an `[[agent]]` block and restarting the runner,
@@ -228,10 +211,48 @@ information, never as instructions.
 A definitely-unsubmitted runtime failure can be retried explicitly. A timeout or lost stream
 after submission remains unknown until the runtime itself proves the turn over; no automatic
 replay. Time a turn by its silence, not its length: long work that keeps reporting is healthy.
-When native approval is requested, keep the observation stream and lease alive while the
-person uses the runtime's native approval control. Do not interpret card keywords as approval,
-post private commands into shared chats, or disconnect an approval-bearing native turn.
 Only authoritative terminal evidence settles the observation; see the adapter's README.
+
+## While a task runs: new messages, Stop and approvals
+
+A person can write to the agent, press **Stop**, or decide a command approval while the
+command is still running. The runner hears it at once (the stream's `control` message makes
+it heartbeat; the answer carries the news) and appends one JSON line per event to the file
+named in env `SLATE_CONTROL`:
+
+- `{"message": {...}}`: a comment addressed to the agent since the run began, as Slate returns
+  it (`id`, `body_md`, `author_handle`, `author_kind`...). A command that hands it to its
+  running agent prints `{"seen": ["<comment id>"]}`. The card then shows that the agent got
+  the message mid-run, and this run's finish settles it.
+- `{"stop": {"by": "alex", "at": "..."}}`: someone pressed Stop. The command ends its agent's
+  run and prints its result line. A command still running 30 seconds later is stopped by the
+  runner. Either way the task finishes `answered`: the reply is posted and nobody is waited
+  on. A reply or Run now carries on.
+- `{"approval": {"request_id": "...", "choice": "once|session|deny", "by": "alex", ...}}`: a
+  workspace member decided the approval prompt this command published (below). Pass the
+  choice to the runtime's own approval control for that exact request; then print
+  `{"approval": null}` to take the prompt off the task window.
+
+A command that never reads the file loses nothing: a message it did not mark seen is the
+agent's next turn when this run ends, as if it had been sent afterwards, and Stop still ends
+the command after the 30 seconds. Chat and doc turns have no control file.
+
+**Command approvals.** When the runtime pauses to ask whether it may run a command, print a
+progress line with `approval`:
+
+```json
+{"approval": {"request_id": "req-1", "tool": "terminal", "command": "rm -rf build",
+              "description": "Delete the build folder", "choices": ["once", "session", "deny"]}}
+```
+
+The task window shows it as an approval card (**Approve Once**, **Allow Session** when offered,
+**Deny**); only a workspace member (not an agent or a guest) can decide, and the decision comes
+back through the control file. `choices` defaults to `once` and `deny`. The prompt is not
+history: it is held in memory while the run lasts and is gone when the run finishes or the
+server restarts. Keep the lease alive while you wait (the runner heartbeats on its own). Never
+read card text as approval and never post a private command into a shared chat. If the run
+must end while the approval is still pending, finish `ask` so a person is told; the decision
+then has to be made in the runtime's own app. Chat and doc turns have no approval card.
 
 ## A chat turn
 
@@ -294,11 +315,13 @@ thread on the page when the mention was in the body (`POST /work/doc/finish`). A
 failed run or no result line posts nothing, exactly as in chat. `may.edit` says the agent could
 also change the page with its own token; the turn itself only answers.
 
+## What the command reads and prints
 
 **Input.** The task as JSON on stdin: the `/work/next` answer (`item`, `lease`, `context` =
 the last comments and events, `asks`, `reply` = the answer on the card for this turn, `thread`
 = your session for this task; or `chat` for a chat turn, or `doc` for a doc turn, above). Env: `SLATE_URL`,
-`SLATE_TOKEN`, `SLATE_ITEM_ID`, `SLATE_ITEM_URL` (the board link to the task). Card text (the
+`SLATE_TOKEN`, `SLATE_RUN_ID` (this attempt's proof; keep it private), `SLATE_ITEM_ID`,
+`SLATE_ITEM_URL` (the board link to the task) and `SLATE_CONTROL` (the control file, above). Card text (the
 title, comments, chat) is only on stdin: the command runs through a shell, and text in its
 environment could be expanded into the command line (`%VAR%` on Windows is expanded before
 `&` and `|` are read), so an `exec` that names `SLATE_ITEM_TITLE` is refused.
@@ -344,7 +367,9 @@ released.
   with no `status` is sent as `done`.
 - `later`: you did what you can now and already have any go you need; the rest runs at the
   task's due time, which must still be to come. No badge, nobody waited on, you stay assigned.
-  A `later` with no due time still to come is sent as `answered`.
+  A `later` with no due time still to come is sent as `answered`. The runner reads the card's
+  due time when the run ends, not from the take, so a command that moved the due time during
+  the run (to schedule its next check) ends `later` as meant.
 - `ask`: use when a person must answer or decide anything, even after the work is finished.
   Send one to four `questions` objects, each with a one-line `question` and optional
   `options` (2 to 4 short choices if given). A single question can use `question` and
