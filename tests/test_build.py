@@ -14,14 +14,28 @@ from slate.build import read_build
 def test_env_wins(tmp_path: Path):
     (tmp_path / "build.json").write_text(json.dumps({"rev": "5", "commit": "aaaaaaa"}))
     b = read_build({"SLATE_REV": "42", "SLATE_COMMIT": "abc1234"}, tmp_path / "build.json")
-    assert b == {"rev": "42", "commit": "abc1234"}
+    assert b == {"rev": "42", "commit": "abc1234", "commits_ahead": None}
 
 
-def test_build_file_from_the_image(tmp_path: Path):
-    (tmp_path / "build.json").write_text(json.dumps({"rev": 123, "commit": "deadbee"}))
+@pytest.mark.parametrize("raw, expected", [("0", 0), ("7", 7), ("-1", None), ("bad", None)])
+def test_environment_tag_distance(raw, expected):
+    assert read_build({"SLATE_REV": "42", "SLATE_COMMITS_AHEAD": raw}) == {
+        "rev": "42",
+        "commit": None,
+        "commits_ahead": expected,
+    }
+
+
+@pytest.mark.parametrize(
+    "extra, expected", [({}, None), ({"commits_ahead": 3}, 3), ({"commits_ahead": True}, None)]
+)
+def test_build_file_from_the_image(tmp_path: Path, extra, expected):
+    metadata = {"rev": 123, "commit": "deadbee", **extra}
+    (tmp_path / "build.json").write_text(json.dumps(metadata))
     assert read_build({}, tmp_path / "build.json", use_git=False) == {
         "rev": "123",
         "commit": "deadbee",
+        "commits_ahead": expected,
     }
 
 
@@ -37,10 +51,15 @@ def test_git_in_a_checkout(tmp_path: Path):
 
 def test_dev_when_nothing_knows(tmp_path: Path):
     (tmp_path / "build.json").write_text("not json")
-    assert read_build({}, tmp_path / "build.json", use_git=False) == {"rev": "dev", "commit": None}
+    assert read_build({}, tmp_path / "build.json", use_git=False) == {
+        "rev": "dev",
+        "commit": None,
+        "commits_ahead": None,
+    }
 
 
 def test_healthz_carries_the_rev(client):
     body = client.get("/healthz").json()
     assert body["rev"] and (body["rev"] == "dev" or body["rev"].isdigit())
     assert "commit" in body
+    assert body["commits_ahead"] == build.build_info()["commits_ahead"]

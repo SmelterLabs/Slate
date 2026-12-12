@@ -77,19 +77,20 @@ One look across every screen, ClickUp-style, with a violet brand.
   hides everything, and "Nothing here yet" for empty list and table layouts (the board keeps its
   own empty columns). `PageLoad.svelte` stands in for an on-demand page while it loads (see
   `docs/board.md`).
-- **Build revision** (`src/slate/build.py`, `lib/build.svelte.ts`): `/healthz` carries `rev` (the
-  commit count of the checked-out branch, `git rev-list --count HEAD`, so it only grows) and
-  `commit` (short sha). The Docker build writes `src/slate/build.json` in its own small `rev` stage
-  (`scripts/build_metadata.py`), from the repo's `.git` (so `.git` must stay out of
-  `.dockerignore`; a build from a shallow clone needs `fetch-depth: 0` or the build args, since a
-  shallow clone's count is wrong) or from the `SLATE_REV`/`SLATE_COMMIT` build args when the build context has no usable
-  `.git` (a worktree, an archive); a dev checkout asks `git` once at startup, and a shallow clone
-  or no git says `dev`. `SLATE_REV`/`SLATE_COMMIT` in the environment override everything (not
-  Settings fields: nobody sets them by hand, so they stay out of `env.example`). The board reads
-  them from the `/healthz` body that `freshness.ts` fetches (under the dev server too, where there
-  is no bundle to compare) and shows `r<rev>` by the Slate name in the sidebar (`.brand-rev`,
-  commit in the tooltip). The rev, not `pyproject`'s `version`, is what identifies a build. Tests:
-  `tests/test_build.py`, e2e `build.spec.ts`.
+- **Build identity** (`src/slate/build.py`, `web/src/lib/build.svelte.ts`): the sidebar shows
+  `vX.Y.Z` from `/healthz` and adds `+N` when `commits_ahead` is positive. In that case the
+  tooltip also shows the short commit when known. For owners and admins the badge opens
+  **Settings → Updates**. `rev` is a separate checkout commit count or `dev`, not the label.
+  `SLATE_REV` selects environment metadata (`SLATE_COMMIT` and `SLATE_COMMITS_AHEAD`);
+  otherwise Slate reads `src/slate/build.json`, then tries Git. The Docker build writes the
+  file with `scripts/build_metadata.py` using build arguments or repository history. Use a
+  full checkout with release tags for a reliable distance. Zero means on the tag; a shallow
+  clone or missing tag leaves distance unknown. Neither case shows `+0`.
+- **Reload detection** (`web/src/lib/freshness.ts`): reconnecting or showing a tab checks
+  `/healthz`. A version change alone does not reload the page. Slate compares the running
+  entry script with `board`, the served bundle path. When both are known and differ, it
+  defers a reload while a visible tab has an active editor. See `tests/test_build.py`,
+  `tests/test_portable_package.py`, `web/e2e/build.spec.ts` and `web/e2e/freshness.spec.ts`.
 - **Shell**: the nav runs the full height on the left (`grid-row: 2 / 4`); the favorites bar sits
   over the main column (`grid-column: 2`, full width on phones). The nav has a brand header with the
   live/reconnecting dot, sections as spaces with a coloured initial by audience
