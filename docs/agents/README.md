@@ -7,7 +7,9 @@ person wiring one up) needs, and the parts marked *generated* are rebuilt from t
 **Plug an agent in, in five minutes:** open the board's **Agents** page → **Add my agent**,
 choose **Let my agent use Slate**, give it a handle, pick scopes, and copy the snippet it shows
 (Claude Code, Python or TypeScript, token already filled in). Then follow the
-[quickstart](quickstart.md).
+[quickstart](quickstart.md). To let Slate start an agent on its own computer, choose **Let Slate
+start my agent** instead: [Connect your own agent](../connect-your-agent.md) walks through
+pairing, the agent test and the runner.
 
 | Page | What it answers |
 |---|---|

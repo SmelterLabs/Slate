@@ -140,7 +140,18 @@ Board side:
   and `PriorityPicker`. Completing or moving the open task into a `done` or `cancelled` status
   (**✓ OK, close**, **Mark complete**, `StatusPicker`, `e`, bulk status, or a `SLATE: done` comment)
   closes the task window (`BoardItems.update` / `bulk`, `task.comment`); reopening a closed task or
-  completing a subtask inside the window leaves the window open. Styles are component-scoped and use the `:root` tokens only, so a theme that
+  completing a subtask inside the window leaves the window open. Put away and Move to trash
+  close it too. The header holds the crumb trail (section, the list, which leaves the window for
+  that list's page, then each ancestor), the ID (click copies), "Created … by", the ☆, Copy link,
+  **Move** (top-level tasks), the ⋯ menu (Copy link, Copy ID, Copy as Markdown, Attach files, Add
+  checklist, Move to…, Open parent task, Put away or Bring back, Move to trash or Restore from
+  trash, and **Delete (undo create)** for its creator within 10 minutes of creating it), the dock
+  button (not on a phone) and Close. The title saves on Enter or blur, Escape puts it back, and
+  closing the window mid-edit still saves it. **Park until** takes a note and a date from tomorrow
+  on and sends both together; **Clear** removes both. Dropping files anywhere on the window
+  attaches them. A trashed task shows a banner with when it will be purged and Restore; a put-away one a
+  banner with Bring back. **Done means** shows when it has text or after its adder is pressed. The window
+  also lists the doc pages that embed or link the task ("In docs"). Styles are component-scoped and use the `:root` tokens only, so a theme that
   redefines the tokens restyles the window. Under 760 px it fills the screen (safe-area padding) and
   the activity column stacks under the task.
 - **The typing line** (`ActivityPanel.svelte`): while the agent holds the card
@@ -271,9 +282,12 @@ selection").
   away** (`PUT_AWAY`), so it never shares a name with the Archive page; Unarchive is **Bring back**;
   the Archive page's tab is "Put away". API, MCP, events and automations keep `archive`. Bulk
   "Delete" is "Trash".
-- **The number means Needs you.** `windowBadge(board.needsMe.length)` sets the title
+- **The number means Needs you.** `windowBadge(board.needsTotal)` sets the title
   `(n) Slate` and `setAppBadge`, the same count as the pill and the count on **My Work** in the
-  sidebar (`data-needs-nav`). The app icon does not count unread chat: the icon must match the
+  sidebar (`data-needs-nav`). `needsTotal` is the cards in `board.needsMe` plus
+  `board.projectNeeds`: each project section (`project` set, not archived) with no computed next
+  step that the viewer can edit (`attention.projectAttention`); NeedsPanel lists those as their own
+  rows. The app icon does not count unread chat: the icon must match the
   pill, the count that means stop and act; Chat keeps its own badge and the flashing title.
   Everything's sidebar badge (`board.todayCount`) is overdue plus due today only (waiting on me
   is Needs you's). My Work has no "Asked of you" or "Waiting on me" side cards (they are Needs
@@ -353,23 +367,41 @@ selection").
   over commands, sections, lists, views, chat channels, tags and every loaded task (every board page
   has a "Go to" command; a new page adds one); `>` commands only, `#` tags only; last row "Create"
   parses the text as quick add. Recents are account prefs (`recent_tasks`), so every device offers
-  the same ones; the theme command uses `board.setTheme`.
+  the same ones; the theme command uses `board.setTheme`. With a task open it also offers that
+  task's Complete, Put away, Move to trash and Copy link; **Open monitor mode** opens the current
+  address with `?kiosk=1` in a new window. Ctrl/Cmd+N and Ctrl/Cmd+P move like the arrow keys.
 - **Undo** lives in the store: `update`, `bulk`, `archive`, `moveItem` and `quickAdd` push a revert
   (`lib/undo.ts` builds the PATCH from the pre-image). Optimistic paths stash the pre-image
   (`#stash`) before editing locally, so the revert sees old values. Reverts go through `/items/bulk`
   and are not themselves recorded. Ctrl/Cmd+Z pops; complete, put away, trash, moves and multi-item
   bulk also show a toast with Undo, and the ways off the board add their `LEAVES` sentence to it.
-  Quick add's undo is the 10-minute delete. Signing out drops the history: it belongs to the
-  account that made the changes.
+  The stack keeps the newest 50. Two toasts act outside it: Complete's Undo moves the card back
+  to its old status directly (the stack keeps its own entry), and the snooze toast's Undo pops
+  whatever is newest. Quick add's undo is the 10-minute delete, with no toast; a quick add that
+  made a recurring rule has no undo. Signing out drops the history: it belongs to the account
+  that made the changes.
 - **Pickers** (assignees, mentions, hand-off, bulk assign, waiting on) take `board.pickable`:
   enabled accounts minus `slate`, the account the scheduler acts as. `slate` is Slate's own account,
   not an agent: `update_account` refuses to rename, disable or re-wake it (422), and
   `due.system_actor` puts back its name `Slate` and re-enables it should either have been changed
   (every scheduled event carries that name). The Agents page leaves `slate` out of its cards too
   (its events still show in the feed).
-- **Keys** (App.svelte): Ctrl/Cmd+K palette, Ctrl/Cmd+Z undo, `j`/`k` move a cursor over `main
-  [data-item]` in DOM order (`.kb-focus`), Enter opens, `e` completes, `g h`/`g i`/`g e` jump. The
-  styles are in `web/src/work.css` (tokens only).
+- **Keys** (`App.svelte` `onKey`; the list people see is `components/Shortcuts.svelte`, shown by
+  `?` and Settings → Shortcuts): Ctrl/Cmd+K opens or closes the palette; Ctrl/Cmd+Z undoes (not
+  while typing). Single keys act only outside text fields and without modifiers: `j`/`k` move a
+  cursor over the visible `main [data-item]` elements in DOM order (`.kb-focus`), Enter opens the
+  cursor's card when focus is on the page body, `e` toggles complete, `x` toggles selection, `s`
+  stars, `/` focuses the view's text filter (opening the Filter menu first), `c` focuses quick
+  add, `b` flips Board and List (from Table it goes to Board), `f` opens the Filter menu, `?` the
+  shortcut sheet, and `g` then `h`/`i`/`e`/`p`/`m` within 1.2 s goes to My Work, Inbox,
+  Everything, Docs or Chat. `e`, `x`, `s` and Enter act on the open task, else on
+  `board.focusId`: the card or row last hovered or focused (`lib/itemrow.ts`, `TableRow`,
+  `WorkRow`) or moved to with `j`/`k`. While a task is open only `e`, `s`, `g` and `?` act (the
+  guard also lets `t` through, which has no action). Escape closes one thing per press: the media
+  viewer, else the palette, else the shortcut sheet, else the task window, else the selection,
+  else the phone nav; `Dropdown` and `Menu` catch it first in the capture phase. In monitor mode
+  (`?kiosk=1`) the palette, undo and every single key are off. The styles are in
+  `web/src/work.css` (tokens only).
 
 ## One search
 
@@ -397,9 +429,10 @@ names it, `#Todo`), `section` (section name when in one), `at`, `list_id` on tas
   is shared across the requested groups: each group gets `limit // len(groups)`, and what a short
   group leaves goes to the next groups in order (`search._share`).
 - **Board.** A prominent Universal Search pill (`SearchBar.svelte`, `#palette-open`, `Ctrl/Cmd+K`)
-  sits centered in the page header right below the favorites bar (`ScopePage.svelte` `.list-head`,
-  and `.page-search-row` on non-scope pages); the per-view text filter (`#view-search`, `/`) lives
-  inside the list toolbar's Filter menu. `lib/search.ts` (`shouldSearch`: two or more plain
+  sits centered in `App.svelte`'s `.page-search-row` at the top of `<main>` on every page once the
+  board is ready (not in monitor mode; the phone top bar has a search icon instead), with the
+  owner's Update button at its right; the per-view text filter (`#view-search`, `/`) lives inside
+  the list toolbar's Filter menu and matches title, description or card ID. `lib/search.ts` (`shouldSearch`: two or more plain
   characters or a `#`-prefixed 12-char ID; `buildSearchQuery`; `searchAll`; `groupHits`;
   `hitHref`). The Universal Search dialog (`CommandPalette.svelte`) offers inline filter chips
   (`All`/`Tasks`/`Docs`/`Chat`, `Mine`, `Agent`, `Board / List`, `Closed`, `Archived`) and renders

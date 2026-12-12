@@ -19,8 +19,12 @@ One look across every screen, ClickUp-style, with a violet brand.
   both. Use tokens, not raw colours, in new styles: the Quiet glass style (below) re-points them,
   and a raw colour is one it cannot reach. A label on `--accent-fill` uses `--on-accent-fill`
   (white in Classic, dark on Quiet glass's softer dark-scheme violet). Base type is 14 px.
-- **`web/src/design.css`** is imported first by `main.ts` and holds the tokens and what spans
-  components: focus and selection, scrollbars, hover and press feedback, menu and window
+- **`web/src/design.css`** holds the tokens and what spans components. `main.ts` imports the
+  global sheets in this order: `app.css`, `board.css`, `subtasks.css`, `design.css`, `work.css`,
+  `docs.css`, `chat.css`, `members.css`, then the bundled Inter and the three Quiet glass sheets
+  (`themes/glass.css`, `glass-dark.css`, `glass-light.css`). Custom properties resolve at use, so
+  the order matters only for a class two sheets style (see "One class name" below). `design.css`
+  covers focus and selection, scrollbars, hover and press feedback, menu and window
   entrances, skeletons, empty states and `.sr-only`. The sidebar, favorites bar, toast, reconnect
   banner, sign-in screen and view bar are styled once, in their own sheet. `app.css` is the shell
   and the features, `board.css` the board.
@@ -29,8 +33,8 @@ One look across every screen, ClickUp-style, with a violet brand.
   window uses `translate`). The task window only fades, because the phone e2e measures it right
   after it opens. `prefers-reduced-motion` cuts every animation and transition to 1 ms.
 - **Icons**: one set, `components/Icon.svelte` (`IconName` type; 24 px grid, `stroke` prop, `fill`
-  for solid stars). `components/task/Icon.svelte` is a wrapper that defaults to 16 px. Add a path
-  there rather than an emoji or text glyph (the `↻` on Make recurring is the one kept, since tests
+  for solid stars). Use this component in the task window too. Add a path
+  here rather than an emoji or text glyph (the `↻` on Make recurring is the one kept, since tests
   name that button by it).
 - **Section colour** (`Section.color`, optional; one of twelve presets picked from the section's
   ⋯ → **Colour…**, `components/SectionColour.svelte`, an inline panel under the section heading
@@ -64,26 +68,29 @@ One look across every screen, ClickUp-style, with a violet brand.
   `lib/classnames.test.ts` fails when two global sheets style the same class, unless the class
   is in its `LAYERED` list with the reason. A selector lives in one sheet.
 - **Escape**: `Dropdown` and `Menu` listen in the capture phase and stop the event, so Escape closes
-  the open panel only; App's window handler then closes the palette, sheet, task window or
-  selection, one per press.
+  the open panel only; App's window handler then closes one thing per press, in this order: the
+  media viewer, the palette, the shortcut sheet, the task window, the selection, the phone nav. A
+  text field that has focus also loses it. The task title, the view filter box and a table cell
+  being renamed stop Escape themselves so it only undoes or leaves that field.
 - **Shared pieces**: `Skeleton.svelte` (first load), `EmptyState.svelte` (icon, title, hint,
   optional action buttons as children). ScopePage shows "No tasks match" when a search or filter
   hides everything, and "Nothing here yet" for empty list and table layouts (the board keeps its
   own empty columns). `PageLoad.svelte` stands in for an on-demand page while it loads (see
   `docs/board.md`).
-- **Build revision** (`src/slate/build.py`, `lib/build.svelte.ts`): `/healthz` carries `rev` (the
-  commit count of the checked-out branch, `git rev-list --count HEAD`, so it only grows) and
-  `commit` (short sha). The Docker build writes `src/slate/build.json` in its own small `rev` stage
-  (`scripts/build_metadata.py`), from the repo's `.git` (so `.git` must stay out of
-  `.dockerignore`; a build from a shallow clone needs `fetch-depth: 0` or the build args, since a
-  shallow clone's count is wrong) or from the `SLATE_REV`/`SLATE_COMMIT` build args when the build context has no usable
-  `.git` (a worktree, an archive); a dev checkout asks `git` once at startup, and a shallow clone
-  or no git says `dev`. `SLATE_REV`/`SLATE_COMMIT` in the environment override everything (not
-  Settings fields: nobody sets them by hand, so they stay out of `env.example`). The board reads
-  them from the `/healthz` body that `freshness.ts` fetches (under the dev server too, where there
-  is no bundle to compare) and shows `r<rev>` by the Slate name in the sidebar (`.brand-rev`,
-  commit in the tooltip). The rev, not `pyproject`'s `version`, is what identifies a build. Tests:
-  `tests/test_build.py`, e2e `build.spec.ts`.
+- **Build identity** (`src/slate/build.py`, `web/src/lib/build.svelte.ts`): the sidebar shows
+  `vX.Y.Z` from `/healthz` and adds `+N` when `commits_ahead` is positive. In that case the
+  tooltip also shows the short commit when known. For owners and admins the badge opens
+  **Settings → Updates**. `rev` is a separate checkout commit count or `dev`, not the label.
+  `SLATE_REV` selects environment metadata (`SLATE_COMMIT` and `SLATE_COMMITS_AHEAD`);
+  otherwise Slate reads `src/slate/build.json`, then tries Git. The Docker build writes the
+  file with `scripts/build_metadata.py` using build arguments or repository history. Use a
+  full checkout with release tags for a reliable distance. Zero means on the tag; a shallow
+  clone or missing tag leaves distance unknown. Neither case shows `+0`.
+- **Reload detection** (`web/src/lib/freshness.ts`): reconnecting or showing a tab checks
+  `/healthz`. A version change alone does not reload the page. Slate compares the running
+  entry script with `board`, the served bundle path. When both are known and differ, it
+  defers a reload while a visible tab has an active editor. See `tests/test_build.py`,
+  `tests/test_portable_package.py`, `web/e2e/build.spec.ts` and `web/e2e/freshness.spec.ts`.
 - **Shell**: the nav runs the full height on the left (`grid-row: 2 / 4`); the favorites bar sits
   over the main column (`grid-column: 2`, full width on phones). The nav has a brand header with the
   live/reconnecting dot, sections as spaces with a coloured initial by audience
@@ -180,8 +187,8 @@ already maps `.webmanifest` to `application/manifest+json`).
   them if you change either SVG).
 - `web/public/sw.js`, registered from `main.ts` in production builds only. It caches the shell,
   never data: a navigation to the board (`/`) is network-first with the cached `/` as the offline
-  fallback (so a deploy shows on the next open), and only a page that loads the board's entry bundle
-  is stored as the shell; `/assets/*` are cache-first (hashed names) and pruned to what the latest
+  fallback and as the answer while the server returns a 5xx during a restart (so a deploy shows on
+  the next open), and only a page that loads the board's entry bundle is stored as the shell; `/assets/*` are cache-first (hashed names) and pruned to what the latest
   `index.html` references, icons and the manifest are stale-while-revalidate. `/api/`, `/mcp`,
   `/healthz`, `/health`, `/docs`, `/redoc`, `/openapi.json` and any other page are never
   intercepted, so the live stream, every write and the server's own pages go straight to it. A
@@ -208,10 +215,14 @@ already maps `.webmanifest` to `application/manifest+json`).
   `beforeEach`. The rest of how the board looks (theme, folded columns per view) is
   `accounts.prefs_json`, read from `GET /me` (`prefs`) and merged by `PATCH /me/prefs` (null removes
   a key); the board applies `account.prefs_changed` live, so a second device follows at once.
-  localStorage holds only the token, the remembered quick-add list, and a first-paint copy of the
-  theme. Rule for new board settings: they go in a saved view (shared) or in prefs (per account),
-  never in localStorage. A browser that still holds a theme or folds in localStorage hands them to
-  the account on its next load (`#adoptLocalPrefs`).
+  localStorage holds the token (`slate.token`), first-paint copies of the theme and style
+  (`slate.theme`, `slate.style`), and what belongs to the device rather than the person: the
+  quick-add list per view (`slate.quickadd.<viewKey>`), the AI add switch (`slate.aiAdd`), the
+  task window's size and dock (`slate.taskWindow`), the chat panel (`slate.chatPanel`) and unsent
+  drafts (`slate.draft.<key>`). Rule for new board settings: they go in a saved view (shared) or
+  in prefs (per account); localStorage is only for something that depends on the screen or device.
+  A browser that still holds a theme or folds in localStorage hands them to the account on its
+  next load (`adoptLocalPrefs`).
   The list page's Also show switches use the `also_show` pref. It maps list ids to objects with
   `sections` (up to 100 string section ids), optional `everyone` (false for Mine, true for
   Everyone) and optional `hide_own` (true hides the list's own cards while a section is on). An
@@ -277,7 +288,8 @@ already maps `.webmanifest` to `application/manifest+json`).
   column. `.cu-board .column` and the subtask card set `min-width: 0` so the label ellipsizes
   instead; `subtask-links.spec.ts` checks every column keeps the same width.
 - **Swipe rows** (`lib/swipe.ts`, `use:swipe`): My Work rows and List-layout rows; right =
-  `toggleComplete`, left = `board.snooze` (tomorrow, with Undo). Board cards don't swipe: the phone
+  `toggleComplete` (Reopen on a finished row), left = `board.snooze` (tomorrow, keeping the time
+  of day, with Undo; not offered on a finished row, and a card already due tomorrow just says so). Board cards don't swipe: the phone
   board scrolls sideways. The strip under the row is a `.swipe-under` element inserted before the
   row while swiping.
 - **Keyboard** (`lib/viewport.ts`): `--kb` on `<html>` is the on-screen keyboard height from

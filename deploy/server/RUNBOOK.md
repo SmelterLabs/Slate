@@ -16,7 +16,7 @@ What ends up where (`SLATE_HOME` defaults to `/opt/slate`):
 | Nightly backups, 30 days | `$SLATE_HOME/backups/slate-YYYY-MM-DD.db` (not mounted into the container) |
 | Last backup's outcome (the Health page reads it) | `$SLATE_HOME/data/backup-status.json` |
 | Settings, mode 600, never committed | `$SLATE_HOME/.env` (template: `deploy/server/env.example`) |
-| User units | `~/.config/systemd/user/slate.service`, `slate-backup.service`, `slate-backup.timer` |
+| User units | `~/.config/systemd/user/slate.service`, `slate-backup.service`, `slate-backup.timer`, optional `slate-updater.service` |
 | Container / compose project | `slate` / `slate` (always `docker compose -p slate`) |
 | Loopback port | `127.0.0.1:18448` |
 | Public address | your reverse proxy, e.g. `https://slate.example.com` |
@@ -59,65 +59,37 @@ read-only deploy key on the fork, give `~/.ssh/config` a `Host github.com-slate`
 (`HostName github.com`, `User git`, `IdentityFile ~/.ssh/slate-deploy`, `IdentitiesOnly yes`),
 and clone `git@github.com-slate:<you>/<fork>.git`.
 
-Edit `/opt/slate/.env` for the rest (at least `SLATE_TIMEZONE` and `SLATE_PUBLIC_URL`), then:
+Edit `/opt/slate/.env` for the rest (at least `SLATE_TIMEZONE` and `SLATE_PUBLIC_URL`).
+Keep the first start local: leave `SLATE_TAILSCALE_PORT` unset and do not enable a proxy until
+you have claimed the owner account. This example tracks `main`; substitute a release tag for
+a stable install. The board’s channel selector does not pin the server checkout.
 
 ```bash
 bash /opt/slate/repo/deploy/server/deploy.sh main
 ```
 
 `deploy.sh` is idempotent. It creates the folders, fetches and checks out the ref (a first run
-without a checkout clones `SLATE_REPO_URL`), installs the three user units, runs
+without a checkout clones `SLATE_REPO_URL`), installs the four user unit files, runs
 `systemctl --user daemon-reload` and `enable --now slate.service slate-backup.timer` (the first
 start builds the image: a few minutes), waits up to 60 s for `http://127.0.0.1:18448/healthz`
 and prints the health JSON. Expected health (the values here are placeholders; yours differ):
 
 ```json
-{"ok": true, "version": "0.1.0", "rev": "42", "commit": "abc1234", "db": "ok", "scheduler_last_tick_age_s": 12.3, "board": "/assets/index-<hash>.js", "min_runner_protocol": 3}
+{"ok": true, "version": "0.2.0", "rev": "42", "commits_ahead": 0, "commit": "abc1234", "db": "ok", "scheduler_last_tick_age_s": 12.3, "board": "/assets/index-<hash>.js", "min_runner_protocol": 3}
 ```
 
 `scheduler_last_tick_age_s` should stay under ~2× `SLATE_SCHEDULER_INTERVAL_SECONDS` (60 s).
 `board` names the board bundle being
 served; open boards reload when it changes.
 
-Back up the secret key now: losing it invalidates automation signing secrets and Web Push keys. Store it
+Back up the secret key now: losing it invalidates saved AI credentials, automation signing secrets and Web Push keys. Store it
 in your secrets manager, piping
 `grep '^SLATE_SECRET_KEY=' /opt/slate/.env | cut -d= -f2` straight into its store command;
 never echo it.
 
-## 3. Put it behind https
+## 3. Accounts (first run only)
 
-The container listens on loopback only. Put a TLS-terminating reverse proxy in front of
-`http://127.0.0.1:18448` and point `SLATE_PUBLIC_URL` at the address it serves. Any proxy
-works; with Caddy, for example:
-
-```
-slate.example.com {
-    reverse_proxy 127.0.0.1:18448
-}
-```
-
-The proxy must pass `X-Forwarded-Proto` and `X-Forwarded-For`. `compose.yml` trusts them from
-loopback and Docker's bridge networks (`172.16.0.0/12` and `192.168.0.0/16`) only, and takes the right-most address no
-trusted hop added, so a client cannot choose the address the rate limits see. Caddy sets the
-header itself; with nginx use `proxy_set_header X-Forwarded-For $remote_addr;` (or
-`$proxy_add_x_forwarded_for`, which is also safe with this list). A proxy that reaches the
-container from another network needs its subnet added to `FORWARDED_ALLOW_IPS` in
-`compose.yml` (`docker network inspect slate_default` shows the compose network's subnet; never
-use `*`, which trusts every entry a client sends). Server-sent events (`/api/v1/events/stream`) must not be
-buffered: with nginx, set `proxy_buffering off;` for that location.
-
-### Optional: expose on your tailnet instead
-
-To keep the board reachable only from your Tailscale tailnet, skip the proxy and let
-`deploy.sh` set up Tailscale Serve: run it with `SLATE_TAILSCALE_PORT=8448` (exported in
-`~/.profile`, so updates keep it). It adds
-`tailscale serve --bg --https=8448 http://127.0.0.1:18448` unless that port is already served,
-and the board is then at the host's tailnet name on port 8448 (`tailscale serve status` prints the address). If `tailscale serve`
-says permission denied, run once `sudo tailscale set --operator=slate` and re-run `deploy.sh`.
-
-## 4. Accounts (first run only)
-
-Bootstrap works only while there are no accounts (afterwards it returns 410 Gone). Request
+Before setting up remote access, claim the server on loopback. Bootstrap works only while there are no non-system accounts (afterwards it returns 410 Gone). Request
 body: `{"handle": "...", "display_name": "..."}`. Response:
 `{"account": {...}, "token_id": "...", "scopes": ["admin"], "token": "slate_..."}`. The
 `token` appears in this response and never again; capture it straight into a mode-600 file,
@@ -150,9 +122,40 @@ Move both tokens into your secrets manager, then
 `shred -u ~/slate-bootstrap.json ~/slate-agent-token.json`. Hand each token to its owner
 privately, never in a repo or a chat log.
 
+## 4. Put it behind https
+
+The container listens on loopback only. Put a TLS-terminating reverse proxy in front of
+`http://127.0.0.1:18448` and point `SLATE_PUBLIC_URL` at the address it serves. Any proxy
+works; with Caddy, for example:
+
+```
+slate.example.com {
+    reverse_proxy 127.0.0.1:18448
+}
+```
+
+The proxy must pass `X-Forwarded-Proto` and `X-Forwarded-For`. `compose.yml` trusts them from
+loopback and Docker's bridge networks (`172.16.0.0/12` and `192.168.0.0/16`) only, and takes the right-most address no
+trusted hop added, so a client cannot choose the address the rate limits see. Caddy sets the
+header itself; with nginx use `proxy_set_header X-Forwarded-For $remote_addr;` (or
+`$proxy_add_x_forwarded_for`, which is also safe with this list). A proxy that reaches the
+container from another network needs its subnet added to `FORWARDED_ALLOW_IPS` in
+`compose.yml` (`docker network inspect slate_default` shows the compose network's subnet; never
+use `*`, which trusts every entry a client sends). Server-sent events (`/api/v1/events/stream`) must not be
+buffered: with nginx, set `proxy_buffering off;` for that location.
+
+### Optional: expose on your tailnet instead
+
+To keep the board reachable only from your Tailscale tailnet, skip the proxy and let
+`deploy.sh` set up Tailscale Serve: run it with `SLATE_TAILSCALE_PORT=8448` (exported in
+`~/.profile`, so updates keep it). It adds
+`tailscale serve --bg --https=8448 http://127.0.0.1:18448` unless that port is already served,
+and the board is then at the host's tailnet name on port 8448 (`tailscale serve status` prints the address). If `tailscale serve`
+says permission denied, run once `sudo tailscale set --operator=slate` and re-run `deploy.sh`.
+
 ## 5. Verify
 
-Health through your public address:
+Health through your configured address:
 
 ```bash
 curl -fsS https://slate.example.com/healthz
@@ -160,17 +163,17 @@ curl -fsS https://slate.example.com/healthz
 
 Board: open `https://slate.example.com/` in a browser and sign in with the admin token.
 
-One MCP call round-trip (streamable HTTP, stateless: a single POST works without
-`initialize`), with `SLATE_TOKEN` set to the agent's token:
+With `SLATE_TOKEN` set to the agent token, verify the account **and** the default MCP surface.
+The first request should identify `my-agent`; the second should list `slate_item` on the default
+configuration. `slate_account` is not one of the five default tools.
 
 ```bash
+curl -fsS https://slate.example.com/api/v1/me -H "Authorization: Bearer $SLATE_TOKEN"
 curl -fsS https://slate.example.com/mcp \
   -H "Authorization: Bearer $SLATE_TOKEN" -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
-  --data-binary '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"slate_account","arguments":{"action":"me"}}}'
+  --data-binary '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 ```
-
-Pass: HTTP 200 and `"isError":false` with `"handle":"my-agent"` in the result text.
 
 ## 6. Day to day
 
@@ -195,9 +198,9 @@ container restarting, `docker logs slate` shows the migration error; stop the se
 the rollback below.
 
 **Rollback** to an earlier ref: `bash /opt/slate/repo/deploy/server/rollback.sh <tag-or-commit>`.
-Data is never touched. Before it changes anything it reads the database's migration revision;
+This changes the running code; it does not downgrade the database. Before checkout it reads the database's migration revision;
 when the ref does not have that migration it stops (see below). Otherwise it takes a
-`pre-rollback-<stamp>.db` backup, checks out the ref, rebuilds, and reports success only once
+`pre-rollback-<stamp>.db` backup if the container is running, checks out the ref, rebuilds, and reports success only once
 `/healthz` serves that commit. `deploy.sh` waits for its new commit the same way.
 
 **Rollback past a migration.** Old code cannot start against a database a newer migration
@@ -216,7 +219,7 @@ Writes made since that backup are only in `aside/`; keep it until you are sure.
 `journalctl --user -u slate.service -u slate-backup.service`.
 
 **Status:** `systemctl --user status slate.service`, `systemctl --user list-timers slate-backup.timer`,
-`docker ps --filter name=slate`, `docker compose -p slate ps` (from any directory; `-p slate` always).
+`docker ps --filter name=slate`, `docker compose -p slate ps` (in `/opt/slate/repo/deploy/server` with `SLATE_HOME` set for a non-default install).
 
 **Restart / stop:** `systemctl --user reload slate.service` (rebuild + recreate if changed) /
 `systemctl --user stop slate.service` (compose down; up to 20 s for in-flight work).
@@ -255,6 +258,31 @@ Pass: `ok <n>` where `<n>` is close to the live count (a backup is at most a day
 backup file is a closed, self-contained SQLite file, so a plain `cp` of it is fine; only the
 live database needs the backup API.
 
+## Updates from the board
+
+Update checks and update execution are independent. `SLATE_UPDATE_CHECK_ENABLED=false`
+disables GitHub checks, not the helper. `SLATE_UPDATE_REPO` names the repository to check;
+it does not change the checkout’s `origin`. Keep them aligned. Stable compares release versions;
+Main compares the current commit to `main` and falls back to comparing the tip if the distance
+is unavailable. A missing current commit makes the Main comparison inconclusive. Successful
+checks are cached for six hours; **Check now** bypasses the cache.
+
+For the optional helper, set a dedicated random `SLATE_UPDATER_TOKEN` and
+`SLATE_UPDATER_URL=http://host.docker.internal:11436` in the service `.env`.
+The [unit](slate-updater.service) assumes a Docker bridge at `172.17.0.1`. Verify that binding
+and restrict access to the Compose network; keep the helper off the public proxy. `deploy.sh`
+installs the unit and enables it when the token is set. Verify with
+`systemctl --user status slate-updater.service`. If the unit is already running, enabling it
+does not reload changed credentials. Coordinate a helper restart outside any active update.
+
+A person with owner or admin access confirms the update. The board shows active task leases,
+not a drain of all work. The [helper](../../scripts/slate_updater.py) runs one job at a time,
+calling `deploy.sh` on the host, not Docker from inside Slate. `main` resolves at fetch time;
+a release tag selects that release. The board checks the job and `/healthz` during restart.
+On a failure inspect **Updater log** and the user journal, then compare `/healthz` with the
+target commit before retrying. There is no automatic database rollback. Without the helper,
+use the host procedure in section 6, not the portable image command shown by the board.
+
 ## Optional: push notifications to your own broker
 
 `deploy/server/slate-push.service` runs `integrations/push/bridge.py`, which posts one
@@ -266,10 +294,10 @@ see `integrations/push/README.md`.
 `POST /items/ai` turns plain words into a task (routing to the right list using list descriptions,
 setting dates, recurrences, owners, priorities and tags).
 
-Admins can configure it directly in the board under **More → Settings** (`#/settings`): choose
+An owner or admin can open **Settings → AI task creation** (`#/settings/ai`), turn on **Enable AI add**, choose
 a provider (Claude or Codex CLI subscription, Sign in with ChatGPT OAuth, Anthropic / OpenAI /
 Google Gemini API key, Ollama, or any OpenAI-compatible server), pick a model from live discovery,
-and click **Test connection**. Saved API keys and OAuth tokens are encrypted at rest under
+and use **Test primary**. If using a backup provider, choose it and use **Test backup** too. Click **Save**. Saved API keys and OAuth tokens are encrypted at rest under
 `SLATE_SECRET_KEY`.
 
 - **Host CLI bridge for Docker (Claude / Codex subscriptions):** when Slate runs in Docker, put
@@ -285,8 +313,9 @@ and click **Test connection**. Saved API keys and OAuth tokens are encrypted at 
   `http://host.docker.internal:11434` for local Ollama). For host Ollama behind a firewall, allow
   port `11434` from `docker network inspect slate_default --format '{{(index .IPAM.Config 0).Subnet}}'`.
 
-If the AI provider is down or times out, AI add falls back to local deterministic parsing in
-the default list (`X-Slate-AI-Fallback: 1`); nothing else in Slate depends on it.
+Saved workspace settings take precedence over environment defaults. If the primary fails, Slate
+tries a usable backup before local parsing (`X-Slate-AI-Fallback: 1`). See [routing and failure
+handling](../../docs/core.md#ai-task-creation).
 
 ## Gotchas
 
@@ -295,8 +324,7 @@ the default list (`X-Slate-AI-Fallback: 1`); nothing else in Slate depends on it
   so Docker brings it back on its own after a reboot.
 - The service user must be in the `docker` group and have lingering enabled
   (`loginctl enable-linger`), or the user units stop at logout and never start at boot.
-- The image is built on the host from the checkout (`slate:local`); nothing is pulled from a
-  registry.
+- The image is built on the host from the checkout (`slate:local`); the build pulls base images, not a prebuilt Slate image.
 - `$SLATE_HOME/data` must exist before the first `up`, or Docker creates it owned by root;
   `deploy.sh` creates it (mode 700, as are `backups/` and the `.env`'s 600).
 - The container runs as the service user (`slate.service` passes its uid and gid), with every

@@ -147,10 +147,10 @@ set.
 ## Due stages
 
 `items.last_due_event` holds the last stage emitted for the current due date, in time order:
-`soon:<hours>` (each lead a subscription asked for), `run` (when the task has an agent
-assignee), `due`, `overdue`. `due.pending_stages()` is the one rule: it returns the stages
-whose time has come and that come after the stored one, and starts over when the due date
-moves later.
+`soon:24` (`due.DUE_SOON_HOURS`; `_threshold` still reads any `soon:<hours>` key), `run` (when
+the task has an agent assignee), `due`, `overdue`. `due.pending_stages()` is the one rule: it
+returns the stages whose time has come and that come after the stored one, and starts over when
+the due date moves later.
 
 ## Asks and review threads
 
@@ -180,8 +180,10 @@ moves later.
 
 Declared: the `attention_alerts` table, one row per account and event. A row has no state
 column: `cursor IS NULL` is "held", a cursor is "released". Written only by
-`attention.release` on the scheduler's tick; read by `attention.released` (`GET
-/inbox/alerts`), push, email and the alert bridge.
+`attention.release`, which runs at the start of each push and email engine step and in the
+scheduler's `attention.escalate` hook; read by `attention.released` (`GET /inbox/alerts`), push,
+email and the alert bridge. With the scheduler and both engines off, rows are neither
+collected nor released.
 
 | State | Means | Leaves by |
 |---|---|---|

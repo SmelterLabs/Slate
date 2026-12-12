@@ -69,7 +69,8 @@ maintainer's denylist of SHA-256 hashes.
   times with apt retrying each download. Traces are kept for 7 days when the job fails.
 
 `tests/test_ci.py` reads the workflow files and fails unless: `ci.yml` and `security.yml` exist;
-every workflow sets `permissions: {contents: read}` and no job widens it; every `uses` is pinned to
+the CI and security workflows use `contents: read`; the separate `docker.yml` image
+workflow also has `packages: write`. No job widens its workflow permissions; every `uses` is pinned to
 a 40-character commit; every checkout sets `persist-credentials: false`; every job has
 `timeout-minutes` above 0 and at most 60; `ci.yml` mentions neither `packages:` nor `docker/`; the
 `PRIVATE_TERMS_SHA256` secret reaches only the `private-terms` job, which checks out the base
@@ -79,6 +80,13 @@ SHA-256 and semgrep runs from its image pinned by digest; the `web` job caches `
 `--with-deps` and retries the install; `.github/dependabot.yml` covers exactly `github-actions`,
 `uv` and `docker` at `/` and `npm` at `/web`. That config asks for updates weekly, each release
 at least 7 days old; the test does not check the schedule.
+
+## Image publication
+
+[The Docker workflow](../.github/workflows/docker.yml) publishes Linux amd64 images to GHCR,
+not to the running server. A push to `main` updates `:main` and a short-SHA tag. A `v*` tag
+also publishes the version with and without its `v`, `:latest` and `:stable`. It uses full Git
+history for revision and distance from the tag. Pull requests do not run this workflow.
 
 ## Security scans
 

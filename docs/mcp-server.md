@@ -24,8 +24,8 @@ at startup. A call to a tool that exists but is not listed is one line naming `-
 `SLATE_MCP_TOOLS=all`, not `unknown tool`. Each operation nested in an MCP batch must use a
 tool listed for that connection. The REST batch endpoint uses its own operation and scope rules.
 
-Arguments are `{action, params, session_ref?}`. A single-action tool (`slate_checkin`,
-`slate_agents`, `slate_batch`, `slate_events`) takes no `action`. `params` is validated against
+Arguments are `{action, params, session_ref?}`. A single-action tool (`mcp_tools.single_action`:
+`slate_checkin`, `slate_agents`, `slate_health`, `slate_batch`, `slate_events`) takes no `action`. `params` is validated against
 that action's Pydantic model (`extra="forbid"`), mostly the REST request models from
 `api/schemas.py` plus an `id`.
 
@@ -143,7 +143,7 @@ the stdio bridge test.
 
 **Annotations are per tool, not per action.** `readOnlyHint` (`read_only=True` in `TOOLS`):
 `slate_checkin`, `slate_agents`, `slate_health`, `slate_events`, `slate_audit`,
-`slate_search`. `destructiveHint: true`: `slate_item` (archive, trash, purge), `slate_comment`,
+`slate_search`. `destructiveHint: true`: `slate_item` (archive, trash, purge),
 `slate_chat`, `slate_checklist`, `slate_view`, `slate_automation`, `slate_list` (archive, removes
 statuses), `slate_section` (archive), `slate_tag` (merge, delete), `slate_doc`, `slate_batch`,
 `slate_export` (empty_trash). Every other tool sets `destructiveHint: false` explicitly (the spec

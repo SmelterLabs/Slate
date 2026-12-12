@@ -44,7 +44,7 @@ Details in `docs/board.md`.
 
 - **Nav** (`Nav.svelte`): + Section, per-section + and ⋯, per-list ⋯ (`Menu.svelte`), inline
   rename/add inputs, inline archive confirm, an Archived panel with Restore. Section and list writes
-  are `POST /sections|/lists` and `PATCH` (name, position, `archived`, and for lists `section_id`);
+  are `POST /sections` or `POST /lists` and `PATCH` (name, position, `archived`, and for lists `section_id`);
   reorder renumbers positions 0..n-1 with one PATCH per moved row (`lib/structure.ts
   reorder()`/`place()`). Lists drag in the nav (drop on a list = before it, on a section heading =
   last) and have "Move to <section>" in their ⋯ menu; right-click opens a row's ⋯ menu. New lists
@@ -78,9 +78,11 @@ Details in `docs/board.md`.
 
 ### Planning and filing
 
-- The list view groups cards with `later: true` under a folded **Later** group. The server
-  calculates the flag from the start date or due date and the viewer's `lead_days`. Quick add
-  displays the first line of the list's filing note. Reference cards stay in the list and search.
+- The Board and List layouts (not the Table) gather open cards with `later: true` into one
+  **Later** group at the end, folded to start with (`docs/board.md`, "Later"). The server
+  calculates the flag from the start date or due date and the viewer's `lead_days`; changing
+  `lead_days` refetches every held item. Quick add displays the first line of the list's filing
+  note. Reference cards never go to Later and stay in the list and search.
 - The task window sets `parked_until` and `parked_note` together. The card and row show what
   it waits for and the return date. `item.unparked` clears that display. The scheduler sends
   the return reminder at 06:00 workspace time on the return date.
@@ -129,7 +131,13 @@ event and drop tables: `docs/board.md`.
 item to the first status of that kind in the item's own list (after any `list_id` move), so a
 cross-list status change is one transaction. A list with no status of that kind refuses the whole
 batch (422 naming the lists). The bulk bar leaves those items out client-side first and flashes
-which lists were skipped. `changes` is checked by `schemas.BulkChanges` (the PATCH fields and
+which lists were skipped. The bar (`BulkBar.svelte`) keeps the selection after a field change and
+clears it after **Put away** or **Trash**, the two actions that ask first. **Assign** replaces
+every selected card's assignees with one account (or **Nobody**); **Tags** adds one or removes one
+already on the selection; **Move** leaves a subtask whose parent is not selected with its parent
+and says how many stayed. Selecting: a card's box, `x` over it, Shift+click for a range in screen
+order (`board.order`, set by `ScopePage`), the column ⋯ **Select all**, or **Select** in the card
+menu; while anything is selected a plain click on a card selects instead of opening it. `changes` is checked by `schemas.BulkChanges` (the PATCH fields and
 types plus `add_tags`, `remove_tags`, `archive`, `trash`, `list_id`, `status_kind`; unknown fields
 and wrong types are a 422 before anything runs); it stays a plain object in the schema so the MCP
 tool's input schema has no `$ref`. For a mixed selection on an **Also show** list page, the bulk
@@ -146,6 +154,15 @@ Details across the layouts; all board-side, nothing on the server.
   `opacity: 0` until hover, focus-within or focus.
 - **List**: the Due column is 150px (110 clips "Tomorrow 11:00 AM"). Grouped by status the Status
   column goes (`ListLayout` `noStatus` → `ItemRow` prop and `.row.no-status` grids, incl. `.wide`).
+  Clicking **Title**, **Due** or **Priority** puts that key first in the view's sort (a second
+  click flips it), which is a view draft like any toolbar change. A group header folds its rows
+  (kept only until the page is left) and is the drop target for its group; rows between take a
+  manual-order drop. A row swipes (phone): right completes or reopens, left snoozes to tomorrow
+  (open rows only).
+- **Table**: the title opens the task and the pencil beside it renames in place; the other cells
+  are plain text until the row is hovered or focused, then mount their editors. A row drags onto
+  another group's header like a List row, but there is no manual-order slot, no click-to-open on
+  the row itself and no swipe; the Table never shows the Later group or the section tint.
 
 ## ClickUp-style board
 
@@ -172,12 +189,22 @@ view code is in `web/`; the server's part is `comment_count` on `ItemOut` (batch
   Its `Drop` is `{kind: 'done'}`, so dropping a card on it completes it. Items closed before today
   still need `show_closed`. The default Everything/section view does not filter to open items and
   sorts by due date, then priority (the seeded "This week" view matches).
-- **Folding**: a column is a strip when the viewer folded it, else when it is empty and
-  `collapse_empty` is on (`isCollapsed`). The viewer's folds are per view in localStorage
-  (`slate.collapsed.<viewKey>`), not in the saved view, so folding never makes a view dirty.
+- **Folding**: a column is a strip when the viewer folded it, else when it is **Later**, else
+  when it is empty and `collapse_empty` is on (`cards.isCollapsed`). The viewer's folds are per
+  view key in the account pref `collapsed` (`board.collapsedFor`/`setCollapsed`), not in the saved
+  view, so folding never makes a view dirty and a second device follows. Folds a browser still
+  holds under the old `slate.collapsed.<viewKey>` keys are handed to the account once
+  (`adoptLocalPrefs`). A folded column still takes drops.
+- **Column ⋯** (`BoardView`): **Collapse column**, **Select all N** (adds the column's cards to the
+  selection) and **Add task**; the **+** beside it opens the same box. A column renders 25 cards,
+  then **Show N more** adds 200 at a time; a List group renders 100, then 300 at a time.
 - **+ Add Task** files through `board.quickAdd(listId, parsed, board.columnDefaults(drop, listId))`:
-  the column's drop says what the new task gets (due day at 5 pm, status, status of that kind in the
-  target list, priority, assignee, list); quick-add syntax in the text wins over it.
+  the column's drop says what the new task gets (that due day as a date-only date, status, status
+  of that kind in the target list, priority, assignee, tag, list); quick-add syntax in the text
+  wins over it. Enter files and keeps the box open; Esc closes. No box on Done, Overdue, Later,
+  section columns or any other group without a drop (except when grouping is None). The list is
+  the column's (List grouping) or the page's, else a picker like quick add's; `~list` is not
+  routed here.
 - **Menus over columns**: columns scroll on their own (`.cards` has `overflow-y: auto`), which clips
   absolutely placed popovers. `Dropdown` has a `float` prop that pins the panel to the window
   (fixed, flipped up near the bottom); card menus and pickers use it.
@@ -200,13 +227,13 @@ page opened before an upgrade can still save.
 
 ## Favorites bar
 
-Per-account pins, ClickUp-style: a `favorites` row (account_id, kind `list|section|view|item`,
-target_id, position; unique per account+target; no FK to the target since it can be any of four
-tables). Service `slate/service/favorites.py` always acts for the caller (the actor's account):
+Per-account pins: a `favorites` row (account_id, kind `list|section|view|item|doc`,
+target_id, position; unique per account+target; no FK to the target since it can be any of five
+tables). Service `src/slate/service/favorites.py` always acts for the caller (the actor's account):
 `add_favorite` is idempotent and can insert at a `position` (renumbering the rest,
 `favorite.moved`), `remove_favorite` hard-deletes (`favorite.removed` keeps the history),
 `reorder_favorites` takes every id once. `favorite_out()` adds the target's `name`, the scope a chip
-opens (`scope_kind`/`scope_id`: the list/section itself, a view's scope, an item's list) and
+opens (`scope_kind`/`scope_id`: the list/section itself, a view's scope, an item's list, or the document itself) and
 `available` (false while the target is archived or gone; the favorite survives so a restore brings
 the chip back). REST `GET/POST /favorites`, `PUT /favorites/order`, `DELETE /favorites/{id}`; MCP
 `slate_favorite` (list, add, remove, reorder), cap 50 per account.
@@ -215,7 +242,7 @@ Board: `FavoritesBar.svelte` sits in App's shell in grid row 2 over the main col
 (`docs/design-system.md`; rows are topbar [phone only] / favorites bar / nav+main; not shown in
 kiosk mode). Chip
 resolution and drag order are pure in `web/src/lib/favorites.ts` (`chipFor`, `moveBefore`; Vitest).
-The store keeps `board.favorites` (loaded in `#loadAll`), reloads it only for `favorite.*` events
+The store keeps `board.favorites` (loaded in `loadAll`), reloads it only for `favorite.*` events
 whose actor is this board's account (favorites are per account but the stream carries everyone's),
 and exposes `favoriteOf`, `addFavorite`, `removeFavorite`, `toggleFavorite`, `moveFavorite`
 (optimistic; `PUT /favorites/order`, reverts on error). Pin points: ☆ in the nav row actions and ⋯

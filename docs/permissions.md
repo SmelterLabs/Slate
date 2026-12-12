@@ -15,6 +15,16 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   everything not private; guests only shares. A section share covers its non-private lists; a list
   share reaches into a private list. Shares only add. The account `POST /bootstrap` creates is
   the owner.
+- **Roles and shares over REST** (`api/permissions.py`, owner or admin through
+  `permissions._require_manager`): `GET /members` (role, share count, last activity),
+  `PUT /accounts/{id}/role`, `GET /accounts/{id}/access` (`permissions.effective`; an admin, or
+  the account itself), `GET /shares`, `PUT /shares` (`level` null revokes), `DELETE /shares/{id}`,
+  `GET /sections/{id}/access` and `GET /lists/{id}/access` (`permissions.who_can_see`: each
+  account's level and `via` role, section, list or share). Nobody changes their own role; only
+  the owner makes or unmakes an owner or admin, and making someone owner turns the old owner
+  into an admin in the same change. A share change on a section also records
+  `section.participants_changed`, and removing a section share cancels that account's unused
+  invitation links there (`permissions.retire_links`).
 - **Enforcement is not in the routes.** `api.auth` and the MCP `LocalBackend` call `access.bind()`,
   which puts an `Access` on the request's session (`session.info["slate_access"]`). Then two hooks
   on every `Session` (`slate.db`) do the work: `read_criteria` (do_orm_execute) adds
@@ -53,7 +63,8 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   General gets `tag.*` and `account.*` from both.
 - **Personal events** (`access.is_personal`: `account.prefs_changed`, `account.digest`,
   `channel.read`, `item.read`, `inbox.*`, `push.*`, `token.*`, `favorite.*`,
-  `session.*`, `agent.connection_*`) are about one account's own settings and bookkeeping. Only that
+  `session.*`, `agent.connection_*`, and the historical `webhook.*`) are about one account's own
+  settings and bookkeeping. Only that
   account and an admin read them, whatever else the caller reaches and whether or not anything is
   private: a criterion `read_criteria` adds for every bound non-admin caller (`_owned`: the
   subject is the caller, the payload's `account_id` is, or the subject is a token,
@@ -75,6 +86,9 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   a recursive CTE (`_visible_docs`) to hand the top page's place down to subpages, and filters
   `doc_versions`/`doc_files` by it. Creating, editing, archiving and moving need edit; a move checks
   both the old and new place. The stream gate caches doc -> place and clears it on `doc.moved`.
+- **Sections.** Guests and list-limited tokens cannot create sections or change a section's
+  `position` (`check_object`), even in a section they edit; editing a section's own fields needs
+  edit on it. A section editor may add lists to it.
 - **NULL-scoped rows are General's too.** A row with `list_id IS NULL` or `item_id IS
   NULL` (workspace-wide automations and their webhook URLs, automation runs with no item) is
   visible only with General access: `and_(is NULL, general)`. `Automation` has its own criteria:
@@ -134,6 +148,15 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   created or changed (`automations.clean_actions`). `EventGate.load` treats a disabled account or a revoked token as no
   access. Restricted callers bypass the item cache (`item_cache._restricted`): cached views are shared and theirs
   differ (filtered links).
+- **Webhook addresses.** An automation's `webhook` action URL often carries a secret, so only the
+  rule's author and admins read it in full; anyone else who sees the rule or its
+  `automation.*` events gets `scheme://host[:port]` (`access.masked_hook_urls`,
+  `hook_urls_for`), in stored and live events alike.
+- **Tests:** `tests/test_permissions.py` (roles, shares, private places, limited tokens, the
+  audit log), `tests/test_access_model.py` (who is an admin), `tests/test_stream_gate.py`,
+  `tests/test_security_regressions.py` (owner protection, automation permissions),
+  `tests/test_scope_leftovers.py` (saved views, next step), `tests/test_service_accounts.py`,
+  `tests/test_api_auth.py`, `web/e2e/permissions.spec.ts`.
 
 ## Agent action deny-list ("Agents may not…")
 
@@ -154,7 +177,7 @@ admins included.
   | `delete` | `item.purged` (purge, empty the trash), `item.attachment_removed`, `doc.deleted`, `doc.file_removed` |
   | `trash` | `item.trashed` |
   | `archive_structure` | `section.archived`, `list.archived` |
-  | `share` | `share.*`, `invitation.created`/`revoked`, `session.extended`, `account.role_changed`, `section.updated:private`, `list.updated:private` |
+  | `share` | `share.granted`/`changed`/`revoked`, `invitation.created`/`revoked`, `session.extended`, `account.role_changed`, `section.updated:private`, `list.updated:private` |
   | `tokens` | `token.created`/`revoked`, `agent.connection_created`/`revoked`, `account.created`/`disabled`/`enabled` |
   | `automations` | `automation.created`/`updated`/`deleted`/`secret_rotated` |
   | `export` | `GET /export` (JSON, CSV) and `/admin/backup`: a read, checked in `export.py` |
@@ -181,3 +204,4 @@ admins included.
   on it.
 - **Gotcha:** a new destructive event type is not covered until its type is added to a key in
   `ACTIONS`; `export` is the one read, so a new export path calls `agent_rules.check_read`.
+- Tests: `tests/test_agent_rules.py`.

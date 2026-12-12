@@ -29,7 +29,7 @@ list. The same tree also holds **file docs**.
   consecutive numbers. `duplicate_doc` reads only the docs it copies and copies each current
   revision (bytes, text and tables, never re-extracted) as the copy's revision 1. `GET /docs?q=` also matches a current revision's
   filename and text, and only the current revision's (older ones are history, not hits); `%` and `_`
-  in `q` are plain characters (`search.like_pattern`). Summaries carry `kind` and `file` (the current revision); `GET /docs/{id}` adds
+  in `q` are plain characters (`db.like_pattern`). Summaries carry `kind` and `file` (the current revision); `GET /docs/{id}` adds
   `revisions`, newest first. REST: `POST /docs {kind: "file"}`, `GET|POST /docs/{id}/revisions` (raw
   body with `?filename=&note=`), `POST /docs/{id}/revisions/base64`, `POST
   /docs/{id}/revisions/{n}/restore`, `POST /attachments/{id}/promote`. MCP `slate_doc`
@@ -58,12 +58,15 @@ list. The same tree also holds **file docs**.
   resolved | replied | accepted | reopened), `doc.comment_assigned`, `doc.suggestion_accepted`; all
   are COMMENT-level writes for access (`_COMMENT_MODELS`, `_COMMENT_TYPES`), and `DocComment` rows
   follow the doc's visibility (`with_loader_criteria`). `GET /docs/{id}/activity` returns the
-  comments plus the doc's `ACTIVITY_TYPES` events (created, updated, moved, revision_added,
-  version_restored, comment_resolved, suggestion_accepted) for the panel to fold in, without page
+  comments plus the doc's `ACTIVITY_TYPES` events (created, updated, moved, archived, unarchived,
+  version_restored, revision_added, revision_pinned, revision_unpinned, comment_resolved,
+  suggestion_accepted) for the panel to fold in, without page
   bodies (`_activity_event`; a body save's event holds `docs.body_ref`, `{version_no, chars}`,
   never the text, and the copy of the page in `doc.created` is left out). Summaries carry
   `comment_count` and `open_threads`. REST: `GET|POST /docs/{id}/comments`, `PATCH
-  /doc-comments/{id}`, `POST /doc-comments/{id}/resolve|reopen|assign|accept`, `GET
+  /doc-comments/{id}`, `POST /doc-comments/{id}/resolve`,
+  `POST /doc-comments/{id}/reopen`, `POST /doc-comments/{id}/assign`,
+  `POST /doc-comments/{id}/accept`, `GET
   /docs/{id}/activity`; MCP `slate_doc`
   `comments|comment|edit_comment|resolve_comment|reopen_comment|assign_comment|accept_suggestion|activity`.
   Tests: `tests/test_doc_threads.py`, `web/e2e/doc-threads.spec.ts`.
@@ -73,10 +76,10 @@ list. The same tree also holds **file docs**.
   `update_list(kind=…)` converts, to a drawer only while the list holds no tasks. `docs.kind` also
   has `folder` (a container: no template, no inline files, no revisions; nests through `parent_id`
   like a subpage). `docs.pinned_revision_no` / `pinned_note` with `pin_revision`
-  / `unpin_revision` (`doc.revision_pinned|unpinned`); summaries carry `pinned` and
+  / `unpin_revision` (`doc_files`; `doc.revision_pinned|unpinned`); summaries carry `pinned` and
   `current_revisions` tags each current row with the pinned revision's file id.
-  `docs.drawer_listing(list_id, folder)` is `GET /lists/{id}/drawer` (entries in tree order with
-  `children_count`, the folder path, counts); `docs.to_drawer(page)` is `POST /docs/{id}/to-drawer`
+  `doc_pages.drawer_listing(list_id, folder)` is `GET /lists/{id}/drawer` (entries in tree order with
+  `children_count`, the folder path, counts); `doc_pages.to_drawer(page)` is `POST /docs/{id}/to-drawer`
   (a new drawer list named after a top-level page in a section; the page's subpages then the page
   itself move to its top, each an ordinary `doc.moved`, all in one change). The hub (`doc_pages.section_documents`) is
   `drawers` (each with counts and how many `needs_you` entries are in it), `pages` (top-level,
@@ -91,7 +94,7 @@ list. The same tree also holds **file docs**.
   (`board.setListKind`); `DocsHub` is drawers + pages + Needs you. Tests: `tests/test_drawers.py`,
   `web/e2e/drawer.spec.ts` (and `hub.spec.ts`, `collaboration.spec.ts`).
 - **Hub, filters and tags** (table `doc_tags`): docs carry the
-  same `tags` tasks do (`docs._set_tags`, one `doc.updated` field `tags` with sorted names
+  same `tags` tasks do (`doc_pages._set_tags`, one `doc.updated` field `tags` with sorted names
   before/after; `tags` on create and PATCH; `GET /docs?tag=&kind=`; summaries carry `tags`;
   `tags.usage_counts` adds docs, so the Tags page counts them).
   `service/doc_pages.section_documents(session, section_id, me)` serves `GET /sections/{id}/documents`
@@ -118,7 +121,7 @@ list. The same tree also holds **file docs**.
   when either side is a PDF; images and the rest → `kind:
   none` (the board shows them side by side with a swipe). `GET
   /docs/{id}/revisions/compare?from=&to=`, MCP `slate_doc compare_revisions`. Revisions carry
-  `has_text`, read as a NULL test (`_file_rows`): listings never load the text, and a search reads it
+  `has_text`, read as a NULL test (`doc_files.file_rows`): listings never load the text, and a search reads it
   only for the hits it quotes. Dependencies: `openpyxl`, `pypdf` (pure Python, in `pyproject.toml`). Board:
   `lib/docs.ts` `sideBySide` (a unified diff as aligned columns; removed/added pairs read as one
   change) and `cellChanges`; `components/docs/RevisionCompare.svelte` (From/To pickers, text
@@ -140,7 +143,7 @@ list. The same tree also holds **file docs**.
   `DocPage` toggles the panel (badge = open threads, else comments; it shares the right column with
   history) and reads `?comment=`. Styles under `/* --- discussion and review threads` in `docs.css`.
 - **Pinned to top:** `docs.top_pinned_at` / `top_pinned_by`;
-  `docs.pin_to_top` / `unpin_from_top` (`doc.pinned_to_top|unpinned_from_top`, field
+  `doc_pages.pin_to_top` / `unpin_from_top` (`doc.pinned_to_top|unpinned_from_top`, field
   `top_pinned_at`), `POST|DELETE /docs/{id}/top`, MCP `slate_doc pin_to_top|unpin_from_top`;
   summaries carry `pinned_to_top: {at, by} | null`. `drawer_listing` orders each listing with
   `pinned_first` (oldest pin first, then tree order), so a pin only reorders the listing the entry
@@ -154,9 +157,9 @@ list. The same tree also holds **file docs**.
   type names (`lib/board/events.ts`), so a new
   event type is silently never heard until it is added there; the symptom is "the write succeeds,
   nothing live-updates". Add the type to that list in the same change as `docgen.EVENT_DOCS`.
-- **Dated from the name:** `docs.date_in_name` (ISO, US `m-d-y[y]`, compact `yyyymmdd`,
-  month names; year 2000-2099; the first real date in the name) and `created_from_name` (noon
-  `settings.timezone`, in UTC). `create_doc` sets a file doc's `created_at` from its title.
+- **Dated from the name:** `doc_files.date_in_name` (ISO, US `m-d-y[y]`, compact `yyyymmdd`,
+  month names; year 2000-2099; the first real date in the name) and `doc_files.created_from_name`
+  (noon `settings.timezone`, in UTC). `doc_pages.create_doc` sets a file doc's `created_at` from its title.
   Only `created_at` moves; revisions keep their upload times. The drawer table's **Created**
   column (`shortDate`) shows it. Test:
   `tests/test_doc_files.py::test_the_date_in_a_filename`,
@@ -166,7 +169,9 @@ list. The same tree also holds **file docs**.
   `lib/docs.svelte.ts` `createFile`, `uploadRevision`, `revisions`, `restoreRevision`, `fileText`,
   `download`. `components/docs/FileView.svelte` renders a revision (PDF in an `<iframe>` on an
   object URL fetched with the token, since frames cannot send the header; images; text; CSV as a
-  table; a download card for the rest), `FileRevisions.svelte` is the history panel for files (note
+  table; a Word file as a page and a workbook as sheets through `components/files/DocumentPreview.svelte`
+  and `lib/office.ts`, parsed in the browser, the same preview as task attachments in
+  `docs/task-window.md` "Media viewer"; a download card for the rest), `FileRevisions.svelte` is the history panel for files (note
   folded in a `<details>`, Download, Make current), `UploadRevision.svelte` the sheet (file +
   required note; `defaultNote` "First upload" for a new file). `DocPage` switches on `doc.kind`: the
   viewer and a *Viewing revision N of M* banner replace the editor, the body sits under **Notes
@@ -200,7 +205,7 @@ list. The same tree also holds **file docs**.
   waited for the lock is a 409, not a silent overwrite, and two appends both land. `move_doc`
   reads the tree and checks it (not under itself, at most `MAX_DEPTH` deep) inside its
   `apply_change`, with `all_docs(fresh=True)`, so two moves at once cannot build a parent cycle; the
-  tree walkers (`_ancestors`, `_descendants`, `_height`, `_tree_order`) still stop on one. There is
+  tree walkers (`ancestors`, `_descendants`, `height`, `tree_order`) still stop on one. There is
   no database trigger for doc cycles (items have one). **Gotcha**:
   any query inside `apply_change` autoflushes, and an uncovered dirty row raises
   `WriteWithoutEvent`; read the latest version *before* the change block and give new rows explicit
@@ -218,7 +223,7 @@ list. The same tree also holds **file docs**.
   are hidden too. Delete only works on an archived page and takes its subpages. Export
   (`service/export.py`) includes docs in scope.
 - **REST/MCP**: routes as in the modules table; images upload raw (`POST /docs/{id}/files?filename=`
-  with the content type) or as base64 for agents. `GET /docs` and `GET /docs/{id}[/versions]` are in
+  with the content type) or as base64 for agents. `GET /docs` and `GET /docs/{id}` and `GET /docs/{id}/versions` are in
   fastlane `CACHEABLE`. MCP tool `slate_doc` (list, get, templates, create, update, move, archive,
   unarchive, delete, duplicate, versions, version, diff, restore, create_task, attach, remove_file).
 - **Board**: `#/docs[/<id>]`, `components/docs/` (`DocsPage` = sidebar tree by place with search,
@@ -253,13 +258,17 @@ list. The same tree also holds **file docs**.
   carry `doc_id`, `item_title` = the page title) and push
   (`/#/docs/<id>`). Opening a page reads its inbox entries (`inbox.readDoc`). A push agent
   named by a new mention is also woken (`doc.mentioned_agent`, a doc turn) and its answer starts
-  a discussion thread on the page.
+  a discussion thread on the page. Only a person's mention wakes one, and only an agent that can
+  comment on the page (`turns.on_doc_mentioned`). The board hears `doc.mentioned_agent` and
+  `doc.agent_turn` but draws no waiting or working line on the page and offers no **Clear**: an
+  expired doc turn is settled by mentioning the agent there again (`turns.fold`) or by
+  `POST /work/doc/clear`.
 - **Phone**: under 760 px the tree is the first screen and a page opens over it with an "All pages"
   link; the toolbar scrolls sideways and the outline is a button. Every action is reachable from a ⋯
   menu as well as by drag. `e2e/docs.spec.ts` checks both.
 - **Facts (not a doc kind of its own):** a page whose `body_md` starts with a
   fenced ```` ```facts ```` block (blank lines before it allowed, tag case-insensitive) of `key:
-  value` lines is a record. `docs.parse_facts` reads it on every view into `facts: [{key, value}]`
+  value` lines is a record. `doc_pages.parse_facts` reads it on every view into `facts: [{key, value}]`
   (trimmed, in order, duplicates kept, empty values allowed, lines without a key skipped; an
   unclosed block or one anywhere else is ordinary code) and `doc_out` carries it (`DocOut.facts`, so
   REST and MCP agree); the block stays in the body, so `GET /docs?q=` finds a value and
@@ -267,6 +276,14 @@ list. The same tree also holds **file docs**.
   table (`.doc-facts`, `docs.css`) above the body; the in-place editor shows the block itself as a
   code block, which `richdoc.preMd` round-trips, so there is no facts editor. No table, no
   migration. Tests: `tests/test_doc_facts.py`.
+- **More tests by area:** pages, autosave folding, embeds and agent edits
+  `tests/test_docs.py`; tags, duplicate, promote, event size and downloads
+  `tests/test_doc_writes.py`; backlinks `tests/test_doc_links.py`; doc turns
+  `tests/test_doc_wake.py`; extraction budgets `tests/test_doc_extract_limits.py`; anchors,
+  replies, Needs you and suggestions `tests/test_doc_collaboration.py` and
+  `web/e2e/doc-collaboration.spec.ts`; the in-place editor `web/e2e/doc-editor.spec.ts`; tree and
+  drawer sorting `web/e2e/doc-sort.spec.ts`, `web/e2e/drawer-sort.spec.ts`; Word and Excel
+  previews `web/e2e/documents.spec.ts`.
 
 ### Collaboration correctness
 
@@ -282,7 +299,8 @@ list. The same tree also holds **file docs**.
   `doc.mentioned` with deduped mentions + root author/assignee/previous repliers, excluding the
   sender, preserving comment id/excerpt/source routing; there is no separate reply event.
 - Needs you includes historical document editors from `doc.updated|revision_added|version_restored`
-  events, not only `updated_by`. Pin/unpin IN USE events are included in document activity.
+  events, not only `updated_by`. Pinning and unpinning the in-use revision
+  (`doc.revision_pinned|unpinned`) appear in document activity.
 - Page drafts persist per account/document in localStorage with in-memory fallback. Restore requires
   a choice, Download my draft provides recovery, and Keep mine uses the displayed remote revision as
   `base_revision` (never force-writes). A navigation generation guard prevents late open responses
@@ -344,8 +362,6 @@ list. The same tree also holds **file docs**.
   comparison, not false identical text.
 - XLSX compare reads formulas (`data_only=False`) without executing them; row/column iteration is
   bounded. Formula changes with no cached Excel values are visible.
-- Production `npm audit` reports moderate advisories (no high or critical) via exceljs. The
-  browser uses its `dist/exceljs.min.js` entry, `Workbook.xlsx.load(ArrayBuffer)`; the Node
-  archiver/glob filesystem writer path is not called. The uuid advisory concerns v3/v5/v6 buffer
-  arguments; exceljs's inspected call sites use v4 for write-side conditional formatting IDs. This
-  is a reachability assessment, not a clean audit or a complete malicious-workbook resource audit.
+- For spreadsheet previews the browser uses
+  `dist/exceljs.min.js` and `Workbook.xlsx.load(ArrayBuffer)`, not the Node filesystem writer.
+  Recheck that boundary when upgrading or adding export support.

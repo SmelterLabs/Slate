@@ -1,9 +1,10 @@
 # Clients and the Claude Code kit
 
-Ready-made clients and an installable runner. The clients retain only the execution proofs
-returned by their own takes; heartbeat and finish include them automatically. A fenced finish
-cannot combine taking the next task. Use the same release as the server. Raw MCP callers
-retain/pass `run_id` explicitly.
+Ready-made clients and an installable runner. Every heartbeat and finish needs the run proof
+the take returned (`task["lease"]["run_id"]`). The clients' work loops (`work_forever` /
+`workForever` and `run_forever` / `runForever`) keep it and send it for you; a direct
+`heartbeat` or `finish` call passes it as `run_id`, as raw REST and MCP callers do. A finish
+never takes the next task: call `next` again. Use the same release as the server.
 
 ## Python: `clients/python/slate_client.py`
 
@@ -16,12 +17,12 @@ from slate_client import Slate
 
 slate = Slate("https://slate.example.com", os.environ["SLATE_TOKEN"], session_ref="nightly-42")
 
-task = slate.next(wait=30)  # your best free task, taken with a lease (item None: none came)
+task = slate.next(wait=30, kinds=["task"])  # your best free task, with a lease (item None: none)
 while task["item"]:
-    item = task["item"]
-    slate.heartbeat(item["id"], note="Halfway", progress=50)
-    slate.finish(item["id"], "done", "Result: https://...")
-    task = slate.next(wait=30)
+    item, proof = task["item"], task["lease"]["run_id"]
+    slate.heartbeat(item["id"], run_id=proof, note="Halfway", progress=50)
+    slate.finish(item["id"], "done", "Result: https://...", run_id=proof)
+    task = slate.next(wait=30, kinds=["task"])
 
 slate.work_forever(handle)  # or let it run the loop; see its docstring
 ```
@@ -30,8 +31,8 @@ slate.work_forever(handle)  # or let it run the loop; see its docstring
 |---|---|
 | `me()` | `GET /me` |
 | `next(wait=0, **opts)` | `POST /work/next`: take your best free task |
-| `heartbeat(id, **kw)` | `POST /work/{id}/heartbeat` (`Conflict`: you lost it) |
-| `finish(id, outcome, note, **kw)` | `POST /work/{id}/finish` (then call `next` separately) |
+| `heartbeat(id, run_id=..., **kw)` | `POST /work/{id}/heartbeat` (`Conflict`: you lost it, or no proof) |
+| `finish(id, outcome, note, run_id=..., **kw)` | `POST /work/{id}/finish` (then call `next` separately) |
 | `held()` | `GET /work` |
 | `checkin(limit=50)` | `GET /checkin?since=` (follows `has_more`, keeps `since`) |
 | `agents()` | `GET /agents` |
@@ -41,10 +42,11 @@ slate.work_forever(handle)  # or let it run the loop; see its docstring
 | `comment(id, body_md)` | `POST /items/{id}/comments` |
 | `report(id, state, note, **kw)` | `POST /items/{id}/report` |
 | `claim`, `progress`, `block`, `review`, `done` | `report` with that state (`claim=True` for claim) |
+| `ask(id, question, options, waiting_on=)` | `report` `blocked` with one question for a person (several: `report(id, "blocked", questions=[...])`) |
 | `batch(ops, atomic=True, views="final")` | `POST /batch` |
 | `agent_stream(since, pool=False)` | `GET /checkin/stream`: `news`, `work` and `control` messages |
 | `events(since, **filters)`, `stream(since, **filters)` | `GET /events`, the SSE stream |
-| `work_forever(handle, wait=30, lease_seconds=900, once=False)` | the work loop, heartbeats included |
+| `work_forever(handle, wait=30, lease_seconds=900, once=False)` | the work loop, heartbeats and run proof included; `handle` returning finishes `done`, raising finishes `failed` |
 | `run_forever(handle, interval=30, once=False)` | the work loop with a plain `handle(item)`; `on_news` sees each check-in news entry |
 
 It keeps one keep-alive connection, sends `X-Slate-Session-Ref`, caches `ETag`s (a `304`

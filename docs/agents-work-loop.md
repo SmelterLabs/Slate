@@ -57,6 +57,13 @@ clients, the skill), `docs/chat.md` (chat), `docs/notifications.md` (push).
   status clears a `review`, `blocked` or `failed` flag whoever makes it, an agent included. A `working` flag
   is never cleared by a status change, and an agent's own move that does not close the card leaves
   the flag to its next report.
+- **Held completions** (`reports.holds_done`, workspace setting `agents.hold_done`, `GET`/`PUT
+  /settings/agent-done`, admin, off by default): with it on, an agent's `done` that would close
+  the card leaves it open under a `review` flag marked `finished` (`items.agent_finished`; the
+  item view's `agent.finished`), for the person a review would be for. That person's close is
+  the OK. An `answered` finish leaves the hold in place; a person's close, move or Clear, or the
+  agent's next `working`, `review` or `blocked` report, takes it off. A status an agent sets
+  directly is not held. States: `docs/state-machines.md`; tests `tests/test_hold_agent_done.py`.
 - **Presence** (`slate/presence.py`): in memory only. `auth.require()` marks `api`, the MCP local
   backend marks `mcp`, the SSE stream counts open streams per account. After a restart it falls back
   to token `last_used_at`. Never persisted: it is bookkeeping, not a change, so it has no event and
@@ -242,7 +249,8 @@ Slate stays the doorbell: it never launches an agent.
   to come, because otherwise nothing would run it again (or the gate would hand it straight
   back); `waiting_on` and `hand_to` are refused with it. The resident runner sends `later` on a
   card with no due time still to come as `answered`, so the answer is kept and nobody is asked
-  anything. This is the honest ending for "scheduled, nothing needed from you".
+  anything; it reads the card's current `due_at` first (`Runner._later_plan`, falling back to
+  the taken copy when that read fails), so a run that moved its own due time ends `later`. This is the honest ending for "scheduled, nothing needed from you".
 - **`ask` finish** (`outcome: "ask"`, `questions` or one `question` with optional `options`,
   and optional `waiting_on`): use it for every question a person must answer or decide, even
   after the rest of the work is finished. Review is for inspecting finished work and carries
@@ -332,9 +340,12 @@ Slate stays the doorbell: it never launches an agent.
   `item.run_requested` by `slate` with `reason: "due"` (and `due_at`). It rides on
   `items.last_due_event` like the other stages, so it fires once per due date and starts over when
   the date moves. It is skipped (nothing written; the `due` stage then moves the cursor past it)
-  when one of the item's agents has taken or reported on it since the run time: assigning an agent
-  after 06:00 already wakes it, and a second request on the card would read as a duplicate run.
-  The candidate window is at least 11 h (`RUN_LEAD`) ahead.
+  by `due._skip_due_run` when one of the item's agents has taken or reported on it since the run
+  time (assigning an agent after 06:00 already wakes it, and a second request would read as a
+  duplicate run), or when the work loop would ignore the wake anyway: the card has an open
+  blocker, a future `start_at`, waits on someone other than its agents, carries a `working`,
+  `review` or `failed` badge, or its agent's own `blocked` badge is younger than `BLOCKED_PAUSE`.
+  The candidate window is at least 11 h (`RUN_LEAD`) ahead. Tests: `tests/test_due_events.py`.
 - **Hints** (`api/checkin._judge`): `item.due` and `item.run_requested` are not in
   `work.NO_HINT_TYPES`; they are `work.WAKE_TYPES`, hinted every time (the live `hinted` set
   otherwise hints a task once per connection, which would swallow a second Run now). `due_soon` and
@@ -469,6 +480,65 @@ The agent stream sends a third message kind, `control` (`{id, item_id, type}`), 
 lease). The stream is only the doorbell; the heartbeat answer is the source. Tests:
 `tests/test_mid_run.py`, `tests/test_mid_run_stream.py`, `tests/test_runner_control.py`.
 
+### Inline command approvals
+
+When the agent's runtime pauses a card run to ask whether it may run a command, the run can show
+that question in the task window and take a person's decision back. Slate stays generic: it holds
+the prompt and records the decision; the adapter talks to the runtime.
+
+- **Publish** (`POST /work/{id}/approval {run_id, approval: {request_id, tool?, command?,
+  description?, choices}}`, 204; `approval: null` clears it): needs the caller's live lease
+  (`work.holds`, as for live activity). `choices` is a subset of `once`, `session`, `deny`
+  (default `once` and `deny`). The prompt lives in memory with the run's live lines
+  (`liveactivity.live.set_approval`), is sent to open boards as an id-less `item.activity`
+  message (`after.approval`), and is returned by `GET /work/{id}/activity` as `approval`. It
+  writes no event; a restart or the run's finish (`liveactivity.live.clear`) forgets it. The
+  runner publishes it from a progress line carrying `approval` (`slate_runner.Runner.approval`).
+- **Decide** (`POST /items/{id}/approval {request_id, choice}`, 202, `work.decide_approval`):
+  only a workspace member (a person who is not a guest) may decide; an agent or a guest gets 403.
+  409 when no live lease holds the card.
+  It records `item.approval_decided` (`after = {for: [lease holder], request_id, choice}`); the
+  same `request_id` again in the same run returns the first decision. The board's
+  `task/InlineApprovalCard.svelte` shows the tool, command and description with **Approve Once**,
+  **Allow Session** (when offered) and **Deny**, and the decision once made.
+- **Delivery:** the event is a `control` message on the holder's agent stream (as Stop is), and
+  the heartbeat answer's `approvals` lists every decision of this run (`work.turn_control`). The
+  runner appends each one once to the command's control file as `{"approval": {request_id,
+  choice, by, by_id, at}}`; the adapter forwards it to the runtime and then clears the prompt.
+- **What it is not:** card text never approves anything (no keyword is read as consent), chat
+  and doc turns have no inline card, and the decision is not a Slate permission: it is consent
+  for one runtime command, given to the runtime. When an adapter's watch ends with the approval
+  still pending, the run finishes `ask` (the card waits on a person) and the inline card is gone
+  with the run; the person then decides in the runtime's own app. MCP has no action for either
+  route. Tests: `tests/test_mid_run.py`, `web/src/components/task/InlineApprovalCard.test.ts`,
+  `integrations/hermes/test_hermes_mid_run.py`.
+
+## Who decides what
+
+Three separate layers govern an agent, and none stands in for another:
+
+| Layer | Governs | Set by |
+|---|---|---|
+| Slate access | what the agent's token may read and change in Slate: scope, role, shares, list-limited connection tokens (`docs/permissions.md`), and the workspace agent deny-list (`service/agent_rules.py`, "Agents may not…") | owners and admins in Slate |
+| The runner | which command runs, in which folder, with which environment (each agent sees only its own token and env: `slate_runner.BASE_ENV`) | the operator of the agent's computer (runner config, `slate-connect`) |
+| The runtime | the model's own tools, files, credentials and command approvals | the runtime's profile; a pending command approval is decided by a person, inline or in the runtime's app |
+
+A Slate refusal (403 from access or the deny-list, 409 once the card is closed or the lease is
+lost, 422 for a malformed finish) is reported on the card by the agent or ended `failed` by the
+runner (`docs/agents/runner.md`, "Stopping and recovery"), never a silent stop.
+
+What a card shows, by cause:
+
+| Situation | Badge and wait | Who is told |
+|---|---|---|
+| The agent asked (`ask`) | `blocked`, waits on the person asked, with the question | that person: inbox `waiting`, push |
+| A runtime approval is pending mid-run | `working`; inline approval card in the task window | open boards only; if the watch ends first, the run finishes `ask` as above |
+| Finished, workspace holds completions | `review` marked `finished`, card stays open | no inbox entry; the person a review is for sees it in Needs you |
+| Ready for review | `review` with what to check | no inbox entry; the person the review is for sees it in Needs you |
+| The run broke (`failed`) | `failed`, nobody waited on | nobody until the third consecutive failure (`item.run_failed`) |
+| Blocked on an agent or nothing | `blocked`, no person waited on | nobody |
+| Replied only (`answered`) | badge cleared | nobody (a stall poke may follow, below) |
+
 ## Wake modes, Copy brief, the `SLATE:` line and the adapters
 
 The agent-facing version is `docs/agents/pull-agents.md`.
@@ -544,11 +614,12 @@ Slate holds only generic pieces; everything runtime-specific is in `integrations
   accepted (`settings.UNSAFE_LINK_SCHEMES`): the setting refuses them at start-up, and
   `check_url` and `/me` drop them even so. Slate knows nothing about any agent runtime: the
   scheme is configuration on the server, and the adapter decides what link it sends. The
-  bundled Hermes adapter (`integrations/hermes/run_task.py` `thread_ref`) is what sends
-  `iris://session/<session id>?profile=<profile>` (with `host=<host>` when `HERMES_HOST` is set;
-  profile from `HERMES_PROFILE`, else the `/p/<profile>` tail of `HERMES_API_URL`), which Iris's
-  `iris://session` deep link opens directly in that session. `HERMES_SESSION_LINK=0` keeps the ref without the url for a Slate that
-  lacks the scheme (a refused url is a 422 on the whole report).
+  bundled Hermes adapter (`integrations/hermes/run_task.py` `thread_ref`) always sends the
+  session's `ref`, and adds the url `iris://session/<session id>?profile=<profile>` (with
+  `host=<host>` when `HERMES_HOST` is set; profile from `HERMES_PROFILE`, else the `/p/<profile>`
+  tail of `HERMES_API_URL`) only when `HERMES_SESSION_LINK=1`; the default `0` keeps the ref
+  without a url, because a server that does not list the `iris` scheme refuses the url with a 422
+  on the whole report.
 - **Reply** (`report`/`finish` `reply`, ≤ 20,000): one plain comment by the agent instead of the
   labelled `**Blocked** · note`; the badge note is `note` or the reply's first line.
 - **Reply turns** (`comments.reply_target`): a comment by the person an agent's `blocked` badge
@@ -624,8 +695,12 @@ Slate holds only generic pieces; everything runtime-specific is in `integrations
   (`activity_line`: a tool with its preview, a failed tool, thinking, commentary, "Writing"),
   at most one request per `HERMES_ACTIVITY_EVERY` (1 s) with late lines flushed by a timer
   (`Activity`), for card turns only. Hermes
-  uses one `api_server` session per card, a watchdog (`/health` start time, session 404, gateway
-  silent for `HERMES_DOWN_GRACE`) and a pending native approval as an `ask` for a person; facts and unverified points in
+  uses one `api_server` session per card and a watchdog (`/health` start time, session 404, gateway
+  silent for `HERMES_DOWN_GRACE`). A command approval the runtime asks for mid-run is published as
+  the inline approval card and a person's decision is forwarded to the runtime ("Inline command
+  approvals" above); an approval still pending when the watch ends finishes the run `ask` for a
+  person. A runtime notice appended after the closing line (a file-mutation verifier trailer) does
+  not hide the `SLATE:` line; it stays in the reply. Facts and unverified points in
   `integrations/hermes/README.md`. The runner example sends the answer on the card as the next turn
   and reports the agent's page as the thread.
 - **No `SLATE:` line is never `review`**: `review` means the agent says the work is finished, so
@@ -691,10 +766,11 @@ card does; the reply lands in the chat.
   gets `chat` on stdin and `SLATE_CHANNEL`, `SLATE_THREAD_ID`, `SLATE_CHAT_URL`; `_chat_result` maps
   the result line to `/work/chat/finish` (`done`+`reply` posts; anything else, a failure or no
   result line releases with a note, never posting stdout). `docs/agents/runner.md` "A chat turn".
-- **Adapters:** the gateway adapter supports task and chat; CLI/runner-example declare task-only
+- **Adapters:** the gateway adapter supports task, chat and doc; CLI/runner-example declare task-only
   and refuse unsupported work. The local setup command passes supported work kinds into the
-  runner. Native approval remains in the runtime, observed through terminal completion; no keyword
-  authorization or guessed settlement route.
+  runner. Chat and doc turns have no inline approval card: an approval a chat turn hits stays in
+  the runtime, the turn releases with nothing posted, and later mentions there wait until the
+  runtime proves that turn over. No card or chat text is read as authorization.
 - Tests: `tests/test_chat_wake.py` (wake record, queue-into-open-turn, agent-mentions-agent, wake
   modes, permission rule, edit, own-post ends, release, heartbeat/expiry, 409s),
   `tests/test_agent_stream.py` (the SSE hint, queued, the reply), `tests/test_clients.py` (runner:

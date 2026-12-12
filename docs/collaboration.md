@@ -28,7 +28,8 @@ the authority; the cookie is only the browser's ceiling); the sidebar footer sho
 inviter (inbox reason `access`, pushed by default, both board and server reason tables), idempotent
 through `tokens.expiry_notified_at`, re-armed by an extension. Admin
 routes `POST /invitations/{id}/extend` (`session.extended`, +30 days from now, refused once
-cancelled or signed out) and `POST /invitations/{id}/reissue` (a fresh single-use secret for the
+cancelled or signed out; a session that only ran out is extended too, and a browser that still
+holds its cookie is back in) and `POST /invitations/{id}/reissue` (a fresh single-use secret for the
 same guest and section, `after.reissued_from`; the old link stays valid) back the **Extend 30 days**
 and **Copy a link for another device** buttons in `InvitationPanel.svelte`, whose rows show the
 session's end. `lib/collaboration.ts:inviteSecretFrom` lets `board.signIn` accept a pasted
@@ -66,11 +67,14 @@ mentions of a workspace agent are dropped before they notify or wake, in card co
 threads, page bodies and chat; a guest's reply is never its turn). On a card assigned to a
 workspace agent a guest changes neither what it asks nor when it runs: the write check
 (`access.check_object` → `_refuse_steering`) refuses a guest's change to the title, body,
-acceptance, due or start date, a checklist, or a reopen, with a message that names nobody, so
+acceptance, due or start date, Later/Parked (`parked_until`, `parked_note`), a checklist, or a
+reopen, with a message that names nobody, so
 text a guest wrote never becomes the agent's instructions and a guest never opens its due gate. Read side, guests only:
 `access._guest_criteria` hides Comment and DocComment rows by or addressed to a workspace agent,
-its ItemAssignee rows, its events (plus the events of comments addressed to it), and an
-`item.assigned` whose only change is a workspace agent; `items.views` drops its agent badge,
+its ItemAssignee rows, its events (plus the events of comments addressed to it), an
+`item.assigned` whose only change is a workspace agent, and its run transitions recorded under
+someone else (an `item.reported` back to idle, a retry or stalled `item.run_requested` only for
+it: `_hidden_agent_transition`); `items.views` drops its agent badge,
 session links, waits and `created_by` (guest views are never cached: `item_cache._restricted`).
 
 What a visible row says about a workspace agent is blanked in one place, `access.scrub`: its id
@@ -86,7 +90,9 @@ all carry the same scrub. Views that hold account ids call it too: checklist ent
 `_scrubbed` on what the bus carries, drops its talk events and events of hidden comments, and
 blanks its `actor_id`. `tests/test_guest_boundary.py` calls every GET route as a guest person
 and as a guest agent and fails when a workspace agent's handle or id appears, so a new route
-cannot forget the rule. Other tests: `tests/test_members_only_chat.py`.
+cannot forget the rule. Other tests: `tests/test_members_only_chat.py`,
+`tests/test_guest_steering.py`, `tests/test_guest_chat.py`, `tests/test_guest_doors.py` (event
+replay and error messages), `tests/test_revert_guest.py`.
 
 ## Digest privacy and extraction bounds
 

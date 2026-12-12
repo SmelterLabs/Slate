@@ -7,7 +7,8 @@ architecture and the index.
 
 ## Agent kit: onboarding, usage, generated reference, clients
 
-- **Docs** live in `docs/agents/` (README, quickstart, auth, rest, mcp, events, clients, latency).
+- **Docs** live in `docs/agents/` (README, quickstart, auth, rest, mcp, events, clients, runner,
+  chat-apps, pull-agents, latency); the person-facing setup flow is `docs/connect-your-agent.md`.
   `docs/agents/reference/{rest,mcp,events}.md` are **generated** by `uv run slate docs`
   (`slate/docgen.py`) from the routers (scope from the `require()` closure, ETag from
   `fastlane.CACHEABLE`), `mcp_tools.TOOLS` (each action's REST binding, called with sample params,
@@ -68,11 +69,34 @@ credentials, local paths or raw diagnostics. A bounded health event keeps SSE-on
 fresh; an explicit `probe_passed` records verification, while subsequent `ready` beats keep
 the connection live without repeatedly invoking a model. Failed checks invalidate the test.
 
+Routes (`api/connections.py`, relative to `/api/v1`): `POST /agent-connections/pairings` (admin: a
+single-use code for one agent account and one to 100 lists, 60 to 900 s, default 600),
+`POST /agent-connections/exchange` (unauthenticated, rate-limited: code, device name, adapter, capabilities and
+version for a connection-bound token), `GET /agent-connections?account_id=` (the private connection rows),
+`POST /agent-connections/{id}/heartbeat` (`check`: `connected`, `probe_passed`, `ready`, `runtime_unavailable` or
+`needs_setup`; `ready` needs an earlier `probe_passed` and the `probe` capability) and
+`DELETE /agent-connections/{id}` (revoke). `connections.view` derives the state the board shows: `waiting`,
+`connected`, `ready`, `offline` (no beat for `connections.STALE`, 120 s), `problem` or `revoked`;
+`web/src/lib/connections.ts` adds the board's `Code expired` for an unused code past its time.
+The local half is `clients/python/slate_connect.py` (`slate-connect connect|doctor|run|
+disconnect|list`): it stores each connection under an owner-only folder, reads the code from a
+private prompt or an owner-only `--code-file`, runs the probe only on `doctor --test`, and
+never edits a runtime profile or installs a service. Tests: `tests/test_agent_connections.py`,
+`tests/test_connection_readiness.py`, `tests/test_connection_token_boundary.py`,
+`tests/test_slate_connect.py`, `web/e2e/agent-connections.spec.ts`.
+
 The portable root Compose is independent of `deploy/server`. Server wheels include migration
 resources; the complete board still comes from Docker or a separately built frontend. The
-runner packages canonical adapters/examples and the `slate-connect` command. REST and local MCP
-share self-metadata serialization (prefs, allowed URL schemes and workspace timezone). New
-recurrence rules default to the configured timezone; stored rules are not rewritten.
+runner packages canonical adapters/examples and the `slate-connect` command;
+`slate-runner-assets --output <new dir>` exports the adapters, a neutral `runner.example.toml`
+and a harmless example command (`clients/python/slate_runner_assets/`, tested by
+`clients/python/tests/test_distribution.py` and `tests/test_portable_package.py`). REST and
+local MCP share self-metadata serialization (prefs, allowed URL schemes and workspace
+timezone). New recurrence rules default to the configured timezone; stored rules are not
+rewritten.
+
+The optional push bridge (`integrations/push/bridge.py`) relays one account's released alerts
+from `GET /inbox/alerts` to a webhook broker; it is not part of the agent loop.
 
 ## Optional section-chat exec adapter
 
