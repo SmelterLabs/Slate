@@ -1,7 +1,12 @@
 // Compact board chrome, single-row mobile toolbar, Customize badge, hidden empty bars,
 // read-only CTA gating, and plain quick-add inline error feedback.
-import { expect, test } from '@playwright/test';
-import { api, seed, signedIn, signIn } from './support';
+import { expect } from '@playwright/test';
+import { api, calendarTest as test, seed, signedIn, signIn } from './support';
+
+// Toolbar changes and earlier specs (e.g. board.spec.ts opening Agenda) are remembered on the
+// account until cleared: start and leave clean so Everything opens on its default "This week" board.
+test.beforeEach(() => api('PATCH', '/me/prefs', { last_view: null, view_drafts: null }));
+test.afterAll(() => api('PATCH', '/me/prefs', { last_view: null, view_drafts: null }));
 
 const saveShot = async (page: import('@playwright/test').Page, name: string) => {
   if (process.env.VERIFY_SHOTS) {
