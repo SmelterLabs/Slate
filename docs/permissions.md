@@ -180,7 +180,7 @@ admins included.
   | `share` | `share.granted`/`changed`/`revoked`, `invitation.created`/`revoked`, `session.extended`, `account.role_changed`, `section.updated:private`, `list.updated:private` |
   | `tokens` | `token.created`/`revoked`, `agent.connection_created`/`revoked`, `account.created`/`disabled`/`enabled` |
   | `automations` | `automation.created`/`updated`/`deleted`/`secret_rotated` |
-  | `export` | `GET /export` (JSON, CSV) and `/admin/backup`: a read, checked in `export.py` |
+  | `export` | `GET /export` (JSON, CSV), `GET /audit.csv`, and `/admin/backup`: a read, checked in `export.py` and `audit.py` |
 
 - **Default** with no row: `delete`, `archive_structure`, `share`, `tokens` denied. Stored as
   one `workspace_settings` row (key `agents.denied`, a JSON list). `GET` says `default: true`

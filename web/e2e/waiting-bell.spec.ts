@@ -15,7 +15,7 @@ test('the bell counts mentions and messages live and opens the card', async ({ p
   await page.setViewportSize({ width: 1400, height: 900 });
   await signIn(page);
   await page.goto(`/#/home`);
-  const bell = page.locator('.favbar-end .waiting-bell');
+  const bell = page.locator('.page-search-row-right .waiting-bell');
   await expect(bell).toBeVisible();
 
   await api('POST', `/items/${item.id}/comments`, { body_md: '@alex which colour?' }, agent);
@@ -35,7 +35,7 @@ test('Notifications shows the Tell me when grid and saves a row', async ({ page 
   await page.setViewportSize({ width: 1400, height: 900 });
   await signIn(page);
   await page.goto(`/#/home`);
-  await page.locator('.favbar-end .waiting-bell').click();
+  await page.locator('.page-search-row-right .waiting-bell').click();
   await page.getByRole('link', { name: 'Notification settings' }).click();
   await expect(page).toHaveURL(/#\/settings\/notifications$/);
   const grid = page.locator('.ns-grid');

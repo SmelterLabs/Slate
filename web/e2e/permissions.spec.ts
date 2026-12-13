@@ -58,6 +58,8 @@ test('invite a guest, share one list, guest sees only it, audit log', async ({ p
   await expect(guest.getByText('Send the renewal')).toBeVisible();
   await expect(guest.locator('.nav-list')).toHaveCount(1);
   await expect(guest.locator('.level-banner')).toContainText('Can comment');
+  await expect(guest.locator('.add-task')).toHaveCount(0);
+  await expect(guest.locator('#quick-add')).toHaveCount(0);
   await expect(guest.getByRole('link', { name: 'Members' })).toHaveCount(0);
   await expect(guest.getByRole('button', { name: 'New section' })).toHaveCount(0);
   await guest.goto('/#/everything');

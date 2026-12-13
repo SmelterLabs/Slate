@@ -96,6 +96,6 @@
     font-size: 12px;
     padding: 8px;
     border-radius: 6px;
-    background: var(--surface-2, color-mix(in srgb, var(--text) 5%, transparent));
+    background: var(--chip);
   }
 </style>

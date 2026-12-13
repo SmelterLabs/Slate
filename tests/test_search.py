@@ -261,3 +261,169 @@ def test_search_filters_and_ranks_open_before_closed_before_archived(
     assert [h["kind"] for h in docs_only] == ["doc"]
     chat_only = _search(client, alex, "Beacon", kind="message")
     assert [h["kind"] for h in chat_only] == ["message"]
+
+
+def test_search_tier_order_tie_breaking_and_limit_slicing(client, alex, todo):
+    from conftest import raw_write
+
+    board = client.post(
+        f"{API}/lists",
+        json={
+            "section_id": todo["section_id"],
+            "name": "Quartz Board",
+            "statuses": [
+                {"name": "Open", "kind": "open"},
+                {"name": "Done", "kind": "done"},
+                {"name": "Cancelled", "kind": "cancelled"},
+            ],
+        },
+        headers=alex,
+    ).json()
+    done_status = next(s for s in board["statuses"] if s["kind"] == "done")
+    cancelled_status = next(s for s in board["statuses"] if s["kind"] == "cancelled")
+
+    # Create tasks across every tier and edge case:
+    # - open_older & open_tie_a/b (tier 1), plus a task with NULL status_id (tier 1)
+    # - closed_done & closed_cancelled (tier 2)
+    # - archived_closed (both archived and done -> must land in tier 3, not tier 2)
+    # - archived_list_item (in an archived list -> tier 3)
+    open_null_status = _item(client, alex, board["id"], "Quartz null status")
+    raw_write("UPDATE items SET status_id = NULL WHERE id = :id", {"id": open_null_status["id"]})
+
+    open_tie_1 = _item(client, alex, board["id"], "Quartz open tie 1")
+    open_tie_2 = _item(client, alex, board["id"], "Quartz open tie 2")
+
+    closed_done = _item(client, alex, board["id"], "Quartz closed done")
+    client.patch(
+        f"{API}/items/{closed_done['id']}", json={"status": done_status["id"]}, headers=alex
+    )
+    closed_cancelled = _item(client, alex, board["id"], "Quartz closed cancelled")
+    client.patch(
+        f"{API}/items/{closed_cancelled['id']}",
+        json={"status": cancelled_status["id"]},
+        headers=alex,
+    )
+
+    archived_closed = _item(client, alex, board["id"], "Quartz archived and closed")
+    client.patch(
+        f"{API}/items/{archived_closed['id']}", json={"status": done_status["id"]}, headers=alex
+    )
+    client.post(f"{API}/items/{archived_closed['id']}/archive", headers=alex)
+
+    archived_list = client.post(
+        f"{API}/lists",
+        json={"section_id": todo["section_id"], "name": "Old List"},
+        headers=alex,
+    ).json()
+    archived_list_item = _item(client, alex, archived_list["id"], "Quartz in archived list")
+    r = client.patch(f"{API}/lists/{archived_list['id']}", json={"archived": True}, headers=alex)
+    assert r.status_code == 200, r.text
+
+    # Give lower-priority tiers NEWER updated_at timestamps so only tier ordering can put open
+    # ahead of closed ahead of archived. Give open_tie_1 and open_tie_2 the exact same updated_at
+    # to test Item.id.desc() tie-breaking.
+    timestamps = {
+        open_null_status["id"]: "2026-06-01T10:00:00.000000Z",
+        open_tie_1["id"]: "2026-06-01T10:05:00.000000Z",
+        open_tie_2["id"]: "2026-06-01T10:05:00.000000Z",
+        closed_done["id"]: "2026-06-01T11:00:00.000000Z",
+        closed_cancelled["id"]: "2026-06-01T11:05:00.000000Z",
+        archived_closed["id"]: "2026-06-01T12:00:00.000000Z",
+        archived_list_item["id"]: "2026-06-01T12:05:00.000000Z",
+    }
+    for iid, ts in timestamps.items():
+        raw_write("UPDATE items SET updated_at = :ts WHERE id = :id", {"ts": ts, "id": iid})
+
+    tie_desc = sorted([open_tie_1["id"], open_tie_2["id"]], reverse=True)
+    expected_full = [
+        *tie_desc,
+        open_null_status["id"],
+        closed_cancelled["id"],
+        closed_done["id"],
+        archived_list_item["id"],
+        archived_closed["id"],
+    ]
+
+    full_hits = _search(client, alex, "Quartz", kind="task", include_archived=True)
+    assert [h["id"] for h in full_hits] == expected_full
+
+    # Slicing with a small limit across mixed tiers must return the top-ranked tiers even though
+    # closed/archived rows have newer timestamps.
+    for lim in (1, 2, 3, 4, 5):
+        sliced = _search(client, alex, "Quartz", kind="task", include_archived=True, limit=lim)
+        assert [h["id"] for h in sliced] == expected_full[:lim], lim
+
+    # Exact ID match must land in tier 0 even when archived+closed, ahead of an open task whose
+    # title mentions that exact ID.
+    mention_open = _item(
+        client, alex, board["id"], f"Follow up on {archived_closed['id']} right now"
+    )
+    raw_write(
+        "UPDATE items SET updated_at = :ts WHERE id = :id",
+        {"ts": "2026-06-01T13:00:00.000000Z", "id": mention_open["id"]},
+    )
+    id_hits = _search(client, alex, archived_closed["id"], kind="task", include_archived=True)
+    assert [h["id"] for h in id_hits] == [archived_closed["id"], mention_open["id"]]
+    assert id_hits[0]["matched_in"] == "id"
+    assert id_hits[0]["archived"] is True
+
+    # With limit=1, exact ID still wins over the newer open mention.
+    top_id = _search(
+        client, alex, archived_closed["id"], kind="task", include_archived=True, limit=1
+    )
+    assert [h["id"] for h in top_id] == [archived_closed["id"]]
+
+
+def test_search_tasks_uses_sql_limit_and_bounds_assignee_lookup(client, alex, todo):
+    from sqlalchemy import event
+
+    from slate.db import engine
+
+    for i in range(15):
+        _item(client, alex, todo["id"], f"Bounded probe item {i}", assignees=["alex"])
+
+    item_sqls: list[str] = []
+    assignee_param_counts: list[int] = []
+
+    def before_cursor_execute(conn, cursor, statement, parameters, context, executemany):
+        low = statement.lower()
+        if "from items" in low and "join lists" in low:
+            item_sqls.append(low)
+        if "from item_assignees" in low and "item_assignees.item_id in" in low:
+            assignee_param_counts.append(len(parameters))
+
+    event.listen(engine, "before_cursor_execute", before_cursor_execute)
+    try:
+        hits = _search(client, alex, "Bounded probe", kind="task", limit=4)
+    finally:
+        event.remove(engine, "before_cursor_execute", before_cursor_execute)
+
+    assert len(hits) == 4
+    assert len(item_sqls) == 1
+    assert " limit " in item_sqls[0]
+    assert assignee_param_counts == [4]
+
+
+def test_guest_search_limit_applies_after_visibility_filter(client, alex, todo):
+    r = client.post(f"{API}/sections", json={"name": "Work", "audience": "work"}, headers=alex)
+    private_list = client.post(
+        f"{API}/lists", json={"section_id": r.json()["id"], "name": "Private"}, headers=alex
+    ).json()
+
+    visible = [_item(client, alex, todo["id"], f"Compass visible {i}") for i in range(3)]
+    for i in range(6):
+        _item(client, alex, private_list["id"], f"Compass private {i}")
+
+    guest = client.post(
+        f"{API}/accounts",
+        json={"handle": "guest", "display_name": "Guest", "kind": "person", "role": "guest"},
+        headers=alex,
+    ).json()
+    tok = client.post(
+        f"{API}/accounts/{guest['id']}/tokens", json={"scopes": ["read"]}, headers=alex
+    ).json()
+    gh = {"Authorization": f"Bearer {tok['token']}"}
+    share(client, alex, guest["id"], "list", todo["id"], "view")
+
+    hits = _search(client, gh, "Compass", kind="task", limit=3)
+    assert {h["id"] for h in hits} == {v["id"] for v in visible}

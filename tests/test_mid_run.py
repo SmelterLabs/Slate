@@ -4,9 +4,21 @@ the run to stop."""
 
 from __future__ import annotations
 
+from contextlib import AsyncExitStack
+
+import httpx
+
 from conftest import API
 from conftest import item_events as _events
 from run_proofs import run_fields
+from slate import liveactivity
+from slate.models import Source
+from slate.service import accounts, work
+from slate.service import items as item_service
+from slate.service import lists as list_service
+from slate.service import sections as section_service
+from slate.service.core import Actor
+from test_api_events import _bearer, _open, live  # noqa: F401
 from test_assigned_comments import _comment, _item
 from test_work import _finish, _next
 
@@ -239,3 +251,134 @@ def test_inline_approval_round_trip_and_permissions(client, alex, todo, make_acc
     client.post(f"{API}/items/{item['id']}/run", headers=alex)
     assert _next(client, ch)["item"]["id"] == item["id"]
     assert _beat(client, ch, item["id"])["approvals"] == []
+
+
+def test_approval_rejects_choice_not_in_active_prompt_choices(client, alex, todo, make_account):
+    liveactivity.live.reset()
+    _, ch = make_account("agent")
+    item = _item(client, alex, todo["id"], assignees=["agent"])
+    run_id = _next(client, ch)["lease"]["run_id"]
+
+    # Prompt only allows "once" and "deny" (not "session").
+    r = client.post(
+        f"{API}/work/{item['id']}/approval",
+        headers=ch,
+        json={
+            "run_id": run_id,
+            "approval": {
+                "request_id": "ap-limited",
+                "tool": "terminal",
+                "command": "git push",
+                "choices": ["once", "deny"],
+            },
+        },
+    )
+    assert r.status_code == 204, r.text
+
+    # Disallowed choice is rejected with 422 and records no event.
+    bad = client.post(
+        f"{API}/items/{item['id']}/approval",
+        headers=alex,
+        json={"request_id": "ap-limited", "choice": "session"},
+    )
+    assert bad.status_code == 422, bad.text
+    assert _events(client, alex, item["id"], "item.approval_decided") == []
+
+    # Allowed choice succeeds.
+    ok = client.post(
+        f"{API}/items/{item['id']}/approval",
+        headers=alex,
+        json={"request_id": "ap-limited", "choice": "once"},
+    )
+    assert ok.status_code == 202, ok.text
+
+
+async def test_approval_retry_resyncs_live_state_and_publishes_original_decision(live):  # noqa: F811
+    liveactivity.live.reset()
+    with live.Session() as s:
+        section = section_service.create_section(s, live.actor, name="Work", audience="work")
+        lst = list_service.create_list(s, live.actor, section_id=section.id, name="Todo")
+        agent = accounts.create_account(
+            s, live.actor, handle="my-agent", display_name="My Agent", kind="agent"
+        )
+        _, agent_tok = accounts.create_token(s, live.actor, account_id=agent.id, scopes=("write",))
+        person2 = accounts.create_account(
+            s, live.actor, handle="member", display_name="Member", kind="person", role="member"
+        )
+        _, person2_tok = accounts.create_token(
+            s, live.actor, account_id=person2.id, scopes=("write",)
+        )
+        item = item_service.create_item(
+            s, live.actor, list_id=lst.id, title="Approve retry", assignees=["my-agent"]
+        )
+        lease = work.take(s, Actor(account_id=agent.id, source=Source.api), item.id)
+        item_id, run_id = item.id, lease.run_id
+
+    admin_h = _bearer(live.admin_token)
+    agent_h = _bearer(agent_tok)
+    person2_h = _bearer(person2_tok)
+
+    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+        # Publish prompt and record first decision by alex (admin).
+        r = await client.post(
+            f"{API}/work/{item_id}/approval",
+            headers=agent_h,
+            json={
+                "run_id": run_id,
+                "approval": {
+                    "request_id": "ap-retry",
+                    "tool": "terminal",
+                    "command": "rm -rf /tmp/demo",
+                    "choices": ["once", "deny"],
+                },
+            },
+        )
+        assert r.status_code == 204, r.text
+
+        first = await client.post(
+            f"{API}/items/{item_id}/approval",
+            headers=admin_h,
+            json={"request_id": "ap-retry", "choice": "once"},
+        )
+        assert first.status_code == 202, first.text
+        first_ev = first.json()
+
+        # Simulate a stale in-memory prompt (undecided again) and open a fresh board stream.
+        liveactivity.live.clear(item_id)
+        r = await client.post(
+            f"{API}/work/{item_id}/approval",
+            headers=agent_h,
+            json={
+                "run_id": run_id,
+                "approval": {
+                    "request_id": "ap-retry",
+                    "tool": "terminal",
+                    "command": "rm -rf /tmp/demo",
+                    "choices": ["once", "deny"],
+                },
+            },
+        )
+        assert r.status_code == 204, r.text
+
+        board = await _open(client, stack, f"{API}/events/stream", headers=admin_h)
+        await board.ready()
+
+        # Second person retries with a different choice -> returns original event and resyncs SSE.
+        retry = await client.post(
+            f"{API}/items/{item_id}/approval",
+            headers=person2_h,
+            json={"request_id": "ap-retry", "choice": "deny"},
+        )
+        assert retry.status_code == 202, retry.text
+        assert retry.json()["id"] == first_ev["id"]
+
+        msg = await board.event(timeout=1)
+        assert msg.event == "item.activity" and msg.id is None
+        decided = msg.data["after"]["approval"]["decided"]
+        assert decided["choice"] == "once"
+        assert decided["by"] == "alex"
+        assert decided["at"].startswith(first_ev["at"][:19])
+
+        act = (await client.get(f"{API}/work/{item_id}/activity", headers=admin_h)).json()
+        assert act["approval"]["decided"]["choice"] == "once"
+        assert act["approval"]["decided"]["by"] == "alex"

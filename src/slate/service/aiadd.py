@@ -41,7 +41,7 @@ import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from slate import dates
+from slate import dates, outbound
 from slate.models import SYSTEM_HANDLE, Account, Item, List, Section, Status, utcnow
 from slate.service import access, ai_settings, guests, items, recurrences
 from slate.service import lists as lists_svc
@@ -607,9 +607,7 @@ def _call_anthropic(system: str, text: str, cfg: ai_settings.ResolvedAI) -> dict
         "content-type": "application/json",
     }
     with (
-        httpx.Client(
-            transport=transport, timeout=settings.ai_timeout, follow_redirects=False
-        ) as client,
+        outbound.pinned_client(url, timeout=settings.ai_timeout, transport=transport) as client,
         client.stream("POST", url, headers=headers, json=body) as r,
     ):
         r.raise_for_status()
@@ -640,11 +638,10 @@ def _call_openai_chat(
             {"role": "user", "content": text},
         ],
     }
+    url = endpoint + "/chat/completions"
     with (
-        httpx.Client(
-            transport=transport, timeout=settings.ai_timeout, follow_redirects=False
-        ) as client,
-        client.stream("POST", endpoint + "/chat/completions", headers=headers, json=body) as r,
+        outbound.pinned_client(url, timeout=settings.ai_timeout, transport=transport) as client,
+        client.stream("POST", url, headers=headers, json=body) as r,
     ):
         r.raise_for_status()
         data = json.loads(_read_bounded(r))
@@ -668,9 +665,7 @@ def _call_chatgpt_oauth(system: str, text: str, cfg: ai_settings.ResolvedAI) -> 
     }
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     with (
-        httpx.Client(
-            transport=transport, timeout=settings.ai_timeout, follow_redirects=False
-        ) as client,
+        outbound.pinned_client(url, timeout=settings.ai_timeout, transport=transport) as client,
         client.stream("POST", url, headers=headers, json=body) as r,
     ):
         r.raise_for_status()
@@ -696,9 +691,7 @@ def _call_gemini(system: str, text: str, cfg: ai_settings.ResolvedAI) -> dict[st
         "generationConfig": {"responseMimeType": "application/json", "temperature": 0},
     }
     with (
-        httpx.Client(
-            transport=transport, timeout=settings.ai_timeout, follow_redirects=False
-        ) as client,
+        outbound.pinned_client(url, timeout=settings.ai_timeout, transport=transport) as client,
         client.stream("POST", url, headers={"x-goog-api-key": cfg.api_key}, json=body) as r,
     ):
         r.raise_for_status()
@@ -717,11 +710,10 @@ def _call_ollama(system: str, text: str, cfg: ai_settings.ResolvedAI) -> dict[st
         "options": {"temperature": 0, "num_ctx": 4096},
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": text}],
     }
+    url = cfg.url.rstrip("/") + "/api/chat"
     with (
-        httpx.Client(
-            transport=transport, timeout=settings.ai_timeout, follow_redirects=False
-        ) as client,
-        client.stream("POST", cfg.url.rstrip("/") + "/api/chat", json=body) as r,
+        outbound.pinned_client(url, timeout=settings.ai_timeout, transport=transport) as client,
+        client.stream("POST", url, json=body) as r,
     ):
         r.raise_for_status()
         data = json.loads(_read_bounded(r))
@@ -740,8 +732,10 @@ def _call_cli(
     saved_url: str | None = None,
 ) -> dict[str, Any]:
     sys_json = system + "\n\nRespond with a single valid JSON object only. No prose or fences."
-    bridge_url = cfg.url or ai_settings.detected_bridge_url(cfg.api_key)
+    detected = None if cfg.url else ai_settings.detected_bridge_url(cfg.api_key)
+    bridge_url = cfg.url or detected
     if bridge_url:
+        url = bridge_url.rstrip("/") + "/complete"
         headers = {
             "Content-Type": "application/json",
             **ai_settings.bridge_headers(
@@ -757,13 +751,19 @@ def _call_cli(
             "prompt": text,
             "timeout": settings.ai_timeout,
         }
+        client_cm = (
+            outbound.pinned_client(url, timeout=settings.ai_timeout + 5, transport=transport)
+            if cfg.url
+            else httpx.Client(
+                transport=transport,
+                timeout=settings.ai_timeout + 5,
+                follow_redirects=False,
+                trust_env=False,
+            )
+        )
         with (
-            httpx.Client(
-                transport=transport, timeout=settings.ai_timeout + 5, follow_redirects=False
-            ) as client,
-            client.stream(
-                "POST", bridge_url.rstrip("/") + "/complete", headers=headers, json=payload
-            ) as r,
+            client_cm as client,
+            client.stream("POST", url, headers=headers, json=payload) as r,
         ):
             r.raise_for_status()
             data = json.loads(_read_bounded(r))
@@ -860,17 +860,30 @@ def test_connection(
     saved_bridge_url = (
         saved_slot.url if saved_slot is not None and prov == saved_slot.provider else ""
     )
+    raw_url = (url if url is not None else saved.url).strip()
+    model_val = (
+        model if model is not None else saved.model
+    ).strip() or ai_settings.DEFAULT_MODELS.get(prov, "")
+    try:
+        clean_url = ai_settings._clean_url(raw_url)
+    except Invalid as exc:
+        return {
+            "ok": False,
+            "provider": prov,
+            "model": model_val,
+            "latency_ms": 0,
+            "detail": str(exc)[:300],
+        }
     cfg = ai_settings.ResolvedAI(
         enabled=True,
         provider=prov,  # type: ignore[arg-type]
-        model=(model if model is not None else saved.model).strip()
-        or ai_settings.DEFAULT_MODELS.get(prov, ""),
-        url=(url if url is not None else saved.url).strip(),
+        model=model_val,
+        url=clean_url,
         # The saved key only with the saved provider and address it was entered for.
         api_key=(api_key or "").strip()
         or (
             saved.api_key
-            if prov == saved.provider and (url is None or url.strip() == saved.url)
+            if prov == saved.provider and (url is None or clean_url == saved.url)
             else ""
         ),
         oauth=root.oauth if prov == "chatgpt-oauth" else None,
@@ -893,6 +906,33 @@ def test_connection(
             "model": cfg.model,
             "latency_ms": ms,
             "detail": f"Connected in {ms} ms" if ok else "Model returned empty JSON",
+        }
+    except Invalid as exc:
+        ms = int((time.monotonic() - t0) * 1000)
+        return {
+            "ok": False,
+            "provider": cfg.provider,
+            "model": cfg.model,
+            "latency_ms": ms,
+            "detail": str(exc)[:300],
+        }
+    except httpx.HTTPStatusError as exc:
+        ms = int((time.monotonic() - t0) * 1000)
+        return {
+            "ok": False,
+            "provider": cfg.provider,
+            "model": cfg.model,
+            "latency_ms": ms,
+            "detail": f"Provider returned HTTP {exc.response.status_code}.",
+        }
+    except (outbound.LookupFailed, httpx.HTTPError):
+        ms = int((time.monotonic() - t0) * 1000)
+        return {
+            "ok": False,
+            "provider": cfg.provider,
+            "model": cfg.model,
+            "latency_ms": ms,
+            "detail": "Could not reach the AI provider.",
         }
     except Exception as exc:  # noqa: BLE001
         ms = int((time.monotonic() - t0) * 1000)

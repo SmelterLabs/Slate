@@ -184,6 +184,174 @@ def test_a_project_agent_joins_one_project_only(client, alex, two_projects):
     assert r.status_code == 200, r.text
 
 
+def test_atomic_guest_account_rejects_two_projects_with_zero_writes_or_events(
+    client, alex, db, two_projects, monkeypatch
+):
+    from sqlalchemy import select
+
+    from slate.models import Account, Event, Share
+    from slate.service.bus import bus
+
+    list_a = client.post(
+        f"{API}/lists", json={"section_id": two_projects["a"]["id"], "name": "A work"}, headers=alex
+    ).json()
+    list_b = client.post(
+        f"{API}/lists", json={"section_id": two_projects["b"]["id"], "name": "B work"}, headers=alex
+    ).json()
+
+    accounts_before = len(list(db.scalars(select(Account))))
+    shares_before = len(list(db.scalars(select(Share))))
+    events_before = len(list(db.scalars(select(Event))))
+
+    published: list[dict] = []
+    orig_publish = bus.publish
+
+    def record_publish(ev: dict) -> None:
+        published.append(ev)
+        orig_publish(ev)
+
+    monkeypatch.setattr(bus, "publish", record_publish)
+    r = client.post(
+        f"{API}/accounts",
+        json={
+            "handle": "cross-project-bot",
+            "display_name": "Cross Project Bot",
+            "kind": "agent",
+            "role": "guest",
+            "wake": "manual",
+            "initial_shares": {"list_ids": [list_a["id"], list_b["id"]], "level": "edit"},
+        },
+        headers=alex,
+    )
+
+    assert r.status_code == 422, r.text
+    assert "one project" in r.text
+    db.expire_all()
+    assert len(list(db.scalars(select(Account)))) == accounts_before
+    assert len(list(db.scalars(select(Share)))) == shares_before
+    assert len(list(db.scalars(select(Event)))) == events_before
+    assert published == []
+
+
+def test_atomic_guest_account_creates_account_and_shares_in_one_project(
+    client, alex, db, two_projects, monkeypatch
+):
+    from sqlalchemy import select
+
+    from slate.models import Event, Share
+    from slate.service.bus import bus
+
+    list_a1 = client.post(
+        f"{API}/lists", json={"section_id": two_projects["a"]["id"], "name": "A one"}, headers=alex
+    ).json()
+    list_a2 = client.post(
+        f"{API}/lists", json={"section_id": two_projects["a"]["id"], "name": "A two"}, headers=alex
+    ).json()
+
+    published: list[dict] = []
+    orig_publish = bus.publish
+
+    def record_publish(ev: dict) -> None:
+        published.append(ev)
+        orig_publish(ev)
+
+    monkeypatch.setattr(bus, "publish", record_publish)
+    r = client.post(
+        f"{API}/accounts",
+        json={
+            "handle": "atomic-project-bot",
+            "display_name": "Atomic Project Bot",
+            "kind": "agent",
+            "role": "guest",
+            "wake": "manual",
+            "initial_shares": {
+                "list_ids": [list_a1["id"], list_a2["id"], list_a1["id"]],
+                "level": "comment",
+            },
+        },
+        headers=alex,
+    )
+
+    assert r.status_code == 201, r.text
+    created = r.json()
+    assert created["role"] == "guest"
+    assert created["wake"] == "manual"
+    db.expire_all()
+    shares = list(db.scalars(select(Share).where(Share.account_id == created["id"])))
+    assert {s.scope_id for s in shares} == {list_a1["id"], list_a2["id"]}
+    assert all(s.scope_kind == "list" and s.level == "comment" for s in shares)
+    published_types = [ev["type"] for ev in published]
+    assert published_types == ["account.created", "share.granted", "share.granted"]
+    db_events = list(
+        db.scalars(
+            select(Event)
+            .where(Event.subject_id.in_([created["id"], *(s.id for s in shares)]))
+            .order_by(Event.id)
+        )
+    )
+    assert [ev.type for ev in db_events] == ["account.created", "share.granted", "share.granted"]
+
+
+def test_atomic_account_missing_list_commits_nothing(client, alex, db, two_projects):
+    from sqlalchemy import select
+
+    from slate.models import Account, Share
+
+    list_a = client.post(
+        f"{API}/lists", json={"section_id": two_projects["a"]["id"], "name": "A real"}, headers=alex
+    ).json()
+    accounts_before = len(list(db.scalars(select(Account))))
+    shares_before = len(list(db.scalars(select(Share))))
+
+    r = client.post(
+        f"{API}/accounts",
+        json={
+            "handle": "missing-list-bot",
+            "display_name": "Missing List Bot",
+            "kind": "agent",
+            "role": "guest",
+            "wake": "manual",
+            "initial_shares": {"list_ids": [list_a["id"], "nonexistent-list"], "level": "edit"},
+        },
+        headers=alex,
+    )
+    assert r.status_code == 404, r.text
+    db.expire_all()
+    assert len(list(db.scalars(select(Account)))) == accounts_before
+    assert len(list(db.scalars(select(Share)))) == shares_before
+
+
+def test_atomic_member_agent_can_receive_shares_across_projects(client, alex, db, two_projects):
+    from sqlalchemy import select
+
+    from slate.models import Share
+
+    list_a = client.post(
+        f"{API}/lists", json={"section_id": two_projects["a"]["id"], "name": "A mem"}, headers=alex
+    ).json()
+    list_b = client.post(
+        f"{API}/lists", json={"section_id": two_projects["b"]["id"], "name": "B mem"}, headers=alex
+    ).json()
+
+    r = client.post(
+        f"{API}/accounts",
+        json={
+            "handle": "member-multi-bot",
+            "display_name": "Member Multi Bot",
+            "kind": "agent",
+            "role": "member",
+            "wake": "manual",
+            "initial_shares": {"list_ids": [list_a["id"], list_b["id"]], "level": "view"},
+        },
+        headers=alex,
+    )
+    assert r.status_code == 201, r.text
+    created = r.json()
+    db.expire_all()
+    shares = list(db.scalars(select(Share).where(Share.account_id == created["id"])))
+    assert {s.scope_id for s in shares} == {list_a["id"], list_b["id"]}
+
+
 def test_an_agent_left_in_two_projects_shows_neither_its_chat(client, alex, db, two_projects):
     from slate.models import Share, Source
     from slate.service.core import Actor, apply_change

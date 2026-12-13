@@ -9,6 +9,7 @@
   import { headings } from '../../lib/docmd';
   import { asMarkdownFile, docGlyph, filenameFor, ICON_CHOICES, placeOf, type Doc } from '../../lib/docs';
   import { docs } from '../../lib/docs.svelte';
+  import { trapFocus } from '../../lib/focustrap';
   import { ago } from '../../lib/format';
   import { board } from '../../lib/store.svelte';
   import Icon from '../Icon.svelte';
@@ -27,7 +28,48 @@
 
   const draft = $derived(docs.draft);
   let iconOpen = $state(false);
+  let iconTrigger = $state<HTMLButtonElement>();
+  let iconGrid = $state<HTMLDivElement>();
   let history = $state(false);
+
+  $effect(() => {
+    if (!iconOpen || !iconGrid) return;
+    const selected = iconGrid.querySelector<HTMLButtonElement>('button[aria-selected="true"]');
+    const first = iconGrid.querySelector<HTMLButtonElement>('button');
+    (selected ?? first ?? iconGrid).focus({ preventScroll: true });
+  });
+
+  function pickIcon(icon: string | null) {
+    docs.edit({ icon });
+    iconOpen = false;
+    void docs.flush();
+    iconTrigger?.focus({ preventScroll: true });
+  }
+
+  function onIconKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      iconOpen = false;
+      iconTrigger?.focus({ preventScroll: true });
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
+    const opts = [...(iconGrid?.querySelectorAll<HTMLButtonElement>('button') ?? [])];
+    if (!opts.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const i = opts.indexOf(document.activeElement as HTMLButtonElement);
+    const target =
+      e.key === 'Home'
+        ? opts[0]
+        : e.key === 'End'
+          ? opts[opts.length - 1]
+          : e.key === 'ArrowDown' || e.key === 'ArrowRight'
+            ? opts[i < 0 ? 0 : (i + 1) % opts.length]
+            : opts[i < 0 ? opts.length - 1 : (i - 1 + opts.length) % opts.length];
+    target.focus({ preventScroll: true });
+  }
   /** The discussion panel; history and discussion share the right-hand column. A drawer's
    * reading state opens it from the start. */
   // svelte-ignore state_referenced_locally
@@ -200,30 +242,30 @@
     <header class="doc-head">
       <div class="doc-icon-row">
         <span class="doc-icon-wrap">
-          <button class="doc-icon" class:empty={!draft?.icon} aria-label={isFile ? 'File icon' : 'Page icon'} onclick={() => (iconOpen = !iconOpen)}>
+          <button
+            class="doc-icon"
+            class:empty={!draft?.icon}
+            bind:this={iconTrigger}
+            aria-label={isFile ? 'File icon' : 'Page icon'}
+            aria-haspopup="listbox"
+            aria-expanded={iconOpen}
+            onclick={() => (iconOpen = !iconOpen)}
+          >
             {draft?.icon || docGlyph(doc)}
           </button>
           {#if iconOpen}
             <div class="picker-scrim clear" role="presentation" onclick={() => (iconOpen = false)}></div>
-            <div class="icon-grid" role="listbox" aria-label="Choose an icon">
+            <div class="icon-grid" role="listbox" tabindex="-1" aria-label="Choose an icon" bind:this={iconGrid} onkeydown={onIconKey}>
               {#each ICON_CHOICES as ic (ic)}
                 <button
                   role="option"
                   aria-selected={draft?.icon === ic}
-                  onclick={() => {
-                    docs.edit({ icon: ic });
-                    iconOpen = false;
-                    void docs.flush();
-                  }}>{ic}</button
+                  onclick={() => pickIcon(ic)}>{ic}</button
                 >
               {/each}
               <button
                 class="icon-none"
-                onclick={() => {
-                  docs.edit({ icon: null });
-                  iconOpen = false;
-                  void docs.flush();
-                }}>No icon</button
+                onclick={() => pickIcon(null)}>No icon</button
               >
             </div>
           {/if}
@@ -338,7 +380,7 @@
     </header>
 
     {#if confirmArchive}
-      <div class="doc-confirm" role="alertdialog" aria-label="Archive this page">
+      <div class="doc-confirm" role="alertdialog" aria-label="Archive this page" use:trapFocus={{ onescape: () => (confirmArchive = false) }}>
         <span>Archive “{doc.title}”{doc.children.length ? ` and its ${doc.children.length} subpage${doc.children.length > 1 ? 's' : ''}` : ''}? You can restore it from Archived pages.</span>
         <button class="secondary" onclick={() => (confirmArchive = false)}>Cancel</button>
         <button

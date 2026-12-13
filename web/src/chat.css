@@ -982,6 +982,10 @@
   z-index: 20; /* over the page and its sticky bars; under menus, settings and the task window */
   animation: fade-in var(--dur-2) var(--ease);
 }
+.shell:has(.page-search-row) > .chat-panel {
+  top: 52px;
+  border-top: 1px solid var(--line);
+}
 .chat-panel.fullscreen {
   left: 0;
   width: auto;

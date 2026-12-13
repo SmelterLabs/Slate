@@ -9,7 +9,7 @@ import type { AgentConnection } from '../src/lib/connections';
 test.afterEach(async ({ request }) => {
   const headers = { Authorization: `Bearer ${seed().alex}` };
   const response = await request.get('/api/v1/accounts', { headers });
-  const ours = new Set(['local-test-agent', 'retry-test-agent', 'manual-test-agent', 'existing-test-agent', 'readback-test-agent', 'mobile-pairing-agent']);
+  const ours = new Set(['local-test-agent', 'retry-test-agent', 'manual-test-agent', 'existing-test-agent', 'readback-test-agent', 'mobile-pairing-agent', 'multi-project-agent']);
   const accounts = await response.json() as { id: string; handle: string; disabled_at: string | null }[];
   const enabled = accounts.filter((a) => ours.has(a.handle) && !a.disabled_at);
   for (const account of enabled) {
@@ -65,7 +65,7 @@ async function start(page: Page, name: string, method = 'Let Slate start my agen
   const dialog = page.getByRole('dialog', { name: 'Add my agent' });
   await dialog.getByRole('radio', { name: method, exact: true }).check();
   await dialog.getByLabel('Name', { exact: true }).fill(name);
-  await dialog.getByRole('checkbox', { name: 'Personal › Home', exact: true }).check();
+  await dialog.getByRole('checkbox', { name: 'Home', exact: true }).check();
   return dialog;
 }
 async function emit(page: Page, account: string) {
@@ -183,13 +183,68 @@ test('existing agent manual choice changes delivery, does not mint credentials o
   await dialog.getByRole('radio', { name: 'I will pass tasks to it myself', exact: true }).check();
   await dialog.getByRole('radio', { name: 'Existing agent', exact: true }).check();
   await dialog.getByRole('combobox', { name: 'Agent', exact: true }).selectOption({ label: 'Existing Test Agent (@existing-test-agent)' });
-  await expect(dialog.getByRole('button', { name: 'Add agent', exact: true })).toBeDisabled();
-  await dialog.getByRole('checkbox', { name: 'Personal › Home', exact: true }).check();
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Add agent', exact: true })).toBeEnabled();
   await dialog.getByRole('button', { name: 'Add agent', exact: true }).click();
   await dialog.getByRole('button', { name: 'Done', exact: true }).click();
   const card = page.locator('article.agent', { has: page.locator('.names b', { hasText: /^Existing Test Agent$/ }) });
   await expect(card.getByLabel('How Existing Test Agent is woken')).toHaveValue('manual');
   expect(writes).toBe(0); expect(state.creates).toBe(0);
+});
+
+test('multi-section workspace scopes new guest agent to one project and saves atomically', async ({ page, request }, info) => {
+  const headers = { Authorization: `Bearer ${seed().alex}` };
+  const secRes = await request.post('/api/v1/sections', { headers, data: { name: 'Client Beta', audience: 'work' } });
+  expect(secRes.ok()).toBe(true);
+  const sec = await secRes.json();
+  const listRes = await request.post('/api/v1/lists', { headers, data: { section_id: sec.id, name: 'Beta Tasks' } });
+  expect(listRes.ok()).toBe(true);
+  const betaList = await listRes.json();
+
+  try {
+    await fixture(page);
+    let shareCalls = 0;
+    page.on('request', (r) => {
+      if (r.method() === 'PUT' && new URL(r.url()).pathname.endsWith('/shares')) shareCalls++;
+    });
+
+    await page.getByRole('button', { name: 'Add my agent', exact: true }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Add my agent' });
+    await dialog.getByRole('radio', { name: 'I will pass tasks to it myself', exact: true }).check();
+    await dialog.getByLabel('Name', { exact: true }).fill('Multi Project Agent');
+
+    const projectSelect = dialog.getByRole('combobox', { name: 'Project', exact: true });
+    await expect(projectSelect).toBeVisible();
+    await expect(dialog).toContainText('Lists in Personal');
+    await expect(dialog.getByRole('checkbox', { name: 'Home', exact: true })).toBeVisible();
+    await expect(dialog.getByRole('checkbox', { name: 'Beta Tasks', exact: true })).toHaveCount(0);
+
+    await dialog.getByRole('checkbox', { name: 'Home', exact: true }).check();
+    await expect(dialog.getByRole('button', { name: 'Add agent', exact: true })).toBeEnabled();
+    await page.screenshot({ path: info.outputPath('multi-section-selector.png'), fullPage: true });
+
+    await projectSelect.selectOption({ label: 'Client Beta' });
+    await expect(dialog).toContainText('Lists in Client Beta');
+    await expect(dialog.getByRole('checkbox', { name: 'Beta Tasks', exact: true })).toBeVisible();
+    await expect(dialog.getByRole('checkbox', { name: 'Home', exact: true })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Add agent', exact: true })).toBeDisabled();
+
+    await dialog.getByRole('checkbox', { name: 'Beta Tasks', exact: true }).check();
+    const createdPromise = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().endsWith('/accounts'));
+    await dialog.getByRole('button', { name: 'Add agent', exact: true }).click();
+    const createdResp = await createdPromise;
+    expect(createdResp.status()).toBe(201);
+    const created = await createdResp.json();
+    await expect(dialog).toContainText('Agent account added.');
+    expect(shareCalls).toBe(0);
+
+    const sharesRes = await request.get(`/api/v1/shares?account_id=${created.id}`, { headers });
+    const shares = await sharesRes.json();
+    expect(shares).toHaveLength(1);
+    expect(shares[0].scope_id).toBe(betaList.id);
+  } finally {
+    await request.patch(`/api/v1/sections/${sec.id}`, { headers, data: { archived: true } });
+  }
 });
 
 test('mocked revocation cannot claim success when readback is forbidden; recover explicitly', async ({ page }) => {

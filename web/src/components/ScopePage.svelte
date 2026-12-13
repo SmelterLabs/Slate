@@ -147,7 +147,7 @@
   {/if}
   {#if !kiosk}
     <ViewTabs />
-    <Toolbar />
+    <Toolbar {canAdd} />
     {#if scope.kind === 'list' && board.lists[scope.id]}
       {@const listId = scope.id}
       <AlsoShow
@@ -186,7 +186,7 @@
   {/if}
 
   {#if config.layout === 'board'}
-    <BoardView {groups} {config} {wide} {scope} viewKey={active.key} {kiosk} />
+    <BoardView {groups} {config} {wide} {scope} viewKey={active.key} {kiosk} {canAdd} />
   {:else if config.layout === 'table'}
     <TableView {groups} {config} {scope} />
   {:else}
