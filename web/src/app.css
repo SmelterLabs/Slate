@@ -1881,6 +1881,45 @@ a.nav-heading.active {
   vertical-align: middle;
   white-space: nowrap;
 }
+.grid-table tbody tr.t-row td {
+  height: 38px;
+  box-sizing: border-box;
+}
+.grid-table .t-cell select,
+.grid-table .t-cell .datepick-value {
+  padding: 2px 6px;
+  min-height: 26px;
+  line-height: 1.2;
+  box-sizing: border-box;
+}
+.grid-table .t-cell .status-pill {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  line-height: 1.2;
+  box-sizing: border-box;
+}
+.grid-table .t-cell .assignee-picker .inline {
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+.grid-table .t-cell .assignee-picker .chip {
+  min-height: 24px;
+  padding: 0 6px;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+.grid-table .t-cell .tag-editor {
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+.grid-table .t-cell .tag-editor input.tiny {
+  padding: 2px 6px;
+  min-height: 24px;
+  line-height: 1.2;
+  box-sizing: border-box;
+}
 .grid-table td.t-status,
 .grid-table td.t-assignees,
 .grid-table td.t-priority {
@@ -1964,6 +2003,13 @@ a.nav-heading.active {
 .t-row .card-more,
 .row .card-more {
   opacity: 0;
+}
+.t-more-slot {
+  width: 30px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 .t-row:hover .t-rename,
 .t-row:focus-within .t-rename,
@@ -2099,11 +2145,19 @@ html {
     min-height: 48px;
     padding-block: 4px;
   }
+  .t-more-slot {
+    width: 44px;
+  }
   .t-title-in {
     gap: 8px;
   }
   .grid-table td {
     padding-block: 6px;
+  }
+  .grid-table .t-cell select,
+  .grid-table .t-cell .datepick-value,
+  .grid-table .t-cell .tag-editor input.tiny {
+    min-height: 44px;
   }
 }
 
@@ -2220,6 +2274,35 @@ html {
   .drawer-top button,
   .tw-top button {
     min-height: 40px;
+  }
+
+  /* Table: keep the pinned title column compact so scrolling columns remain visible beside it. */
+  .grid-table .t-title {
+    min-width: min(190px, 52vw);
+    max-width: 52vw;
+    width: 52vw;
+    box-shadow: 4px 0 8px -2px rgb(0 0 0 / 0.12);
+  }
+  .grid-table .t-title-in {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .grid-table .t-title-text {
+    min-width: 0;
+    overflow-wrap: break-word;
+  }
+  .grid-table .t-row:not(.selected) .select {
+    display: none;
+  }
+  .selecting .grid-table .t-row .select {
+    display: inline-block;
+  }
+  .grid-table .t-rename {
+    display: none;
+  }
+  .grid-table td.t-status,
+  .grid-table td.t-assignees {
+    min-width: 88px;
   }
 }
 

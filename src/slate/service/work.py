@@ -671,6 +671,7 @@ def decide_approval(
         raise Forbidden("only workspace members may approve or deny agent commands")
     item = get_item(session, item_id)
     now = now or utcnow()
+    replayed: tuple[Event, str, str | None] | None = None
     with apply_change(session, actor) as cx:
         row = session.get(WorkLease, item.id, populate_existing=True)
         if row is None or lease_state(row, now) == "expired":
@@ -689,12 +690,29 @@ def decide_approval(
             ):
                 after = existing.after_json or {}
                 if row.account_id in (after.get("for") or []) and after.get("request_id") == req:
-                    return existing
-        event = cx.record(
-            APPROVAL_DECIDED_TYPE,
-            item_id=item.id,
-            after={"for": [row.account_id], "request_id": req, "choice": choice},
+                    decider = session.get(Account, existing.actor_id)
+                    replayed = (
+                        existing,
+                        str(after.get("choice") or choice),
+                        decider.handle if decider is not None else actor_account.handle,
+                    )
+                    break
+        if replayed is None:
+            prompt = liveactivity.live.pending_approval(item.id, row.account_id, row.run_id, req)
+            if prompt is not None and choice not in (prompt.get("choices") or ()):
+                allowed = ", ".join(prompt.get("choices") or ())
+                raise Invalid(f"choice must be one of {allowed}")
+            event = cx.record(
+                APPROVAL_DECIDED_TYPE,
+                item_id=item.id,
+                after={"for": [row.account_id], "request_id": req, "choice": choice},
+            )
+    if replayed is not None:
+        existing, existing_choice, decider_handle = replayed
+        liveactivity.live.resolve_approval(
+            item.id, req, existing_choice, by=decider_handle, now=existing.at
         )
+        return existing
     liveactivity.live.resolve_approval(item.id, req, choice, by=actor_account.handle, now=now)
     return event
 
@@ -897,6 +915,8 @@ def take(
                     **({"poke": poke} if poke else {}),
                 },
             )
+    if new_turn:
+        liveactivity.live.clear(item.id)
     return row
 
 
@@ -1358,7 +1378,13 @@ def finish(
             failed = {}
             if outcome == "failed":
                 failed = {"note": note, "failures": _failures(session, actor.account_id, item) + 1}
-            log = _keep_run_log(session, actor, item.id, start)
+            log = _keep_run_log(
+                session,
+                actor,
+                item.id,
+                start,
+                run_id=row.run_id if row is not None else run_id,
+            )
             cx.record(
                 "item.work_finished",
                 item_id=item.id,
@@ -1483,14 +1509,18 @@ def _failures(session: Session, account_id: str, item: Item) -> int:
 
 
 def _keep_run_log(
-    session: Session, actor: Actor, item_id: str, start: Event | None
+    session: Session,
+    actor: Actor,
+    item_id: str,
+    start: Event | None,
+    run_id: str | None = None,
 ) -> CommentRun | None:
     """Keep what the run posted while it worked (`slate.liveactivity`) with the answer it
     leaves: the caller's newest comment on the item since its take. None when the run posted
     no lines or no comment (nothing to hang them on), or that comment already has a log."""
     if start is None:
         return None
-    lines = liveactivity.live.run_lines(item_id, actor.account_id)
+    lines = liveactivity.live.run_lines(item_id, actor.account_id, run_id=run_id)
     if not lines:
         return None
     session.flush()
@@ -1682,17 +1712,22 @@ def holds(session: Session, actor: Actor, item_id: str, run_id: str | None) -> W
     return _holding(session, actor, get_item(session, item_id), run_id)
 
 
-def live_activity(session: Session, item_id: str) -> dict[str, Any]:
+def live_activity(session: Session, item_id: str, *, now: datetime | None = None) -> dict[str, Any]:
     """What the agent working on the task now is doing (`slate.liveactivity`): nothing once it
-    stops working, and nothing of a workspace agent for a guest."""
+    stops working or its lease is missing or expired, and nothing of a workspace agent for a
+    guest."""
+    empty = {"by": None, "lines": [], "approval": None}
     item = get_item(session, item_id)
     access.check_object(session, item)
     if item.agent_state != AgentState.working or not item.agent_state_by:
-        return {"by": None, "lines": [], "approval": None}
+        return empty
     hidden = guests.workspace_agent_ids(session) if guests.viewer_is_guest(session) else ()
     if item.agent_state_by in hidden:
-        return {"by": None, "lines": [], "approval": None}
-    return liveactivity.live.lines(item.id, item.agent_state_by)
+        return empty
+    row = session.get(WorkLease, item.id)
+    if row is None or row.account_id != item.agent_state_by or lease_state(row, now) == "expired":
+        return empty
+    return liveactivity.live.lines(item.id, item.agent_state_by, run_id=row.run_id)
 
 
 def held_by(session: Session, account_id: str) -> list[dict[str, Any]]:
@@ -1728,8 +1763,10 @@ def expire_leases(session: Session, now: datetime) -> int:
 
 def _expire_lease(session: Session, actor: Actor, row: WorkLease, now: datetime) -> int:
     """Quarantine under the write lock: elapsed time cannot prove remote cancellation."""
+    item_id = row.item_id
+    changed = False
     with apply_change(session, actor) as cx:
-        fresh = session.get(WorkLease, row.item_id, populate_existing=True)
+        fresh = session.get(WorkLease, item_id, populate_existing=True)
         if fresh is None or fresh.until >= now:
             return 0
         row = fresh
@@ -1742,28 +1779,33 @@ def _expire_lease(session: Session, actor: Actor, row: WorkLease, now: datetime)
             # since: nobody can Clear a badge the close already took off, and a card handed
             # to another agent could not be taken while the old lease held it.
             _settle_ended(session, cx, item, row, why)
-            return 1
-        if row.quarantined:
-            return 0
-        before = reports.flag_of(item)
-        row.quarantined = True
-        if item.agent_state == AgentState.working and item.agent_state_by == row.account_id:
-            item.agent_state = AgentState.blocked
-            item.agent_note = "Execution lease expired; confirm the runtime stopped before retrying"
-            item.agent_state_at = now
-        cx.record(
-            "item.reported",
-            item_id=item.id,
-            field="agent_state",
-            before=before,
-            after={
-                **reports.flag_of(item),
-                "reason": "lease_expired",
-                "reconciliation_required": True,
-            },
-            covers=[item],
-        )
-    return 1
+            changed = True
+        elif not row.quarantined:
+            before = reports.flag_of(item)
+            row.quarantined = True
+            if item.agent_state == AgentState.working and item.agent_state_by == row.account_id:
+                item.agent_state = AgentState.blocked
+                item.agent_note = (
+                    "Execution lease expired; confirm the runtime stopped before retrying"
+                )
+                item.agent_state_at = now
+            cx.record(
+                "item.reported",
+                item_id=item.id,
+                field="agent_state",
+                before=before,
+                after={
+                    **reports.flag_of(item),
+                    "reason": "lease_expired",
+                    "reconciliation_required": True,
+                },
+                covers=[item],
+            )
+            changed = True
+    if changed:
+        liveactivity.live.clear(item_id)
+        return 1
+    return 0
 
 
 def _taken_away(session: Session, item: Item, row: WorkLease) -> str | None:
@@ -1818,6 +1860,7 @@ def reconcile(
     if state not in ("stopped", "completed") or not evidence.strip():
         raise Invalid("terminal runtime state and evidence are required")
     payload = dict(item_id=item_id, state=state, evidence=evidence, reconcile=True)
+    reconciled_now = False
     with apply_change(session, actor) as cx:
         item = get_item(session, item_id)
         access.check_object(session, item)
@@ -1858,6 +1901,9 @@ def reconcile(
             covers=[item],
         )
         session.delete(row)
+        reconciled_now = True
+    if reconciled_now:
+        liveactivity.live.clear(item_id)
     return {"reconciled": True}
 
 

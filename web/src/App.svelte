@@ -133,21 +133,21 @@
 
   // The inbox follows the board's stream once it is live; opening a task reads its entries.
   $effect(() => {
-    if (!board.ready) return;
+    if (!board.authenticated) return;
     untrack(() => inbox.start());
     return () => inbox.stop();
   });
 
   // The docs index feeds the palette, the favorites bar and the Docs page.
   $effect(() => {
-    if (!board.ready) return;
+    if (!board.authenticated) return;
     untrack(() => docs.start());
     return () => docs.stop();
   });
 
   // Chat's channel list and unread badges follow the stream the same way.
   $effect(() => {
-    if (!board.ready) return;
+    if (!board.authenticated) return;
     untrack(() => chat.start());
     return () => chat.stop();
   });

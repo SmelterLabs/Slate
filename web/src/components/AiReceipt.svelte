@@ -120,7 +120,7 @@
     gap: 8px;
     padding: 8px 10px 8px 12px;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--panel, #1b1d22) 82%, transparent);
+    background: color-mix(in srgb, var(--panel) 82%, transparent);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
     border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
@@ -174,7 +174,7 @@
     white-space: nowrap;
   }
   .ai-receipt-meta.warn {
-    color: var(--warning, #d97706);
+    color: var(--review-ink);
   }
   .ai-receipt-act {
     font-size: 12px;

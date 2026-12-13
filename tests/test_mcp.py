@@ -1649,3 +1649,59 @@ async def test_item_list_by_external_ref_and_409_carries_existing_id(alex):
             )
         )
         assert a["id"] in again
+
+
+async def test_mcp_work_next_longpoll_wakes_on_new_task(client, alex, todo, make_account):
+    import asyncio
+    import time
+
+    agent, agent_headers = make_account("my-agent", ("read", "write"))
+    async with http_mcp(agent_headers) as mcp:
+        started = time.perf_counter()
+        waiter = asyncio.create_task(call(mcp, "slate_work", "next", wait=5))
+        await asyncio.sleep(0.15)
+        created = client.post(
+            f"{API}/items",
+            json={"list_id": todo["id"], "title": "Wake me", "assignees": [agent["id"]]},
+            headers=alex,
+        )
+        assert created.status_code == 201, created.text
+        got = ok(await asyncio.wait_for(waiter, timeout=3.0))
+        elapsed = time.perf_counter() - started
+        assert elapsed < 2.5, f"work next waited {elapsed:.2f} s instead of waking"
+        assert got["item"]["id"] == created.json()["id"]
+        assert got["lease"]["run_id"]
+
+
+async def test_mcp_checkin_longpoll_wakes_on_event_and_handles_fields(
+    client, alex, todo, make_account
+):
+    import asyncio
+    import time
+
+    agent, agent_headers = make_account("my-agent", ("read", "write"))
+    async with http_mcp(agent_headers) as mcp:
+        msg = err(await call(mcp, "slate_checkin", fields=["not_a_real_field"]))
+        assert "not_a_real_field" in msg
+
+        initial = ok(await call(mcp, "slate_checkin"))
+        since = initial["next_since"]
+
+        started = time.perf_counter()
+        waiter = asyncio.create_task(
+            call(mcp, "slate_checkin", since=since, wait=5, fields=["title"])
+        )
+        await asyncio.sleep(0.15)
+        created = client.post(
+            f"{API}/items",
+            json={"list_id": todo["id"], "title": "Checkin wake", "assignees": [agent["id"]]},
+            headers=alex,
+        )
+        assert created.status_code == 201, created.text
+        got = ok(await asyncio.wait_for(waiter, timeout=3.0))
+        elapsed = time.perf_counter() - started
+        assert elapsed < 2.5, f"checkin waited {elapsed:.2f} s instead of waking"
+        assert any(n["why"] == "assigned" for n in got["news"]), got["news"]
+        assert got["queue"]
+        assert set(got["queue"][0]) == {"id", "title"}
+        assert got["queue"][0]["title"] == "Checkin wake"

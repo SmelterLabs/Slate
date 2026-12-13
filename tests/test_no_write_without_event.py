@@ -430,7 +430,7 @@ READS = {
 INFRASTRUCTURE = {
     # Mention hooks run inside the original post or page change. Heartbeat moves only a lease.
     "slate.service.chatwake": {"on_posted", "on_mentioned"},
-    "slate.service.turns": {"on_doc_mentioned", "heartbeat", "end", "fold"},
+    "slate.service.turns": {"on_doc_mentioned", "wake_mentioned", "heartbeat", "end", "fold"},
     # Called inside a comment or item change (it takes the `cx`); each file records its own
     # `item.attachment_added` (tests/test_inline_media.py).
     "slate.service.attachments": {"attach_pasted"},

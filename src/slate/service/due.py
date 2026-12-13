@@ -36,8 +36,8 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy import exists, or_, select, update
+from sqlalchemy.orm import Session, aliased
 from sqlalchemy.orm.attributes import set_committed_value
 
 from slate import dates
@@ -421,7 +421,10 @@ def poke_stalled(session: Session, *, now: datetime) -> int:
     ago with no Run now since. Records `item.run_requested` (`after.reason` `stalled`, `for`
     that one agent); the work loop hands the card to that agent once (`work._stall_poke`).
     Each candidate is read again under the write lock. Returns how many were poked."""
+    from slate.service import access
     from slate.service.work import STALL_AFTER, agent_assignees, nudge_fields
+
+    cutoff = now - STALL_AFTER
 
     def stalled() -> Any:
         return (
@@ -454,11 +457,11 @@ def poke_stalled(session: Session, *, now: datetime) -> int:
             )
         )
 
-    def answered_long_ago(item: Item, agent_id: str) -> bool:
+    def answered_long_ago(item_id: str, agent_id: str) -> bool:
         newest = session.scalar(
             select(Event)
             .where(
-                Event.item_id == item.id,
+                Event.item_id == item_id,
                 or_(
                     Event.type == "item.run_requested",
                     (Event.type == "item.work_finished") & (Event.actor_id == agent_id),
@@ -471,22 +474,71 @@ def poke_stalled(session: Session, *, now: datetime) -> int:
             newest is not None
             and newest.type == "item.work_finished"
             and (newest.after_json or {}).get("outcome") == "answered"
-            and newest.at <= now - STALL_AFTER
+            and newest.at <= cutoff
         )
 
-    def can_take(item: Item, agent_id: str) -> bool:
-        from slate.service import access
+    access_cache: dict[str, access.Access | None] = {}
 
-        agent = session.get(Account, agent_id)
-        if agent is None or agent.disabled_at is not None:
+    def can_take(list_id: str, agent_id: str) -> bool:
+        if agent_id not in access_cache:
+            agent = session.get(Account, agent_id)
+            if agent is None or agent.disabled_at is not None:
+                access_cache[agent_id] = None
+            else:
+                access_cache[agent_id] = access.compute(session, agent)
+        reach = access_cache[agent_id]
+        if reach is None:
             return False
-        reach = access.compute(session, agent)
-        level = access.EDIT if reach.lists is None else reach.lists.get(item.list_id, 0)
+        level = access.EDIT if reach.lists is None else reach.lists.get(list_id, 0)
         return min(reach.cap, level) >= access.EDIT
 
+    # Phase 1: read-only candidate discovery outside core.write_lock.
+    newer_event = aliased(Event)
+    candidate_rows = session.execute(
+        stalled()
+        .add_columns(Item.list_id, Account.id, Event.after_json)
+        .join(ItemAssignee, ItemAssignee.item_id == Item.id)
+        .join(Account, Account.id == ItemAssignee.account_id)
+        .join(
+            Event,
+            (Event.item_id == Item.id)
+            & (Event.type == "item.work_finished")
+            & (Event.actor_id == Account.id)
+            & (Event.at <= cutoff),
+        )
+        .where(
+            Account.kind == AccountKind.agent,
+            Account.disabled_at.is_(None),
+            ~exists(
+                select(1).where(
+                    newer_event.item_id == Item.id,
+                    newer_event.id > Event.id,
+                    or_(
+                        newer_event.type == "item.run_requested",
+                        (newer_event.type == "item.work_finished")
+                        & (newer_event.actor_id == Account.id),
+                    ),
+                )
+            ),
+        )
+        .order_by(Item.id, ItemAssignee.account_id)
+    ).all()
+
+    candidates: list[str] = []
+    seen_items: set[str] = set()
+    for item_id, list_id, agent_id, after_json in candidate_rows:
+        if item_id in seen_items:
+            continue
+        if (after_json or {}).get("outcome") != "answered":
+            continue
+        if can_take(list_id, agent_id) and answered_long_ago(item_id, agent_id):
+            seen_items.add(item_id)
+            candidates.append(item_id)
+
+    # Phase 2: re-check and record under core.write_lock only for qualifying candidates.
     actor: Actor | None = None
     poked = 0
-    for item_id in session.scalars(stalled()).all():
+    for item_id in candidates:
         actor = actor or system_actor(session)
         with apply_change(session, actor) as cx:
             if session.scalar(stalled().where(Item.id == item_id)) is None:
@@ -496,7 +548,7 @@ def poke_stalled(session: Session, *, now: datetime) -> int:
                 (
                     a
                     for a in agent_assignees(session, item.id)
-                    if can_take(item, a) and answered_long_ago(item, a)
+                    if can_take(item.list_id, a) and answered_long_ago(item.id, a)
                 ),
                 None,
             )
