@@ -22,8 +22,10 @@ vi.mock('../lib/api', async (importOriginal) => {
 });
 
 import { board } from '../lib/store.svelte';
+import { pointer } from '../lib/pointer.svelte';
 import Card from './Card.svelte';
 import ItemRow from './ItemRow.svelte';
+import TableRow from './TableRow.svelte';
 
 const section = (id: string, name: string, color: string | null = null): Section => ({
   id, name, slug: name.toLowerCase(), audience: 'work', position: 0,
@@ -147,3 +149,75 @@ describe('a card on a page that mixes sections', () => {
     expect(rules[0][2]).toMatch(/color-mix\s*\(\s*in srgb,\s*var\(--section-color\)/);
   });
 });
+
+describe('touch (hover: none) immediate CardMenu arming', () => {
+  const setNoHover = (matches: boolean) => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({
+        matches,
+        media: '(hover: none)',
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    );
+    pointer.sync();
+  };
+
+  it('mounts CardMenu immediately on initial render for Card, ItemRow, and TableRow when hover: none', async () => {
+    setNoHover(true);
+    try {
+      const config = defaultConfig({ kind: 'list', id: 'L1' });
+
+      const cardTarget = document.createElement('div');
+      const cardApp = mount(Card, { target: cardTarget, props: { item: item(), config } });
+      expect(cardTarget.querySelector('button.card-more')).not.toBeNull();
+      expect(cardTarget.querySelector('.card-more-slot')).toBeNull();
+      await unmount(cardApp);
+
+      const rowTarget = document.createElement('div');
+      const rowApp = mount(ItemRow, { target: rowTarget, props: { item: item(), config } });
+      expect(rowTarget.querySelector('button.card-more')).not.toBeNull();
+      await unmount(rowApp);
+
+      const table = document.createElement('table');
+      const tbody = document.createElement('tbody');
+      table.appendChild(tbody);
+      const tableApp = mount(TableRow, { target: tbody, props: { item: item(), columns: [] } });
+      expect(tbody.querySelector('button.card-more')).not.toBeNull();
+      await unmount(tableApp);
+    } finally {
+      vi.unstubAllGlobals();
+      pointer.sync();
+    }
+  });
+
+  it('defers CardMenu until hover/focus when hover is available', async () => {
+    setNoHover(false);
+    try {
+      const config = defaultConfig({ kind: 'list', id: 'L1' });
+
+      const cardTarget = document.createElement('div');
+      const cardApp = mount(Card, { target: cardTarget, props: { item: item(), config } });
+      expect(cardTarget.querySelector('button.card-more')).toBeNull();
+      expect(cardTarget.querySelector('.card-more-slot')).not.toBeNull();
+      await unmount(cardApp);
+
+      const rowTarget = document.createElement('div');
+      const rowApp = mount(ItemRow, { target: rowTarget, props: { item: item(), config } });
+      expect(rowTarget.querySelector('button.card-more')).toBeNull();
+      await unmount(rowApp);
+
+      const table = document.createElement('table');
+      const tbody = document.createElement('tbody');
+      table.appendChild(tbody);
+      const tableApp = mount(TableRow, { target: tbody, props: { item: item(), columns: [] } });
+      expect(tbody.querySelector('button.card-more')).toBeNull();
+      await unmount(tableApp);
+    } finally {
+      vi.unstubAllGlobals();
+      pointer.sync();
+    }
+  });
+});
+

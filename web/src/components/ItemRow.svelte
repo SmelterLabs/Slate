@@ -2,6 +2,7 @@
   import { dueLabel, isOverdue, shortDate } from '../lib/format';
   import { priorityLabel } from '../lib/priority';
   import { rowHandlers } from '../lib/itemrow';
+  import { pointer } from '../lib/pointer.svelte';
   import { board } from '../lib/store.svelte';
   import { swipe } from '../lib/swipe';
   import type { Item } from '../lib/types';
@@ -32,8 +33,9 @@
   const section = $derived(board.sectionMix?.[board.lists[item.list_id]?.section_id ?? '']);
   // Its section's colour, worn on every page.
   const tint = $derived(board.sectionColours[board.lists[item.list_id]?.section_id ?? '']);
-  // Quick actions mount on first hover or focus: hundreds of cards stay cheap to render.
-  let armed = $state(false);
+  // Quick actions mount on first hover or focus on desktop, and immediately on touch (hover: none).
+  let armed = $state(pointer.noHover);
+  const isArmed = $derived(armed || pointer.noHover);
   let menuOpen = $state(false);
 </script>
 
@@ -96,7 +98,7 @@
     {#if item.parked_until && item.parked_note}<span class="muted small" data-parked>Waiting on {item.parked_note} until {shortDate(item.parked_until, board.now)}</span>{/if}
       {#if item.standing}<StandingLine standing={item.standing} />{/if}
     </span>
-    {#if armed}<QuickActions {item} /><CardMenu {item} bind:open={menuOpen} />{/if}
+    {#if isArmed}<QuickActions {item} /><CardMenu {item} bind:open={menuOpen} />{/if}
   </span>
   {#if showList}<span class="cell c-list muted" role="cell">{board.lists[item.list_id]?.name}</span>{/if}
   {#if !noStatus}<span class="cell c-status" role="cell"><span class="status-pill">{item.status?.name ?? '—'}</span></span>{/if}

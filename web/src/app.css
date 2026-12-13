@@ -48,6 +48,10 @@ h3.hot {
   font-size: var(--fs-xs);
 }
 .chip .x {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
   color: var(--muted);
 }
 .badge {
@@ -602,6 +606,10 @@ a.nav-heading.active {
 }
 .dd-btn.icon,
 .dd-btn.qa-btn {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
   border: none;
   background: none;
   padding: 0 4px;
@@ -656,6 +664,10 @@ a.nav-heading.active {
 }
 .filter-chip {
   border: 1px solid var(--line);
+  padding: 0 2px 0 8px;
+}
+.filter-chip .plain {
+  min-height: 24px;
 }
 .multipick {
   display: flex;
@@ -743,9 +755,11 @@ a.nav-heading.active {
 }
 .check {
   flex: none;
-  width: 18px;
-  height: 18px;
-  margin-top: 1px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  margin-top: 0;
   border-radius: 50%;
   border: 1.5px solid var(--muted);
   font-size: var(--fs-xs);
@@ -764,14 +778,49 @@ a.nav-heading.active {
   border-color: var(--kind-done);
 }
 .select {
+  appearance: none;
+  -webkit-appearance: none;
   flex: none;
-  margin: 2px 0 0;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
+  margin: 0;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--line-strong);
+  background: var(--panel);
+  display: inline-grid;
+  place-items: center;
+  position: relative;
   opacity: 0;
-  accent-color: var(--accent);
   cursor: pointer;
 }
+.select::after {
+  content: '';
+  width: 6px;
+  height: 11px;
+  border: solid var(--on-accent-fill);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg) translate(-1px, -1px);
+  opacity: 0;
+}
+.select:checked {
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+}
+.select:checked::after {
+  opacity: 1;
+}
+.select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  opacity: 1;
+}
 .card:hover .select,
+.card:focus-within .select,
 .row:hover .select,
+.row:focus-within .select,
 .select:checked,
 .selecting .select {
   opacity: 1;
@@ -793,12 +842,12 @@ a.nav-heading.active {
   position: static;
   background: none;
   margin-left: auto;
-  visibility: hidden;
+  opacity: 0;
   display: inline-flex;
 }
 .row:hover .quick,
 .row:focus-within .quick {
-  visibility: visible;
+  opacity: 1;
 }
 .list-chip {
   color: var(--muted);
@@ -1904,19 +1953,27 @@ a.nav-heading.active {
 .t-title-text:hover {
   color: var(--accent);
 }
+.t-rename {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0;
+}
 .t-rename,
 .t-row .card-more,
 .row .card-more {
-  visibility: hidden;
+  opacity: 0;
 }
 .t-row:hover .t-rename,
 .t-row:focus-within .t-rename,
 .t-row:hover .card-more,
+.t-row:focus-within .card-more,
 .t-row .card-more.on,
 .row:hover .card-more,
 .row:focus-within .card-more,
 .row .card-more.on {
-  visibility: visible;
+  opacity: 1;
 }
 .t-row:hover td {
   background: var(--card-hover);
@@ -1932,6 +1989,7 @@ a.nav-heading.active {
   opacity: 0;
 }
 .t-row:hover .select,
+.t-row:focus-within .select,
 .t-row .select:checked,
 .selecting .t-row .select {
   opacity: 1;
@@ -1985,7 +2043,18 @@ html {
     height: calc(100dvh - var(--kb, 0px));
   }
 }
-/* iOS zooms into any text field under 16px when it gets focus. */
+/* Touch devices without hover: keep row menus and quick actions visible immediately. */
+@media (hover: none) {
+  .t-rename,
+  .t-row .card-more,
+  .row .card-more,
+  .row .quick {
+    opacity: 1;
+  }
+}
+
+/* iOS zooms into any text field under 16px when it gets focus.
+   Coarse pointers get explicit 44x44px control boxes for 1:1 visual-to-touch sizing. */
 @media (pointer: coarse) {
   input:not([type='checkbox'], [type='radio']),
   select,
@@ -1993,12 +2062,48 @@ html {
     font-size: 16px;
   }
   .select {
-    width: 20px;
-    height: 20px;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: var(--radius);
+  }
+  .select::after {
+    width: 9px;
+    height: 16px;
+    border-width: 0 2.5px 2.5px 0;
   }
   .check {
-    width: 22px;
-    height: 22px;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .t-rename,
+  .t-row .card-more,
+  .row .card-more,
+  .dd-btn.qa-btn,
+  .chip .x,
+  .filter-chip .x {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .filter-chip .plain {
+    min-height: 44px;
+  }
+  .row {
+    min-height: 52px;
+    padding-block: 6px;
+  }
+  .row.compact {
+    min-height: 48px;
+    padding-block: 4px;
+  }
+  .t-title-in {
+    gap: 8px;
+  }
+  .grid-table td {
+    padding-block: 6px;
   }
 }
 
@@ -2452,6 +2557,9 @@ html.touch-dragging .kanban {
 }
 /* The build's revision, small and quiet by the name; the commit is in its tooltip. */
 .nav-brand .brand-rev {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   flex: none;
   font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
@@ -2956,21 +3064,83 @@ a.nav-heading,
   color: var(--accent-ink);
 }
 
-/* Fingers: controls drawn small keep their look and take a bigger touch. */
+/* Desktop minimum 24x24px for nav section links, view tabs, list/table headers, and small buttons. */
+.nav-heading > a {
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+}
+.view-tab a,
+.view-tabs button,
+.list-head > a,
+.list-head .icon,
+.row.head button.plain,
+.grid-table thead button.plain,
+button.link,
+button.primary.small,
+button.x {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+}
+.agents-page :is(button, a[href], select, input:not([type='hidden'])) {
+  min-width: 24px;
+  min-height: 24px;
+}
+
+/* Fingers: explicit 44px minimum touch targets. */
 @media (pointer: coarse) {
+  .topbar .menu,
   .topbar .top-search,
   .topbar .top-inbox {
     display: inline-flex;
-    min-width: 36px; /* with the other top bar controls, fits a 320px phone */
-    min-height: 40px;
+    min-width: 44px;
+    min-height: 44px;
     justify-content: center;
     align-items: center;
+    padding: 0;
+  }
+  .topbar button,
+  .topbar a,
+  .topbar .top-agent {
+    min-height: 44px;
+  }
+  .view-tab a,
+  .view-tabs button,
+  .list-head > a,
+  .list-head .icon,
+  .also-show .chip,
+  .row.head button.plain,
+  .grid-table thead button.plain,
+  .group-head,
+  button.link,
+  button.primary.small,
+  button.x {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .grid-table :is(button, select, input:not([type='hidden'])),
+  .tw :is(button, select, input:not([type='hidden'])),
+  .agents-page :is(button, a[href], select, input:not([type='hidden'])) {
+    min-width: 44px;
+    min-height: 44px;
   }
   .filter-chip .x {
-    min-width: 28px;
-    min-height: 28px;
+    min-width: 44px;
+    min-height: 44px;
   }
+  .view-tab,
   .view-tab.add {
-    min-height: 36px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .toolbar .dd-btn,
+  .toolbar .seg button,
+  .toolbar select,
+  .drawer-top button,
+  .tw-top button {
+    min-height: 44px;
   }
 }

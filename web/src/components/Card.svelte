@@ -26,6 +26,7 @@
   import { DEPENDS_ON, LEAVES, waitingOn } from '../lib/words';
   import { needOf } from '../lib/attention';
   import { rowHandlers } from '../lib/itemrow';
+  import { pointer } from '../lib/pointer.svelte';
 
   let {
     item,
@@ -43,7 +44,8 @@
   } = $props();
 
   let dragging = $state(false);
-  let armed = $state(false);
+  let armed = $state(pointer.noHover);
+  const isArmed = $derived(armed || pointer.noHover);
   let menuOpen = $state(false);
   const closed = $derived(isClosed(item));
   const pickup = $derived(board.pickup(item));
@@ -144,34 +146,6 @@
     />
   </span>
 
-  <span class="card-tools">
-    <button
-      class="check"
-      class:done={closed}
-      aria-label={closed ? 'Mark not done' : 'Complete'}
-      title={closed ? 'Mark not done' : `Complete. ${LEAVES.complete}`}
-      onclick={(e) => {
-        e.stopPropagation();
-        void board.toggleComplete(item.id);
-      }}><Icon name="check" size={11} /></button
-    >
-    {#if board.canRun(item) && !(item.id in board.runRequested)}
-      <button
-        class="card-run"
-        aria-label={board.runLabel(item)}
-        title={RUN_TITLE[board.runMode(item) ?? 'run']}
-        onclick={(e) => {
-          e.stopPropagation();
-          void board.runAction(item);
-        }}><Icon name="robot" size={13} /></button
-      >
-    {/if}
-    <!-- Until armed, an empty slot holds the menu's place so Complete and Run never shift
-         under a finger mid-tap (the tap's focus arms the card). -->
-    {#if armed}<CardMenu {item} bind:open={menuOpen} />{:else}<span class="card-more card-more-slot" aria-hidden="true"
-      ></span>{/if}
-  </span>
-
   {#if item.parent_id}
     {@const parent = board.items[item.parent_id]}
     <button
@@ -234,7 +208,7 @@
 
   <span class="pills">
     {#if show.has('due') && due}
-      {#if armed}
+      {#if isArmed}
         <DuePicker {item}>
           <span class="due tone-{due.tone}" class:overdue={due.tone === 'overdue'}
             ><Icon name="calendar" />{#if item.recurrence_id}<Icon name="repeat" size={12} />{/if}{due.text}</span
@@ -250,7 +224,7 @@
       <span class="pill muted-pill" title="Start date"><Icon name="start" size={12} />{cardStart(item.start_at, board.now)}</span>
     {/if}
     {#if show.has('priority') && item.priority}
-      {#if armed}
+      {#if isArmed}
         <PriorityPicker value={item.priority} onchange={(p) => void board.setPriority(item.id, p)}>
           <span class="prio prio-flag-{item.priority}"><Icon name="flag" fill />{priorityLabel(item.priority)}</span>
         </PriorityPicker>
@@ -317,26 +291,59 @@
   {#if dot}<span class="card-dot dot-{dot}" role="img" aria-label={DOT_TITLE[dot]} title={DOT_TITLE[dot]} data-dot={dot}
     ></span>{/if}
 
-  <!-- Copy the task ID. Its own draggable whose dragstart is cancelled, so pressing it never
-       opens the card or picks the card up; data-no-drag keeps the finger drag off it too. -->
-  <button
-    class="card-copy"
-    class:copied
-    type="button"
-    draggable="true"
-    data-no-drag
-    aria-label={copied ? 'Copied task ID' : 'Copy task ID'}
-    title={copied ? 'Copied!' : `Copy ID ${item.id}`}
-    onclick={copyId}
-    onkeydown={(e) => e.stopPropagation()}
-    ondragstart={(e) => {
-      e.preventDefault();
-      e.stopPropagation();
-    }}
-    ><Icon name={copied ? 'check' : 'copy'} size={11} />{#if copied}<span class="card-copy-tip" role="status"
-        >Copied</span
-      >{/if}</button
-  >
+  <!-- Action bar: on desktop (hover), display:contents keeps .card-tools (top-right) and
+       .card-copy (bottom-right) in their corner overlays; on touch (hover: none), it becomes a
+       static footer strip so buttons never overlap the card title. -->
+  <div class="card-actions">
+    <span class="card-tools">
+      <button
+        class="check"
+        class:done={closed}
+        aria-label={closed ? 'Mark not done' : 'Complete'}
+        title={closed ? 'Mark not done' : `Complete. ${LEAVES.complete}`}
+        onclick={(e) => {
+          e.stopPropagation();
+          void board.toggleComplete(item.id);
+        }}><Icon name="check" size={11} /></button
+      >
+      {#if board.canRun(item) && !(item.id in board.runRequested)}
+        <button
+          class="card-run"
+          aria-label={board.runLabel(item)}
+          title={RUN_TITLE[board.runMode(item) ?? 'run']}
+          onclick={(e) => {
+            e.stopPropagation();
+            void board.runAction(item);
+          }}><Icon name="robot" size={13} /></button
+        >
+      {/if}
+      <!-- Until armed, an empty slot holds the menu's place so Complete and Run never shift
+           under a finger mid-tap (the tap's focus arms the card). -->
+      {#if isArmed}<CardMenu {item} bind:open={menuOpen} />{:else}<span class="card-more card-more-slot" aria-hidden="true"
+        ></span>{/if}
+    </span>
+
+    <!-- Copy the task ID. Its own draggable whose dragstart is cancelled, so pressing it never
+         opens the card or picks the card up; data-no-drag keeps the finger drag off it too. -->
+    <button
+      class="card-copy"
+      class:copied
+      type="button"
+      draggable="true"
+      data-no-drag
+      aria-label={copied ? 'Copied task ID' : 'Copy task ID'}
+      title={copied ? 'Copied!' : `Copy ID ${item.id}`}
+      onclick={copyId}
+      onkeydown={(e) => e.stopPropagation()}
+      ondragstart={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
+      ><Icon name={copied ? 'check' : 'copy'} size={11} />{#if copied}<span class="card-copy-tip" role="status"
+          >Copied</span
+        >{/if}</button
+    >
+  </div>
 </div>
 
 <style>
