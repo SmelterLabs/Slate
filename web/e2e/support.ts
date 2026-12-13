@@ -113,6 +113,12 @@ export async function openMore(scope: Page | Locator, { tap = false } = {}): Pro
   await expect(more).toHaveAttribute('aria-expanded', 'true');
 }
 
+/** Switch the view layout through the compact toolbar's Layout dropdown. */
+export async function setLayout(page: Page, layout: 'Board' | 'List' | 'Table'): Promise<void> {
+  await page.getByRole('button', { name: 'Layout', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: layout, exact: true }).click();
+}
+
 export interface ShotOptions {
   /** Colour scheme for this capture; the page goes back to the default afterwards. */
   scheme?: 'dark' | 'light';

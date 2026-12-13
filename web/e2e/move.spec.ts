@@ -1,7 +1,7 @@
 // "Move to…": a searchable list picker, grouped by section, in the card's right-click and ⋯
 // menus, the open task window, and the selection bar. Subtasks travel with their parent.
 import { expect, test, type Page } from '@playwright/test';
-import { api, screenshots, signIn } from './support';
+import { api, screenshots, setLayout, signIn } from './support';
 
 // SLATE_SCREENSHOTS=1 writes screenshots into docs/img/.
 const shot = screenshots();
@@ -136,8 +136,7 @@ test('in the table layout the ⋯ menu sits above the rows below it, and Move to
   for (const t of ['Table first', 'Table second', 'Table third', 'Table fourth'])
     ids.push((await api<{ id: string }>('POST', '/items', { list_id: home, title: t })).id);
   await page.goto(`/#/list/${home}`);
-  // Exact: a section row's chat link is titled "Open #<section> chat", and this lab's name holds "table".
-  await page.getByTitle('Table', { exact: true }).first().click();
+  await setLayout(page, 'Table');
   const row = page.locator('[data-item]', { hasText: 'Table first' });
   await row.hover();
   await row.getByRole('button', { name: 'Task actions' }).click();
@@ -149,5 +148,5 @@ test('in the table layout the ⋯ menu sits above the rows below it, and Move to
   await expect.poll(() => listOf(ids[0])).toBe(todo);
   await expect.poll(() => listOf(ids[1])).toBe(home);
   // Back to the board for the specs after this one (the layout is saved per viewer).
-  await page.getByTitle('Board (b)').first().click();
+  await setLayout(page, 'Board');
 });

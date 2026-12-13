@@ -1,7 +1,7 @@
 // Multi-select shows what is selected: every selected card or row has a ticked box and a
 // selected outline while you pick more, in Board, List and Table, on a PC and on a phone.
 import { expect, test, type Page } from '@playwright/test';
-import { api, screenshots, signIn } from './support';
+import { api, screenshots, setLayout, signIn } from './support';
 
 const shot = screenshots('SLATE_SHOTS_DIR');
 
@@ -37,7 +37,7 @@ test.describe('PC', () => {
     test(`${layout}: selected tasks show a ticked box while you pick more`, async ({ page }) => {
       const { listId, ids } = await makeList(`Select ${layout}`);
       await open(page, listId);
-      if (layout !== 'Board') await page.getByRole('button', { name: layout, exact: true }).click();
+      if (layout !== 'Board') await setLayout(page, layout);
       const el = (id: string) => page.locator(`[data-item="${id}"]`).first();
       await expect(el(ids[0])).toBeVisible();
 
@@ -103,7 +103,7 @@ test.describe('phone', () => {
   test('List: selected rows show a ticked box on a phone', async ({ page }) => {
     const { listId, ids } = await makeList('Select phone list');
     await open(page, listId);
-    await page.getByRole('button', { name: 'List', exact: true }).click();
+    await setLayout(page, 'List');
     const el = (id: string) => page.locator(`.row[data-item="${id}"]`);
     await el(ids[0]).getByLabel('Select').tap();
     await el(ids[1]).tap();

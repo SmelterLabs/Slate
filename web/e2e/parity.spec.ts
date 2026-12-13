@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { today } from './seed';
 import { addDays } from '../src/lib/when';
-import { api, calendarTest as test, screenshots, seed, signIn } from './support';
+import { api, calendarTest as test, screenshots, seed, setLayout, signIn } from './support';
 
 const shot = screenshots('SLATE_PARITY_SHOTS');
 
@@ -51,7 +51,7 @@ test.use({ viewport: { width: 1600, height: 1000 } });
 test('Table: edit the title in place and show item counts', async ({ page }) => {
   const b = await setup();
   await openList(page, b.listId);
-  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  await setLayout(page, 'Table');
   const row = page.locator('tr.t-row', { hasText: 'Build the deck' });
   await expect(row).toBeVisible();
   await row.hover();
@@ -80,7 +80,7 @@ test('Table: edit the title in place and show item counts', async ({ page }) => 
 test('Item panel: add a dependency', async ({ page }) => {
   const b = await setup();
   await openList(page, b.listId);
-  await page.getByRole('button', { name: 'List', exact: true }).click();
+  await setLayout(page, 'List');
   await page.locator('.row', { hasText: 'Paint the shed' }).getByText('Paint the shed').click();
   await page.getByRole('button', { name: '+ Add dependency' }).click();
   await page.getByLabel('Find item').fill('Plan the');
