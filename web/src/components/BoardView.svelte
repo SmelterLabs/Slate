@@ -22,8 +22,16 @@
     scope,
     viewKey,
     kiosk = false,
-  }: { groups: Group[]; config: ViewConfig; wide: boolean; scope: Scope; viewKey: string; kiosk?: boolean } =
-    $props();
+    canAdd: allowAdd = true,
+  }: {
+    groups: Group[];
+    config: ViewConfig;
+    wide: boolean;
+    scope: Scope;
+    viewKey: string;
+    kiosk?: boolean;
+    canAdd?: boolean;
+  } = $props();
 
   const PAGE = 25;
   let limits = $state<Record<string, number>>({});
@@ -107,9 +115,9 @@
     return '';
   }
 
-  // Overdue cards keep their date; a card cannot be added "overdue" or "done".
+  // Overdue cards keep their date; a card cannot be added "overdue" or "done", or without edit access.
   const canAdd = (g: Group) =>
-    !kiosk && g.drop?.kind !== 'done' && g.drop?.kind !== 'section' && (g.drop !== null || config.group_by === 'none');
+    allowAdd && !kiosk && g.drop?.kind !== 'done' && g.drop?.kind !== 'section' && (g.drop !== null || config.group_by === 'none');
 
   function selectAll(g: Group) {
     for (const i of g.items) board.selected.add(i.id);
