@@ -22,7 +22,7 @@ import json
 import sys
 import types
 import typing
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import quote
@@ -32,6 +32,7 @@ from mcp import types as mcp_types
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, create_model, model_validator
 from pydantic.fields import FieldInfo
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from slate.api import accounts as accounts_api
 from slate.api import agents as agents_api
@@ -557,6 +558,7 @@ class Action:
     params: type[BaseModel]
     rest: Callable[[Any], Rest]
     local: Callable[[Local, Any], Any] | None = None  # None: REST-only (stdio mode)
+    local_async: Callable[[Local, Any], Awaitable[Any]] | None = None
 
 
 @dataclass(frozen=True)
@@ -601,6 +603,7 @@ def bind(
     send: Literal["given", "set", "all"] | None = None,
     empty: Callable[[Any], Any] | None = None,
     local: Callable[[Local, Any], Any] | None = None,
+    local_async: Callable[[Local, Any], Awaitable[Any]] | None = None,
     **binds: Any,
 ) -> Action:
     """The action for REST handler `fn`: its scope from the route's `require`, both bindings
@@ -644,6 +647,7 @@ def bind(
         params,
         rest,
         local or via(fn, empty=empty, **binds),
+        local_async=local_async,
     )
 
 
@@ -1064,6 +1068,25 @@ def _checkin(lc: Local, p: CheckinQuery) -> dict:
     return json.loads(checkin_api.dump(out, wanted))
 
 
+async def _checkin_async(lc: Local, p: CheckinQuery) -> dict:
+    try:
+        wanted = items_api.parse_fields(",".join(p.fields)) if p.fields else None
+    except HTTPException as exc:
+        raise ToolError(exc.detail) from None
+    account = lc.principal.account
+
+    def attempt() -> dict | None:
+        out = checkin_api.build(lc.session, account, p.since, p.limit, p.queue_limit)
+        return out if out["news"] or p.since is None or not p.wait else None
+
+    out = await longpoll.wait_async(attempt, p.wait, lc.session)
+    if out is None:
+        out = await run_in_threadpool(
+            checkin_api.build, lc.session, account, p.since, p.limit, p.queue_limit
+        )
+    return json.loads(checkin_api.dump(out, wanted))
+
+
 CHECKIN_ACTIONS = {
     "get": bind(
         checkin_api.get_checkin,
@@ -1072,6 +1095,7 @@ CHECKIN_ACTIONS = {
         CheckinQuery,
         fields=_joined("fields"),
         local=_checkin,
+        local_async=_checkin_async,
     )
 }
 
@@ -1082,6 +1106,14 @@ def _take_next(lc: Local, p: WorkNext) -> dict:
         lambda: work_api.take_next(lc.session, lc.actor, body), p.wait, lc.session
     )
     return got or work_api.nothing()
+
+
+async def _take_next_async(lc: Local, p: WorkNext) -> dict:
+    body = NextIn.model_validate(p.model_dump(exclude_unset=True))
+    got = await longpoll.wait_async(
+        lambda: work_api.take_next(lc.session, lc.actor, body), p.wait, lc.session
+    )
+    return _dump(NextOut, got or work_api.nothing())
 
 
 def _work_finish(lc: Local, p: WorkFinish) -> dict:
@@ -1126,6 +1158,7 @@ WORK_ACTIONS = {
         "item is null when none is free (wait: long-poll for one)",
         WorkNext,
         local=lambda lc, p: _dump(NextOut, _take_next(lc, p)),
+        local_async=_take_next_async,
     ),
     "heartbeat": bind(
         work_api.heartbeat,

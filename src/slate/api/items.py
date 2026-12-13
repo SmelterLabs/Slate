@@ -167,9 +167,7 @@ def query_items(
         ids=id_list,
         only_ids=True,
     )
-    parts = item_cache.trim(
-        item_cache.render(session, found, items.views, ITEM_ADAPTER, token), wanted
-    )
+    parts = item_cache.render(session, found, items.views, ITEM_ADAPTER, token, wanted=wanted)
     return Response(b"[" + b",".join(parts) + b"]", media_type=JSON)
 
 

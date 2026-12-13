@@ -19,7 +19,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from slate.models import Account, AccountKind, Event, Item, List, Section, Source
-from slate.service import guests
+from slate.service import agent_rules, guests
 from slate.service.access import event_snapshots
 from slate.service.core import jsonable
 from slate.service.errors import Invalid
@@ -282,6 +282,7 @@ CSV_COLUMNS = (
 
 def export_csv(session: Session, f: AuditFilter) -> str:
     """The filtered log as CSV, newest first, up to `EXPORT_MAX` rows."""
+    agent_rules.check_read(session, "export")
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(CSV_COLUMNS)

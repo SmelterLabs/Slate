@@ -91,22 +91,32 @@ QUEUE_LIMIT = 50
 _ITEM = TypeAdapter(ItemOut)
 
 
-def build(session, account, since: str | None, limit: int, queue_limit: int = QUEUE_LIMIT) -> dict:
+def build(
+    session,
+    account,
+    since: str | None,
+    limit: int,
+    queue_limit: int = QUEUE_LIMIT,
+    wanted: set[str] | None = None,
+) -> dict:
     """The check-in with the queue cut to `queue_limit`, its items as `ItemOut` JSON from the
     item cache (an agent's queue rarely changes between two check-ins)."""
     token = item_cache.cache.begin(session)
     out = checkin.checkin(session, account, since=since, limit=limit, queue_limit=queue_limit)
-    out["queue"] = item_cache.render(session, out["queue"], items.views, _ITEM, token)
+    out["queue"] = item_cache.render(
+        session, out["queue"], items.views, _ITEM, token, wanted=wanted
+    )
     out["lists"] = [
         CheckinList.model_validate(lst, from_attributes=True) for lst in lists.list_lists(session)
     ]
     return out
 
 
-def dump(out: dict, wanted: set[str] | None) -> bytes:
-    """JSON for a check-in, the queue's items trimmed to `wanted` fields (None: all)."""
+def dump(out: dict, wanted: set[str] | None = None) -> bytes:
+    """JSON for a check-in, the queue's items already trimmed to `wanted` fields (None: all)."""
     rest = CheckinOut.model_validate({**out, "queue": []}).model_dump_json(exclude={"queue"})
-    queue = b"[" + b",".join(item_cache.trim(out["queue"], wanted)) + b"]"
+    queue_parts = out["queue"] if wanted is None else item_cache.trim(out["queue"], wanted)
+    queue = b"[" + b",".join(queue_parts) + b"]"
     return b'{"queue":' + queue + b"," + rest[1:].encode()
 
 
@@ -145,13 +155,13 @@ async def get_checkin(
     account = auth.account
 
     def attempt() -> dict | None:
-        out = build(session, account, since, limit, queue_limit)
+        out = build(session, account, since, limit, queue_limit, wanted)
         return out if out["news"] or since is None or not wait else None
 
     out = await longpoll.wait_async(attempt, wait, session)
     if out is None:  # waited the whole time: the answer as it stands now
-        out = await run_in_threadpool(build, session, account, since, limit, queue_limit)
-    return Response(dump(out, wanted), media_type="application/json")
+        out = await run_in_threadpool(build, session, account, since, limit, queue_limit, wanted)
+    return Response(dump(out), media_type="application/json")
 
 
 # --- the agent stream ----------------------------------------------------------------------

@@ -43,9 +43,11 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import and_, exists, false, func, literal, or_, select, true, union_all
+from sqlalchemy import Table, and_, exists, false, func, literal, or_, select, true, union_all
 from sqlalchemy import inspect as sa_inspect
-from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
+from sqlalchemy.orm import FromStatement, ORMExecuteState, Session, with_loader_criteria
+from sqlalchemy.sql import visitors
+from sqlalchemy.sql.elements import TextClause
 
 from slate.connection_models import AgentConnection
 from slate.models import (
@@ -501,6 +503,9 @@ _attachments = Attachment.__table__
 _doc_comments = DocComment.__table__
 _events = Event.__table__
 _docs = Doc.__table__
+_views = View.__table__
+_BOUND_CRITERIA_KEY = "slate_bound_criteria"
+_RESTRICTED_CRITERIA_KEY = "slate_restricted_criteria"
 # Events about one account's own settings and bookkeeping: only that account and an admin
 # read them, whatever else the caller can see (`_owned`, `EventGate._owns`).
 PERSONAL_PREFIXES = (
@@ -544,17 +549,50 @@ def _owned(c: Any, me: str) -> Any:
     )
 
 
+_EXPLICIT_FILTERED_TABLES: frozenset[Table] = frozenset(
+    {
+        _items,
+        List.__table__,
+        Section.__table__,
+        _messages,
+        ChatWake.__table__,
+        _events,
+        _docs,
+        DocVersion.__table__,
+        DocFile.__table__,
+        _doc_comments,
+        DocWake.__table__,
+        DocTag.__table__,
+        DocLink.__table__,
+        _views,
+        Automation.__table__,
+        ItemLink.__table__,
+        CommentReaction.__table__,
+        AttachmentBlob.__table__,
+        MessageReaction.__table__,
+        MessageFile.__table__,
+    }
+)
 _ITEM_SCOPED: list[type] = []
 _LIST_SCOPED: list[type] = []
+_ITEM_SCOPED_BY_TABLE: dict[Table, type] = {}
+_LIST_SCOPED_BY_TABLE: dict[Table, type] = {}
+_FILTERED_TABLES: frozenset[Table] = frozenset()
+_FILTERED_TABLES_ORDERED: tuple[Table, ...] = ()
 # Slate's own landing views (service/views.py SEED_VIEWS): generic lenses, so everyone's.
 _SEED_VIEW_IDS: list[str] = []
 
 
 def _classify() -> None:
+    global _FILTERED_TABLES, _FILTERED_TABLES_ORDERED
     from slate.db import Base
     from slate.service.views import SEED_VIEWS
 
     _SEED_VIEW_IDS[:] = [spec["id"] for spec in SEED_VIEWS]
+    _ITEM_SCOPED.clear()
+    _LIST_SCOPED.clear()
+    _ITEM_SCOPED_BY_TABLE.clear()
+    _LIST_SCOPED_BY_TABLE.clear()
     for mapper in Base.registry.mappers:
         cls = mapper.class_
         cols = mapper.columns
@@ -562,8 +600,17 @@ def _classify() -> None:
             continue
         if "item_id" in cols:
             _ITEM_SCOPED.append(cls)
+            _ITEM_SCOPED_BY_TABLE[cls.__table__] = cls
         elif "list_id" in cols:
             _LIST_SCOPED.append(cls)
+            if cls is not Automation:
+                _LIST_SCOPED_BY_TABLE[cls.__table__] = cls
+    _FILTERED_TABLES = (
+        _EXPLICIT_FILTERED_TABLES
+        | frozenset(_ITEM_SCOPED_BY_TABLE)
+        | frozenset(_LIST_SCOPED_BY_TABLE)
+    )
+    _FILTERED_TABLES_ORDERED = tuple(sorted(_FILTERED_TABLES, key=lambda t: t.name))
 
 
 def _visible_docs(lists: list[str], sections: list[str], general: bool) -> Any:
@@ -630,215 +677,288 @@ def _chat_visible(
     return and_(placed, or_(members, c.members_only.is_(False)))
 
 
-def read_criteria(state: ORMExecuteState) -> None:
-    # Personal events are private even for members with unrestricted project access, and a
-    # saved view that is not shared (and its history) is its owner's alone, admins included.
-    bound: Access | None = state.session.info.get(CALLER_KEY)
-    if state.is_select and bound is not None:
-        owner = bound.account_id
-        opts = [
-            with_loader_criteria(
-                View, lambda c: or_(c.shared.is_(True), c.owner_id == owner), include_aliases=True
-            ),
-            with_loader_criteria(Event, lambda c: _view_events(c, owner), include_aliases=True),
+def _referenced_tables(state: ORMExecuteState) -> set[Table] | None:
+    """Tables referenced anywhere in `state.statement`, or `None` when the statement must fall
+    back to attaching every cached criterion (raw/wrapped SQL, existing loader options, or
+    mapped relationships)."""
+    stmt = state.statement
+    if (
+        isinstance(stmt, (FromStatement, TextClause))
+        or getattr(stmt, "_with_options", ())
+        or any(m.relationships for m in state.all_mappers)
+    ):
+        return None
+    return {el._deannotate() for el in visitors.iterate(stmt) if isinstance(el, Table)}
+
+
+def _bound_criteria(
+    info: dict[Any, Any], bound: Access
+) -> tuple[dict[Table, tuple[Any, ...]], tuple[Any, ...]]:
+    """Per-table and full `with_loader_criteria` tuples for a bound caller (`View`, `Event`),
+    cached in `session.info` by live `bound` identity."""
+    cached = info.get(_BOUND_CRITERIA_KEY)
+    if cached is not None and cached[0] is bound:
+        return cached[1], cached[2]
+    owner = bound.account_id
+    view_opt = with_loader_criteria(
+        View, lambda c: or_(c.shared.is_(True), c.owner_id == owner), include_aliases=True
+    )
+    event_view_opt = with_loader_criteria(
+        Event, lambda c: _view_events(c, owner), include_aliases=True
+    )
+    if bound.is_admin:
+        event_opts: tuple[Any, ...] = (event_view_opt,)
+    else:
+        event_opts = (
+            event_view_opt,
+            with_loader_criteria(Event, lambda c: _owned(c, owner), include_aliases=True),
+        )
+    by_table: dict[Table, tuple[Any, ...]] = {_views: (view_opt,), _events: event_opts}
+    all_opts: tuple[Any, ...] = (view_opt, *event_opts)
+    info[_BOUND_CRITERIA_KEY] = (bound, by_table, all_opts)
+    return by_table, all_opts
+
+
+class _RestrictedCriteriaCache:
+    """Per-table `with_loader_criteria` cache for one restricted `Access` instance.
+
+    Each table's criteria tuple is built lazily on first reference and cached for the lifetime
+    of `access` on the session; `_visible_docs()` is built only when a doc- or event-filtered
+    table is queried. Every lambda captures only plain local values (never `self`) so
+    SQLAlchemy's compiled statement cache stays shared across different restricted callers.
+    """
+
+    def __init__(self, access: Access) -> None:
+        self.access = access
+        self._lists = list(access.lists or ())
+        self._sections = list(access.sections or {})
+        self._me = access.account_id
+        # Agents' chats (`agent:<id>`) follow General; a pattern, so an agent added after this
+        # access was computed is still seen. The pattern never matches when General is not. A
+        # project's agent chat is dated from its share (`_chat_visible`), so it is not a channel
+        # here (`chat_channels`); wakes have no date and keep the plain channel list.
+        self._agent_chats = "agent:%" if access.general else "\x00"
+        self._channels = access.visible_channels() or []
+        project_chats = [f"agent:{aid}" for aid, lvl in (access.agents or {}).items() if lvl]
+        self._all_project_chats = [f"agent:{aid}" for aid in access.project_agent_ids]
+        chat_channels = [
+            ch for ch in self._channels if not ch.startswith("agent:") or ch == f"agent:{self._me}"
         ]
-        if not bound.is_admin:
-            opts.append(
-                with_loader_criteria(Event, lambda c: _owned(c, owner), include_aliases=True)
-            )
-        state.statement = state.statement.options(*opts)
-    access: Access | None = state.session.info.get(ACCESS_KEY)
-    if access is None or access.lists is None or not state.is_select:
-        return
-    if state.execution_options.get("slate_unfiltered"):
-        return
-    if not _ITEM_SCOPED and not _LIST_SCOPED:
-        _classify()
-    lists = list(access.lists)
-    sections = list(access.sections or {})
-    me = access.account_id
-    # Agents' chats (`agent:<id>`) follow General; a pattern, so an agent added after this
-    # access was computed is still seen. The pattern never matches when General is not. A
-    # project's agent chat is dated from its share (`_chat_visible`), so it is not a channel
-    # here (`chat_channels`); wakes have no date and keep the plain channel list.
-    agent_chats = "agent:%" if access.general else "\x00"
-    channels = access.visible_channels() or []
-    project_chats = [f"agent:{aid}" for aid, lvl in (access.agents or {}).items() if lvl]
-    all_project_chats = [f"agent:{aid}" for aid in access.project_agent_ids]
-    chat_channels = [ch for ch in channels if not ch.startswith("agent:") or ch == f"agent:{me}"]
-    if access.general:
-        # A member reads the chat of a project it sees whole, as it reads the project's channel.
-        chat_channels += project_chats
-        project_chats = []
-    full_sections = access.doc_sections()
-    seed_views = list(_SEED_VIEW_IDS)
-    docs = _visible_docs(lists, access.doc_sections(), access.general)
-    ws = true() if access.general else false()
-    members = false() if access.role == Role.guest else true()
-    # Lambdas, so the criteria follow aliases (`statuses AS item_status`); the closure values
-    # become bound parameters, so the statement cache stays shared between callers.
-    opts = [
-        with_loader_criteria(Item, lambda c: c.list_id.in_(lists), include_aliases=True),
-        with_loader_criteria(List, lambda c: c.id.in_(lists), include_aliases=True),
-        with_loader_criteria(Section, lambda c: c.id.in_(sections), include_aliases=True),
-        with_loader_criteria(
-            Message,
-            lambda c: _chat_visible(
-                c,
-                chat_channels,
-                agent_chats,
-                lists,
-                full_sections,
-                members,
-                project_chats,
-                all_project_chats,
-            ),
-            include_aliases=True,
-        ),
-        # A guest is not shown a workspace agent's open turn ("My Agent is working…"): it is
-        # answering a member, and its answer is members-only (`Message.members_only`).
-        with_loader_criteria(
-            ChatWake,
-            lambda c: and_(
-                or_(
-                    c.channel.in_(channels),
-                    and_(c.channel.like(agent_chats), c.channel.not_in(all_project_chats)),
-                ),
-                or_(
+        if access.general:
+            # A member reads the chat of a project it sees whole, as it reads the project's channel.
+            chat_channels += project_chats
+            project_chats = []
+        self._chat_channels = chat_channels
+        self._project_chats = project_chats
+        self._full_sections = access.doc_sections()
+        self._seed_views = list(_SEED_VIEW_IDS)
+        self._ws = true() if access.general else false()
+        self._is_guest = access.role == Role.guest
+        self._members = false() if self._is_guest else true()
+        self._docs: Any = None
+        self._by_table: dict[Table, tuple[Any, ...]] = {}
+        self._all: tuple[Any, ...] | None = None
+
+    def _get_docs(self) -> Any:
+        if self._docs is None:
+            self._docs = _visible_docs(self._lists, self._full_sections, self.access.general)
+        return self._docs
+
+    def for_table(self, table: Table) -> tuple[Any, ...]:
+        opts = self._by_table.get(table)
+        if opts is None:
+            opts = self._build_table(table)
+            self._by_table[table] = opts
+        return opts
+
+    def all_options(self) -> tuple[Any, ...]:
+        if self._all is None:
+            opts: list[Any] = []
+            for table in _FILTERED_TABLES_ORDERED:
+                opts.extend(self.for_table(table))
+            self._all = tuple(opts)
+        return self._all
+
+    def _build_table(self, table: Table) -> tuple[Any, ...]:
+        # Lambdas, so the criteria follow aliases (`statuses AS item_status`); the closure values
+        # become bound parameters, so the statement cache stays shared between callers.
+        lists = self._lists
+        sections = self._sections
+        me = self._me
+        agent_chats = self._agent_chats
+        channels = self._channels
+        chat_channels = self._chat_channels
+        project_chats = self._project_chats
+        all_project_chats = self._all_project_chats
+        full_sections = self._full_sections
+        seed_views = self._seed_views
+        ws = self._ws
+        members = self._members
+
+        opt: Any
+        if table is _items:
+            opt = with_loader_criteria(Item, lambda c: c.list_id.in_(lists), include_aliases=True)
+        elif table is List.__table__:
+            opt = with_loader_criteria(List, lambda c: c.id.in_(lists), include_aliases=True)
+        elif table is Section.__table__:
+            opt = with_loader_criteria(Section, lambda c: c.id.in_(sections), include_aliases=True)
+        elif table is _messages:
+            opt = with_loader_criteria(
+                Message,
+                lambda c: _chat_visible(
+                    c,
+                    chat_channels,
+                    agent_chats,
+                    lists,
+                    full_sections,
                     members,
-                    c.account_id.not_in(guests.workspace_agents()),
+                    project_chats,
+                    all_project_chats,
                 ),
-            ),
-            include_aliases=True,
-        ),
-        with_loader_criteria(
-            Event,
-            lambda c: or_(
-                c.item_id.in_(select(_items.c.id).where(_items.c.list_id.in_(lists))),
-                c.subject_id.in_(lists),
-                c.subject_id.in_(full_sections),
-                c.subject_id.in_(
-                    select(_messages.c.id).where(
-                        _chat_visible(
-                            _messages.c,
-                            chat_channels,
-                            agent_chats,
-                            lists,
-                            full_sections,
-                            members,
-                            project_chats,
-                            all_project_chats,
+                include_aliases=True,
+            )
+        elif table is ChatWake.__table__:
+            # A guest is not shown a workspace agent's open turn ("My Agent is working…"): it is
+            # answering a member, and its answer is members-only (`Message.members_only`).
+            opt = with_loader_criteria(
+                ChatWake,
+                lambda c: and_(
+                    or_(
+                        c.channel.in_(channels),
+                        and_(c.channel.like(agent_chats), c.channel.not_in(all_project_chats)),
+                    ),
+                    or_(
+                        members,
+                        c.account_id.not_in(guests.workspace_agents()),
+                    ),
+                ),
+                include_aliases=True,
+            )
+        elif table is _events:
+            docs = self._get_docs()
+            opt = with_loader_criteria(
+                Event,
+                lambda c: or_(
+                    c.item_id.in_(select(_items.c.id).where(_items.c.list_id.in_(lists))),
+                    c.subject_id.in_(lists),
+                    c.subject_id.in_(full_sections),
+                    c.subject_id.in_(
+                        select(_messages.c.id).where(
+                            _chat_visible(
+                                _messages.c,
+                                chat_channels,
+                                agent_chats,
+                                lists,
+                                full_sections,
+                                members,
+                                project_chats,
+                                all_project_chats,
+                            )
                         )
-                    )
-                ),
-                c.subject_id.in_(docs),
-                c.subject_id == me,
-                # Workspace-wide news, as the live gate passes it (personal ones are filtered
-                # for every caller above).
-                and_(
-                    ws,
-                    or_(
-                        c.type.startswith("tag."),
-                        c.type.startswith("account."),
+                    ),
+                    c.subject_id.in_(docs),
+                    c.subject_id == me,
+                    # Workspace-wide news, as the live gate passes it (personal ones are filtered
+                    # for every caller above).
+                    and_(
+                        ws,
+                        or_(
+                            c.type.startswith("tag."),
+                            c.type.startswith("account."),
+                        ),
+                    ),
+                    and_(
+                        c.type.startswith("share."),
+                        or_(
+                            c.subject_id.in_(select(Share.id).where(Share.account_id == me)),
+                            c.before_json["account_id"].as_string() == me,
+                            c.after_json["account_id"].as_string() == me,
+                        ),
                     ),
                 ),
-                and_(
-                    c.type.startswith("share."),
-                    or_(
-                        c.subject_id.in_(select(Share.id).where(Share.account_id == me)),
-                        c.before_json["account_id"].as_string() == me,
-                        c.after_json["account_id"].as_string() == me,
-                    ),
-                ),
-            ),
-            include_aliases=True,
-        ),
+                include_aliases=True,
+            )
         # Docs are never joined under an alias, so a plain expression will do.
-        with_loader_criteria(Doc, Doc.id.in_(docs)),
-        with_loader_criteria(DocVersion, DocVersion.doc_id.in_(docs)),
-        with_loader_criteria(DocFile, DocFile.doc_id.in_(docs)),
-        with_loader_criteria(DocComment, DocComment.doc_id.in_(docs)),
-        with_loader_criteria(DocWake, DocWake.doc_id.in_(docs)),
-        with_loader_criteria(DocTag, DocTag.doc_id.in_(docs)),
-        with_loader_criteria(DocLink, DocLink.doc_id.in_(docs)),
-        # A saved view follows its scope; a workspace-wide one is General's, except Slate's
-        # own landing views and the caller's own.
-        with_loader_criteria(
-            View,
-            lambda c: or_(
-                c.id.in_(seed_views),
-                c.owner_id == me,
-                and_(c.scope_kind == ScopeKind.list, c.scope_id.in_(lists)),
-                and_(c.scope_kind == ScopeKind.section, c.scope_id.in_(full_sections)),
-                and_(c.scope_kind == ScopeKind.everything, ws),
-            ),
-            include_aliases=True,
-        ),
-        # A rule scoped to a section the caller sees, or to a list; one for the whole
-        # workspace (and its webhook URL) is General's.
-        with_loader_criteria(
-            Automation,
-            lambda c: or_(
-                c.list_id.in_(lists),
-                and_(c.list_id.is_(None), c.section_id.in_(full_sections)),
-                and_(c.list_id.is_(None), c.section_id.is_(None), ws),
-            ),
-            include_aliases=True,
-        ),
-        with_loader_criteria(
-            ItemLink,
-            lambda c: (
-                c.from_item_id.in_(select(_items.c.id).where(_items.c.list_id.in_(lists)))
-                & c.to_item_id.in_(select(_items.c.id).where(_items.c.list_id.in_(lists)))
-            ),
-            include_aliases=True,
-        ),
+        elif table is _docs:
+            opt = with_loader_criteria(Doc, Doc.id.in_(self._get_docs()))
+        elif table is DocVersion.__table__:
+            opt = with_loader_criteria(DocVersion, DocVersion.doc_id.in_(self._get_docs()))
+        elif table is DocFile.__table__:
+            opt = with_loader_criteria(DocFile, DocFile.doc_id.in_(self._get_docs()))
+        elif table is _doc_comments:
+            opt = with_loader_criteria(DocComment, DocComment.doc_id.in_(self._get_docs()))
+        elif table is DocWake.__table__:
+            opt = with_loader_criteria(DocWake, DocWake.doc_id.in_(self._get_docs()))
+        elif table is DocTag.__table__:
+            opt = with_loader_criteria(DocTag, DocTag.doc_id.in_(self._get_docs()))
+        elif table is DocLink.__table__:
+            opt = with_loader_criteria(DocLink, DocLink.doc_id.in_(self._get_docs()))
+        elif table is _views:
+            # A saved view follows its scope; a workspace-wide one is General's, except Slate's
+            # own landing views and the caller's own.
+            opt = with_loader_criteria(
+                View,
+                lambda c: or_(
+                    c.id.in_(seed_views),
+                    c.owner_id == me,
+                    and_(c.scope_kind == ScopeKind.list, c.scope_id.in_(lists)),
+                    and_(c.scope_kind == ScopeKind.section, c.scope_id.in_(full_sections)),
+                    and_(c.scope_kind == ScopeKind.everything, ws),
+                ),
+                include_aliases=True,
+            )
+        elif table is Automation.__table__:
+            # A rule scoped to a section the caller sees, or to a list; one for the whole
+            # workspace (and its webhook URL) is General's.
+            opt = with_loader_criteria(
+                Automation,
+                lambda c: or_(
+                    c.list_id.in_(lists),
+                    and_(c.list_id.is_(None), c.section_id.in_(full_sections)),
+                    and_(c.list_id.is_(None), c.section_id.is_(None), ws),
+                ),
+                include_aliases=True,
+            )
+        elif table is ItemLink.__table__:
+            opt = with_loader_criteria(
+                ItemLink,
+                lambda c: (
+                    c.from_item_id.in_(select(_items.c.id).where(_items.c.list_id.in_(lists)))
+                    & c.to_item_id.in_(select(_items.c.id).where(_items.c.list_id.in_(lists)))
+                ),
+                include_aliases=True,
+            )
         # Rows one hop from a task or a message (no `item_id` or `channel` of their own to
         # classify by): a reaction follows its comment or message, a file's bytes their
         # attachment, a chat file its message (unsent, it is its uploader's alone).
-        with_loader_criteria(
-            CommentReaction,
-            lambda c: c.comment_id.in_(
-                select(_comments.c.id).where(
-                    _comments.c.item_id.in_(select(_items.c.id).where(_items.c.list_id.in_(lists)))
-                )
-            ),
-            include_aliases=True,
-        ),
-        with_loader_criteria(
-            AttachmentBlob,
-            lambda c: c.attachment_id.in_(
-                select(_attachments.c.id).where(
-                    _attachments.c.item_id.in_(
-                        select(_items.c.id).where(_items.c.list_id.in_(lists))
+        elif table is CommentReaction.__table__:
+            opt = with_loader_criteria(
+                CommentReaction,
+                lambda c: c.comment_id.in_(
+                    select(_comments.c.id).where(
+                        _comments.c.item_id.in_(
+                            select(_items.c.id).where(_items.c.list_id.in_(lists))
+                        )
                     )
-                )
-            ),
-            include_aliases=True,
-        ),
-        with_loader_criteria(
-            MessageReaction,
-            lambda c: c.message_id.in_(
-                select(_messages.c.id).where(
-                    _chat_visible(
-                        _messages.c,
-                        chat_channels,
-                        agent_chats,
-                        lists,
-                        full_sections,
-                        members,
-                        project_chats,
-                        all_project_chats,
+                ),
+                include_aliases=True,
+            )
+        elif table is AttachmentBlob.__table__:
+            opt = with_loader_criteria(
+                AttachmentBlob,
+                lambda c: c.attachment_id.in_(
+                    select(_attachments.c.id).where(
+                        _attachments.c.item_id.in_(
+                            select(_items.c.id).where(_items.c.list_id.in_(lists))
+                        )
                     )
-                )
-            ),
-            include_aliases=True,
-        ),
-        with_loader_criteria(
-            MessageFile,
-            lambda c: or_(
-                and_(c.message_id.is_(None), c.uploaded_by == me),
-                c.message_id.in_(
+                ),
+                include_aliases=True,
+            )
+        elif table is MessageReaction.__table__:
+            opt = with_loader_criteria(
+                MessageReaction,
+                lambda c: c.message_id.in_(
                     select(_messages.c.id).where(
                         _chat_visible(
                             _messages.c,
@@ -852,15 +972,34 @@ def read_criteria(state: ORMExecuteState) -> None:
                         )
                     )
                 ),
-            ),
-            include_aliases=True,
-        ),
-    ]
-    # A row with no item or no list belongs to the whole workspace (General).
-    for cls in _ITEM_SCOPED:
-        if cls.item_id.nullable:
-            opts.append(
-                with_loader_criteria(
+                include_aliases=True,
+            )
+        elif table is MessageFile.__table__:
+            opt = with_loader_criteria(
+                MessageFile,
+                lambda c: or_(
+                    and_(c.message_id.is_(None), c.uploaded_by == me),
+                    c.message_id.in_(
+                        select(_messages.c.id).where(
+                            _chat_visible(
+                                _messages.c,
+                                chat_channels,
+                                agent_chats,
+                                lists,
+                                full_sections,
+                                members,
+                                project_chats,
+                                all_project_chats,
+                            )
+                        )
+                    ),
+                ),
+                include_aliases=True,
+            )
+        elif (cls := _ITEM_SCOPED_BY_TABLE.get(table)) is not None:
+            # A row with no item or no list belongs to the whole workspace (General).
+            if cls.item_id.nullable:
+                opt = with_loader_criteria(
                     cls,
                     lambda c: or_(
                         and_(c.item_id.is_(None), ws),
@@ -868,33 +1007,88 @@ def read_criteria(state: ORMExecuteState) -> None:
                     ),
                     include_aliases=True,
                 )
-            )
-        else:
-            opts.append(
-                with_loader_criteria(
+            else:
+                opt = with_loader_criteria(
                     cls,
                     lambda c: c.item_id.in_(select(_items.c.id).where(_items.c.list_id.in_(lists))),
                     include_aliases=True,
                 )
-            )
-    for cls in _LIST_SCOPED:
-        if cls is Automation:
-            continue  # above: a section-scoped rule has no list
-        if cls.list_id.nullable:
-            opts.append(
-                with_loader_criteria(
+        elif (cls := _LIST_SCOPED_BY_TABLE.get(table)) is not None:
+            if cls.list_id.nullable:
+                opt = with_loader_criteria(
                     cls,
                     lambda c: or_(and_(c.list_id.is_(None), ws), c.list_id.in_(lists)),
                     include_aliases=True,
                 )
-            )
+            else:
+                opt = with_loader_criteria(
+                    cls, lambda c: c.list_id.in_(lists), include_aliases=True
+                )
         else:
-            opts.append(
-                with_loader_criteria(cls, lambda c: c.list_id.in_(lists), include_aliases=True)
-            )
-    if access.role == Role.guest:
-        opts += _guest_criteria()
-    state.statement = state.statement.options(*opts)
+            return ()
+
+        if self._is_guest:
+            extra = _guest_criteria_by_table().get(table)
+            if extra:
+                return (opt, *extra)
+        return (opt,)
+
+
+def _restricted_criteria(info: dict[Any, Any], access: Access) -> _RestrictedCriteriaCache:
+    cached: _RestrictedCriteriaCache | None = info.get(_RESTRICTED_CRITERIA_KEY)
+    if cached is not None and cached.access is access:
+        return cached
+    if not _FILTERED_TABLES:
+        _classify()
+    cached = _RestrictedCriteriaCache(access)
+    info[_RESTRICTED_CRITERIA_KEY] = cached
+    return cached
+
+
+def read_criteria(state: ORMExecuteState) -> None:
+    if not state.is_select:
+        return
+    info = state.session.info
+    # Personal events are private even for members with unrestricted project access, and a
+    # saved view that is not shared (and its history) is its owner's alone, admins included.
+    bound: Access | None = info.get(CALLER_KEY)
+    access: Access | None = info.get(ACCESS_KEY)
+    restricted = (
+        access is not None
+        and access.lists is not None
+        and not state.execution_options.get("slate_unfiltered")
+    )
+    if bound is None and not restricted:
+        return
+
+    tables = _referenced_tables(state)
+    opts: list[Any] = []
+    if bound is not None:
+        if tables is None:
+            opts.extend(_bound_criteria(info, bound)[1])
+        elif _views in tables or _events in tables:
+            by_table = _bound_criteria(info, bound)[0]
+            if _views in tables:
+                opts.extend(by_table[_views])
+            if _events in tables:
+                opts.extend(by_table[_events])
+    if restricted:
+        assert access is not None
+        if tables is None:
+            opts.extend(_restricted_criteria(info, access).all_options())
+        else:
+            if not _FILTERED_TABLES:
+                _classify()
+            matched = tables & _FILTERED_TABLES
+            if matched:
+                cache = _restricted_criteria(info, access)
+                if len(matched) == 1:
+                    opts.extend(cache.for_table(next(iter(matched))))
+                else:
+                    for table in sorted(matched, key=lambda t: t.name):
+                        opts.extend(cache.for_table(table))
+    if opts:
+        state.statement = state.statement.options(*opts)
 
 
 # --- What a guest never sees ----------------------------------------------------------------
@@ -953,6 +1147,25 @@ def scrub(session: Session, value: Any) -> Any:
     if not ids:
         return value
     return _scrubbed(value, ids, handles)
+
+
+_GUEST_CRITERIA_BY_TABLE: dict[Table, tuple[Any, ...]] | None = None
+
+
+def _guest_criteria_by_table() -> dict[Table, tuple[Any, ...]]:
+    global _GUEST_CRITERIA_BY_TABLE
+    if _GUEST_CRITERIA_BY_TABLE is None:
+        opts = _guest_criteria()
+        _GUEST_CRITERIA_BY_TABLE = {
+            _comments: (opts[0],),
+            _doc_comments: (opts[1],),
+            ItemAssignee.__table__: (opts[2],),
+            Watcher.__table__: (opts[3],),
+            Reminder.__table__: (opts[4],),
+            DocWake.__table__: (opts[5],),
+            _events: (opts[6],),
+        }
+    return _GUEST_CRITERIA_BY_TABLE
 
 
 def _guest_criteria() -> list[Any]:

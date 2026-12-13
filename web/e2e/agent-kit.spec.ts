@@ -18,7 +18,7 @@ test('connect an agent: token once, setup snippets, usage and revoke', async ({ 
   await form.getByLabel('Name').fill('Research Bot');
   await expect(form.getByLabel(/^Handle/)).toHaveValue('research-bot');
   await form.getByRole('radio', { name: /Write/ }).check();
-  await form.getByRole('checkbox', { name: 'Personal › Home', exact: true }).check();
+  await form.getByRole('checkbox', { name: 'Home', exact: true }).check();
   await form.getByLabel(/^Token label/).fill('e2e laptop');
   await form.getByRole('button', { name: 'Create token' }).click();
 

@@ -10,7 +10,7 @@ Open **Agents → Add my agent**.
 - **Let my agent use Slate:** give an already-running agent access through MCP or the API. This alone does not let Slate start that agent.
 - **I will pass tasks to it myself:** copy task instructions when needed. No background connection is promised.
 
-Choose only the lists the agent needs. New accounts created by this screen do not automatically get the rest of the workspace. You can change access later.
+Choose only the lists the agent needs. A new guest agent works in one project only; its account and initial list access save together, and it does not automatically get the rest of the workspace. You can change access later.
 
 An agent that uses Slate through MCP starts with five tools: `slate_work`, `slate_item`, `slate_comment`, `slate_search`, and `slate_list`. Start with `slate_work`. The rest of the tools are listed when that connection is started with `--tools all` or `SLATE_MCP_TOOLS=all`. How to connect is in [MCP](agents/mcp.md). The loop itself is the [agent skill](../integrations/claude-code/skills/slate/SKILL.md).
 

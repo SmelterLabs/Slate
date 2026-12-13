@@ -303,24 +303,17 @@ def digest_for(
 
     lead_days = today_svc.lead_days_for(account)
     is_sweep_day = now.astimezone(LOCAL).weekday() == today_svc.sweep_weekday_for(account)
-    caller = access.current(session)
+    caller = access.caller(session)
     # Scheduler sessions are unrestricted. An assignment is not an access grant.
-    with access.unrestricted(session):
-        recipient = access.compute(session, account)
-    effective = caller or recipient
-    with access.unrestricted(session):
-        access.attach(session, effective)
-        try:
-            assigned = set(items_svc.query_items(session, assignee=account.id))
-            day = today_svc.today(session, account.id, now=now)
-            questions = attention.open_questions(session, account.id, now)
-            stale = today_svc.sweep(session, account.id, now=now) if is_sweep_day else []
-            projects = sections_svc.list_projects(session, now=now, lead_days=lead_days)
-            # Agents today: what each agent runs by the end of the day (the plan's rule).
-            _, day_end = local_day_bounds(now)
-            crews = agents_svc.plan(session, now=now, until=day_end)
-        finally:
-            session.info.pop(access.ACCESS_KEY, None)
+    with access.reading_as(session, caller if caller is not None else account) as effective:
+        assigned = set(items_svc.query_items(session, assignee=account.id))
+        day = today_svc.today(session, account.id, now=now)
+        questions = attention.open_questions(session, account.id, now)
+        stale = today_svc.sweep(session, account.id, now=now) if is_sweep_day else []
+        projects = sections_svc.list_projects(session, now=now, lead_days=lead_days)
+        # Agents today: what each agent runs by the end of the day (the plan's rule).
+        _, day_end = local_day_bounds(now)
+        crews = agents_svc.plan(session, now=now, until=day_end)
     # Today's view is everyone's; a digest is about what is yours. Stale cards stay out of
     # overdue and appear only in `decide` on the person's sweep day.
     mine = {

@@ -140,8 +140,8 @@ def set_role(account_id: str, body: RoleIn, auth: AdminAuth, session: DbSession)
 
 @router.get("/accounts/{account_id}/access", response_model=AccountAccessOut)
 def account_access(account_id: str, auth: ReadAuth, session: DbSession) -> dict:
-    """What an account reaches with an unlimited token: every section and list with its
-    level. Admin, or yourself."""
+    """What an account reaches: every section and list with its level. Admin, or yourself;
+    a limited token sees only its own scoped access."""
     accounts.require_self_or_admin(auth.principal, account_id)
     return permissions.effective(session, account_id)
 

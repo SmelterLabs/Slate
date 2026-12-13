@@ -24,6 +24,7 @@
   import FavoritesBar from './components/FavoritesBar.svelte';
   import SearchBar from './components/SearchBar.svelte';
   import AgentChatButton from './components/AgentChatButton.svelte';
+  import WaitingBell from './components/WaitingBell.svelte';
   import ScopePage from './components/ScopePage.svelte';
   import ShareDialog from './components/ShareDialog.svelte';
   import TaskModal from './components/task/TaskModal.svelte';
@@ -133,21 +134,21 @@
 
   // The inbox follows the board's stream once it is live; opening a task reads its entries.
   $effect(() => {
-    if (!board.ready) return;
+    if (!board.authenticated) return;
     untrack(() => inbox.start());
     return () => inbox.stop();
   });
 
   // The docs index feeds the palette, the favorites bar and the Docs page.
   $effect(() => {
-    if (!board.ready) return;
+    if (!board.authenticated) return;
     untrack(() => docs.start());
     return () => docs.stop();
   });
 
   // Chat's channel list and unread badges follow the stream the same way.
   $effect(() => {
-    if (!board.ready) return;
+    if (!board.authenticated) return;
     untrack(() => chat.start());
     return () => chat.stop();
   });
@@ -447,6 +448,8 @@
           <SearchBar onsearch={() => (palette = true)} />
           <div class="page-search-row-right">
             <UpdateButton mode="desktop" />
+            <WaitingBell />
+            <AgentChatButton />
           </div>
         </div>
       {/if}

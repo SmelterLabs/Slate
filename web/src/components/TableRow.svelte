@@ -124,7 +124,7 @@
             editingTitle = true;
           }}><Icon name="edit" size={13} /></button
         >
-        {#if armed}<CardMenu {item} bind:open={menuOpen} />{/if}
+        <span class="t-more-slot">{#if armed}<CardMenu {item} bind:open={menuOpen} />{/if}</span>
       {/if}
     </div>
   </td>

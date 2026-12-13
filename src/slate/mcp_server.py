@@ -36,6 +36,7 @@ from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel, ValidationError
+from sqlalchemy.orm import Session
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
@@ -84,47 +85,68 @@ class LocalBackend:
         self, spec: ToolSpec, name: str, params: BaseModel, session_ref: str | None
     ) -> Any:
         action = spec.actions[name]
-        if action.local is None:
+        if action.local is None and action.local_async is None:
             raise ToolError(spec.missing or "not available")
+        if action.local_async is not None:
+            return await self._run_async(spec, name, params, session_ref)
         return await anyio.to_thread.run_sync(self._run, spec, name, params, session_ref)
 
-    def _run(self, spec: ToolSpec, name: str, params: BaseModel, session_ref: str | None) -> Any:
+    def _setup(
+        self,
+        session: Session,
+        spec: ToolSpec,
+        name: str,
+        session_ref: str | None,
+        *,
+        release: bool = False,
+    ) -> tuple[Local, str]:
         action = spec.actions[name]
-        with db.SessionLocal() as session:
-            principal = accounts.authenticate(session, self.token)
-            if principal is None:
-                raise ToolError("invalid or revoked token")
-            if not principal.has(action.scope):
-                raise ToolError(
-                    f"this token lacks the '{action.scope}' scope for {spec.name} {name}"
-                )
-            # Before the access computation, as for REST (api.auth.require).
-            verdict = limiter.take(
-                principal.token_id,
-                principal.account.id,
-                "read" if action.scope == "read" else "write",
+        principal = accounts.authenticate(session, self.token)
+        if principal is None:
+            raise ToolError("invalid or revoked token")
+        if not principal.has(action.scope):
+            raise ToolError(f"this token lacks the '{action.scope}' scope for {spec.name} {name}")
+        # Before the access computation, as for REST (api.auth.require).
+        verdict = limiter.take(
+            principal.token_id,
+            principal.account.id,
+            "read" if action.scope == "read" else "write",
+        )
+        route = f"{spec.name} {name}"
+        if not verdict.allowed:
+            msg = (
+                f"rate limit: {verdict.limit} requests per minute for this token; "
+                f"retry in {verdict.retry_after} s"
             )
-            route = f"{spec.name} {name}"
-            if not verdict.allowed:
-                msg = (
-                    f"rate limit: {verdict.limit} requests per minute for this token; "
-                    f"retry in {verdict.retry_after} s"
-                )
-                monitor.calls.record(
-                    principal.token_id, principal.account.id, route, 0, status=429, door="mcp"
-                )
-                raise ToolError(msg)
-            access.bind(session, principal.account, principal.token_id)
-            presence.seen(principal.account.id, "mcp")
-            actor = Actor(
-                account_id=principal.account.id,
-                source=Source.mcp,
-                session_ref=session_ref or self.session_ref,
+            monitor.calls.record(
+                principal.token_id, principal.account.id, route, 0, status=429, door="mcp"
+            )
+            raise ToolError(msg)
+        access.bind(session, principal.account, principal.token_id)
+        presence.seen(principal.account.id, "mcp")
+        actor = Actor(
+            account_id=principal.account.id,
+            source=Source.mcp,
+            session_ref=session_ref or self.session_ref,
+        )
+        if release:
+            db.release(session)
+        return Local(session, principal, actor), route
+
+    async def _run_async(
+        self, spec: ToolSpec, name: str, params: BaseModel, session_ref: str | None
+    ) -> Any:
+        action = spec.actions[name]
+        assert action.local_async is not None
+        session = db.SessionLocal()
+        try:
+            lc, route = await anyio.to_thread.run_sync(
+                lambda: self._setup(session, spec, name, session_ref, release=True)
             )
             start = time.perf_counter()
             status, error = 200, None
             try:
-                return action.local(Local(session, principal, actor), params)
+                return await action.local_async(lc, params)
             except (ToolError, ServiceError) as exc:
                 status, error = 400, str(exc)
                 raise
@@ -134,8 +156,37 @@ class LocalBackend:
             finally:
                 # The Health page: per-token calls, errors and slow calls (slate.monitor).
                 monitor.calls.record(
-                    principal.token_id,
-                    principal.account.id,
+                    lc.principal.token_id,
+                    lc.principal.account.id,
+                    route,
+                    (time.perf_counter() - start) * 1000,
+                    status=status,
+                    door="mcp",
+                    error=error,
+                )
+        finally:
+            session.close()
+
+    def _run(self, spec: ToolSpec, name: str, params: BaseModel, session_ref: str | None) -> Any:
+        action = spec.actions[name]
+        assert action.local is not None
+        with db.SessionLocal() as session:
+            lc, route = self._setup(session, spec, name, session_ref)
+            start = time.perf_counter()
+            status, error = 200, None
+            try:
+                return action.local(lc, params)
+            except (ToolError, ServiceError) as exc:
+                status, error = 400, str(exc)
+                raise
+            except Exception as exc:
+                status, error = 500, f"{type(exc).__name__}: {exc}"
+                raise
+            finally:
+                # The Health page: per-token calls, errors and slow calls (slate.monitor).
+                monitor.calls.record(
+                    lc.principal.token_id,
+                    lc.principal.account.id,
                     route,
                     (time.perf_counter() - start) * 1000,
                     status=status,

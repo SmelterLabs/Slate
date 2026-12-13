@@ -9,15 +9,18 @@
   import type { Scope } from '../lib/views';
   import AiToggle from './AiToggle.svelte';
 
-  // When AI add is on, the top bar always defaults to Auto (Claude routes across all editable
-  // lists, defaulting to the workspace inbox list) unless you pick a specific list to lock it.
+  // When AI add is on, a list page defaults to locking AI to that list (while keeping Auto
+  // selectable); wide scopes default to Auto (Claude routes across all editable lists).
   // When AI add is off, plain quick add targets the current list or the view's remembered list.
   let { scope, viewKey }: { scope: Scope; viewKey: string } = $props();
 
   const draft = persisted(() => draftKey.quickAdd());
   let busy = $state(false);
   let picked = $state<string | null>(null);
-  let aiLocked = $state<string>('');
+  let aiPicked = $state<string | null>(null);
+  let submitError = $state<string | null>(null);
+  let narrow = $state(typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 760px)').matches);
+  const aiLocked = $derived(aiPicked ?? (scope.kind === 'list' ? scope.id : ''));
   const ai = $derived(board.aiAddOn && board.aiReady);
   const parsed = $derived(parseQuickAdd(ai ? '' : draft.value));
   // "~bills" sends the item to that list in plain quick add, whatever the picker says.
@@ -28,6 +31,13 @@
   // A list with a note says what belongs in it, right where a card is filed.
   const activeListForHelp = $derived(ai ? (aiLocked || null) : listId);
   const help = $derived(activeListForHelp ? noteHelp(board.lists[activeListForHelp]?.note_md) : null);
+  const defaultPlaceholder = $derived(
+    narrow
+      ? (ai ? 'Describe a task…' : 'Add a task…')
+      : (ai
+          ? 'Describe the task — AI picks the list, dates, repeats & details   (c)'
+          : 'Add an item…  tomorrow 4pm  #tag  !high  @my-agent  ~list  every monday   (c)'),
+  );
 
   const plainChoices = $derived(
     scope.kind === 'list'
@@ -43,10 +53,33 @@
       .filter((c) => c.lists.length),
   );
 
+  let lastResetKey: string | null = null;
   $effect(() => {
-    void viewKey;
+    const key = `${viewKey}|${scope.kind}|${scope.kind === 'list' ? scope.id : ''}`;
+    if (lastResetKey === null) {
+      lastResetKey = key;
+      return;
+    }
+    if (key === lastResetKey) return;
+    lastResetKey = key;
     picked = null;
-    aiLocked = '';
+    aiPicked = null;
+    submitError = null;
+  });
+
+  $effect(() => {
+    void draft.value;
+    void ai;
+    submitError = null;
+  });
+
+  $effect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 760px)');
+    narrow = mq.matches;
+    const onChange = (e: MediaQueryListEvent) => (narrow = e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
   });
 
   // A share from the phone's share sheet: the title lands in the box once, the link (and any
@@ -83,7 +116,13 @@
       busy = false;
       return;
     }
-    if (!parsed.title || busy || !listId || (parsed.list && !named)) return;
+    if (parsed.list && !named) {
+      submitError = `No list matches “~${parsed.list}”. Pick an existing list or remove ~${parsed.list}.`;
+      input?.focus();
+      return;
+    }
+    if (!parsed.title || busy || !listId) return;
+    submitError = null;
     busy = true;
     const extra = share.body ? { body_md: share.body } : {};
     if (await board.quickAdd(listId, parsed, extra)) {
@@ -102,7 +141,7 @@
         value={aiLocked}
         disabled={busy}
         onchange={(e) => {
-          aiLocked = e.currentTarget.value;
+          aiPicked = e.currentTarget.value;
         }}
       >
         <option value="">Auto ({defaultInboxName})</option>
@@ -130,16 +169,20 @@
     {/if}
     <input
       id="quick-add"
+      class:error={!!submitError}
       aria-label="Quick add"
-      placeholder={help ?? (ai
-        ? 'Describe the task — AI picks the list, dates, repeats & details   (c)'
-        : 'Add an item…  tomorrow 4pm  #tag  !high  @my-agent  ~list  every monday   (c)')}
+      aria-invalid={submitError ? 'true' : undefined}
+      aria-describedby={submitError ? 'quick-add-error' : undefined}
+      placeholder={help ?? defaultPlaceholder}
       bind:value={draft.value}
       bind:this={input}
       disabled={busy}
     />
     <AiToggle />
   </div>
+  {#if submitError}
+    <p id="quick-add-error" class="qa-error" role="alert">{submitError}</p>
+  {/if}
   {#if draft.value.trim() || share.body || busy}
     <div class="qa-preview" aria-live="polite">
       {#if share.body}

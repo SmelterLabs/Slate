@@ -70,7 +70,9 @@ ClickUp-style "when this happens, if these hold, do that" rules.
   webhook at the same position first, else the first on the same host); any other `url`
   replaces it.
 - **Run now** (`POST /automations/{id}/run {item_id}`, MCP `run`): the actions on one item, skipping
-  trigger and conditions.
+  trigger and conditions. Requires edit access on both the rule's scope and the item's list,
+  verifies the item is within the rule's scope, and executes actions and webhook reads under the
+  caller's active access rather than the rule author's.
 - **Triggers on items in archived lists or sections, and archived items, do nothing.** `moved_in`
   fires only when the item comes from a list outside the rule's scope.
 - **`agent_reported {state?}`** fires on `item.reported` only when the agent's badge state changes

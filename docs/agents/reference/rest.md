@@ -78,9 +78,9 @@ List Accounts
 
 Scope: `admin` · MCP: `slate_account create`
 
-Create a person or agent. `role` defaults to member; a guest sees only what is shared with it; only the owner creates admins.
+Create a person or agent, optionally granting `initial_shares` in the same transaction. `role` defaults to member; a guest sees only what is shared with it (and a guest agent works in one project only); only the owner creates admins.
 
-- Body: `AccountIn`: `handle`\*, `display_name`\*, `kind`\*, `role`, `wake`
+- Body: `AccountIn`: `handle`\*, `display_name`\*, `kind`\*, `role`, `wake`, `initial_shares`
 - Returns: `201` [AccountOut](#accountout)
 
 ### `PATCH /accounts/{account_id}`
@@ -264,7 +264,7 @@ Change an account's role. Members see everything not private; guests only what i
 
 Scope: `read` · MCP: `slate_account access`
 
-What an account reaches with an unlimited token: every section and list with its level. Admin, or yourself.
+What an account reaches: every section and list with its level. Admin, or yourself; a limited token sees only its own scoped access.
 
 - Returns: `200` [AccountAccessOut](#accountaccessout)
 

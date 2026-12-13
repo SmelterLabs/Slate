@@ -265,7 +265,7 @@
   }
   .upd-err {
     margin: 0;
-    color: var(--danger, #c43d3d);
+    color: var(--danger-ink);
     font-size: 13px;
   }
   .upd-log pre {

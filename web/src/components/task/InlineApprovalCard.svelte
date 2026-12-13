@@ -8,7 +8,12 @@
 
   let { itemId, approval }: { itemId: string; approval: LiveApproval } = $props();
 
-  let submitting = $state<ApprovalChoice | null>(null);
+  let submission = $state<{ itemId: string; requestId: string; choice: ApprovalChoice } | null>(null);
+  const submitting = $derived(
+    submission && submission.itemId === itemId && submission.requestId === approval.request_id
+      ? submission.choice
+      : null,
+  );
   const decided = $derived(approval.decided ?? null);
   const busy = $derived(submitting !== null || decided !== null);
   const canDecide = $derived(board.me?.account.role !== 'guest');
@@ -16,9 +21,13 @@
 
   async function pick(choice: ApprovalChoice) {
     if (busy || !canDecide) return;
-    submitting = choice;
-    const ok = await board.decideApproval(itemId, approval.request_id, choice);
-    if (!ok) submitting = null;
+    const currentItemId = itemId;
+    const currentRequestId = approval.request_id;
+    submission = { itemId: currentItemId, requestId: currentRequestId, choice };
+    const ok = await board.decideApproval(currentItemId, currentRequestId, choice);
+    if (!ok && submission?.itemId === currentItemId && submission?.requestId === currentRequestId) {
+      submission = null;
+    }
   }
 
   function decisionLabel(choice: ApprovalChoice): string {
