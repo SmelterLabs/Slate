@@ -28,7 +28,7 @@ from typing import Any, Literal
 import httpx
 from sqlalchemy.orm import Session
 
-from slate import crypto
+from slate import crypto, outbound
 from slate.models import AccountKind, WorkspaceSetting
 from slate.service import access
 from slate.service.core import Actor, apply_change
@@ -110,7 +110,9 @@ def _probe_bridge(token: str) -> dict[str, Any]:
     found = _NO_BRIDGE
     for base in BRIDGE_CANDIDATES:
         try:
-            with httpx.Client(transport=transport, timeout=0.8, follow_redirects=False) as client:
+            with httpx.Client(
+                transport=transport, timeout=0.8, follow_redirects=False, trust_env=False
+            ) as client:
                 if client.get(base + "/health").status_code != 401:
                     continue  # nothing there, or something that answers anyone
                 if not token:
@@ -417,13 +419,15 @@ def _for_event(cfg: ResolvedAI) -> dict[str, Any]:
 
 def _clean_url(url: Any, what: str = "url") -> str:
     url = str(url).strip()[:500]
-    if url and not re.match(r"^https?://", url, re.I):
+    if not url:
+        return ""
+    if not re.match(r"^https?://", url, re.I):
         raise Invalid(f"{what} must start with http:// or https://")
-    if url and "@" in urllib.parse.urlsplit(url).netloc:
+    if "@" in urllib.parse.urlsplit(url).netloc:
         raise Invalid(
             f"{what} must not carry a user name or password; enter the key in its own box"
         )
-    return url
+    return outbound.validate_url(url)
 
 
 def view(session: Session) -> dict[str, Any]:
@@ -674,7 +678,7 @@ def oauth_complete(
         "resource": f"{OPENAI_URL}/v1",
     }
     try:
-        with httpx.Client(transport=transport, timeout=20.0, follow_redirects=False) as client:
+        with outbound.pinned_client(OPENAI_TOKEN_URL, timeout=20.0, transport=transport) as client:
             r = client.post(OPENAI_TOKEN_URL, data=form)
             r.raise_for_status()
             tok = r.json()
@@ -745,7 +749,7 @@ def refresh_chatgpt_token(oauth: dict[str, Any]) -> dict[str, Any]:
         "client_id": str(oauth.get("client_id") or "dynamic_agent_client"),
         "resource": f"{OPENAI_URL}/v1",
     }
-    with httpx.Client(transport=transport, timeout=20.0, follow_redirects=False) as client:
+    with outbound.pinned_client(OPENAI_TOKEN_URL, timeout=20.0, transport=transport) as client:
         r = client.post(OPENAI_TOKEN_URL, data=form)
         r.raise_for_status()
         tok = r.json()
@@ -876,12 +880,27 @@ def discover_models(
         return {"models": [], "error": "Select a provider first."}
 
     try:
+        if base:
+            base = _clean_url(base)
+
         if prov == "claude-cli":
-            bridge = base or (None if shutil.which("claude") else detected_bridge_url(key))
+            detected = None if (base or shutil.which("claude")) else detected_bridge_url(key)
+            bridge = base or detected
             if bridge:
-                with httpx.Client(transport=transport, timeout=8.0) as client:
+                endpoint = bridge.rstrip("/") + "/models"
+                client_cm = (
+                    outbound.pinned_client(endpoint, timeout=8.0, transport=transport)
+                    if base
+                    else httpx.Client(
+                        transport=transport,
+                        timeout=8.0,
+                        follow_redirects=False,
+                        trust_env=False,
+                    )
+                )
+                with client_cm as client:
                     r = client.get(
-                        bridge.rstrip("/") + "/models",
+                        endpoint,
                         params={"cli": "claude"},
                         headers=bridge_headers(key),
                     )
@@ -898,11 +917,23 @@ def discover_models(
             return {"models": _read_claude_cli_models()}
 
         if prov == "codex-cli":
-            bridge = base or (None if shutil.which("codex") else detected_bridge_url(key))
+            detected = None if (base or shutil.which("codex")) else detected_bridge_url(key)
+            bridge = base or detected
             if bridge:
-                with httpx.Client(transport=transport, timeout=8.0) as client:
+                endpoint = bridge.rstrip("/") + "/models"
+                client_cm = (
+                    outbound.pinned_client(endpoint, timeout=8.0, transport=transport)
+                    if base
+                    else httpx.Client(
+                        transport=transport,
+                        timeout=8.0,
+                        follow_redirects=False,
+                        trust_env=False,
+                    )
+                )
+                with client_cm as client:
                     r = client.get(
-                        bridge.rstrip("/") + "/models",
+                        endpoint,
                         params={"cli": "codex"},
                         headers=bridge_headers(key),
                     )
@@ -931,7 +962,7 @@ def discover_models(
             if not key:
                 return {"models": [], "error": "Enter an Anthropic API key to load models."}
             endpoint = (base or ANTHROPIC_URL).rstrip("/") + "/v1/models?limit=50"
-            with httpx.Client(transport=transport, timeout=10.0) as client:
+            with outbound.pinned_client(endpoint, timeout=10.0, transport=transport) as client:
                 r = client.get(
                     endpoint, headers={"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION}
                 )
@@ -956,7 +987,7 @@ def discover_models(
             if not token:
                 return {"models": [], "error": "Enter an OpenAI API key to load models."}
             endpoint = (base or OPENAI_URL).rstrip("/") + "/v1/models"
-            with httpx.Client(transport=transport, timeout=10.0) as client:
+            with outbound.pinned_client(endpoint, timeout=10.0, transport=transport) as client:
                 r = client.get(endpoint, headers={"Authorization": f"Bearer {token}"})
                 r.raise_for_status()
                 items = r.json().get("data") or []
@@ -977,7 +1008,7 @@ def discover_models(
             if not key:
                 return {"models": [], "error": "Enter a Google Gemini API key to load models."}
             endpoint = (base or GEMINI_URL).rstrip("/") + "/v1beta/models"
-            with httpx.Client(transport=transport, timeout=10.0) as client:
+            with outbound.pinned_client(endpoint, timeout=10.0, transport=transport) as client:
                 r = client.get(endpoint, params={"pageSize": 50}, headers={"x-goog-api-key": key})
                 r.raise_for_status()
                 items = r.json().get("models") or []
@@ -996,8 +1027,9 @@ def discover_models(
         if prov == "ollama":
             if not base:
                 return {"models": [], "error": "Enter the Ollama URL first."}
-            with httpx.Client(transport=transport, timeout=8.0) as client:
-                r = client.get(base.rstrip("/") + "/api/tags")
+            endpoint = base.rstrip("/") + "/api/tags"
+            with outbound.pinned_client(endpoint, timeout=8.0, transport=transport) as client:
+                r = client.get(endpoint)
                 r.raise_for_status()
                 items = r.json().get("models") or []
             return {
@@ -1015,8 +1047,9 @@ def discover_models(
             endpoint = base.rstrip("/")
             if not endpoint.endswith("/v1"):
                 endpoint += "/v1"
-            with httpx.Client(transport=transport, timeout=8.0) as client:
-                r = client.get(endpoint + "/models", headers=headers)
+            endpoint += "/models"
+            with outbound.pinned_client(endpoint, timeout=8.0, transport=transport) as client:
+                r = client.get(endpoint, headers=headers)
                 r.raise_for_status()
                 items = r.json().get("data") or []
             return {
@@ -1026,6 +1059,12 @@ def discover_models(
                     if isinstance(m, dict) and m.get("id")
                 ][:50]
             }
-    except Exception as exc:  # noqa: BLE001
+    except Invalid as exc:
         return {"models": [], "error": str(exc)}
+    except httpx.HTTPStatusError as exc:
+        return {"models": [], "error": f"Provider returned HTTP {exc.response.status_code}."}
+    except (outbound.LookupFailed, httpx.HTTPError):
+        return {"models": [], "error": "Could not reach the AI provider."}
+    except Exception:  # noqa: BLE001
+        return {"models": [], "error": "Could not load models from the AI provider."}
     return {"models": []}

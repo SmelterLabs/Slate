@@ -573,3 +573,149 @@ def test_check_targets_lists_private_receivers(client, alex, world, monkeypatch,
     assert f"automation {rule['id']}  Tell the runner: http://homeserver:8642/hook" in out
     assert "public.example.com" not in out
     assert "SLATE_OUTBOUND_PRIVATE_TARGETS=true" in out
+
+
+# --- Outbound AI provider URLs enforce the same private-target boundary ----------------------
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["127.0.0.1", "localhost", "10.0.0.5", "169.254.169.254"],
+)
+def test_private_ai_targets_are_refused_unless_allowed(client, alex, host, monkeypatch):
+    import httpx
+
+    from slate.service import ai_settings, aiadd
+    from slate.settings import settings
+
+    url = f"http://{host}:11434"
+    seen: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(str(req.url))
+        if req.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "canary-model"}]})
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": '{"title": "ok"}'}}]},
+        )
+
+    monkeypatch.setattr(ai_settings, "transport", httpx.MockTransport(handler))
+    monkeypatch.setattr(aiadd, "transport", httpx.MockTransport(handler))
+    monkeypatch.setattr(settings, "outbound_private_targets", False)
+
+    assert (
+        client.put(
+            f"{API}/settings/ai",
+            json={"enabled": True, "provider": "openai-compatible", "url": url},
+            headers=alex,
+        ).status_code
+        == 422
+    )
+    m = client.post(
+        f"{API}/settings/ai/models",
+        json={"provider": "openai-compatible", "url": url},
+        headers=alex,
+    ).json()
+    assert m["models"] == [] and "private" in (m.get("error") or "")
+    t = client.post(
+        f"{API}/settings/ai/test",
+        json={"provider": "openai-compatible", "model": "canary-model", "url": url},
+        headers=alex,
+    ).json()
+    assert t["ok"] is False and "private" in t["detail"]
+    assert seen == []
+
+    monkeypatch.setattr(settings, "outbound_private_targets", True)
+    assert (
+        client.put(
+            f"{API}/settings/ai",
+            json={"enabled": True, "provider": "openai-compatible", "url": url},
+            headers=alex,
+        ).status_code
+        == 200
+    )
+    assert client.post(
+        f"{API}/settings/ai/models",
+        json={"provider": "openai-compatible", "url": url},
+        headers=alex,
+    ).json()["models"] == [{"id": "canary-model", "label": "canary-model"}]
+    assert (
+        client.post(
+            f"{API}/settings/ai/test",
+            json={"provider": "openai-compatible", "model": "canary-model", "url": url},
+            headers=alex,
+        ).json()["ok"]
+        is True
+    )
+
+
+def test_ai_endpoints_never_hit_loopback_sink_when_private_targets_off(client, alex, monkeypatch):
+    import socket
+    import threading
+
+    from slate import outbound
+    from slate.service import ai_settings, aiadd
+    from slate.settings import settings
+
+    hits = 0
+    stop = threading.Event()
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(8)
+    port = sock.getsockname()[1]
+
+    def serve() -> None:
+        nonlocal hits
+        sock.settimeout(0.1)
+        while not stop.is_set():
+            try:
+                conn, _ = sock.accept()
+            except OSError:
+                continue
+            hits += 1
+            conn.close()
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    try:
+        monkeypatch.setattr(ai_settings, "transport", None)
+        monkeypatch.setattr(aiadd, "transport", None)
+        monkeypatch.setattr(settings, "outbound_private_targets", False)
+
+        # Direct loopback URL is refused with 0 hits.
+        loopback = f"http://127.0.0.1:{port}"
+        m = client.post(
+            f"{API}/settings/ai/models",
+            json={"provider": "openai-compatible", "url": loopback},
+            headers=alex,
+        ).json()
+        assert m["models"] == [] and m.get("error")
+        tc = client.post(
+            f"{API}/settings/ai/test",
+            json={"provider": "openai-compatible", "model": "canary-model", "url": loopback},
+            headers=alex,
+        ).json()
+        assert tc["ok"] is False and tc["detail"]
+
+        # Public-looking hostname resolving to loopback is also refused with 0 hits.
+        monkeypatch.setattr(outbound, "_lookup", lambda _host: ["127.0.0.1"])
+        rebind = f"https://rebind.example.com:{port}"
+        m2 = client.post(
+            f"{API}/settings/ai/models",
+            json={"provider": "openai-compatible", "url": rebind},
+            headers=alex,
+        ).json()
+        assert m2["models"] == [] and "private address" in (m2.get("error") or "")
+        tc2 = client.post(
+            f"{API}/settings/ai/test",
+            json={"provider": "openai-compatible", "model": "canary-model", "url": rebind},
+            headers=alex,
+        ).json()
+        assert tc2["ok"] is False and "private address" in tc2["detail"]
+
+        assert hits == 0
+    finally:
+        stop.set()
+        sock.close()
+        t.join(timeout=2)
