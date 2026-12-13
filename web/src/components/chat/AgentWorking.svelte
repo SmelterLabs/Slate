@@ -4,18 +4,37 @@
   // "My Agent is working…" until the turn ends. Fed by the chat store's `turns`. A turn whose
   // lease ran out reads "My Agent stopped answering", with Clear for a person: the runner lost
   // the run, and Clear confirms it is over (a mention that waited goes back to the agent).
-  // A mention no runner took within two minutes reads "My Agent hasn't picked this up".
-  import { turnLine, type AgentTurn } from '../../lib/chat';
+  // A mention to an agent that has never connected reads "My Agent is not connected" right away.
+  import { untrack } from 'svelte';
+  import { agents } from '../../lib/agents.svelte';
+  import { chatTurnReadiness } from '../../lib/agent-readiness';
+  import type { AgentTurn } from '../../lib/chat';
   import { chat } from '../../lib/chat.svelte';
+  import { connections } from '../../lib/connection-data.svelte';
+  import { canManageConnections } from '../../lib/connections';
   import { board } from '../../lib/store.svelte';
   import Avatars from '../Avatars.svelte';
 
   let { turns, channel }: { turns: AgentTurn[]; channel: string } = $props();
 
+  const canWatchConnections = $derived(canManageConnections(board.me));
+  const waitingIds = $derived([...new Set(turns.filter((t) => t.state === 'waiting').map((t) => t.agent_id))]);
+
+  $effect(() => {
+    if (!canWatchConnections || !waitingIds.length) return;
+    const ids = waitingIds;
+    const stops = untrack(() => ids.map((id) => connections.watch(id)));
+    return () => {
+      for (const stop of stops) stop();
+    };
+  });
+
   const shown = $derived(
     turns.flatMap((t) => {
       const who = board.accounts[t.agent_id];
-      return who ? [{ t, who, line: turnLine(t, board.now) }] : [];
+      if (!who) return [];
+      const line = chatTurnReadiness(t, agents.entry(t.agent_id), connections.byAccount[t.agent_id], board.now);
+      return [{ t, who, line }];
     }),
   );
   const person = $derived(board.me?.account.kind === 'person');
@@ -36,6 +55,14 @@
               onclick={() => void chat.clearTurn(channel, t.thread_id, t.agent_id)}>Clear</button
             >
           {/if}
+        {:else if line === 'not-connected'}
+          <span title="{who.display_name} has no active connection yet. Check {who.display_name} on the Agents page."
+            >{who.display_name} is not connected</span
+          >
+        {:else if line === 'offline'}
+          <span title="{who.display_name}'s connection is offline. Check {who.display_name} on the Agents page."
+            >{who.display_name} is offline</span
+          >
         {:else if line === 'unpicked'}
           <span title="No runner has taken this. Check {who.display_name} on the Agents page.">{who.display_name} hasn't picked this up</span>
         {:else}

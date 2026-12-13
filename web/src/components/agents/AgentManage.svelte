@@ -6,6 +6,7 @@
   import { api, get, patch } from '../../lib/api';
   import { bars, shortDay, scopeText, limitText, sourceShare, type Usage } from '../../lib/agentkit';
   import { ago } from '../../lib/format';
+  import { eventTypeLabel } from '../../lib/history';
   import { board } from '../../lib/store.svelte';
   import type { Account } from '../../lib/types';
 
@@ -82,7 +83,7 @@
       <div class="axis muted"><span>{shortDay(usage.days[0].day)}</span><span>today</span></div>
       {#if usage.top_types.length}
         <p class="types muted">
-          Mostly: {#each usage.top_types.slice(0, 4) as t, i (t.type)}{i ? ', ' : ''}{t.type.replace(/[._]/g, ' ')}
+          Mostly: {#each usage.top_types.slice(0, 4) as t, i (t.type)}{i ? ', ' : ''}{eventTypeLabel(t.type)}
             ×{t.count}{/each}
         </p>
       {/if}
