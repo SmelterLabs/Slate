@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyLook, applyStyle, applyTheme, asStyle, schemeOf } from './theme';
+import { applyLook, applyStyle, applyTheme, asStyle, loadGlass, schemeOf } from './theme';
+
+vi.mock('../themes/glass', () => ({}));
 
 const root = () => document.documentElement.dataset;
 let systemLight = false;
@@ -29,8 +31,8 @@ describe('the board look', () => {
     expect(schemeOf('dark')).toBe('dark');
   });
 
-  it('draws Quiet glass only when picked, and remembers it for the first paint', () => {
-    applyStyle('glass');
+  it('draws Quiet glass only when picked, and remembers it for the first paint', async () => {
+    await applyStyle('glass');
     expect(root().style).toBe('glass');
     expect(localStorage.getItem('slate.style')).toBe('glass');
     applyStyle('classic');
@@ -38,8 +40,9 @@ describe('the board look', () => {
     expect(localStorage.getItem('slate.style')).toBeNull();
   });
 
-  it('takes theme and style from the account prefs; anything unknown is Classic', () => {
+  it('takes theme and style from the account prefs; anything unknown is Classic', async () => {
     applyLook({ theme: 'dark', style: 'glass' });
+    await loadGlass();
     expect([root().theme, root().style, root().scheme]).toEqual(['dark', 'glass', 'dark']);
     applyLook({});
     expect([root().theme, root().style]).toEqual([undefined, undefined]);
@@ -62,6 +65,6 @@ describe('the board look', () => {
     await first;
     expect(factory).toHaveBeenCalledTimes(1);
 
-    vi.doUnmock('../themes/glass');
+    vi.doMock('../themes/glass', () => ({}));
   });
 });
