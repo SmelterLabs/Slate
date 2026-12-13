@@ -30,6 +30,7 @@ WAITERS = 40  # well above the 15 connections a default pool would allow
 
 @pytest.fixture
 def server(tmp_path, monkeypatch) -> Iterator[tuple[str, dict, object]]:
+    monkeypatch.setenv("SLATE_MCP_TOOLS", "all")
     engine = make_engine(f"sqlite+pysqlite:///{(tmp_path / 'pool.db').as_posix()}")
     Base.metadata.create_all(engine)
     monkeypatch.setattr(slate_db, "SessionLocal", sessionmaker(bind=engine, expire_on_commit=False))
@@ -131,3 +132,72 @@ def test_waiting_requests_do_not_hold_connections(server):
         stop.set()
         for t in threads:
             t.join(timeout=20)
+
+
+def _mcp_call(
+    base: str, h: dict, tool: str, arguments: dict, *, timeout: float = 20
+) -> httpx.Response:
+    return httpx.post(
+        f"{base}/mcp",
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": tool, "arguments": arguments},
+        },
+        headers={
+            **h,
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+        },
+        timeout=timeout,
+    )
+
+
+def test_mcp_long_polls_do_not_exhaust_pool_or_threads(server):
+    base, h, engine = server
+    since = httpx.get(f"{base}{API}/checkin", headers=h).json()["next_since"]
+    responses: list[httpx.Response] = []
+    lock = threading.Lock()
+
+    def work_poll() -> None:
+        r = _mcp_call(base, h, "slate_work", {"action": "next", "params": {"wait": 4}})
+        with lock:
+            responses.append(r)
+
+    def checkin_poll() -> None:
+        r = _mcp_call(base, h, "slate_checkin", {"params": {"since": since, "wait": 4}})
+        with lock:
+            responses.append(r)
+
+    threads = [
+        threading.Thread(target=f) for f in (work_poll, checkin_poll) for _ in range(WAITERS // 2)
+    ]
+    for t in threads:
+        t.start()
+    try:
+        time.sleep(0.8)  # all 40 MCP long-polls are waiting on the event bus
+        assert engine.pool.checkedout() <= 5, engine.pool.status()
+
+        started = time.perf_counter()
+        r_rest = httpx.get(f"{base}{API}/work", headers=h, timeout=10)
+        rest_elapsed = time.perf_counter() - started
+        assert r_rest.status_code == 200, r_rest.text
+        assert rest_elapsed < 2.0, f"GET /api/v1/work took {rest_elapsed:.2f} s behind MCP waits"
+
+        started = time.perf_counter()
+        r_mcp = _mcp_call(base, h, "slate_account", {"action": "me"}, timeout=10)
+        mcp_elapsed = time.perf_counter() - started
+        assert r_mcp.status_code == 200, r_mcp.text
+        body = r_mcp.json()
+        assert not body["result"].get("isError"), body
+        assert mcp_elapsed < 2.0, f"slate_account me took {mcp_elapsed:.2f} s behind MCP waits"
+    finally:
+        for t in threads:
+            t.join(timeout=20)
+
+    assert len(responses) == WAITERS
+    for r in responses:
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert not body["result"].get("isError"), body
