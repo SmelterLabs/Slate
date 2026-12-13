@@ -86,7 +86,7 @@ READS = {
         "status_reason",
         "view",
     },
-    "slate.service.connections": {"view", "list_connections"},
+    "slate.service.connections": {"view", "list_connections", "readiness_for_agent"},
     "slate.service.collaboration": {"whiteboard_url", "project"},
     "slate.service.guests": {
         "workspace_agent",
