@@ -2037,11 +2037,11 @@ textarea.doc-title {
   font-size: var(--fs-sm);
 }
 .dd-suggestion del {
-  color: var(--danger, #c0392b);
+  color: var(--danger-ink);
   text-decoration: line-through;
 }
 .dd-suggestion ins {
-  color: var(--ok, #2e8b57);
+  color: var(--done-ink);
   text-decoration: none;
 }
 .dd-suggestion .primary.small {
@@ -2146,7 +2146,7 @@ textarea.doc-title {
   background: var(--raised);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-pop);
   z-index: 5;
 }
 .dd-people button {
@@ -2259,7 +2259,7 @@ textarea.doc-title {
 .rc-side {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  font-family: var(--mono, ui-monospace, monospace);
+  font-family: var(--mono);
   font-size: 12.5px;
   line-height: 1.5;
   max-height: 78vh;
@@ -2289,11 +2289,11 @@ textarea.doc-title {
 }
 .rc-row.del .left,
 .rc-row.change .left {
-  background: color-mix(in srgb, var(--danger, #c0392b) 14%, transparent);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
 }
 .rc-row.add .right,
 .rc-row.change .right {
-  background: color-mix(in srgb, var(--ok, #2e8b57) 14%, transparent);
+  background: color-mix(in srgb, var(--success) 14%, transparent);
 }
 .rc-cell.empty {
   background: repeating-linear-gradient(135deg, transparent 0 6px, var(--chip) 6px 7px);
@@ -2317,7 +2317,7 @@ textarea.doc-title {
   white-space: normal;
 }
 .rc-table del {
-  color: var(--danger, #c0392b);
+  color: var(--danger-ink);
   margin-right: 4px;
 }
 .rc-table ins {
@@ -2325,10 +2325,10 @@ textarea.doc-title {
   font-weight: 600;
 }
 .rc-table tr.added td {
-  background: color-mix(in srgb, var(--ok, #2e8b57) 14%, transparent);
+  background: color-mix(in srgb, var(--success) 14%, transparent);
 }
 .rc-table tr.removed td {
-  background: color-mix(in srgb, var(--danger, #c0392b) 12%, transparent);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
   color: var(--muted);
 }
 .rc-images {

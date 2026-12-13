@@ -189,7 +189,7 @@
     border-radius: 999px;
     border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
     background: color-mix(in srgb, var(--accent) 12%, var(--panel));
-    color: var(--ink);
+    color: var(--text);
     font-size: 12.5px;
     font-weight: 500;
     cursor: pointer;
@@ -249,7 +249,7 @@
     line-height: 1.45;
   }
   .upd-warn {
-    color: var(--warn, #b45309);
+    color: var(--review-ink);
   }
   .upd-notes {
     margin: 0;
@@ -263,7 +263,7 @@
     font-size: 12px;
     line-height: 1.45;
     white-space: pre-wrap;
-    color: var(--ink-2, var(--ink));
+    color: var(--muted);
   }
   .upd-actions {
     display: flex;
