@@ -5,6 +5,7 @@ written anywhere (no event row, no comment)."""
 from __future__ import annotations
 
 from contextlib import AsyncExitStack
+from datetime import timedelta
 
 import httpx
 from sqlalchemy import func, select
@@ -13,7 +14,7 @@ from conftest import API
 from run_proofs import remember, run_fields
 from slate import db as slate_db
 from slate import liveactivity
-from slate.models import Event, Source
+from slate.models import CommentRun, Event, Source, WorkLease, utcnow
 from slate.service import access, accounts, work
 from slate.service import items as item_service
 from slate.service import lists as list_service
@@ -221,3 +222,175 @@ def _headers(client, alex, account_id):
 
 def _me(client, alex):
     return client.get(f"{API}/me", headers=alex).json()["account"]["id"]
+
+
+def test_store_scopes_reads_by_run_id_and_clears_stale_approvals():
+    store = liveactivity.LiveActivity()
+    store.add("item", "acct", "run-1", ["step 1"])
+    store.set_approval(
+        "item",
+        "acct",
+        "run-1",
+        {"request_id": "req-1", "command": "rm -rf /tmp/x", "choices": ["once", "deny"]},
+    )
+
+    assert [line["text"] for line in store.lines("item", "acct", run_id="run-1")["lines"]] == [
+        "step 1"
+    ]
+    assert store.lines("item", "acct", run_id="run-1")["approval"]["request_id"] == "req-1"
+    assert store.lines("item", "acct", run_id="run-2") == {
+        "by": None,
+        "lines": [],
+        "approval": None,
+    }
+    assert [line["text"] for line in store.run_lines("item", "acct", run_id="run-1")] == ["step 1"]
+    assert store.run_lines("item", "acct", run_id="run-2") == []
+    assert store.pending_approval("item", "acct", "run-1", "req-1")["choices"] == ["once", "deny"]
+    assert store.pending_approval("item", "acct", "run-2", "req-1") is None
+    assert store.pending_approval("item", "acct", "run-1", "other") is None
+
+    # A new run posting lines drops any leftover approval from the previous run.
+    store.add("item", "acct", "run-2", ["step 2"])
+    assert store.lines("item", "acct", run_id="run-2")["approval"] is None
+    assert [line["text"] for line in store.lines("item", "acct", run_id="run-2")["lines"]] == [
+        "step 2"
+    ]
+    assert store.pending_approval("item", "acct", "run-1", "req-1") is None
+
+
+def test_get_activity_hides_mismatched_run_and_expired_lease(client, alex, todo, make_account):
+    liveactivity.live.reset()
+    agent, ah = make_account("agent")
+    task = _item(client, alex, todo["id"], "Check run scoping", assignees=["agent"])
+    taken = _take(client, ah, task["id"])
+    run_id = taken["lease"]["run_id"]
+
+    # Leftover state from an earlier run_id is never shown for the active lease.
+    liveactivity.live.add(task["id"], agent["id"], "old-run", ["stale line"])
+    liveactivity.live.set_approval(
+        task["id"],
+        agent["id"],
+        "old-run",
+        {"request_id": "stale-req", "command": "ls", "choices": ["once", "deny"]},
+    )
+    assert client.get(f"{API}/work/{task['id']}/activity", headers=alex).json() == {
+        "by": None,
+        "lines": [],
+        "approval": None,
+    }
+
+    # Posting lines for the active run clears the stale approval from the old run.
+    assert _say(client, ah, task["id"], "current run line").status_code == 204
+    got = client.get(f"{API}/work/{task['id']}/activity", headers=alex).json()
+    assert [line["text"] for line in got["lines"]] == ["current run line"]
+    assert got["approval"] is None
+    assert task["id"] not in liveactivity.live._approvals
+
+    # Once the lease expires (even before the scheduler runs), live activity returns empty.
+    with slate_db.SessionLocal() as s:
+        row = s.get(WorkLease, task["id"])
+        assert row is not None and row.run_id == run_id
+        row.until = utcnow() - timedelta(minutes=1)
+        s.commit()
+
+    assert client.get(f"{API}/work/{task['id']}/activity", headers=alex).json() == {
+        "by": None,
+        "lines": [],
+        "approval": None,
+    }
+
+
+def test_finish_ignores_stale_lines_from_previous_run_for_comment_run_log(
+    client, alex, todo, make_account
+):
+    liveactivity.live.reset()
+    agent, ah = make_account("agent")
+    task = _item(client, alex, todo["id"], "No stale run log", assignees=["agent"])
+    _take(client, ah, task["id"])
+
+    # Simulate stale lines left in memory from an earlier run by the same agent.
+    liveactivity.live.add(task["id"], agent["id"], "earlier-run-id", ["stale step"])
+
+    # Current run posts zero lines and finishes with a reply.
+    r = client.post(
+        f"{API}/work/{task['id']}/finish",
+        json=run_fields(
+            client, ah, task["id"], outcome="review", status="Ready", reply="Done quietly."
+        ),
+        headers=ah,
+    )
+    assert r.status_code == 200, r.text
+    comments = client.get(f"{API}/items/{task['id']}/comments", headers=alex).json()
+    assert len(comments) == 1
+    assert comments[0]["run_steps"] is None
+    with slate_db.SessionLocal() as s:
+        assert s.get(CommentRun, comments[0]["id"]) is None
+
+
+def test_lifecycle_boundaries_clear_runs_and_approvals(client, alex, todo, make_account):
+    liveactivity.live.reset()
+    agent, ah = make_account("agent")
+
+    def _seed(item_id: str, run_id: str) -> None:
+        liveactivity.live.add(item_id, agent["id"], run_id, ["working..."])
+        liveactivity.live.set_approval(
+            item_id,
+            agent["id"],
+            run_id,
+            {"request_id": f"req-{run_id}", "command": "echo hi", "choices": ["once", "deny"]},
+        )
+        assert item_id in liveactivity.live._runs and item_id in liveactivity.live._approvals
+
+    # 1. work._expire_lease (quarantine) clears both _runs and _approvals.
+    t1 = _item(client, alex, todo["id"], "Expire quarantine", assignees=["agent"])
+    run1 = _take(client, ah, t1["id"])["lease"]["run_id"]
+    _seed(t1["id"], run1)
+    with slate_db.SessionLocal() as s:
+        row = s.get(WorkLease, t1["id"])
+        assert row is not None
+        row.until = utcnow() - timedelta(minutes=5)
+        s.commit()
+        assert work.expire_leases(s, utcnow()) == 1
+    assert t1["id"] not in liveactivity.live._runs and t1["id"] not in liveactivity.live._approvals
+
+    # 2. Person clears expired badge (reports.report -> _person_clears_expired) clears live state.
+    _seed(t1["id"], run1)
+    r = client.post(
+        f"{API}/items/{t1['id']}/report",
+        json={"state": "idle", "comment": False},
+        headers=alex,
+    )
+    assert r.status_code == 200, r.text
+    assert t1["id"] not in liveactivity.live._runs and t1["id"] not in liveactivity.live._approvals
+
+    # 3. work._expire_lease -> _settle_ended (unassigned before expiry) clears live state.
+    t2 = _item(client, alex, todo["id"], "Expire settle ended", assignees=["agent"])
+    run2 = _take(client, ah, t2["id"])["lease"]["run_id"]
+    _seed(t2["id"], run2)
+    r = client.patch(f"{API}/items/{t2['id']}", json={"assignees": []}, headers=alex)
+    assert r.status_code == 200, r.text
+    with slate_db.SessionLocal() as s:
+        row = s.get(WorkLease, t2["id"])
+        assert row is not None
+        row.until = utcnow() - timedelta(minutes=5)
+        s.commit()
+        assert work.expire_leases(s, utcnow()) == 1
+    assert t2["id"] not in liveactivity.live._runs and t2["id"] not in liveactivity.live._approvals
+
+    # 4. work.reconcile clears live state.
+    t3 = _item(client, alex, todo["id"], "Reconcile", assignees=["agent"])
+    run3 = _take(client, ah, t3["id"])["lease"]["run_id"]
+    _seed(t3["id"], run3)
+    r = client.post(
+        f"{API}/work/{t3['id']}/reconcile",
+        json={"run_id": run3, "state": "stopped", "evidence": "runner confirmed exit"},
+        headers=ah,
+    )
+    assert r.status_code == 200, r.text
+    assert t3["id"] not in liveactivity.live._runs and t3["id"] not in liveactivity.live._approvals
+
+    # 5. work.take(new_turn=True) clears any leftover live state for the item.
+    t4 = _item(client, alex, todo["id"], "Fresh take", assignees=["agent"])
+    _seed(t4["id"], "leftover-run")
+    _take(client, ah, t4["id"])
+    assert t4["id"] not in liveactivity.live._runs and t4["id"] not in liveactivity.live._approvals
