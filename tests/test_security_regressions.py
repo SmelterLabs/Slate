@@ -157,6 +157,151 @@ def test_comment_level_caller_cannot_run_an_automation_on_the_item(client, alex,
     )
 
 
+def test_manual_automation_run_enforces_scope_and_caller_permissions(client, alex, world):
+    sec = _post(client, "/sections", {"name": "Shared", "audience": "work"}, alex)
+    guest_edit = _post(client, "/lists", {"section_id": sec["id"], "name": "GuestEdit"}, alex)
+    shared_view = _post(client, "/lists", {"section_id": sec["id"], "name": "SharedView"}, alex)
+    other_edit = _post(client, "/lists", {"section_id": sec["id"], "name": "OtherEdit"}, alex)
+    item_a = _post(client, "/items", {"list_id": guest_edit["id"], "title": "Task A"}, alex)
+    item_b = _post(client, "/items", {"list_id": guest_edit["id"], "title": "Task B"}, alex)
+
+    guest, gh = world["account"]("guest", "guest")
+    world["share"](guest["id"], "list", guest_edit["id"], "edit")
+    world["share"](guest["id"], "list", shared_view["id"], "view")
+    world["share"](guest["id"], "list", other_edit["id"], "edit")
+
+    # Owner-authored rules moving tasks into private Vault: one in scope, one on a view-only list,
+    # and one on another editable list (out of scope for GuestEdit items).
+    rule_in_scope = _rule(
+        client,
+        alex,
+        list_id=guest_edit["id"],
+        actions=[{"type": "move_list", "list_id": world["vault"]["id"]}],
+    ).json()
+    rule_view_only = _rule(
+        client,
+        alex,
+        list_id=shared_view["id"],
+        actions=[{"type": "move_list", "list_id": world["vault"]["id"]}],
+    ).json()
+    rule_other_list = _rule(
+        client,
+        alex,
+        list_id=other_edit["id"],
+        actions=[{"type": "add_tag", "tag": "wrong-scope"}],
+    ).json()
+
+    # 1. Authorized manual run by a non-admin works even on a fresh DB (lazy `slate` system actor),
+    #    and also primes the `slate` account for the privilege-escalation checks below.
+    rule_allowed = _rule(
+        client,
+        alex,
+        list_id=guest_edit["id"],
+        actions=[{"type": "add_tag", "tag": "ok-run"}],
+    ).json()
+    r_ok = client.post(
+        f"{API}/automations/{rule_allowed['id']}/run",
+        json={"item_id": item_b["id"]},
+        headers=gh,
+    )
+    assert r_ok.status_code == 200, r_ok.text
+    assert r_ok.json()["status"] == "ok"
+    assert "ok-run" in client.get(f"{API}/items/{item_b['id']}", headers=alex).json()["tags"]
+
+    # 2. In-scope rule cannot escalate to author's rights to move task into private Vault,
+    #    and must not leak Vault's existence or name.
+    r_a = client.post(
+        f"{API}/automations/{rule_in_scope['id']}/run",
+        json={"item_id": item_a["id"]},
+        headers=gh,
+    )
+    assert r_a.status_code == 200, r_a.text
+    assert r_a.json()["status"] == "failed"
+    assert r_a.json()["results"][0]["ok"] is False
+    assert "Vault" not in r_a.text
+    assert (
+        client.get(f"{API}/items/{item_a['id']}", headers=alex).json()["list_id"]
+        == guest_edit["id"]
+    )
+
+    # 3. Rule on a view-only list is forbidden even when targeting an item in an editable list.
+    r_b = client.post(
+        f"{API}/automations/{rule_view_only['id']}/run",
+        json={"item_id": item_b["id"]},
+        headers=gh,
+    )
+    assert r_b.status_code == 403, r_b.text
+    assert (
+        client.get(f"{API}/items/{item_b['id']}", headers=alex).json()["list_id"]
+        == guest_edit["id"]
+    )
+
+    # 4. Rule on another editable list cannot be run on an item outside its scope.
+    r_out = client.post(
+        f"{API}/automations/{rule_other_list['id']}/run",
+        json={"item_id": item_b["id"]},
+        headers=gh,
+    )
+    assert r_out.status_code == 422, r_out.text
+    assert (
+        "wrong-scope" not in client.get(f"{API}/items/{item_b['id']}", headers=alex).json()["tags"]
+    )
+
+
+def test_manual_automation_run_cannot_bypass_guest_steering_guard(client, alex, world):
+    agent = _post(
+        client,
+        "/accounts",
+        {"handle": "my-agent", "display_name": "My Agent", "kind": "agent"},
+        alex,
+    )
+    assert agent["role"] == "member"
+    guest, gh = world["account"]("guest", "guest")
+    world["share"](guest["id"], "list", world["todo"]["id"], "edit")
+
+    item = _post(
+        client,
+        "/items",
+        {
+            "list_id": world["todo"]["id"],
+            "title": "Agent task",
+            "assignees": ["my-agent"],
+            "due_at": "2030-01-01T09:00:00Z",
+        },
+        alex,
+    )
+    rule = _rule(
+        client,
+        alex,
+        list_id=world["todo"]["id"],
+        actions=[{"type": "set_due", "in_days": 0}],
+    ).json()
+
+    r = client.post(
+        f"{API}/automations/{rule['id']}/run",
+        json={"item_id": item["id"]},
+        headers=gh,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "failed"
+    assert r.json()["results"][0]["ok"] is False
+    assert "workspace's members" in r.json()["results"][0]["detail"]
+    assert "my-agent" not in r.text and "My Agent" not in r.text
+    after = client.get(f"{API}/items/{item['id']}", headers=alex).json()
+    assert after["due_at"].startswith("2030-01-01")
+
+    # Owner running the same rule still succeeds.
+    r_owner = client.post(
+        f"{API}/automations/{rule['id']}/run",
+        json={"item_id": item["id"]},
+        headers=alex,
+    )
+    assert r_owner.status_code == 200, r_owner.text
+    assert r_owner.json()["status"] == "ok"
+    after_owner = client.get(f"{API}/items/{item['id']}", headers=alex).json()
+    assert not after_owner["due_at"].startswith("2030-01-01")
+
+
 # --- The item cache never serves one caller's view to another ------------------------------
 
 
