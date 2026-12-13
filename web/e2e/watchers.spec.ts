@@ -16,6 +16,8 @@ async function watchersFlow(page: Page, title: string, shot: (name: string) => s
   await page.goto(`/#/list/${listId}?task=${item.id}`);
   const modal = page.getByRole('dialog', { name: title });
   await expect(modal).toBeVisible();
+  const activityTab = modal.locator('[data-stacked-tab="activity"]');
+  if (await activityTab.isVisible()) await activityTab.click();
   const eye = modal.locator('[data-watchers]');
   await eye.scrollIntoViewIfNeeded();
   await expect(eye).toHaveAttribute('aria-label', 'Watchers: 1, including you');
