@@ -894,8 +894,8 @@
     position: absolute;
     right: 0;
     bottom: 0;
-    width: 18px;
-    height: 18px;
+    width: 24px;
+    height: 24px;
     cursor: nwse-resize;
     z-index: 2;
     touch-action: none;
@@ -927,8 +927,8 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    right: calc(var(--tw-activity, 420px) - 5px);
-    width: 10px;
+    right: calc(var(--tw-activity, 420px) - 12px);
+    width: 24px;
     cursor: col-resize;
     z-index: 1;
     touch-action: none;
@@ -938,7 +938,7 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    left: 4px;
+    left: 11px;
     width: 2px;
     background: var(--accent);
     opacity: 0;
@@ -984,6 +984,7 @@
     border: 0;
     background: none;
     padding: 2px 4px;
+    min-height: 24px;
     border-radius: 4px;
     color: var(--text);
     overflow: hidden;
@@ -1002,6 +1003,7 @@
   .id {
     flex: 0 1 auto;
     min-width: 0;
+    min-height: 24px;
     overflow: hidden;
     text-overflow: ellipsis;
     margin-left: 6px;

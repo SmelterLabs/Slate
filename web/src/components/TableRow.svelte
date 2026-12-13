@@ -4,6 +4,7 @@
   // people and tags), so a few hundred rows stay cheap.
   import { blockedTitle, dueLabel, isOpen, isOverdue, openBlockers } from '../lib/format';
   import { priorityLabel } from '../lib/priority';
+  import { pointer } from '../lib/pointer.svelte';
   import { board } from '../lib/store.svelte';
   import type { Item, Priority } from '../lib/types';
   import { isClosed } from '../lib/views';
@@ -25,7 +26,8 @@
   const closed = $derived(isClosed(item));
   const overdue = $derived(isOverdue(item, board.now));
   const selected = $derived(board.selected.has(item.id));
-  let armed = $state(false);
+  let armed = $state(pointer.noHover);
+  const isArmed = $derived(armed || pointer.noHover);
   let menuOpen = $state(false);
   let editingTitle = $state(false);
   let titleDraft = $state('');
@@ -124,7 +126,7 @@
             editingTitle = true;
           }}><Icon name="edit" size={13} /></button
         >
-        <span class="t-more-slot">{#if armed}<CardMenu {item} bind:open={menuOpen} />{/if}</span>
+        <span class="t-more-slot">{#if isArmed}<CardMenu {item} bind:open={menuOpen} />{/if}</span>
       {/if}
     </div>
   </td>
@@ -133,7 +135,7 @@
       {#if c.kind === 'list'}
         <span class="muted">{list?.name ?? ''}</span>
       {:else if c.kind === 'status'}
-        {#if armed && list}
+        {#if isArmed && list}
           <select
             aria-label="Status"
             class="status-select"
@@ -153,7 +155,7 @@
         {/if}
       {:else if c.kind === 'due' || c.kind === 'start'}
         {@const v = c.kind === 'due' ? item.due_at : item.start_at}
-        {#if armed}
+        {#if isArmed}
           <DatePicker
             label={c.kind === 'due' ? 'Due' : 'Start'}
             value={v}
@@ -164,7 +166,7 @@
           <span class="due" class:overdue={c.kind === 'due' && overdue}>{dueLabel(v, board.now, c.kind === 'due' ? item.due_date_only : undefined)}</span>
         {/if}
       {:else if c.kind === 'priority'}
-        {#if armed}
+        {#if isArmed}
           <select
             aria-label="Priority"
             class="prio-{item.priority ?? 'none'}"
@@ -181,13 +183,13 @@
           <span class="prio-{item.priority ?? 'none'}">{item.priority ? priorityLabel(item.priority) : ''}</span>
         {/if}
       {:else if c.kind === 'assignees'}
-        {#if armed}
+        {#if isArmed}
           <AssigneePicker assignees={item.assignees} onchange={(handles) => save({ assignees: handles })} />
         {:else}
           <Avatars people={item.assignees} />
         {/if}
       {:else if c.kind === 'tags'}
-        {#if armed}
+        {#if isArmed}
           <TagEditor tags={item.tags} onchange={(tags) => save({ tags })} />
         {:else}
           {#each item.tags as t (t)}<TagPill name={t} />{/each}

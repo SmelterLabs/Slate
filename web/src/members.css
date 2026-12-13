@@ -377,6 +377,12 @@ input.switch:checked::after {
   border-color: var(--accent);
   color: var(--accent-ink);
 }
+@media (pointer: coarse) {
+  .share-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
 .level-banner {
   display: flex;
   align-items: center;
