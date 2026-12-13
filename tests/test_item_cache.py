@@ -175,3 +175,277 @@ def test_checkin_queue_comes_from_the_cache(client, alex, board):
     assert short["queue"] == [
         {"id": i["id"], "title": i["title"], "due_at": i["due_at"]} for i in full["queue"]
     ]
+
+
+def test_later_recomputes_on_clock_advance_and_lead_days_change(client, alex, todo, monkeypatch):
+    from datetime import timedelta
+
+    from slate.models import utcnow
+    from slate.service import items
+
+    t0 = utcnow()
+    monkeypatch.setattr(item_cache, "utcnow", lambda: t0)
+    monkeypatch.setattr(items, "utcnow", lambda: t0)
+
+    card = client.post(
+        f"{API}/items",
+        json={
+            "list_id": todo["id"],
+            "title": "Future task",
+            "due_at": (t0 + timedelta(days=15)).isoformat(),
+        },
+        headers=alex,
+    ).json()
+
+    # Warm whole-item and fields=id,later reads: due in 15 days > default 14 -> later=True.
+    first = client.get(f"{API}/items", params={"list_id": todo["id"]}, headers=alex).json()
+    assert first[0]["id"] == card["id"] and first[0]["later"] is True
+    first_f = client.get(
+        f"{API}/items", params={"list_id": todo["id"], "fields": "later,title"}, headers=alex
+    ).json()
+    assert first_f == [{"id": card["id"], "title": "Future task", "later": True}]
+
+    # Change lead_days preference to 20 -> later flips to False on cache hit.
+    r = client.patch(f"{API}/me/prefs", json={"lead_days": 20}, headers=alex)
+    assert r.status_code == 200, r.text
+    hits = item_cache.cache.hits
+    second = client.get(f"{API}/items", params={"list_id": todo["id"]}, headers=alex).json()
+    assert item_cache.cache.hits > hits
+    assert second[0]["later"] is False
+    second_f = client.get(
+        f"{API}/items", params={"list_id": todo["id"], "fields": "later,title"}, headers=alex
+    ).json()
+    assert second_f == [{"id": card["id"], "title": "Future task", "later": False}]
+
+    # Reset lead_days to 14 -> later=True again, then advance clock by 2 days -> later=False.
+    client.patch(f"{API}/me/prefs", json={"lead_days": 14}, headers=alex).raise_for_status()
+    assert (
+        client.get(f"{API}/items", params={"list_id": todo["id"]}, headers=alex).json()[0]["later"]
+        is True
+    )
+    t1 = t0 + timedelta(days=2)
+    monkeypatch.setattr(item_cache, "utcnow", lambda: t1)
+    monkeypatch.setattr(items, "utcnow", lambda: t1)
+    hits = item_cache.cache.hits
+    third = client.get(f"{API}/items", params={"list_id": todo["id"]}, headers=alex).json()
+    assert item_cache.cache.hits > hits
+    assert third[0]["later"] is False
+    third_f = client.get(
+        f"{API}/items", params={"list_id": todo["id"], "fields": "later,title"}, headers=alex
+    ).json()
+    assert third_f == [{"id": card["id"], "title": "Future task", "later": False}]
+
+
+def test_reference_list_items_are_never_later(client, alex, todo, monkeypatch):
+    from datetime import timedelta
+
+    from slate.models import utcnow
+    from slate.service import items
+
+    t0 = utcnow()
+    monkeypatch.setattr(item_cache, "utcnow", lambda: t0)
+    monkeypatch.setattr(items, "utcnow", lambda: t0)
+
+    ref_list = client.post(
+        f"{API}/lists",
+        json={"section_id": todo["section_id"], "name": "Reference", "reference": True},
+        headers=alex,
+    ).json()
+    card = client.post(
+        f"{API}/items",
+        json={
+            "list_id": ref_list["id"],
+            "title": "Ref item",
+            "due_at": (t0 + timedelta(days=30)).isoformat(),
+        },
+        headers=alex,
+    ).json()
+    assert card["later"] is False
+    # Warm and hit cache
+    for _ in range(2):
+        got = client.get(f"{API}/items", params={"list_id": ref_list["id"]}, headers=alex).json()
+        assert got[0]["id"] == card["id"] and got[0]["later"] is False
+
+
+def test_body_md_containing_later_false_is_preserved_when_later_is_true(
+    client, alex, todo, monkeypatch
+):
+    from datetime import timedelta
+
+    from slate.models import utcnow
+    from slate.service import items
+
+    t0 = utcnow()
+    monkeypatch.setattr(item_cache, "utcnow", lambda: t0)
+    monkeypatch.setattr(items, "utcnow", lambda: t0)
+
+    literal = 'example payload: {"later":false,"note":"keep me"}'
+    card = client.post(
+        f"{API}/items",
+        json={
+            "list_id": todo["id"],
+            "title": "Literal body",
+            "body_md": literal,
+            "due_at": (t0 + timedelta(days=30)).isoformat(),
+        },
+        headers=alex,
+    ).json()
+    assert card["later"] is True
+    assert card["body_md"] == literal
+
+    # Warm then read from cache (whole and fields=)
+    for _ in range(2):
+        got = client.get(f"{API}/items", params={"list_id": todo["id"]}, headers=alex).json()
+        assert got[0]["later"] is True
+        assert got[0]["body_md"] == literal
+        trimmed = client.get(
+            f"{API}/items",
+            params={"list_id": todo["id"], "fields": "later,body_md"},
+            headers=alex,
+        ).json()
+        assert trimmed == [{"id": card["id"], "body_md": literal, "later": True}]
+        assert list(trimmed[0]) == ["id", "body_md", "later"]
+
+
+def test_warm_whole_and_repeated_fields_reads_skip_json_loads(client, alex, todo, monkeypatch):
+    from datetime import timedelta
+
+    from slate.models import utcnow
+    from slate.service import items
+
+    t0 = utcnow()
+    monkeypatch.setattr(item_cache, "utcnow", lambda: t0)
+    monkeypatch.setattr(items, "utcnow", lambda: t0)
+
+    # Create both undated, later=False dated, and later=True dated items.
+    client.post(f"{API}/items", json={"list_id": todo["id"], "title": "Undated"}, headers=alex)
+    client.post(
+        f"{API}/items",
+        json={
+            "list_id": todo["id"],
+            "title": "Soon",
+            "due_at": (t0 + timedelta(days=2)).isoformat(),
+        },
+        headers=alex,
+    )
+    client.post(
+        f"{API}/items",
+        json={
+            "list_id": todo["id"],
+            "title": "Later",
+            "due_at": (t0 + timedelta(days=30)).isoformat(),
+        },
+        headers=alex,
+    )
+
+    # Warm whole-item cache and seed projections for two field sets.
+    whole_before = client.get(f"{API}/items", params={"list_id": todo["id"]}, headers=alex).json()
+    f1_before = client.get(
+        f"{API}/items",
+        params={"list_id": todo["id"], "fields": "due_at,title,status"},
+        headers=alex,
+    ).json()
+    f2_before = client.get(
+        f"{API}/items",
+        params={"list_id": todo["id"], "fields": "later,title"},
+        headers=alex,
+    ).json()
+
+    # Disable VERIFY so only the warm render path runs, then forbid json.loads during warm reads.
+    monkeypatch.setattr(item_cache, "VERIFY", False)
+    real_loads = item_cache.json.loads
+
+    def _forbid_loads(*args, **kwargs):
+        raise AssertionError("warm render should not call json.loads()")
+
+    monkeypatch.setattr(item_cache.json, "loads", _forbid_loads)
+
+    whole_resp = client.get(f"{API}/items", params={"list_id": todo["id"]}, headers=alex)
+    f1_resp = client.get(
+        f"{API}/items",
+        params={"list_id": todo["id"], "fields": "due_at,title,status"},
+        headers=alex,
+    )
+    f2_resp = client.get(
+        f"{API}/items",
+        params={"list_id": todo["id"], "fields": "later,title"},
+        headers=alex,
+    )
+    assert whole_resp.status_code == 200
+    assert f1_resp.status_code == 200
+    assert f2_resp.status_code == 200
+
+    whole_after = real_loads(whole_resp.content)
+    f1_after = real_loads(f1_resp.content)
+    f2_after = real_loads(f2_resp.content)
+    assert whole_after == whole_before
+    assert f1_after == f1_before
+    assert f2_after == f2_before
+    # Field order matches ItemOut order (id, title, status, due_at) regardless of query param order.
+    assert list(f1_after[0]) == ["id", "title", "status", "due_at"]
+    assert list(f2_after[0]) == ["id", "title", "later"]
+
+
+def test_projection_cache_is_bounded_per_entry(client, alex, todo):
+    card = client.post(
+        f"{API}/items", json={"list_id": todo["id"], "title": "Bounded"}, headers=alex
+    ).json()
+    field_sets = [
+        "title",
+        "title,status",
+        "title,priority",
+        "title,due_at",
+        "title,later",
+        "title,position",
+    ]
+    for fields in field_sets:
+        got = client.get(
+            f"{API}/items", params={"list_id": todo["id"], "fields": fields}, headers=alex
+        ).json()
+        expected_keys = {"id", *fields.split(",")}
+        assert set(got[0]) == expected_keys
+        assert got[0]["id"] == card["id"]
+
+    entry = item_cache.cache._entries[card["id"]]
+    assert len(entry.projections) <= item_cache.MAX_PROJECTIONS
+
+
+def test_restricted_caller_computes_later_and_fields_without_touching_cache(
+    client, alex, todo, monkeypatch
+):
+    from datetime import timedelta
+
+    from slate.models import utcnow
+    from slate.service import items
+
+    t0 = utcnow()
+    monkeypatch.setattr(item_cache, "utcnow", lambda: t0)
+    monkeypatch.setattr(items, "utcnow", lambda: t0)
+
+    card = client.post(
+        f"{API}/items",
+        json={
+            "list_id": todo["id"],
+            "title": "Scoped future",
+            "due_at": (t0 + timedelta(days=30)).isoformat(),
+        },
+        headers=alex,
+    ).json()
+    me = client.get(f"{API}/me", headers=alex).json()["account"]
+    tok = client.post(
+        f"{API}/accounts/{me['id']}/tokens",
+        json={"name": "scoped", "scopes": ["read"], "limit": {"list_ids": [todo["id"]]}},
+        headers=alex,
+    ).json()["token"]
+    scoped = {"Authorization": f"Bearer {tok}"}
+
+    item_cache.cache.clear()
+    hits_before = item_cache.cache.hits
+    got = client.get(
+        f"{API}/items",
+        params={"list_id": todo["id"], "fields": "later,title"},
+        headers=scoped,
+    ).json()
+    assert got == [{"id": card["id"], "title": "Scoped future", "later": True}]
+    assert item_cache.cache.hits == hits_before
+    assert item_cache.cache.stats()["items"] == 0

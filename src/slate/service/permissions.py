@@ -238,28 +238,34 @@ def set_private(
 
 
 def effective(session: Session, account_id: str) -> dict[str, Any]:
-    """What `account_id` can reach with an unlimited token: its role, and every section and
-    list with the level (`None` lists = everything)."""
+    """What `account_id` can reach: its role, and every section and list with the level
+    (`all: True` = everything). A limited token sees only its own scoped access."""
     account = get_account(session, account_id)
-    with access.unrestricted(session):
-        found = access.compute(session, account)
-        if found.lists is None:
-            return {
-                "account_id": account.id,
-                "role": _role(account),
-                "all": True,
-                "sections": {},
-                "lists": {},
-            }
+    caller = access.caller(session)
+    if caller is not None and caller.limited:
+        if caller.account_id != account.id:
+            raise Forbidden("only an admin or the account itself can see this")
+        found = caller
+    else:
+        with access.unrestricted(session):
+            found = access.compute(session, account)
+    if found.lists is None:
         return {
             "account_id": account.id,
             "role": _role(account),
-            "all": False,
-            "sections": {
-                sid: access.LEVEL_NAME[lvl] for sid, lvl in (found.sections or {}).items() if lvl
-            },
-            "lists": {lid: access.LEVEL_NAME[lvl] for lid, lvl in found.lists.items()},
+            "all": True,
+            "sections": {},
+            "lists": {},
         }
+    return {
+        "account_id": account.id,
+        "role": _role(account),
+        "all": False,
+        "sections": {
+            sid: access.LEVEL_NAME[lvl] for sid, lvl in (found.sections or {}).items() if lvl
+        },
+        "lists": {lid: access.LEVEL_NAME[lvl] for lid, lvl in found.lists.items()},
+    }
 
 
 def who_can_see(session: Session, scope_kind: str, scope_id: str) -> list[dict[str, Any]]:

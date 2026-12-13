@@ -5,10 +5,9 @@ from __future__ import annotations
 from functools import partial
 from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from slate.models import Account, AccountKind, ChatWake, Message, Role, utcnow
+from slate.models import Account, AccountKind, ChatWake, Message, Role
 from slate.service import access, chat, guests, turns
 from slate.service.core import Actor
 
@@ -53,80 +52,41 @@ def on_mentioned(
 ) -> None:
     """Wake every push agent among `handles` that may post in `ch`, unless the poster is an
     agent. One `message.mentioned_agent` event when anyone is woken or queued."""
-    if not handles:
-        return
-    poster = session.get(Account, actor.account_id)
-    if poster is None or poster.kind == AccountKind.agent:
-        return
-    agents = [
-        a
-        for a in session.scalars(
-            select(Account).where(
-                Account.handle.in_(handles),
-                Account.kind == AccountKind.agent,
-                Account.disabled_at.is_(None),
-            )
-        )
-        if (a.wake or "push") == "push"
-        and _chat_can_post(session, a, ch.key)
-        and _chat_reaches(poster, a, msg)
-    ]
-    if not agents:
-        return
-    agents.sort(key=lambda a: a.id)
     thread_key = msg.parent_id or ""
-    now = utcnow()
-    # Every read first: a query after the first row changes would flush it uncovered.
-    rows = {
-        r.account_id: r
-        for r in session.scalars(
-            select(ChatWake).where(
-                ChatWake.account_id.in_([a.id for a in agents]),
-                ChatWake.channel == ch.key,
-                ChatWake.thread_id == thread_key,
-            )
-        )
-    }
-    woken: list[str] = []
-    queued: list[str] = []
-    covers: list[ChatWake] = []
-    for a in agents:
-        row = rows.get(a.id)
-        if row is None:
-            row = ChatWake(
-                account_id=a.id,
-                channel=ch.key,
-                thread_id=thread_key,
-                message_id=msg.id,
-                since_id=msg.id,
-                created_at=now,
-            )
-            session.add(row)
-            woken.append(a.id)
-        elif turns.fold("chat", cx, row, ch.name, now, poster.handle):
-            # A live turn is open there: the mention joins it; the next take answers it if the
-            # run ends without having seen it.
-            if row.taken_id is not None and row.since_id <= row.taken_id:
-                row.since_id = msg.id
-            row.message_id = msg.id
-            queued.append(a.id)
-        else:
-            # Pending (or its run is gone, settled by fold): one turn answers the mentions.
-            row.message_id = msg.id
-            woken.append(a.id)
-        covers.append(row)
-    cx.record(
-        "message.mentioned_agent",
+
+    def _update(row: ChatWake, _poster: Account, joins: bool) -> None:
+        if joins and row.taken_id is not None and row.since_id <= row.taken_id:
+            row.since_id = msg.id
+        row.message_id = msg.id
+
+    turns.wake_mentioned(
+        "chat",
+        cx,
+        session,
+        handles,
+        ch.key,
+        ch.name,
+        thread_key,
+        can_wake=lambda poster, a: (
+            _chat_can_post(session, a, ch.key) and _chat_reaches(poster, a, msg)
+        ),
+        make_row=lambda a, _p, now: ChatWake(
+            account_id=a.id,
+            channel=ch.key,
+            thread_id=thread_key,
+            message_id=msg.id,
+            since_id=msg.id,
+            created_at=now,
+        ),
+        update_row=_update,
+        event_name="message.mentioned_agent",
         subject_id=msg.id,
         after={
             "channel": ch.key,
             "channel_name": ch.name,
             "thread_id": msg.parent_id,
             "message_id": msg.id,
-            "for": woken,
-            "queued": queued,
         },
-        covers=covers,
     )
 
 

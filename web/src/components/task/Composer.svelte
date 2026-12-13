@@ -243,7 +243,7 @@
       {/each}
     </select>
     <button class="send" disabled={!ready || sending} onclick={send}
-      ><Icon name="send" size={14} /> {ask ? `Ask ${askName}` : 'Comment'}</button
+      ><Icon name="send" size={14} /><span class="send-label">{ask ? `Ask ${askName}` : 'Comment'}</span></button
     >
   </div>
 </div>
@@ -274,8 +274,10 @@
   }
   .bar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 2px;
+    gap: 6px 2px;
+    min-width: 0;
   }
   .bar .icon {
     border: 0;
@@ -295,17 +297,17 @@
   }
   .ask {
     margin-left: auto;
+    margin-right: 4px;
     flex: 0 1 auto;
     min-width: 0;
+    max-width: 100%;
     font-size: 12px;
     padding: 4px 8px;
   }
-  .ask + .send {
-    margin-left: 6px;
-  }
   .send {
-    margin-left: auto;
-    flex: none;
+    flex: 0 1 auto;
+    max-width: 100%;
+    min-width: 0;
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -317,6 +319,20 @@
     font-weight: 600;
     white-space: nowrap;
     font-size: 13px;
+  }
+  .send :global(svg) {
+    flex: none;
+  }
+  .send-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  @media (pointer: coarse) {
+    .ask {
+      font-size: 16px;
+    }
   }
   .send:disabled {
     opacity: 0.45;

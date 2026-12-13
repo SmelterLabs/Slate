@@ -1,7 +1,7 @@
 // Phone and installed-app (PWA) checks: manifest, icons, service worker shell cache, and a
 // layout that fits a 390 px touch screen without sideways scrolling or iOS focus zoom.
 import { expect, test } from '@playwright/test';
-import { BASE_URL, seed, signedIn } from './support';
+import { api, BASE_URL, seed, signedIn } from './support';
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
@@ -101,4 +101,51 @@ test('fits a phone: no sideways page scroll, 16 px inputs, menus stay on screen'
   await expect(page.locator('.tw')).toBeVisible();
   const overflow = await page.locator('.tw-body').evaluate((el) => el.scrollWidth > el.clientWidth);
   expect(overflow).toBe(false);
+});
+
+test('table layout caps the pinned title column and keeps scrolling columns visible on a 390 px phone', async ({ page }) => {
+  const item = await api<{ id: string }>('POST', '/items', {
+    list_id: seed().listId,
+    title: 'Benchmark SQLite WAL checkpoint latency across mobile devices',
+    assignees: ['alex'],
+  });
+  await signedIn(page, `/#/list/${seed().listId}`);
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  const row = page.locator(`tr.t-row[data-item="${item.id}"]`);
+  await expect(row).toBeVisible();
+
+  const titleBox = (await row.locator('td.t-title').boundingBox())!;
+  expect(titleBox.width).toBeGreaterThanOrEqual(150);
+  expect(titleBox.width).toBeLessThanOrEqual(Math.ceil(390 * 0.52) + 2);
+
+  const statusBox = (await row.locator('td.t-status').boundingBox())!;
+  expect(statusBox.x).toBeLessThan(390);
+  expect(statusBox.x + statusBox.width).toBeLessThanOrEqual(390);
+
+  const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+  expect(pageWidth).toBeLessThanOrEqual(390);
+});
+
+test('composer send button stays inside the composer at 375 px mobile width', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 844 });
+  const item = await api<{ id: string }>('POST', '/items', {
+    list_id: seed().listId,
+    title: 'Mobile composer bounds',
+  });
+  await signedIn(page, `/#/list/${seed().listId}?task=${item.id}`);
+  const win = page.locator('.tw');
+  await expect(win.locator('.composer')).toBeVisible();
+
+  const ask = win.locator('.composer select.ask');
+  const options = await ask.locator('option').evaluateAll((els) =>
+    els.map((el) => (el as HTMLOptionElement).value).filter(Boolean),
+  );
+  if (options.length) {
+    await ask.selectOption(options[0]);
+  }
+
+  const composerBox = (await win.locator('.composer').boundingBox())!;
+  const sendBox = (await win.locator('.composer .send').boundingBox())!;
+  expect(sendBox.x).toBeGreaterThanOrEqual(composerBox.x - 1);
+  expect(sendBox.x + sendBox.width).toBeLessThanOrEqual(composerBox.x + composerBox.width + 1);
 });

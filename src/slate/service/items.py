@@ -517,6 +517,7 @@ def item_detail(session: Session, item_id: str) -> dict[str, Any]:
 
 
 _ITEM_STATUS = aliased(Status, name="item_status")  # built once; aliasing is not free
+_ = (_ITEM_STATUS.id, _ITEM_STATUS.kind)
 
 
 def query_items(

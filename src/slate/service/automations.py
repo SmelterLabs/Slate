@@ -808,7 +808,8 @@ def _in_scope(rule: Automation, item: Item, section_of: Mapping[str, str]) -> bo
 def system_actor_for(session: Session, rule: Automation) -> Actor:
     from slate.service.due import system_actor
 
-    base = system_actor(session)
+    with access.unrestricted(session):
+        base = system_actor(session)
     return Actor(
         account_id=base.account_id, source=base.source, session_ref=SESSION_PREFIX + rule.id
     )
@@ -888,13 +889,16 @@ def run_rule(
     event: Event | None = None,
     triggered_by: str | None = None,
     send: Sender | None = None,
+    caller_rights: bool = False,
 ) -> AutomationRun:
     """Run every action of `rule` on `item` and log the run. Each action is its own change.
 
-    The rule acts with its author's rights as they are now, not as they were when it was saved:
-    a disabled author, or one who can no longer see the task (a removed share, a private list
-    inside the rule's section), gets no payload and no change, only a logged refusal; each
-    action is checked as the author would be (`apply_change` reads the bound access).
+    Background runs act with the rule's author's rights as they are now, not as they were when
+    it was saved: a disabled author, or one who can no longer see the task (a removed share, a
+    private list inside the rule's section), gets no payload and no change, only a logged
+    refusal; each action is checked as the author would be (`apply_change` reads the bound
+    access). Manual runs (`caller_rights=True`) run under the caller's active access instead of
+    escalating to the author's rights.
     """
     actor = system_actor_for(session, rule)
     handle = (
@@ -903,14 +907,23 @@ def run_rule(
         else None
     )
     results: list[dict[str, Any]] = []
-    author = session.get(Account, rule.created_by)
-    if author is None or author.disabled_at is not None:
-        refusal = "the rule's author is no longer an enabled account"
-    else:
+    if caller_rights:
         refusal = None
-    with access.reading_as(session, author) if refusal is None else nullcontext() as rights:
+        rights_ctx = nullcontext(access.current(session))
+    else:
+        author = session.get(Account, rule.created_by)
+        if author is None or author.disabled_at is not None:
+            refusal = "the rule's author is no longer an enabled account"
+        else:
+            refusal = None
+        rights_ctx = access.reading_as(session, author) if refusal is None else nullcontext()
+    with rights_ctx as rights:
         if rights is not None and rights.list_level(item.list_id) < access.VIEW:
-            refusal = "the rule's author can no longer see this task"
+            refusal = (
+                "the caller cannot see this task"
+                if caller_rights
+                else "the rule's author can no longer see this task"
+            )
         for action in rule.actions_json or []:
             kind = action["type"]
             if refusal is not None:
@@ -966,13 +979,21 @@ def run_now(
     session: Session, actor: Actor, automation_id: str, *, item_id: str, send: Sender | None = None
 ) -> AutomationRun:
     """Run a rule's actions on one item now, skipping its trigger and conditions. The changes
-    are the automation's (system actor); the run log names `actor` as who triggered it."""
+    are the automation's (system actor); the run log names `actor` as who triggered it.
+    Requires edit access on both the rule's scope and the item's list, verifies the item is in
+    the rule's scope, and executes under the caller's active access."""
     rule = get_automation(session, automation_id)
     item = items_svc.get_item(session, item_id)
     if item.archived_at is not None:
         raise Invalid("the item is archived")
+    access.check_scope(session, rule.list_id, rule.section_id, "automations")
     access.require_list_level(session, item.list_id, access.EDIT, "run automations on this task")
-    return run_rule(session, rule, item, triggered_by=actor.account_id, send=send)
+    lst = session.get(List, item.list_id)
+    if not _in_scope(rule, item, {lst.id: lst.section_id} if lst is not None else {}):
+        raise Invalid("the item is outside this automation's scope")
+    return run_rule(
+        session, rule, item, triggered_by=actor.account_id, send=send, caller_rights=True
+    )
 
 
 TIMEOUT_SECONDS = 5.0

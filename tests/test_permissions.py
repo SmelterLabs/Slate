@@ -422,3 +422,87 @@ def test_docs_follow_their_top_page_place(client, alex, world, db):
     evs = [event_payload(e) for e in db.scalars(select(Event).where(Event.type.like("doc.%")))]
     heard = {e["subject_id"] for e in evs if gate.allows(db, e)}
     assert heard == {in_clients["id"], sub["id"]}
+
+
+def test_account_access_enforces_token_limits(client, alex, world):
+    """A limited token querying GET /accounts/{id}/access or the MCP access tool sees only
+    its own scoped lists/sections at its capped level, never out-of-scope IDs."""
+    from slate.mcp_server import LocalBackend
+    from slate.mcp_tools import TOOLS
+
+    # Make Work private and share its Clients list with member1 at view; Personal/Todo stays public.
+    r = client.patch(f"{API}/sections/{world['work']['id']}", json={"private": True}, headers=alex)
+    assert r.status_code == 200, r.text
+    member, _ = world["account"]("member1", "member")
+    share(client, alex, member["id"], "list", world["clients"]["id"], "view")
+
+    # Mint a read-scoped token limited to Todo only.
+    tok = world["post"](
+        f"/accounts/{member['id']}/tokens",
+        {"scopes": ["read"], "limit": {"list_ids": [world["todo"]["id"]]}},
+    )
+    limited_h = {"Authorization": f"Bearer {tok['token']}"}
+
+    # REST: only Todo at capped 'view' level; private shared Clients and all sections absent.
+    r = client.get(f"{API}/accounts/{member['id']}/access", headers=limited_h)
+    assert r.status_code == 200, r.text
+    acc = r.json()
+    assert acc["all"] is False
+    assert acc["lists"] == {world["todo"]["id"]: "view"}
+    assert world["clients"]["id"] not in acc["lists"]
+    assert acc["sections"] == {}
+
+    # MCP access tool: shares the same scoped enforcement.
+    spec = TOOLS["slate_account"]
+    action = spec.actions["access"]
+    params = action.params.model_validate({"account_id": member["id"]})
+    mcp_acc = LocalBackend(tok["token"])._run(spec, "access", params, None)
+    assert mcp_acc["all"] is False
+    assert mcp_acc["lists"] == {world["todo"]["id"]: "view"}
+    assert world["clients"]["id"] not in mcp_acc["lists"]
+    assert mcp_acc["sections"] == {}
+
+    # Section-limited token: sees only that section and its lists at the capped level.
+    sec_tok = world["post"](
+        f"/accounts/{member['id']}/tokens",
+        {
+            "scopes": ["write"],
+            "limit": {"section_ids": [world["personal"]["id"]], "level": "comment"},
+        },
+    )
+    sec_h = {"Authorization": f"Bearer {sec_tok['token']}"}
+    r = client.get(f"{API}/accounts/{member['id']}/access", headers=sec_h)
+    assert r.status_code == 200, r.text
+    sec_acc = r.json()
+    assert sec_acc["all"] is False
+    assert sec_acc["sections"] == {world["personal"]["id"]: "comment"}
+    assert sec_acc["lists"] == {world["todo"]["id"]: "comment"}
+
+    # Owner with a limited token: cannot query another account, and own access is scoped.
+    owner_id = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
+    owner_limited_tok = world["post"](
+        f"/accounts/{owner_id}/tokens",
+        {"scopes": ["admin"], "limit": {"list_ids": [world["todo"]["id"]]}},
+    )
+    owner_limited_h = {"Authorization": f"Bearer {owner_limited_tok['token']}"}
+    assert (
+        client.get(f"{API}/accounts/{member['id']}/access", headers=owner_limited_h).status_code
+        == 403
+    )
+    r = client.get(f"{API}/accounts/{owner_id}/access", headers=owner_limited_h)
+    assert r.status_code == 200, r.text
+    owner_acc = r.json()
+    assert owner_acc["all"] is False
+    assert owner_acc["lists"] == {world["todo"]["id"]: "edit"}
+    assert owner_acc["sections"] == {}
+
+    # Unlimited admin token querying member still sees member's full unrestricted access.
+    r = client.get(f"{API}/accounts/{member['id']}/access", headers=alex)
+    assert r.status_code == 200, r.text
+    full_member_acc = r.json()
+    assert full_member_acc["all"] is False
+    assert full_member_acc["sections"] == {world["personal"]["id"]: "edit"}
+    assert full_member_acc["lists"] == {
+        world["todo"]["id"]: "edit",
+        world["clients"]["id"]: "view",
+    }

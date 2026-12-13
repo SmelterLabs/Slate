@@ -440,7 +440,7 @@ input.switch:checked::after {
   border: 0;
   border-radius: var(--radius-pill);
   background: var(--accent-fill);
-  color: #fff;
+  color: var(--on-accent-fill);
   font-weight: 600;
   box-shadow: var(--shadow-md);
 }

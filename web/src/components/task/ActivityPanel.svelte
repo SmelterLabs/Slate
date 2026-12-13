@@ -568,7 +568,11 @@
             </button>
           {/if}
         </div>
-        {#if liveApproval}<InlineApprovalCard itemId={item.id} approval={liveApproval} />{/if}
+        {#if liveApproval}
+          {#key `${item.id}:${liveApproval.request_id}`}
+            <InlineApprovalCard itemId={item.id} approval={liveApproval} />
+          {/key}
+        {/if}
         {#if liveLines.length}<LiveActivity lines={liveLines} />{/if}
       </div>
     {/if}

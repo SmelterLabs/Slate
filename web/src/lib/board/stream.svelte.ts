@@ -102,6 +102,7 @@ export class BoardStream extends BoardLoad {
     clearDrafts();
     this.token = null;
     this.me = null;
+    this.authenticated = false;
     this.ready = false;
     this.#stop();
     this.runRequested = {};
@@ -127,15 +128,23 @@ export class BoardStream extends BoardLoad {
       // committed from here on reaches the buffer. A drop before that scheduled a retry.
       if (!(await this.#connect())) return;
       if (gen !== this.#startGen) return;
-      const me = await get<Me>('/me');
+      const accountsGen = this.beginAccountsLoad();
+      const loadMe = get<Me>('/me').then((me) => {
+        if (gen !== this.#startGen) return;
+        this.me = me;
+        setWorkspaceTimezone(me.timezone);
+        applyLook(me.prefs ?? {});
+        void this.adoptLocalPrefs();
+        if (this.viewId) this.rememberView(this.selection, this.viewId);
+        if (!this.authenticated) {
+          this.authenticated = true;
+          flushSync();
+        }
+        if (me.scopes.includes('admin')) void this.loadAdminAccounts(accountsGen);
+      });
+      await Promise.all([loadMe, this.loadAll(accountsGen)]);
       if (gen !== this.#startGen) return;
-      this.me = me;
-      setWorkspaceTimezone(me.timezone);
-      applyLook(me.prefs ?? {});
-      void this.adoptLocalPrefs();
-      if (this.viewId) this.rememberView(this.selection, this.viewId);
-      await this.loadAll();
-      if (gen !== this.#startGen) return;
+      this.seedAccounts();
       const buffered = this.#buffer ?? [];
       this.#buffer = null;
       for (const ev of buffered) this.#apply(ev);
@@ -172,6 +181,8 @@ export class BoardStream extends BoardLoad {
    * server refuses never opens, so nothing else would notice the 401). signOut cancels it. */
   #retryStart() {
     this.#startGen++; // a start still in flight gives up at its next await
+    this.cancelLoads();
+    if (!this.ready) this.authenticated = false;
     this.#buffer = null;
     // The buffer is gone but the cursor already moved past what it held (and a pull to refresh
     // closed the old stream before it): with no cursor, the retry is always a full start.
@@ -193,6 +204,7 @@ export class BoardStream extends BoardLoad {
 
   #stop() {
     this.#startGen++;
+    this.cancelLoads();
     this.#source?.close();
     this.#source = null;
     clearTimeout(this.#retryTimer);

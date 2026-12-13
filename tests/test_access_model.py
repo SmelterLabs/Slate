@@ -599,3 +599,212 @@ def test_who_can_see_agrees_with_each_accounts_own_access(client, alex, world, d
             found = access.compute(db, account)
             want = found.list_level(ref) if kind == "list" else found.section_level(ref)
             assert got.get(account.id, 0) == want, (kind, ref, account.handle)
+
+
+# --- Cached read_criteria by referenced tables ------------------------------------------------
+
+
+def test_read_criteria_skips_unrelated_tables_and_caches_per_table(
+    client, alex, world, db, monkeypatch
+):
+    from sqlalchemy import event, select
+
+    from slate.models import Account, Doc, Item, Tag
+    from slate.service import access
+
+    client.patch(f"{API}/sections/{world['work']['id']}", json={"private": True}, headers=alex)
+    guest, _ = world["account"]("guest_cache", "guest")
+    share(client, alex, guest["id"], "list", world["todo"]["id"], "view")
+    assert client.post(f"{API}/tags", json={"name": "alpha"}, headers=alex).status_code == 201
+
+    guest_acc = access.compute(db, db.get(Account, guest["id"]))
+    access.attach(db, guest_acc)
+
+    visible_docs_calls = 0
+    real_visible_docs = access._visible_docs
+
+    def spy_visible_docs(*args, **kwargs):
+        nonlocal visible_docs_calls
+        visible_docs_calls += 1
+        return real_visible_docs(*args, **kwargs)
+
+    monkeypatch.setattr(access, "_visible_docs", spy_visible_docs)
+
+    seen_opts: list[tuple] = []
+
+    def record_opts(state):
+        if state.is_select:
+            seen_opts.append(getattr(state.statement, "_with_options", ()))
+
+    event.listen(db, "do_orm_execute", record_opts)
+    try:
+        tags = db.scalars(select(Tag)).all()
+        assert [t.name for t in tags] == ["alpha"]
+        assert seen_opts[-1] == ()
+        assert visible_docs_calls == 0
+
+        items1 = db.scalars(select(Item)).all()
+        opts1 = seen_opts[-1]
+        items2 = db.scalars(select(Item)).all()
+        opts2 = seen_opts[-1]
+        assert [i.id for i in items1] == [world["milk"]["id"]]
+        assert [i.id for i in items2] == [world["milk"]["id"]]
+        assert len(opts1) == 1
+        assert opts1[0] is opts2[0]
+        assert visible_docs_calls == 0
+
+        db.scalars(select(Doc)).all()
+        db.scalars(select(Doc)).all()
+        assert visible_docs_calls == 1
+    finally:
+        event.remove(db, "do_orm_execute", record_opts)
+
+
+def test_read_criteria_filters_joins_subqueries_ctes_aliases_and_get(client, alex, world, db):
+    from sqlalchemy import select
+    from sqlalchemy.orm import aliased
+
+    from slate.models import Account, Item, ItemTag, Tag
+    from slate.service import access
+
+    client.patch(f"{API}/sections/{world['work']['id']}", json={"private": True}, headers=alex)
+    guest, _ = world["account"]("guest_shapes", "guest")
+    share(client, alex, guest["id"], "list", world["todo"]["id"], "view")
+
+    t_vis = client.post(f"{API}/tags", json={"name": "vis-tag"}, headers=alex).json()
+    t_hid = client.post(f"{API}/tags", json={"name": "hid-tag"}, headers=alex).json()
+    assert (
+        client.patch(
+            f"{API}/items/{world['milk']['id']}", json={"tags": ["vis-tag"]}, headers=alex
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch(
+            f"{API}/items/{world['renewal']['id']}", json={"tags": ["hid-tag"]}, headers=alex
+        ).status_code
+        == 200
+    )
+
+    guest_acc = access.compute(db, db.get(Account, guest["id"]))
+    access.attach(db, guest_acc)
+
+    item_alias = aliased(Item)
+    assert [i.id for i in db.scalars(select(item_alias)).all()] == [world["milk"]["id"]]
+
+    joined = db.scalars(select(Tag).join(ItemTag, Tag.id == ItemTag.tag_id)).all()
+    assert [t.name for t in joined] == ["vis-tag"]
+
+    subq = db.scalars(select(Tag).where(Tag.id.in_(select(ItemTag.tag_id)))).all()
+    assert [t.name for t in subq] == ["vis-tag"]
+
+    cte = select(ItemTag.item_id).cte("tagged_items")
+    cte_items = db.scalars(select(Item).where(Item.id.in_(select(cte.c.item_id)))).all()
+    assert [i.id for i in cte_items] == [world["milk"]["id"]]
+
+    db.expire_all()
+    assert db.get(Item, world["milk"]["id"]) is not None
+    assert db.get(Item, world["renewal"]["id"]) is None
+    assert db.get(Tag, t_vis["id"]) is not None
+    assert db.get(Tag, t_hid["id"]) is not None
+
+
+def test_read_criteria_respects_unrestricted_reading_as_pop_and_slate_unfiltered(
+    client, alex, world, db
+):
+    from sqlalchemy import select
+
+    from slate.models import Account, Item, View
+    from slate.service import access
+
+    client.patch(f"{API}/sections/{world['work']['id']}", json={"private": True}, headers=alex)
+    guest1, _ = world["account"]("guest_ctx1", "guest")
+    guest2, _ = world["account"]("guest_ctx2", "guest")
+    share(client, alex, guest1["id"], "list", world["todo"]["id"], "view")
+    share(client, alex, guest2["id"], "list", world["clients"]["id"], "view")
+
+    private_view = _view(client, alex, name="Alex private", shared=False)
+
+    acc1 = access.compute(db, db.get(Account, guest1["id"]))
+    guest2_row = db.get(Account, guest2["id"])
+    access.attach(db, acc1)
+
+    both_ids = {world["milk"]["id"], world["renewal"]["id"]}
+    assert {i.id for i in db.scalars(select(Item)).all()} == {world["milk"]["id"]}
+
+    with access.unrestricted(db):
+        assert {i.id for i in db.scalars(select(Item)).all()} == both_ids
+    assert {i.id for i in db.scalars(select(Item)).all()} == {world["milk"]["id"]}
+
+    with access.reading_as(db, guest2_row):
+        assert {i.id for i in db.scalars(select(Item)).all()} == {world["renewal"]["id"]}
+    assert {i.id for i in db.scalars(select(Item)).all()} == {world["milk"]["id"]}
+
+    # Direct session.info.pop(ACCESS_KEY, None) (service/reminders.py) takes effect immediately.
+    db.info.pop(access.ACCESS_KEY, None)
+    assert {i.id for i in db.scalars(select(Item)).all()} == both_ids
+
+    # slate_unfiltered bypasses restricted criteria while keeping bound view/event criteria.
+    access.attach(db, acc1)
+    unfiltered_items = db.scalars(select(Item).execution_options(slate_unfiltered=True)).all()
+    assert {i.id for i in unfiltered_items} == both_ids
+    unfiltered_views = db.scalars(select(View).execution_options(slate_unfiltered=True)).all()
+    assert private_view["id"] not in {v.id for v in unfiltered_views}
+
+
+def test_read_criteria_fallback_with_loader_options_and_compiled_cache_reuse(
+    client, alex, world, db
+):
+    from sqlalchemy import event, select
+    from sqlalchemy.orm import undefer
+
+    from slate.models import Account, Doc, Item
+    from slate.service import access
+
+    client.patch(f"{API}/sections/{world['work']['id']}", json={"private": True}, headers=alex)
+    guest1, _ = world["account"]("guest_cc1", "guest")
+    guest2, _ = world["account"]("guest_cc2", "guest")
+    share(client, alex, guest1["id"], "list", world["todo"]["id"], "view")
+    share(client, alex, guest2["id"], "list", world["clients"]["id"], "view")
+
+    doc_vis = client.post(
+        f"{API}/docs",
+        json={"title": "Visible", "body_md": "ok\n", "list_id": world["todo"]["id"]},
+        headers=alex,
+    ).json()
+    doc_hid = client.post(
+        f"{API}/docs",
+        json={"title": "Hidden", "body_md": "secret\n", "list_id": world["clients"]["id"]},
+        headers=alex,
+    ).json()
+
+    acc1 = access.compute(db, db.get(Account, guest1["id"]))
+    acc2 = access.compute(db, db.get(Account, guest2["id"]))
+
+    # Loader options trigger fallback to all cached criteria.
+    seen_counts: list[int] = []
+
+    def count_opts(state):
+        if state.is_select:
+            seen_counts.append(len(getattr(state.statement, "_with_options", ())))
+
+    access.attach(db, acc1)
+    event.listen(db, "do_orm_execute", count_opts)
+    try:
+        docs = db.scalars(select(Doc).options(undefer(Doc.body_md))).all()
+        assert [d.id for d in docs] == [doc_vis["id"]]
+        assert doc_hid["id"] not in {d.id for d in docs}
+        # 1 undefer + 3 bound (non-admin) + all restricted (including guest) criteria.
+        assert seen_counts[-1] > 10
+    finally:
+        event.remove(db, "do_orm_execute", count_opts)
+
+    # SQLAlchemy compiled statement cache stays shared across different restricted callers.
+    compiled_cache = db.get_bind()._compiled_cache
+    access.attach(db, acc1)
+    assert [i.id for i in db.scalars(select(Item)).all()] == [world["milk"]["id"]]
+    before = len(compiled_cache)
+
+    access.attach(db, acc2)
+    assert [i.id for i in db.scalars(select(Item)).all()] == [world["renewal"]["id"]]
+    assert len(compiled_cache) == before

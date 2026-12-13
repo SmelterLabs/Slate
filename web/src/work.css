@@ -299,17 +299,17 @@
   white-space: nowrap;
 }
 .hit-closed {
-  background: color-mix(in srgb, var(--kind-done, #30a46c) 16%, transparent);
-  color: var(--kind-done, #30a46c);
+  background: color-mix(in srgb, var(--success) 16%, transparent);
+  color: var(--done-ink);
 }
 .hit-archived {
-  background: color-mix(in srgb, #d97706 16%, transparent);
-  color: #b45309;
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
+  color: var(--review-ink);
 }
 .hit-id {
   background: var(--accent-soft);
-  color: var(--accent-ink, var(--accent));
-  font-family: var(--mono, ui-monospace, monospace);
+  color: var(--accent-ink);
+  font-family: var(--mono);
   font-size: var(--fs-xs);
 }
 .hit-status {
