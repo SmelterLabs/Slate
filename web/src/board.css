@@ -1290,15 +1290,58 @@ input[type='checkbox'][role='switch']:checked::after {
   margin-left: 4px;
 }
 
-/* --- phone: same look, bigger targets --- */
+/* --- phone: single horizontally scrollable row with 40px targets --- */
 @media (max-width: 760px) {
+  .toolbar.cu-bar {
+    flex-wrap: nowrap;
+    gap: 6px;
+    row-gap: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .toolbar.cu-bar::-webkit-scrollbar {
+    display: none;
+  }
   .toolbar.cu-bar .chip-btn,
   .toolbar.cu-bar .dd-btn.chip-btn,
   .toolbar.cu-bar .search-box,
   .toolbar.cu-bar .add-task {
     height: auto;
     min-height: 40px;
+    flex-shrink: 0;
+    white-space: nowrap;
   }
+  .toolbar.cu-bar .add-task {
+    margin-left: 0;
+  }
+}
+
+.cz-section-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.cz-section-chip[aria-pressed='true'] {
+  border-color: var(--chip);
+  background: color-mix(in srgb, var(--chip) 20%, var(--panel));
+  font-weight: 600;
+}
+.cz-section-chip .cz-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--chip);
+}
+.cz-section-chip .cz-tick {
+  color: var(--chip);
+  font-weight: 700;
 }
 
 /* --- section colour: worn on cards and list rows when a section has one --- */

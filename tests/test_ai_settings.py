@@ -259,6 +259,8 @@ def test_discover_models_across_providers(client, alex, monkeypatch, secret_key)
     )
     assert r3.json()["models"] == [{"id": "gemini-2.5-flash", "label": "Gemini 2.5 Flash"}]
 
+    monkeypatch.setattr(settings, "outbound_private_targets", True)
+
     r4 = client.post(
         f"{API}/settings/ai/models",
         json={"provider": "ollama", "url": "http://localhost:11434"},
@@ -347,6 +349,8 @@ def test_ai_add_dispatches_openai_gemini_and_cli_bridge(
     assert r.json()["title"] == "Call dentist"
 
     # 3. Claude CLI via host bridge
+    monkeypatch.setattr(settings, "outbound_private_targets", True)
+
     def bridge_handler(req: httpx.Request) -> httpx.Response:
         assert str(req.url) == "http://host.docker.internal:11435/complete"
         payload = json.loads(req.content.decode())
@@ -421,6 +425,7 @@ def test_backup_provider_failover_and_claude_picker_models(
             )
         return httpx.Response(404)
 
+    monkeypatch.setattr(settings, "outbound_private_targets", True)
     monkeypatch.setattr(aiadd, "transport", httpx.MockTransport(failover_handler))
     res = client.put(
         f"{API}/settings/ai",
@@ -549,7 +554,7 @@ def test_an_ai_address_carries_no_login_and_events_keep_only_its_host(
         json={
             "enabled": True,
             "provider": "ollama",
-            "url": "http://ai.example.com:11434/v1/secret-path",
+            "url": "https://ai.example.com:11434/v1/secret-path",
         },
         headers=alex,
     )
@@ -557,3 +562,110 @@ def test_an_ai_address_carries_no_login_and_events_keep_only_its_host(
     db.expire_all()
     after = db.scalars(select(Event).where(Event.type == "settings.changed")).all()[-1].after_json
     assert after["url"] == "ai.example.com" and "secret-path" not in json.dumps(after)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1:11434",
+        "http://localhost:11434",
+        "https://10.0.0.5",
+        "http://169.254.169.254/latest/meta-data",
+    ],
+)
+def test_ai_settings_refuse_private_urls_unless_allowed(client, alex, url, monkeypatch, secret_key):
+    seen: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(str(req.url))
+        if req.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "canary-model"}]})
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": json.dumps({"title": "Test ok"})}}]},
+        )
+
+    monkeypatch.setattr(ai_settings, "transport", httpx.MockTransport(handler))
+    monkeypatch.setattr(aiadd, "transport", httpx.MockTransport(handler))
+    monkeypatch.setattr(settings, "outbound_private_targets", False)
+
+    # Save (primary and backup) refused with 422.
+    r = client.put(
+        f"{API}/settings/ai",
+        json={"enabled": True, "provider": "openai-compatible", "url": url},
+        headers=alex,
+    )
+    assert r.status_code == 422 and "private address" in r.json()["detail"]
+
+    r_bak = client.put(
+        f"{API}/settings/ai",
+        json={"backup": {"enabled": True, "provider": "openai-compatible", "url": url}},
+        headers=alex,
+    )
+    assert r_bak.status_code == 422 and "private address" in r_bak.json()["detail"]
+
+    # Model discovery and connection test refuse without touching the transport.
+    m = client.post(
+        f"{API}/settings/ai/models",
+        json={"provider": "openai-compatible", "url": url},
+        headers=alex,
+    )
+    assert m.status_code == 200
+    assert m.json()["models"] == []
+    assert "private address" in (m.json().get("error") or "")
+
+    t = client.post(
+        f"{API}/settings/ai/test",
+        json={"provider": "openai-compatible", "model": "canary-model", "url": url},
+        headers=alex,
+    )
+    assert t.status_code == 200
+    assert t.json()["ok"] is False
+    assert "private address" in t.json()["detail"]
+    assert seen == []
+
+    # Allowed when SLATE_OUTBOUND_PRIVATE_TARGETS=true.
+    monkeypatch.setattr(settings, "outbound_private_targets", True)
+    r_ok = client.put(
+        f"{API}/settings/ai",
+        json={
+            "enabled": True,
+            "provider": "openai-compatible",
+            "model": "canary-model",
+            "url": url,
+        },
+        headers=alex,
+    )
+    assert r_ok.status_code == 200
+
+    m_ok = client.post(
+        f"{API}/settings/ai/models",
+        json={"provider": "openai-compatible", "url": url},
+        headers=alex,
+    )
+    assert m_ok.status_code == 200
+    assert m_ok.json()["models"] == [{"id": "canary-model", "label": "canary-model"}]
+
+    t_ok = client.post(
+        f"{API}/settings/ai/test",
+        json={"provider": "openai-compatible", "model": "canary-model", "url": url},
+        headers=alex,
+    )
+    assert t_ok.status_code == 200
+    assert t_ok.json()["ok"] is True
+
+
+def test_discover_models_returns_generic_error_on_network_failure(client, alex, monkeypatch):
+    def boom(req: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("secret-internal-socket-detail: [Errno 111] Connection refused")
+
+    monkeypatch.setattr(ai_settings, "transport", httpx.MockTransport(boom))
+    r = client.post(
+        f"{API}/settings/ai/models",
+        json={"provider": "openai-compatible", "url": "https://ai.example.com"},
+        headers=alex,
+    )
+    assert r.status_code == 200
+    assert r.json()["models"] == []
+    assert r.json()["error"] == "Could not reach the AI provider."
+    assert "secret-internal-socket-detail" not in r.json()["error"]

@@ -103,7 +103,8 @@ test.describe('phone', () => {
   test('List: selected rows show a ticked box on a phone', async ({ page }) => {
     const { listId, ids } = await makeList('Select phone list');
     await open(page, listId);
-    await page.getByRole('button', { name: 'List', exact: true }).click();
+    await page.getByRole('button', { name: 'Layout' }).click();
+    await page.getByRole('menuitemradio', { name: 'List' }).click();
     const el = (id: string) => page.locator(`.row[data-item="${id}"]`);
     await el(ids[0]).getByLabel('Select').tap();
     await el(ids[1]).tap();

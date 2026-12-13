@@ -74,11 +74,11 @@ export const TAG_PALETTE = [
   '#e8590c', // orange
   '#f2c200', // yellow
   '#7048e8', // violet
-  '#0c8599', // teal
+  '#0b7a8c', // teal
   '#d6336c', // pink
   '#1971c2', // blue
   '#2b2f36', // near-black
-  '#a0782c', // ochre
+  '#8f6820', // ochre
   '#5f3dc4', // indigo
   '#2f9e44', // leaf
   '#c92a2a', // red

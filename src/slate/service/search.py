@@ -25,7 +25,7 @@ import re
 from collections import defaultdict
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from slate.db import contains
@@ -188,7 +188,24 @@ def _tasks(
             or_(func.lower(Item.id) == bare_id.lower(), open_cond) if bare_id else open_cond
         )
 
-    rows = list(session.execute(stmt.order_by(Item.updated_at.desc(), Item.id.desc())).all())
+    is_archived_cond = or_(
+        Item.archived_at.is_not(None),
+        List.archived_at.is_not(None),
+        Section.archived_at.is_not(None),
+    )
+    is_closed_cond = Status.kind.in_([StatusKind.done, StatusKind.cancelled])
+    tier_whens: list[tuple[Any, int]] = []
+    if bare_id:
+        tier_whens.append((id_match, 0))
+    tier_whens.append((is_archived_cond, 3))
+    tier_whens.append((is_closed_cond, 2))
+    tier_expr = case(*tier_whens, else_=1)
+
+    rows = list(
+        session.execute(
+            stmt.order_by(tier_expr.asc(), Item.updated_at.desc(), Item.id.desc()).limit(limit)
+        ).all()
+    )
     if not rows:
         return []
 
@@ -230,11 +247,10 @@ def _tasks(
             if iid not in comment_snippets:
                 comment_snippets[iid] = doc_pages.snippet(body, q) or ""
 
-    ranked: list[tuple[tuple[int, float], dict[str, Any]]] = []
+    hits: list[dict[str, Any]] = []
     for item, lst, sec, st in rows:
         is_id = bool(bare_id and item.id.lower() == bare_id.lower())
         is_archived = bool(item.archived_at or lst.archived_at or sec.archived_at)
-        is_closed = bool(st is not None and st.kind in (StatusKind.done, StatusKind.cancelled))
         if is_id:
             matched_in = "id"
             snippet = doc_pages.snippet(item.body_md or "", q) or doc_pages.snippet(item.title, q)
@@ -251,30 +267,25 @@ def _tasks(
             matched_in = "title"
             snippet = doc_pages.snippet(item.title, q)
 
-        tier = 0 if is_id else (3 if is_archived else (2 if is_closed else 1))
-        ranked.append(
-            (
-                (tier, -item.updated_at.timestamp()),
-                {
-                    "kind": "task",
-                    "id": item.id,
-                    "title": item.title,
-                    "snippet": snippet,
-                    "where": lst.name,
-                    "section": sec.name,
-                    "at": item.updated_at,
-                    "list_id": item.list_id,
-                    "status_name": st.name if st else None,
-                    "status_kind": st.kind.value if st else None,
-                    "status_color": st.color if st else None,
-                    "archived": is_archived,
-                    "assignees": assignees_by_item.get(item.id, []),
-                    "matched_in": matched_in,
-                },
-            )
+        hits.append(
+            {
+                "kind": "task",
+                "id": item.id,
+                "title": item.title,
+                "snippet": snippet,
+                "where": lst.name,
+                "section": sec.name,
+                "at": item.updated_at,
+                "list_id": item.list_id,
+                "status_name": st.name if st else None,
+                "status_kind": st.kind.value if st else None,
+                "status_color": st.color if st else None,
+                "archived": is_archived,
+                "assignees": assignees_by_item.get(item.id, []),
+                "matched_in": matched_in,
+            }
         )
-    ranked.sort(key=lambda pair: pair[0])
-    return [hit for _, hit in ranked[:limit]]
+    return hits
 
 
 def _docs(

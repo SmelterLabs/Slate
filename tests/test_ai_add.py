@@ -441,7 +441,7 @@ def test_anthropic_and_ollama_transports_and_size_cap(monkeypatch):
 
     # Ollama response still works
     monkeypatch.setattr(settings, "ai_provider", "ollama")
-    monkeypatch.setattr(settings, "ai_url", "http://model.test")
+    monkeypatch.setattr(settings, "ai_url", "https://model.test")
     ok = b'{"message": {"content": "{\\"title\\": \\"Water the plants\\", \\"body_md\\": \\"\\"}"}}'
     monkeypatch.setattr(
         aiadd, "transport", httpx.MockTransport(lambda r: httpx.Response(200, content=ok))

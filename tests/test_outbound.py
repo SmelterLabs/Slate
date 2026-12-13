@@ -308,3 +308,21 @@ def test_a_compressed_answer_is_counted_as_sent_never_inflated(net):
     assert reply.status == 200
     assert pulled["chunks"] <= outbound.RESPONSE_CAP_BYTES // 4096 + 1
     assert seen[0]["accept-encoding"] == "identity"
+
+
+def test_pinned_client_validates_pins_dns_and_disables_redirects_and_env(net, listener):
+    rx = listener()
+    with pytest.raises(Invalid, match="private address"):
+        outbound.pinned_client(f"http://127.0.0.1:{rx.port}/v1/models", timeout=5)
+    with pytest.raises(Invalid, match="plain http"):
+        outbound.pinned_client("http://public.example.com/v1/models", timeout=5)
+
+    net.answers["rebind.example.com"] = [PUBLIC, "127.0.0.1"]
+    with outbound.pinned_client(f"https://rebind.example.com:{rx.port}/v1/models", timeout=5) as c:
+        assert c.follow_redirects is False
+        assert c._trust_env is False
+        with pytest.raises(httpx.HTTPError):
+            c.get(f"https://rebind.example.com:{rx.port}/v1/models")
+    assert rx.connections == 0
+    assert net.lookups.count("rebind.example.com") == 1
+    assert net.dialled == [(PUBLIC, rx.port)]

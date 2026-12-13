@@ -16,6 +16,7 @@
   import Menu from './Menu.svelte';
   import SectionColour from './SectionColour.svelte';
   import { safeColor } from '../lib/mdcore';
+  import { trapFocus } from '../lib/focustrap';
   import Icon from './Icon.svelte';
 
   /** A chat link on a wide screen opens the chat panel on `key` and stays on this page; a
@@ -325,7 +326,7 @@
 {/snippet}
 
 {#snippet confirmRow(key: string, what: string)}
-  <div class="nav-confirm" role="alertdialog" aria-label="Confirm archive">
+  <div class="nav-confirm" role="alertdialog" aria-label="Confirm archive" use:trapFocus={{ onescape: () => (confirming = null) }}>
     <span>Archive {what}? Its items hide with it; restore any time from Archived.</span>
     <span class="inline">
       <button class="primary danger-fill" onclick={() => archive(key)}>Archive</button>

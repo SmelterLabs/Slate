@@ -239,6 +239,34 @@ class _PinnedTransport(httpx.HTTPTransport):
         )
 
 
+def _client_for(
+    url: str,
+    *,
+    timeout: float,
+    deadline: float,
+    transport: httpx.BaseTransport | None = None,
+) -> httpx.Client:
+    addresses = check_target(url)
+    if transport is None:
+        transport = _PinnedTransport(addresses, deadline)
+    return httpx.Client(
+        transport=transport, timeout=timeout, follow_redirects=False, trust_env=False
+    )
+
+
+def pinned_client(
+    url: str,
+    *,
+    timeout: float,
+    transport: httpx.BaseTransport | None = None,
+) -> httpx.Client:
+    """Validate `url`, resolve and pin its target addresses, and return a direct `httpx.Client`
+    with redirects and environment proxies disabled."""
+    url = validate_url(url)
+    deadline = time.monotonic() + timeout
+    return _client_for(url, timeout=timeout, deadline=deadline, transport=transport)
+
+
 def post(
     url: str,
     body: bytes,
@@ -250,13 +278,8 @@ def post(
     """POST once. Raises `Invalid` when the target is refused (a private address: final),
     `httpx.HTTPError` for network errors and an overrun deadline (worth a retry)."""
     deadline = time.monotonic() + timeout
-    addresses = check_target(url)
-    if transport is None:
-        transport = _PinnedTransport(addresses, deadline)
     with (
-        httpx.Client(
-            transport=transport, timeout=timeout, follow_redirects=False, trust_env=False
-        ) as client,
+        _client_for(url, timeout=timeout, deadline=deadline, transport=transport) as client,
         client.stream(
             "POST", url, content=body, headers={**headers, "Accept-Encoding": "identity"}
         ) as response,

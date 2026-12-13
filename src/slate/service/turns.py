@@ -483,6 +483,77 @@ def fold(kind: str, cx: Change, row: Any, name: str | None, now: datetime, by: s
     return False
 
 
+def wake_mentioned(
+    kind: str,
+    cx: Change,
+    session: Session,
+    handles: list[str],
+    place: str,
+    place_name: str | None,
+    thread_key: str,
+    *,
+    can_wake: Callable[[Account, Account], bool],
+    make_row: Callable[[Account, Account, datetime], Any],
+    update_row: Callable[[Any, Account, bool], None],
+    event_name: str,
+    subject_id: str,
+    after: dict[str, Any],
+) -> None:
+    """Wake every reachable push agent among `handles` for `kind` at `(place, thread_key)`,
+    unless the poster is missing or an agent. Reads everything before mutating any wake row."""
+    if not handles:
+        return
+    poster = session.get(Account, cx.actor.account_id)
+    if poster is None or poster.kind == AccountKind.agent:
+        return
+    agents = [
+        a
+        for a in session.scalars(
+            select(Account).where(
+                Account.handle.in_(handles),
+                Account.kind == AccountKind.agent,
+                Account.disabled_at.is_(None),
+            )
+        )
+        if (a.wake or "push") == "push" and can_wake(poster, a)
+    ]
+    if not agents:
+        return
+    agents.sort(key=lambda a: a.id)
+    k, now = _KINDS[kind], utcnow()
+    # Every read first: a query after the first row changes would flush it uncovered.
+    rows = {
+        r.account_id: r
+        for r in session.scalars(
+            select(k.model).where(
+                k.model.account_id.in_([a.id for a in agents]),
+                getattr(k.model, k.place) == place,
+                k.model.thread_id == thread_key,
+            )
+        )
+    }
+    woken: list[str] = []
+    queued: list[str] = []
+    covers: list[Any] = []
+    for a in agents:
+        row = rows.get(a.id)
+        if row is None:
+            row = make_row(a, poster, now)
+            session.add(row)
+            woken.append(a.id)
+        else:
+            joins = fold(kind, cx, row, place_name, now, poster.handle)
+            update_row(row, poster, joins)
+            (queued if joins else woken).append(a.id)
+        covers.append(row)
+    cx.record(
+        event_name,
+        subject_id=subject_id,
+        after={**after, "for": woken, "queued": queued},
+        covers=covers,
+    )
+
+
 # --- the scheduler -------------------------------------------------------------------------
 
 
@@ -634,82 +705,43 @@ def on_doc_mentioned(
     `doc.mentioned_agent` event when anyone is woken or queued. A guest never wakes a workspace
     agent (service/guests.py)."""
     handles = guests.reachable_handles(session, cx.actor.account_id, handles)
-    if not handles:
-        return
-    poster = session.get(Account, cx.actor.account_id)
-    if poster is None or poster.kind == AccountKind.agent:
-        return
-    agents = [
-        a
-        for a in session.scalars(
-            select(Account).where(
-                Account.handle.in_(handles),
-                Account.kind == AccountKind.agent,
-                Account.disabled_at.is_(None),
-            )
-        )
-        if (a.wake or "push") == "push" and _doc_level(session, a, doc) >= access.COMMENT
-    ]
-    if not agents:
-        return
-    agents.sort(key=lambda a: a.id)
     thread_key = (comment.parent_id or comment.id) if comment is not None else ""
-    now = utcnow()
-    # Every read first: a query after the first row changes would flush it uncovered.
-    rows = {
-        r.account_id: r
-        for r in session.scalars(
-            select(DocWake).where(
-                DocWake.account_id.in_([a.id for a in agents]),
-                DocWake.doc_id == doc.id,
-                DocWake.thread_id == thread_key,
-            )
-        )
-    }
-    woken: list[str] = []
-    queued: list[str] = []
-    covers: list[DocWake] = []
-    mention = dict(
-        comment_id=comment.id if comment is not None else None,
-        by_id=poster.id,
-        excerpt=excerpt[:200],
-    )
-    for a in agents:
-        row = rows.get(a.id)
-        if row is None:
-            row = DocWake(
-                account_id=a.id,
-                doc_id=doc.id,
-                thread_id=thread_key,
-                mention_no=1,
-                created_at=now,
-                **mention,
-            )
-            session.add(row)
-            woken.append(a.id)
-        else:
-            # A live turn there: the mention joins it, and the next take answers it if the run
-            # ends without having seen it. Pending, or its run is gone (settled by fold): one
-            # turn answers the mentions.
-            joins = fold("doc", cx, row, doc.title, now, poster.handle)
-            for k, v in mention.items():
-                setattr(row, k, v)
-            row.mention_no = (row.mention_no or 0) + 1
-            (queued if joins else woken).append(a.id)
-        covers.append(row)
-    cx.record(
-        "doc.mentioned_agent",
+    comment_id = comment.id if comment is not None else None
+    short_excerpt = excerpt[:200]
+
+    def _update(row: DocWake, poster: Account, _joins: bool) -> None:
+        row.comment_id, row.by_id, row.excerpt = comment_id, poster.id, short_excerpt
+        row.mention_no = (row.mention_no or 0) + 1
+
+    wake_mentioned(
+        "doc",
+        cx,
+        session,
+        handles,
+        doc.id,
+        doc.title,
+        thread_key,
+        can_wake=lambda _poster, a: _doc_level(session, a, doc) >= access.COMMENT,
+        make_row=lambda a, poster, now: DocWake(
+            account_id=a.id,
+            doc_id=doc.id,
+            thread_id=thread_key,
+            mention_no=1,
+            created_at=now,
+            comment_id=comment_id,
+            by_id=poster.id,
+            excerpt=short_excerpt,
+        ),
+        update_row=_update,
+        event_name="doc.mentioned_agent",
         subject_id=doc.id,
         after={
             "doc_id": doc.id,
             "title": doc.title,
             "thread_id": thread_key or None,
-            "comment_id": mention["comment_id"],
-            "excerpt": mention["excerpt"],
-            "for": woken,
-            "queued": queued,
+            "comment_id": comment_id,
+            "excerpt": short_excerpt,
         },
-        covers=covers,
     )
 
 

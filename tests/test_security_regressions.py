@@ -157,6 +157,151 @@ def test_comment_level_caller_cannot_run_an_automation_on_the_item(client, alex,
     )
 
 
+def test_manual_automation_run_enforces_scope_and_caller_permissions(client, alex, world):
+    sec = _post(client, "/sections", {"name": "Shared", "audience": "work"}, alex)
+    guest_edit = _post(client, "/lists", {"section_id": sec["id"], "name": "GuestEdit"}, alex)
+    shared_view = _post(client, "/lists", {"section_id": sec["id"], "name": "SharedView"}, alex)
+    other_edit = _post(client, "/lists", {"section_id": sec["id"], "name": "OtherEdit"}, alex)
+    item_a = _post(client, "/items", {"list_id": guest_edit["id"], "title": "Task A"}, alex)
+    item_b = _post(client, "/items", {"list_id": guest_edit["id"], "title": "Task B"}, alex)
+
+    guest, gh = world["account"]("guest", "guest")
+    world["share"](guest["id"], "list", guest_edit["id"], "edit")
+    world["share"](guest["id"], "list", shared_view["id"], "view")
+    world["share"](guest["id"], "list", other_edit["id"], "edit")
+
+    # Owner-authored rules moving tasks into private Vault: one in scope, one on a view-only list,
+    # and one on another editable list (out of scope for GuestEdit items).
+    rule_in_scope = _rule(
+        client,
+        alex,
+        list_id=guest_edit["id"],
+        actions=[{"type": "move_list", "list_id": world["vault"]["id"]}],
+    ).json()
+    rule_view_only = _rule(
+        client,
+        alex,
+        list_id=shared_view["id"],
+        actions=[{"type": "move_list", "list_id": world["vault"]["id"]}],
+    ).json()
+    rule_other_list = _rule(
+        client,
+        alex,
+        list_id=other_edit["id"],
+        actions=[{"type": "add_tag", "tag": "wrong-scope"}],
+    ).json()
+
+    # 1. Authorized manual run by a non-admin works even on a fresh DB (lazy `slate` system actor),
+    #    and also primes the `slate` account for the privilege-escalation checks below.
+    rule_allowed = _rule(
+        client,
+        alex,
+        list_id=guest_edit["id"],
+        actions=[{"type": "add_tag", "tag": "ok-run"}],
+    ).json()
+    r_ok = client.post(
+        f"{API}/automations/{rule_allowed['id']}/run",
+        json={"item_id": item_b["id"]},
+        headers=gh,
+    )
+    assert r_ok.status_code == 200, r_ok.text
+    assert r_ok.json()["status"] == "ok"
+    assert "ok-run" in client.get(f"{API}/items/{item_b['id']}", headers=alex).json()["tags"]
+
+    # 2. In-scope rule cannot escalate to author's rights to move task into private Vault,
+    #    and must not leak Vault's existence or name.
+    r_a = client.post(
+        f"{API}/automations/{rule_in_scope['id']}/run",
+        json={"item_id": item_a["id"]},
+        headers=gh,
+    )
+    assert r_a.status_code == 200, r_a.text
+    assert r_a.json()["status"] == "failed"
+    assert r_a.json()["results"][0]["ok"] is False
+    assert "Vault" not in r_a.text
+    assert (
+        client.get(f"{API}/items/{item_a['id']}", headers=alex).json()["list_id"]
+        == guest_edit["id"]
+    )
+
+    # 3. Rule on a view-only list is forbidden even when targeting an item in an editable list.
+    r_b = client.post(
+        f"{API}/automations/{rule_view_only['id']}/run",
+        json={"item_id": item_b["id"]},
+        headers=gh,
+    )
+    assert r_b.status_code == 403, r_b.text
+    assert (
+        client.get(f"{API}/items/{item_b['id']}", headers=alex).json()["list_id"]
+        == guest_edit["id"]
+    )
+
+    # 4. Rule on another editable list cannot be run on an item outside its scope.
+    r_out = client.post(
+        f"{API}/automations/{rule_other_list['id']}/run",
+        json={"item_id": item_b["id"]},
+        headers=gh,
+    )
+    assert r_out.status_code == 422, r_out.text
+    assert (
+        "wrong-scope" not in client.get(f"{API}/items/{item_b['id']}", headers=alex).json()["tags"]
+    )
+
+
+def test_manual_automation_run_cannot_bypass_guest_steering_guard(client, alex, world):
+    agent = _post(
+        client,
+        "/accounts",
+        {"handle": "my-agent", "display_name": "My Agent", "kind": "agent"},
+        alex,
+    )
+    assert agent["role"] == "member"
+    guest, gh = world["account"]("guest", "guest")
+    world["share"](guest["id"], "list", world["todo"]["id"], "edit")
+
+    item = _post(
+        client,
+        "/items",
+        {
+            "list_id": world["todo"]["id"],
+            "title": "Agent task",
+            "assignees": ["my-agent"],
+            "due_at": "2030-01-01T09:00:00Z",
+        },
+        alex,
+    )
+    rule = _rule(
+        client,
+        alex,
+        list_id=world["todo"]["id"],
+        actions=[{"type": "set_due", "in_days": 0}],
+    ).json()
+
+    r = client.post(
+        f"{API}/automations/{rule['id']}/run",
+        json={"item_id": item["id"]},
+        headers=gh,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "failed"
+    assert r.json()["results"][0]["ok"] is False
+    assert "workspace's members" in r.json()["results"][0]["detail"]
+    assert "my-agent" not in r.text and "My Agent" not in r.text
+    after = client.get(f"{API}/items/{item['id']}", headers=alex).json()
+    assert after["due_at"].startswith("2030-01-01")
+
+    # Owner running the same rule still succeeds.
+    r_owner = client.post(
+        f"{API}/automations/{rule['id']}/run",
+        json={"item_id": item["id"]},
+        headers=alex,
+    )
+    assert r_owner.status_code == 200, r_owner.text
+    assert r_owner.json()["status"] == "ok"
+    after_owner = client.get(f"{API}/items/{item['id']}", headers=alex).json()
+    assert not after_owner["due_at"].startswith("2030-01-01")
+
+
 # --- The item cache never serves one caller's view to another ------------------------------
 
 
@@ -428,3 +573,149 @@ def test_check_targets_lists_private_receivers(client, alex, world, monkeypatch,
     assert f"automation {rule['id']}  Tell the runner: http://homeserver:8642/hook" in out
     assert "public.example.com" not in out
     assert "SLATE_OUTBOUND_PRIVATE_TARGETS=true" in out
+
+
+# --- Outbound AI provider URLs enforce the same private-target boundary ----------------------
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["127.0.0.1", "localhost", "10.0.0.5", "169.254.169.254"],
+)
+def test_private_ai_targets_are_refused_unless_allowed(client, alex, host, monkeypatch):
+    import httpx
+
+    from slate.service import ai_settings, aiadd
+    from slate.settings import settings
+
+    url = f"http://{host}:11434"
+    seen: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.append(str(req.url))
+        if req.url.path.endswith("/models"):
+            return httpx.Response(200, json={"data": [{"id": "canary-model"}]})
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": '{"title": "ok"}'}}]},
+        )
+
+    monkeypatch.setattr(ai_settings, "transport", httpx.MockTransport(handler))
+    monkeypatch.setattr(aiadd, "transport", httpx.MockTransport(handler))
+    monkeypatch.setattr(settings, "outbound_private_targets", False)
+
+    assert (
+        client.put(
+            f"{API}/settings/ai",
+            json={"enabled": True, "provider": "openai-compatible", "url": url},
+            headers=alex,
+        ).status_code
+        == 422
+    )
+    m = client.post(
+        f"{API}/settings/ai/models",
+        json={"provider": "openai-compatible", "url": url},
+        headers=alex,
+    ).json()
+    assert m["models"] == [] and "private" in (m.get("error") or "")
+    t = client.post(
+        f"{API}/settings/ai/test",
+        json={"provider": "openai-compatible", "model": "canary-model", "url": url},
+        headers=alex,
+    ).json()
+    assert t["ok"] is False and "private" in t["detail"]
+    assert seen == []
+
+    monkeypatch.setattr(settings, "outbound_private_targets", True)
+    assert (
+        client.put(
+            f"{API}/settings/ai",
+            json={"enabled": True, "provider": "openai-compatible", "url": url},
+            headers=alex,
+        ).status_code
+        == 200
+    )
+    assert client.post(
+        f"{API}/settings/ai/models",
+        json={"provider": "openai-compatible", "url": url},
+        headers=alex,
+    ).json()["models"] == [{"id": "canary-model", "label": "canary-model"}]
+    assert (
+        client.post(
+            f"{API}/settings/ai/test",
+            json={"provider": "openai-compatible", "model": "canary-model", "url": url},
+            headers=alex,
+        ).json()["ok"]
+        is True
+    )
+
+
+def test_ai_endpoints_never_hit_loopback_sink_when_private_targets_off(client, alex, monkeypatch):
+    import socket
+    import threading
+
+    from slate import outbound
+    from slate.service import ai_settings, aiadd
+    from slate.settings import settings
+
+    hits = 0
+    stop = threading.Event()
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(8)
+    port = sock.getsockname()[1]
+
+    def serve() -> None:
+        nonlocal hits
+        sock.settimeout(0.1)
+        while not stop.is_set():
+            try:
+                conn, _ = sock.accept()
+            except OSError:
+                continue
+            hits += 1
+            conn.close()
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    try:
+        monkeypatch.setattr(ai_settings, "transport", None)
+        monkeypatch.setattr(aiadd, "transport", None)
+        monkeypatch.setattr(settings, "outbound_private_targets", False)
+
+        # Direct loopback URL is refused with 0 hits.
+        loopback = f"http://127.0.0.1:{port}"
+        m = client.post(
+            f"{API}/settings/ai/models",
+            json={"provider": "openai-compatible", "url": loopback},
+            headers=alex,
+        ).json()
+        assert m["models"] == [] and m.get("error")
+        tc = client.post(
+            f"{API}/settings/ai/test",
+            json={"provider": "openai-compatible", "model": "canary-model", "url": loopback},
+            headers=alex,
+        ).json()
+        assert tc["ok"] is False and tc["detail"]
+
+        # Public-looking hostname resolving to loopback is also refused with 0 hits.
+        monkeypatch.setattr(outbound, "_lookup", lambda _host: ["127.0.0.1"])
+        rebind = f"https://rebind.example.com:{port}"
+        m2 = client.post(
+            f"{API}/settings/ai/models",
+            json={"provider": "openai-compatible", "url": rebind},
+            headers=alex,
+        ).json()
+        assert m2["models"] == [] and "private address" in (m2.get("error") or "")
+        tc2 = client.post(
+            f"{API}/settings/ai/test",
+            json={"provider": "openai-compatible", "model": "canary-model", "url": rebind},
+            headers=alex,
+        ).json()
+        assert tc2["ok"] is False and "private address" in tc2["detail"]
+
+        assert hits == 0
+    finally:
+        stop.set()
+        sock.close()
+        t.join(timeout=2)

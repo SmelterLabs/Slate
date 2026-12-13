@@ -98,6 +98,7 @@
   --dur-2: 180ms;
   --dur-3: 260ms;
   --nav-w: 248px;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
   font-family:
     'Inter var',
     Inter,

@@ -67,7 +67,7 @@ describe('QuickAddBar list note help and AI routing', () => {
     target.remove();
   });
 
-  it('defaults to Auto routing even inside a specific list when AI add is on, and pops the receipt bubble', async () => {
+  it('defaults AI add to the current list inside a list scope while keeping Auto selectable', async () => {
     board.me = { ...board.me!, ai_add: true };
     const created = item({ id: 'N9', list_id: 'L2', title: 'Take medication' });
     apiMetaMock.mockResolvedValueOnce({ data: created, headers: new Headers() });
@@ -75,9 +75,15 @@ describe('QuickAddBar list note help and AI routing', () => {
     const target = document.createElement('div');
     document.body.appendChild(target);
     const app = mount(QuickAddBar, { target, props: { scope: { kind: 'list', id: 'L1' }, viewKey: 'list:L1' } });
-    const select = target.querySelector<HTMLSelectElement>('select[aria-label="Add to list"]');
-    expect(select?.value).toBe('');
-    expect(select?.options[0]?.textContent).toBe('Auto (Todo)');
+    const select = target.querySelector<HTMLSelectElement>('select[aria-label="Add to list"]')!;
+    expect(select.value).toBe('L1');
+    expect(select.options[0]?.textContent).toBe('Auto (Todo)');
+
+    // User can still switch back to Auto routing.
+    select.value = '';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+    expect(select.value).toBe('');
 
     const input = target.querySelector<HTMLInputElement>('#quick-add')!;
     input.value = 'Every Tuesday remind me to take medication';
@@ -91,6 +97,34 @@ describe('QuickAddBar list note help and AI routing', () => {
       defaults: {},
       route: true,
     });
+
+    await unmount(app);
+    target.remove();
+  });
+
+  it('shows an inline error on plain quick-add submit when ~list matches no list', async () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(QuickAddBar, { target, props: { scope: { kind: 'everything' }, viewKey: 'everything' } });
+    const input = target.querySelector<HTMLInputElement>('#quick-add')!;
+    input.value = 'Buy milk ~unknownlist';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+
+    target.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    flushSync();
+
+    const err = target.querySelector<HTMLElement>('[role="alert"]');
+    expect(err?.textContent).toContain('~unknownlist');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(postMock).not.toHaveBeenCalled();
+
+    // Editing clears the error state.
+    input.value = 'Buy milk';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    expect(target.querySelector('[role="alert"]')).toBeNull();
+    expect(input.getAttribute('aria-invalid')).toBeNull();
 
     await unmount(app);
     target.remove();
