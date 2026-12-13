@@ -119,6 +119,7 @@ import errno
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -1525,6 +1526,12 @@ class Runner:
                 return
             self._start_worker(item_id)
 
+    def _command_argv(self) -> list[str]:
+        parts = shlex.split(self.command, posix=os.name != "nt")
+        if os.name == "nt":
+            return [p[1:-1] if len(p) >= 2 and p[0] == p[-1] == '"' else p for p in parts]
+        return parts
+
     def _supports_on_close(self) -> bool:
         with self._caps_lock:
             if self._on_close is not None:
@@ -1532,9 +1539,12 @@ class Runner:
             base = os.environ if self.env is None else self.env
             env = {k: v for k, v in base.items() if not k.upper().startswith("SLATE_TOKEN")}
             try:
+                argv = self._command_argv()
+                if not argv:
+                    self._on_close = False
+                    return False
                 proc = subprocess.run(
-                    f"{self.command} --capabilities",
-                    shell=True,
+                    [*argv, "--capabilities"],
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
@@ -1568,9 +1578,11 @@ class Runner:
             "thread": data.get("thread"),
         }
         try:
+            argv = self._command_argv()
+            if not argv:
+                return
             proc = subprocess.run(
-                self.command,
-                shell=True,
+                argv,
                 input=json.dumps(payload),
                 capture_output=True,
                 text=True,
@@ -1583,7 +1595,7 @@ class Runner:
             if proc.returncode != 0:
                 tail = _tail(proc.stderr or proc.stdout)
                 self.log(f"on_close for {item_id} exited {proc.returncode}: {tail}")
-        except (OSError, subprocess.SubprocessError) as e:
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
             self.log(f"on_close for {item_id} failed: {e}")
 
     def on_message(self, msg: dict[str, Any]) -> None:
