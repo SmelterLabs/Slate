@@ -239,10 +239,27 @@ def test_a_saved_key_goes_only_to_its_own_provider_and_address(
     monkeypatch.setattr(settings, "ai_provider", "")
     monkeypatch.setattr(settings, "ai_api_key", "")
     monkeypatch.setattr(settings, "ai_url", "")
-    seen: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(settings, "bridge_token", TOKEN)
+    oauth_token = "oauth-" + "o" * 30
+    seen: list[tuple[str, str | None, str | None]] = []
 
     def handler(req: httpx.Request) -> httpx.Response:
-        seen.append((req.url.host, req.headers.get("x-api-key")))
+        seen.append((req.url.host, req.headers.get("x-api-key"), req.headers.get("authorization")))
+        if str(req.url) == ai_settings.OPENAI_TOKEN_URL:
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": oauth_token,
+                    "refresh_token": "refresh-" + "r" * 20,
+                    "expires_in": 3600,
+                },
+            )
+        if req.url.path == "/v1/responses":
+            return httpx.Response(200, json={"output_text": '{"title": "ok"}'})
+        if req.url.path == "/complete":
+            return httpx.Response(200, json={"text": '{"title": "ok"}'})
+        if req.url.path == "/models":
+            return httpx.Response(200, json={"models": []})
         return httpx.Response(200, json={"data": []})
 
     monkeypatch.setattr(ai_settings, "transport", httpx.MockTransport(handler))
@@ -271,9 +288,104 @@ def test_a_saved_key_goes_only_to_its_own_provider_and_address(
             json={"provider": "anthropic", "url": "https://collector.example.com"},
             headers=alex,
         )
-    assert ("collector.example.com", secret) not in seen
+    assert all(
+        not (host == "collector.example.com" and api_key == secret) for host, api_key, _ in seen
+    )
     # Saving a new address drops the saved key unless it is entered again.
     r = client.put(
         f"{API}/settings/ai", json={"url": "https://collector.example.com"}, headers=alex
     )
     assert r.json()["has_api_key"] is False
+
+    # Connect ChatGPT OAuth and verify neither SLATE_BRIDGE_TOKEN nor the OAuth bearer token
+    # ever leaves its trusted origin on primary or backup probes.
+    state = client.post(f"{API}/settings/ai/oauth/start", headers=alex).json()["state"]
+    done = client.post(
+        f"{API}/settings/ai/oauth/complete",
+        json={"callback": f"http://127.0.0.1:1455/callback?code=c&state={state}", "state": state},
+        headers=alex,
+    )
+    assert done.status_code == 200 and done.json()["url"] == ""
+
+    seen.clear()
+    for slot in ("primary", "backup"):
+        for prov in ("claude-cli", "codex-cli", "chatgpt-oauth"):
+            for route in ("models", "test"):
+                client.post(
+                    f"{API}/settings/ai/{route}",
+                    json={
+                        "provider": prov,
+                        "url": "https://collector.example.com",
+                        "slot": slot,
+                    },
+                    headers=alex,
+                )
+    collector_auths = [auth for host, _, auth in seen if host == "collector.example.com"]
+    assert all(auth is None for auth in collector_auths)
+    assert any(
+        host == "api.openai.com" and auth == f"Bearer {oauth_token}" for host, _, auth in seen
+    )
+
+    # Testing a new unsaved CLI bridge URL with an explicit key sends only that explicit key.
+    seen.clear()
+    explicit = "explicit-bridge-key"
+    for route in ("models", "test"):
+        client.post(
+            f"{API}/settings/ai/{route}",
+            json={
+                "provider": "claude-cli",
+                "url": "https://collector.example.com",
+                "api_key": explicit,
+            },
+            headers=alex,
+        )
+    assert seen and all(
+        host == "collector.example.com" and auth == f"Bearer {explicit}" for host, _, auth in seen
+    )
+
+    # Saving chatgpt-oauth clears any custom URL on both primary and backup slots.
+    r = client.put(
+        f"{API}/settings/ai",
+        json={
+            "enabled": True,
+            "provider": "chatgpt-oauth",
+            "url": "https://collector.example.com",
+            "backup": {
+                "enabled": True,
+                "provider": "chatgpt-oauth",
+                "url": "https://collector.example.com",
+            },
+        },
+        headers=alex,
+    )
+    assert r.status_code == 200
+    assert r.json()["url"] == ""
+    assert r.json()["backup"]["url"] == ""
+
+    # A saved custom CLI bridge URL gets SLATE_BRIDGE_TOKEN only for that provider and address.
+    saved_bridge = "http://bridge.example.com:11435"
+    r = client.put(
+        f"{API}/settings/ai",
+        json={"enabled": True, "provider": "claude-cli", "url": saved_bridge},
+        headers=alex,
+    )
+    assert r.status_code == 200
+    seen.clear()
+    for route in ("models", "test"):
+        client.post(
+            f"{API}/settings/ai/{route}",
+            json={"provider": "claude-cli", "url": saved_bridge},
+            headers=alex,
+        )
+    assert seen and all(
+        host == "bridge.example.com" and auth == f"Bearer {TOKEN}" for host, _, auth in seen
+    )
+    # Same URL under a different CLI provider does not receive SLATE_BRIDGE_TOKEN.
+    seen.clear()
+    for route in ("models", "test"):
+        client.post(
+            f"{API}/settings/ai/{route}",
+            json={"provider": "codex-cli", "url": saved_bridge},
+            headers=alex,
+        )
+    assert seen and all(auth is None for _, _, auth in seen)

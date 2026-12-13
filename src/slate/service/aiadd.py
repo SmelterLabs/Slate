@@ -659,7 +659,7 @@ def _call_chatgpt_oauth(system: str, text: str, cfg: ai_settings.ResolvedAI) -> 
     token = str(oauth.get("access_token") or "")
     if not token:
         raise ValueError("ChatGPT access token is missing")
-    url = (cfg.url or ai_settings.OPENAI_URL).rstrip("/") + "/v1/responses"
+    url = ai_settings.OPENAI_URL.rstrip("/") + "/v1/responses"
     body = {
         "model": cfg.model or ai_settings.DEFAULT_MODELS["chatgpt-oauth"],
         "instructions": system + "\n\nRespond with a single JSON object only.",
@@ -732,12 +732,24 @@ def _call_ollama(system: str, text: str, cfg: ai_settings.ResolvedAI) -> dict[st
 
 
 def _call_cli(
-    cli: Literal["claude", "codex"], system: str, text: str, cfg: ai_settings.ResolvedAI
+    cli: Literal["claude", "codex"],
+    system: str,
+    text: str,
+    cfg: ai_settings.ResolvedAI,
+    *,
+    saved_url: str | None = None,
 ) -> dict[str, Any]:
     sys_json = system + "\n\nRespond with a single valid JSON object only. No prose or fences."
     bridge_url = cfg.url or ai_settings.detected_bridge_url(cfg.api_key)
     if bridge_url:
-        headers = {"Content-Type": "application/json", **ai_settings.bridge_headers(cfg.api_key)}
+        headers = {
+            "Content-Type": "application/json",
+            **ai_settings.bridge_headers(
+                cfg.api_key,
+                target_url=bridge_url,
+                saved_url=cfg.url if saved_url is None else saved_url,
+            ),
+        }
         payload = {
             "cli": cli,
             "model": cfg.model,
@@ -782,7 +794,13 @@ def _call_cli(
     return _extract_json(proc.stdout)
 
 
-def _dispatch(system: str, text: str, cfg: ai_settings.ResolvedAI) -> dict[str, Any]:
+def _dispatch(
+    system: str,
+    text: str,
+    cfg: ai_settings.ResolvedAI,
+    *,
+    saved_bridge_url: str | None = None,
+) -> dict[str, Any]:
     if not ai_settings.is_active(cfg) or cfg.provider is None:
         raise ValueError("AI add is not configured")
     if cfg.provider == "anthropic":
@@ -806,9 +824,9 @@ def _dispatch(system: str, text: str, cfg: ai_settings.ResolvedAI) -> dict[str, 
             system, text, base_url=cfg.url, api_key=cfg.api_key, model=cfg.model
         )
     if cfg.provider == "claude-cli":
-        return _call_cli("claude", system, text, cfg)
+        return _call_cli("claude", system, text, cfg, saved_url=saved_bridge_url)
     if cfg.provider == "codex-cli":
-        return _call_cli("codex", system, text, cfg)
+        return _call_cli("codex", system, text, cfg, saved_url=saved_bridge_url)
     raise ValueError(f"unsupported AI provider: {cfg.provider}")
 
 
@@ -828,7 +846,8 @@ def test_connection(
 ) -> dict[str, Any]:
     """Run a tiny live round-trip against the configured or draft AI provider."""
     root = ai_settings.resolve(session)
-    saved = root.backup if slot == "backup" and root.backup is not None else root
+    saved_slot = root.backup if slot == "backup" else root
+    saved = saved_slot if saved_slot is not None else root
     prov = (provider_name or saved.provider or "").strip()
     if prov not in ai_settings.PROVIDERS:
         return {
@@ -838,6 +857,9 @@ def test_connection(
             "latency_ms": 0,
             "detail": "Select a provider first.",
         }
+    saved_bridge_url = (
+        saved_slot.url if saved_slot is not None and prov == saved_slot.provider else ""
+    )
     cfg = ai_settings.ResolvedAI(
         enabled=True,
         provider=prov,  # type: ignore[arg-type]
@@ -861,6 +883,7 @@ def test_connection(
             'Return JSON: {"title": "Test ok", "body_md": ""}',
             "Test connection",
             cfg,
+            saved_bridge_url=saved_bridge_url,
         )
         ms = int((time.monotonic() - t0) * 1000)
         ok = isinstance(out, dict) and bool(out.get("title"))

@@ -88,9 +88,17 @@ _BRIDGE_TTL = 15.0
 _NO_BRIDGE: dict[str, Any] = {"url": None, "claude": False, "codex": False}
 
 
-def bridge_headers(api_key: str = "") -> dict[str, str]:
-    """Auth for the host CLI bridge: the slot's saved key, else the server's SLATE_BRIDGE_TOKEN."""
-    token = api_key or settings.bridge_token.strip()
+def bridge_headers(
+    api_key: str = "", *, target_url: str = "", saved_url: str = ""
+) -> dict[str, str]:
+    """Auth for the host CLI bridge: the slot's key, else SLATE_BRIDGE_TOKEN only for an
+    auto-detected candidate or the saved bridge URL."""
+    if api_key:
+        return {"Authorization": f"Bearer {api_key}"}
+    target = target_url.strip().rstrip("/")
+    saved = saved_url.strip().rstrip("/")
+    trusted = bool(target) and (target in BRIDGE_CANDIDATES or (bool(saved) and target == saved))
+    token = settings.bridge_token.strip() if trusted else ""
     return {"Authorization": f"Bearer {token}"} if token else {}
 
 
@@ -218,7 +226,7 @@ def _backup_from_raw(raw: Any, oauth: dict[str, Any] | None) -> ResolvedAI | Non
     model = str(raw.get("model") or "").strip()
     if not model and provider:
         model = DEFAULT_MODELS.get(provider, "")
-    url = str(raw.get("url") or "").strip()
+    url = "" if provider == "chatgpt-oauth" else str(raw.get("url") or "").strip()
     api_key = _decrypt_optional(raw.get("api_key_enc"), aad=f"{KEY}:backup")
     return ResolvedAI(
         enabled=enabled,
@@ -238,7 +246,7 @@ def _from_raw(data: dict[str, Any]) -> ResolvedAI:
     model = str(data.get("model") or "").strip()
     if not model and provider:
         model = DEFAULT_MODELS.get(provider, "")
-    url = str(data.get("url") or "").strip()
+    url = "" if provider == "chatgpt-oauth" else str(data.get("url") or "").strip()
     api_key = _decrypt_optional(data.get("api_key_enc"))
     oauth = _decrypt_json(data.get("oauth_enc"))
     host_id = str(data.get("host_id") or "")
@@ -494,6 +502,8 @@ def save(session: Session, actor: Actor, changes: dict[str, Any]) -> dict[str, A
             # entered again (in this same save).
             raw.pop("api_key_enc", None)
         raw["url"] = url
+    if raw.get("provider") == "chatgpt-oauth":
+        raw["url"] = ""
     if changes.get("clear_api_key"):
         raw.pop("api_key_enc", None)
     elif "api_key" in changes and changes["api_key"]:
@@ -528,6 +538,8 @@ def save(session: Session, actor: Actor, changes: dict[str, Any]) -> dict[str, A
                 if b_url != (b_raw.get("url") or ""):
                     b_raw.pop("api_key_enc", None)
                 b_raw["url"] = b_url
+            if b_raw.get("provider") == "chatgpt-oauth":
+                b_raw["url"] = ""
             if b_in.get("clear_api_key"):
                 b_raw.pop("api_key_enc", None)
             elif "api_key" in b_in and b_in["api_key"]:
@@ -698,6 +710,7 @@ def oauth_complete(
     raw["host_id"] = host_id
     raw["enabled"] = True
     raw["provider"] = "chatgpt-oauth"
+    raw["url"] = ""
     if not raw.get("model"):
         raw["model"] = DEFAULT_MODELS["chatgpt-oauth"]
     raw["oauth_enc"] = crypto.encrypt(json.dumps(oauth_blob), aad=KEY)
@@ -864,9 +877,13 @@ def discover_models(
 ) -> dict[str, Any]:
     """Query the selected provider for its live model list."""
     saved = resolve(session)
-    cfg = saved.backup if slot == "backup" and saved.backup is not None else saved
+    saved_slot = saved.backup if slot == "backup" else saved
+    cfg = saved_slot if saved_slot is not None else saved
     prov = (provider or cfg.provider or "").strip()
     base = (url or "").strip() or (cfg.url if prov == cfg.provider else "")
+    saved_bridge_url = (
+        saved_slot.url if saved_slot is not None and prov == saved_slot.provider else ""
+    )
     # The saved key only with the saved provider and address it was entered for.
     key = (api_key or "").strip() or (
         cfg.api_key if prov == cfg.provider and base == cfg.url else ""
@@ -883,7 +900,7 @@ def discover_models(
                     r = client.get(
                         bridge.rstrip("/") + "/models",
                         params={"cli": "claude"},
-                        headers=bridge_headers(key),
+                        headers=bridge_headers(key, target_url=bridge, saved_url=saved_bridge_url),
                     )
                     r.raise_for_status()
                     return {"models": r.json().get("models") or _read_claude_cli_models()}
@@ -904,7 +921,7 @@ def discover_models(
                     r = client.get(
                         bridge.rstrip("/") + "/models",
                         params={"cli": "codex"},
-                        headers=bridge_headers(key),
+                        headers=bridge_headers(key, target_url=bridge, saved_url=saved_bridge_url),
                     )
                     r.raise_for_status()
                     models = r.json().get("models") or _read_codex_cli_models()
@@ -955,7 +972,9 @@ def discover_models(
                 token = str(oauth.get("access_token") or "")
             if not token:
                 return {"models": [], "error": "Enter an OpenAI API key to load models."}
-            endpoint = (base or OPENAI_URL).rstrip("/") + "/v1/models"
+            endpoint = (OPENAI_URL if prov == "chatgpt-oauth" else (base or OPENAI_URL)).rstrip(
+                "/"
+            ) + "/v1/models"
             with httpx.Client(transport=transport, timeout=10.0) as client:
                 r = client.get(endpoint, headers={"Authorization": f"Bearer {token}"})
                 r.raise_for_status()
