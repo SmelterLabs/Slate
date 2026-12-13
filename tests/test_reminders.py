@@ -218,3 +218,52 @@ def test_alerts_on_a_date_only_due_date_count_back_from_5_pm(client, alex, todo)
 def test_none_by_default(client, alex, todo):
     item = new_item(client, alex, todo, due_at="2030-01-16T18:00:00Z")
     assert client.get(f"{API}/items/{item['id']}/reminders", headers=alex).json() == []
+
+
+def test_digest_for_preserves_and_restores_bound_access(client, alex, todo, db, monkeypatch):
+    """digest_for keeps a bound caller's Access and restores session keys on exit and error."""
+    import pytest
+
+    from slate.models import Account
+    from slate.service import access
+    from slate.service import today as today_svc
+
+    me = client.get(f"{API}/me", headers=alex).json()["account"]
+    tok = client.post(
+        f"{API}/accounts/{me['id']}/tokens", json={"scopes": ["write"]}, headers=alex
+    ).json()
+    new_item(client, alex, todo, due_at="2030-01-08", assignees=["alex"])
+
+    account = db.get(Account, me["id"])
+    assert account is not None
+
+    # 1. Unbound scheduler session computes the recipient's digest and leaves session unbound.
+    assert access.caller(db) is None
+    assert access.current(db) is None
+    body = reminders.digest_for(db, account, now=NOW)
+    assert body["counts"]["overdue"] == 1
+    assert access.caller(db) is None
+    assert access.current(db) is None
+
+    # 2. Bound owner write-only token stays non-admin after digest_for.
+    bound = access.bind(db, account, tok["id"])
+    assert bound.is_admin is False
+    assert access.current(db) is None
+    assert access.caller(db) is bound
+
+    body = reminders.digest_for(db, account, now=NOW)
+    assert body["counts"]["overdue"] == 1
+    assert access.caller(db) is bound
+    assert access.caller(db).is_admin is False
+    assert access.current(db) is None
+
+    # 3. Exception inside digest_for still restores CALLER_KEY and ACCESS_KEY.
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("digest boom")
+
+    monkeypatch.setattr(today_svc, "today", boom)
+    with pytest.raises(RuntimeError, match="digest boom"):
+        reminders.digest_for(db, account, now=NOW)
+    assert access.caller(db) is bound
+    assert access.caller(db).is_admin is False
+    assert access.current(db) is None
