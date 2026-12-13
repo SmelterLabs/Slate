@@ -1,8 +1,9 @@
 <script lang="ts">
-  // ClickUp's view bar: layout and Group on the left; Sort, Filter, Closed, Me, Search,
-  // Customize and "+ Task" on the right; then a chip per active filter rule. Every control edits
-  // the view's draft (board.setConfig); the view tabs offer Save and Revert.
+  // View bar: layout and Group on the left; Sort, Filter, Me, Customize and "+ Task" on the
+  // right; then a chip per active filter rule. Every control edits the view's draft
+  // (board.setConfig); the view tabs offer Save and Revert.
   import { describeRule } from '../lib/filterfields';
+  import { safeColor } from '../lib/mdcore';
   import { board } from '../lib/store.svelte';
   import {
     ALL_CARD_FIELDS,
@@ -16,12 +17,22 @@
     type CardField,
     type FilterRule,
     type GroupBy,
+    type Layout,
     type SortField,
     type SortKey,
   } from '../lib/views';
   import Dropdown from './Dropdown.svelte';
   import FilterBuilder from './FilterBuilder.svelte';
-  import Icon from './Icon.svelte';
+  import Icon, { type IconName } from './Icon.svelte';
+
+  let { canAdd = true }: { canAdd?: boolean } = $props();
+
+  const LAYOUT_META: Record<Layout, { label: string; icon: IconName }> = {
+    board: { label: 'Board', icon: 'board' },
+    list: { label: 'List', icon: 'list' },
+    table: { label: 'Table', icon: 'lines' },
+  };
+  const layoutOptions: Layout[] = ['board', 'list', 'table'];
 
   const config = $derived(board.active.config);
   const scope = $derived(board.selection);
@@ -40,6 +51,30 @@
   const activeRules = $derived(config.filter.rules.map((rule, i) => ({ rule, i })).filter(({ rule }) => isActiveFilter(rule)));
   let filterOpen = $state(false);
   let groupOpen = $state(false);
+  let layoutOpen = $state(false);
+
+  const alsoShowListId = $derived(scope.kind === 'list' && board.lists[scope.id] ? scope.id : null);
+  const alsoShowOptions = $derived(alsoShowListId ? board.alsoShowOptions(alsoShowListId) : []);
+  const alsoShowSetting = $derived(
+    alsoShowListId ? board.alsoShowFor(alsoShowListId) : { sections: [] as string[], everyone: false },
+  );
+  const customizeCount = $derived(
+    (config.show_subtasks ? 1 : 0) +
+      (config.show_closed ? 1 : 0) +
+      (config.hide_empty_groups ? 1 : 0) +
+      (alsoShowSetting.sections.length > 0 ? 1 : 0),
+  );
+
+  function toggleAlsoShowSection(sectionId: string) {
+    if (!alsoShowListId || board.alsoShowSaving) return;
+    const sections = alsoShowSetting.sections.includes(sectionId)
+      ? alsoShowSetting.sections.filter((s) => s !== sectionId)
+      : [...alsoShowSetting.sections, sectionId];
+    void board.setAlsoShow(
+      alsoShowListId,
+      sections.length ? { ...alsoShowSetting, sections } : { sections, everyone: alsoShowSetting.everyone },
+    );
+  }
 
   const cardName = (f: CardField) => CARD_FIELD_NAMES[f];
   // The Customize menu groups a card's details by what they tell you.
@@ -94,6 +129,27 @@
       >Table</button
     >
   </div>
+  <div class="layout-dd">
+    <Dropdown title="Layout" cls="chip-btn layout-dd-btn" bind:open={layoutOpen}>
+      {#snippet label()}<Icon name={LAYOUT_META[config.layout].icon} /> {LAYOUT_META[config.layout].label} <Icon name="down" size={12} />{/snippet}
+      <div class="menu" role="menu" aria-label="Layout options">
+        {#each layoutOptions as l (l)}
+          <button
+            role="menuitemradio"
+            aria-checked={config.layout === l}
+            class:on={config.layout === l}
+            onclick={() => {
+              layoutOpen = false;
+              board.setConfig({ layout: l });
+            }}
+          >
+            <span><Icon name={LAYOUT_META[l].icon} /> {LAYOUT_META[l].label}</span>
+            {#if config.layout === l}<Icon name="check" />{/if}
+          </button>
+        {/each}
+      </div>
+    </Dropdown>
+  </div>
 
   <Dropdown title="Group by" cls="chip-btn {config.group_by !== 'none' ? 'active' : ''}" bind:open={groupOpen}>
     {#snippet label()}<Icon name="layers" /> Group: {keyName(config.group_by)}{/snippet}
@@ -111,14 +167,6 @@
       {/each}
     </div>
   </Dropdown>
-  <button
-    class="chip-btn"
-    class:active={config.show_subtasks}
-    aria-pressed={config.show_subtasks}
-    title="Show subtasks as their own cards"
-    onclick={() => board.setConfig({ show_subtasks: !config.show_subtasks })}
-    ><Icon name="subtasks" /> Subtasks</button
-  >
 
   <span class="tb-spacer"></span>
 
@@ -181,21 +229,14 @@
     </div>
   </Dropdown>
 
-  <button
-    class="chip-btn"
-    class:active={config.show_closed}
-    aria-pressed={config.show_closed}
-    title="Show tasks closed on earlier days"
-    onclick={() => board.setConfig({ show_closed: !config.show_closed })}><Icon name="closed" /> Closed</button
-  >
   <button class="chip-btn" class:active={meOn} aria-pressed={meOn} title="Only tasks assigned to me" onclick={toggleMe}
     ><Icon name="me" /> Me</button
   >
 
   <!-- float: the panel is taller than most windows; anchored inside the page it stretched the
        scroll height, and closing it made the content jump out from under the next click. -->
-  <Dropdown float title="Customize" cls="chip-btn" align="right">
-    {#snippet label()}<Icon name="gear" /> Customize{/snippet}
+  <Dropdown float title="Customize" cls="chip-btn {customizeCount ? 'active' : ''}" align="right">
+    {#snippet label()}<Icon name="gear" /> Customize{#if customizeCount}&nbsp;<span class="pill">{customizeCount}</span>{/if}{/snippet}
     <div class="tb-panel customize" aria-label="Customize view">
       <!-- What a card shows: each detail is a chip that is lit when on, grouped by kind. -->
       {#each cardGroups as g (g.label)}
@@ -282,16 +323,39 @@
           /></label
         >
       {/if}
+      {#if alsoShowListId && alsoShowOptions.length}
+        <div class="cz-head">Cross-section cards</div>
+        <div class="cz-chips" role="group" aria-label="Cross-section cards">
+          {#each alsoShowOptions as { section, count } (section.id)}
+            {@const pressed = alsoShowSetting.sections.includes(section.id)}
+            <button
+              type="button"
+              class="cz-section-chip"
+              aria-pressed={pressed}
+              aria-disabled={board.alsoShowSaving || undefined}
+              disabled={!pressed && alsoShowSetting.sections.length >= 100}
+              style:--chip={safeColor(section.color, 'var(--accent)')}
+              onclick={() => toggleAlsoShowSection(section.id)}
+            >
+              {#if pressed}<span class="cz-tick" aria-hidden="true">✓</span>{:else}<span class="cz-dot" aria-hidden="true"></span>{/if}
+              <span>{section.name}</span>
+              <span class="muted">{count}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
       <!-- Theme and style are the person's, not this view's: Settings, Appearance. -->
       <a class="link small cz-more" href="#/settings/appearance"><Icon name="sun" size={13} /> Theme and style are in Settings</a>
     </div>
   </Dropdown>
 
-  <button
-    class="primary add-task"
-    title="New task (c)"
-    onclick={() => document.getElementById('quick-add')?.focus()}><Icon name="plus" /> Task</button
-  >
+  {#if canAdd}
+    <button
+      class="primary add-task"
+      title="New task (c)"
+      onclick={() => document.getElementById('quick-add')?.focus()}><Icon name="plus" /> Task</button
+    >
+  {/if}
 </div>
 
 {#if rules}

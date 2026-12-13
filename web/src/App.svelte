@@ -24,6 +24,7 @@
   import FavoritesBar from './components/FavoritesBar.svelte';
   import SearchBar from './components/SearchBar.svelte';
   import AgentChatButton from './components/AgentChatButton.svelte';
+  import WaitingBell from './components/WaitingBell.svelte';
   import ScopePage from './components/ScopePage.svelte';
   import ShareDialog from './components/ShareDialog.svelte';
   import TaskModal from './components/task/TaskModal.svelte';
@@ -447,6 +448,8 @@
           <SearchBar onsearch={() => (palette = true)} />
           <div class="page-search-row-right">
             <UpdateButton mode="desktop" />
+            <WaitingBell />
+            <AgentChatButton />
           </div>
         </div>
       {/if}

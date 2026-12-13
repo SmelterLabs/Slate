@@ -55,8 +55,16 @@
   border-radius: var(--radius);
 }
 
-/* --- quick add preview --- */
+/* --- quick add preview & error --- */
 .qa-preview .chip.warn {
+  color: var(--danger-ink);
+}
+.quick-add input.error {
+  border-color: var(--danger);
+}
+.qa-error {
+  margin: 4px 2px 0;
+  font-size: var(--fs-sm);
   color: var(--danger-ink);
 }
 

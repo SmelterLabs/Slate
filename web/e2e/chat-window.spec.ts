@@ -55,7 +55,7 @@ for (const width of [1920, 1280, 900]) {
     await panel.getByRole('button', { name: 'Full screen', exact: true }).click();
     expect((await panel.boundingBox())!.width).toBe(width);
     await expect(panel.getByRole('button', { name: 'Resize chat panel' })).toBeHidden();
-    await hitTarget(page.locator('.favbar').getByRole('button', { name: /^Chat with an agent/ }));
+    await hitTarget(page.locator('.page-search-row').getByRole('button', { name: /^Chat with an agent/ }));
     await hitTarget(panel.getByRole('button', { name: 'Close chat', exact: true }));
     await hitTarget(draft);
     await page.screenshot({ path: `test-results/chat-full-screen-${width}.png` });
@@ -85,7 +85,7 @@ for (const width of [1920, 1280, 900]) {
   test(`chat leaves the header and larger labelled Agents button usable at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     const panel = await openChat(page);
-    const header = page.locator('.favbar');
+    const header = page.locator('.page-search-row');
     const headerBox = (await header.boundingBox())!;
     expect((await panel.boundingBox())!.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height);
     const agents = header.getByRole('button', { name: /^Chat with an agent/ });
