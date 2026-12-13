@@ -43,49 +43,55 @@
 </script>
 
 <div class="agent-wake" data-wake={wake}>
-  <span class="muted small"><Icon name="robot" size={13} /> How tasks reach it:</span>
-  {#if admin}
-    <select
-      aria-label="How {account.display_name} is woken"
-      value={wake}
-      onchange={(e) => {
-        const el = e.currentTarget;
-        void saveControl(el, () => board.accounts[account.id]?.wake ?? wake, () => set(el.value as Wake));
-      }}
-    >
-      {#each Object.entries(LABEL) as [k, text] (k)}<option value={k}>{text}</option>{/each}
-    </select>
-  {:else}
-    <span class="small">{LABEL[wake]}</span>
-  {/if}
+  <label class="wake-field">
+    <span class="muted small"><Icon name="robot" size={13} /> Delivery mode</span>
+    {#if admin}
+      <select
+        aria-label="How {account.display_name} is woken"
+        value={wake}
+        onchange={(e) => {
+          const el = e.currentTarget;
+          void saveControl(el, () => board.accounts[account.id]?.wake ?? wake, () => set(el.value as Wake));
+        }}
+      >
+        {#each Object.entries(LABEL) as [k, text] (k)}<option value={k}>{text}</option>{/each}
+      </select>
+    {:else}
+      <span class="small">{LABEL[wake]}</span>
+    {/if}
+  </label>
   {#if wake === 'pull'}
-    <button class="link small" aria-expanded={showPrompt} onclick={() => (showPrompt = !showPrompt)}
-      >{showPrompt ? 'Hide prompt' : 'Prompt for its scheduler'}</button
+    <button type="button" class="link small" aria-expanded={showPrompt} onclick={() => (showPrompt = !showPrompt)}
+      >{showPrompt ? 'Hide scheduler prompt' : 'Prompt for its scheduler'}</button
     >
   {/if}
 </div>
-{#if wake === 'push'}<p class="muted small">This is a delivery preference, not proof of readiness. Check Connections for a recent successful agent test.</p>{/if}
 {#if wake === 'pull' && showPrompt}
   <div class="pull-prompt">
     <p class="muted small">
       Save this as a scheduled task in {account.display_name}'s app (for example every morning at 06:00), with
-      Slate connected there. See docs/agents/pull-agents.md.
+      Slate connected there.
     </p>
     <pre>{PULL_PROMPT}</pre>
-    <button class="secondary" onclick={() => void copy()}>Copy prompt</button>
+    <button type="button" class="secondary" onclick={() => void copy()}>Copy prompt</button>
   </div>
 {/if}
 
 <style>
   .agent-wake {
     display: flex;
-    align-items: center;
+    flex-direction: column;
     gap: 8px;
-    flex-wrap: wrap;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+  }
+  .wake-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
   }
   .agent-wake select {
-    flex: 1 1 0;
-    min-width: min(180px, 100%);
+    width: 100%;
     max-width: 100%;
   }
   .agent-wake :global(svg) {
@@ -96,6 +102,16 @@
     font-size: 12px;
     padding: 8px;
     border-radius: 6px;
-    background: var(--surface-2, color-mix(in srgb, var(--text) 5%, transparent));
+    background: var(--chip);
+  }
+  .secondary {
+    font: inherit;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 6px 10px;
+    cursor: pointer;
+    white-space: nowrap;
   }
 </style>

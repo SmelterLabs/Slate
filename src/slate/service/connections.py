@@ -148,6 +148,54 @@ def view(session: Session, row: AgentConnection) -> dict:
     }
 
 
+READINESS_LABELS = {
+    "ready": "Ready",
+    "setup_needed": "Setup needed",
+    "offline": "Offline",
+    "problem": "Needs attention",
+    "manual": "Manual",
+    "unknown": "Status private",
+}
+
+
+def readiness_for_agent(
+    conn_views: list[dict],
+    *,
+    wake: str,
+    online: bool,
+    has_seen: bool,
+    has_live_token: bool,
+) -> dict[str, str]:
+    """Derive one high-level readiness state from connection health, wake mode, and activity."""
+    active = [c for c in conn_views if c["state"] != "revoked"]
+    if active:
+        states = {c["state"] for c in active}
+        if "ready" in states:
+            state = "ready"
+        elif "connected" in states or "waiting" in states:
+            state = "setup_needed"
+        elif "problem" in states:
+            state = "problem"
+        else:
+            state = "offline"
+        return {"state": state, "label": READINESS_LABELS[state]}
+    if wake == "manual":
+        return {"state": "manual", "label": READINESS_LABELS["manual"]}
+    if conn_views or not has_live_token:
+        return {"state": "setup_needed", "label": READINESS_LABELS["setup_needed"]}
+    if wake == "pull":
+        state = "ready" if (online or has_seen) else "setup_needed"
+        return {"state": state, "label": READINESS_LABELS[state]}
+    # wake == "push" without an active local connection row (e.g. direct runner/client token).
+    if online:
+        state = "ready"
+    elif has_seen:
+        state = "offline"
+    else:
+        state = "setup_needed"
+    return {"state": state, "label": READINESS_LABELS[state]}
+
+
 def _event(cx, row: AgentConnection, verb: str):
     cx.record(
         CONNECTION_EVENTS[verb],
@@ -328,6 +376,9 @@ def heartbeat(
         row.last_seen_at = utcnow()
         if check == "probe_passed":
             row.verified_at = row.last_seen_at
+            agent = session.get(Account, row.account_id, populate_existing=True)
+            if agent and agent.wake != "push":
+                cx.set(agent, "wake", "push", "account.updated")
         elif check in ("runtime_unavailable", "needs_setup") or "probe" not in caps:
             row.verified_at = None
         row.check, row.capabilities = normalized, caps

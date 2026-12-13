@@ -113,8 +113,15 @@ class Agents {
         this.feed = [ev, ...this.feed].slice(0, FEED_MAX);
       }
     }
-    // Reports move "working on"; new accounts join the roster. Re-read, coalesced.
-    if (changesReference(ev) || ev.type === 'item.reported' || ev.type === 'item.run_requested' || ev.type.startsWith('account.') || !who) {
+    // Reports move "working on"; connection and account changes update readiness and delivery mode. Re-read, coalesced.
+    if (
+      changesReference(ev) ||
+      ev.type === 'item.reported' ||
+      ev.type === 'item.run_requested' ||
+      ev.type.startsWith('account.') ||
+      ev.type.startsWith('agent.connection_') ||
+      !who
+    ) {
       clearTimeout(this.#reload);
       this.#reload = setTimeout(() => void this.refreshRoster(report), 300);
     }

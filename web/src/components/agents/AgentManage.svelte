@@ -4,7 +4,7 @@
   // and the admin actions: new token, revoke, disable. Data: GET /accounts/{id}/usage.
   import { onMount } from 'svelte';
   import { api, get, patch } from '../../lib/api';
-  import { bars, shortDay, scopeText, limitText, sourceShare, type Usage } from '../../lib/agentkit';
+  import { bars, eventTypeLabel, shortDay, scopeText, limitText, sourceShare, type Usage } from '../../lib/agentkit';
   import { ago } from '../../lib/format';
   import { board } from '../../lib/store.svelte';
   import type { Account } from '../../lib/types';
@@ -82,7 +82,7 @@
       <div class="axis muted"><span>{shortDay(usage.days[0].day)}</span><span>today</span></div>
       {#if usage.top_types.length}
         <p class="types muted">
-          Mostly: {#each usage.top_types.slice(0, 4) as t, i (t.type)}{i ? ', ' : ''}{t.type.replace(/[._]/g, ' ')}
+          Mostly: {#each usage.top_types.slice(0, 4) as t, i (t.type)}{i ? ', ' : ''}{eventTypeLabel(t.type)}
             ×{t.count}{/each}
         </p>
       {/if}
@@ -146,6 +146,7 @@
     color: var(--text);
     font: inherit;
     cursor: pointer;
+    white-space: nowrap;
   }
   .secondary:hover {
     background: var(--card-hover);
@@ -156,12 +157,9 @@
     color: #fff;
   }
   .manage {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    display: flex;
+    flex-direction: column;
     gap: 16px;
-    margin-top: 12px;
-    padding-top: 12px;
-    border-top: 1px solid var(--line);
     font-size: 13px;
   }
   .nums {

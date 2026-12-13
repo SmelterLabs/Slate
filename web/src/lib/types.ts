@@ -270,11 +270,21 @@ export interface AgentThread {
   url?: string | null;
 }
 
+/** Server-derived agent readiness state (`GET /agents`). */
+export type AgentReadinessState = 'ready' | 'setup_needed' | 'offline' | 'problem' | 'manual' | 'unknown';
+
+export interface AgentReadiness {
+  state: AgentReadinessState;
+  label: string;
+}
+
 /** One row of GET /agents: an account's presence and current work. */
 export interface AgentEntry {
   account: Assignee;
   /** How a task reaches it: a runner (push), its own app (pull) or a person (manual). */
   wake?: Wake;
+  /** Server-derived connection readiness state and plain-English label (null for people). */
+  readiness?: AgentReadiness | null;
   last_seen_at: string | null;
   last_seen_via: string | null;
   online: boolean;

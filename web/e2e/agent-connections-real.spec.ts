@@ -35,6 +35,10 @@ test('real pairing, explicit local test, task execution and disconnect round tri
     await dialog.getByRole('button', { name: 'Done', exact: true }).click();
     const account = await (await request.get('/api/v1/accounts', { headers })).json();
     const agent = account.find((a: { id: string }) => a.id === pairing.connection.account_id);
+    // Passing the local probe automatically switched delivery from manual to push.
+    expect(agent.wake).toBe('push');
+    const card = page.locator('article.agent', { hasText: 'Roundtrip Proof Agent' });
+    await expect(card.locator('[data-readiness]')).toHaveText('Ready');
     const created = await request.post('/api/v1/items', { headers, data: {
       list_id: seed().listId, title: 'Harmless connection acceptance', assignees: [agent.handle],
     } });
@@ -44,12 +48,14 @@ test('real pairing, explicit local test, task execution and disconnect round tri
     const finished = await (await request.get(`/api/v1/items/${task.id}`, { headers })).json();
     expect(finished.status.kind).toBe('done');
     expect(finished.comments.some((c: { body_md: string }) => c.body_md.includes('Harmless executor round trip completed.'))).toBe(true);
-    const card = page.getByRole('region', { name: 'Connections for Roundtrip Proof Agent' });
-    await expect(card.getByRole('status')).toHaveText('Ready');
-    await card.getByRole('button', { name: 'Connections', exact: true }).click();
-    await card.getByRole('button', { name: 'Disconnect', exact: true }).click();
-    await card.getByRole('button', { name: 'Revoke access', exact: true }).click();
-    await expect(card.getByRole('status')).toHaveText('Disconnected');
+    await card.getByRole('button', { name: 'Manage', exact: true }).click();
+    const drawer = page.getByRole('dialog', { name: 'Set up Roundtrip Proof Agent' });
+    await drawer.getByRole('tab', { name: 'Connections', exact: true }).click();
+    const region = drawer.getByRole('region', { name: 'Connections for Roundtrip Proof Agent' });
+    await expect(region.getByRole('status')).toHaveText('Ready');
+    await region.getByRole('button', { name: 'Disconnect', exact: true }).click();
+    await region.getByRole('button', { name: 'Revoke access', exact: true }).click();
+    await expect(region.getByRole('status')).toHaveText('Disconnected');
     const readback = await (await request.get(`/api/v1/agent-connections?account_id=${agent.id}`, { headers })).json();
     expect(readback.connections[0].state).toBe('revoked');
     await page.screenshot({ path: info.outputPath('real-pairing-disconnected.png') });

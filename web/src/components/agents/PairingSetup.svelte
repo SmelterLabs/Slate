@@ -45,50 +45,57 @@
     <p>{data?.error ?? status.detail}</p>
   </div>
   {#if waiting}
-    <ol>
+    <ol class="pair-steps">
       <li>
-        <b>On the computer where your agent will run</b>
-        <p>Install the connection client by following <span class="mono">clients/python/README.md</span> in the Slate repository, using the release that matches your server.</p>
-        <p>This connects an existing agent. It does not install a model, and provider keys stay on your computer—not in Slate.</p>
-      </li>
-      <li>
-        <b>Open a terminal on that computer and run</b>
+        <b>Open a terminal on the agent’s computer and run</b>
+        <p class="muted">Make sure the Slate connection client is installed on that computer. Provider keys stay on your computer—never in Slate.</p>
         <pre><code>{command}</code></pre>
-        <button class="secondary" onclick={() => void copy(command)}>Copy command</button>
+        <button type="button" class="primary full" onclick={() => void copy(command)}>Copy setup command</button>
       </li>
       <li>
-        <b>Enter this code when the terminal asks</b>
-        <p>Keep it private. It can be used once, and only for the lists you selected.</p>
-        <label class="field"><span>Connection code</span><input aria-label="Connection code" type={show ? 'text' : 'password'} value={initial.code} readonly autocomplete="off" spellcheck="false" /></label>
-        <div class="inline">
-          <button class="secondary" aria-pressed={show} onclick={() => (show = !show)}>{show ? 'Hide code' : 'Show code'}</button>
-          <button class="secondary" onclick={() => void copy(initial.code)}>Copy code</button>
-        </div>
+        <b>Enter this one-time connection code when asked</b>
+        <p class="muted">Keep it private. It can be used once, and only for the lists you selected.</p>
+        <label class="field">
+          <span>One-time connection code</span>
+          <div class="code-row">
+            <input aria-label="Connection code" type={show ? 'text' : 'password'} value={initial.code} readonly autocomplete="off" spellcheck="false" />
+            <button type="button" class="secondary" aria-pressed={show} onclick={() => (show = !show)}>{show ? 'Hide' : 'Show'}</button>
+            <button type="button" class="secondary" onclick={() => void copy(initial.code)}>Copy</button>
+          </div>
+        </label>
         <p class="muted">Expires at {fullStamp(initial.expires_at)} ({Math.max(0, Math.ceil((Date.parse(initial.expires_at) - now.getTime()) / 1000))} seconds left).</p>
         <p class="muted">Code refused or already used? Check that you copied the whole code and used this Slate address. If it still fails, create a new code below. Never paste provider keys here.</p>
       </li>
-      <li><b>Finish the terminal setup and run its agent test</b><p>Choose your runtime, profile and project folder there. A token alone is not a successful agent test. Keep the connection running to receive tasks.</p></li>
+      <li>
+        <b>Run the connection test</b>
+        <p class="muted">Choose your runtime, profile and project folder in the terminal, then run its connection test. Delivery switches to local connection automatically once the test passes.</p>
+      </li>
     </ol>
+  {:else if row.state === 'ready'}
+    <p class="ready-note">Connection test passed. Delivery switched to local connection automatically and this agent is ready to answer tasks and chat mentions.</p>
   {:else if row.state !== 'waiting' && row.state !== 'revoked'}
-    <p>Continue on the agent’s computer. Run its connection test and keep the connection running. After a successful test, choose “A local connection” under “How tasks reach it” on the agent card to allow Slate to send tasks.</p>
+    <p>Continue on the agent’s computer. Run its connection test and keep the connection running. Delivery switches to local connection automatically once the test passes.</p>
   {/if}
   {#if copied}<p role="status">Copied</p>{/if}
   {#if error}<p class="bad" role="alert">{error}</p>{/if}
   {#if waiting || expired || row.state === 'revoked'}
-    <button class="secondary" disabled={busy} onclick={() => void renew()}>{busy ? 'Creating…' : 'Create a new code'}</button>
-    <p class="muted">A new code starts a separate connection. Disconnect any older connection you no longer need from the agent card.</p>
+    <button type="button" class="secondary" disabled={busy} onclick={() => void renew()}>{busy ? 'Creating…' : 'Create a new code'}</button>
+    <p class="muted">A new code starts a separate connection. Disconnect any older connection you no longer need from the Connections tab.</p>
   {/if}
-  <p class="muted">You can close this window. Connection status stays on the agent card; the code will not be shown again.</p>
+  <p class="muted">You can close this drawer. Connection status stays on the agent card; the code will not be shown again.</p>
 </section>
 
 <style>
   .pairing { display: grid; gap: 10px; min-width: 0; }
   h3, p { margin: 0 0 8px; }
-  ol { margin: 0; padding-left: 22px; }
-  li { margin-bottom: 16px; }
-  pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--chip); padding: 10px; border-radius: var(--radius); }
-  input { width: 100%; min-width: 0; }
+  .pair-steps { margin: 0; padding-left: 20px; }
+  li { margin-bottom: 14px; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--chip); padding: 10px; border-radius: var(--radius); margin: 6px 0 8px; font-size: var(--fs-sm); }
+  .code-row { display: flex; gap: 6px; align-items: center; }
+  .code-row input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .full { width: 100%; justify-content: center; }
+  .ready-note { color: var(--done-ink); font-weight: 500; }
   .bad { color: var(--danger-ink); }
   .muted { font-size: var(--fs-sm); }
-  .secondary { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+  .secondary { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; cursor: pointer; white-space: nowrap; }
 </style>

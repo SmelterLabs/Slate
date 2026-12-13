@@ -185,3 +185,40 @@ export function scopeText(scopes: Scope[]): string {
   const top = scopes.includes('admin') ? 'admin' : scopes.includes('write') ? 'write' : 'read';
   return SCOPES.find((s) => s.key === top)!.label;
 }
+
+const EVENT_TYPE_LABELS: Record<string, string> = {
+  'item.created': 'tasks created',
+  'item.updated': 'tasks updated',
+  'item.status_changed': 'status changes',
+  'item.assigned': 'assignments',
+  'item.commented': 'comments',
+  'item.reported': 'progress updates',
+  'item.completed': 'tasks completed',
+  'item.archived': 'tasks archived',
+  'item.run_requested': 'run requests',
+  'item.mentioned': 'task mentions',
+  'message.posted': 'chat messages',
+  'message.edited': 'edited messages',
+  'message.mentioned_agent': 'chat mentions',
+  'message.agent_turn': 'chat replies',
+  'doc.created': 'pages created',
+  'doc.updated': 'pages updated',
+  'doc.commented': 'page comments',
+  'doc.mentioned': 'page mentions',
+  'agent.connection_created': 'connection codes created',
+  'agent.connection_connected': 'connections paired',
+  'agent.connection_checked': 'connection checks',
+  'agent.connection_revoked': 'connections disconnected',
+  'account.created': 'account created',
+  'account.updated': 'account updates',
+  'token.created': 'tokens created',
+  'token.revoked': 'tokens revoked',
+};
+
+/** Plain-English label for an event type key in usage summaries. */
+export function eventTypeLabel(type: string): string {
+  if (EVENT_TYPE_LABELS[type]) return EVENT_TYPE_LABELS[type];
+  const parts = type.split('.');
+  const action = (parts.at(-1) ?? type).replace(/_/g, ' ');
+  return action;
+}

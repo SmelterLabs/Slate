@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from slate import dates
+from slate.connection_models import AgentConnection
 from slate.models import (
     SYSTEM_HANDLE,
     Account,
@@ -30,7 +31,7 @@ from slate.models import (
     utcnow,
 )
 from slate.presence import presence
-from slate.service import access
+from slate.service import access, connections
 from slate.service.lists import WORK_LIST
 
 ONLINE_WINDOW = timedelta(minutes=2)
@@ -65,6 +66,28 @@ def roster(
             .group_by(Token.account_id)
         ).all()
     )
+    live_tokens = {
+        row[0]
+        for row in session.execute(
+            select(Token.account_id)
+            .where(
+                Token.account_id.in_(ids),
+                Token.revoked_at.is_(None),
+                (Token.expires_at.is_(None)) | (Token.expires_at > now),
+            )
+            .distinct()
+        ).all()
+    }
+    conn_views_by_account: dict[str, list[dict[str, Any]]] = {i: [] for i in ids}
+    if visible is None:
+        agent_ids = [a.id for a in accounts if a.kind == AccountKind.agent]
+        if agent_ids:
+            for crow in session.scalars(
+                select(AgentConnection)
+                .where(AgentConnection.account_id.in_(agent_ids))
+                .order_by(AgentConnection.created_at, AgentConnection.id)
+            ):
+                conn_views_by_account[crow.account_id].append(connections.view(session, crow))
     since = now - ACTIVITY_WINDOW
     events_24h = dict(
         session.execute(
@@ -137,6 +160,19 @@ def roster(
         candidates = [t for t in (live.at if live else None, token_seen.get(a.id)) if t]
         last_seen = max(candidates) if candidates else None
         streams = presence.streams(a.id)
+        is_online = bool(streams) or (last_seen is not None and now - last_seen <= ONLINE_WINDOW)
+        wake = a.wake or "push"
+        readiness = (
+            connections.readiness_for_agent(
+                conn_views_by_account[a.id],
+                wake=wake,
+                online=is_online,
+                has_seen=last_seen is not None or last_event_at.get(a.id) is not None,
+                has_live_token=a.id in live_tokens,
+            )
+            if a.kind == AccountKind.agent
+            else None
+        )
         out.append(
             {
                 "account": {
@@ -147,15 +183,15 @@ def roster(
                 },
                 "last_seen_at": last_seen,
                 "last_seen_via": live.source if live else None,
-                "online": bool(streams)
-                or (last_seen is not None and now - last_seen <= ONLINE_WINDOW),
+                "online": is_online,
                 "live_streams": streams,
                 "working": working[a.id],
                 "open_assigned": open_assigned.get(a.id, 0),
                 "events_24h": events_24h.get(a.id, 0),
                 "last_event_at": last_event_at.get(a.id),
                 "throttled": (throttled or {}).get(a.id, 0),
-                "wake": a.wake or "push",
+                "wake": wake,
+                "readiness": readiness,
             }
         )
     if visible is not None:
@@ -168,6 +204,11 @@ def roster(
                 live_streams=0,
                 throttled=0,
                 wake="push",
+                readiness=(
+                    {"state": "unknown", "label": connections.READINESS_LABELS["unknown"]}
+                    if row["account"]["kind"] == "agent"
+                    else None
+                ),
             )
     out.sort(
         key=lambda r: max(

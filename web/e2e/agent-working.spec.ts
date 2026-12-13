@@ -82,3 +82,25 @@ test('a turn whose run was lost shows as stopped, and a person clears it', async
   await line.locator('[data-clear-turn]').click();
   await expect(line).toHaveCount(0);
 });
+
+test('mentioning an unconfigured agent in General shows an immediate not-connected notice with Set up link', async ({ page }) => {
+  const unconfigured = await api<{ id: string; handle: string }>('POST', '/accounts', {
+    handle: `unconfigured-${Date.now()}`,
+    display_name: 'Unconfigured Runner',
+    kind: 'agent',
+    role: 'member',
+    wake: 'push',
+  });
+  try {
+    await signedIn(page, '/#/chat/general');
+    await api('POST', '/channels/general/messages', { body_md: `@${unconfigured.handle} are you there?` });
+    const line = page.locator(`[data-agent="${unconfigured.id}"]`);
+    await expect(line).toHaveAttribute('data-agent-turn', 'not_connected');
+    await expect(line).toContainText('Unconfigured Runner is not connected yet');
+    await expect(line).not.toContainText('will answer');
+    await line.getByRole('link', { name: 'Set up', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Set up Unconfigured Runner' })).toBeVisible();
+  } finally {
+    await api('PATCH', `/accounts/${unconfigured.id}`, { disabled: true });
+  }
+});

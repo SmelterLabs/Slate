@@ -27,6 +27,11 @@ class WorkOut(BaseModel):
     at: datetime
 
 
+class ReadinessOut(BaseModel):
+    state: Literal["ready", "setup_needed", "offline", "problem", "manual", "unknown"]
+    label: str
+
+
 class AgentOut(BaseModel):
     account: AssigneeOut
     last_seen_at: datetime | None
@@ -39,6 +44,7 @@ class AgentOut(BaseModel):
     last_event_at: datetime | None
     throttled: int
     wake: Literal["push", "pull", "manual"] = "push"
+    readiness: ReadinessOut | None = None
 
 
 class PlanNextOut(BaseModel):
@@ -99,7 +105,8 @@ def list_agents(
     """Who is around and what each is on: `online` (a request in the last 2 minutes or an open
     live stream), `last_seen_at`, `working` (items with that account's current report),
     `open_assigned`, `events_24h`, `throttled` (requests refused by the rate limit since
-    the process started) and `wake` (how a task reaches it: push, pull or manual). Agents by
+    the process started), `wake` (how a task reaches it: push, pull or manual), and `readiness`
+    (the server-derived connection readiness state and plain-English label). Agents by
     default; `kind=person` or `all`."""
     return agents.roster(
         session, kind=None if kind == "all" else kind, throttled=dict(limiter.throttled)

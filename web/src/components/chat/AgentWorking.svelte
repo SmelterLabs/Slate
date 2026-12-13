@@ -5,9 +5,12 @@
   // lease ran out reads "My Agent stopped answering", with Clear for a person: the runner lost
   // the run, and Clear confirms it is over (a mention that waited goes back to the agent).
   // A mention no runner took within two minutes reads "My Agent hasn't picked this up".
+  import { agents } from '../../lib/agents.svelte';
   import { turnLine, type AgentTurn } from '../../lib/chat';
   import { chat } from '../../lib/chat.svelte';
+  import { canManageConnections } from '../../lib/connections';
   import { board } from '../../lib/store.svelte';
+  import type { AgentReadinessState } from '../../lib/types';
   import Avatars from '../Avatars.svelte';
 
   let { turns, channel }: { turns: AgentTurn[]; channel: string } = $props();
@@ -15,15 +18,25 @@
   const shown = $derived(
     turns.flatMap((t) => {
       const who = board.accounts[t.agent_id];
-      return who ? [{ t, who, line: turnLine(t, board.now) }] : [];
+      if (!who) return [];
+      const readiness = agents.entry(t.agent_id)?.readiness?.state ?? null;
+      return [{ t, who, readiness, line: turnLine(t, board.now, readiness) }];
     }),
   );
   const person = $derived(board.me?.account.kind === 'person');
+  const admin = $derived(canManageConnections(board.me));
+
+  function notConnectedText(name: string, readiness: AgentReadinessState | null): string {
+    if (readiness === 'manual') return `${name} uses manual delivery and won't reply automatically`;
+    if (readiness === 'offline') return `${name} is offline and can't answer right now`;
+    if (readiness === 'problem') return `${name}'s connection needs attention`;
+    return `${name} is not connected yet`;
+  }
 </script>
 
 {#if shown.length}
   <div class="chat-working" role="status" aria-live="polite">
-    {#each shown as { t, who, line } (t.agent_id)}
+    {#each shown as { t, who, readiness, line } (t.agent_id)}
       <div class="chat-working-row" data-agent-turn={line} data-agent={t.agent_id}>
         <Avatars people={[who]} />
         {#if t.state === 'expired'}
@@ -35,6 +48,11 @@
               title="{who.display_name}'s run ended without an answer: Clear ends it. Mentioning {who.display_name} again asks once more."
               onclick={() => void chat.clearTurn(channel, t.thread_id, t.agent_id)}>Clear</button
             >
+          {/if}
+        {:else if line === 'not_connected'}
+          <span>{notConnectedText(who.display_name, readiness)}</span>
+          {#if admin}
+            <a class="link small" href="#/agents?setup={encodeURIComponent(t.agent_id)}">Set up</a>
           {/if}
         {:else if line === 'unpicked'}
           <span title="No runner has taken this. Check {who.display_name} on the Agents page.">{who.display_name} hasn't picked this up</span>

@@ -12,6 +12,8 @@ export interface AgentConnection {
   detail: string;
   expires_at?: string | null;
 }
+export type SetupIntent = 'local' | 'mcp' | 'manual';
+
 export interface Pairing {
   connection: AgentConnection;
   code: string;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bars, shortDay, handleFrom, HANDLE_RE, scopeText, snippets, sourceShare, type Usage } from './agentkit';
+import { bars, eventTypeLabel, shortDay, handleFrom, HANDLE_RE, scopeText, snippets, sourceShare, type Usage } from './agentkit';
 
 describe('handleFrom', () => {
   it('slugs a display name into a valid handle', () => {
@@ -64,5 +64,12 @@ describe('usage helpers', () => {
     expect(scopeText(['read'])).toBe('Read');
     expect(scopeText(['read', 'write'])).toBe('Write');
     expect(scopeText(['admin'])).toBe('Admin');
+  });
+
+  it('formats event type keys into plain English', () => {
+    expect(eventTypeLabel('item.commented')).toBe('comments');
+    expect(eventTypeLabel('item.reported')).toBe('progress updates');
+    expect(eventTypeLabel('agent.connection_checked')).toBe('connection checks');
+    expect(eventTypeLabel('custom.some_action')).toBe('some action');
   });
 });

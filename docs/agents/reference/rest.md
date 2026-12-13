@@ -1246,7 +1246,7 @@ What each agent is about to run in the next 24 hours, read with the work loop's 
 
 Scope: `read` · MCP: `slate_agents list`
 
-Who is around and what each is on: `online` (a request in the last 2 minutes or an open live stream), `last_seen_at`, `working` (items with that account's current report), `open_assigned`, `events_24h`, `throttled` (requests refused by the rate limit since the process started) and `wake` (how a task reaches it: push, pull or manual). Agents by default; `kind=person` or `all`.
+Who is around and what each is on: `online` (a request in the last 2 minutes or an open live stream), `last_seen_at`, `working` (items with that account's current report), `open_assigned`, `events_24h`, `throttled` (requests refused by the rate limit since the process started), `wake` (how a task reaches it: push, pull or manual), and `readiness` (the server-derived connection readiness state and plain-English label). Agents by default; `kind=person` or `all`.
 
 - Query: `kind`
 - Returns: `200` [list of AgentOut](#agentout)
@@ -2438,7 +2438,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### AgentOut
 
-`account`: AssigneeOut, `last_seen_at`: date-time?, `last_seen_via`: string?, `online`: boolean, `live_streams`: integer, `working`: [WorkOut], `open_assigned`: integer, `events_24h`: integer, `last_event_at`: date-time?, `throttled`: integer, `wake`: `push` \| `pull` \| `manual`
+`account`: AssigneeOut, `last_seen_at`: date-time?, `last_seen_via`: string?, `online`: boolean, `live_streams`: integer, `working`: [WorkOut], `open_assigned`: integer, `events_24h`: integer, `last_event_at`: date-time?, `throttled`: integer, `wake`: `push` \| `pull` \| `manual`, `readiness`: ReadinessOut?
 
 ### CheckinOut
 

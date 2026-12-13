@@ -2,7 +2,7 @@
 // The chat store's agent turns ("Agent is working…"): seeded from GET /channels, kept by the
 // turn events, and never undone by a channel list fetched before an event. `fetch` is faked.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Channel } from './chat';
+import { turnLine, type Channel } from './chat';
 import { chat } from './chat.svelte';
 import type { SlateEvent } from './types';
 
@@ -80,5 +80,17 @@ describe('chat store agent turns', () => {
     release();
     await refresh;
     expect(chat.turns['list:L1'].map((t) => t.state)).toEqual(['working']);
+  });
+
+  it('shows not_connected immediately for unconfigured, offline, problem or manual agents', () => {
+    const now = new Date('2026-11-04T15:00:05Z');
+    const waiting = { agent_id: 'A1', thread_id: null, state: 'waiting' as const, since: '2026-11-04T15:00:00Z' };
+    expect(turnLine(waiting, now, 'setup_needed')).toBe('not_connected');
+    expect(turnLine(waiting, now, 'manual')).toBe('not_connected');
+    expect(turnLine(waiting, now, 'offline')).toBe('not_connected');
+    expect(turnLine(waiting, now, 'problem')).toBe('not_connected');
+    expect(turnLine(waiting, now, 'ready')).toBe('waiting');
+    expect(turnLine(waiting, now, 'unknown')).toBe('waiting');
+    expect(turnLine({ ...waiting, state: 'working' }, now, 'setup_needed')).toBe('working');
   });
 });

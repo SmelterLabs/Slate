@@ -106,11 +106,13 @@ test('mocked pairing: least privilege, no ready on create, SSE health, revoke re
   await expect(dialog.getByText('Ready', { exact: true })).toBeVisible();
   await dialog.getByRole('button', { name: 'Done', exact: true }).click();
   const card = page.locator('article.agent', { hasText: 'Local Test Agent' });
-  await card.getByRole('button', { name: 'Connections', exact: true }).click();
-  await card.getByRole('button', { name: 'Disconnect', exact: true }).click();
-  await card.getByRole('button', { name: 'Revoke access', exact: true }).click();
-  await expect(card).toContainText('Disconnected');
-  await expect(card).toContainText('does not stop a process');
+  await card.getByRole('button', { name: 'Manage', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: 'Set up Local Test Agent' });
+  await drawer.getByRole('tab', { name: 'Connections', exact: true }).click();
+  await drawer.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await drawer.getByRole('button', { name: 'Revoke access', exact: true }).click();
+  await expect(drawer).toContainText('Disconnected');
+  await expect(drawer).toContainText('does not stop a process');
   await expect.poll(() => state.reads).toBeGreaterThan(1);
   const reads = state.reads;
   await page.clock.install();
@@ -183,12 +185,17 @@ test('existing agent manual choice changes delivery, does not mint credentials o
   await dialog.getByRole('radio', { name: 'I will pass tasks to it myself', exact: true }).check();
   await dialog.getByRole('radio', { name: 'Existing agent', exact: true }).check();
   await dialog.getByRole('combobox', { name: 'Agent', exact: true }).selectOption({ label: 'Existing Test Agent (@existing-test-agent)' });
-  await expect(dialog.getByRole('button', { name: 'Add agent', exact: true })).toBeDisabled();
-  await dialog.getByRole('checkbox', { name: 'Personal › Home', exact: true }).check();
-  await dialog.getByRole('button', { name: 'Add agent', exact: true }).click();
+  // Manual mode for an existing agent does not require list checkboxes.
+  await expect(dialog.getByRole('group', { name: 'Selected lists' })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Switch to manual', exact: true })).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Switch to manual', exact: true }).click();
   await dialog.getByRole('button', { name: 'Done', exact: true }).click();
   const card = page.locator('article.agent', { has: page.locator('.names b', { hasText: /^Existing Test Agent$/ }) });
-  await expect(card.getByLabel('How Existing Test Agent is woken')).toHaveValue('manual');
+  await expect(card.locator('[data-readiness]')).toHaveText('Manual');
+  await card.getByRole('button', { name: 'Manage', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: 'Set up Existing Test Agent' });
+  await drawer.getByRole('tab', { name: 'Connections', exact: true }).click();
+  await expect(drawer.getByLabel('How Existing Test Agent is woken')).toHaveValue('manual');
   expect(writes).toBe(0); expect(state.creates).toBe(0);
 });
 
@@ -199,17 +206,19 @@ test('mocked revocation cannot claim success when readback is forbidden; recover
   await expect(dialog).toContainText('Waiting for your computer');
   await dialog.getByRole('button', { name: 'Done', exact: true }).click();
   const card = page.locator('article.agent', { hasText: 'Readback Test Agent' });
-  await card.getByRole('button', { name: 'Connections', exact: true }).click();
-  await card.getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await card.getByRole('button', { name: 'Manage', exact: true }).click();
+  const drawer = page.getByRole('dialog', { name: 'Set up Readback Test Agent' });
+  await drawer.getByRole('tab', { name: 'Connections', exact: true }).click();
+  await drawer.getByRole('button', { name: 'Disconnect', exact: true }).click();
   state.readError = true;
-  await card.getByRole('button', { name: 'Revoke access', exact: true }).click();
-  await expect(card).toContainText('could not be confirmed');
-  await expect(card).toContainText('Status unknown');
-  await expect(card).not.toContainText('Disconnected');
+  await drawer.getByRole('button', { name: 'Revoke access', exact: true }).click();
+  await expect(drawer).toContainText('could not be confirmed');
+  await expect(drawer).toContainText('Status unknown');
+  await expect(drawer).not.toContainText('Disconnected');
   state.readError = false;
-  await card.getByRole('button', { name: 'Check again', exact: true }).click();
-  await expect(card).toContainText('Disconnected');
-  await expect(card).not.toContainText('could not be confirmed');
+  await drawer.getByRole('button', { name: 'Check again', exact: true }).click();
+  await expect(drawer).toContainText('Disconnected');
+  await expect(drawer).not.toContainText('could not be confirmed');
 });
 
 test('mobile pairing keeps status and close visible, traps focus, and expires without a request', async ({ page }, info) => {

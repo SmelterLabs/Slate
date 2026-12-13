@@ -104,6 +104,57 @@ def test_roster_shows_presence_work_and_activity(client, alex, todo, make_accoun
     assert roster[1]["online"] is False and roster[1]["working"] == []
     people = client.get(f"{API}/agents?kind=person", headers=alex).json()
     assert [r["account"]["handle"] for r in people] == ["alex"]
+    assert people[0]["readiness"] is None
+
+
+def test_roster_readiness_hides_private_status_from_restricted_guest(client, alex, todo):
+    agent = client.post(
+        f"{API}/accounts",
+        json={
+            "handle": "scoped-agent",
+            "display_name": "Scoped Agent",
+            "kind": "agent",
+            "role": "guest",
+        },
+        headers=alex,
+    ).json()
+    guest = client.post(
+        f"{API}/accounts",
+        json={
+            "handle": "guest-viewer",
+            "display_name": "Guest Viewer",
+            "kind": "person",
+            "role": "guest",
+        },
+        headers=alex,
+    ).json()
+    gtok = client.post(
+        f"{API}/accounts/{guest['id']}/tokens", json={"scopes": ["read"]}, headers=alex
+    ).json()["token"]
+    gh = {"Authorization": f"Bearer {gtok}"}
+    client.put(
+        f"{API}/shares",
+        json={
+            "account_id": agent["id"],
+            "scope_kind": "list",
+            "scope_id": todo["id"],
+            "level": "edit",
+        },
+        headers=alex,
+    )
+    client.put(
+        f"{API}/shares",
+        json={
+            "account_id": guest["id"],
+            "scope_kind": "list",
+            "scope_id": todo["id"],
+            "level": "view",
+        },
+        headers=alex,
+    )
+    roster = client.get(f"{API}/agents", headers=gh).json()
+    entry = next(r for r in roster if r["account"]["id"] == agent["id"])
+    assert entry["readiness"] == {"state": "unknown", "label": "Status private"}
 
 
 def test_events_filter_by_actor_is_an_audit_trail(client, alex, todo, make_account):

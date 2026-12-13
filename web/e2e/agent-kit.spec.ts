@@ -25,6 +25,7 @@ test('connect an agent: token once, setup snippets, usage and revoke', async ({ 
   const token = (await dialog.getByTestId('new-token').textContent())!.trim();
   await expect(dialog).toContainText('does not set up or test a local executor');
   expect(token).toMatch(/^slate_[0-9A-Za-z]{12}_/);
+  await dialog.getByText('Show developer details').click();
   await expect(dialog.getByRole('tabpanel')).toContainText(`${BASE_URL}/mcp`);
   await expect(dialog.getByRole('tabpanel')).toContainText(token);
   await dialog.getByRole('tab', { name: 'Python' }).click();
@@ -42,11 +43,12 @@ test('connect an agent: token once, setup snippets, usage and revoke', async ({ 
   expect(botAccount.handle).toBe('research-bot');
   await bot.create(listId, 'Filed by the research bot');
 
-  // Its card shows usage and the token; revoking it stops the agent at once.
+  // Its Manage drawer shows usage and the token; revoking it stops the agent at once.
   const card = page.locator('.agents-page article.agent', { hasText: 'Research Bot' });
   await expect(card).toBeVisible();
   await card.getByRole('button', { name: 'Manage' }).click();
-  const manage = card.getByLabel('Usage and tokens for Research Bot');
+  const drawer = page.getByRole('dialog', { name: 'Set up Research Bot' });
+  const manage = drawer.getByLabel('Usage and tokens for Research Bot');
   await expect(manage).toContainText(/\d+ changes? in 14 days/);
   const row = manage.locator('li.token', { hasText: 'e2e laptop' });
   await expect(row).toContainText('Write');

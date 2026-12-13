@@ -17,10 +17,8 @@
   import { waitingOn } from '../lib/words';
   import type { AgentEntry, SlateEvent } from '../lib/types';
   import Icon from './Icon.svelte';
-  import AgentManage from './agents/AgentManage.svelte';
-  import AgentWake from './agents/AgentWake.svelte';
-  import AgentConnections from './agents/AgentConnections.svelte';
-  import { canManageConnections } from '../lib/connections';
+  import AgentDrawer from './agents/AgentDrawer.svelte';
+  import { canManageConnections, type SetupIntent } from '../lib/connections';
   import ConnectAgent from './agents/ConnectAgent.svelte';
 
   interface Stats {
@@ -29,14 +27,23 @@
   }
 
   let only = $state<string | null>(null); // filter the feed to one agent
-  let connect = $state<{ preset: string | null } | null>(null); // the Connect dialog
-  let managing = $state<string | null>(null); // the agent whose usage and tokens are open
+  let connect = $state<{ preset: string | null; intent?: SetupIntent | null } | null>(null); // Add my agent dialog
+  let drawer = $state<{ accountId: string; tab: 'setup' | 'connections' | 'access'; intent: SetupIntent | null } | null>(null);
+  const drawerEntry = $derived(drawer ? agents.entry(drawer.accountId) ?? null : null);
   const admin = $derived(canManageConnections(board.me));
   const privatePresence = $derived(!!board.me?.access && !board.me.access.all);
   let stats = $state<Stats | null>(null);
 
+  function readSetupParam() {
+    const setupId = new URLSearchParams(location.hash.split('?')[1] ?? '').get('setup');
+    if (setupId && admin) {
+      drawer = { accountId: setupId, tab: 'setup', intent: 'local' };
+    }
+  }
+
   onMount(() => {
-    void agents.load();
+    void agents.load().then(readSetupParam);
+    window.addEventListener('hashchange', readSetupParam);
     // Owners and admins only, like the Health page: anyone else would only be refused.
     if (board.canManage) {
       void get<Stats>('/stats')
@@ -44,6 +51,7 @@
         .catch((e) => board.loadFailed('load agent statistics', e));
     }
     void loadPlan();
+    return () => window.removeEventListener('hashchange', readSetupParam);
   });
 
   // "Next up": what each agent is about to run (GET /agents/plan), re-read after any event
@@ -112,6 +120,29 @@
     return ctx.name(id) ?? 'An agent';
   }
 
+  function readinessOf(a: AgentEntry): { state: string; label: string } {
+    if (privatePresence) return { state: 'unknown', label: 'Status private' };
+    if (a.readiness) return a.readiness;
+    return { state: 'setup_needed', label: 'Setup needed' };
+  }
+
+  function setupPrompt(a: AgentEntry, state: string): { text: string; action: string } | null {
+    if (privatePresence || !admin) return null;
+    if (state === 'setup_needed') {
+      return {
+        text: `Connect your computer so ${a.account.display_name} can answer tasks and chat mentions.`,
+        action: 'Finish setup',
+      };
+    }
+    if (state === 'offline' || state === 'problem') {
+      return {
+        text: `Reconnect your computer so ${a.account.display_name} can answer tasks and chat mentions.`,
+        action: 'Reconnect',
+      };
+    }
+    return null;
+  }
+
   function itemTitle(ev: SlateEvent): string | null {
     if (!ev.item_id) return null;
     const after = ev.after as { title?: string } | null;
@@ -159,8 +190,7 @@
               {:else}
                 An admin connects agents from this page.
               {/if}
-              Agents report progress with <code>POST /items/&lbrace;id&rbrace;/report</code> or the MCP
-              <code>slate_item report</code> action; it shows here and on the card.
+              When agents report progress on a task, it shows here and on the card.
             </p>
             {#if admin}
               <button class="primary" onclick={() => (connect = { preset: null })}>Add my agent</button>
@@ -169,12 +199,17 @@
         {/if}
         {#each agents.agents as a (a.account.id)}
           {@const p = presence(a)}
-          {@const open = managing === a.account.id}
-          <article class="agent" class:on={p.tone === 'on'} class:picked={only === a.account.id} class:wide={open}>
+          {@const r = readinessOf(a)}
+          {@const prompt = setupPrompt(a, r.state)}
+          {@const open = drawer?.accountId === a.account.id}
+          <article class="agent" class:on={r.state === 'ready'} class:picked={only === a.account.id}>
             <header>
-              <span class="avatar" aria-hidden="true"><Icon name="robot" size={18} /><span class="presence {p.tone}"></span></span>
+              <span class="avatar" aria-hidden="true"><Icon name="robot" size={18} /></span>
               <span class="names">
-                <b>{a.account.display_name}</b>
+                <span class="name-row">
+                  <b>{a.account.display_name}</b>
+                  <span class="readiness-pill state-{r.state}" data-readiness={r.state}>{r.label}</span>
+                </span>
                 <span class="muted">@{a.account.handle}</span>
               </span>
               <button
@@ -188,8 +223,9 @@
                 <button
                   class="ghost filter"
                   aria-expanded={open}
-                  title="Usage and tokens"
-                  onclick={() => (managing = open ? null : a.account.id)}>{open ? 'Close' : 'Manage'}</button
+                  title="Connections, delivery, usage and tokens"
+                  onclick={() => (drawer = open ? null : { accountId: a.account.id, tab: 'access', intent: null })}
+                  >Manage</button
                 >
               {/if}
             </header>
@@ -221,20 +257,20 @@
             {:else}
               <p class="idle muted">Not on anything right now.</p>
             {/if}
-            {#if a.account.kind === 'agent'}
-              <AgentConnections entry={a} {admin} onconnect={() => (connect = { preset: a.account.id })} />
-              {#if !privatePresence}<AgentWake account={a.account} wake={a.wake ?? 'push'} {admin} onchange={() => void agents.load()} />{/if}
-            {/if}
-            {#if open}
-              <AgentManage
-                account={a.account}
-                {admin}
-                onnewtoken={() => (connect = { preset: a.account.id })}
-                ondisabled={() => {
-                  managing = null;
-                  void agents.load();
-                }}
-              />
+            {#if privatePresence}
+              <div class="card-footer">
+                <p class="muted small">Connection status is not shared with your access.</p>
+              </div>
+            {:else if prompt}
+              <div class="card-footer">
+                <p class="muted small">{prompt.text}</p>
+                <button
+                  type="button"
+                  class="setup-cta"
+                  onclick={() => (drawer = { accountId: a.account.id, tab: 'setup', intent: 'local' })}
+                  >{prompt.action}</button
+                >
+              </div>
             {/if}
           </article>
         {/each}
@@ -299,7 +335,7 @@
                   <button class="link item" onclick={() => board.open(ev.item_id!)}>{t}</button>
                 {/if}
                 {#if ev.source === 'mcp'}<span class="src">MCP</span>{/if}
-                {#if ev.session_ref}<span class="src" title="session_ref">{ev.session_ref}</span>{/if}
+                {#if ev.session_ref}<span class="src" title="Session">{ev.session_ref}</span>{/if}
               </span>
             </li>
           {/each}
@@ -314,12 +350,32 @@
   <ConnectAgent
     agents={agents.agents.map((a) => a.account)}
     preset={connect.preset}
+    intent={connect.intent ?? null}
     onclose={() => {
       connect = null;
       void agents.load();
     }}
     oncreated={() => void agents.load()}
   />
+{/if}
+
+{#if drawer && drawerEntry}
+  {#key `${drawer.accountId}:${drawer.tab}:${drawer.intent ?? ''}`}
+    <AgentDrawer
+      entry={drawerEntry}
+      agents={agents.agents.map((a) => a.account)}
+      {admin}
+      {privatePresence}
+      initialTab={drawer.tab}
+      initialIntent={drawer.intent}
+      onclose={() => {
+        drawer = null;
+        if (location.hash.includes('?setup=')) location.hash = '#/agents';
+        void agents.load();
+      }}
+      onupdated={() => void agents.load()}
+    />
+  {/key}
 {/if}
 
 <style>
@@ -462,14 +518,79 @@
     min-width: 0;
     flex: 1;
   }
+  .name-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
   .names b,
-  .names span {
+  .names > span.muted {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .readiness-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: var(--radius-pill);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    white-space: nowrap;
+    border: 1px solid var(--line);
+    background: var(--chip);
+    color: var(--muted);
+  }
+  .readiness-pill.state-setup_needed {
+    background: color-mix(in srgb, var(--warning) 14%, transparent);
+    border-color: color-mix(in srgb, var(--warning) 40%, var(--line));
+    color: var(--today-ink);
+  }
+  .readiness-pill.state-ready {
+    background: color-mix(in srgb, var(--success) 14%, transparent);
+    border-color: color-mix(in srgb, var(--success) 40%, var(--line));
+    color: var(--done-ink);
+  }
+  .readiness-pill.state-problem {
+    background: color-mix(in srgb, var(--danger) 14%, transparent);
+    border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
+    color: var(--danger-ink);
+  }
+  .card-footer {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .card-footer p {
+    margin: 0;
+    font-size: var(--fs-sm);
+    line-height: 1.4;
+  }
+  .setup-cta {
+    flex: none;
+    padding: 6px 12px;
+    border-radius: var(--radius);
+    border: 1px solid var(--accent);
+    background: transparent;
+    color: var(--accent-ink);
+    font: inherit;
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .setup-cta:hover {
+    background: var(--accent-soft);
+  }
   .filter {
     font-size: 12px;
+    white-space: nowrap;
   }
   .seen {
     margin: 8px 0 6px;
