@@ -179,10 +179,10 @@ button.ghost:hover {
 
 /* --- list page --- */
 .list-page {
-  padding: 16px;
+  padding: 12px 16px 16px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   min-height: 100%;
 }
 .list-head {
@@ -224,19 +224,26 @@ button.ghost:hover {
   gap: 10px;
   min-width: 0;
 }
-.page-search-row {
-  position: relative;
+.shell-bar {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.shell-bar-search {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   justify-content: center;
-  align-items: center;
-  padding: 14px 16px 0;
 }
-.page-search-row-right {
-  position: absolute;
-  right: 16px;
-  top: 14px;
-  bottom: 0;
-  display: flex;
+.shell-bar-end {
+  flex: none;
+  display: inline-flex;
   align-items: center;
   gap: 8px;
 }
@@ -253,7 +260,7 @@ button.ghost:hover {
 }
 @media (max-width: 760px) {
   .list-head-center,
-  .page-search-row {
+  .shell-bar {
     display: none;
   }
 }
@@ -282,6 +289,9 @@ button.ghost:hover {
   gap: 6px;
   flex-wrap: wrap;
   margin-top: 6px;
+}
+.qa-error {
+  margin: 6px 2px 0;
 }
 .filters {
   display: flex;
@@ -2408,8 +2418,8 @@ html.touch-dragging .kanban {
 
 /* --- sidebar: brand, spaces with a coloured mark, lists with an icon, a person footer --- */
 .nav {
-  /* full height on the left; the favorites bar sits over the main column */
-  grid-row: 2 / 4;
+  /* full height on the left; the unified shell bar and optional favorites bar sit over main */
+  grid-row: 1 / 4;
   grid-column: 1;
   background: var(--panel);
   border-right: 1px solid var(--line);
@@ -2674,7 +2684,7 @@ a.nav-heading,
   color: var(--text);
 }
 
-/* --- favorites bar: the top bar of the main column --- */
+/* --- favorites bar: the optional pinned chips bar under the shell bar --- */
 .favbar {
   grid-column: 2;
   grid-row: 2;
@@ -2685,8 +2695,8 @@ a.nav-heading,
   overflow-y: hidden;
   white-space: nowrap;
   scrollbar-width: thin;
-  min-height: 52px;
-  padding: 6px 16px;
+  min-height: 38px;
+  padding: 4px 16px;
   gap: 4px;
   background: var(--bg);
   font-size: var(--fs-sm);
@@ -2701,14 +2711,14 @@ a.nav-heading,
   align-items: center;
   gap: 10px;
   width: 100%;
-  max-width: 560px;
-  padding: 10px 16px;
+  max-width: 520px;
+  padding: 7px 14px;
   border-radius: 999px;
   border: 1.5px solid var(--line-strong, var(--line));
   background: var(--panel);
   color: var(--muted);
-  font-size: 0.92rem;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 0.06);
+  font-size: 0.9rem;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.05);
   cursor: pointer;
   transition: border-color 120ms ease, box-shadow 120ms ease, background 120ms ease, color 120ms ease;
 }

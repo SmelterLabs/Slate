@@ -1,156 +1,102 @@
 <script lang="ts">
-  // ClickUp's view bar: layout and Group on the left; Sort, Filter, Closed, Me, Search,
-  // Customize and "+ Task" on the right; then a chip per active filter rule. Every control edits
-  // the view's draft (board.setConfig); the view tabs offer Save and Revert.
+  // Compact single-row view action strip: Layout dropdown, Filter (with active count badge),
+  // Options (opening the unified drawer/sheet, with modified-settings badge), and a
+  // permission-gated "+ Task" trigger; active filter chips remain visible beneath the strip.
   import { describeRule } from '../lib/filterfields';
   import { board } from '../lib/store.svelte';
   import {
-    ALL_CARD_FIELDS,
-    CARD_FIELD_NAMES,
-    GROUP_NAMES,
-    SORT_NAMES,
+    defaultConfig,
     isActiveFilter,
     isGroup,
-    keyName,
     ruleCount,
-    type CardField,
     type FilterRule,
-    type GroupBy,
-    type SortField,
-    type SortKey,
+    type Layout,
   } from '../lib/views';
   import Dropdown from './Dropdown.svelte';
   import FilterBuilder from './FilterBuilder.svelte';
   import Icon from './Icon.svelte';
+  import ViewOptionsDrawer from './ViewOptionsDrawer.svelte';
+
+  let { canAdd = false, onadd }: { canAdd?: boolean; onadd?: () => void } = $props();
+
+  const LAYOUT_LABELS: Record<Layout, string> = {
+    board: 'Board',
+    list: 'List',
+    table: 'Table',
+  };
 
   const config = $derived(board.active.config);
   const scope = $derived(board.selection);
-  const groupOptions = $derived(
-    (Object.keys(GROUP_NAMES) as GroupBy[]).filter(
-      (g) =>
-        (g !== 'status' || scope.kind === 'list') &&
-        (g !== 'list' || scope.kind !== 'list') &&
-        (g !== 'section' || scope.kind === 'everything'),
-    ),
-  );
-  const sortOptions = Object.keys(SORT_NAMES) as SortField[];
-  const cardOptions = ALL_CARD_FIELDS as CardField[];
   const rules = $derived(ruleCount(config.filter));
+  const filterCount = $derived(rules + (board.q.trim() ? 1 : 0));
   // Keep original indices so removing a visible chip never removes a hidden draft.
-  const activeRules = $derived(config.filter.rules.map((rule, i) => ({ rule, i })).filter(({ rule }) => isActiveFilter(rule)));
+  const activeRules = $derived(
+    config.filter.rules.map((rule, i) => ({ rule, i })).filter(({ rule }) => isActiveFilter(rule)),
+  );
+  let layoutOpen = $state(false);
   let filterOpen = $state(false);
-  let groupOpen = $state(false);
+  let optionsOpen = $state(false);
 
-  const cardName = (f: CardField) => CARD_FIELD_NAMES[f];
-  // The Customize menu groups a card's details by what they tell you.
-  const cardGroups: { label: string; fields: CardField[] }[] = [
-    { label: 'When and who', fields: ['due', 'start', 'recurrence', 'assignees', 'waiting'] },
-    { label: 'Labels', fields: ['priority', 'tags', 'status', 'list'] },
-    { label: 'Counts and marks', fields: ['description', 'subtasks', 'comments', 'checklist', 'attachments', 'blocked'] },
-  ];
-  // "Me": a top-level "assignee is me" rule, toggled from one button as in ClickUp.
   const isMeRule = (r: FilterRule | (typeof config.filter.rules)[number]) =>
     !isGroup(r) && r.field === 'assignee' && r.cmp === 'is' && JSON.stringify(r.value) === '["me"]';
   const meOn = $derived(config.filter.rules.some(isMeRule));
-  function toggleMe() {
-    const rest = config.filter.rules.filter((r) => !isMeRule(r));
-    board.setConfig({
-      filter: {
-        ...config.filter,
-        op: meOn ? config.filter.op : 'and',
-        rules: meOn ? rest : [...rest, { field: 'assignee', cmp: 'is', value: ['me'] }],
-      },
-    });
-  }
 
-  function setSort(i: number, key: SortKey | null) {
-    const next = [...config.sort];
-    if (key) next[i] = key;
-    else next.splice(i, 1);
-    board.setConfig({ sort: next });
-  }
-  function toggleField(f: CardField, on: boolean) {
-    const set = new Set(config.card_fields);
-    if (on) set.add(f);
-    else set.delete(f);
-    board.setConfig({ card_fields: cardOptions.filter((x) => set.has(x)) });
-  }
-  const sortLabel = $derived(
-    config.sort.length && config.sort[0].field !== 'manual'
-      ? `${keyName(config.sort[0].field)}${config.sort.length > 1 ? ` +${config.sort.length - 1}` : ''}`
-      : 'Sort',
-  );
+  const modifiedCount = $derived.by(() => {
+    const def = defaultConfig(scope);
+    let n = 0;
+    if (config.group_by !== def.group_by) n++;
+    if (JSON.stringify(config.sort) !== JSON.stringify(def.sort)) n++;
+    if (meOn) n++;
+    if (config.show_subtasks !== def.show_subtasks) n++;
+    if (config.show_closed !== def.show_closed) n++;
+    if (
+      config.collapse_empty !== def.collapse_empty ||
+      config.hide_empty_groups !== def.hide_empty_groups ||
+      (config.group_by === 'due' && config.due_window_days !== def.due_window_days)
+    ) {
+      n++;
+    }
+    if (
+      config.density !== def.density ||
+      config.title_lines !== def.title_lines ||
+      JSON.stringify(config.card_fields) !== JSON.stringify(def.card_fields)
+    ) {
+      n++;
+    }
+    if (scope.kind === 'list' && board.alsoShowFor(scope.id).sections.length > 0) n++;
+    return n;
+  });
 </script>
 
 <div class="toolbar cu-bar" role="toolbar" aria-label="View options">
-  <div class="seg" role="group" aria-label="Layout">
-    <button class:on={config.layout === 'board'} onclick={() => board.setConfig({ layout: 'board' })} title="Board (b)"
-      >Board</button
-    >
-    <button class:on={config.layout === 'list'} onclick={() => board.setConfig({ layout: 'list' })} title="List (b)"
-      >List</button
-    >
-    <button class:on={config.layout === 'table'} onclick={() => board.setConfig({ layout: 'table' })} title="Table"
-      >Table</button
-    >
-  </div>
-
-  <Dropdown title="Group by" cls="chip-btn {config.group_by !== 'none' ? 'active' : ''}" bind:open={groupOpen}>
-    {#snippet label()}<Icon name="layers" /> Group: {keyName(config.group_by)}{/snippet}
-    <div class="menu" role="menu" aria-label="Group options">
-      {#each groupOptions as g (g)}
+  <Dropdown title="Layout" cls="chip-btn layout-btn" bind:open={layoutOpen}>
+    {#snippet label()}<span>{LAYOUT_LABELS[config.layout]}</span><Icon name="down" size={14} />{/snippet}
+    <div class="menu" role="menu" aria-label="Layout options">
+      {#each ['board', 'list', 'table'] as layout (layout)}
+        {@const l = layout as Layout}
         <button
+          type="button"
           role="menuitemradio"
-          aria-checked={config.group_by === g}
-          class:on={config.group_by === g}
+          aria-checked={config.layout === l}
+          class:on={config.layout === l}
           onclick={() => {
-            groupOpen = false;
-            board.setConfig({ group_by: g });
-          }}>{keyName(g)}{#if config.group_by === g}<Icon name="check" />{/if}</button
+            layoutOpen = false;
+            board.setConfig({ layout: l });
+          }}>{LAYOUT_LABELS[l]}{#if config.layout === l}<Icon name="check" />{/if}</button
         >
       {/each}
     </div>
   </Dropdown>
-  <button
-    class="chip-btn"
-    class:active={config.show_subtasks}
-    aria-pressed={config.show_subtasks}
-    title="Show subtasks as their own cards"
-    onclick={() => board.setConfig({ show_subtasks: !config.show_subtasks })}
-    ><Icon name="subtasks" /> Subtasks</button
+
+  <Dropdown
+    float
+    title="Filter"
+    id="filter-btn"
+    bind:open={filterOpen}
+    cls="chip-btn {filterCount ? 'active' : ''}"
+    align="left"
   >
-
-  <span class="tb-spacer"></span>
-
-  <Dropdown title="Sort" cls="chip-btn {config.sort.length && config.sort[0].field !== 'manual' ? 'active' : ''}" align="right">
-    {#snippet label()}<Icon name="sort" /> {sortLabel}{/snippet}
-    <div class="tb-panel">
-      {#each config.sort as key, i (i)}
-        <div class="inline">
-          <span class="muted small">{i === 0 ? 'Sort by' : 'then'}</span>
-          <select
-            aria-label="Sort field {i + 1}"
-            value={key.field}
-            onchange={(e) => setSort(i, { ...key, field: e.currentTarget.value as SortField })}
-          >
-            {#each sortOptions as f (f)}<option value={f}>{keyName(f)}</option>{/each}
-          </select>
-          <button class="chip" onclick={() => setSort(i, { ...key, dir: key.dir === 'asc' ? 'desc' : 'asc' })}
-            >{key.dir === 'asc' ? '↑ asc' : '↓ desc'}</button
-          >
-          <button class="icon small" aria-label="Remove sort" onclick={() => setSort(i, null)}><Icon name="x" size={12} /></button>
-        </div>
-      {/each}
-      <button
-        class="link small"
-        onclick={() => board.setConfig({ sort: [...config.sort, { field: 'due', dir: 'asc' }] })}>+ Sort key</button
-      >
-      <p class="muted small">Empty values always sort last.</p>
-    </div>
-  </Dropdown>
-
-  <Dropdown title="Filter" id="filter-btn" bind:open={filterOpen} cls="chip-btn {rules + (board.q.trim() ? 1 : 0) ? 'active' : ''}" align="right">
-    {#snippet label()}<Icon name="filter" /> Filter{#if rules + (board.q.trim() ? 1 : 0)}&nbsp;<span class="pill">{rules + (board.q.trim() ? 1 : 0)}</span>{/if}{/snippet}
+    {#snippet label()}<Icon name="filter" /> <span>Filter</span>{#if filterCount}<span class="pill">{filterCount}</span>{/if}{/snippet}
     <div class="tb-panel wide">
       <label class="tb-view-search">
         <Icon name="search" size={14} />
@@ -182,124 +128,38 @@
   </Dropdown>
 
   <button
+    type="button"
+    id="options-btn"
     class="chip-btn"
-    class:active={config.show_closed}
-    aria-pressed={config.show_closed}
-    title="Show tasks closed on earlier days"
-    onclick={() => board.setConfig({ show_closed: !config.show_closed })}><Icon name="closed" /> Closed</button
+    class:active={modifiedCount > 0}
+    aria-expanded={optionsOpen}
+    aria-haspopup="dialog"
+    title="View options"
+    onclick={() => (optionsOpen = !optionsOpen)}
   >
-  <button class="chip-btn" class:active={meOn} aria-pressed={meOn} title="Only tasks assigned to me" onclick={toggleMe}
-    ><Icon name="me" /> Me</button
-  >
+    <Icon name="sliders" /> <span>Options</span>{#if modifiedCount}<span class="pill">{modifiedCount}</span>{/if}
+  </button>
 
-  <!-- float: the panel is taller than most windows; anchored inside the page it stretched the
-       scroll height, and closing it made the content jump out from under the next click. -->
-  <Dropdown float title="Customize" cls="chip-btn" align="right">
-    {#snippet label()}<Icon name="gear" /> Customize{/snippet}
-    <div class="tb-panel customize" aria-label="Customize view">
-      <!-- What a card shows: each detail is a chip that is lit when on, grouped by kind. -->
-      {#each cardGroups as g (g.label)}
-        <div class="cz-head">{g.label}</div>
-        <div class="cz-chips">
-          {#each g.fields as f (f)}
-            <label class="cz-chip"
-              ><input
-                type="checkbox"
-                role="switch"
-                checked={config.card_fields.includes(f)}
-                onchange={(e) => toggleField(f, e.currentTarget.checked)}
-              /><span>{cardName(f)}</span></label
-            >
-          {/each}
-        </div>
-      {/each}
-      <div class="cz-head">Card size</div>
-      <div class="cz-row">
-        <span>Title</span>
-        <div class="seg" role="group" aria-label="Title lines">
-          {#each [1, 2, 3, 0] as n (n)}
-            <button class:on={config.title_lines === n} onclick={() => board.setConfig({ title_lines: n })}
-              >{n ? `${n} line${n > 1 ? 's' : ''}` : 'Full'}</button
-            >
-          {/each}
-        </div>
-      </div>
-      <div class="cz-row">
-        <span>Spacing</span>
-        <div class="seg" role="group" aria-label="Density">
-          <button class:on={config.density === 'comfortable'} onclick={() => board.setConfig({ density: 'comfortable' })}
-            >Comfortable</button
-          >
-          <button class:on={config.density === 'compact'} onclick={() => board.setConfig({ density: 'compact' })}
-            >Compact</button
-          >
-        </div>
-      </div>
-      <div class="cz-head">Columns</div>
-      <label class="switch-row"
-        ><span>Fold empty columns</span><input
-          type="checkbox"
-          role="switch"
-          checked={config.collapse_empty}
-          onchange={(e) => board.setConfig({ collapse_empty: e.currentTarget.checked })}
-        /></label
-      >
-      <label class="switch-row"
-        ><span>Hide empty columns</span><input
-          type="checkbox"
-          role="switch"
-          checked={config.hide_empty_groups}
-          onchange={(e) => board.setConfig({ hide_empty_groups: e.currentTarget.checked })}
-        /></label
-      >
-      <label class="switch-row"
-        ><span>Closed items (done earlier days)</span><input
-          type="checkbox"
-          role="switch"
-          checked={config.show_closed}
-          onchange={(e) => board.setConfig({ show_closed: e.currentTarget.checked })}
-        /></label
-      >
-      <label class="switch-row"
-        ><span>Subtasks as their own cards</span><input
-          type="checkbox"
-          role="switch"
-          checked={config.show_subtasks}
-          onchange={(e) => board.setConfig({ show_subtasks: e.currentTarget.checked })}
-        /></label
-      >
-      {#if config.group_by === 'due'}
-        <label class="switch-row"
-          ><span>Named days after today</span><input
-            class="tiny"
-            type="number"
-            min="0"
-            max="30"
-            aria-label="Due window days"
-            value={config.due_window_days}
-            onchange={(e) =>
-              board.setConfig({ due_window_days: Math.max(0, Math.min(30, Number(e.currentTarget.value) || 0)) })}
-          /></label
-        >
-      {/if}
-      <!-- Theme and style are the person's, not this view's: Settings, Appearance. -->
-      <a class="link small cz-more" href="#/settings/appearance"><Icon name="sun" size={13} /> Theme and style are in Settings</a>
-    </div>
-  </Dropdown>
-
-  <button
-    class="primary add-task"
-    title="New task (c)"
-    onclick={() => document.getElementById('quick-add')?.focus()}><Icon name="plus" /> Task</button
-  >
+  {#if canAdd}
+    <button
+      type="button"
+      id="add-task-btn"
+      class="primary add-task"
+      title="New task (c)"
+      onclick={() => onadd?.()}><Icon name="plus" /> <span>Task</span></button
+    >
+  {/if}
 </div>
+
+<ViewOptionsDrawer open={optionsOpen} onclose={() => (optionsOpen = false)} />
 
 {#if rules}
   <div class="chips" aria-label="Active filters">
     {#each activeRules as { rule, i }, visibleIndex (i)}
       <span class="chip filter-chip">
-        <button class="plain" onclick={() => (filterOpen = true)}>{describeRule(rule, board.ctx)}</button>
+        <button type="button" class="plain" onclick={() => (filterOpen = true)}>{describeRule(rule, board.ctx)}</button>
         <button
+          type="button"
           class="x"
           aria-label="Remove filter"
           onclick={() => board.setConfig({ filter: { ...config.filter, rules: config.filter.rules.filter((_, j) => j !== i) } })}
@@ -308,6 +168,6 @@
       </span>
       {#if visibleIndex < activeRules.length - 1}<span class="muted small">{config.filter.op}</span>{/if}
     {/each}
-    <button class="link small" onclick={() => board.setConfig({ filter: { op: 'and', rules: [] } })}>Clear filters</button>
+    <button type="button" class="link small" onclick={() => board.setConfig({ filter: { op: 'and', rules: [] } })}>Clear filters</button>
   </div>
 {/if}

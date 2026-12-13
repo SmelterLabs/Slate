@@ -1,9 +1,12 @@
 <script lang="ts">
   // One scope (Everything, a section or a list) through its active view: tabs, toolbar, quick
   // add, then the board or list layout. The engine runs once here per change, never per card.
-  import { board } from '../lib/store.svelte';
+  import { flushSync } from 'svelte';
+  import { board, scopeKey } from '../lib/store.svelte';
+  import { draftKey } from '../lib/drafts';
+  import { hasDraft } from '../lib/drafts.svelte';
+  import { share } from '../lib/share.svelte';
   import { runView, type Scope, type ViewConfig } from '../lib/views';
-  import AlsoShow from './AlsoShow.svelte';
   import BoardView from './BoardView.svelte';
   import BulkBar from './BulkBar.svelte';
   import ListLayout from './ListLayout.svelte';
@@ -77,6 +80,27 @@
     ),
   );
 
+  let quickAddOpen = $state(false);
+  const currentScopeKey = $derived(scopeKey(scope));
+  $effect(() => {
+    void currentScopeKey;
+    quickAddOpen = false;
+  });
+  $effect(() => {
+    if (canAdd && (share.line !== null || share.body !== null)) {
+      quickAddOpen = true;
+    }
+  });
+  const showQuickAdd = $derived(
+    canAdd && (quickAddOpen || hasDraft(draftKey.quickAdd()) || share.line !== null || share.body !== null),
+  );
+  function openQuickAdd() {
+    if (!canAdd) return;
+    quickAddOpen = true;
+    flushSync();
+    document.getElementById('quick-add')?.focus();
+  }
+
   /** A drawer (a list of documents) shows its files instead of task views. */
   const isDrawer = $derived(scope.kind === 'list' && board.lists[scope.id]?.kind === 'drawer');
 
@@ -147,18 +171,8 @@
   {/if}
   {#if !kiosk}
     <ViewTabs />
-    <Toolbar />
-    {#if scope.kind === 'list' && board.lists[scope.id]}
-      {@const listId = scope.id}
-      <AlsoShow
-        options={board.alsoShowOptions(listId)}
-        own={board.alsoShowOwn(listId)}
-        setting={board.alsoShowFor(listId)}
-        saving={board.alsoShowSaving}
-        onchange={(setting) => board.setAlsoShow(listId, setting)}
-      />
-    {/if}
-    {#if canAdd}<QuickAddBar {scope} viewKey={active.key} />{/if}
+    <Toolbar {canAdd} onadd={openQuickAdd} />
+    {#if showQuickAdd}<QuickAddBar {scope} viewKey={active.key} onclose={() => (quickAddOpen = false)} />{/if}
     <BulkBar />
   {/if}
 

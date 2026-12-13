@@ -67,16 +67,16 @@ describe('QuickAddBar list note help and AI routing', () => {
     target.remove();
   });
 
-  it('defaults to Auto routing even inside a specific list when AI add is on, and pops the receipt bubble', async () => {
+  it('locks AI quick-add to the current list by default on list scopes, and pops the receipt bubble', async () => {
     board.me = { ...board.me!, ai_add: true };
-    const created = item({ id: 'N9', list_id: 'L2', title: 'Take medication' });
+    const created = item({ id: 'N9', list_id: 'L1', title: 'Take medication' });
     apiMetaMock.mockResolvedValueOnce({ data: created, headers: new Headers() });
 
     const target = document.createElement('div');
     document.body.appendChild(target);
     const app = mount(QuickAddBar, { target, props: { scope: { kind: 'list', id: 'L1' }, viewKey: 'list:L1' } });
     const select = target.querySelector<HTMLSelectElement>('select[aria-label="Add to list"]');
-    expect(select?.value).toBe('');
+    expect(select?.value).toBe('L1');
     expect(select?.options[0]?.textContent).toBe('Auto (Todo)');
 
     const input = target.querySelector<HTMLInputElement>('#quick-add')!;
@@ -84,13 +84,46 @@ describe('QuickAddBar list note help and AI routing', () => {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     target.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await vi.waitFor(() =>
-      expect(board.aiReceipt).toEqual({ itemId: 'N9', title: 'Take medication', listId: 'L2', fallback: false }),
+      expect(board.aiReceipt).toEqual({ itemId: 'N9', title: 'Take medication', listId: 'L1', fallback: false }),
     );
     expect(apiMetaMock).toHaveBeenCalledWith('POST', '/items/ai', {
+      list_id: 'L1',
       text: 'Every Tuesday remind me to take medication',
       defaults: {},
-      route: true,
+      route: false,
     });
+
+    await unmount(app);
+    target.remove();
+  });
+
+  it('defaults AI quick-add to Auto routing on wide scopes', async () => {
+    board.me = { ...board.me!, ai_add: true };
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(QuickAddBar, { target, props: { scope: { kind: 'everything' }, viewKey: 'everything' } });
+    const select = target.querySelector<HTMLSelectElement>('select[aria-label="Add to list"]');
+    expect(select?.value).toBe('');
+    await unmount(app);
+    target.remove();
+  });
+
+  it('shows an inline error and preserves draft text when plain quick-add receives an unmatched ~list token', async () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(QuickAddBar, { target, props: { scope: { kind: 'list', id: 'L1' }, viewKey: 'list:L1' } });
+    const input = target.querySelector<HTMLInputElement>('#quick-add')!;
+    input.value = 'Buy milk ~unknownlist';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+
+    target.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    flushSync();
+
+    const alert = target.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('~unknownlist');
+    expect(input.value).toBe('Buy milk ~unknownlist');
+    expect(apiMetaMock).not.toHaveBeenCalled();
 
     await unmount(app);
     target.remove();

@@ -93,6 +93,7 @@ test('no reload when the deployed build is the one running', async ({ page }) =>
 test('waits for typing to finish before reloading', async ({ page }) => {
   await open(page);
   await page.evaluate(() => ((window as unknown as { stale: boolean }).stale = true));
+  await page.locator('#add-task-btn').click();
   const box = page.locator('#quick-add');
   await box.click();
   await expect(box).toBeFocused();

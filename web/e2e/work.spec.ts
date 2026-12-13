@@ -74,6 +74,7 @@ test('palette commands: > narrows to commands and g-chords navigate', async ({ p
 test('quick add reads a natural date, time, priority and tag', async ({ page }) => {
   const listId = await scratch('Natural');
   await signedIn(page, `/#/list/${listId}`, { ready: true });
+  await page.locator('#add-task-btn').click();
   const input = page.getByLabel('Quick add');
   await input.fill('Call the bank tomorrow 4pm #personal !high');
   await expect(page.locator('.qa-preview')).toContainText('due');
@@ -97,6 +98,7 @@ test('quick add reads a natural date, time, priority and tag', async ({ page }) 
 test('quick add "every monday" makes a recurring rule', async ({ page }) => {
   const listId = await scratch('Repeats');
   await signedIn(page, `/#/list/${listId}`, { ready: true });
+  await page.locator('#add-task-btn').click();
   await page.getByLabel('Quick add').fill('Take out recycling every monday 7am');
   await expect(page.locator('.qa-preview')).toContainText('every week on Monday');
   await page.getByLabel('Quick add').press('Enter');

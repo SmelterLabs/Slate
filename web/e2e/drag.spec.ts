@@ -64,8 +64,9 @@ async function get<T>(id: string): Promise<T> {
 }
 
 async function groupBy(page: Page, name: string) {
-  await page.getByRole('button', { name: 'Group by' }).click();
-  await page.getByRole('menuitemradio', { name, exact: true }).click();
+  await page.locator('#options-btn').click();
+  await page.getByRole('dialog', { name: 'View options' }).getByLabel('Group by').selectOption({ label: name });
+  await page.keyboard.press('Escape');
 }
 
 test.describe('mouse', () => {

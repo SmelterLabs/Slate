@@ -90,6 +90,7 @@ test('a change made through the API appears without a reload within 2 s', async 
 
 test('quick add parses #tag !high due:tomorrow into one item', async ({ page }) => {
   await openList(page);
+  await page.locator('#add-task-btn').click();
   const input = page.getByLabel('Quick add');
   await input.fill('Buy gutter guards #home !high @agent due:tomorrow');
   await expect(page.locator('.qa-preview')).toContainText('#home');

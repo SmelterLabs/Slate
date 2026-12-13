@@ -75,7 +75,7 @@
   background: var(--glass-wash-hover);
 }
 /* Surfaces that painted the page colour let the lit page through instead. */
-:root[data-style='glass'] :is(.favbar, .chat-view, .search-box, .tb-view-search) {
+:root[data-style='glass'] :is(.shell-bar, .favbar, .chat-view, .search-box, .tb-view-search) {
   background: transparent;
 }
 
@@ -203,7 +203,7 @@
   backdrop-filter: var(--g-frost);
   border: 0;
 }
-:root[data-style='glass'] :is(.topbar, .favbar) {
+:root[data-style='glass'] :is(.topbar, .shell-bar, .favbar) {
   border-bottom: 0;
 }
 :root[data-style='glass'] :is(.nav-item, .nav-list, .nav-doc, .nav-chat) {

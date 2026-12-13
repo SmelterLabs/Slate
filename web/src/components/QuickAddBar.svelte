@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { matchList, noteHelp, parseQuickAdd } from '../lib/quickadd';
   import { priorityLabel } from '../lib/priority';
   import { draftKey } from '../lib/drafts';
@@ -8,16 +9,22 @@
   import { share } from '../lib/share.svelte';
   import type { Scope } from '../lib/views';
   import AiToggle from './AiToggle.svelte';
+  import Icon from './Icon.svelte';
 
-  // When AI add is on, the top bar always defaults to Auto (Claude routes across all editable
-  // lists, defaulting to the workspace inbox list) unless you pick a specific list to lock it.
+  // When AI add is on, list scopes default to locking AI quick-add to the current list (when
+  // editable); wider scopes default to Auto (routing across editable lists). Users can still
+  // switch the picker to Auto or another list at any time.
   // When AI add is off, plain quick add targets the current list or the view's remembered list.
-  let { scope, viewKey }: { scope: Scope; viewKey: string } = $props();
+  let { scope, viewKey, onclose }: { scope: Scope; viewKey: string; onclose?: () => void } = $props();
 
   const draft = persisted(() => draftKey.quickAdd());
   let busy = $state(false);
   let picked = $state<string | null>(null);
-  let aiLocked = $state<string>('');
+  let submitError = $state<string | null>(null);
+  const defaultAiLocked = $derived(
+    scope.kind === 'list' && board.levelOn(scope.id) === 'edit' ? scope.id : '',
+  );
+  let aiLocked = $state<string>(untrack(() => defaultAiLocked));
   const ai = $derived(board.aiAddOn && board.aiReady);
   const parsed = $derived(parseQuickAdd(ai ? '' : draft.value));
   // "~bills" sends the item to that list in plain quick add, whatever the picker says.
@@ -46,7 +53,14 @@
   $effect(() => {
     void viewKey;
     picked = null;
-    aiLocked = '';
+    aiLocked = defaultAiLocked;
+    submitError = null;
+  });
+
+  $effect(() => {
+    void draft.value;
+    void ai;
+    submitError = null;
   });
 
   // A share from the phone's share sheet: the title lands in the box once, the link (and any
@@ -71,6 +85,7 @@
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
+    submitError = null;
     if (ai) {
       const text = [draft.value.trim(), share.body ?? ''].filter(Boolean).join('\n\n');
       if (!text || busy) return;
@@ -83,7 +98,11 @@
       busy = false;
       return;
     }
-    if (!parsed.title || busy || !listId || (parsed.list && !named)) return;
+    if (parsed.list && !named) {
+      submitError = `No list matches “~${parsed.list}”. Check the list name or remove ~${parsed.list}.`;
+      return;
+    }
+    if (!parsed.title || busy || !listId) return;
     busy = true;
     const extra = share.body ? { body_md: share.body } : {};
     if (await board.quickAdd(listId, parsed, extra)) {
@@ -137,9 +156,24 @@
       bind:value={draft.value}
       bind:this={input}
       disabled={busy}
+      onkeydown={(e) => {
+        if (e.key === 'Escape' && onclose && !draft.value.trim() && !share.body) {
+          e.stopPropagation();
+          e.currentTarget.blur();
+          onclose();
+        }
+      }}
     />
     <AiToggle />
+    {#if onclose && !draft.value.trim() && !share.body}
+      <button type="button" class="icon small qa-close" aria-label="Close composer" onclick={onclose}>
+        <Icon name="x" size={14} />
+      </button>
+    {/if}
   </div>
+  {#if submitError}
+    <p class="qa-error error small" role="alert">{submitError}</p>
+  {/if}
   {#if draft.value.trim() || share.body || busy}
     <div class="qa-preview" aria-live="polite">
       {#if share.body}

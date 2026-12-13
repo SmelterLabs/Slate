@@ -50,6 +50,7 @@ test('a new task typed in a column, the quick add bar and a channel message all 
   const list = await api<{ id: string }>('POST', '/lists', { section_id: section.id, name: 'Tasks' });
   await signedIn(page, `/#/list/${list.id}`, { ready: true });
 
+  await page.locator('#add-task-btn').click();
   await page.getByLabel('Quick add').fill('Buy furnace filter');
   await page.locator('.col-add-btn').first().click();
   await page.locator('.col-add textarea').fill('Return library books');

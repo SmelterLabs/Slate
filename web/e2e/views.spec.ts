@@ -24,10 +24,12 @@ async function noneColumn(page: Page) {
   return col;
 }
 
-/** Group by through the toolbar's Group chip. */
+/** Group by through the unified View options drawer. */
 async function groupBy(page: Page, name: string) {
-  await page.getByRole('button', { name: 'Group by' }).click();
-  await page.getByRole('menuitemradio', { name }).click();
+  await page.locator('#options-btn').click();
+  const dialog = page.getByRole('dialog', { name: 'View options' });
+  await dialog.getByLabel('Group by').selectOption({ label: name });
+  await page.keyboard.press('Escape');
 }
 
 /** The Tasks list's section, grouped by due: a scope with only the views-spec items. */
@@ -175,7 +177,9 @@ test('a saved view round-trips: Save as new, survives a reload, rename, delete',
   expect(views.find((v) => v.id === viewId)).toMatchObject({ name: 'By priority', config: { group_by: 'priority' } });
 
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Group by' })).toHaveText(/Group: Priority/);
+  await page.locator('#options-btn').click();
+  await expect(page.getByRole('dialog', { name: 'View options' }).getByLabel('Group by')).toHaveValue('priority');
+  await page.keyboard.press('Escape');
   await expect(page.locator('.column')).toHaveCount(7); // the saved priority groups, plus Later
 
   await page.getByRole('button', { name: 'View menu' }).click();
@@ -315,6 +319,7 @@ test('keyboard: / searches, b flips layout, ? shows the sheet', async ({ page })
 
 test('quick add in a wide scope files into the picked list', async ({ page }) => {
   await signedIn(page, '/#/everything');
+  await page.locator('#add-task-btn').click();
   await page.getByLabel('Add to list').selectOption({ label: 'Tasks' });
   await page.getByLabel('Quick add').fill('Filed from everything due:tomorrow');
   await page.getByLabel('Quick add').press('Enter');
@@ -324,5 +329,6 @@ test('quick add in a wide scope files into the picked list', async ({ page }) =>
   expect(found).toHaveLength(1);
   // The pick is remembered for this view.
   await page.reload();
+  await page.locator('#add-task-btn').click();
   await expect(page.getByLabel('Add to list')).toHaveValue(tasksId);
 });

@@ -17,9 +17,11 @@ test('layout, grouping and filters stay after leaving the list and after a reloa
   await signedIn(page, `/${list}`);
   await expect(page.locator('.column').first()).toBeVisible();
 
-  await page.getByRole('button', { name: 'Table', exact: true }).click();
-  await page.getByRole('button', { name: 'Group by' }).click();
-  await page.getByRole('menuitemradio', { name: 'Priority' }).click();
+  await page.getByRole('button', { name: 'Layout' }).click();
+  await page.getByRole('menuitemradio', { name: 'Table', exact: true }).click();
+  await page.locator('#options-btn').click();
+  await page.getByRole('dialog', { name: 'View options' }).getByLabel('Group by').selectOption({ label: 'Priority' });
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Filter', exact: true }).click();
   const panel = page.locator('.dd-panel');
   await panel.getByRole('button', { name: '+ Rule' }).click();
@@ -33,7 +35,9 @@ test('layout, grouping and filters stay after leaving the list and after a reloa
   await expect(page.locator('.column').first()).toBeVisible();
   await page.goto(`/${list}`);
   await expect(page.locator('table.grid-table')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Group by' })).toHaveText(/Priority/);
+  await page.locator('#options-btn').click();
+  await expect(page.getByRole('dialog', { name: 'View options' }).getByLabel('Group by')).toHaveValue('priority');
+  await page.keyboard.press('Escape');
   await expect(page.locator('.chips')).toContainText('Tag has any of #errand');
   await expect(page.locator('.view-tab.on .dirty')).toBeVisible();
 

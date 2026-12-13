@@ -23,6 +23,7 @@
   import NeedsBadge from './components/NeedsBadge.svelte';
   import FavoritesBar from './components/FavoritesBar.svelte';
   import SearchBar from './components/SearchBar.svelte';
+  import WaitingBell from './components/WaitingBell.svelte';
   import AgentChatButton from './components/AgentChatButton.svelte';
   import ScopePage from './components/ScopePage.svelte';
   import ShareDialog from './components/ShareDialog.svelte';
@@ -322,10 +323,6 @@
       return;
     }
     if (typing(e.target) || e.metaKey || e.ctrlKey || e.altKey || !board.ready || kiosk) return;
-    const focus = (id: string) => {
-      e.preventDefault();
-      document.getElementById(id)?.focus();
-    };
     if (chord && Date.now() - chord < 1200) {
       chord = 0;
       const to = { h: '#/home', i: '#/inbox', e: '#/everything', p: '#/docs', m: '#/chat' }[e.key];
@@ -373,7 +370,13 @@
         }
         return;
       case 'c':
-        return focus('quick-add');
+        e.preventDefault();
+        if (document.getElementById('quick-add')) {
+          document.getElementById('quick-add')?.focus();
+        } else {
+          document.getElementById('add-task-btn')?.click();
+        }
+        return;
       case 'b':
         board.setConfig({ layout: board.active.config.layout === 'board' ? 'list' : 'board' });
         return;
@@ -424,6 +427,18 @@
           ><Icon name="bell" size={18} />{#if inbox.unread}<span class="badge">{inbox.unread > 99 ? '99+' : inbox.unread}</span>{/if}</a
         >
       </header>
+      <header class="shell-bar" aria-label="Workspace tools">
+        <div class="shell-bar-search">
+          {#if board.ready}
+            <SearchBar onsearch={() => (palette = true)} />
+          {/if}
+        </div>
+        <div class="shell-bar-end">
+          <UpdateButton mode="desktop" />
+          <WaitingBell />
+          <AgentChatButton />
+        </div>
+      </header>
       <FavoritesBar />
       <Nav onpick={() => (navOpen = false)} {page} {docId} />
       <button class="scrim" aria-label="Close menu" tabindex="-1" onclick={() => (navOpen = false)}
@@ -440,14 +455,6 @@
       {:else if board.conn === 'reconnecting'}
         <div class="banner" role="status">
           <Icon name="wifiOff" />Reconnecting… other people's changes will catch up when the line is back.
-        </div>
-      {/if}
-      {#if board.ready && !kiosk}
-        <div class="page-search-row">
-          <SearchBar onsearch={() => (palette = true)} />
-          <div class="page-search-row-right">
-            <UpdateButton mode="desktop" />
-          </div>
         </div>
       {/if}
       {#if !board.ready && slow}

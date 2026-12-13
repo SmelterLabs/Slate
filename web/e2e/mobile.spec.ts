@@ -86,16 +86,17 @@ test('fits a phone: no sideways page scroll, 16 px inputs, menus stay on screen'
   const width = await page.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(390);
 
+  await page.locator('#add-task-btn').click();
   const size = await page.locator('#quick-add').evaluate((el) => getComputedStyle(el).fontSize);
   expect(parseFloat(size)).toBeGreaterThanOrEqual(16);
 
-  await page.getByRole('button', { name: 'Customize' }).click();
-  const panel = await page.locator('.dd-panel').boundingBox();
+  await page.locator('#options-btn').click();
+  const panel = await page.getByRole('dialog', { name: 'View options' }).boundingBox();
   expect(panel!.x).toBeGreaterThanOrEqual(0);
   expect(panel!.x + panel!.width).toBeLessThanOrEqual(390);
   expect(panel!.y + panel!.height).toBeLessThanOrEqual(844);
 
-  // Customize is a tall sheet on a phone; Escape closes it (a tap outside does too).
+  // View options is a tall sheet on a phone; Escape closes it (a tap outside does too).
   await page.keyboard.press('Escape');
   await page.locator('.card').first().click();
   await expect(page.locator('.tw')).toBeVisible();

@@ -85,12 +85,13 @@ test('a guest gets their own settings and is told the workspace ones are not the
 test('Customize holds only what belongs to the view', async ({ page }) => {
   await signIn(page);
   await page.goto(`/#/list/${seed().listId}`);
-  await page.getByRole('button', { name: 'Customize' }).click();
-  const panel = page.getByLabel('Customize view');
+  await page.locator('#options-btn').click();
+  const dialog = page.getByRole('dialog', { name: 'View options' });
+  const panel = dialog.getByLabel('Customize view');
   await expect(panel.getByRole('group', { name: 'Theme' })).toHaveCount(0);
   await expect(panel.getByRole('group', { name: 'Style' })).toHaveCount(0);
-  await expect(panel.getByRole('switch')).toHaveCount(19); // 15 card details and 4 column options
-  await panel.getByRole('link', { name: /Theme and style are in Settings/ }).click();
+  await expect(dialog.getByRole('switch')).toHaveCount(20); // 15 card details, 2 column options, Me, Subtasks, Closed
+  await dialog.getByRole('link', { name: /Theme and style are in Settings/ }).click();
   await expect(page).toHaveURL(/#\/settings\/appearance$/);
 });
 

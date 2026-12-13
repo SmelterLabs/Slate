@@ -21,9 +21,12 @@ test('subtask cards are labelled and linked to their parent', async ({ page }) =
   await expect(card('Redo the kitchen')).toBeVisible();
   await expect(card('Pick tiles')).toHaveCount(0);
 
-  const toggle = page.getByRole('button', { name: 'Subtasks', exact: true });
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('#options-btn').click();
+  const dialog = page.getByRole('dialog', { name: 'View options' });
+  const toggle = dialog.getByRole('switch', { name: 'Subtasks as their own cards' });
+  await toggle.check();
+  await expect(toggle).toBeChecked();
+  await page.keyboard.press('Escape');
 
   // Labelled, tinted and indented.
   await expect(card('Pick tiles')).toHaveClass(/subtask/);
@@ -50,7 +53,9 @@ test('subtask cards are labelled and linked to their parent', async ({ page }) =
   await page.keyboard.press('Escape');
 
   // Subtasks off: the lines go with them.
-  await toggle.click();
+  await page.locator('#options-btn').click();
+  await page.getByRole('dialog', { name: 'View options' }).getByRole('switch', { name: 'Subtasks as their own cards' }).uncheck();
+  await page.keyboard.press('Escape');
   await expect(card('Pick tiles')).toHaveCount(0);
   await expect(page.locator('.subtask-links g')).toHaveCount(0);
 });
@@ -66,7 +71,9 @@ test('the select box is top left, clear of the title and the subtask line', asyn
 
   await signIn(page);
   await page.goto(`/#/list/${list.id}`);
-  await page.getByRole('button', { name: 'Subtasks', exact: true }).click();
+  await page.locator('#options-btn').click();
+  await page.getByRole('dialog', { name: 'View options' }).getByRole('switch', { name: 'Subtasks as their own cards' }).check();
+  await page.keyboard.press('Escape');
 
   type R = { x: number; y: number; width: number; height: number };
   const apart = (a: R, b: R) =>
@@ -129,7 +136,9 @@ test('a subtask with a long parent keeps its column the same width', async ({ pa
 
   await signIn(page);
   await page.goto(`/#/list/${list.id}`);
-  await page.getByRole('button', { name: 'Subtasks', exact: true }).click();
+  await page.locator('#options-btn').click();
+  await page.getByRole('dialog', { name: 'View options' }).getByRole('switch', { name: 'Subtasks as their own cards' }).check();
+  await page.keyboard.press('Escape');
   const subCard = page.locator(`.card[data-item="${sub.id}"]`);
   await expect(subCard).toBeVisible();
 

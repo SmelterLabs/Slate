@@ -1249,55 +1249,45 @@ input[type='checkbox'][role='switch']:checked::after {
   animation: rise-in var(--dur-3) var(--ease);
 }
 
-/* --- view bar: one compact row at desktop widths --- */
+/* --- view bar: one compact action strip at desktop and mobile widths --- */
 .toolbar.cu-bar {
-  gap: 4px;
-  row-gap: 6px;
-}
-.toolbar.cu-bar .seg button {
-  padding: 3px 10px;
-  font-size: var(--fs-sm);
+  flex-wrap: nowrap;
+  gap: 8px;
+  row-gap: 0;
 }
 .toolbar.cu-bar .chip-btn,
 .toolbar.cu-bar .dd-btn.chip-btn {
-  padding: 4px 8px;
+  padding: 4px 10px;
   gap: 5px;
-  height: 30px;
+  height: 32px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
-.toolbar.cu-bar .seg {
-  margin-right: 4px;
-}
-.toolbar.cu-bar .search-box {
-  height: 30px;
-  flex: 0 1 180px;
-  min-width: 110px;
-  background: var(--bg);
-  transition:
-    border-color var(--dur-1) var(--ease),
-    box-shadow var(--dur-1) var(--ease),
-    flex-basis var(--dur-2) var(--ease);
-}
-.toolbar.cu-bar .search-box:focus-within {
-  flex-basis: 240px;
-  border-color: var(--accent);
-  box-shadow: var(--focus-ring);
-}
-.toolbar.cu-bar .search-box .search:focus {
-  box-shadow: none;
+.toolbar.cu-bar .dd-btn.layout-btn {
+  font-weight: 600;
 }
 .toolbar.cu-bar .add-task {
-  height: 30px;
-  margin-left: 4px;
+  height: 32px;
+  margin-left: auto;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
-/* --- phone: same look, bigger targets --- */
+/* --- phone: single clean row of 40px tap targets --- */
 @media (max-width: 760px) {
+  .toolbar.cu-bar {
+    gap: 6px;
+  }
   .toolbar.cu-bar .chip-btn,
   .toolbar.cu-bar .dd-btn.chip-btn,
-  .toolbar.cu-bar .search-box,
   .toolbar.cu-bar .add-task {
-    height: auto;
+    height: 40px;
     min-height: 40px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+  .toolbar.cu-bar .add-task {
+    padding: 0 12px;
   }
 }
 

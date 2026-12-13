@@ -8,6 +8,7 @@ test('default owner: a quick-added card shows its owner without a reload', async
   const section = await api<{ id: string }>('POST', '/sections', { name: 'Defaults', audience: 'work' });
   const list = await api<{ id: string }>('POST', '/lists', { section_id: section.id, name: 'Owned' });
   await signedIn(page, `/#/list/${list.id}`, { live: true });
+  await page.locator('#add-task-btn').click();
   const input = page.locator('#quick-add');
   await expect(input).toBeVisible();
   await api('PATCH', `/lists/${list.id}`, {

@@ -18,7 +18,7 @@ test.describe('desktop', () => {
     const key = `agent:${agent}`;
     await signedIn(page, '/#/home', { ready: true });
 
-    const robot = page.locator('.favbar').getByRole('button', { name: /^Chat with an agent/ });
+    const robot = page.locator('.shell-bar').getByRole('button', { name: /^Chat with an agent/ });
     await expect(robot).toBeVisible();
     await robot.click();
     await page.locator(`[data-agent-chat="${agent}"]`).click();
@@ -41,11 +41,11 @@ test.describe('desktop', () => {
     // The agent answers in its chat; with the panel closed the robot shows the unread answer.
     await panel.getByRole('button', { name: 'Close chat' }).click();
     await api('POST', `/channels/${key}/messages`, { body_md: 'Three tasks, one due Friday.' }, seed().agent);
-    await expect(page.locator('.favbar').getByRole('button', { name: 'Chat with an agent, 1 unread' })).toBeVisible();
+    await expect(page.locator('.shell-bar').getByRole('button', { name: 'Chat with an agent, 1 unread' })).toBeVisible();
     await robot.click();
     await page.locator(`[data-agent-chat="${agent}"]`).click();
     await expect(panel.getByText('Three tasks, one due Friday.')).toBeVisible();
-    await expect(page.locator('.favbar').getByRole('button', { name: 'Chat with an agent' })).toBeVisible();
+    await expect(page.locator('.shell-bar').getByRole('button', { name: 'Chat with an agent' })).toBeVisible();
   });
 });
 
@@ -83,7 +83,7 @@ test.describe('guest', () => {
 
     await signIn(page, guestTok.token);
     await page.goto('/#/home');
-    const robot = page.locator('.favbar').getByRole('button', { name: /^Chat with an agent/ });
+    const robot = page.locator('.shell-bar').getByRole('button', { name: /^Chat with an agent/ });
     await expect(robot).toBeVisible();
     await robot.click();
     const menu = page.getByRole('navigation', { name: 'Agents to chat with' });

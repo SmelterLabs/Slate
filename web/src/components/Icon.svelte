@@ -94,6 +94,7 @@
     pulse: 'M2 12h4l3-7 4 14 3-7h6',
     // A keyboard: the case, two rows of keys and the space bar.
     keyboard: 'M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM7 9.5h.01M11 9.5h.01M15 9.5h.01M7 13h.01M11 13h.01M15 13h.01M8 16.5h8',
+    sliders: 'M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6',
   } as const;
   export type IconName = keyof typeof PATHS;
 </script>

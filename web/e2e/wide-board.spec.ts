@@ -139,8 +139,8 @@ test('the due pill reschedules in one click; dropping on Done completes', async 
 test('Customize toggles card fields and title lines for the view', async ({ page }) => {
   await labBoard(page);
   await expect(card(page, 'Lab today').locator('.tag-pill')).toHaveText(['lab']);
-  await page.getByRole('button', { name: 'Customize' }).click();
-  const panel = page.getByLabel('Customize view');
+  await page.locator('#options-btn').click();
+  const panel = page.getByRole('dialog', { name: 'View options' }).getByLabel('Customize view');
   await panel.getByRole('switch', { name: 'Tags' }).uncheck();
   await expect(card(page, 'Lab today').locator('.tag-pill')).toHaveCount(0);
   await panel.getByRole('button', { name: 'Full' }).click();

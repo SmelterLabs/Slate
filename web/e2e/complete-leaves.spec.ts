@@ -55,8 +55,9 @@ test('a card that went overdue while the board was open still leaves Today when 
   // A typical board: the list's Default view regrouped by due date.
   await signIn(page);
   await page.goto(`/#/list/${list.id}`);
-  await page.getByRole('button', { name: 'Group by' }).click();
-  await page.getByRole('menuitemradio', { name: 'Due date' }).click();
+  await page.locator('#options-btn').click();
+  await page.getByRole('dialog', { name: 'View options' }).getByLabel('Group by').selectOption({ label: 'Due date' });
+  await page.keyboard.press('Escape');
   const inToday = page.locator(`.column[data-group="today"] .card[data-item="${item.id}"]`);
   await expect(inToday).toBeVisible();
 

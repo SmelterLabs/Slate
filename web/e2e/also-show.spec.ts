@@ -28,7 +28,17 @@ test('brings in cards by section, saves the switches and drags within the source
     const ownActive = source.statuses.find((s) => s.kind === 'active')!;
 
     await signedIn(page, `/#/list/${listId}`);
-    const toggle = page.getByRole('group', { name: 'Also show', exact: true }).getByRole('button', { name: /^Also show lab/ });
+    const openOptions = async () => {
+      const dialog = page.getByRole('dialog', { name: 'View options' });
+      if (!(await dialog.isVisible())) await page.locator('#options-btn').click();
+      return dialog;
+    };
+    const closeOptions = async () => {
+      const dialog = page.getByRole('dialog', { name: 'View options' });
+      if (await dialog.isVisible()) await page.keyboard.press('Escape');
+    };
+    const dialog = await openOptions();
+    const toggle = dialog.getByRole('group', { name: 'Also show', exact: true }).getByRole('button', { name: /^Also show lab/ });
     const mine = page.locator(`.card[data-item="${assigned.id}"]`);
     const unassigned = page.locator(`.card[data-item="${other.id}"]`);
     const openColumn = page.locator(`.column[data-group="${open.id}"]`);
@@ -38,7 +48,8 @@ test('brings in cards by section, saves the switches and drags within the source
     await toggle.click();
     await expect(openColumn.locator(mine)).toBeVisible();
     await expect(unassigned).toHaveCount(0);
-    await page.getByRole('button', { name: 'Everyone', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Everyone', exact: true }).click();
+    await closeOptions();
     await expect(openColumn.locator(unassigned)).toBeVisible();
     await mine.dragTo(activeColumn.locator('.column-head'));
     await expect(activeColumn.locator(mine)).toBeVisible();
@@ -48,18 +59,22 @@ test('brings in cards by section, saves the switches and drags within the source
     }).toEqual({ list: source.id, status: ownActive.id, position: assigned.position });
 
     await page.reload();
+    await openOptions();
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('button', { name: 'Everyone', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(dialog.getByRole('button', { name: 'Everyone', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await closeOptions();
     await expect(activeColumn.locator(mine)).toBeVisible();
 
     await page.goto(`/?kiosk=1#/list/${listId}`);
     await expect(activeColumn.locator(mine)).toBeVisible();
     await expect(page.getByRole('group', { name: 'Also show', exact: true })).toHaveCount(0);
     await page.goto(`/#/list/${listId}`);
+    await openOptions();
     await expect(toggle).toHaveAttribute('aria-pressed', 'true');
 
     const savedOff = page.waitForResponse((r) => r.request().method() === 'PATCH' && new URL(r.url()).pathname.endsWith('/me/prefs'));
     await toggle.click();
+    await closeOptions();
     await expect(mine).toHaveCount(0);
     await expect(unassigned).toHaveCount(0);
     expect((await savedOff).ok()).toBe(true);
@@ -80,7 +95,17 @@ test("the list's own section is a pill: off shows only what is brought in, and f
     sourceId = source.id;
     const brought = await api<Item>('POST', '/items', { list_id: source.id, title: 'Brought in card', assignees: ['alex'] });
     await signedIn(page, `/#/list/${listId}`);
-    const bar = page.getByRole('group', { name: 'Also show', exact: true });
+    const openOptions = async () => {
+      const dialog = page.getByRole('dialog', { name: 'View options' });
+      if (!(await dialog.isVisible())) await page.locator('#options-btn').click();
+      return dialog;
+    };
+    const closeOptions = async () => {
+      const dialog = page.getByRole('dialog', { name: 'View options' });
+      if (await dialog.isVisible()) await page.keyboard.press('Escape');
+    };
+    const dialog = await openOptions();
+    const bar = dialog.getByRole('group', { name: 'Also show', exact: true });
     const own = bar.getByRole('button', { name: /^Personal/ });
     const other = bar.getByRole('button', { name: /^Own pill lab/ });
     const local = page.locator('.card', { hasText: 'Pay the water bill' });
@@ -94,18 +119,24 @@ test("the list's own section is a pill: off shows only what is brought in, and f
 
     await own.click();
     await expect(own).toHaveAttribute('aria-pressed', 'false');
+    await closeOptions();
     await expect(local).toHaveCount(0);
     await expect(page.locator(`.card[data-item="${brought.id}"]`)).toBeVisible();
     await page.reload();
+    await openOptions();
     await expect(own).toHaveAttribute('aria-pressed', 'false');
+    await closeOptions();
     await expect(local).toHaveCount(0);
 
     // A card filed on this page must be seen on it.
     const title = `Filed while hidden ${Date.now()}`;
+    await page.locator('#add-task-btn').click();
     await page.locator('#quick-add').fill(title);
     await page.keyboard.press('Enter');
     await expect(page.locator('.card', { hasText: title })).toBeVisible();
+    await openOptions();
     await expect(own).toHaveAttribute('aria-pressed', 'true');
+    await closeOptions();
     await expect(local).toBeVisible();
   } finally {
     await api('PATCH', '/me/prefs', { also_show: prefs.also_show ?? null });
