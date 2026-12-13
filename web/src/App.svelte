@@ -410,7 +410,7 @@
       <header class="kiosk-bar">
         <span class="brand">Slate</span>
         <span class="clock">{clockFmt.format(board.now)}</span>
-        <span class="conn {conn.className}" role="status" aria-label={conn.label} title={conn.label}></span>
+        <span class="conn {conn.className}" role="img" aria-label={conn.label} title={conn.label}></span>
       </header>
     {:else}
       <header class="topbar">

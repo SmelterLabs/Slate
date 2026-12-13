@@ -89,9 +89,9 @@ test('the box under "is typing" shows what the agent is doing and scrolls only i
   await expect(box).toContainText('terminal: done indexing');
   await expect.poll(() => box.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2);
 
-  // Connection dot exposes role=status and accurate labels for Live and Offline.
+  // Connection dot exposes role=img and accurate labels for Live and Offline.
   const connDot = page.locator('.nav .conn-dot');
-  await expect(connDot).toHaveAttribute('role', 'status');
+  await expect(connDot).toHaveAttribute('role', 'img');
   await expect(connDot).toHaveAttribute('aria-label', 'Live');
   await page.context().setOffline(true);
   await page.evaluate(() => window.dispatchEvent(new Event('offline')));

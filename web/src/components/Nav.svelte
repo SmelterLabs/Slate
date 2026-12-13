@@ -363,7 +363,7 @@
         <span class="brand-rev" title="Slate {build.fullLabel}">{build.label}</span>
       {/if}
     {/if}
-    <span class="conn-dot {conn.className}" role="status" aria-label={conn.label} title={conn.label}></span>
+    <span class="conn-dot {conn.className}" role="img" aria-label={conn.label} title={conn.label}></span>
   </div>
   <a class="nav-item" href="#/home" onclick={onpick} class:active={page === 'home'}>
     <span class="nav-label"><Icon name="target" size={15} /><span>My Work</span></span>
