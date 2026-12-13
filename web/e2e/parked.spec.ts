@@ -18,8 +18,10 @@ test('parked: parking a card removes it from My Work and shows the line in its l
   await page.goto('/#/home');
   await expect(page.locator(`[data-item="${created.id}"]`)).toBeVisible();
 
-  // Open the card and park it waiting on an outside party until a future date.
+  // Open the card, expand Details, switch Waiting to External date, and park it.
   await page.locator(`[data-item="${created.id}"]`).click();
+  await page.locator('[data-refs-toggle]').click();
+  await page.locator('[data-waiting-mode="external"]').click();
   const future = addDays(today(), 10);
   await page.getByLabel('Waiting on note').fill('Bank dispute desk');
   await page.getByLabel('Waiting until date').fill(future);

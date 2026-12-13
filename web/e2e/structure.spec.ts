@@ -256,9 +256,8 @@ test('drawer editors: due date quick pick and time, tags with autocomplete, assi
   await drawer.getByRole('button', { name: 'Reopen' }).click();
   await expect.poll(async () => (await got()).status.name).toBe('To do');
 
-  // Move to another list (reopening an agent card folds Details: open it for the List field).
-  await drawer.locator('[data-refs-toggle]').click();
-  await drawer.getByRole('button', { name: 'Move to list' }).click();
+  // Move to another list via the header Move control.
+  await drawer.getByRole('button', { name: 'Move to another list' }).click();
   await drawer.getByLabel('Find a list').fill('Shed');
   await drawer.getByLabel('Find a list').press('Enter');
   await expect.poll(async () => (await got()).list_id).toBe(other.id);
