@@ -60,7 +60,6 @@ describe('pages registry and idle prefetch', () => {
       'chatPanel',
       'taskModal',
       'mediaViewer',
-      'commandPalette',
       'share',
       'tags',
       'notifications',

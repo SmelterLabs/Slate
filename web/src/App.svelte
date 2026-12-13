@@ -28,6 +28,7 @@
   import { syncPush } from './lib/push';
   import HomePage from './components/work/HomePage.svelte';
   import InboxPage from './components/work/InboxPage.svelte';
+  import CommandPalette from './components/work/CommandPalette.svelte';
   import PullToRefresh from './components/PullToRefresh.svelte';
   import Skeleton from './components/Skeleton.svelte';
   import EmptyState from './components/EmptyState.svelte';
@@ -496,15 +497,10 @@
       {#if MediaViewer}<MediaViewer />{:else}<PageLoad page={pages.mediaViewer} dialog />{/if}
     {/if}
     {#if palette}
-      {@const CommandPalette = pages.commandPalette.component}
-      {#if CommandPalette}
-        <CommandPalette
-          onclose={() => (palette = false)}
-          onshortcuts={() => (sheet = true)}
-        />
-      {:else}
-        <PageLoad page={pages.commandPalette} dialog />
-      {/if}
+      <CommandPalette
+        onclose={() => (palette = false)}
+        onshortcuts={() => (sheet = true)}
+      />
     {/if}
     {#if sheet}
       {@const ShortcutSheet = pages.shortcuts.component}

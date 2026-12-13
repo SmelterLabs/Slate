@@ -1,8 +1,8 @@
 // Pages and overlays the board loads on demand. Each is its own chunk (a dynamic import), so the
 // first load carries the board shell and views without Agents, Docs, Drawers, Members, Audit,
-// Health, Archive, Chat, Settings, or heavy dialogs (task window, media viewer, command palette,
-// share dialog). Once the board is up, `prefetchPages` fetches them in the background, so opening
-// one later is instant and the installed app has them offline.
+// Health, Archive, Chat, Settings, or heavy dialogs (task window, media viewer, share dialog).
+// Once the board is up, `prefetchPages` fetches them in the background, so opening one later is
+// instant and the installed app has them offline.
 
 import type { Component } from 'svelte';
 
@@ -60,7 +60,6 @@ export const pages = {
   chatPanel: new LazyPage(() => import('../components/chat/ChatPanel.svelte')),
   taskModal: new LazyPage(() => import('../components/task/TaskModal.svelte')),
   mediaViewer: new LazyPage(() => import('../components/task/MediaViewer.svelte')),
-  commandPalette: new LazyPage(() => import('../components/work/CommandPalette.svelte')),
   share: new LazyPage(() => import('../components/ShareDialog.svelte')),
   tags: new LazyPage(() => import('../components/TagManager.svelte')),
   notifications: new LazyPage(() => import('../components/NotificationSettings.svelte')),
