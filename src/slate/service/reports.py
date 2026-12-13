@@ -73,6 +73,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from slate import liveactivity
 from slate.ids import new_id
 from slate.models import (
     Account,
@@ -436,6 +437,7 @@ def report(
             or ("Finished" if held_done else LABELS[state])
         )
 
+    cleared_expired = False
     with apply_change(session, actor) as cx:
         from slate.service import work
 
@@ -449,6 +451,7 @@ def report(
             and work._person_clears_expired(session, cx, actor, item, held)
         ):
             held = None  # a person confirmed the expired run stopped (Clear on its badge)
+            cleared_expired = True
         if not _taking and (held is not None or run_id):
             with _report_preflight(_closing_line):
                 work._holding(session, actor, item, run_id)
@@ -569,6 +572,8 @@ def report(
                 lease.account_id == actor.account_id or state in ("done", "idle")
             ):
                 session.delete(lease)  # bookkeeping: rides on this change's commit
+    if cleared_expired:
+        liveactivity.live.clear(item.id)
     return item
 
 
