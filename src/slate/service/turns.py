@@ -436,6 +436,7 @@ def clear(
                 "only a person clears an agent's expired turn; an agent reconciles its own "
                 "with its run proof"
             )
+        guests.refuse(session, actor.account_id, session.get(Account, agent_id))
         row = session.get(k.model, (agent_id, place, _key(thread_id)), populate_existing=True)
         if row is None or row.claimed_at is None:
             raise Conflict(f"no expired turn {k.where(place, thread_id)} to clear")

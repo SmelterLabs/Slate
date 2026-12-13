@@ -555,32 +555,35 @@ def recurrence_view(session: Session, rule: Recurrence, now: datetime | None = N
     """The rule as a plain dict, with `next_occurrences` for the board's badge (empty for an
     `on_done` rule: its next date depends on when the current one is done)."""
     on_done = rule.trigger == RecurTrigger.on_done
-    return {
-        "id": rule.id,
-        "list_id": rule.list_id,
-        "title_template": rule.title_template,
-        "body_template_md": rule.body_template_md,
-        "priority": rule.priority.value if rule.priority else None,
-        "tags": list(rule.tags_json or []),
-        "assignee_ids": list(rule.assignee_ids_json or []),
-        "rrule": rule.rrule,
-        "description": describe_rule(rule),
-        "dtstart": rule.dtstart,
-        "timezone": rule.timezone,
-        "lead_days": rule.lead_days,
-        "missed_policy": rule.missed_policy.value,
-        "next_run_at": rule.next_run_at,
-        "created_by": rule.created_by,
-        "paused_at": rule.paused_at,
-        "ended_at": rule.ended_at,
-        "trigger": rule.trigger.value,
-        "skip_weekends": rule.skip_weekends,
-        "reopen": rule.reopen,
-        "copy_checklists": rule.copy_checklists,
-        "next_occurrences": []
-        if on_done
-        else [_occurrence_out(o) for o in next_occurrences(rule, now)],
-    }
+    return access.scrub(
+        session,
+        {
+            "id": rule.id,
+            "list_id": rule.list_id,
+            "title_template": rule.title_template,
+            "body_template_md": rule.body_template_md,
+            "priority": rule.priority.value if rule.priority else None,
+            "tags": list(rule.tags_json or []),
+            "assignee_ids": list(rule.assignee_ids_json or []),
+            "rrule": rule.rrule,
+            "description": describe_rule(rule),
+            "dtstart": rule.dtstart,
+            "timezone": rule.timezone,
+            "lead_days": rule.lead_days,
+            "missed_policy": rule.missed_policy.value,
+            "next_run_at": rule.next_run_at,
+            "created_by": rule.created_by,
+            "paused_at": rule.paused_at,
+            "ended_at": rule.ended_at,
+            "trigger": rule.trigger.value,
+            "skip_weekends": rule.skip_weekends,
+            "reopen": rule.reopen,
+            "copy_checklists": rule.copy_checklists,
+            "next_occurrences": []
+            if on_done
+            else [_occurrence_out(o) for o in next_occurrences(rule, now)],
+        },
+    )
 
 
 def upcoming(
@@ -628,7 +631,7 @@ def upcoming(
                 }
             )
     out.sort(key=lambda o: (o["due_at"], o["title"]))
-    return out[:MAX_UPCOMING]
+    return access.scrub(session, out[:MAX_UPCOMING])
 
 
 # --- Writes --------------------------------------------------------------------------------
