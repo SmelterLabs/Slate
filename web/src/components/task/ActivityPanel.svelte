@@ -26,6 +26,7 @@
   import { isSendKey } from '../../lib/mentions.svelte';
   import { liveActivity, type LiveLine } from '../../lib/liveactivity.svelte';
   import { renderMarkdown } from '../../lib/markdown';
+  import { popover } from '../../lib/popover';
   import { liveRefs } from '../../lib/refs.svelte';
   import { ApiError, get } from '../../lib/api';
   import { canRevert, revertEvent, revertQuestion } from '../../lib/revert';
@@ -47,6 +48,7 @@
   let feed = $state<HTMLElement>();
   let composer = $state<ReturnType<typeof Composer>>();
   let picking = $state<string | null>(null);
+  let reactTrigger = $state<HTMLButtonElement | null>(null);
   let editing = $state<string | null>(null);
   let editText = $state('');
 
@@ -321,8 +323,6 @@
   }
 </script>
 
-<svelte:document onmousedown={(e) => picking && !(e.target as HTMLElement).closest('.react-pop, .react-add') && (picking = null)} />
-
 <aside class="activity" aria-label="Activity">
   <header>
     <h2>Activity</h2>
@@ -484,11 +484,18 @@
               >
             {/each}
             <span class="react-wrap">
-              <button class="act react-add" title="React" aria-label="Add reaction" onclick={() => (picking = picking === c.id ? null : c.id)}
+              <button
+                class="act react-add"
+                title="React"
+                aria-label="Add reaction"
+                onclick={(e) => {
+                  reactTrigger = e.currentTarget;
+                  picking = picking === c.id ? null : c.id;
+                }}
                 ><Icon name="smile" size={14} /></button
               >
               {#if picking === c.id}
-                <span class="react-pop" role="menu">
+                <span class="react-pop" role="menu" use:popover={{ close: () => (picking = null), trigger: reactTrigger }}>
                   {#each QUICK_REACTIONS as e (e)}
                     <button role="menuitem" aria-label="React {e}" onclick={() => {
                       picking = null;

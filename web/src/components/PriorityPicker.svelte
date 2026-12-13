@@ -2,6 +2,7 @@
   // Priority flags: Urgent, High, Normal, Low, or none.
   import type { Snippet } from 'svelte';
   import { priorityLong } from '../lib/priority';
+  import { popover } from '../lib/popover';
   import type { Priority } from '../lib/types';
   import { PRIORITIES } from '../lib/views';
   import Dropdown from './Dropdown.svelte';
@@ -16,6 +17,7 @@
 
   let open = $state(false);
   let root = $state<HTMLElement>();
+  let trigger = $state<HTMLButtonElement>();
   const current = $derived(value ? priorityLong(value) : null);
 
   function pick(p: Priority | null) {
@@ -23,8 +25,6 @@
     if (p !== value) onchange(p);
   }
 </script>
-
-<svelte:document onmousedown={(e) => open && root && !root.contains(e.target as Node) && (open = false)} />
 
 {#if children}
   <!-- On a card: the board's own menu, filled flags in the flag colours. -->
@@ -41,12 +41,12 @@
 {:else}
   <!-- In the task window: a field that opens its own list. -->
   <div class="prio" data-priority={value ?? ''} bind:this={root}>
-    <button class="value" class:empty={!current} aria-label="Priority: {current ?? 'none'}" aria-expanded={open} onclick={() => (open = !open)}>
+    <button class="value" bind:this={trigger} class:empty={!current} aria-label="Priority: {current ?? 'none'}" aria-expanded={open} onclick={() => (open = !open)}>
       <span class="flag" style="color: var(--prio-{value ?? 'low'})"><Icon name="flag" size={15} fill={!!value} /></span>
       {current ?? emptyLabel}
     </button>
     {#if open}
-      <ul class="menu prio-list" role="listbox" aria-label="Priorities">
+      <ul class="menu prio-list" role="listbox" aria-label="Priorities" use:popover={{ close: () => (open = false), trigger, root }}>
         {#each PRIORITIES as p (p)}
           <li role="option" aria-selected={p === value}>
             <button onclick={() => pick(p)}>

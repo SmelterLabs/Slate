@@ -28,7 +28,7 @@ describe('StatusPicker', () => {
     vi.restoreAllMocks();
   });
 
-  it('focuses the selected option on open, navigates with arrows/Home/End, and closes on Escape returning focus to trigger', () => {
+  it('focuses the selected option on open, navigates with arrows/Home/End, and closes on Escape returning focus to trigger', async () => {
     const windowEsc = vi.fn();
     window.addEventListener('keydown', windowEsc);
 
@@ -42,6 +42,7 @@ describe('StatusPicker', () => {
       trigger.focus();
       trigger.click();
       flushSync();
+      await Promise.resolve();
 
       const options = [...target.querySelectorAll<HTMLButtonElement>('ul.menu button.option')];
       expect(options.map((b) => b.textContent?.trim())).toEqual(['To Do', 'In Progress', 'Done']);

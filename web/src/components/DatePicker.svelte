@@ -3,6 +3,7 @@
   // sent as YYYY-MM-DD (flagged date-only), and its time is not shown. Time can be typed
   // naturally ("930a", "2:30pm", "14:30") or picked with one click.
   import { workspaceDay } from '../lib/quickadd';
+  import { popover } from '../lib/popover';
   import { board } from '../lib/store.svelte';
   import { longDay, joinWhen, quickPicks, splitWhen, timeLabel } from '../lib/when';
   import TimePicker from './TimePicker.svelte';
@@ -24,6 +25,7 @@
 
   let open = $state(false);
   let root = $state<HTMLDivElement | null>(null);
+  let trigger = $state<HTMLButtonElement | null>(null);
   const parts = $derived(splitWhen(value, dateOnly));
   const picks = $derived(quickPicks(board.now, value));
 
@@ -40,29 +42,26 @@
     const day = parts.date || workspaceDay(board.now);
     set(day, time);
   }
-
-  $effect(() => {
-    if (!open) return;
-    // Close on bubble `click` (not `pointerdown`) so collapsing this inline panel never shifts
-    // a control below it out from under the pointer mid-click.
-    const onClick = (e: MouseEvent) => {
-      if (root && !root.contains(e.target as Node)) open = false;
-    };
-    window.addEventListener('click', onClick);
-    return () => window.removeEventListener('click', onClick);
-  });
 </script>
 
 <div class="datepick" bind:this={root}>
   <button
     class="datepick-value"
+    bind:this={trigger}
     class:empty={!shown}
     aria-label="{label}: {shown || 'none'}"
     aria-expanded={open}
     onclick={() => (open = !open)}>{shown || emptyLabel}</button
   >
   {#if open}
-    <div class="datepick-pop" role="group" aria-label="{label} picker">
+    <!-- Close on bubble `click` (not `pointerdown`) so collapsing this inline panel never shifts
+         a control below it out from under the pointer mid-click. -->
+    <div
+      class="datepick-pop"
+      role="group"
+      aria-label="{label} picker"
+      use:popover={{ close: () => (open = false), trigger, root, outside: 'click', nav: false }}
+    >
       <div class="inline wrap">
         {#each picks as p (p.label)}
           <button
