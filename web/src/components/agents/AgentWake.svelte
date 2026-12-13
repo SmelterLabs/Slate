@@ -6,15 +6,14 @@
   import { saveControl } from '../../lib/control';
   import { board } from '../../lib/store.svelte';
   import type { Account, Wake } from '../../lib/types';
-  import Icon from '../Icon.svelte';
 
   let { account, wake, admin, onchange }: { account: Account; wake: Wake; admin: boolean; onchange: () => void } =
     $props();
 
   const LABEL: Record<Wake, string> = {
-    push: 'A local connection (Run now sends a task)',
-    pull: 'Its own app checks Slate on a schedule',
-    manual: 'By hand or in its app (Copy brief)',
+    push: 'Local connection',
+    pull: 'Scheduled by its app',
+    manual: 'Manual (Copy brief)',
   };
 
   const PULL_PROMPT = `Check my Slate tasks. Use slate_work with action "next" and params containing kinds: ["task"]. If it returns a task, keep item.id and lease.run_id as item_id and run_id. Do the task and send progress with slate_work "heartbeat" using those IDs. Then call slate_work "finish" with the same IDs and outcome "done", "review" (set status to one line of what to check), or "answered" (include your reply), "ask" (include a one-line question and the person's handle as waiting_on), or "blocked" (if waiting on another agent, set waiting_on to its handle). Repeat until "next" returns no task, then stop. Stop if a lease call reports a conflict.`;
@@ -43,7 +42,6 @@
 </script>
 
 <div class="agent-wake" data-wake={wake}>
-  <span class="muted small"><Icon name="robot" size={13} /> How tasks reach it:</span>
   {#if admin}
     <select
       aria-label="How {account.display_name} is woken"
@@ -56,20 +54,19 @@
       {#each Object.entries(LABEL) as [k, text] (k)}<option value={k}>{text}</option>{/each}
     </select>
   {:else}
-    <span class="small">{LABEL[wake]}</span>
+    <span class="small muted">{LABEL[wake]}</span>
   {/if}
   {#if wake === 'pull'}
-    <button class="link small" aria-expanded={showPrompt} onclick={() => (showPrompt = !showPrompt)}
-      >{showPrompt ? 'Hide prompt' : 'Prompt for its scheduler'}</button
+    <button class="link small nowrap" aria-expanded={showPrompt} onclick={() => (showPrompt = !showPrompt)}
+      >{showPrompt ? 'Hide prompt' : 'Scheduler prompt'}</button
     >
   {/if}
 </div>
-{#if wake === 'push'}<p class="muted small">This is a delivery preference, not proof of readiness. Check Connections for a recent successful agent test.</p>{/if}
 {#if wake === 'pull' && showPrompt}
   <div class="pull-prompt">
     <p class="muted small">
       Save this as a scheduled task in {account.display_name}'s app (for example every morning at 06:00), with
-      Slate connected there. See docs/agents/pull-agents.md.
+      Slate connected there.
     </p>
     <pre>{PULL_PROMPT}</pre>
     <button class="secondary" onclick={() => void copy()}>Copy prompt</button>
@@ -78,18 +75,27 @@
 
 <style>
   .agent-wake {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
   }
   .agent-wake select {
-    flex: 1 1 0;
-    min-width: min(180px, 100%);
+    width: auto;
     max-width: 100%;
+    font-size: var(--fs-sm);
+    padding: 5px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--panel);
+    color: var(--text);
   }
-  .agent-wake :global(svg) {
-    vertical-align: -2px;
+  .nowrap {
+    white-space: nowrap;
+  }
+  .pull-prompt {
+    flex-basis: 100%;
+    margin-top: 8px;
   }
   .pull-prompt pre {
     white-space: pre-wrap;

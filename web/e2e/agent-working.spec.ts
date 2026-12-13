@@ -82,3 +82,26 @@ test('a turn whose run was lost shows as stopped, and a person clears it', async
   await line.locator('[data-clear-turn]').click();
   await expect(line).toHaveCount(0);
 });
+
+test('mentioning an agent that has never connected shows an immediate not-connected notice', async ({ page }) => {
+  const handle = `unseen${Date.now() % 1_000_000}`;
+  const created = await api<{ id: string }>('POST', '/accounts', {
+    handle,
+    display_name: 'Codex Runner',
+    kind: 'agent',
+    wake: 'push',
+  });
+  const key = `list:${seed().listId}`;
+  const root = await api<{ id: string }>('POST', `/channels/${key}/messages`, { body_md: 'Need a quick review' });
+  await signedIn(page, `/#/chat/${key}?thread=${root.id}`);
+
+  const thread = page.getByRole('complementary', { name: 'Thread' });
+  await expect(thread.getByText('Need a quick review')).toBeVisible();
+
+  await api('POST', `/channels/${key}/messages`, { body_md: `@${handle} can you check this?`, parent_id: root.id });
+  const line = thread.locator(`[data-agent="${created.id}"]`);
+  await expect(line).toHaveAttribute('data-agent-turn', 'not-connected');
+  await expect(line).toContainText('Codex Runner is not connected');
+
+  await api('PATCH', `/accounts/${created.id}`, { disabled: true });
+});
