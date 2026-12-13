@@ -149,6 +149,10 @@ STOP_GRACE = 30
 STOP_WAIT = 30.0
 CONTROL_POLL = 0.5
 DRAIN_GRACE = 1.0
+EMIT_FLUSH_GRACE = 1.0
+BEST_EFFORT_TIMEOUT = 5.0
+ACTIVITY_QUEUE_MAX = 8
+PROGRESS_QUEUE_MAX = 16
 REPLY_MAX = 19000
 CHAT_PREFIX = "chat:"
 DOC_PREFIX = "doc:"
@@ -361,6 +365,166 @@ def _json_object(line: str) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def _merge_progress(older: dict[str, Any], newer: dict[str, Any]) -> dict[str, Any]:
+    """Coalesce two progress payloads: newer non-None fields win and all `seen` IDs are
+    accumulated in order without dropping any."""
+    merged: dict[str, Any] = {
+        k: (newer.get(k) if newer.get(k) is not None else older.get(k))
+        for k in PROGRESS_KEYS
+        if k != "seen"
+    }
+    seen_ids: list[Any] = []
+    for src in (older.get("seen"), newer.get("seen")):
+        if isinstance(src, list):
+            for sid in src:
+                if sid not in seen_ids:
+                    seen_ids.append(sid)
+        elif src is not None and src not in seen_ids:
+            seen_ids.append(src)
+    merged["seen"] = seen_ids if seen_ids else None
+    return merged
+
+
+class _UpdateEmitter:
+    """Per-run asynchronous emitter for stdout `activity`, `approval`, and `progress` events.
+
+    Keeps `read_stdout` non-blocking so slow or stalled HTTP calls never block draining the
+    terminal `outcome` line from the child's stdout pipe.
+    """
+
+    def __init__(self, runner: Runner, item_id: str) -> None:
+        self._runner = runner
+        self._item_id = item_id
+        self._cond = threading.Condition()
+        self._activities: deque[Any] = deque()
+        self._approvals: deque[Any] = deque()
+        self._progress: deque[dict[str, Any]] = deque()
+        self._flushing = False
+        self._flush_deadline: float | None = None
+        self._busy = False
+        self._fenced = threading.Event()
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def enqueue(self, obj: dict[str, Any]) -> None:
+        activity = obj.get("activity")
+        has_approval = "approval" in obj
+        has_progress = any(k in obj for k in PROGRESS_KEYS)
+        if not (activity or has_approval or has_progress):
+            return
+        with self._cond:
+            if self._fenced.is_set() or self._flushing:
+                return
+            if activity:
+                if len(self._activities) >= ACTIVITY_QUEUE_MAX:
+                    self._activities.popleft()
+                self._activities.append(activity)
+            if has_approval:
+                self._approvals.append(obj["approval"])
+            if has_progress:
+                entry = {k: obj.get(k) for k in PROGRESS_KEYS}
+                if len(self._progress) >= PROGRESS_QUEUE_MAX:
+                    oldest = self._progress.popleft()
+                    self._progress[0] = _merge_progress(oldest, self._progress[0])
+                self._progress.append(entry)
+            self._cond.notify_all()
+
+    def flush(self, timeout: float) -> None:
+        """Flush pending progress/seen updates (and activity while budget remains) within
+        `timeout` seconds, drop any remaining best-effort items, and fence further sends."""
+        deadline = time.monotonic() + max(0.0, timeout)
+        try:
+            with self._cond:
+                if self._fenced.is_set():
+                    return
+                self._flushing = True
+                self._flush_deadline = deadline
+                self._approvals.clear()
+                while len(self._progress) > 1:
+                    first = self._progress.popleft()
+                    self._progress[0] = _merge_progress(first, self._progress[0])
+                self._cond.notify_all()
+                while self._has_work_locked() or self._busy:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    self._cond.wait(timeout=remaining)
+        finally:
+            self.fence()
+
+    def fence(self) -> None:
+        """Stop the emitter from sending any further updates (non-blocking)."""
+        with self._cond:
+            self._fenced.set()
+            self._activities.clear()
+            self._approvals.clear()
+            self._progress.clear()
+            self._cond.notify_all()
+
+    def _has_work_locked(self) -> bool:
+        if self._progress:
+            return True
+        if self._flushing:
+            return bool(
+                self._activities
+                and self._flush_deadline is not None
+                and time.monotonic() < self._flush_deadline
+            )
+        return bool(self._approvals or self._activities)
+
+    def _next_locked(self) -> tuple[str, Any] | None:
+        if self._progress:
+            return ("progress", self._progress.popleft())
+        if not self._flushing and self._approvals:
+            return ("approval", self._approvals.popleft())
+        if self._activities:
+            if not self._flushing or (
+                self._flush_deadline is not None and time.monotonic() < self._flush_deadline
+            ):
+                return ("activity", self._activities.popleft())
+            self._activities.clear()
+        return None
+
+    def _loop(self) -> None:
+        while True:
+            with self._cond:
+                while not self._fenced.is_set() and not self._has_work_locked():
+                    if self._flushing:
+                        self._cond.notify_all()
+                    self._cond.wait()
+                if self._fenced.is_set():
+                    return
+                item = self._next_locked()
+                if item is None:
+                    self._cond.notify_all()
+                    continue
+                self._busy = True
+            kind, payload = item
+            try:
+                if self._fenced.is_set():
+                    return
+                if kind == "progress":
+                    timeout = None if payload.get("seen") else BEST_EFFORT_TIMEOUT
+                    with self._runner._call_options(timeout=timeout, cancel=self._fenced):
+                        self._runner.heartbeat(self._item_id, **payload)
+                elif kind == "approval":
+                    with self._runner._call_options(
+                        timeout=BEST_EFFORT_TIMEOUT, cancel=self._fenced
+                    ):
+                        self._runner.approval(self._item_id, payload)
+                elif kind == "activity":
+                    with self._runner._call_options(
+                        timeout=BEST_EFFORT_TIMEOUT, cancel=self._fenced
+                    ):
+                        self._runner.activity(self._item_id, payload)
+            finally:
+                with self._cond:
+                    self._busy = False
+                    self._cond.notify_all()
+
+
 class Runner:
     def __init__(
         self,
@@ -401,6 +565,7 @@ class Runner:
             )  # the command's environment (default: this process's)
         self.cwd = str(cwd) if cwd else None
         self._lock = threading.Lock()  # one HTTP call at a time (the client is shared)
+        self._call_opts = threading.local()
         self._state_lock = threading.Condition()
         self._take_lock = threading.Lock()
         # Reserve across take -> spawn -> finish, not just while the child PID exists.
@@ -434,9 +599,30 @@ class Runner:
 
     # --- HTTP -------------------------------------------------------------------------------
 
+    @contextlib.contextmanager
+    def _call_options(
+        self, *, timeout: float | None = None, cancel: threading.Event | None = None
+    ) -> Any:
+        prev_timeout = getattr(self._call_opts, "timeout", None)
+        prev_cancel = getattr(self._call_opts, "cancel", None)
+        self._call_opts.timeout = timeout
+        self._call_opts.cancel = cancel
+        try:
+            yield
+        finally:
+            self._call_opts.timeout = prev_timeout
+            self._call_opts.cancel = prev_cancel
+
     def call(self, method: str, path: str, body: Any = None) -> Any:
+        timeout = getattr(self._call_opts, "timeout", None)
+        cancel = getattr(self._call_opts, "cancel", None)
         with self._lock:
-            r = self.http.request(method, self.api + path, json=body, headers=self.headers)
+            if cancel is not None and cancel.is_set():
+                return None
+            kwargs: dict[str, Any] = {"json": body, "headers": self.headers}
+            if timeout is not None and not hasattr(self.http, "app"):
+                kwargs["timeout"] = timeout
+            r = self.http.request(method, self.api + path, **kwargs)
         if r.status_code >= 400:
             try:
                 detail = r.json().get("detail")
@@ -661,11 +847,15 @@ class Runner:
         if not said:
             return
         try:
-            self.call(
-                "POST",
-                f"/work/{item_id}/activity",
-                {"run_id": self._records.get(item_id, {}).get("run_id"), "lines": said[-20:]},
-            )
+            with self._call_options(
+                timeout=getattr(self._call_opts, "timeout", None) or BEST_EFFORT_TIMEOUT,
+                cancel=getattr(self._call_opts, "cancel", None),
+            ):
+                self.call(
+                    "POST",
+                    f"/work/{item_id}/activity",
+                    {"run_id": self._records.get(item_id, {}).get("run_id"), "lines": said[-20:]},
+                )
         except SlateHTTPError as e:
             if e.status in (404, 405):  # a server from before live activity
                 self._no_activity = True
@@ -680,11 +870,15 @@ class Runner:
         if prompt is not None and not isinstance(prompt, dict):
             return
         try:
-            self.call(
-                "POST",
-                f"/work/{item_id}/approval",
-                {"run_id": self._records.get(item_id, {}).get("run_id"), "approval": prompt},
-            )
+            with self._call_options(
+                timeout=getattr(self._call_opts, "timeout", None) or BEST_EFFORT_TIMEOUT,
+                cancel=getattr(self._call_opts, "cancel", None),
+            ):
+                self.call(
+                    "POST",
+                    f"/work/{item_id}/approval",
+                    {"run_id": self._records.get(item_id, {}).get("run_id"), "approval": prompt},
+                )
         except SlateHTTPError as e:
             if e.status in (404, 405):
                 self._no_approval = True
@@ -846,6 +1040,8 @@ class Runner:
         errors: list[str] = []
         output_lock = threading.Lock()
         output_closed = threading.Event()
+        emitter = _UpdateEmitter(self, item_id)
+        emitter.start()
 
         def read_stdout() -> None:
             nonlocal result
@@ -861,13 +1057,7 @@ class Runner:
                         elif "outcome" in obj:
                             result = obj
                         else:
-                            if obj.get("activity"):
-                                self.activity(item_id, obj["activity"])
-                            if "approval" in obj:
-                                self.approval(item_id, obj["approval"])
-                            if any(k in obj for k in PROGRESS_KEYS):
-                                progress = {k: obj.get(k) for k in PROGRESS_KEYS}
-                                self.heartbeat(item_id, **progress)
+                            emitter.enqueue(obj)
 
         def read_stderr() -> None:
             assert proc.stderr is not None
@@ -880,6 +1070,7 @@ class Runner:
         readers = [threading.Thread(target=f, daemon=True) for f in (read_stdout, read_stderr)]
         for t in readers:
             t.start()
+        normal_exit = False
         try:
             try:
                 assert proc.stdin is not None
@@ -904,7 +1095,8 @@ class Runner:
                     if control["kick"].wait(CONTROL_POLL):
                         control["kick"].clear()
                         if not ended.is_set() and item_id in self.running:
-                            self.heartbeat(item_id)
+                            with self._call_options(cancel=ended):
+                                self.heartbeat(item_id)
                     deadline = control["stop_deadline"]
                     if deadline is not None and time.monotonic() >= deadline:
                         if not ended.is_set():
@@ -930,12 +1122,19 @@ class Runner:
             deadline = time.monotonic() + DRAIN_GRACE
             for t in readers:
                 t.join(timeout=max(0, deadline - time.monotonic()))
+            normal_exit = True
         finally:
-            # Fence both output and in-flight progress before finish (also on failure).
+            # Fence both output and queued updates before finish (also on failure).
             # Remaining daemon readers only discard data until EOF; never close a pipe
             # from here, since close itself can block behind the reader's pending read.
             with output_lock:
                 output_closed.set()
+            with self._state_lock:
+                interrupted = item_id in self._interrupted
+            if normal_exit and not interrupted:
+                emitter.flush(min(DRAIN_GRACE, EMIT_FLUSH_GRACE))
+            else:
+                emitter.fence()
         stop = (self._control.get(item_id) or {}).get("stop")
         self._close_control(item_id)
         with self._state_lock:
