@@ -7,10 +7,11 @@
   import Dropdown from './Dropdown.svelte';
   import Icon from './Icon.svelte';
 
-  let { value, onchange, children }: {
+  let { value, onchange, children, emptyLabel = 'Empty' }: {
     value: Priority | null;
     onchange: (p: Priority | null) => void;
     children?: Snippet;
+    emptyLabel?: string;
   } = $props();
 
   let open = $state(false);
@@ -39,10 +40,10 @@
   </Dropdown>
 {:else}
   <!-- In the task window: a field that opens its own list. -->
-  <div class="prio" bind:this={root}>
+  <div class="prio" data-priority={value ?? ''} bind:this={root}>
     <button class="value" class:empty={!current} aria-label="Priority: {current ?? 'none'}" aria-expanded={open} onclick={() => (open = !open)}>
-      <span class="flag" style="color: var(--prio-{value ?? 'low'})"><Icon name="flag" size={15} /></span>
-      {current ?? 'Empty'}
+      <span class="flag" style="color: var(--prio-{value ?? 'low'})"><Icon name="flag" size={15} fill={!!value} /></span>
+      {current ?? emptyLabel}
     </button>
     {#if open}
       <ul class="menu prio-list" role="listbox" aria-label="Priorities">

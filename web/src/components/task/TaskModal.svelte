@@ -12,17 +12,18 @@
   // dates, tags, list, repeats, dependencies) fold into one Details line once any is
   // set, and on the phone the thread comes straight after the title instead of under them.
   import { onDestroy } from 'svelte';
-  import { api } from '../../lib/api';
+  import { api, get } from '../../lib/api';
   import { stamp } from '../../lib/activity';
   import { purgeLabel } from '../../lib/archive';
   import { docs } from '../../lib/docs.svelte';
   import type { DocSummary } from '../../lib/docs';
   import { saveControl } from '../../lib/control';
+  import type { Reminder } from '../../lib/reminders';
   import { board } from '../../lib/store.svelte';
   import { task } from '../../lib/task.svelte';
   import { taskWindow } from '../../lib/taskwindow.svelte';
   import { clampActivity, DOCK_LABELS, DOCKS, STACK_BELOW, windowWidth, type Dock } from '../../lib/taskwindow';
-  import type { Item, Priority } from '../../lib/types';
+  import type { Item, LinkKind, Priority } from '../../lib/types';
   import AgentBadge from '../AgentBadge.svelte';
   import StalledBadge from '../StalledBadge.svelte';
   import StandingLine from '../StandingLine.svelte';
@@ -64,11 +65,9 @@
   const section = $derived(list ? board.sections.find((s) => s.id === list.section_id) : undefined);
   // "Move to…" in the header; subtasks live in their parent's list, so they have none.
   let moveOpen = $state(false);
-  let fieldMoveOpen = $state(false);
   const canMove = $derived(!!d && !d.parent_id && !d.trashed_at);
   function moveTo(listId: string) {
     moveOpen = false;
-    fieldMoveOpen = false;
     if (d) void board.moveItem(d.id, listId);
   }
   const parent = $derived(d?.parent_id ? board.items[d.parent_id] : undefined);
@@ -147,23 +146,34 @@
     !waitQ && agentFlag?.state === 'review' && !!standing?.move_id && standing.move_id === task.me ? standing : null,
   );
 
-  // The folded Details line: what is set, in a few words.
+  let reminders = $state<Reminder[]>([]);
+  const pendingReminders = $derived(reminders.filter((r) => !r.fired));
+  const depTotal = $derived.by(() => {
+    if (!d) return 0;
+    const live = board.items[d.id] ?? d;
+    return (
+      (live.blocked_by?.length ?? 0) +
+      (live.blocking?.length ?? 0) +
+      (live.related?.length ?? 0) +
+      (live.duplicate_of?.length ?? 0) +
+      (live.duplicated_by?.length ?? 0)
+    );
+  });
+
+  // Concise summary tokens for populated secondary fields while Details is collapsed.
   const refSummary = $derived.by((): string[] => {
     if (!d) return [];
     const out: string[] = [];
-    if (d.assignees.length) out.push(d.assignees.map((a) => board.accountName(a.id) ?? a.handle).join(', '));
-    if (d.due_at) out.push(`Due ${shortDate(d.due_at, board.now)}`);
-    else if (d.start_at) out.push(`Starts ${shortDate(d.start_at, board.now)}`);
-    if (d.priority) out.push(d.priority[0].toUpperCase() + d.priority.slice(1));
     if (d.waiting_on_account_id) out.push(waitingOn(board.accounts[d.waiting_on_account_id]));
-    for (const t of d.tags.slice(0, 3)) out.push(`#${t}`);
-    if (d.tags.length > 3) out.push(`+${d.tags.length - 3}`);
+    if (d.parked_until) out.push(`Parked until ${shortDate(d.parked_until, board.now)}`);
+    if (pendingReminders.length) out.push(`${pendingReminders.length} reminder${pendingReminders.length > 1 ? 's' : ''}`);
     if (d.recurrence_id) out.push('Repeats');
-    const deps = (d.blocked_by?.length ?? 0) + (d.blocking?.length ?? 0) + (d.related?.length ?? 0);
-    if (deps) out.push(`${deps} link${deps > 1 ? 's' : ''}`);
+    if (depTotal) out.push(`${depTotal} link${depTotal > 1 ? 's' : ''}`);
     return out;
   });
-  let refsOpen = $state(true);
+  let refsOpen = $state(false);
+  let depAdding = $state<LinkKind | null>(null);
+  let waitingMode = $state<'person' | 'external'>('person');
   const canUndoCreate = $derived(
     !!d && d.created_by === task.me && board.now.getTime() - new Date(d.created_at).getTime() < 10 * 60_000,
   );
@@ -181,10 +191,20 @@
   // Doc pages that embed or link this task, so a task filed from a meeting note leads back to it.
   let inDocs = $state<DocSummary[]>([]);
   const detailId = $derived(d?.id);
+  async function loadReminders(id: string) {
+    try {
+      const rows = await get<Reminder[]>(`/items/${id}/reminders`);
+      if (board.detail?.id === id) reminders = rows;
+    } catch (e) {
+      if (board.detail?.id === id) board.loadFailed('refresh task reminders', e);
+    }
+  }
   $effect(() => {
     const id = detailId;
     inDocs = [];
+    reminders = [];
     if (!id) return;
+    void loadReminders(id);
     void docs
       .embedding(id)
       .then((r) => {
@@ -194,6 +214,12 @@
         if (board.detail?.id === id) board.loadFailed('load linked documents', e);
       });
   });
+  const offReminders = board.onEvent((ev) => {
+    if (detailId && ev.item_id === detailId && ev.type.startsWith('item.reminder')) {
+      void loadReminders(detailId);
+    }
+  });
+  onDestroy(offReminders);
 
   // A different task opened (or this one renamed elsewhere): take its title, reset the column.
   let shownId = '';
@@ -204,7 +230,9 @@
       task.reset();
       addingSubtask = false;
       showDone = !!d.acceptance_md;
-      refsOpen = !(agentOn && refSummary.length);
+      refsOpen = false;
+      depAdding = null;
+      waitingMode = (d.parked_until || d.parked_note) && !d.waiting_on_account_id ? 'external' : 'person';
     }
     if (document.activeElement !== titleArea) title = d.title;
     parkNote = d.parked_note ?? '';
@@ -570,134 +598,44 @@
         </div>
 
         <div class="tw-rest">
-        {#if agentOn && refSummary.length}
-          <button class="refs-toggle" aria-expanded={refsOpen} data-refs-toggle onclick={() => (refsOpen = !refsOpen)}>
-            <span class="caret" class:open={refsOpen}><Icon name="chevronRight" size={13} /></span>
+        <div class="prop-strip" data-prop-strip>
+          <div class="prop-item prop-assignees">
+            <AssigneePicker assignees={d.assignees} onchange={(handles) => save({ assignees: handles })} />
+          </div>
+          <div class="prop-item prop-priority">
+            <PriorityPicker value={d.priority} emptyLabel="Priority" onchange={(p: Priority | null) => save({ priority: p })} />
+          </div>
+          <div class="prop-item prop-dates">
+            <span class="prop-icon"><Icon name="calendar" size={14} /></span>
+            <DatePicker label="Start" emptyLabel="Start" value={d.start_at} onchange={(when) => save({ start_at: when })} />
+            <span class="muted arrow">→</span>
+            <DatePicker label="Due" emptyLabel="Due" value={d.due_at} dateOnly={d.due_date_only} onchange={(when) => save({ due_at: when })} />
+          </div>
+          <div class="prop-item prop-tags">
+            <TagEditor tags={d.tags} onchange={(tags) => save({ tags })} />
+          </div>
+          <button
+            type="button"
+            class="refs-toggle"
+            class:open={refsOpen}
+            aria-expanded={refsOpen}
+            data-refs-toggle
+            onclick={() => (refsOpen = !refsOpen)}
+          >
+            {#if !refsOpen && refSummary.length}
+              <span class="refs-chips" data-refs-summary>
+                {#each refSummary as token (token)}
+                  <span class="refs-chip">{token}</span>
+                {/each}
+              </span>
+            {/if}
             <span class="refs-label">Details</span>
-            {#if !refsOpen}<span class="refs-sum">{refSummary.join(' · ')}</span>{/if}
+            <span class="caret" class:open={refsOpen}><Icon name="chevronRight" size={13} /></span>
           </button>
-        {/if}
-        {#if refsOpen || !agentOn || !refSummary.length}
-        <div class="fields">
-          <div class="field">
-            <span class="label"><Icon name="user" size={16} /> Assignees</span>
-            <div class="value"><AssigneePicker assignees={d.assignees} onchange={(handles) => save({ assignees: handles })} /></div>
-          </div>
-          <div class="field">
-            <span class="label"><Icon name="flag" size={16} /> Priority</span>
-            <div class="value">
-              <PriorityPicker value={d.priority} onchange={(p: Priority | null) => save({ priority: p })} />
-            </div>
-          </div>
-          <div class="field">
-            <span class="label"><Icon name="calendar" size={16} /> Dates</span>
-            <div class="value dates">
-              <DatePicker label="Start" value={d.start_at} onchange={(when) => save({ start_at: when })} />
-              <span class="muted arrow">→</span>
-              <DatePicker label="Due" value={d.due_at} dateOnly={d.due_date_only} onchange={(when) => save({ due_at: when })} />
-            </div>
-          </div>
-          <div class="field wide">
-            <span class="label" title="Park this task until a date while waiting on someone"><Icon name="clock" /> Park until</span>
-            <div class="value park-row">
-              <input
-                type="text"
-                aria-label="Waiting on note"
-                maxlength="140"
-                placeholder="Who or what it waits for"
-                bind:value={parkNote}
-              />
-              <input
-                type="date"
-                aria-label="Waiting until date"
-                min={minParkDate}
-                bind:value={parkDate}
-              />
-              <button
-                class="secondary"
-                data-park-save
-                disabled={!canPark}
-                onclick={() => void save({ parked_note: parkNote.trim(), parked_until: parkDate })}>Park</button
-              >
-              {#if d.parked_until || d.parked_note}
-                <button
-                  class="link"
-                  data-park-clear
-                  onclick={() => void save({ parked_note: null, parked_until: null })}>Clear</button
-                >
-              {/if}
-            </div>
-          </div>
-          <div class="field">
-            <span class="label"><Icon name="tag" size={16} /> Tags</span>
-            <div class="value"><TagEditor tags={d.tags} onchange={(tags) => save({ tags })} /></div>
-          </div>
-          <div class="field">
-            <span class="label"><Icon name="wait" size={16} /> Waiting on</span>
-            <div class="value">
-              <select
-                class="bare"
-                aria-label="Waiting on"
-                value={d.waiting_on_account_id ?? ''}
-                onchange={(e) => {
-                  const el = e.currentTarget;
-                  const saved = () => board.detail?.waiting_on_account_id ?? '';
-                  void saveControl(el, saved, () => save({ waiting_on_account_id: el.value || null }));
-                }}
-              >
-                <option value="">Nobody</option>
-                {#each accounts as a (a.id)}<option value={a.id}>{a.display_name}{a.kind === 'agent' ? ' 🤖' : ''}</option>{/each}
-              </select>
-            </div>
-          </div>
-          <div class="field wide">
-            <span class="label"><Icon name="bell" size={16} /> Reminders</span>
-            <div class="value"><Reminders item={d} /></div>
-          </div>
-          {#if !d.parent_id}
-            <div class="field">
-              <span class="label"><Icon name="list" size={16} /> List</span>
-              <div class="value">
-                {#if d.trashed_at}
-                  <span>{section ? `${section.name} › ` : ''}{list?.name ?? ''}</span>
-                {:else}
-                  <Dropdown title="Move to list" cls="bare tw-list-pick" bind:open={fieldMoveOpen}>
-                    {#snippet label()}{section ? `${section.name} › ` : ''}{list?.name ?? 'Pick a list'}{/snippet}
-                    <div class="menu card-menu" role="menu">
-                      <MovePicker current={d.list_id} onpick={moveTo} />
-                    </div>
-                  </Dropdown>
-                {/if}
-              </div>
-            </div>
-          {/if}
-          {#if !d.parent_id || d.recurrence_id}
-            <div class="field wide">
-              <span class="label"><Icon name="repeat" size={16} /> Repeats</span>
-              <div class="value"><RecurrenceEditor item={d} {rule} /></div>
-            </div>
-          {/if}
-          {#if showDone}
-            <div class="field wide">
-              <span class="label"><Icon name="target" size={16} /> Done means</span>
-              <div class="value">
-                <AutoText
-                  label="What done means"
-                  placeholder="What has to be true for this to be done?"
-                  value={d.acceptance_md ?? ''}
-                  onsave={(t) => save({ acceptance_md: t || null })}
-                />
-              </div>
-            </div>
-          {/if}
         </div>
-        <!-- dependencies -->
-        <div class="panels">
-          <DependenciesPanel item={d} />
-        </div>
-        {/if}
 
         <section class="desc" aria-label="Description">
+          <h2 class="sec-label">Description</h2>
           <AutoText
             big
             label="Description"
@@ -708,6 +646,18 @@
           />
         </section>
 
+        {#if showDone}
+          <section class="done-means" aria-label="Done means">
+            <h2 class="sec-label"><Icon name="target" size={14} /> Done means</h2>
+            <AutoText
+              label="What done means"
+              placeholder="What has to be true for this to be done?"
+              value={d.acceptance_md ?? ''}
+              onsave={(t) => save({ acceptance_md: t || null })}
+            />
+          </section>
+        {/if}
+
         <div class="adders">
           {#if canNest}
             <button onclick={() => (addingSubtask = true)}><Icon name="subtask" size={14} /> Subtask</button>
@@ -717,7 +667,111 @@
           {#if !showDone}
             <button onclick={() => (showDone = true)}><Icon name="target" size={14} /> Done means</button>
           {/if}
+          {#if depTotal === 0}
+            <button
+              data-add-dependency
+              onclick={() => {
+                refsOpen = true;
+                depAdding = 'blocked_by';
+              }}><Icon name="link" size={14} /> + Dependency</button
+            >
+          {/if}
         </div>
+
+        {#if refsOpen}
+        <div class="details-drawer" data-details-drawer>
+          <div class="fields">
+            <div class="field wide">
+              <span class="label"><Icon name="wait" size={16} /> Waiting</span>
+              <div class="value waiting-ctrl" data-waiting-control>
+                <div class="waiting-modes" role="tablist" aria-label="Waiting type">
+                  <button
+                    type="button"
+                    role="tab"
+                    class="mode-btn"
+                    class:active={waitingMode === 'person'}
+                    aria-selected={waitingMode === 'person'}
+                    data-waiting-mode="person"
+                    onclick={() => (waitingMode = 'person')}
+                  >
+                    Person or agent
+                    {#if d.waiting_on_account_id}<span class="mode-dot" aria-hidden="true"></span>{/if}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    class="mode-btn"
+                    class:active={waitingMode === 'external'}
+                    aria-selected={waitingMode === 'external'}
+                    data-waiting-mode="external"
+                    onclick={() => (waitingMode = 'external')}
+                  >
+                    External date
+                    {#if d.parked_until || d.parked_note}<span class="mode-dot" aria-hidden="true"></span>{/if}
+                  </button>
+                </div>
+                {#if waitingMode === 'person'}
+                  <select
+                    class="bare"
+                    aria-label="Waiting on"
+                    value={d.waiting_on_account_id ?? ''}
+                    onchange={(e) => {
+                      const el = e.currentTarget;
+                      const saved = () => board.detail?.waiting_on_account_id ?? '';
+                      void saveControl(el, saved, () => save({ waiting_on_account_id: el.value || null }));
+                    }}
+                  >
+                    <option value="">Nobody</option>
+                    {#each accounts as a (a.id)}<option value={a.id}>{a.display_name}{a.kind === 'agent' ? ' 🤖' : ''}</option>{/each}
+                  </select>
+                {:else}
+                  <div class="park-row">
+                    <input
+                      type="text"
+                      aria-label="Waiting on note"
+                      maxlength="140"
+                      placeholder="Who or what it waits for"
+                      bind:value={parkNote}
+                    />
+                    <input
+                      type="date"
+                      aria-label="Waiting until date"
+                      min={minParkDate}
+                      bind:value={parkDate}
+                    />
+                    <button
+                      class="secondary"
+                      data-park-save
+                      disabled={!canPark}
+                      onclick={() => void save({ parked_note: parkNote.trim(), parked_until: parkDate })}>Park</button
+                    >
+                    {#if d.parked_until || d.parked_note}
+                      <button
+                        class="link"
+                        data-park-clear
+                        onclick={() => void save({ parked_note: null, parked_until: null })}>Clear</button
+                      >
+                    {/if}
+                  </div>
+                {/if}
+              </div>
+            </div>
+            <div class="field wide">
+              <span class="label"><Icon name="bell" size={16} /> Reminders</span>
+              <div class="value"><Reminders item={d} bind:list={reminders} managed /></div>
+            </div>
+            {#if !d.parent_id || d.recurrence_id}
+              <div class="field wide">
+                <span class="label"><Icon name="repeat" size={16} /> Repeats</span>
+                <div class="value"><RecurrenceEditor item={d} {rule} /></div>
+              </div>
+            {/if}
+          </div>
+          <div class="panels">
+            <DependenciesPanel item={d} bind:adding={depAdding} />
+          </div>
+        </div>
+        {/if}
 
         {#if canNest || d.subtasks.length}<Subtasks item={d} bind:adding={addingSubtask} canAdd={canNest} />{/if}
         <Checklists item={d} />
@@ -1044,25 +1098,116 @@
   .turn-actions:not(:has(*)) {
     display: none;
   }
-  .refs-toggle {
+  .prop-strip {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
-    width: 100%;
+    gap: 6px 8px;
+    padding: 2px 0 14px;
+    margin-bottom: 16px;
+    border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  }
+  .prop-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     min-width: 0;
-    margin: 0 0 12px;
-    padding: 7px 10px;
+  }
+  .prop-icon {
+    display: inline-flex;
+    color: var(--muted);
+    margin-right: 2px;
+  }
+  .prop-dates {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px 6px;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--chip) 50%, transparent);
+  }
+  .prop-dates :global(.datepick) {
+    position: relative;
+  }
+  .prop-dates :global(.datepick-value) {
+    border: 0;
+    background: transparent;
+    padding: 2px 4px;
+    border-radius: 4px;
+    font-size: 12.5px;
+    line-height: 1.3;
+  }
+  .prop-dates :global(.datepick-value:hover) {
+    background: var(--card-hover);
+  }
+  .prop-dates :global(.datepick-pop) {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: 30;
+    min-width: 248px;
+    background: var(--panel);
+    box-shadow: var(--shadow-pop);
+  }
+  .prop-priority :global(.prio .value) {
+    font-size: 12.5px;
+    padding: 3px 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--chip) 50%, transparent);
+  }
+  .prop-priority :global(.prio[data-priority='urgent'] .value) {
+    background: color-mix(in srgb, var(--prio-urgent) 12%, transparent);
+    border-color: color-mix(in srgb, var(--prio-urgent) 35%, transparent);
+    color: var(--prio-urgent);
+  }
+  .prop-priority :global(.prio[data-priority='high'] .value) {
+    background: color-mix(in srgb, var(--prio-high) 12%, transparent);
+    border-color: color-mix(in srgb, var(--prio-high) 35%, transparent);
+    color: var(--prio-high);
+  }
+  .prop-priority :global(.prio[data-priority='normal'] .value) {
+    background: color-mix(in srgb, var(--prio-normal) 12%, transparent);
+    border-color: color-mix(in srgb, var(--prio-normal) 35%, transparent);
+    color: var(--prio-normal);
+  }
+  .prop-priority :global(.prio[data-priority='low'] .value) {
+    background: color-mix(in srgb, var(--prio-low) 12%, transparent);
+    border-color: color-mix(in srgb, var(--prio-low) 35%, transparent);
+  }
+  .prop-tags :global(.tag-editor) {
+    gap: 5px;
+  }
+  .prop-tags :global(.tag-editor .tiny) {
+    width: 54px;
+    padding: 2px 6px;
+    font-size: 12px;
+  }
+  .prop-tags :global(.tag-editor .tiny:focus) {
+    width: 96px;
+  }
+  .refs-toggle {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+    padding: 4px 8px;
+    border: 1px solid transparent;
+    border-radius: 6px;
     background: none;
-    color: var(--text);
+    color: var(--muted);
     font: inherit;
-    font-size: 13px;
-    text-align: left;
+    font-size: 12.5px;
     cursor: pointer;
   }
-  .refs-toggle:hover {
+  .refs-toggle:hover,
+  .refs-toggle.open {
     background: var(--card-hover);
+    color: var(--text);
+    border-color: var(--line);
   }
   .refs-toggle .caret {
     display: inline-flex;
@@ -1073,15 +1218,99 @@
     rotate: 90deg;
   }
   .refs-label {
-    font-weight: 600;
+    font-weight: 500;
     flex: none;
   }
-  .refs-sum {
+  .refs-chips {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
     min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  }
+  .refs-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--chip);
+    color: var(--text);
+    font-size: 11.5px;
+    font-weight: 500;
     white-space: nowrap;
+  }
+  .sec-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
     color: var(--muted);
+  }
+  .done-means {
+    margin: 10px 0 8px;
+  }
+  .desc :global(.autotext),
+  .done-means :global(.autotext) {
+    margin: 0 -12px;
+  }
+  .details-drawer {
+    margin: 4px 0 18px;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--chip) 35%, var(--panel));
+  }
+  .details-drawer .fields {
+    grid-template-columns: 1fr;
+    margin-bottom: 12px;
+  }
+  .details-drawer .panels {
+    margin: 0;
+  }
+  .waiting-ctrl {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .waiting-modes {
+    display: inline-flex;
+    align-self: flex-start;
+    padding: 2px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--panel);
+    gap: 2px;
+  }
+  .mode-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 4px 10px;
+    cursor: pointer;
+  }
+  .mode-btn:hover {
+    color: var(--text);
+  }
+  .mode-btn.active {
+    background: var(--card-hover);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .mode-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
   }
   .status-row {
     display: flex;
@@ -1151,12 +1380,6 @@
     min-width: 0;
     padding-top: 2px;
     font-size: 13.5px;
-  }
-  .dates {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    flex-wrap: wrap;
   }
   .park-row {
     display: flex;
