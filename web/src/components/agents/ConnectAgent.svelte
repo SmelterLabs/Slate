@@ -303,11 +303,11 @@
                 {#if mode === 'new'}
                   <div class="ca-identity">
                     <label class="field">
-                      <span>Name <span class="req" aria-hidden="true">*</span></span>
+                      <span class="req">Name</span>
                       <input bind:value={name} placeholder="Research bot" maxlength="100" required />
                     </label>
                     <label class="field">
-                      <span>Handle <span class="req" aria-hidden="true">*</span> <small class="muted">for @mentions</small></span>
+                      <span><span class="req">Handle</span> <small class="muted">for @mentions</small></span>
                       <input
                         value={suggested}
                         oninput={(e) => {
@@ -601,7 +601,9 @@
       grid-template-columns: 1fr;
     }
   }
-  .req {
+  .req::after {
+    content: ' *';
+    content: ' *' / '';
     color: var(--danger-ink);
   }
   .ca-seg {

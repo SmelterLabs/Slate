@@ -63,7 +63,7 @@ async function fixture(page: Page, expiresIn = 600_000) {
 async function start(page: Page, name: string, method = 'Let Slate start my agent') {
   await page.getByRole('button', { name: 'Add my agent', exact: true }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Add my agent' });
-  await dialog.getByRole('radio', { name: new RegExp(method) }).check();
+  await dialog.getByRole('radio', { name: method }).check();
   await dialog.getByLabel('Name', { exact: true }).fill(name);
   await dialog.getByRole('button', { name: 'Next', exact: true }).click();
   await dialog.getByRole('checkbox', { name: 'Personal › Home', exact: true }).check();
