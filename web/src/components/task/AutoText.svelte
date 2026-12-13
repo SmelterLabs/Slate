@@ -258,12 +258,22 @@
     margin-bottom: 0;
   }
   .rendered :global(.md-task) {
-    margin: 0 4px 0 0;
+    margin: 0 6px 0 0;
     vertical-align: -1px;
     cursor: pointer;
   }
   .rendered :global(ul) {
     padding-left: 22px;
+  }
+  .rendered :global(ul:has(> li > .md-task)) {
+    padding-left: 2px;
+  }
+  .rendered :global(ul ul:has(> li > .md-task)) {
+    padding-left: 22px;
+  }
+  .rendered :global(li:has(> .md-task)) {
+    list-style: none;
+    margin: 3px 0;
   }
   .state {
     min-height: 18px;

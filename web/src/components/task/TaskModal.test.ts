@@ -5,7 +5,7 @@ import { LIST, ev, item } from '../../lib/fixtures';
 import type { Comment, ItemDetail } from '../../lib/types';
 
 const { getMock, postMock } = vi.hoisted(() => ({
-  getMock: vi.fn(async () => []),
+  getMock: vi.fn(async (): Promise<unknown[]> => []),
   postMock: vi.fn(async () => ({})),
 }));
 
@@ -103,6 +103,12 @@ it('requires both a note and a future date to park, and clears them together', a
   const app = mount(TaskModal, { target });
   flushSync();
 
+  // Details starts collapsed; expand it and switch Waiting to External date mode.
+  target.querySelector<HTMLButtonElement>('[data-refs-toggle]')!.click();
+  flushSync();
+  target.querySelector<HTMLButtonElement>('[data-waiting-mode="external"]')!.click();
+  flushSync();
+
   const button = target.querySelector<HTMLButtonElement>('[data-park-save]')!;
   const note = target.querySelector<HTMLInputElement>('[aria-label="Waiting on note"]')!;
   const date = target.querySelector<HTMLInputElement>('[aria-label="Waiting until date"]')!;
@@ -132,6 +138,159 @@ it('requires both a note and a future date to park, and clears them together', a
     target.remove();
     update.mockRestore();
   }
+});
+
+describe('TaskModal compact property strip and collapsible Details', () => {
+  it('renders essential properties in a compact strip above Description and Done means with Details collapsed by default', async () => {
+    const detail = makeDetail({
+      waiting_on_account_id: null,
+      agent: null,
+      priority: 'urgent',
+      due_at: '2026-10-30T15:00:00Z',
+      tags: ['auth', 'bug'],
+      body_md: 'Investigate Safari bfcache refresh race.',
+      acceptance_md: '- [ ] Coalesce concurrent refreshes\n- [ ] Add vitest unit test',
+    });
+    board.items = { I1: detail };
+    board.detail = detail;
+
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(TaskModal, { target });
+    flushSync();
+
+    try {
+      const strip = target.querySelector('[data-prop-strip]')!;
+      expect(strip).not.toBeNull();
+      expect(strip.querySelector('.assignee-picker')).not.toBeNull();
+      expect(strip.querySelector('.prio')).not.toBeNull();
+      expect(strip.querySelectorAll('.datepick')).toHaveLength(2);
+      expect(strip.querySelector('.tag-editor')).not.toBeNull();
+
+      // Details starts collapsed; secondary drawer and empty Dependencies are hidden.
+      const toggle = target.querySelector<HTMLButtonElement>('[data-refs-toggle]')!;
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(target.querySelector('[data-details-drawer]')).toBeNull();
+      expect(target.querySelector('.deps')).toBeNull();
+
+      // Core content appears immediately below the strip.
+      const desc = target.querySelector('section.desc')!;
+      const doneMeans = target.querySelector('section.done-means')!;
+      expect(desc).not.toBeNull();
+      expect(doneMeans).not.toBeNull();
+      expect(strip.compareDocumentPosition(desc) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(desc.compareDocumentPosition(doneMeans) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+      // Inline List row is removed; header breadcrumb and Move button remain.
+      expect(target.querySelector('.tw-list-pick')).toBeNull();
+      expect(target.querySelector('.crumbs .crumb')?.textContent?.trim()).toBe(LIST.name);
+      expect(target.querySelector('.tw-move')).not.toBeNull();
+
+      // Expanding Details reveals Waiting, Reminders, Repeats, and Dependencies below Done means.
+      toggle.click();
+      flushSync();
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      const drawer = target.querySelector('[data-details-drawer]')!;
+      expect(drawer).not.toBeNull();
+      expect(doneMeans.compareDocumentPosition(drawer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(drawer.querySelector('[data-waiting-control]')).not.toBeNull();
+      expect(drawer.querySelector('.rem')).not.toBeNull();
+      expect(drawer.querySelector('.deps')).not.toBeNull();
+    } finally {
+      await unmount(app);
+      target.remove();
+    }
+  });
+
+  it('shows concise summary chips on collapsed Details for populated secondary fields and unifies Waiting modes', async () => {
+    getMock.mockImplementation(async (path?: string) =>
+      path === '/items/I1/reminders'
+        ? [
+            {
+              id: 'R1',
+              item_id: 'I1',
+              account_id: 'me',
+              account: 'alex',
+              remind_at: '2026-10-30T14:00:00Z',
+              before_minutes: null,
+              at: '2026-10-30T14:00:00Z',
+              note: null,
+              fired: false,
+            },
+          ]
+        : [],
+    );
+    const detail = makeDetail({
+      waiting_on_account_id: 'sc',
+      agent: null,
+      parked_until: '2026-11-05',
+      parked_note: 'Vendor reply',
+      recurrence_id: 'REC1',
+      blocked_by: ['I2'],
+    });
+    board.items = { I1: detail };
+    board.detail = detail;
+    const update = vi.spyOn(board, 'update').mockResolvedValue(true);
+
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(TaskModal, { target });
+    flushSync();
+    await Promise.resolve();
+    await Promise.resolve();
+    flushSync();
+
+    try {
+      const summary = target.querySelector('[data-refs-summary]')!;
+      expect(summary).not.toBeNull();
+      const chips = [...summary.querySelectorAll('.refs-chip')].map((c) => c.textContent?.trim());
+      expect(chips).toContain('Waiting on My Agent');
+      expect(chips.some((c) => c?.startsWith('Parked until'))).toBe(true);
+      expect(chips).toContain('1 reminder');
+      expect(chips).toContain('Repeats');
+      expect(chips).toContain('1 link');
+
+      // Expand Details and verify unified Waiting switches between person select and external park inputs.
+      target.querySelector<HTMLButtonElement>('[data-refs-toggle]')!.click();
+      flushSync();
+      expect(target.querySelector('select[aria-label="Waiting on"]')).not.toBeNull();
+      expect(target.querySelector('[aria-label="Waiting on note"]')).toBeNull();
+
+      target.querySelector<HTMLButtonElement>('[data-waiting-mode="external"]')!.click();
+      flushSync();
+      expect(target.querySelector('select[aria-label="Waiting on"]')).toBeNull();
+      expect(target.querySelector('[aria-label="Waiting on note"]')).not.toBeNull();
+      expect(target.querySelector('[aria-label="Waiting until date"]')).not.toBeNull();
+    } finally {
+      await unmount(app);
+      target.remove();
+      update.mockRestore();
+    }
+  });
+
+  it('opens Details into add-dependency mode from the + Dependency quick action', async () => {
+    const detail = makeDetail({ waiting_on_account_id: null, agent: null });
+    board.items = { I1: detail };
+    board.detail = detail;
+
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(TaskModal, { target });
+    flushSync();
+
+    try {
+      const addDep = target.querySelector<HTMLButtonElement>('[data-add-dependency]')!;
+      expect(addDep).not.toBeNull();
+      addDep.click();
+      flushSync();
+
+      expect(target.querySelector('[data-details-drawer]')).not.toBeNull();
+      expect(target.querySelector('input[aria-label="Find item"]')).not.toBeNull();
+    } finally {
+      await unmount(app);
+      target.remove();
+    }
+  });
 });
 
 describe('TaskModal ask and waiting banner', () => {

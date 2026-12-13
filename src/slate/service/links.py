@@ -102,8 +102,16 @@ def _creates_cycle(session: Session, blocker: str, blocked: str) -> bool:
 # --- Reads ---------------------------------------------------------------------------------
 
 # Built once: making an alias copies every column, which cost ~2 ms per call on every item view.
+# Warm the lazy column adapters at import time so concurrent first queries never race on them.
 _BLOCKER = aliased(Item, name="blocker")
 _BLOCKER_STATUS = aliased(Status, name="blocker_status")
+_ = (
+    _BLOCKER.id,
+    _BLOCKER.status_id,
+    _BLOCKER.archived_at,
+    _BLOCKER_STATUS.id,
+    _BLOCKER_STATUS.kind,
+)
 
 
 def links_of(session: Session, item_ids: Sequence[str]) -> dict[str, dict[str, list[str]]]:

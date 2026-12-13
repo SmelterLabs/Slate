@@ -312,3 +312,62 @@ def test_a_rollback_inside_a_change_fails_the_change(db):
         bus.publish = real
     assert published == []
     assert db.scalars(select(Event).where(Event.type == "test.pinged")).all() == []
+
+
+def test_digest_in_batch_does_not_elevate_write_token_to_admin(client, alex):
+    """Owner's unlimited write-only token stays non-admin after reminder.digest in a batch."""
+    me = client.get(f"{API}/me", headers=alex).json()["account"]
+    tok = client.post(
+        f"{API}/accounts/{me['id']}/tokens", json={"scopes": ["write"]}, headers=alex
+    ).json()
+    write_headers = {"Authorization": f"Bearer {tok['token']}"}
+
+    # Create a tag so tag.rename targets a real tag.
+    created = client.post(f"{API}/tags", json={"name": "alpha"}, headers=alex)
+    assert created.status_code == 201, created.text
+
+    # Baseline: direct GET /health with write_token is forbidden.
+    assert client.get(f"{API}/health", headers=write_headers).status_code == 403
+
+    # Non-atomic batch: reminder.digest succeeds, subsequent admin-only ops stay 403.
+    r = _batch(
+        client,
+        write_headers,
+        [
+            {"tool": "reminder", "action": "digest", "params": {}},
+            {"tool": "health", "action": "get", "params": {}},
+            {"tool": "tag", "action": "rename", "params": {"tag": "alpha", "name": "beta"}},
+        ],
+        atomic=False,
+    )
+    assert r.status_code == 200, r.text
+    res = r.json()["results"]
+    assert res[0]["ok"] is True
+    assert res[1]["ok"] is False and res[1]["status"] == 403
+    assert res[2]["ok"] is False and res[2]["status"] == 403
+
+    # Atomic batch: reminder.digest followed by health.get fails the batch with 403 at op 1.
+    r_atomic_health = _batch(
+        client,
+        write_headers,
+        [
+            {"tool": "reminder", "action": "digest", "params": {}},
+            {"tool": "health", "action": "get", "params": {}},
+        ],
+        atomic=True,
+    )
+    assert r_atomic_health.status_code == 403, r_atomic_health.text
+    assert r_atomic_health.json()["failed_op"] == 1
+
+    # Atomic batch: reminder.digest followed by tag.rename fails the batch with 403 at op 1.
+    r_atomic_tag = _batch(
+        client,
+        write_headers,
+        [
+            {"tool": "reminder", "action": "digest", "params": {}},
+            {"tool": "tag", "action": "rename", "params": {"tag": "alpha", "name": "beta"}},
+        ],
+        atomic=True,
+    )
+    assert r_atomic_tag.status_code == 403, r_atomic_tag.text
+    assert r_atomic_tag.json()["failed_op"] == 1

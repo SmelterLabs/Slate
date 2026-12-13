@@ -192,3 +192,63 @@ test("a long title wraps to show all of it, and still does after the window chan
   await expect.poll(fits).toBe(true);
   expect((await area.boundingBox())!.height).toBeGreaterThan(before);
 });
+
+test("table row height stays stable when focused and armed with inline editors", async ({
+  page,
+}) => {
+  const item = await api<{ id: string }>("POST", "/items", {
+    list_id: seed().listId,
+    title: "Stable row height",
+    priority: "high",
+    assignees: ["alex"],
+    tags: ["release"],
+  });
+  await signIn(page);
+  await page.goto(`/#/list/${seed().listId}`);
+  await page.getByRole("button", { name: "Table", exact: true }).click();
+  const row = page.locator(`tr.t-row[data-item="${item.id}"]`);
+  await expect(row).toBeVisible();
+
+  const before = (await row.boundingBox())!.height;
+  await row.locator(".t-title-text").focus();
+  await expect(row.locator("select.status-select")).toBeVisible();
+  const after = (await row.boundingBox())!.height;
+
+  expect(Math.abs(after - before)).toBeLessThanOrEqual(2);
+});
+
+test("composer send button stays inside a 360 px docked quarter-width task window", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const item = await api<{ id: string }>("POST", "/items", {
+    list_id: seed().listId,
+    title: "Narrow dock composer",
+  });
+  const win = await openCard(page, item.id);
+  await win.getByTitle("Where the window sits").click();
+  await page.getByRole("menuitemradio", { name: "Right quarter" }).click();
+
+  const twBox = await box(page, ".tw");
+  expect(Math.round(twBox.width)).toBe(360);
+
+  const ask = win.locator(".composer select.ask");
+  await expect(ask).toBeVisible();
+  const options = await ask.locator("option").evaluateAll((els) =>
+    els.map((el) => (el as HTMLOptionElement).value).filter(Boolean),
+  );
+  if (options.length) {
+    await ask.selectOption(options[0]);
+  }
+
+  const composerBox = (await win.locator(".composer").boundingBox())!;
+  const sendBox = (await win.locator(".composer .send").boundingBox())!;
+  expect(sendBox.x).toBeGreaterThanOrEqual(composerBox.x - 1);
+  expect(sendBox.x + sendBox.width).toBeLessThanOrEqual(
+    composerBox.x + composerBox.width + 1,
+  );
+
+  // Restore centered dock so later tests start from default state.
+  await win.getByTitle("Where the window sits").click();
+  await page.getByRole("menuitemradio", { name: "Centered" }).click();
+});

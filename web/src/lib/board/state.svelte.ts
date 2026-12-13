@@ -63,6 +63,8 @@ export interface AiReceipt {
 export class BoardState {
   token = $state<string | null>(withStorage((storage) => storage.getItem(TOKEN_KEY)));
   me = $state<Me | null>(null);
+  /** True once the SSE stream is open and GET /me has resolved for the active session. */
+  authenticated = $state(false);
   ready = $state(false);
   sections = $state<Section[]>([]);
   lists = $state<Record<string, List>>({});

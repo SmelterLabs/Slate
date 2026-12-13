@@ -28,7 +28,6 @@ import json
 import threading
 from collections.abc import Callable, Sequence
 from datetime import datetime
-from types import SimpleNamespace
 from typing import Any
 
 from pydantic import TypeAdapter
@@ -69,6 +68,7 @@ EVERYTHING = frozenset({"item.linked", "item.unlinked"})
 # Item events that change the parent's subtask count but carry no parent_id.
 PARENT_COUNTS = frozenset({"item.archived", "item.unarchived", "item.trashed", "item.restored"})
 MAX_ITEMS = 250_000  # past this many cached (or remembered as invalidated), start over
+MAX_PROJECTIONS = 4  # cached `fields=` variants per entry
 CHUNK = 2000  # ids per views() call (each batch query takes them as one IN list)
 SINGLE_FLIGHT = 200  # a render missing more than this waits for any other big build first
 _building = threading.Lock()
@@ -77,10 +77,32 @@ _building = threading.Lock()
 VERIFY = False
 
 
+class _Entry:
+    __slots__ = ("raw", "raw_later", "list_id", "is_open", "start_at", "due_at", "projections")
+
+    def __init__(
+        self,
+        raw: bytes,
+        raw_later: bytes | None,
+        *,
+        list_id: str,
+        is_open: bool,
+        start_at: datetime | None,
+        due_at: datetime | None,
+    ) -> None:
+        self.raw = raw
+        self.raw_later = raw_later
+        self.list_id = list_id
+        self.is_open = is_open
+        self.start_at = start_at
+        self.due_at = due_at
+        self.projections: dict[tuple[frozenset[str], bool], bytes] = {}
+
+
 class ItemCache:
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._json: dict[str, bytes] = {}
+        self._entries: dict[str, _Entry] = {}
         self._near: dict[str, tuple[str, ...]] = {}  # item -> the items its view names
         self._rev: dict[str, set[str]] = {}  # item -> cached items whose views name it
         self._touched: dict[str, int] = {}  # item -> sequence of its last invalidation
@@ -98,7 +120,7 @@ class ItemCache:
         hidden = {
             ev.item_id
             for ev in events
-            if ev.type in PARENT_COUNTS and ev.item_id and ev.item_id not in self._json
+            if ev.type in PARENT_COUNTS and ev.item_id and ev.item_id not in self._entries
         }
         parents: dict[str, str | None] = {}
         if hidden:
@@ -134,13 +156,13 @@ class ItemCache:
         name it (its subtasks, the items it blocks or is blocked by)."""
         for other in {item_id, *self._near.get(item_id, ()), *self._rev.pop(item_id, ())}:
             self._touched[other] = self._seq
-            self._json.pop(other, None)
+            self._entries.pop(other, None)
             for n in self._near.pop(other, ()):
                 self._rev.get(n, set()).discard(other)
 
     def _clear(self) -> None:
         self._cleared = self._seq
-        self._json.clear()
+        self._entries.clear()
         self._near.clear()
         self._rev.clear()
         self._touched.clear()
@@ -163,31 +185,41 @@ class ItemCache:
                 self._newest = newest
             return self._seq
 
-    def get_many(self, ids: Sequence[str]) -> tuple[list[bytes | None], list[str]]:
+    def get_many(self, ids: Sequence[str]) -> tuple[list[_Entry | None], list[str]]:
         with self._lock:
-            found = [self._json.get(i) for i in ids]
-        missing = [i for i, b in zip(ids, found, strict=True) if b is None]
+            found = [self._entries.get(i) for i in ids]
+        missing = [i for i, e in zip(ids, found, strict=True) if e is None]
         self.hits += len(ids) - len(missing)
         self.misses += len(missing)
         return found, missing
 
-    def put(self, token: int, built: Sequence[tuple[str, bytes, tuple[str, ...]]]) -> None:
+    def put(self, token: int, built: Sequence[tuple[str, _Entry, tuple[str, ...]]]) -> None:
         with self._lock:
             if self._cleared > token:
                 return
-            if len(self._json) + len(built) > MAX_ITEMS:
+            if len(self._entries) + len(built) > MAX_ITEMS:
                 self._clear()
                 return
-            for item_id, data, near in built:
+            for item_id, entry, near in built:
                 if self._touched.get(item_id, 0) > token:
                     continue
-                self._json[item_id] = data
+                self._entries[item_id] = entry
                 self._near[item_id] = near
                 for n in near:
                     self._rev.setdefault(n, set()).add(item_id)
 
+    def remember_projection(
+        self, entry: _Entry, key: tuple[frozenset[str], bool], data: bytes
+    ) -> None:
+        with self._lock:
+            if key in entry.projections:
+                return
+            if len(entry.projections) >= MAX_PROJECTIONS:
+                entry.projections.pop(next(iter(entry.projections)))
+            entry.projections[key] = data
+
     def stats(self) -> dict[str, int]:
-        return {"items": len(self._json), "hits": self.hits, "misses": self.misses}
+        return {"items": len(self._entries), "hits": self.hits, "misses": self.misses}
 
 
 cache = ItemCache()
@@ -199,15 +231,16 @@ def render(
     views: Callable[[Session, Sequence[Item]], list[dict[str, Any]]],
     adapter: TypeAdapter,
     token: int,
+    wanted: set[str] | None = None,
 ) -> list[bytes]:
     """The `ItemOut` JSON of each id, in order: cached ones as they are, the rest built with
     `views` (one batch per `CHUNK`) and stored under `token` (from `cache.begin()`, taken
-    before `ids` was read)."""
+    before `ids` was read). `wanted` projects each item to that field set (None keeps it whole)."""
     if _restricted(session):
         # The cache is shared by every caller, but a restricted caller's view is not the
         # same view (links to items it cannot see are absent): neither serve nor store it.
-        parts = _build(session, ids, [None] * len(ids), list(ids), views, adapter, None)
-        return _apply_later(session, parts)
+        entries = _build(session, ids, [None] * len(ids), list(ids), views, adapter, None)
+        return _finalize(session, entries, wanted, cacheable=False)
     found, missing = cache.get_many(ids)
     if VERIFY:
         _verify(session, ids, found, views, adapter)
@@ -216,69 +249,118 @@ def render(
         with _building:
             again, still = cache.get_many(missing)
             filled = dict(zip(missing, again, strict=True))
-            found = [b if b is not None else filled[i] for i, b in zip(ids, found, strict=True)]
-            return _apply_later(session, _build(session, ids, found, still, views, adapter, token))
-    return _apply_later(session, _build(session, ids, found, missing, views, adapter, token))
+            found = [e if e is not None else filled[i] for i, e in zip(ids, found, strict=True)]
+            entries = _build(session, ids, found, still, views, adapter, token)
+            return _finalize(session, entries, wanted)
+    entries = _build(session, ids, found, missing, views, adapter, token)
+    return _finalize(session, entries, wanted)
 
 
-def _build(session, ids, found, missing, views, adapter, token) -> list[bytes]:  # noqa: ANN001
+def _build(session, ids, found, missing, views, adapter, token) -> list[_Entry]:  # noqa: ANN001
     if missing:
-        built: dict[str, bytes] = {}
+        built: dict[str, _Entry] = {}
         for k in range(0, len(missing), CHUNK):
             chunk = missing[k : k + CHUNK]
             rows = list(session.scalars(select(Item).where(Item.id.in_(chunk))))
             fresh = []
             for view in views(session, rows):
-                # `later` depends on the clock and the caller's `lead_days`: never cache it.
+                # `later` depends on the clock and the caller's `lead_days`: keep the canonical
+                # `"later":false` bytes in `raw` and pre-build `"later":true` for open dated items.
                 canonical = {**view, "later": False} if view.get("later") else view
-                data = adapter.dump_json(canonical, warnings=False)
-                built[view["id"]] = data
+                raw = adapter.dump_json(canonical, warnings=False)
+                st = view.get("status")
+                is_open = not isinstance(st, dict) or st.get("kind") not in ("done", "cancelled")
+                start_at = view.get("start_at")
+                if isinstance(start_at, str):
+                    start_at = datetime.fromisoformat(start_at)
+                due_at = view.get("due_at")
+                if isinstance(due_at, str):
+                    due_at = datetime.fromisoformat(due_at)
+                raw_later = (
+                    adapter.dump_json({**canonical, "later": True}, warnings=False)
+                    if is_open and (start_at is not None or due_at is not None)
+                    else None
+                )
+                entry = _Entry(
+                    raw,
+                    raw_later,
+                    list_id=view["list_id"],
+                    is_open=is_open,
+                    start_at=start_at,
+                    due_at=due_at,
+                )
+                built[view["id"]] = entry
                 near = (view["parent_id"],) if view["parent_id"] else ()
                 near += tuple(view["blocked_by"]) + tuple(view["blocking"]) + tuple(view["related"])
-                fresh.append((view["id"], data, near))
+                fresh.append((view["id"], entry, near))
             if token is not None:
                 cache.put(token, fresh)
-        found = [b if b is not None else built.get(i) for i, b in zip(ids, found, strict=True)]
-    return [b for b in found if b is not None]  # an id deleted since it was read is left out
+        found = [e if e is not None else built.get(i) for i, e in zip(ids, found, strict=True)]
+    return [e for e in found if e is not None]  # an id deleted since it was read is left out
 
 
-def _apply_later(session: Session, parts: list[bytes]) -> list[bytes]:
-    """Set `later` on each serialized view from its cached fields, `utcnow()`, and the caller's
-    `lead_days` pref."""
-    if not parts:
-        return parts
-    from slate.service import access, today
-
-    caller = access.caller(session)
-    lead_days = today.lead_days_for(
-        session.get(Account, caller.account_id) if caller is not None else None
+def _finalize(
+    session: Session,
+    entries: list[_Entry],
+    wanted: set[str] | None,
+    *,
+    cacheable: bool = True,
+) -> list[bytes]:
+    """Resolve `later` from each entry's typed metadata and project to `wanted` fields."""
+    if not entries:
+        return []
+    need_later = wanted is None or "later" in wanted
+    has_dated_open = need_later and any(
+        e.is_open and (e.start_at is not None or e.due_at is not None) for e in entries
     )
-    now = utcnow()
-    references = set(session.scalars(select(List.id).where(List.reference.is_(True))))
-    out: list[bytes] = []
-    for data in parts:
-        # Fast path: undated items are never later, and cached views store `"later":false`.
-        if b'"start_at":null' in data and b'"due_at":null' in data:
-            out.append(data)
-            continue
-        view = json.loads(data)
-        st = view.get("status")
-        is_open = not isinstance(st, dict) or st.get("kind") not in ("done", "cancelled")
-        start_raw, due_raw = view.get("start_at"), view.get("due_at")
-        later = view["list_id"] not in references and today.is_later(
-            SimpleNamespace(
-                start_at=datetime.fromisoformat(start_raw) if start_raw else None,
-                due_at=datetime.fromisoformat(due_raw) if due_raw else None,
-            ),
-            now=now,
-            lead_days=lead_days,
-            is_open=is_open,
+    if has_dated_open:
+        from slate.service import access, today
+
+        caller = access.caller(session)
+        lead_days = today.lead_days_for(
+            session.get(Account, caller.account_id) if caller is not None else None
         )
-        if view.get("later") != later:
-            view["later"] = later
-            out.append(json.dumps(view, ensure_ascii=False, separators=(",", ":")).encode())
-        else:
-            out.append(data)
+        now = utcnow()
+        references = set(session.scalars(select(List.id).where(List.reference.is_(True))))
+    else:
+        today = None
+        lead_days = 0
+        now = None
+        references = set()
+
+    if wanted is None:
+        if not has_dated_open:
+            return [e.raw for e in entries]
+        out: list[bytes] = []
+        for entry in entries:
+            if (
+                entry.raw_later is not None
+                and entry.list_id not in references
+                and today.is_later(entry, now=now, lead_days=lead_days, is_open=True)
+            ):
+                out.append(entry.raw_later)
+            else:
+                out.append(entry.raw)
+        return out
+
+    wanted_key = frozenset(wanted)
+    out = []
+    for entry in entries:
+        later = (
+            has_dated_open
+            and entry.raw_later is not None
+            and entry.list_id not in references
+            and today.is_later(entry, now=now, lead_days=lead_days, is_open=True)
+        )
+        key = (wanted_key, later)
+        proj = entry.projections.get(key)
+        if proj is None:
+            source = entry.raw_later if later else entry.raw
+            view = {k: v for k, v in json.loads(source).items() if k in wanted}
+            proj = json.dumps(view, ensure_ascii=False, separators=(",", ":")).encode()
+            if cacheable:
+                cache.remember_projection(entry, key, proj)
+        out.append(proj)
     return out
 
 
@@ -312,7 +394,7 @@ class StaleView(AssertionError):
 
 
 def _verify(session, ids, found, views, adapter) -> None:  # noqa: ANN001
-    cached = {i: b for i, b in zip(ids, found, strict=True) if b is not None}
+    cached = {i: e.raw for i, e in zip(ids, found, strict=True) if e is not None}
     if not cached:
         return
     rows = list(session.scalars(select(Item).where(Item.id.in_(list(cached)))))

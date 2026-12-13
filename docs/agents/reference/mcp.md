@@ -215,7 +215,7 @@ People and agents. `me` says who you are; the other actions need an admin token.
 |---|---|---|---|---|
 | `me` | `read` | — | `GET /me` | who this token is, and its scopes |
 | `list` | `admin` | — | `GET /accounts` | all accounts (admin) |
-| `create` | `admin` | `handle`\*, `display_name`\*, `kind`\*, `role`, `wake` | `POST /accounts` | a person or agent account (admin) |
+| `create` | `admin` | `handle`\*, `display_name`\*, `kind`\*, `role`, `wake`, `initial_shares` | `POST /accounts` | a person or agent account (admin) |
 | `create_token` | `admin` | `scopes`\*, `label`, `limit`, `account_id`\* | `POST /accounts/{account_id}/tokens` | issue a token; its plaintext is shown only in this result (admin) |
 | `update` | `admin` | `display_name`, `disabled`, `wake`, `account_id`\* | `PATCH /accounts/{account_id}` | rename an account, or disable it (`disabled: true` stops its tokens at once) (admin) |
 | `tokens` | `read` | `include_revoked`, `account_id`\* | `GET /accounts/{account_id}/tokens` | an account's tokens with last use, never the secret (admin, or your own) |

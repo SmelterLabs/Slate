@@ -485,3 +485,301 @@ def test_forced_stop_reaps_real_shell_command_before_returning(
         worker.join(5)
         if stopper:
             stopper.join(5)
+
+
+@pytest.mark.parametrize("kind", ["task", "chat", "doc"])
+def test_slow_stdout_updates_past_drain_grace_still_report_terminal_outcome(
+    client, alex, todo, make_account, tmp_path, monkeypatch, kind
+):
+    """Delaying activity, approval, and heartbeat past DRAIN_GRACE must not drop the terminal
+    outcome for task, chat, or doc runs, and must not send late heartbeats after finish."""
+    import time
+
+    import slate_runner
+
+    monkeypatch.setattr(slate_runner, "DRAIN_GRACE", 0.15)
+    delay = slate_runner.DRAIN_GRACE + 0.15
+
+    _, headers = make_account("agent")
+    channel = f"list:{todo['id']}"
+    item = page = None
+    if kind == "task":
+        item = _assign(client, alex, todo, title="Slow network task")
+    elif kind == "chat":
+        r = client.post(
+            f"/api/v1/channels/{channel}/messages",
+            json={"body_md": "@agent please check"},
+            headers=alex,
+        )
+        assert r.status_code == 201, r.text
+    else:
+        r = client.post(
+            "/api/v1/docs",
+            json={"title": "Spec", "body_md": "Ask @agent to review."},
+            headers=alex,
+        )
+        assert r.status_code == 201, r.text
+        page = r.json()
+
+    script = tmp_path / f"emit_{kind}.py"
+    script.write_text(
+        "import json, sys\n"
+        "json.load(sys.stdin)\n"
+        "print(json.dumps({'activity': ['terminal: echo hi']}), flush=True)\n"
+        "print(json.dumps({'approval': {'request_id': 'ap-1', 'tool': 'terminal', "
+        "'command': 'echo hi'}}), flush=True)\n"
+        "print(json.dumps({'note': 'Working on it'}), flush=True)\n"
+        "print(json.dumps({'outcome': 'done', 'reply': 'Finished cleanly'}), flush=True)\n"
+    )
+    runner = _runner(client, headers, tmp_path, f'"{sys.executable}" "{script}"')
+    real_call = runner.call
+    real_request = runner.http.request
+    events_lock = threading.Lock()
+    finished = False
+    late_heartbeats: list[str] = []
+
+    def spy_request(method, url, **kwargs):
+        nonlocal finished
+        path = url.split("/api/v1", 1)[-1]
+        with events_lock:
+            if finished and path.endswith("/heartbeat"):
+                late_heartbeats.append(path)
+        response = real_request(method, url, **kwargs)
+        if path.endswith("/finish"):
+            with events_lock:
+                finished = True
+        return response
+
+    def slow_call(method, path, body=None):
+        if path.endswith(("/activity", "/approval", "/heartbeat")):
+            time.sleep(delay)
+        return real_call(method, path, body)
+
+    monkeypatch.setattr(runner.http, "request", spy_request)
+    monkeypatch.setattr(runner, "call", slow_call)
+    assert runner.once() == 0
+    # Give any stalled background thread time to finish and verify zero late heartbeats.
+    time.sleep(delay + 0.05)
+    assert late_heartbeats == []
+
+    if kind == "task":
+        view = client.get(f"/api/v1/items/{item['id']}", headers=alex).json()
+        assert view["completed_at"] is not None
+        comments = client.get(f"/api/v1/items/{item['id']}/comments", headers=alex).json()
+        assert any(c["body_md"] == "Finished cleanly" for c in comments)
+    elif kind == "chat":
+        msgs = client.get(f"/api/v1/channels/{channel}/messages", headers=alex).json()
+        assert any(m["body_md"] == "Finished cleanly" for m in msgs)
+    else:
+        comments = client.get(f"/api/v1/docs/{page['id']}/comments", headers=alex).json()
+        assert any(c["body_md"] == "Finished cleanly" for c in comments)
+
+
+def test_emitter_coalesces_activity_preserves_approvals_and_accumulates_seen(
+    client, alex, todo, make_account, tmp_path, monkeypatch
+):
+    """Under load, superseded activity payloads coalesce, approval transitions stay ordered,
+    and every `seen` comment ID is accumulated and flushed before finish."""
+    _, headers = make_account("agent")
+    item = _assign(client, alex, todo, title="Coalesce and seen", who=("agent", "alex"))
+    runner = _runner(client, headers, tmp_path)
+    task = runner.take(item["id"])
+    c1 = client.post(
+        f"/api/v1/items/{item['id']}/comments",
+        json={"body_md": "First note", "assignee": "agent"},
+        headers=alex,
+    ).json()
+    c2 = client.post(
+        f"/api/v1/items/{item['id']}/comments",
+        json={"body_md": "Second note", "assignee": "agent"},
+        headers=alex,
+    ).json()
+
+    child = Child()
+    lines = [
+        '{"note": "Starting"}\n',
+        *[f'{{"activity": ["step-{i}"]}}\n' for i in range(25)],
+        '{"approval": {"request_id": "ap-1", "tool": "terminal", "command": "ls"}}\n',
+        '{"approval": null}\n',
+        '{"approval": {"request_id": "ap-2", "tool": "terminal", "command": "pwd"}}\n',
+        f'{{"seen": ["{c1["id"]}"], "note": "Read first"}}\n',
+        f'{{"seen": ["{c2["id"]}"], "note": "Read second"}}\n',
+        '{"outcome": "done", "reply": "Handled both"}\n',
+    ]
+    child.stdout = io.StringIO("".join(lines))
+    monkeypatch.setattr("slate_runner.subprocess.Popen", lambda *a, **kw: child)
+
+    first_beat_entered = threading.Event()
+    release_first_beat = threading.Event()
+    approvals_seen: list[str | None] = []
+    activities_seen: list[list[str]] = []
+    seen_ids_sent: list[str] = []
+    all_approvals_delivered = threading.Event()
+    real_call = runner.call
+
+    def spy_call(method, path, body=None):
+        if path.endswith("/heartbeat"):
+            if not first_beat_entered.is_set():
+                first_beat_entered.set()
+                assert release_first_beat.wait(5)
+            for sid in (body or {}).get("seen") or []:
+                seen_ids_sent.append(sid)
+        elif path.endswith("/approval"):
+            ap = (body or {}).get("approval")
+            approvals_seen.append(ap["request_id"] if isinstance(ap, dict) else None)
+            if len(approvals_seen) == 3:
+                all_approvals_delivered.set()
+        elif path.endswith("/activity"):
+            activities_seen.append(list((body or {}).get("lines") or []))
+        return real_call(method, path, body)
+
+    monkeypatch.setattr(runner, "call", spy_call)
+    outcomes: list[str] = []
+    thread, _, errors = _thread(lambda: outcomes.append(runner.run(task)))
+    try:
+        assert first_beat_entered.wait(2)
+        assert child.waiting.wait(2)
+        # All 25 activity lines were enqueued while the first heartbeat blocked the emitter.
+        release_first_beat.set()
+        assert all_approvals_delivered.wait(3)
+        child.finish(0)
+        thread.join(5)
+        assert not thread.is_alive() and not errors
+    finally:
+        release_first_beat.set()
+        child.finish(0)
+        thread.join(5)
+
+    assert outcomes == ["done"]
+    assert approvals_seen == ["ap-1", None, "ap-2"]
+    assert len(activities_seen) <= 8
+    assert activities_seen[-1] == ["step-24"]
+    assert set(seen_ids_sent) == {c1["id"], c2["id"]}
+    rows = client.get(f"/api/v1/items/{item['id']}/comments", headers=alex).json()
+    by_id = {c["id"]: c for c in rows}
+    assert by_id[c1["id"]]["seen_at"] is not None
+    assert by_id[c2["id"]]["seen_at"] is not None
+
+
+def test_best_effort_stdout_calls_use_shorter_timeout(tmp_path, monkeypatch):
+    """Best-effort stdout calls (activity, approval, progress-only heartbeat) use
+    BEST_EFFORT_TIMEOUT (< 30s), while finish and periodic heartbeats keep the default."""
+    import slate_runner
+
+    recorded: list[tuple[str, float | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/api/v1")
+        if path == "/work/next":
+            return httpx.Response(
+                200,
+                json={
+                    "item": {"id": "it1", "list_id": "l1", "title": "T"},
+                    "lease": {"run_id": "r1"},
+                },
+            )
+        return httpx.Response(200, json={})
+
+    http = httpx.Client(transport=httpx.MockTransport(handler), timeout=30.0)
+    real_request = http.request
+
+    def spy_request(method, url, **kwargs):
+        recorded.append((url.split("/api/v1", 1)[-1], kwargs.get("timeout")))
+        return real_request(method, url, **kwargs)
+
+    monkeypatch.setattr(http, "request", spy_request)
+    runner = slate_runner.Runner(
+        "http://testserver",
+        "tok",
+        "true",
+        state_path=tmp_path / "runner.json",
+        client=http,
+        log=lambda msg: None,
+    )
+    task = runner.take("it1")
+    child = Child()
+    child.stdout = io.StringIO(
+        '{"activity": ["step"]}\n'
+        '{"approval": {"request_id": "ap-1", "tool": "terminal"}}\n'
+        '{"note": "Working"}\n'
+        '{"outcome": "done", "reply": "Done"}\n'
+    )
+    child.timeouts = 1  # trigger one periodic heartbeat before exit
+    monkeypatch.setattr("slate_runner.subprocess.Popen", lambda *a, **kw: child)
+
+    saw_approval = threading.Event()
+    real_approval = runner.approval
+
+    def track_approval(*args, **kwargs):
+        real_approval(*args, **kwargs)
+        saw_approval.set()
+
+    monkeypatch.setattr(runner, "approval", track_approval)
+    thread, _, errors = _thread(lambda: runner.run(task))
+    try:
+        assert child.waiting.wait(2)
+        assert saw_approval.wait(2)
+        child.finish(0)
+        thread.join(5)
+        assert not thread.is_alive() and not errors
+    finally:
+        child.finish(0)
+        thread.join(5)
+        http.close()
+
+    by_path: dict[str, list[float | None]] = {}
+    for path, timeout in recorded:
+        by_path.setdefault(path, []).append(timeout)
+
+    assert slate_runner.BEST_EFFORT_TIMEOUT < 30.0
+    assert by_path["/work/it1/activity"] == [slate_runner.BEST_EFFORT_TIMEOUT]
+    assert by_path["/work/it1/approval"] == [slate_runner.BEST_EFFORT_TIMEOUT]
+    # One progress-only heartbeat (short timeout) and one periodic heartbeat (default timeout).
+    assert slate_runner.BEST_EFFORT_TIMEOUT in by_path["/work/it1/heartbeat"]
+    assert None in by_path["/work/it1/heartbeat"]
+    assert by_path["/work/it1/finish"] == [None]
+
+
+def test_stop_does_not_block_on_stalled_best_effort_update(
+    client, alex, todo, make_account, tmp_path, monkeypatch
+):
+    """Runner.stop() must return promptly even while a best-effort activity call is stalled."""
+    _, headers = make_account("agent")
+    item = _assign(client, alex, todo, title="Stalled activity")
+    runner = _runner(client, headers, tmp_path)
+    task = runner.take(item["id"])
+    child = Child()
+    child.pid = -12345
+    child.stdout = io.StringIO('{"activity": ["slow step"]}\n')
+    monkeypatch.setattr("slate_runner.subprocess.Popen", lambda *a, **kw: child)
+    monkeypatch.setattr("slate_runner.os.killpg", lambda *a: child.terminate(), raising=False)
+    monkeypatch.setattr("slate_runner.subprocess.run", lambda *a, **kw: child.terminate())
+    monkeypatch.setattr("slate_runner.STOP_GRACE", 0)
+
+    activity_started = threading.Event()
+    release_activity = threading.Event()
+    real_call = runner.call
+
+    def stalled_activity(method, path, body=None):
+        if path.endswith("/activity"):
+            activity_started.set()
+            release_activity.wait(10)
+            return None
+        return real_call(method, path, body)
+
+    monkeypatch.setattr(runner, "call", stalled_activity)
+    worker, _, errors = _thread(lambda: runner.run(task))
+    stopper = None
+    try:
+        assert activity_started.wait(2)
+        assert child.waiting.wait(2)
+        stopper, stopped, stop_errors = _thread(runner.stop)
+        assert stopped.wait(2), "Runner.stop() blocked on a stalled best-effort HTTP update"
+        worker.join(2)
+        assert not worker.is_alive() and not errors and not stop_errors
+    finally:
+        release_activity.set()
+        child.finish(-15)
+        worker.join(5)
+        if stopper:
+            stopper.join(5)

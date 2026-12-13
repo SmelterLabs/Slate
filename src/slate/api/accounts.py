@@ -160,6 +160,19 @@ class MeOut(BaseModel):
     )
 
 
+class InitialShares(BaseModel):
+    """Initial list shares granted atomically when creating an account."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    list_ids: list[str] = Field(
+        default_factory=list, description="List ids to share with the new account"
+    )
+    level: Level = Field(
+        default="edit", description="Share level for each list: view, comment or edit"
+    )
+
+
 class AccountIn(BaseModel):
     handle: str = Field(pattern=HANDLE_PATTERN)
     display_name: str = Field(min_length=1, max_length=100)
@@ -170,6 +183,11 @@ class AccountIn(BaseModel):
     wake: Literal["push", "pull", "manual"] = Field(
         default="push",
         description="Agents: push (a runner), pull (its own scheduler polls Slate), manual",
+    )
+    initial_shares: InitialShares | None = Field(
+        default=None,
+        description="Optional list shares granted atomically with the account; a guest agent "
+        "may only receive lists from one project",
     )
 
 
@@ -393,8 +411,9 @@ def create_account(
     auth: AdminAuth,
     session: DbSession,
 ) -> Account:
-    """Create a person or agent. `role` defaults to member; a guest sees only what is shared
-    with it; only the owner creates admins."""
+    """Create a person or agent, optionally granting `initial_shares` in the same transaction.
+    `role` defaults to member; a guest sees only what is shared with it (and a guest agent
+    works in one project only); only the owner creates admins."""
     return accounts.create_account(
         session,
         auth.actor,
@@ -403,6 +422,7 @@ def create_account(
         kind=body.kind,
         role=body.role,
         wake=body.wake,
+        initial_shares=body.initial_shares.model_dump() if body.initial_shares else None,
     )
 
 

@@ -30,6 +30,7 @@
   let trigger = $state<HTMLButtonElement>();
   let panel = $state<HTMLElement>();
   let pos = $state<{ top: number; left: number } | null>(null);
+  const waitingPos = $derived(float && open && !pos && !window.matchMedia('(max-width: 760px)').matches);
 
   $effect(() => {
     // Phones show every panel as a bottom sheet (app.css), so only wider screens float.
@@ -73,14 +74,13 @@
       class="dd-panel"
       class:right={align === 'right'}
       class:floating={float}
+      tabindex="-1"
       bind:this={panel}
       use:portal={float}
       use:popover={{ close: () => (open = false), trigger, root, portal: float }}
       style:top={pos ? `${pos.top}px` : undefined}
       style:left={pos ? `${pos.left}px` : undefined}
-      style:visibility={float && open && !pos && !window.matchMedia('(max-width: 760px)').matches
-        ? 'hidden'
-        : undefined}
+      style:visibility={waitingPos ? 'hidden' : undefined}
     >
       {@render children()}
     </div>

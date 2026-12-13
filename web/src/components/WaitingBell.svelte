@@ -5,6 +5,7 @@
   import { badge, channelIcon, chatHref } from '../lib/chat';
   import { chat } from '../lib/chat.svelte';
   import { chatPanel } from '../lib/chatpanel.svelte';
+  import { trapFocus } from '../lib/focustrap';
   import { inbox } from '../lib/inbox.svelte';
   import { board } from '../lib/store.svelte';
   import { cardAndDocMentions, mentionPreview, unreadChats, unreadDirectMentions, waitingCounts } from '../lib/waiting';
@@ -61,7 +62,7 @@
     {#if counts.tags}<span class="wb-chip wb-tags" data-waiting-tags={counts.tags}>@{badge(counts.tags)}</span>{/if}
     {#if counts.messages}<span class="wb-chip wb-msgs" data-waiting-messages={counts.messages}>{badge(counts.messages)}</span>{/if}
   {/snippet}
-  <div class="menu wb-menu" role="dialog" aria-label="Messages and @mentions">
+  <div class="menu wb-menu" role="dialog" aria-label="Messages and @mentions" use:trapFocus={{ onescape: () => (open = false) }}>
     {#if !chats.length && !groups.length}
       <p class="muted small wb-empty">No unread chats or @mentions.</p>
     {/if}

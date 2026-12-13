@@ -84,6 +84,9 @@ class LiveActivity:
             kept = held[3] if held and held[0] == run_id else deque(maxlen=LOG_KEEP)
             kept.extend(added)
             self._runs[item_id] = (run_id, account_id, now, kept)
+            ap = self._approvals.get(item_id)
+            if ap is not None and ap[0] != run_id:
+                del self._approvals[item_id]
         bus.publish_live(
             {
                 "type": TYPE,
@@ -184,36 +187,66 @@ class LiveActivity:
                 }
             )
 
-    def lines(self, item_id: str, account_id: str | None = None) -> dict[str, Any]:
+    def pending_approval(
+        self,
+        item_id: str,
+        account_id: str,
+        run_id: str | None,
+        request_id: str,
+    ) -> dict[str, Any] | None:
+        """The active pending approval prompt matching item, account, run, and request, or None."""
+        with self._lock:
+            ap = self._approvals.get(item_id)
+            if (
+                ap is None
+                or ap[1] != account_id
+                or (run_id is not None and ap[0] != run_id)
+                or ap[3].get("request_id") != request_id
+                or ap[3].get("decided") is not None
+            ):
+                return None
+            return dict(ap[3])
+
+    def lines(
+        self,
+        item_id: str,
+        account_id: str | None = None,
+        run_id: str | None = None,
+    ) -> dict[str, Any]:
         """The current run's lines and any pending approval, oldest first; none unless
-        `account_id` (who works on the task now) is the one that posted them."""
+        `account_id` (who works on the task now) and `run_id` (when given) match."""
         with self._lock:
             held = self._runs.get(item_id)
             ap = self._approvals.get(item_id)
-            lines = (
-                list(held[3])[-KEEP:]
-                if held is not None and (account_id is None or held[1] == account_id)
-                else []
+            held_ok = (
+                held is not None
+                and (account_id is None or held[1] == account_id)
+                and (run_id is None or held[0] == run_id)
             )
-            approval = (
-                ap[3] if ap is not None and (account_id is None or ap[1] == account_id) else None
+            ap_ok = (
+                ap is not None
+                and (account_id is None or ap[1] == account_id)
+                and (run_id is None or ap[0] == run_id)
             )
-            by = (
-                held[1]
-                if held is not None and (account_id is None or held[1] == account_id)
-                else (
-                    ap[1]
-                    if ap is not None and (account_id is None or ap[1] == account_id)
-                    else None
-                )
-            )
+            lines = list(held[3])[-KEEP:] if held_ok else []
+            approval = ap[3] if ap_ok else None
+            by = held[1] if held_ok else (ap[1] if ap_ok else None)
             return {"by": by, "lines": lines, "approval": approval}
 
-    def run_lines(self, item_id: str, account_id: str) -> list[dict[str, str]]:
+    def run_lines(
+        self,
+        item_id: str,
+        account_id: str,
+        run_id: str | None = None,
+    ) -> list[dict[str, str]]:
         """Every line remembered of the account's run on the task, oldest first."""
         with self._lock:
             held = self._runs.get(item_id)
-            return list(held[3]) if held is not None and held[1] == account_id else []
+            if held is None or held[1] != account_id:
+                return []
+            if run_id is not None and held[0] != run_id:
+                return []
+            return list(held[3])
 
     def clear(self, item_id: str) -> None:
         with self._lock:

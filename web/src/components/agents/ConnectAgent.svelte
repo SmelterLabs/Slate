@@ -2,7 +2,7 @@
   // Explicit local, app/API or manual setup. New identities begin guest/manual;
   // only the local executor's successful test can establish readiness.
   import { onMount, tick, untrack } from 'svelte';
-  import { get, patch, post, put } from '../../lib/api';
+  import { get, patch, post } from '../../lib/api';
   import { handleFrom, HANDLE_RE, SCOPES, snippets, type CreatedToken, type Scope, type SnippetKey } from '../../lib/agentkit';
   import { board } from '../../lib/store.svelte';
   import type { Account } from '../../lib/types';
@@ -46,7 +46,29 @@
   let reach = $state<'all' | 'some'>('some');
   let reachLists = $state<string[]>([]);
   let reachLevel = $state<'view' | 'comment' | 'edit'>('edit');
-  const allLists = $derived(board.sections.flatMap((sec) => board.listsOf(sec.id).filter((l) => listLevel(board.me?.access, l.id) === 'edit').map((l) => ({ id: l.id, name: `${sec.name} › ${l.name}` }))));
+  const editableSections = $derived(
+    board.sections
+      .map((sec) => ({
+        id: sec.id,
+        name: sec.name,
+        lists: board.listsOf(sec.id).filter((l) => listLevel(board.me?.access, l.id) === 'edit'),
+      }))
+      .filter((sec) => sec.lists.length > 0),
+  );
+  let selectedSectionId = $state('');
+  const activeSection = $derived(
+    editableSections.find((s) => s.id === selectedSectionId) ?? editableSections[0] ?? null,
+  );
+  const activeSectionLists = $derived(activeSection?.lists ?? []);
+  const allLists = $derived(
+    editableSections.flatMap((sec) => sec.lists.map((l) => ({ id: l.id, name: `${sec.name} › ${l.name}` }))),
+  );
+  const isNewGuest = $derived(mode === 'new' && (method !== 'mcp' || agentRole === 'guest'));
+  const needsReachLists = $derived(
+    method === 'local' ||
+      (method === 'manual' && mode === 'new') ||
+      (method === 'mcp' && (reach === 'some' || isNewGuest)),
+  );
   let busy = $state(false);
   let error = $state<string | null>(null);
   let made = $state<{ token: CreatedToken; handle: string } | null>(null);
@@ -63,12 +85,21 @@
     }
   });
 
+  $effect(() => {
+    if (isNewGuest && activeSection) {
+      const allowed = new Set(activeSection.lists.map((l) => l.id));
+      if (reachLists.some((id) => !allowed.has(id))) {
+        reachLists = reachLists.filter((id) => allowed.has(id));
+      }
+    }
+  });
+
   const suggested = $derived(handleEdited ? handle : handleFrom(name));
   const handleOk = $derived(HANDLE_RE.test(suggested));
   const canSubmit = $derived(
     !busy && method !== null && canManageConnections(board.me) &&
       (mode === 'existing' ? !!pick : name.trim() !== '' && handleOk) &&
-      ((method === 'mcp' && reach === 'all' && (mode === 'existing' || agentRole === 'member')) || reachLists.length > 0),
+      (!needsReachLists || reachLists.length > 0),
   );
   const kit = $derived(made ? snippets(location.origin, made.token.token, made.handle) : []);
   const shown = $derived(kit.find((s) => s.key === tab) ?? kit[0]);
@@ -89,18 +120,15 @@
           kind: 'agent',
           role: method === 'mcp' ? agentRole : 'guest',
           wake: 'manual',
+          ...(isNewGuest
+            ? { initial_shares: { list_ids: reachLists, level: method === 'mcp' ? reachLevel : 'edit' } }
+            : {}),
         });
         // Keep the account after a later failure: retry must not create a duplicate.
         createdAccount = account;
         board.accounts[account.id] = account;
       } else {
         account = agents.find((a) => a.id === pick)!;
-      }
-      // Only NEW accounts get shares here. Existing agents must already have access.
-      if (createdAccount && (method !== 'mcp' || agentRole === 'guest')) {
-        for (const id of reachLists) {
-          await put('/shares', { account_id: account.id, scope_kind: 'list', scope_id: id, level: method === 'mcp' ? reachLevel : 'edit' });
-        }
       }
       if (method === 'local') {
         pairing = await post<Pairing>('/agent-connections/pairings', {
@@ -233,6 +261,7 @@
       </fieldset>
 
       {/if}
+      {#if !(mode === 'existing' && method === 'manual')}
       <fieldset class="scopes reach" disabled={busy}>
         <legend>What it can reach</legend>
         {#if method === 'mcp' && mode === 'new' && !createdAccount}
@@ -254,18 +283,50 @@
           <span><b>Only some lists</b> <span class="muted">this token cannot see or touch anything else</span></span>
         </label>
         {/if}
-        {#if method !== 'mcp' || reach === 'some' || (mode === 'new' && agentRole === 'guest')}
-          <p class="muted small">Choose only the lists this agent needs. {method !== 'mcp' || agentRole === 'guest' ? 'New guests cannot reach other lists.' : 'The token will be limited, but a member account can access other non-private lists.'} Existing agents must already have access to the selected lists.</p>
-          <div class="reach-lists" role="group" aria-label="Selected lists">
-            {#each allLists as l (l.id)}
-              <label class="reach-list"><input type="checkbox" bind:group={reachLists} value={l.id} /> {l.name}</label>
-            {/each}
-          </div>
-          {#if !allLists.length}<p class="muted">No editable lists available. Create a list or ask for edit access first.</p>{/if}
+        {#if needsReachLists}
+          {#if isNewGuest}
+            <p class="muted small">New guest agents work in one project only. Account and list access save together.</p>
+            {#if activeSection}
+              <label class="field">
+                <span>Project</span>
+                <select
+                  aria-label="Project"
+                  value={activeSection.id}
+                  disabled={!!createdAccount || busy}
+                  onchange={(e) => {
+                    selectedSectionId = e.currentTarget.value;
+                    reachLists = [];
+                  }}
+                >
+                  {#each editableSections as sec (sec.id)}
+                    <option value={sec.id}>{sec.name}</option>
+                  {/each}
+                </select>
+              </label>
+              <div class="reach-box">
+                <span class="reach-box-title">Lists in {activeSection.name}</span>
+                <div class="reach-lists" role="group" aria-label={`Lists in ${activeSection.name}`}>
+                  {#each activeSectionLists as l (l.id)}
+                    <label class="reach-list"><input type="checkbox" bind:group={reachLists} value={l.id} disabled={!!createdAccount || busy} /> {l.name}</label>
+                  {/each}
+                </div>
+              </div>
+            {:else}
+              <p class="muted">No editable lists available. Create a list or ask for edit access first.</p>
+            {/if}
+          {:else}
+            <p class="muted small">Choose only the lists this agent needs. {mode === 'new' ? 'The token will be limited, but a member account can access other non-private lists.' : 'Existing agents must already have access to the selected lists.'}</p>
+            <div class="reach-lists" role="group" aria-label="Selected lists">
+              {#each allLists as l (l.id)}
+                <label class="reach-list"><input type="checkbox" bind:group={reachLists} value={l.id} /> {l.name}</label>
+              {/each}
+            </div>
+            {#if !allLists.length}<p class="muted">No editable lists available. Create a list or ask for edit access first.</p>{/if}
+          {/if}
           {#if method === 'mcp'}
           <label class="field">
             <span>At most</span>
-            <select aria-label="Token level" bind:value={reachLevel}>
+            <select aria-label="Token level" bind:value={reachLevel} disabled={!!createdAccount && isNewGuest}>
               <option value="view">View</option>
               <option value="comment">Comment</option>
               <option value="edit">Edit</option>
@@ -274,6 +335,7 @@
           {/if}
         {/if}
       </fieldset>
+      {/if}
 
       {#if method !== 'manual'}<label class="field">
         <span>{method === 'local' ? 'Computer label' : 'Token label'} <small class="muted">which computer or run uses it</small></span>
@@ -329,6 +391,23 @@
 </div>
 
 <style>
+  .reach-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+  }
+  .reach-box-title {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .reach-box .reach-lists {
+    border: 0;
+    padding: 0;
+    border-radius: 0;
+  }
   .reach-lists {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));

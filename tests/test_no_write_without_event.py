@@ -430,7 +430,7 @@ READS = {
 INFRASTRUCTURE = {
     # Mention hooks run inside the original post or page change. Heartbeat moves only a lease.
     "slate.service.chatwake": {"on_posted", "on_mentioned"},
-    "slate.service.turns": {"on_doc_mentioned", "heartbeat", "end", "fold"},
+    "slate.service.turns": {"on_doc_mentioned", "wake_mentioned", "heartbeat", "end", "fold"},
     # Called inside a comment or item change (it takes the `cx`); each file records its own
     # `item.attachment_added` (tests/test_inline_media.py).
     "slate.service.attachments": {"attach_pasted"},
@@ -1105,7 +1105,9 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
     },
     "slate.service.ai_settings": {
         "save": lambda db, a, p: ai_settings.save(
-            db, a, {"enabled": True, "provider": "ollama", "url": "http://localhost:11434"}
+            db,
+            a,
+            {"enabled": True, "provider": "ollama", "url": "https://ollama.example.com:11434"},
         ),
         # Requires an interactive PKCE callback + mocked OpenAI token exchange; covered in
         # tests/test_ai_settings.py.

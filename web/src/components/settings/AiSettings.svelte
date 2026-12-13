@@ -797,12 +797,12 @@
     color: var(--muted);
   }
   .ai-pill.ok {
-    background: color-mix(in srgb, var(--success, #16a34a) 15%, transparent);
-    color: var(--success, #16a34a);
+    background: color-mix(in srgb, var(--success) 15%, transparent);
+    color: var(--done-ink);
   }
   .ai-pill.warn {
-    background: color-mix(in srgb, var(--warning, #d97706) 15%, transparent);
-    color: var(--warning, #d97706);
+    background: color-mix(in srgb, var(--warning) 15%, transparent);
+    color: var(--review-ink);
   }
   .ai-toggle {
     display: inline-flex;
@@ -844,7 +844,7 @@
     align-items: center;
     gap: 5px;
     font-size: 13px;
-    color: var(--success, #16a34a);
+    color: var(--done-ink);
     font-weight: 500;
   }
   .ai-oauth-box,
@@ -887,9 +887,9 @@
     font-size: 13px;
   }
   .ai-test.ok {
-    color: var(--ok, #16a34a);
+    color: var(--done-ink);
   }
   .ai-test.err {
-    color: var(--danger, #dc2626);
+    color: var(--danger-ink);
   }
 </style>

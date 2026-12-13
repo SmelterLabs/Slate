@@ -32,7 +32,7 @@ const bar = (page: Page) => page.getByRole('toolbar', { name: 'Favorites' });
 test('star a list in the nav, open it from the bar in one click, unstar it', async ({ page }) => {
   const { listId } = await scratch('Backlog');
   await signedIn(page, '/', { ready: true });
-  await expect(bar(page)).toContainText('Star a list');
+  await expect(bar(page)).toHaveCount(0);
 
   const row = page.locator('.nav-list[data-list="Backlog"]');
   await row.hover();

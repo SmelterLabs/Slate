@@ -38,12 +38,41 @@ export class BoardLoad extends BoardViews {
   // only the newest one may write, so an older answer never overwrites a newer one.
   #loadGen = 0;
   #structureGen = 0;
+  #accountsGen = 0;
+  #adminAccounts: Account[] = [];
+  #projectParticipants = new Map<string, Account[]>();
 
-  protected async loadAll() {
+  /** Invalidate any in-flight board, structure, admin account, or project participant loads. */
+  protected cancelLoads() {
+    this.#loadGen++;
+    this.#structureGen++;
+    this.#accountsGen++;
+    this.#adminAccounts = [];
+    this.#projectParticipants.clear();
+  }
+
+  /** Start a new accounts/participants generation, discarding older background responses. */
+  protected beginAccountsLoad(): number {
+    this.#adminAccounts = [];
+    this.#projectParticipants.clear();
+    return ++this.#accountsGen;
+  }
+
+  protected async loadAll(existingAccountsGen?: number) {
     const gen = ++this.#loadGen;
     const structureGen = ++this.#structureGen;
+    const accountsGen = existingAccountsGen ?? this.beginAccountsLoad();
+    if (existingAccountsGen === undefined && this.me?.scopes.includes('admin')) {
+      void this.loadAdminAccounts(accountsGen);
+    }
+    const sectionsPromise = get<Section[]>('/sections').then((sections) => {
+      if (gen === this.#loadGen && accountsGen === this.#accountsGen) {
+        void this.loadProjectParticipants(sections, accountsGen);
+      }
+      return sections;
+    });
     const [sections, lists, items, views, favorites] = await Promise.all([
-      get<Section[]>('/sections'),
+      sectionsPromise,
       get<List[]>('/lists'),
       get<Item[]>('/items'),
       get<SavedView[]>('/views'),
@@ -62,45 +91,84 @@ export class BoardLoad extends BoardViews {
     void this.loadTags(); // tag colours on chips
     void this.loadCommentDots(); // the dot in a card's corner
     void this.loadRules(); // repeat labels on cards
-    await this.loadAccounts();
+    this.seedAccounts();
   }
 
-  protected async loadAccounts() {
+  /** Seed `this.accounts` synchronously from already-loaded board data before `ready` turns true. */
+  protected seedAccounts() {
     const known: Record<string, Account> = {};
     if (this.me) known[this.me.account.id] = this.me.account;
-    if (this.me?.scopes.includes('admin')) {
-      for (const a of await get<Account[]>('/accounts')) known[a.id] = a;
-    }
+    for (const a of this.#adminAccounts) known[a.id] = a;
     // The scoped roster is already loaded with the board. Guests cannot call /accounts;
     // shared agents still need names/handles for @picking and the chat turn indicator even
     // in a brand-new project with no assigned tasks or previous messages.
     for (const { account } of agents.roster) known[account.id] ??= account;
     for (const i of Object.values(this.items)) for (const a of i.assignees) known[a.id] ??= a;
-    // A private section is a shared project: its participants are named on the board for
-    // everyone in it (a guest's board would otherwise show an author it has no row for as
-    // "Someone"), and its agents are who the Ask picker starts on (`projectAgents`).
-    const agentsBySection: Record<string, Account[]> = {};
-    await Promise.all(
-      this.sections
-        .filter((s) => s.private && !s.archived_at)
-        .map(async (s) => {
-          try {
-            const p = await get<{ participants: Account[] }>(`/sections/${s.id}/project`);
-            for (const a of p.participants) known[a.id] ??= a;
-            agentsBySection[s.id] = p.participants.filter((a) => a.kind === 'agent');
-          } catch (e) {
-            // Access can change between loading the sections and loading a project: a project
-            // gone or no longer shared names no one.
-            if (e instanceof ApiError && [403, 404].includes(e.status)) return;
-            const previous = this.sectionAgents[s.id] ?? [];
-            agentsBySection[s.id] = previous;
-            for (const a of previous) known[a.id] ??= a;
-            this.loadFailed('load project participants', e);
-          }
-        }),
-    );
+    for (const participants of this.#projectParticipants.values()) {
+      for (const a of participants) known[a.id] ??= a;
+    }
+    for (const previous of Object.values(this.sectionAgents)) {
+      for (const a of previous) known[a.id] ??= a;
+    }
     this.accounts = known;
-    this.sectionAgents = agentsBySection;
+  }
+
+  /** Fetch the full workspace account directory for admins without blocking `board.ready`. */
+  protected async loadAdminAccounts(gen: number) {
+    try {
+      const list = await get<Account[]>('/accounts');
+      if (gen !== this.#accountsGen) return;
+      this.#adminAccounts = list;
+      for (const a of list) this.accounts[a.id] = a;
+    } catch (e) {
+      if (gen !== this.#accountsGen) return;
+      this.loadFailed('load accounts', e);
+    }
+  }
+
+  /** Load private project participants in bounded parallel batches of 4 without blocking `ready`. */
+  protected async loadProjectParticipants(sections: Section[], gen: number) {
+    const activePrivate = sections.filter((s) => s.private && !s.archived_at);
+    const activeIds = new Set(activePrivate.map((s) => s.id));
+    for (const id of Object.keys(this.sectionAgents)) {
+      if (!activeIds.has(id)) delete this.sectionAgents[id];
+    }
+    if (!activePrivate.length) return;
+    let next = 0;
+    const worker = async () => {
+      while (next < activePrivate.length) {
+        if (gen !== this.#accountsGen) return;
+        const s = activePrivate[next++];
+        try {
+          const p = await get<{ participants: Account[] }>(`/sections/${s.id}/project`);
+          if (gen !== this.#accountsGen) return;
+          this.#projectParticipants.set(s.id, p.participants);
+          for (const a of p.participants) this.accounts[a.id] ??= a;
+          this.sectionAgents[s.id] = p.participants.filter((a) => a.kind === 'agent');
+        } catch (e) {
+          if (gen !== this.#accountsGen) return;
+          // Access can change between loading the sections and loading a project: a project
+          // gone or no longer shared names no one.
+          if (e instanceof ApiError && [403, 404].includes(e.status)) {
+            delete this.sectionAgents[s.id];
+            continue;
+          }
+          const previous = this.sectionAgents[s.id] ?? [];
+          this.sectionAgents[s.id] = previous;
+          for (const a of previous) this.accounts[a.id] ??= a;
+          this.loadFailed('load project participants', e);
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, activePrivate.length) }, worker));
+  }
+
+  protected async loadAccounts() {
+    const gen = this.beginAccountsLoad();
+    this.seedAccounts();
+    const tasks: Promise<void>[] = [this.loadProjectParticipants(this.sections, gen)];
+    if (this.me?.scopes.includes('admin')) tasks.push(this.loadAdminAccounts(gen));
+    await Promise.all(tasks);
   }
 
   protected async loadStructure() {

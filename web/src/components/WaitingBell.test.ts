@@ -133,4 +133,56 @@ describe('WaitingBell', () => {
     await unmount(app);
     target.remove();
   });
+
+  it('traps Tab inside the floating dialog and dismisses on Escape without leaking to window', async () => {
+    const rects = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
+    const windowEsc = vi.fn();
+    const onWindowKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') windowEsc(e);
+    };
+    window.addEventListener('keydown', onWindowKey);
+    const { flushSync } = await import('svelte');
+
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(WaitingBell, { target });
+    try {
+      const btn = target.querySelector<HTMLButtonElement>('.waiting-bell')!;
+      btn.focus();
+      btn.click();
+      flushSync();
+      await Promise.resolve();
+
+      const menu = document.body.querySelector<HTMLElement>('.wb-menu')!;
+      expect(menu).not.toBeNull();
+      expect(menu.contains(document.activeElement)).toBe(true);
+
+      const links = [...menu.querySelectorAll<HTMLElement>('a[href], button:not(:disabled)')];
+      expect(links.length).toBeGreaterThanOrEqual(2);
+      links.at(-1)!.focus();
+
+      const tabFwd = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+      links.at(-1)!.dispatchEvent(tabFwd);
+      expect(tabFwd.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(links[0]);
+
+      const tabBack = new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+      links[0].dispatchEvent(tabBack);
+      expect(tabBack.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(links.at(-1));
+
+      const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      document.activeElement!.dispatchEvent(esc);
+      flushSync();
+
+      expect(document.body.querySelector('.wb-menu')).toBeNull();
+      expect(document.activeElement).toBe(btn);
+      expect(windowEsc).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('keydown', onWindowKey);
+      rects.mockRestore();
+      await unmount(app);
+      target.remove();
+    }
+  });
 });
