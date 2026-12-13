@@ -3,6 +3,7 @@
   // chat, then each section and its lists, with unread and mention badges), the open channel on the right. On a phone
   // the same page shows one pane at a time: the channel list, then the channel with a back
   // button. Every action is in both.
+  import '../../chat.css'; // loads with Chat (lib/lazy.svelte.ts)
   import { badge, channelIcon, chatHref, type Channel } from '../../lib/chat';
   import { chat } from '../../lib/chat.svelte';
   import Icon from '../Icon.svelte';

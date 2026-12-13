@@ -4,6 +4,7 @@
   // and invite a person or guest (the sign-in token is shown once). Agents are minted on the
   // Agents page (Add my agent); they appear here too, with the same roles. The workspace's
   // default list and its agent deny-list ("Agents may not…") are their own Settings categories.
+  import '../../members.css'; // loads with Members (lib/lazy.svelte.ts)
   import { onDestroy } from 'svelte';
   import { get, patch, post, put } from '../../lib/api';
   import { ago } from '../../lib/format';

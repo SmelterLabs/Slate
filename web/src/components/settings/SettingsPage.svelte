@@ -5,6 +5,7 @@
   // shared (tags, the default filing list, AI task creation, agent rules, members, health, the
   // audit log), and shows an owner or admin the parts only they may change. `#/members`,
   // `#/health` and `#/audit` open here as their category.
+  import '../../members.css'; // loads with Settings (lib/lazy.svelte.ts)
   import type { SettingsCategory } from '../../lib/route';
   import { pages, type LazyPage } from '../../lib/lazy.svelte';
   import { board } from '../../lib/store.svelte';

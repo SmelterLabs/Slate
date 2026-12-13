@@ -14,8 +14,8 @@
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
   import ProjectHome from './ProjectHome.svelte';
-  import DrawerPage from './docs/DrawerPage.svelte';
-  import ChannelView from './chat/ChannelView.svelte';
+  import PageLoad from './PageLoad.svelte';
+  import { pages } from '../lib/lazy.svelte';
   import { channelKey } from '../lib/chat';
   import { LEVEL_LABEL, atLeast, sectionLevel } from '../lib/permissions';
 
@@ -125,17 +125,21 @@
        sections keep their board at the top. -->
   {#if scope.kind === 'section' && isPrivate && !inChat && !kiosk}{#key scope.id}<ProjectHome id={scope.id} />{/key}{/if}
   {#if inChat && scope.kind !== 'everything'}
+    {@const ChannelView = pages.channel.component}
     <ViewTabs chat />
     {#key scope.id}
-      <ChannelView channelKey={channelKey(scope.kind, scope.id)} {threadId} embedded />
+      {#if ChannelView}<ChannelView channelKey={channelKey(scope.kind, scope.id)} {threadId} embedded />{:else}<PageLoad page={pages.channel} />{/if}
     {/key}
   {:else if isDrawer && scope.kind === 'list'}
     {@const drawerId = scope.id}
+    {@const DrawerPage = pages.drawer.component}
     <nav class="drawer-tabs" aria-label="Drawer tabs">
       <span class="on">Files</span>
       <a href="#/list/{drawerId}/chat"><Icon name="chat" size={13} /> Chat</a>
     </nav>
-    {#key drawerId}<DrawerPage listId={drawerId} />{/key}
+    {#key drawerId}
+      {#if DrawerPage}<DrawerPage listId={drawerId} />{:else}<PageLoad page={pages.drawer} />{/if}
+    {/key}
   {:else}
   {#if scope.kind === 'list' && level && !atLeast(level, 'edit') && !kiosk}
     <div class="level-banner" role="note">

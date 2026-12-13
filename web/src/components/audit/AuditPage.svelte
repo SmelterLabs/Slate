@@ -4,6 +4,7 @@
   // kind of change, section/list, dates, text); Export downloads the same filter as CSV. New
   // events refresh the top of the log live. Everyone can open it: the server shows each
   // account only what its access can read (owners and admins see it all).
+  import '../../members.css'; // loads with Audit (lib/lazy.svelte.ts)
   import { onDestroy } from 'svelte';
   import { ApiError, get } from '../../lib/api';
   import { download } from '../../lib/archive';

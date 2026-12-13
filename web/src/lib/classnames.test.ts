@@ -36,7 +36,6 @@ const LAYERED: Record<string, string> = {
   pill: 'board.css restyles the card pills app.css defines',
   'status-pill': 'board.css restyles the status pill app.css defines',
   'chip-btn': 'design.css restyles the board.css chip button',
-  topbar: 'chat.css restyles the app top bar on a phone',
 };
 
 describe('global stylesheets', () => {

@@ -11,6 +11,7 @@
   // On a card an agent is on, the conversation is the action: the reference fields (assignees,
   // dates, tags, list, repeats, dependencies) fold into one Details line once any is
   // set, and on the phone the thread comes straight after the title instead of under them.
+  import '../../chat.css'; // attachment chips and file previews in Composer/ActivityPanel (lib/lazy.svelte.ts)
   import { onDestroy } from 'svelte';
   import { api } from '../../lib/api';
   import { stamp } from '../../lib/activity';
@@ -1312,5 +1313,15 @@
     :global(html.keyboard-open) .tw {
       padding-bottom: 0;
     }
+  }
+  .task-docs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--fs-sm);
+  }
+  .task-docs .muted {
+    margin-right: 2px;
   }
 </style>

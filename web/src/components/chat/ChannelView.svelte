@@ -4,6 +4,7 @@
   // reads it, and keeps reading what arrives while it is open. `embedded` is the list or section
   // page's Chat tab; `compact` is the side panel, where `onthread` owns the thread instead of the
   // URL.
+  import '../../chat.css'; // loads with Chat (lib/lazy.svelte.ts)
   import { tick, untrack } from 'svelte';
   import { channelIcon, isAgentChat, rows, turnsIn, type ChatMessage } from '../../lib/chat';
   import { chat } from '../../lib/chat.svelte';

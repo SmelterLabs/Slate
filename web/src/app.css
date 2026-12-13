@@ -2974,3 +2974,402 @@ a.nav-heading,
     min-height: 36px;
   }
 }
+
+/* --- shell controls shared with Chat, Docs and Members (always mounted) --- */
+.channel-tab a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.channel-tab .count,
+.nav-item .count {
+  font-weight: 600;
+}
+.channel-tab .count {
+  margin-left: 2px;
+}
+.nav-chat {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  padding: 0 5px;
+  height: 18px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  text-decoration: none;
+  font-variant-numeric: tabular-nums;
+}
+.nav-chat.hot {
+  background: color-mix(in srgb, var(--overdue) 18%, transparent);
+  color: var(--danger-ink);
+}
+.nav-chat.quiet {
+  /* a section's always-there chat link: just the icon, no pill, until something is unread */
+  background: transparent;
+  color: var(--muted);
+  padding: 0 3px;
+}
+/* The section row's name link is `.nav-heading > a` (flex: 1); this link is also a direct
+   child, so it must stay its own width or it takes half the row and the name becomes "Per…". */
+.nav-heading > a.nav-chat {
+  flex: none;
+  gap: 2px;
+}
+.nav-heading:hover > a.nav-chat,
+.nav-heading:focus-within > a.nav-chat {
+  /* the hover actions sit over the row's right end: step left of them */
+  margin-right: 90px;
+}
+@media (hover: none) {
+  .nav-heading:focus-within > a.nav-chat {
+    margin-right: 0;
+  }
+}
+.nav-chat.quiet:hover,
+.nav-chat.quiet:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.nav-list .nav-chat {
+  margin-right: 26px;
+}
+.nav-list:hover .nav-chat {
+  /* the hover actions sit over the row's right end: step left of them */
+  margin-right: 60px;
+}
+
+/* The Messages pill (WaitingBell.svelte) and Agents chat button (AgentChatButton.svelte):
+   top right of the favorites bar on a desktop, in the top bar on a phone. */
+.favbar-end {
+  margin-left: auto;
+  padding-left: 8px;
+  flex: none;
+  display: inline-flex;
+  position: sticky;
+  right: 0;
+  background: inherit;
+  gap: 8px;
+  align-items: center;
+}
+.dd-btn.waiting-bell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong, var(--line));
+  border-radius: 19px;
+  font-size: 0.92rem;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+  transition:
+    background var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease),
+    box-shadow var(--dur-1) var(--ease);
+}
+.dd-btn.waiting-bell:hover,
+.dd-btn.waiting-bell.on {
+  background: var(--card-hover);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.dd-btn.waiting-bell.has {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+}
+.wb-mark {
+  display: inline-flex;
+  color: var(--muted);
+}
+.dd-btn.waiting-bell.has .wb-mark {
+  color: var(--accent);
+}
+.wb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 7px;
+  border-radius: 10px;
+  font-size: var(--fs-xs);
+  font-weight: 700;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  background: var(--card-hover);
+  color: var(--text);
+}
+.wb-chip.wb-tags {
+  background: var(--accent-fill);
+  color: var(--on-accent-fill);
+}
+.wb-chip.wb-msgs {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent-ink);
+}
+.wb-menu {
+  min-width: 340px;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+}
+.wb-empty {
+  margin: 8px 10px;
+}
+.wb-menu .wb-row {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text);
+  text-align: left;
+  text-decoration: none;
+  font: inherit;
+  cursor: pointer;
+}
+.wb-menu .wb-row:hover {
+  background: var(--card-hover);
+}
+.wb-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--card-hover);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 700;
+}
+.wb-icon.agent {
+  background: var(--agent-fill);
+  color: #fff;
+}
+.wb-icon.mention {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.wb-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.wb-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-sub {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.wb-pill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  background: var(--card-hover);
+  color: var(--muted);
+}
+.wb-pill.hot {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.wb-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 8px 8px 2px;
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  font-size: 0.85rem;
+}
+.wb-foot a.link {
+  text-decoration: none;
+}
+.wb-foot a.link:hover {
+  text-decoration: underline;
+}
+.dd-btn.agent-chat {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong, var(--line));
+  border-radius: 19px;
+  font-size: 0.92rem;
+  font-weight: 600;
+  white-space: nowrap;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease), box-shadow var(--dur-1) var(--ease);
+}
+.dd-btn.agent-chat:hover,
+.dd-btn.agent-chat.on {
+  background: var(--card-hover);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.agent-chat-mark {
+  display: inline-flex;
+  color: var(--accent);
+}
+.agent-chat-badge {
+  position: absolute;
+  top: -4px;
+  right: -6px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--danger-fill);
+  color: #fff;
+  font-size: var(--fs-xs);
+  line-height: 16px;
+  font-weight: 700;
+}
+.agent-chat-menu {
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+}
+.agent-chat-menu .agent-chat-hint {
+  margin: 2px 6px 6px;
+}
+.agent-chat-menu a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--text);
+  text-decoration: none;
+}
+.agent-chat-menu a:hover,
+.agent-chat-menu a.active {
+  background: var(--card-hover);
+}
+.agent-chat-menu a.unread {
+  font-weight: 600;
+}
+@media (max-width: 760px) {
+  .favbar-end {
+    display: none;
+  }
+  .dd-btn.agent-chat {
+    min-height: 40px;
+    padding: 0 10px;
+  }
+}
+/* Keep the labelled agent control and all badges on one row on small phones. */
+@media (max-width: 400px) {
+  .topbar {
+    gap: 4px;
+  }
+  .topbar .where {
+    display: none;
+  }
+  .topbar .brand {
+    font-size: 0; /* the Slate tile remains; give the named controls the room */
+  }
+}
+
+/* Sidebar list/drawer kind picker (Nav.svelte). */
+.nav-add-kind {
+  display: flex;
+  gap: 4px;
+  padding: 2px 8px 4px 22px;
+}
+.nav-add-kind button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: none;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.nav-add-kind button.on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+/* Scope header and sidebar privacy marks (ScopePage.svelte, Nav.svelte). */
+.private-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  color: var(--today-ink);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+}
+.share-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  padding: 4px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--raised);
+  color: var(--text);
+  font-weight: 600;
+  font-size: var(--fs-sm);
+}
+.share-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.level-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: var(--fs-sm);
+}
+.nav-lock {
+  display: inline-flex;
+  margin-left: 4px;
+  color: var(--faint);
+}

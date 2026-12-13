@@ -45,4 +45,23 @@ describe('the board look', () => {
     expect([root().theme, root().style]).toEqual([undefined, undefined]);
     expect(asStyle('neon')).toBe('classic');
   });
+
+  it('loads Quiet glass assets on demand, memoizes the load, and skips them for Classic', async () => {
+    vi.resetModules();
+    const factory = vi.fn(() => ({}));
+    vi.doMock('../themes/glass', factory);
+    const mod = await import('./theme');
+
+    expect(mod.applyStyle('classic')).toBeNull();
+    expect(factory).not.toHaveBeenCalled();
+
+    const first = mod.applyStyle('glass');
+    expect(first).toBeInstanceOf(Promise);
+    const second = mod.applyStyle('glass');
+    expect(second).toBe(first);
+    await first;
+    expect(factory).toHaveBeenCalledTimes(1);
+
+    vi.doUnmock('../themes/glass');
+  });
 });

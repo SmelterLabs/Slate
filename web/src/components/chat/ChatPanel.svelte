@@ -1,6 +1,7 @@
 <script lang="ts">
   // The chat panel on the right of any page (lib/chatpanel.ts): a channel picker, the open
   // channel (its thread over it, as on a phone), a link to the full Chat page, and Close.
+  import '../../chat.css'; // loads with Chat (lib/lazy.svelte.ts)
   import { badge, channelIcon, chatHref } from '../../lib/chat';
   import { chat } from '../../lib/chat.svelte';
   import { panelChannelFor } from '../../lib/chatpanel';

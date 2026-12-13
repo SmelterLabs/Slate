@@ -3,6 +3,7 @@
   // share, add someone, and the Private switch. Opened by `board.openShare(kind, id)` from the
   // sidebar ⋯ menu or the Share button on a list or section page. Every change is one call
   // (PUT /shares, PATCH private) and lands live for everyone it concerns.
+  import '../members.css'; // loads with ShareDialog (lib/lazy.svelte.ts)
   import { onDestroy } from 'svelte';
   import { get, patch, put } from '../lib/api';
   import { LEVEL_LABEL, LEVELS, ROLE_LABEL } from '../lib/permissions';

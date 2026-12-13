@@ -348,52 +348,6 @@ input.switch:checked::after {
   color: var(--danger-ink);
 }
 
-/* Scope header: private chip, Share button, read-only banner */
-.private-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 8px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--warning) 14%, transparent);
-  color: var(--today-ink);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-}
-.share-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-  padding: 4px 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius);
-  background: var(--raised);
-  color: var(--text);
-  font-weight: 600;
-  font-size: var(--fs-sm);
-}
-.share-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent-ink);
-}
-.level-banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 8px;
-  padding: 8px 12px;
-  border-radius: var(--radius);
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  font-size: var(--fs-sm);
-}
-.nav-lock {
-  display: inline-flex;
-  margin-left: 4px;
-  color: var(--faint);
-}
-
 /* --- Audit log --------------------------------------------------------------------------- */
 
 .audit-bar {

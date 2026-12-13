@@ -6,6 +6,7 @@
   // uploads here. Click a row and the Reading state takes over: the file rail on the left,
   // the document in the middle (DocPage, with its viewer, revisions and discussion), Back to
   // the table. `?folder=<id>` and `?doc=<id>` on the list's hash carry both states.
+  import '../../docs.css'; // loads with Drawers (lib/lazy.svelte.ts)
   import { onDestroy, onMount } from 'svelte';
   import { fileSize } from '../../lib/activity';
   import {

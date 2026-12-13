@@ -1398,18 +1398,6 @@ textarea.doc-title {
   align-self: flex-start;
 }
 
-/* --- the task window: pages that embed this task --- */
-.task-docs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--fs-sm);
-}
-.task-docs .muted {
-  margin-right: 2px;
-}
-
 /* --- narrow screens: the tree is the first screen, the page opens over it --- */
 @media (max-width: 1100px) {
   .doc-page {
@@ -2805,27 +2793,6 @@ textarea.doc-title {
 }
 .drawer-doc {
   min-width: 0;
-}
-.nav-add-kind {
-  display: flex;
-  gap: 4px;
-  padding: 2px 8px 4px 22px;
-}
-.nav-add-kind button {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  padding: 1px 8px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  background: none;
-  font-size: var(--fs-xs);
-  color: var(--muted);
-}
-.nav-add-kind button.on {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--text);
 }
 @media (max-width: 900px) {
   .drawer-reading {

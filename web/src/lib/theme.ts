@@ -62,12 +62,34 @@ export function applyTheme(next: Theme = asTheme(cached(KEY))) {
   }
 }
 
-/** Draw `style` and remember it for the next first paint. */
-export function applyStyle(style: Style = asStyle(cached(STYLE_KEY))) {
+let glassLoaded: Promise<void> | null = null;
+
+/** Load Quiet glass styles and Inter Variable font on demand, once (retries after failure). */
+export function loadGlass(): Promise<void> {
+  glassLoaded ??= import('../themes/glass').then(
+    () => undefined,
+    (err) => {
+      glassLoaded = null;
+      throw err;
+    },
+  );
+  return glassLoaded;
+}
+
+/** Draw `style` and remember it for the next first paint. Returns the Quiet glass load promise when active. */
+export function applyStyle(style: Style = asStyle(cached(STYLE_KEY))): Promise<void> | null {
   const root = document.documentElement;
   if (style === 'classic') delete root.dataset.style;
   else root.dataset.style = style;
   remember(STYLE_KEY, style === 'classic' ? null : style);
+  if (style === 'glass') {
+    const p = loadGlass();
+    p.catch(() => {
+      // Callers that do not await the promise (e.g. prefs sync) must not trigger unhandled rejections.
+    });
+    return p;
+  }
+  return null;
 }
 
 /** Draw the account's theme and style. */

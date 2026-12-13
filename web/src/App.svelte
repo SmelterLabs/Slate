@@ -9,7 +9,6 @@
   import { chatPanel } from './lib/chatpanel.svelte';
   import { chatPanelOf, FLASH_MS, flashTitle, windowBadge } from './lib/chatpanel';
   import AiReceipt from './components/AiReceipt.svelte';
-  import ChatPanel from './components/chat/ChatPanel.svelte';
   import { board, scopeKey } from './lib/store.svelte';
   import { checkForNewBuild } from './lib/freshness';
   import { updates } from './lib/updates.svelte';
@@ -25,14 +24,10 @@
   import SearchBar from './components/SearchBar.svelte';
   import AgentChatButton from './components/AgentChatButton.svelte';
   import ScopePage from './components/ScopePage.svelte';
-  import ShareDialog from './components/ShareDialog.svelte';
-  import TaskModal from './components/task/TaskModal.svelte';
-  import MediaViewer from './components/task/MediaViewer.svelte';
   import { task } from './lib/task.svelte';
   import { syncPush } from './lib/push';
   import HomePage from './components/work/HomePage.svelte';
   import InboxPage from './components/work/InboxPage.svelte';
-  import CommandPalette from './components/work/CommandPalette.svelte';
   import PullToRefresh from './components/PullToRefresh.svelte';
   import Skeleton from './components/Skeleton.svelte';
   import EmptyState from './components/EmptyState.svelte';
@@ -488,25 +483,36 @@
       {/if}
     </main>
     {#if board.ready && !kiosk && chatPanel.open && page !== 'chat' && !scopeChat}
-      <ChatPanel />
+      {@const ChatPanel = pages.chatPanel.component}
+      {#if ChatPanel}<ChatPanel />{:else}<PageLoad page={pages.chatPanel} dialog />{/if}
     {/if}
     {#if board.openId}
-      <TaskModal />
+      {@const TaskModal = pages.taskModal.component}
+      {#if TaskModal}<TaskModal />{:else}<PageLoad page={pages.taskModal} dialog />{/if}
     {/if}
     <!-- Above the task window; also opened from a chat message's files, with no task open. -->
-    <MediaViewer />
+    {#if task.viewing}
+      {@const MediaViewer = pages.mediaViewer.component}
+      {#if MediaViewer}<MediaViewer />{:else}<PageLoad page={pages.mediaViewer} dialog />{/if}
+    {/if}
     {#if palette}
-      <CommandPalette
-        onclose={() => (palette = false)}
-        onshortcuts={() => (sheet = true)}
-      />
+      {@const CommandPalette = pages.commandPalette.component}
+      {#if CommandPalette}
+        <CommandPalette
+          onclose={() => (palette = false)}
+          onshortcuts={() => (sheet = true)}
+        />
+      {:else}
+        <PageLoad page={pages.commandPalette} dialog />
+      {/if}
     {/if}
     {#if sheet}
       {@const ShortcutSheet = pages.shortcuts.component}
       {#if ShortcutSheet}<ShortcutSheet onclose={() => (sheet = false)} />{:else}<PageLoad page={pages.shortcuts} dialog />{/if}
     {/if}
     {#if board.shareTarget}
-      <ShareDialog kind={board.shareTarget.kind} id={board.shareTarget.id} />
+      {@const ShareDialog = pages.share.component}
+      {#if ShareDialog}<ShareDialog kind={board.shareTarget.kind} id={board.shareTarget.id} />{:else}<PageLoad page={pages.share} dialog />{/if}
     {/if}
     {#if !kiosk}<AiReceipt />{/if}
     {#if board.toast}

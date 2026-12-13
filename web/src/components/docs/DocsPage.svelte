@@ -3,6 +3,7 @@
   // where it lives (the workspace, a section, a list), with search over titles and text. On the
   // right, the open page (DocPage), or recent pages and templates. On a phone the tree is the
   // first screen and a page opens over it ("All pages" goes back): the same features, stacked.
+  import '../../docs.css'; // loads with Docs (lib/lazy.svelte.ts)
   import { onMount, untrack } from 'svelte';
   import {
     buildTree,
