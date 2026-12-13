@@ -13,9 +13,17 @@
 
   let open = $state(false);
   let q = $state('');
+  let pending = $state<string[] | null>(null);
   let root: HTMLDivElement | undefined = $state();
   let trigger: HTMLButtonElement | undefined = $state();
   let search: HTMLInputElement | undefined = $state();
+
+  $effect(() => {
+    void assignees;
+    pending = null;
+  });
+
+  const activeHandles = $derived(pending ?? assignees.map((a) => a.handle));
 
   function show() {
     open = true;
@@ -26,6 +34,7 @@
   function hide() {
     open = false;
     q = '';
+    pending = null;
   }
 
   function outside(e: PointerEvent) {
@@ -54,8 +63,11 @@
   );
 
   function toggle(handle: string) {
-    const have = assignees.map((a) => a.handle);
-    onchange(have.includes(handle) ? have.filter((h) => h !== handle) : [...have, handle]);
+    const next = activeHandles.includes(handle)
+      ? activeHandles.filter((h) => h !== handle)
+      : [...activeHandles, handle];
+    pending = next;
+    onchange(next);
   }
 </script>
 
@@ -79,7 +91,7 @@
       <input aria-label="Find someone" placeholder="Find a person or agent" bind:this={search} bind:value={q} />
       <ul class="picker-list">
         {#each candidates as a (a.id)}
-          {@const on = assignees.some((x) => x.id === a.id)}
+          {@const on = activeHandles.includes(a.handle)}
           <li>
             <label>
               <input type="checkbox" checked={on} onchange={() => toggle(a.handle)} />

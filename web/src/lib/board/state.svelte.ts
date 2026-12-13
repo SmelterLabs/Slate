@@ -313,6 +313,7 @@ export class BoardState {
   /** Keep an item from the server (and name its assignees). */
   protected storeItem(item: Item) {
     this.items[item.id] = item;
+    if (this.detail?.id === item.id) this.detail = { ...this.detail, ...item };
     this.sync(item.id);
     for (const a of item.assignees) this.accounts[a.id] ??= a;
   }
