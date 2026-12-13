@@ -171,3 +171,57 @@ it('shows the server next step and updates to No next step after a live completi
     tearDown(board);
   }
 });
+
+it('archive alertdialog traps Tab, dismisses on Escape without leaking, and returns focus', async () => {
+  const rects = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
+  const windowEsc = vi.fn();
+  const onWindowKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') windowEsc(e);
+  };
+  window.addEventListener('keydown', onWindowKey);
+  const [{ default: Nav }, { flushSync, mount, unmount }] = await Promise.all([
+    import('./Nav.svelte'),
+    import('svelte'),
+  ]);
+
+  const nav = mount(Nav, { target });
+  mounted.push(() => unmount(nav));
+  flushSync();
+
+  try {
+    const menuBtn = target.querySelector<HTMLButtonElement>('[aria-label="Reading options"]')!;
+    menuBtn.focus();
+    menuBtn.click();
+    flushSync();
+
+    const archiveItem = [...target.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) =>
+      b.textContent?.includes('Archive'),
+    )!;
+    archiveItem.focus();
+    archiveItem.click();
+    flushSync();
+
+    const dialog = target.querySelector<HTMLElement>('[role="alertdialog"][aria-label="Confirm archive"]')!;
+    expect(dialog).not.toBeNull();
+    expect(document.activeElement).toBe(dialog);
+
+    const buttons = [...dialog.querySelectorAll<HTMLButtonElement>('button')];
+    expect(buttons.length).toBe(2);
+    buttons[1].focus();
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    buttons[1].dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(buttons[0]);
+
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    buttons[0].dispatchEvent(esc);
+    flushSync();
+
+    expect(target.querySelector('[role="alertdialog"][aria-label="Confirm archive"]')).toBeNull();
+    expect(document.activeElement).toBe(menuBtn);
+    expect(windowEsc).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener('keydown', onWindowKey);
+    rects.mockRestore();
+  }
+});
