@@ -256,11 +256,10 @@ test('drawer editors: due date quick pick and time, tags with autocomplete, assi
   await drawer.getByRole('button', { name: 'Reopen' }).click();
   await expect.poll(async () => (await got()).status.name).toBe('To do');
 
-  // Move to another list (reopening an agent card folds Details: open it for the List field).
-  await drawer.locator('[data-refs-toggle]').click();
-  await drawer.getByRole('button', { name: 'Move to list' }).click();
-  await drawer.getByLabel('Find a list').fill('Shed');
-  await drawer.getByLabel('Find a list').press('Enter');
+  // Move to another list via the header Move control.
+  await drawer.getByRole('button', { name: 'Move to another list' }).click();
+  await page.getByLabel('Find a list').fill('Shed');
+  await page.getByLabel('Find a list').press('Enter');
   await expect.poll(async () => (await got()).list_id).toBe(other.id);
   await expect(page.locator('.card', { hasText: 'Sharpen the mower blade' })).toHaveCount(0);
 });
@@ -302,7 +301,7 @@ test('assignee picker: each tick saves at once, rows sit on one line, Escape and
   // A click elsewhere in the window closes it too.
   await drawer.getByRole('button', { name: '+ assign' }).click();
   await expect(pop).toBeVisible();
-  await drawer.locator('.label', { hasText: 'Priority' }).click();
+  await drawer.getByLabel('Title', { exact: true }).click();
   await expect(pop).toHaveCount(0);
   await expect(drawer).toBeVisible();
   expect(await handles()).toEqual(['agent', 'alex']);
@@ -328,6 +327,7 @@ test('make an item recurring on the 2nd and 4th Wednesday with a live preview', 
   await page.locator('.card', { hasText: 'Recycling out' }).click();
   const drawer = page.locator('.tw');
 
+  await drawer.locator('[data-refs-toggle]').click();
   await drawer.getByRole('button', { name: '↻ Make recurring' }).click();
   const editor = drawer.getByRole('group', { name: 'Recurrence' });
   await editor.getByLabel('Repeats').selectOption('monthly_nth');

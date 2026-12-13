@@ -7,7 +7,7 @@
   import type { Item, LinkKind } from '../lib/types';
   import { isClosed } from '../lib/views';
 
-  let { item }: { item: Item } = $props();
+  let { item, adding = $bindable<Kind | null>(null) }: { item: Item; adding?: Kind | null } = $props();
 
   type Kind = LinkKind;
   type Key = 'blocked_by' | 'blocking' | 'related' | 'duplicate_of' | 'duplicated_by';
@@ -23,7 +23,6 @@
   const live = $derived(board.items[item.id] ?? item);
   const total = $derived(KEYS.reduce((n, k) => n + (live[k]?.length ?? 0), 0));
 
-  let adding = $state<Kind | null>(null);
   let q = $state('');
   const matches = $derived.by(() => {
     const t = q.trim().toLowerCase();

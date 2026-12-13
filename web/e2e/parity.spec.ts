@@ -82,7 +82,7 @@ test('Item panel: add a dependency', async ({ page }) => {
   await openList(page, b.listId);
   await page.getByRole('button', { name: 'List', exact: true }).click();
   await page.locator('.row', { hasText: 'Paint the shed' }).getByText('Paint the shed').click();
-  await page.getByRole('button', { name: '+ Add dependency' }).click();
+  await page.locator('[data-add-dependency]').click();
   await page.getByLabel('Find item').fill('Plan the');
   await page.getByRole('listbox', { name: 'Items' }).getByRole('button', { name: /Plan the deck/ }).click();
   await expect(page.locator('.deps .blocked-badge')).toBeVisible();
