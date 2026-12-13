@@ -363,7 +363,7 @@ def test_a_saved_key_goes_only_to_its_own_provider_and_address(
     assert r.json()["backup"]["url"] == ""
 
     # A saved custom CLI bridge URL gets SLATE_BRIDGE_TOKEN only for that provider and address.
-    saved_bridge = "http://bridge.example.com:11435"
+    saved_bridge = "https://bridge.example.com:11435"
     r = client.put(
         f"{API}/settings/ai",
         json={"enabled": True, "provider": "claude-cli", "url": saved_bridge},
