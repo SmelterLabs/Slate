@@ -25,6 +25,7 @@ it('copies a task-only prompt with the core lease calls', async () => {
     expect(prompt).toContain('item_id');
     expect(prompt).toContain('"review" (set status');
     expect(prompt?.match(/slate_\w+/g)).toEqual(['slate_work', 'slate_work', 'slate_work']);
+    expect(target.textContent).not.toContain('docs/agents/pull-agents.md');
   } finally {
     write.mockRestore();
     await unmount(app);

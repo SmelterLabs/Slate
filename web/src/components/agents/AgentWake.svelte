@@ -69,7 +69,7 @@
   <div class="pull-prompt">
     <p class="muted small">
       Save this as a scheduled task in {account.display_name}'s app (for example every morning at 06:00), with
-      Slate connected there. See docs/agents/pull-agents.md.
+      Slate connected there. See the Scheduled Pull Agents guide.
     </p>
     <pre>{PULL_PROMPT}</pre>
     <button class="secondary" onclick={() => void copy()}>Copy prompt</button>

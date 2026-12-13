@@ -12,8 +12,9 @@ test('real pairing, explicit local test, task execution and disconnect round tri
   await page.goto('/#/agents');
   await page.getByRole('button', { name: 'Add my agent', exact: true }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Add my agent' });
-  await dialog.getByRole('radio', { name: 'Let Slate start my agent', exact: true }).check();
+  await dialog.getByRole('radio', { name: /Let Slate start my agent/ }).check();
   await dialog.getByLabel('Name', { exact: true }).fill('Roundtrip Proof Agent');
+  await dialog.getByRole('button', { name: 'Next', exact: true }).click();
   await dialog.getByRole('checkbox', { name: 'Personal › Home', exact: true }).check();
   const response = page.waitForResponse((r) => r.url().endsWith('/api/v1/agent-connections/pairings') && r.request().method() === 'POST');
   await dialog.getByRole('button', { name: 'Create connection code', exact: true }).click();

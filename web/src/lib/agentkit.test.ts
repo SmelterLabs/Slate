@@ -34,6 +34,12 @@ describe('snippets', () => {
     expect(parsed.mcpServers.slate).toMatchObject({ type: 'http', url: 'https://slate.example:8448/mcp' });
     expect(parsed.mcpServers.slate.headers.Authorization).toBe('Bearer ${SLATE_TOKEN}');
   });
+
+  it('uses plain-English guide names in hints instead of raw repository paths', () => {
+    for (const s of all) {
+      expect(s.hint).not.toMatch(/integrations\/|clients\/|docs\//);
+    }
+  });
 });
 
 describe('usage helpers', () => {
