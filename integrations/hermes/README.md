@@ -13,10 +13,10 @@ python integrations/hermes/run_task.py --capabilities
 python integrations/hermes/run_task_cli.py --capabilities
 ```
 
-| Adapter | `work_kinds` | `resume` | `approvals` | `remote_stop` |
-|---|---|---|---|---|
-| `hermes-gateway` | `task`, `chat`, `doc` | `session` | `inline-and-native` | `true` (card turns) |
-| `hermes-cli` | `task` | `fresh-process` | `native-ui-only` | `false` |
+| Adapter | `work_kinds` | `resume` | `approvals` | `remote_stop` | `on_close` |
+|---|---|---|---|---|---|
+| `hermes-gateway` | `task`, `chat`, `doc` | `session` | `inline-and-native` | `true` (card turns) | `true` |
+| `hermes-cli` | `task` | `fresh-process` | `native-ui-only` | `false` | `false` |
 
 The declaration also includes `version: 1`. It is an offline declaration, not a live readiness
 probe or server-negotiated capability. Unsupported chat and work without an item ID return
@@ -56,10 +56,17 @@ Settings:
 - `HERMES_ACTIVITY_EVERY`: on a card turn, each tool the agent starts (with its preview), its
   thinking and its commentary go to the task window's live box, at most one request per this
   many seconds (default 1, minimum 0.2). These lines are not history.
+- `HERMES_SESSION_URL_TEMPLATE`: optional deep-link template for `thread.url` (blank by default),
+  substituting URL-encoded `{id}`, `{profile}`, and `{host}` placeholders — for example
+  `iris://session/{id}?profile={profile}&host={host}` or a web UI URL. The Slate server must
+  list the template's scheme in `SLATE_LINK_SCHEMES`.
 - `HERMES_SESSION_LINK`: default **0**, preserving a portable `thread.ref` without a URL.
-  Set `1` only when Slate explicitly permits `iris` links. Sends
+  Set `1` (when `HERMES_SESSION_URL_TEMPLATE` is unset) to attach
   `iris://session/<session id>?profile=<profile>` (plus `host=<host>` when `HERMES_HOST` is set;
   profile from `HERMES_PROFILE`, otherwise the gateway URL's `/p/<profile>`, otherwise `default`).
+- `HERMES_ARCHIVE_ON_CLOSE`: default **0**. Set `1` to archive a card's Hermes session
+  (`PATCH /api/sessions/{id}` `{"archived": true}`) when the runner delivers a `closed`
+  lifecycle event, and automatically unarchive it if the card is reopened for a new turn.
 
 New sessions send only a title. There is no per-card model override and no model-setting
 mutation. New sessions use the configured runtime default; reused sessions keep their
