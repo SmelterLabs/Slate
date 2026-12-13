@@ -431,3 +431,123 @@ async def test_one_runner_process_serves_every_agent_in_its_config(live, tmp_pat
             stop.set()
             await asyncio.to_thread(thread.join, 40)
             assert not thread.is_alive()
+
+
+@pytest.mark.asyncio
+async def test_closed_event_reaches_stream_and_runner_on_close_hook(live, tmp_path):  # noqa: F811
+    """Closing a card with a saved agent thread emits a `closed` SSE event (including on
+    self-close), and the generic runner forwards it to an adapter that declares
+    `on_close: true` in `--capabilities`."""
+    import json
+    import sys
+    import threading
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "clients" / "python"))
+    from slate_runner import Runner
+
+    marker = tmp_path / "closed-events.jsonl"
+    adapter = tmp_path / "hook_adapter.py"
+    caps = json.dumps({"adapter": "test", "version": 1, "work_kinds": ["task"], "on_close": True})
+    adapter.write_text(
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "if '--capabilities' in sys.argv[1:]:\n"
+        f"    print({caps!r})\n"
+        "    raise SystemExit(0)\n"
+        "payload = json.loads(sys.stdin.read())\n"
+        f"with Path({str(marker)!r}).open('a', encoding='utf-8') as f:\n"
+        "    f.write(json.dumps(payload) + '\\n')\n"
+        "print(json.dumps({'ok': True}))\n",
+        encoding="utf-8",
+    )
+    exe = sys.executable.replace("\\", "/")
+    cmd = f'"{exe}" {adapter.as_posix()}'
+    async with _client(live) as client:
+        todo = await _setup(client, live.admin_token)
+        _, agent_token = await _agent(client, live.admin_token, "agent")
+        done = next(s for s in todo["statuses"] if s["kind"] == "done")
+
+        # Card 1: closed by person after agent saved a thread.
+        item1 = await _item(
+            client, live.admin_token, todo["id"], "Person closes", assignees=["agent"]
+        )
+        # Card 2: closed by the agent itself.
+        item2 = await _item(
+            client, live.admin_token, todo["id"], "Agent closes", assignees=["agent"]
+        )
+        # Card 3: no saved thread -> must NOT emit `closed`.
+        item3 = await _item(client, live.admin_token, todo["id"], "No thread", assignees=["agent"])
+
+        for item, ref in ((item1, "sess-1"), (item2, "sess-2")):
+            r = await client.post(
+                f"{API}/work/next",
+                headers=_bearer(agent_token),
+                json={"item_id": item["id"]},
+            )
+            assert r.status_code == 200
+            run_id = r.json()["lease"]["run_id"]
+            fin = await client.post(
+                f"{API}/work/{item['id']}/finish",
+                headers=_bearer(agent_token),
+                json={
+                    "run_id": run_id,
+                    "outcome": "answered",
+                    "reply": "Working",
+                    "thread": {"ref": ref},
+                },
+            )
+            assert fin.status_code == 200
+
+        logs: list[str] = []
+        runner = Runner(
+            url=live.url,
+            token=agent_token,
+            command=cmd,
+            state_path=tmp_path / "state.json",
+            parallel=1,
+            log=logs.append,
+        )
+        # Keep runner focused on stream events without taking work.
+        runner.dispatch = lambda _key: None
+        thread = threading.Thread(target=runner.forever, daemon=True)
+        thread.start()
+        try:
+            await asyncio.sleep(0.5)
+            # Person closes item1 -> emits closed.
+            r1 = await client.patch(
+                f"{API}/items/{item1['id']}",
+                headers=_bearer(live.admin_token),
+                json={"status": done["id"]},
+            )
+            assert r1.status_code == 200
+            # Agent closes item2 -> emits closed (self-close).
+            r2 = await client.patch(
+                f"{API}/items/{item2['id']}",
+                headers=_bearer(agent_token),
+                json={"status": done["id"]},
+            )
+            assert r2.status_code == 200
+            # Person archives item3 (no thread) -> must not emit closed.
+            r3 = await client.post(
+                f"{API}/items/{item3['id']}/archive",
+                headers=_bearer(live.admin_token),
+            )
+            assert r3.status_code == 200
+
+            records = []
+            for _ in range(100):
+                if marker.exists():
+                    lines = [ln for ln in marker.read_text(encoding="utf-8").splitlines() if ln]
+                    records = [json.loads(ln) for ln in lines]
+                    if len(records) >= 2:
+                        break
+                await asyncio.sleep(0.1)
+            by_item = {rec["item_id"]: rec for rec in records}
+            assert set(by_item) == {item1["id"], item2["id"]}, (logs, runner._on_close)
+            assert by_item[item1["id"]]["kind"] == "item_closed"
+            assert by_item[item1["id"]]["thread"]["ref"] == "sess-1"
+            assert by_item[item2["id"]]["thread"]["ref"] == "sess-2"
+        finally:
+            runner.stopping.set()
+            await asyncio.to_thread(thread.join, 10)

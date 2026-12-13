@@ -70,6 +70,7 @@ class Gateway:
         self.sessions = {"sess-old"}
         self.created: list[dict] = []
         self.turns: list[dict] = []
+        self.patched: list[tuple[str, dict]] = []
         self.settled: list[tuple[str, dict]] = []
         self.settle_status = 200
         self.create_status = 201
@@ -99,6 +100,10 @@ class Gateway:
         sid = parts[2] if len(parts) > 2 else ""
         if sid not in self.sessions:
             return httpx.Response(404, json={"error": "not_found"})
+        if req.method == "PATCH" and len(parts) == 3 and parts[:2] == ["api", "sessions"]:
+            body = json.loads(req.content)
+            self.patched.append((sid, body))
+            return httpx.Response(200, json={"id": sid, **body})
         if path.endswith("/chat/stream"):
             self.turns.append(json.loads(req.content))
             if self.stream_status != 200:
@@ -862,3 +867,68 @@ def test_a_refused_create_is_not_retried(state_file):
     out, lines, _ = go(gw, env=env_with(state_file))
     assert out["outcome"] == "failed" and "waiting_on" not in out
     assert {"note": "Hermes is not answering yet; retrying"} not in lines
+
+
+# --- Session links and archive-on-close --------------------------------------------------------
+
+
+def test_session_url_template_builds_custom_link_without_hardcoding_iris():
+    env = {
+        "HERMES_API_URL": "http://127.0.0.1:8642/p/my-agent",
+        "HERMES_HOST": "workstation-1",
+        "HERMES_SESSION_URL_TEMPLATE": "https://ui.example.com/s/{id}?p={profile}&h={host}",
+    }
+    ref = run_task.thread_ref("sess/1", env)
+    assert ref == {
+        "ref": "sess/1",
+        "url": "https://ui.example.com/s/sess%2F1?p=my-agent&h=workstation-1",
+    }
+    # Template wins even when HERMES_SESSION_LINK=1 is also set.
+    ref2 = run_task.thread_ref("sess-1", {**env, "HERMES_SESSION_LINK": "1"})
+    assert ref2["url"] == "https://ui.example.com/s/sess-1?p=my-agent&h=workstation-1"
+
+
+def test_item_closed_archives_session_only_when_opted_in(state_file):
+    assert run_task.CAPABILITIES["on_close"] is True
+    closed_payload = {
+        "kind": "item_closed",
+        "item_id": "it1",
+        "type": "item.status_changed",
+        "thread": {"ref": "sess-old"},
+    }
+
+    # Default (off): no gateway call.
+    gw_off = Gateway()
+    out_off, _, _ = go(gw_off, env=env_with(state_file), task=closed_payload)
+    assert out_off == {"ok": True, "archived": False, "reason": "disabled"}
+    assert gw_off.patched == []
+
+    # Opted in: archives the saved session.
+    gw_on = Gateway()
+    out_on, _, _ = go(
+        gw_on, env=env_with(state_file, HERMES_ARCHIVE_ON_CLOSE="1"), task=closed_payload
+    )
+    assert out_on == {"ok": True, "archived": True, "session_id": "sess-old"}
+    assert gw_on.patched == [("sess-old", {"archived": True})]
+
+    # Missing session (404): succeeds cleanly without error.
+    gw_404 = Gateway()
+    out_404, _, _ = go(
+        gw_404,
+        env=env_with(state_file, HERMES_ARCHIVE_ON_CLOSE="1"),
+        task={**closed_payload, "thread": {"ref": "sess-missing"}},
+    )
+    assert out_404 == {"ok": True, "archived": False, "session_id": "sess-missing"}
+
+
+def test_reopened_card_unarchives_existing_session_when_opted_in(state_file):
+    gw = Gateway(
+        events=[
+            ("assistant.completed", {"content": "Back on it.\nSLATE: done"}),
+            ("run.completed", {}),
+        ]
+    )
+    task = {"item": ITEM, "thread": {"ref": "sess-old"}, "context": {"comments": []}}
+    out, _, _ = go(gw, env=env_with(state_file, HERMES_ARCHIVE_ON_CLOSE="1"), task=task)
+    assert out["outcome"] == "done"
+    assert gw.patched == [("sess-old", {"archived": False})]

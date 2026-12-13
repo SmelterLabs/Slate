@@ -391,6 +391,14 @@ a missing result or an unknown outcome is `failed`, with that machine text as `n
 doc turns stay `release` and post nothing from stdout. Successful-looking prose is not proof
 the objective was achieved.
 
+**Card-closed lifecycle hook (`on_close`).** When a command declares `"on_close": true` in its
+`--capabilities` JSON, the runner forwards `closed` SSE events from `/checkin/stream` (emitted
+when a card with a saved `thread` for the agent moves to a closed status, is archived, or is
+trashed, including when the agent itself closed it). The runner invokes the command with
+`SLATE_EVENT=closed`, `SLATE_ITEM_ID`, `SLATE_URL`, and `SLATE_TOKEN` in its environment and
+`{"kind": "item_closed", "item_id": "...", "type": "...", "thread": {"ref": "..."}}` on stdin, with no
+work grant taken. Adapters can use this to archive a session or tear down a scratch workspace.
+
 ## Example command
 
 `clients/python/run_one_example.py`:
