@@ -50,6 +50,7 @@ CAPABILITIES = {
     "approvals": "inline-and-native",
     "remote_stop": True,
     "mid_run_messages": True,
+    "on_close": True,
     "probe": "nonce-v1",
 }
 REPLY_MAX = 19000
@@ -517,11 +518,30 @@ def profile_of(env: dict[str, str]) -> str:
     return m.group(1) if m else "default"
 
 
-def session_link(session_id: str, profile: str, host: str | None = None) -> str:
-    """`iris://session/<session id>?profile=<profile>` (with `host=<host>` when known): opens
-    the session directly in Iris. The board shows it only when Slate's `SLATE_LINK_SCHEMES`
-    lists `iris`; otherwise the server refuses the url and the thread is kept by ref alone."""
+_LINK_PLACEHOLDER = re.compile(r"\{(id|profile|host)\}")
+
+
+def session_link(
+    session_id: str,
+    profile: str,
+    host: str | None = None,
+    *,
+    template: str | None = None,
+) -> str:
+    """Build a session deep link. When `template` is set, substitute URL-encoded `{id}`,
+    `{profile}` and `{host}` placeholders. Otherwise build
+    `iris://session/<session id>?profile=<profile>` (with `host=<host>` when known). The board
+    shows the link only when Slate's `SLATE_LINK_SCHEMES` allows its scheme; otherwise the
+    server refuses the url and the thread is kept by ref alone."""
     from urllib.parse import quote, urlencode
+
+    if template:
+        values = {
+            "id": quote(session_id, safe=""),
+            "profile": quote(profile, safe=""),
+            "host": quote(host or "", safe=""),
+        }
+        return _LINK_PLACEHOLDER.sub(lambda m: values[m.group(1)], template)
 
     params: list[tuple[str, str]] = []
     if host:
@@ -533,12 +553,49 @@ def session_link(session_id: str, profile: str, host: str | None = None) -> str:
 
 
 def thread_ref(session_id: str, env: dict[str, str]) -> dict[str, str]:
-    """Keep the portable session ref; Iris deep links require explicit server/operator opt-in."""
+    """Keep the portable session ref; session deep links require explicit operator opt-in."""
     out = {"ref": session_id}
-    if (env.get("HERMES_SESSION_LINK") or "0").strip().lower() in ("1", "true", "yes", "on"):
+    template = (env.get("HERMES_SESSION_URL_TEMPLATE") or "").strip()
+    link_on = (env.get("HERMES_SESSION_LINK") or "0").strip().lower() in ("1", "true", "yes", "on")
+    if template or link_on:
         host = (env.get("HERMES_HOST") or "").strip() or None
-        out["url"] = session_link(session_id, profile_of(env), host=host)
+        out["url"] = session_link(session_id, profile_of(env), host=host, template=template or None)
     return out
+
+
+def archive_on_close(env: dict[str, str]) -> bool:
+    return (env.get("HERMES_ARCHIVE_ON_CLOSE") or "0").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+def set_session_archived(hermes: httpx.Client, session_id: str, archived: bool) -> bool:
+    """Archive or unarchive a Hermes session (`PATCH /api/sessions/{id}`). 404 returns False."""
+    r = hermes.patch(f"/api/sessions/{session_id}", json={"archived": archived})
+    if r.status_code == 404:
+        return False
+    r.raise_for_status()
+    return True
+
+
+def handle_item_closed(
+    task: dict[str, Any], env: dict[str, str], *, hermes: httpx.Client
+) -> dict[str, Any]:
+    """Archive the card's Hermes session when `HERMES_ARCHIVE_ON_CLOSE=1`."""
+    if not archive_on_close(env):
+        return {"ok": True, "archived": False, "reason": "disabled"}
+    session_id = (task.get("thread") or {}).get("ref")
+    if not isinstance(session_id, str) or not session_id.strip():
+        return {"ok": True, "archived": False, "reason": "no_thread"}
+    sid = session_id.strip()
+    try:
+        archived = set_session_archived(hermes, sid, True)
+    except httpx.HTTPError as e:
+        return {"ok": False, "archived": False, "error": str(e)}
+    return {"ok": True, "archived": archived, "session_id": sid}
 
 
 # Seconds between attempts to reach a gateway that refuses connections (about 3 minutes in all):
@@ -1773,6 +1830,8 @@ def run(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
 ) -> dict[str, Any]:
+    if task.get("kind") == "item_closed":
+        return handle_item_closed(task, env, hermes=hermes)
     turn = task.get("chat") if isinstance(task.get("chat"), dict) else task.get("doc")
     if not task.get("item") and isinstance(turn, dict):
         return run_chat(
@@ -1874,6 +1933,10 @@ def run(
                 session_id = create_session(
                     hermes, session_title(title, item_id), cwd=env.get("HERMES_CWD")
                 )
+            elif archive_on_close(env):
+                # A closed card was reopened: bring its archived session back to active.
+                with suppress(httpx.HTTPError):
+                    set_session_archived(hermes, session_id, False)
             break
         except (httpx.HTTPError, RuntimeError) as e:
             if isinstance(e, httpx.TransportError) and delays:

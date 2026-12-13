@@ -119,6 +119,7 @@ import errno
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -596,6 +597,8 @@ class Runner:
         self._admission_closed = False
         self._no_activity = False  # set once a server answers that it has no live activity
         self._no_approval = False  # set once a server answers that it has no live approval endpoint
+        self._on_close: bool | None = None
+        self._caps_lock = threading.Lock()
 
     # --- HTTP -------------------------------------------------------------------------------
 
@@ -1523,6 +1526,78 @@ class Runner:
                 return
             self._start_worker(item_id)
 
+    def _command_argv(self) -> list[str]:
+        parts = shlex.split(self.command, posix=os.name != "nt")
+        if os.name == "nt":
+            return [p[1:-1] if len(p) >= 2 and p[0] == p[-1] == '"' else p for p in parts]
+        return parts
+
+    def _supports_on_close(self) -> bool:
+        with self._caps_lock:
+            if self._on_close is not None:
+                return self._on_close
+            base = os.environ if self.env is None else self.env
+            env = {k: v for k, v in base.items() if not k.upper().startswith("SLATE_TOKEN")}
+            try:
+                argv = self._command_argv()
+                if not argv:
+                    self._on_close = False
+                    return False
+                proc = subprocess.run(
+                    [*argv, "--capabilities"],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    env=env,
+                    cwd=self.cwd,
+                    timeout=15,
+                )
+                caps = json.loads(proc.stdout) if proc.returncode == 0 else None
+                self._on_close = isinstance(caps, dict) and caps.get("on_close") is True
+            except (OSError, ValueError, subprocess.SubprocessError):
+                self._on_close = False
+            return self._on_close
+
+    def _notify_closed(self, item_id: str, data: dict[str, Any]) -> None:
+        if not _SAFE_ID.fullmatch(item_id) or not self._supports_on_close():
+            return
+        base = os.environ if self.env is None else self.env
+        env = {
+            **{k: v for k, v in base.items() if not k.upper().startswith("SLATE_TOKEN")},
+            "SLATE_URL": self.url,
+            "SLATE_TOKEN": self.token,
+            "SLATE_ITEM_ID": item_id,
+            "SLATE_EVENT": "closed",
+        }
+        payload = {
+            "kind": "item_closed",
+            "item_id": item_id,
+            "type": data.get("type"),
+            "thread": data.get("thread"),
+        }
+        try:
+            argv = self._command_argv()
+            if not argv:
+                return
+            proc = subprocess.run(
+                argv,
+                input=json.dumps(payload),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=env,
+                cwd=self.cwd,
+                timeout=30,
+            )
+            if proc.returncode != 0:
+                tail = _tail(proc.stderr or proc.stdout)
+                self.log(f"on_close for {item_id} exited {proc.returncode}: {tail}")
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            self.log(f"on_close for {item_id} failed: {e}")
+
     def on_message(self, msg: dict[str, Any]) -> None:
         if msg.get("event") == "ready":
             # The live subscription is established. Refill after this boundary so work
@@ -1546,6 +1621,19 @@ class Runner:
             control = self._control.get((msg.get("data") or {}).get("item_id"))
             if control is not None:
                 control["kick"].set()
+        if msg.get("event") == "closed":
+            data = msg.get("data") or {}
+            item_id = data.get("item_id")
+            thread = data.get("thread")
+            if (
+                isinstance(item_id, str)
+                and isinstance(thread, dict)
+                and thread.get("ref")
+                and not self.stopping.is_set()
+            ):
+                threading.Thread(
+                    target=self._notify_closed, args=(item_id, data), daemon=True
+                ).start()
         self.save_cursor(msg.get("id"))
 
     def stream(self) -> Any:

@@ -29,8 +29,8 @@ from slate.api.events import (
 )
 from slate.api.items import parse_fields
 from slate.api.schemas import ItemOut
-from slate.models import Account, Item
-from slate.service import access, checkin, item_cache, items, lists, work
+from slate.models import Account, Item, Status
+from slate.service import access, checkin, item_cache, items, lists, reports, work
 
 router = APIRouter(tags=["checkin"])
 
@@ -167,11 +167,28 @@ async def get_checkin(
 # --- the agent stream ----------------------------------------------------------------------
 
 
+CLOSE_TYPES = frozenset({"item.status_changed", "item.archived", "item.trashed"})
+
+
+def _is_closed_event(session: Any, payload: dict[str, Any]) -> bool:
+    kind = payload["type"]
+    if kind in ("item.archived", "item.trashed"):
+        return True
+    if kind == "item.status_changed":
+        after = payload.get("after")
+        if isinstance(after, str):
+            status = session.get(Status, after)
+            return status is not None and status.kind in lists.CLOSED_KINDS
+    return False
+
+
 def _judge(
     gate: access.EventGate, me: Any, pool: bool, payload: dict[str, Any], hinted: set[str]
 ) -> list[ServerSentEvent]:
     """What one visible event means for this agent: a `news` message (it concerns you, with
-    `why`), a `work` hint (a task you could take with /work/next is free now), both or none."""
+    `why`), a `work` hint (a task you could take with /work/next is free now), a `control`
+    nudge (a live run got a message or Stop), a `closed` hint (a task with a saved thread
+    just closed, archived or was trashed), or none."""
     own = payload.get("actor_id") == me.id
     # Run now pressed by the agent's own account (another of its sessions, say a desktop chat
     # filing a card for its runner) still wakes the runner: nothing else would start it.
@@ -187,7 +204,13 @@ def _judge(
             and after_raw.get("expired") is True  # not a runner giving back a live grant
         )
     )
-    if own and not self_wake and payload["type"] not in ("item.reminder", "account.digest"):
+    close_candidate = payload["type"] in CLOSE_TYPES
+    if (
+        own
+        and not self_wake
+        and not close_candidate
+        and payload["type"] not in ("item.reminder", "account.digest")
+    ):
         return []
     out: list[ServerSentEvent] = []
     item_id = payload.get("item_id")
@@ -303,6 +326,20 @@ def _judge(
                 if after.get("reply"):
                     hint["reply"] = True
             out.append(_message("work", hint))
+        if item_id and close_candidate and _is_closed_event(session, payload):
+            thread = reports.thread_of(session, item_id, me.id)
+            if thread is not None:
+                out.append(
+                    _message(
+                        "closed",
+                        {
+                            "id": payload["id"],
+                            "item_id": item_id,
+                            "type": payload["type"],
+                            "thread": thread,
+                        },
+                    )
+                )
     return out
 
 
@@ -348,7 +385,7 @@ async def checkin_stream(
     ] = False,
     last_event_id: Annotated[str | None, Header(pattern=CURSOR_PATTERN)] = None,
 ) -> EventSourceResponse:
-    """Your check-in, pushed live: react instead of polling. Three SSE event names, all with
+    """Your check-in, pushed live: react instead of polling. Four SSE event names, all with
     `id` = the event id (your resume cursor; EventSource resends it as `Last-Event-ID`):
     `news` = an event that concerns you (the `/checkin` news shape, with `why`); `work` = a
     task you could take with `POST /work/next` just became free (`{id, item_id, type}`: it
@@ -359,7 +396,9 @@ async def checkin_stream(
     queued}`: take it with `POST /work/next {doc_id, thread_id}`); `control` = something for
     a task you are working on now (`{id, item_id, type}`: `comment.assigned` is a new message
     for the run, `item.stop_requested` is Stop): heartbeat that task now and read `messages`
-    and `stop` from the answer. With `since` or
+    and `stop` from the answer; `closed` = a task that carries a saved `thread` for you just
+    moved to a closed status, was archived, or was trashed (`{id, item_id, type, thread}`),
+    whether you or someone else closed it. With `since` or
     `Last-Event-ID` it first replays what you missed; a `: ready` comment marks the switch to
     live. Token in the `Authorization` header (or `?token=`); you only hear about lists you can
     see."""
