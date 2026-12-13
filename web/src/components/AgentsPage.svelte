@@ -20,6 +20,8 @@
   import AgentManage from './agents/AgentManage.svelte';
   import AgentWake from './agents/AgentWake.svelte';
   import AgentConnections from './agents/AgentConnections.svelte';
+  import { agentReadiness } from '../lib/agent-readiness';
+  import { connections } from '../lib/connection-data.svelte';
   import { canManageConnections } from '../lib/connections';
   import ConnectAgent from './agents/ConnectAgent.svelte';
 
@@ -29,7 +31,7 @@
   }
 
   let only = $state<string | null>(null); // filter the feed to one agent
-  let connect = $state<{ preset: string | null } | null>(null); // the Connect dialog
+  let connect = $state<{ preset: string | null; intent?: 'local' | 'mcp' | 'manual' | null } | null>(null); // the Connect dialog
   let managing = $state<string | null>(null); // the agent whose usage and tokens are open
   const admin = $derived(canManageConnections(board.me));
   const privatePresence = $derived(!!board.me?.access && !board.me.access.all);
@@ -126,7 +128,7 @@
       <p class="muted">Who is around, what each one is on, and everything they did, live.</p>
     </div>
     {#if admin}
-      <button class="primary connect" onclick={() => (connect = { preset: null })}>
+      <button class="primary connect" onclick={() => (connect = { preset: null, intent: null })}>
         <Icon name="plus" size={14} /> Add my agent
       </button>
     {/if}
@@ -136,7 +138,7 @@
       <div class="stat" class:warn={blocked > 0}><b>{blocked}</b><span>blocked</span></div>
       <div class="stat" class:note={review > 0}><b>{review}</b><span>to review</span></div>
       {#if median != null}
-        <div class="stat" title="Median server time per request since Slate started (GET /api/v1/stats)">
+        <div class="stat" title="Median server time per request since Slate started">
           <b>{median.toFixed(1)}<small> ms</small></b><span>API median</span>
         </div>
       {/if}
@@ -159,48 +161,55 @@
               {:else}
                 An admin connects agents from this page.
               {/if}
-              Agents report progress with <code>POST /items/&lbrace;id&rbrace;/report</code> or the MCP
-              <code>slate_item report</code> action; it shows here and on the card.
+              When an agent reports progress on a task, its status appears here and on the task card.
             </p>
             {#if admin}
-              <button class="primary" onclick={() => (connect = { preset: null })}>Add my agent</button>
+              <button class="primary" onclick={() => (connect = { preset: null, intent: null })}>Add my agent</button>
             {/if}
           </div>
         {/if}
         {#each agents.agents as a (a.account.id)}
           {@const p = presence(a)}
           {@const open = managing === a.account.id}
+          {@const allowed = admin || board.me?.account.id === a.account.id}
+          {@const readiness = agentReadiness(a, connections.byAccount[a.account.id], board.now, { allowed })}
           <article class="agent" class:on={p.tone === 'on'} class:picked={only === a.account.id} class:wide={open}>
             <header>
               <span class="avatar" aria-hidden="true"><Icon name="robot" size={18} /><span class="presence {p.tone}"></span></span>
               <span class="names">
                 <b>{a.account.display_name}</b>
                 <span class="muted">@{a.account.handle}</span>
+                <span class="status-pill tone-{readiness.tone}">{readiness.badge}</span>
               </span>
-              <button
-                class="ghost filter"
-                aria-pressed={only === a.account.id}
-                title="Show only this agent in the feed"
-                onclick={() => (only = only === a.account.id ? null : a.account.id)}
-                >{only === a.account.id ? 'All' : 'Feed'}</button
-              >
-              {#if admin || board.me?.account.id === a.account.id}
+              <span class="card-actions">
                 <button
                   class="ghost filter"
-                  aria-expanded={open}
-                  title="Usage and tokens"
-                  onclick={() => (managing = open ? null : a.account.id)}>{open ? 'Close' : 'Manage'}</button
+                  aria-pressed={only === a.account.id}
+                  title="Show only this agent in the feed"
+                  onclick={() => (only = only === a.account.id ? null : a.account.id)}
+                  >{only === a.account.id ? 'All' : 'Feed'}</button
                 >
-              {/if}
+                {#if allowed}
+                  <button
+                    class="ghost filter"
+                    aria-expanded={open}
+                    title="Usage and tokens"
+                    onclick={() => (managing = open ? null : a.account.id)}>{open ? 'Close' : 'Manage'}</button
+                  >
+                {/if}
+              </span>
             </header>
-            <p class="seen muted">{p.text}{#if a.live_streams > 1} · {a.live_streams} streams{/if}</p>
-            <div class="chips">
+            <div class="meta-row">
+              <span class="seen muted">{p.text}{#if a.live_streams > 1} · {a.live_streams} streams{/if}</span>
               <span class="chip" title="Open items assigned">{a.open_assigned} assigned</span>
               <span class="chip" title="Changes in the last 24 hours">{a.events_24h} change{a.events_24h === 1 ? '' : 's'} / 24 h</span>
               {#if a.throttled}
                 <span class="chip warn" title="Requests refused by the rate limit since Slate started"
                   >{a.throttled} throttled</span
                 >
+              {/if}
+              {#if !a.working.length}
+                <span class="idle muted">Not on anything right now.</span>
               {/if}
             </div>
             {#if a.working.length}
@@ -218,18 +227,26 @@
                   </li>
                 {/each}
               </ul>
-            {:else}
-              <p class="idle muted">Not on anything right now.</p>
             {/if}
             {#if a.account.kind === 'agent'}
-              <AgentConnections entry={a} {admin} onconnect={() => (connect = { preset: a.account.id })} />
-              {#if !privatePresence}<AgentWake account={a.account} wake={a.wake ?? 'push'} {admin} onchange={() => void agents.load()} />{/if}
+              <AgentConnections
+                entry={a}
+                {admin}
+                {readiness}
+                onconnect={() => (connect = { preset: a.account.id, intent: 'local' })}
+              >
+                {#snippet delivery()}
+                  {#if !privatePresence}
+                    <AgentWake account={a.account} wake={a.wake ?? 'push'} {admin} onchange={() => void agents.load()} />
+                  {/if}
+                {/snippet}
+              </AgentConnections>
             {/if}
             {#if open}
               <AgentManage
                 account={a.account}
                 {admin}
-                onnewtoken={() => (connect = { preset: a.account.id })}
+                onnewtoken={() => (connect = { preset: a.account.id, intent: 'mcp' })}
                 ondisabled={() => {
                   managing = null;
                   void agents.load();
@@ -299,7 +316,7 @@
                   <button class="link item" onclick={() => board.open(ev.item_id!)}>{t}</button>
                 {/if}
                 {#if ev.source === 'mcp'}<span class="src">MCP</span>{/if}
-                {#if ev.session_ref}<span class="src" title="session_ref">{ev.session_ref}</span>{/if}
+                {#if ev.session_ref}<span class="src" title="Session reference">{ev.session_ref}</span>{/if}
               </span>
             </li>
           {/each}
@@ -314,6 +331,7 @@
   <ConnectAgent
     agents={agents.agents.map((a) => a.account)}
     preset={connect.preset}
+    intent={connect.intent ?? null}
     onclose={() => {
       connect = null;
       void agents.load();
@@ -379,21 +397,22 @@
   }
   .ag-body {
     display: grid;
-    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1.45fr) minmax(280px, 360px);
     gap: 20px;
     align-items: start;
   }
   .roster {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    display: flex;
+    flex-direction: column;
     gap: 12px;
+    min-width: 0;
   }
   .agent,
   .empty {
     border: 1px solid var(--line);
     border-radius: 12px;
     background: var(--card);
-    padding: 12px 14px;
+    padding: 16px 18px;
     min-width: 0;
   }
   .empty {
@@ -420,15 +439,17 @@
   }
   .agent header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
+    justify-content: space-between;
+    gap: 10px 12px;
   }
   .avatar {
     position: relative;
     display: grid;
     place-items: center;
-    width: 34px;
-    height: 34px;
+    width: 38px;
+    height: 38px;
     border-radius: 50%;
     background: var(--accent-soft);
     color: var(--accent-ink);
@@ -458,33 +479,71 @@
   }
   .names {
     display: flex;
-    flex-direction: column;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
     min-width: 0;
-    flex: 1;
+    flex: 1 1 220px;
   }
-  .names b,
-  .names span {
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .names b {
+    font-size: 15px;
+  }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 10px;
+    border-radius: var(--radius-pill);
+    font-size: 12px;
+    font-weight: 500;
     white-space: nowrap;
+    border: 1px solid var(--line);
+    background: var(--chip);
+    color: var(--muted);
+  }
+  .status-pill.tone-ready {
+    background: color-mix(in srgb, var(--success) 14%, transparent);
+    border-color: color-mix(in srgb, var(--success) 35%, transparent);
+    color: var(--done-ink);
+  }
+  .status-pill.tone-warn {
+    background: color-mix(in srgb, var(--warning) 14%, transparent);
+    border-color: color-mix(in srgb, var(--warning) 35%, transparent);
+    color: var(--today-ink);
+  }
+  .status-pill.tone-danger {
+    background: color-mix(in srgb, var(--danger) 14%, transparent);
+    border-color: color-mix(in srgb, var(--danger) 35%, transparent);
+    color: var(--danger-ink);
+  }
+  .card-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    margin-left: auto;
+    flex: none;
   }
   .filter {
-    font-size: 12px;
+    font-size: 13px;
+    white-space: nowrap;
   }
-  .seen {
-    margin: 8px 0 6px;
-    font-size: 12px;
-  }
-  .chips {
+  .meta-row {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    align-items: center;
+    gap: 6px 10px;
+    margin-top: 10px;
+    font-size: 13px;
+  }
+  .seen {
+    margin: 0;
+    font-size: 13px;
   }
   .chip {
     font-size: 12px;
-    padding: 2px 8px;
-    border-radius: 999px;
+    padding: 2px 10px;
+    border-radius: var(--radius-pill);
     background: var(--chip);
+    white-space: nowrap;
   }
   .chip.warn {
     background: color-mix(in srgb, var(--danger) 18%, transparent);
@@ -578,8 +637,8 @@
     background: var(--tone);
   }
   .idle {
-    margin: 10px 0 0;
-    font-size: 12px;
+    margin: 0;
+    font-size: 13px;
   }
   .people {
     grid-column: 1 / -1;

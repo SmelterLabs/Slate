@@ -15,19 +15,21 @@
   let {
     agents,
     preset = null,
+    intent = null,
     onclose,
     oncreated,
   }: {
     agents: Account[];
     preset?: string | null;
+    intent?: 'local' | 'mcp' | 'manual' | null;
     onclose: () => void;
     oncreated: () => void;
   } = $props();
 
   // The dialog opens on a preset and then belongs to the person: read the props once.
-  const start = untrack(() => ({ preset, first: agents[0]?.id ?? '' }));
+  const start = untrack(() => ({ preset, intent, first: agents[0]?.id ?? '' }));
   let mode = $state<'new' | 'existing'>(start.preset ? 'existing' : 'new');
-  let method = $state<'local' | 'mcp' | 'manual' | null>(null);
+  let method = $state<'local' | 'mcp' | 'manual' | null>(start.intent ?? null);
   let createdAccount = $state<Account | null>(null);
   let pairing = $state<Pairing | null>(null);
   let manualDone = $state(false);
@@ -185,13 +187,17 @@
   {#if !canManageConnections(board.me)}
     <p role="status">An account manager must connect agents. Your access does not allow this.</p>
   {:else if pairing}
-    <PairingSetup initial={pairing} onnew={async () => {
-      const next = await post<Pairing>('/agent-connections/pairings', {
-        account_id: pairing!.connection.account_id, label: label.trim() || 'My computer', list_ids: reachLists,
-      });
-      pairing = next;
-      return next;
-    }} />
+    <PairingSetup
+      initial={pairing}
+      onnew={async () => {
+        const next = await post<Pairing>('/agent-connections/pairings', {
+          account_id: pairing!.connection.account_id, label: label.trim() || 'My computer', list_ids: reachLists,
+        });
+        pairing = next;
+        return next;
+      }}
+      onswitched={() => oncreated()}
+    />
     <div class="inline end"><button class="primary" onclick={onclose}>Done</button></div>
   {:else if manualDone}
     <section class="ca-done" aria-label="Manual agent added">
@@ -345,7 +351,7 @@
       {#if error}<p class="bad" role="alert">{error}</p>{/if}
       <div class="inline end">
         <button type="button" class="secondary" onclick={onclose}>Cancel</button>
-        <button class="primary" disabled={!canSubmit}>{busy ? 'Creating…' : method === 'local' ? 'Create connection code' : method === 'manual' ? 'Add agent' : 'Create token'}</button>
+        <button class="primary" disabled={!canSubmit}>{busy ? 'Saving…' : method === 'local' ? 'Create connection code' : method === 'manual' ? (mode === 'existing' ? 'Save' : 'Add agent') : 'Create token'}</button>
       </div>
       {/if}
     </form>
@@ -381,9 +387,8 @@
         </div>
       {/if}
       <p class="muted small">
-        For the MCP work loop, start with <code>slate_work next</code> and set <code>kinds</code> to
-        <code>["task"]</code> for cards. An interactive session can claim a card with <code>slate_item report</code>.
-        For REST check-in, use <code>GET /api/v1/checkin</code>. See <code>docs/agents/quickstart.md</code>.
+        Paste the setup snippet above into your agent app. Once connected, your agent can check for assigned tasks,
+        claim cards, and report progress automatically.
       </p>
       <div class="inline end"><button class="primary" onclick={onclose}>Done</button></div>
     </section>

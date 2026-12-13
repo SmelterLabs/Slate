@@ -351,6 +351,71 @@ const RUN_ENDS: Record<string, string> = {
   release: 'gave this up',
 };
 
+/** Plain-English label for an internal event key (used in agent usage summaries). */
+const EVENT_TYPE_LABELS: Record<string, string> = {
+  'item.created': 'created tasks',
+  'item.updated': 'updated tasks',
+  'item.moved': 'moved tasks',
+  'item.status_changed': 'status changes',
+  'item.assigned': 'assignments',
+  'item.archived': 'archived tasks',
+  'item.unarchived': 'restored tasks',
+  'item.deleted': 'deleted tasks',
+  'item.trashed': 'trashed tasks',
+  'item.restored': 'restored tasks',
+  'item.purged': 'permanently deleted tasks',
+  'item.split': 'split tasks',
+  'item.commented': 'comments',
+  'item.mentioned': 'mentions',
+  'item.watched': 'watched tasks',
+  'item.unwatched': 'unwatched tasks',
+  'item.reported': 'progress reports',
+  'item.work_started': 'started runs',
+  'item.work_finished': 'finished runs',
+  'item.run_requested': 'run requests',
+  'item.run_failed': 'failed runs',
+  'item.stalled': 'stalled runs',
+  'item.stop_requested': 'stop requests',
+  'item.approval_decided': 'command approvals',
+  'item.linked': 'task links',
+  'item.unlinked': 'removed task links',
+  'item.blocked': 'blocked tasks',
+  'item.unblocked': 'unblocked tasks',
+  'item.attachment_added': 'file attachments',
+  'item.attachment_removed': 'removed attachments',
+  'item.reminder_set': 'reminders set',
+  'item.reminder_removed': 'reminders removed',
+  'item.reminder': 'reminders sent',
+  'item.unparked': 'unparked tasks',
+  'comment.assigned': 'questions asked',
+  'comment.resolved': 'questions resolved',
+  'comment.deleted': 'deleted comments',
+  'comment.seen': 'comments read',
+  'message.posted': 'chat messages',
+  'message.edited': 'edited messages',
+  'message.mentioned_agent': 'chat mentions',
+  'message.agent_turn': 'chat replies',
+  'doc.created': 'created pages',
+  'doc.updated': 'edited pages',
+  'doc.mentioned': 'page mentions',
+  'checklist.created': 'created checklists',
+  'checklist.deleted': 'deleted checklists',
+  'checklist.updated': 'updated checklists',
+  'checklist.entry_added': 'checklist items added',
+  'checklist.entry_removed': 'checklist items removed',
+  'checklist.entry_checked': 'checklist items checked',
+  'checklist.entry_unchecked': 'checklist items unchecked',
+  'checklist.entry_updated': 'checklist items updated',
+  'account.created': 'account setup',
+  'account.updated': 'account updates',
+};
+
+export function eventTypeLabel(type: string): string {
+  if (EVENT_TYPE_LABELS[type]) return EVENT_TYPE_LABELS[type];
+  const [, action] = type.split('.', 2);
+  return (action ?? type).replace(/_/g, ' ');
+}
+
 export function describe(ev: SlateEvent, ctx: HistoryContext): string {
   const who = ctx.name(ev.actor_id) ?? 'Someone';
   return `${who} ${verb(ev, ctx)} · ${ago(ev.at, ctx.now)} ${SOURCES[ev.source] ?? ''}`.trim();

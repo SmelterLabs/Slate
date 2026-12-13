@@ -2,7 +2,7 @@ import { api, ApiError, get } from './api';
 import type { AgentConnection } from './connections';
 import type { SlateEvent } from './types';
 
-interface ConnectionData { rows: AgentConnection[]; loaded: boolean; error: string | null }
+export interface ConnectionData { rows: AgentConnection[]; loaded: boolean; error: string | null }
 
 /** Initial fetch + the board's existing SSE stream. No network timer. */
 class Connections {

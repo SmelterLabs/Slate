@@ -104,6 +104,8 @@ test('mocked pairing: least privilege, no ready on create, SSE health, revoke re
   c.state = 'ready'; c.verified_at = c.last_seen_at = new Date().toISOString();
   await emit(page, c.account_id);
   await expect(dialog.getByText('Ready', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Switch to local connection', exact: true }).click();
+  await expect(dialog).toContainText('Delivery mode is set to local connection');
   await dialog.getByRole('button', { name: 'Done', exact: true }).click();
   const card = page.locator('article.agent', { hasText: 'Local Test Agent' });
   await card.getByRole('button', { name: 'Connections', exact: true }).click();
@@ -184,11 +186,20 @@ test('existing agent manual choice changes delivery, does not mint credentials o
   await dialog.getByRole('radio', { name: 'Existing agent', exact: true }).check();
   await dialog.getByRole('combobox', { name: 'Agent', exact: true }).selectOption({ label: 'Existing Test Agent (@existing-test-agent)' });
   await expect(dialog.getByRole('checkbox')).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: 'Add agent', exact: true })).toBeEnabled();
-  await dialog.getByRole('button', { name: 'Add agent', exact: true }).click();
+  await expect(dialog.getByRole('group', { name: 'Selected lists' })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
   await dialog.getByRole('button', { name: 'Done', exact: true }).click();
   const card = page.locator('article.agent', { has: page.locator('.names b', { hasText: /^Existing Test Agent$/ }) });
   await expect(card.getByLabel('How Existing Test Agent is woken')).toHaveValue('manual');
+  // Entry points preserve user intent: Set up connection -> local, New token -> mcp.
+  await card.getByRole('button', { name: 'Set up connection', exact: true }).click();
+  await expect(dialog.getByRole('radio', { name: 'Let Slate start my agent', exact: true })).toBeChecked();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await card.getByRole('button', { name: 'Manage', exact: true }).click();
+  await card.getByRole('button', { name: 'New token', exact: true }).click();
+  await expect(dialog.getByRole('radio', { name: 'Let my agent use Slate', exact: true })).toBeChecked();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
   expect(writes).toBe(0); expect(state.creates).toBe(0);
 });
 

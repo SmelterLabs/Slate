@@ -1,21 +1,25 @@
 <script lang="ts">
+  import { patch } from '../../lib/api';
   import { fullStamp } from '../../lib/format';
   import { onMount, untrack } from 'svelte';
   import { connections } from '../../lib/connection-data.svelte';
   import { connectionCommand, connectionStatus, pairingExpired, type Pairing } from '../../lib/connections';
   import { board } from '../../lib/store.svelte';
 
-  let { initial, onnew }: { initial: Pairing; onnew: () => Promise<Pairing> } = $props();
+  let { initial, onnew, onswitched }: { initial: Pairing; onnew: () => Promise<Pairing>; onswitched?: () => void } = $props();
   let now = $state(new Date());
   let show = $state(false);
   let copied = $state(false);
   let busy = $state(false);
+  let switching = $state(false);
+  let switched = $state(false);
   let error = $state<string | null>(null);
   const data = $derived(connections.byAccount[initial.connection.account_id]);
   const row = $derived(data?.rows.find((c) => c.id === initial.connection.id) ?? initial.connection);
   const status = $derived(connectionStatus({ ...row, expires_at: initial.expires_at }, now));
   const expired = $derived(pairingExpired(initial.expires_at, now));
   const waiting = $derived(row.state === 'waiting' && !expired);
+  const isLocalWake = $derived(switched || board.accounts[initial.connection.account_id]?.wake === 'push');
   const command = connectionCommand(location.origin);
 
   $effect(() => {
@@ -37,6 +41,20 @@
     catch (e) { error = e instanceof Error ? e.message : 'Could not create a code. Try again.'; }
     finally { busy = false; }
   }
+  async function switchToLocal() {
+    switching = true; error = null;
+    try {
+      await patch(`/accounts/${initial.connection.account_id}`, { wake: 'push' });
+      const known = board.accounts[initial.connection.account_id];
+      if (known) known.wake = 'push';
+      switched = true;
+      onswitched?.();
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Could not switch delivery mode. Try again.';
+    } finally {
+      switching = false;
+    }
+  }
 </script>
 
 <section class="pairing" aria-label="Connect your computer">
@@ -48,7 +66,7 @@
     <ol>
       <li>
         <b>On the computer where your agent will run</b>
-        <p>Install the connection client by following <span class="mono">clients/python/README.md</span> in the Slate repository, using the release that matches your server.</p>
+        <p>Install the Slate connection client on that computer using the release that matches your server.</p>
         <p>This connects an existing agent. It does not install a model, and provider keys stay on your computer—not in Slate.</p>
       </li>
       <li>
@@ -70,7 +88,16 @@
       <li><b>Finish the terminal setup and run its agent test</b><p>Choose your runtime, profile and project folder there. A token alone is not a successful agent test. Keep the connection running to receive tasks.</p></li>
     </ol>
   {:else if row.state !== 'waiting' && row.state !== 'revoked'}
-    <p>Continue on the agent’s computer. Run its connection test and keep the connection running. After a successful test, choose “A local connection” under “How tasks reach it” on the agent card to allow Slate to send tasks.</p>
+    <p>Continue on the agent’s computer. Run its connection test and keep the connection running so Slate can send tasks.</p>
+    {#if isLocalWake}
+      <p role="status">Delivery mode is set to local connection. Slate can send tasks to this computer.</p>
+    {:else}
+      <div>
+        <button class="secondary" disabled={switching} onclick={() => void switchToLocal()}>
+          {switching ? 'Switching…' : 'Switch to local connection'}
+        </button>
+      </div>
+    {/if}
   {/if}
   {#if copied}<p role="status">Copied</p>{/if}
   {#if error}<p class="bad" role="alert">{error}</p>{/if}
