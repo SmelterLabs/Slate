@@ -4,6 +4,7 @@
   // of the button's box (moved under <body>), so no column, table cell or task window can clip
   // or cover it; it flips up near the bottom.
   import type { Snippet } from 'svelte';
+  import { popover } from '../lib/popover';
 
   let {
     label,
@@ -26,6 +27,7 @@
   } = $props();
 
   let root = $state<HTMLElement>();
+  let trigger = $state<HTMLButtonElement>();
   let panel = $state<HTMLElement>();
   let pos = $state<{ top: number; left: number } | null>(null);
 
@@ -43,11 +45,6 @@
     pos = { top, left: Math.max(8, Math.min(want, window.innerWidth - p.width - 8)) };
   });
 
-  function outside(e: MouseEvent) {
-    const t = e.target as Node;
-    if (open && root && !root.contains(t) && !panel?.contains(t)) open = false;
-  }
-
   // A floating panel lives under <body>: a parent that is sticky (table cells), transformed or
   // translated (the task window), or clips its overflow would otherwise trap it, so it drew
   // behind later rows or off the window. Out there its clicks no longer pass through the card.
@@ -56,22 +53,13 @@
     document.body.appendChild(node);
     return { destroy: () => node.remove() };
   }
-  function key(e: KeyboardEvent) {
-    if (open && e.key === 'Escape') {
-      e.stopPropagation();
-      open = false;
-    }
-  }
 </script>
-
-<svelte:document onmousedown={outside} />
-<!-- Capture: Escape closes this panel only, before the board-wide Escape (App) clears a selection. -->
-<svelte:window onkeydowncapture={key} />
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="dd" bind:this={root} onclick={(e) => e.stopPropagation()}>
   <button
     type="button"
+    bind:this={trigger}
     {id}
     class="dd-btn {cls}"
     class:on={open}
@@ -87,6 +75,7 @@
       class:floating={float}
       bind:this={panel}
       use:portal={float}
+      use:popover={{ close: () => (open = false), trigger, root, portal: float }}
       style:top={pos ? `${pos.top}px` : undefined}
       style:left={pos ? `${pos.left}px` : undefined}
       style:visibility={float && open && !pos && !window.matchMedia('(max-width: 760px)').matches

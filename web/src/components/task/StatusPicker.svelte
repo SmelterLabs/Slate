@@ -5,12 +5,14 @@
   import { board } from '../../lib/store.svelte';
   import type { ItemDetail, Status } from '../../lib/types';
   import { statusColor as colorOf, statusInk as inkOf } from '../../lib/activity';
+  import { popover } from '../../lib/popover';
   import Icon from '../Icon.svelte';
 
   let { item }: { item: ItemDetail } = $props();
 
   let open = $state(false);
   let root = $state<HTMLElement>();
+  let trigger = $state<HTMLButtonElement>();
   const list = $derived(board.lists[item.list_id]);
   const statuses = $derived([...(list?.statuses ?? [])].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)));
   const current = $derived(statuses.find((s) => s.id === item.status?.id) ?? item.status);
@@ -25,18 +27,13 @@
     open = false;
     if (s.id !== current?.id) void board.moveToStatus(item.id, s);
   }
-
-  function outside(e: MouseEvent) {
-    if (open && root && !root.contains(e.target as Node)) open = false;
-  }
 </script>
-
-<svelte:document onmousedown={outside} />
 
 <div class="status" bind:this={root}>
   <div class="pill" style="--c: {colorOf(current)}; --ink: {inkOf(current)}">
     <button
       class="name"
+      bind:this={trigger}
       aria-label="Status: {current?.name ?? 'none'}"
       aria-haspopup="listbox"
       aria-expanded={open}
@@ -60,7 +57,7 @@
     >
   {/if}
   {#if open}
-    <ul class="menu" role="listbox" aria-label="Statuses">
+    <ul class="menu" role="listbox" aria-label="Statuses" use:popover={{ close: () => (open = false), trigger, root }}>
       {#each statuses as s (s.id)}
         <li role="option" aria-selected={s.id === current?.id}>
           <!-- Each option is a whole pill in its status colour, like the button it lands on. -->

@@ -1,6 +1,8 @@
 <script lang="ts">
   // A card's ⋯ menu (also what right-click opens): the everyday moves without opening the task.
+  import { tick } from 'svelte';
   import { board } from '../lib/store.svelte';
+  import { pushDismissLayer } from '../lib/popover';
   import { priorityLong } from '../lib/priority';
   import type { Item } from '../lib/types';
   import { copyText } from '../lib/clipboard';
@@ -16,8 +18,21 @@
   let confirmArchive = $state(false);
   // The menu swaps its actions for the list picker; closing the menu swaps them back.
   let moving = $state(false);
+  let menuEl: HTMLElement | undefined = $state();
   $effect(() => {
     if (!open) moving = false;
+  });
+  $effect(() => {
+    if (!open || !moving) return;
+    return pushDismissLayer(
+      () => (moving = false),
+      () => {
+        void tick().then(() => {
+          const btn = menuEl?.querySelector<HTMLElement>('[data-move-trigger]') ?? menuEl?.querySelector<HTMLElement>('[role="menuitem"]');
+          btn?.focus({ preventScroll: true });
+        });
+      },
+    );
   });
   const days = $derived(quickDays(board.now));
   const closed = $derived(isClosed(item));
@@ -45,7 +60,7 @@
 
 <Dropdown float title="Task actions" cls="icon card-more" align="right" bind:open>
   {#snippet label()}<Icon name="more" size={16} />{/snippet}
-  <div class="menu card-menu" role="menu">
+  <div class="menu card-menu" role="menu" bind:this={menuEl}>
     {#if moving}
     <button role="menuitem" class="move-back" onclick={(e) => { e.stopPropagation(); moving = false; }}
       ><Icon name="chevronLeft" /> Move “{item.title}” to…</button
@@ -108,6 +123,7 @@
     {#if !item.parent_id}
       <button
         role="menuitem"
+        data-move-trigger
         onclick={(e) => {
           e.stopPropagation();
           moving = true;

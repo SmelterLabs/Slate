@@ -21,6 +21,8 @@
 // Something drawn over the dialog that is not one of these (a floated menu, a picker) keeps
 // its own keys: while focus is outside the dialog, Tab is left alone.
 
+import { hasOpenPopover } from './popover';
+
 export interface TrapOptions {
   /** False: Tab is not held inside (a non-modal window). Default true. */
   enabled?: boolean;
@@ -33,6 +35,55 @@ const FOCUSABLE =
 
 /** Open dialogs, the last one on top. */
 const open: HTMLElement[] = [];
+
+/** Portaled panels (e.g. floating dropdowns under <body>) owned by an open dialog. */
+const portals = new Map<HTMLElement, Set<HTMLElement>>();
+const regainers = new Map<HTMLElement, () => void>();
+
+function owns(dialog: HTMLElement, target: Element | null): boolean {
+  if (!target) return false;
+  if (dialog.contains(target)) return true;
+  const set = portals.get(dialog);
+  if (!set) return false;
+  for (const p of set) if (p.contains(target)) return true;
+  return false;
+}
+
+function activePortal(dialog: HTMLElement, active: Element | null): HTMLElement | null {
+  if (!active) return null;
+  const set = portals.get(dialog);
+  if (!set) return null;
+  for (const p of set) if (p.contains(active)) return p;
+  return null;
+}
+
+/**
+ * Register a portaled panel (such as a floating Dropdown under <body>) as belonging to the modal
+ * dialog that contains `owner` (typically its trigger button or root). Returns an unregister
+ * cleanup function.
+ */
+export function registerPortal(panel: HTMLElement, owner: HTMLElement | null | undefined): () => void {
+  if (!owner) return () => {};
+  let dialog: HTMLElement | undefined;
+  for (let i = open.length - 1; i >= 0; i--) {
+    if (owns(open[i], owner)) {
+      dialog = open[i];
+      break;
+    }
+  }
+  if (!dialog) return () => {};
+  let set = portals.get(dialog);
+  if (!set) {
+    set = new Set();
+    portals.set(dialog, set);
+  }
+  set.add(panel);
+  return () => {
+    set.delete(panel);
+    if (set.size === 0) portals.delete(dialog);
+    if (lost(document.activeElement)) regainers.get(dialog)?.();
+  };
+}
 
 // The last few elements that had focus, newest last. A dialog's own code (an autofocus, an
 // onMount) may move focus inside it before the trap starts, and a dialog opened from a menu item
@@ -151,6 +202,7 @@ export function trapFocus(node: HTMLElement, options: TrapOptions = {}) {
     resume = surviving();
     node.focus({ preventScroll: true });
   }
+  regainers.set(node, regain);
 
   // While focus moves from one control to the next, the page holds it for a moment, and the
   // blur handlers that run then may change the dialog (a box that closes when you leave it):
@@ -193,7 +245,7 @@ export function trapFocus(node: HTMLElement, options: TrapOptions = {}) {
   document.addEventListener('focus', onFocus, true);
 
   function escape(e: KeyboardEvent) {
-    if (!opts.onescape || e.defaultPrevented) return;
+    if (!opts.onescape || e.defaultPrevented || hasOpenPopover()) return;
     e.preventDefault();
     e.stopPropagation();
     opts.onescape();
@@ -206,8 +258,13 @@ export function trapFocus(node: HTMLElement, options: TrapOptions = {}) {
   function onKey(e: KeyboardEvent) {
     if (!top()) return;
     if (e.key === 'Tab' && modal()) {
-      cycle(node, e, resume ?? (lost(document.activeElement) ? surviving() : null));
-      resume = null;
+      const portal = activePortal(node, document.activeElement);
+      if (portal) {
+        cycle(portal, e, null);
+      } else {
+        cycle(node, e, resume ?? (lost(document.activeElement) ? surviving() : null));
+        resume = null;
+      }
     } else if (e.key === 'Escape') escape(e);
   }
 
@@ -225,7 +282,10 @@ export function trapFocus(node: HTMLElement, options: TrapOptions = {}) {
       const at = open.indexOf(node);
       if (at >= 0) open.splice(at, 1);
       const active = document.activeElement;
-      if (lost(active) || node.contains(active)) previous.find((el) => el.isConnected)?.focus({ preventScroll: true });
+      const owned = owns(node, active);
+      portals.delete(node);
+      regainers.delete(node);
+      if (lost(active) || owned) previous.find((el) => el.isConnected)?.focus({ preventScroll: true });
     },
   };
 }

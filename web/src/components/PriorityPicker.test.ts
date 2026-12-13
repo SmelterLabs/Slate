@@ -53,3 +53,39 @@ it('the task window field opens its own list of priorities', () => {
     target.remove();
   }
 });
+
+it('navigates inline priorities with arrow keys and closes only the picker on Escape', async () => {
+  const onchange = vi.fn();
+  const behind = vi.fn();
+  window.addEventListener('keydown', behind);
+  const target = document.createElement('div');
+  document.body.appendChild(target);
+  const app = mount(PriorityPicker, { target, props: { value: 'high', onchange } });
+  try {
+    const field = target.querySelector<HTMLButtonElement>('button[aria-label="Priority: High"]')!;
+    field.focus();
+    field.click();
+    flushSync();
+    await Promise.resolve();
+
+    const options = [...target.querySelectorAll<HTMLButtonElement>('[role="listbox"] [role="option"] button')];
+    expect(document.activeElement).toBe(options[1]); // High is selected
+
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(options[2]); // Normal
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(options[4]); // Clear
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(options[0]); // Urgent
+
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    flushSync();
+    expect(target.querySelector('[role="listbox"]')).toBeNull();
+    expect(document.activeElement).toBe(field);
+    expect(behind).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener('keydown', behind);
+    unmount(app);
+    target.remove();
+  }
+});
