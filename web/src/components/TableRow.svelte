@@ -56,15 +56,16 @@
     armed = true;
     menuOpen = true;
   }}
-  onmouseenter={() => {
+  onpointerenter={(e) => {
+    if (e.pointerType === 'touch') return;
     armed = true;
     board.focusId = item.id;
   }}
   onmouseleave={(e) => {
     if (board.focusId === item.id && !e.currentTarget.classList.contains('kb-focus')) board.focusId = null;
   }}
-  onfocusin={() => {
-    armed = true;
+  onfocusin={(e) => {
+    if (!(e.target as HTMLElement | null)?.closest?.('.dd')) armed = true;
     board.focusId = item.id;
   }}
 >
@@ -124,7 +125,7 @@
             editingTitle = true;
           }}><Icon name="edit" size={13} /></button
         >
-        {#if armed}<CardMenu {item} bind:open={menuOpen} />{/if}
+        <CardMenu {item} bind:open={menuOpen} />
       {/if}
     </div>
   </td>

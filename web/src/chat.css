@@ -835,10 +835,12 @@
 .nav-chat {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 2px;
   flex: none;
+  min-width: var(--target-mouse);
+  min-height: var(--target-mouse);
   padding: 0 5px;
-  height: 18px;
   border-radius: var(--radius-pill);
   background: var(--accent-soft);
   color: var(--accent-ink);
@@ -861,6 +863,7 @@
    child, so it must stay its own width or it takes half the row and the name becomes "Per…". */
 .nav-heading > a.nav-chat {
   flex: none;
+  min-width: var(--target-mouse);
   gap: 2px;
 }
 .nav-heading:hover > a.nav-chat,

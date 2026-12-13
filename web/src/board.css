@@ -146,10 +146,17 @@
 .col-tools.on {
   opacity: 1;
 }
+@media (hover: none) {
+  .col-tools {
+    opacity: 1;
+  }
+}
 .col-tools .icon,
 .col-tools .dd-btn.icon {
   display: inline-grid;
   place-items: center;
+  min-width: var(--target-mouse);
+  min-height: var(--target-mouse);
   width: 26px;
   height: 26px;
   padding: 0;
@@ -290,6 +297,7 @@
   gap: 4px;
 }
 .card.cu .card-title {
+  flex: 0 0 auto;
   font-size: 0.92rem;
   font-weight: 500;
   line-height: 1.35;
@@ -328,14 +336,13 @@
    covers the title, the "Subtask of" line or the subtask link that meets the card's left side. */
 .card-select {
   position: absolute;
-  top: -6px;
-  left: -6px;
+  top: -10px;
+  left: -10px;
   display: inline-grid;
   place-items: center;
-  padding: 1px;
+  padding: 0;
   border-radius: 5px;
-  background: var(--card);
-  box-shadow: 0 0 0 1px var(--line);
+  background: transparent;
   opacity: 0;
   pointer-events: none;
   z-index: 2;
@@ -344,16 +351,23 @@
   opacity: 1;
   margin: 0;
 }
+.card-select .select::before {
+  background: var(--card);
+  box-shadow: 0 0 0 2px var(--card);
+}
+.card-select .select:checked::before {
+  background: var(--accent);
+}
 /* A subtask's link runs down 6px into its indent: keep the chip just right of that line. */
 .card.cu.subtask .card-select {
-  left: -4px;
+  left: -8px;
 }
-/* Touch screens get a 20px box: sit it further out so it still clears the text. */
+/* Touch screens get a larger visual box: sit it slightly further out so it still clears the text. */
 @media (pointer: coarse) {
   .card-select,
   .card.cu.subtask .card-select {
-    top: -9px;
-    left: -9px;
+    top: -10px;
+    left: -10px;
     padding: 0;
   }
   .cu-board .cards {
@@ -380,10 +394,14 @@
   z-index: 5;
 }
 .card-tools .check {
-  width: 20px;
-  height: 20px;
+  width: var(--target-mouse);
+  height: var(--target-mouse);
   margin: 0;
   color: transparent;
+}
+.card-tools .check::before {
+  width: 20px;
+  height: 20px;
 }
 .card-tools .check:hover {
   color: var(--done-ink);
@@ -395,14 +413,11 @@
 .card-tools .dd-btn.icon {
   display: inline-grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: var(--target-mouse);
+  height: var(--target-mouse);
   padding: 0;
   border-radius: 5px;
   color: var(--muted);
-}
-.card-more-slot {
-  visibility: hidden;
 }
 
 /* Copy ID: a small chip in the bottom-right corner. Quiet until the card is hovered. */
@@ -420,12 +435,12 @@
 }
 .card-copy {
   position: absolute;
-  right: 5px;
-  bottom: 5px;
+  right: 3px;
+  bottom: 3px;
   display: inline-grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: var(--target-mouse);
+  height: var(--target-mouse);
   padding: 0;
   border: 1px solid transparent;
   border-radius: 6px;
@@ -595,8 +610,8 @@
 .card-tools .card-run {
   display: inline-grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: var(--target-mouse);
+  height: var(--target-mouse);
   padding: 0;
   border-radius: 5px;
   color: var(--accent);
@@ -616,10 +631,34 @@
   background: transparent;
 }
 .card.cu.closed .card-tools .dd {
-  display: none;
+  opacity: 0;
+  pointer-events: none;
 }
-.card.cu.closed:hover .card-tools .dd {
-  display: inline-block;
+.card.cu.closed:hover .card-tools .dd,
+.card.cu.closed:focus-within .card-tools .dd,
+.card.cu.closed.menu-open .card-tools .dd {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none) {
+  .card-tools {
+    opacity: 1;
+    pointer-events: auto;
+    box-shadow: none;
+    background: transparent;
+  }
+  .card.cu.closed .card-tools .dd {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .card.cu .card-title,
+  .card.cu .card-parent {
+    padding-right: 54px;
+  }
+  .card.cu:has(.card-run) .card-title,
+  .card.cu:has(.card-run) .card-parent {
+    padding-right: 80px;
+  }
 }
 
 /* The small counts under the title: description, subtasks, comments, checklist, files. */
@@ -678,6 +717,7 @@
   display: inline-flex;
 }
 .pills .dd-btn.pill-btn {
+  min-height: var(--target-mouse);
   padding: 1px 6px;
   border: 1px solid transparent;
   background: none;
@@ -750,6 +790,11 @@
   text-overflow: ellipsis;
 }
 .tag-pill .x {
+  display: inline-grid;
+  place-items: center;
+  min-width: var(--target-mouse);
+  min-height: var(--target-mouse);
+  margin: -5px -8px -5px -2px;
   color: inherit;
   opacity: 0.7;
   padding: 0;
@@ -1255,6 +1300,7 @@ input[type='checkbox'][role='switch']:checked::after {
   row-gap: 6px;
 }
 .toolbar.cu-bar .seg button {
+  min-height: var(--target-mouse);
   padding: 3px 10px;
   font-size: var(--fs-sm);
 }
@@ -1325,17 +1371,45 @@ input[type='checkbox'][role='switch']:checked::after {
 }
 
 @media (pointer: coarse) {
-  /* the finger's target, taller than the small tool it belongs to */
+  /* Spacing guards keep adjacent 44px hit zones from overlapping and hijacking sibling taps. */
+  .card-tools {
+    gap: calc(var(--target-touch) - var(--target-mouse));
+  }
+  .col-tools {
+    gap: 18px;
+  }
+  .card.cu {
+    min-height: calc(var(--target-touch) * 2);
+  }
+  .card.cu .card-title,
+  .card.cu .card-parent {
+    padding-right: 92px;
+  }
+  .card.cu:has(.card-run) .card-title,
+  .card.cu:has(.card-run) .card-parent {
+    padding-right: 136px;
+  }
   .card-tools .check,
   .card-tools .card-run,
-  .card-tools .dd-btn.icon {
+  .card-tools .card-more,
+  .card-tools .dd-btn.icon,
+  .col-tools .icon,
+  .col-tools .dd-btn.icon {
     position: relative;
   }
   .card-tools .check::after,
   .card-tools .card-run::after,
-  .card-tools .dd-btn.icon::after {
+  .card-tools .card-more::after,
+  .card-tools .dd-btn.icon::after,
+  .card-copy::after,
+  .col-tools .icon::after,
+  .col-tools .dd-btn.icon::after {
     content: '';
     position: absolute;
-    inset: -6px -1px;
+    width: var(--target-touch);
+    height: var(--target-touch);
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
   }
 }

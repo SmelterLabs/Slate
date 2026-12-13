@@ -96,7 +96,7 @@
     {#if item.parked_until && item.parked_note}<span class="muted small" data-parked>Waiting on {item.parked_note} until {shortDate(item.parked_until, board.now)}</span>{/if}
       {#if item.standing}<StandingLine standing={item.standing} />{/if}
     </span>
-    {#if armed}<QuickActions {item} /><CardMenu {item} bind:open={menuOpen} />{/if}
+    {#if armed}<QuickActions {item} />{/if}<CardMenu {item} bind:open={menuOpen} />
   </span>
   {#if showList}<span class="cell c-list muted" role="cell">{board.lists[item.list_id]?.name}</span>{/if}
   {#if !noStatus}<span class="cell c-status" role="cell"><span class="status-pill">{item.status?.name ?? '—'}</span></span>{/if}

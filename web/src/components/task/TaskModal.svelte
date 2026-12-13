@@ -840,8 +840,8 @@
     position: absolute;
     right: 0;
     bottom: 0;
-    width: 18px;
-    height: 18px;
+    width: var(--target-mouse);
+    height: var(--target-mouse);
     cursor: nwse-resize;
     z-index: 2;
     touch-action: none;
@@ -873,8 +873,8 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    right: calc(var(--tw-activity, 420px) - 5px);
-    width: 10px;
+    right: calc(var(--tw-activity, 420px) - 12px);
+    width: var(--target-mouse);
     cursor: col-resize;
     z-index: 1;
     touch-action: none;
@@ -884,7 +884,7 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    left: 4px;
+    left: 11px;
     width: 2px;
     background: var(--accent);
     opacity: 0;
@@ -927,6 +927,9 @@
     white-space: nowrap;
   }
   .crumb {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--target-mouse);
     border: 0;
     background: none;
     padding: 2px 4px;
@@ -946,6 +949,9 @@
     background: var(--card-hover);
   }
   .id {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--target-mouse);
     flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;

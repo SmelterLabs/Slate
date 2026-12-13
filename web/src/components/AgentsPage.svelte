@@ -469,6 +469,10 @@
     white-space: nowrap;
   }
   .filter {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--target-mouse);
+    padding: 2px 6px;
     font-size: 12px;
   }
   .seen {
@@ -658,6 +662,9 @@
     color: var(--review-ink);
   }
   .plan-agent .item {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--target-mouse);
     background: none;
     border: 0;
     padding: 0;
@@ -715,6 +722,9 @@
     overflow-wrap: anywhere;
   }
   .ev .item {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--target-mouse);
     background: none;
     border: 0;
     padding: 0;

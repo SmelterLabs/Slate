@@ -104,6 +104,10 @@
   outline: none;
   box-shadow: none;
 }
+:root[data-style='glass'] input.select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 
 /* ---------- Text inputs: a wash, no box ---------- */
 

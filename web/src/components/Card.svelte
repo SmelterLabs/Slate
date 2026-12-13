@@ -166,10 +166,7 @@
         }}><Icon name="robot" size={13} /></button
       >
     {/if}
-    <!-- Until armed, an empty slot holds the menu's place so Complete and Run never shift
-         under a finger mid-tap (the tap's focus arms the card). -->
-    {#if armed}<CardMenu {item} bind:open={menuOpen} />{:else}<span class="card-more card-more-slot" aria-hidden="true"
-      ></span>{/if}
+    <CardMenu {item} bind:open={menuOpen} />
   </span>
 
   {#if item.parent_id}

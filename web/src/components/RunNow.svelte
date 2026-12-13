@@ -62,6 +62,7 @@
   }
   .run-now {
     cursor: pointer;
+    min-height: var(--target-mouse);
   }
   .run-now:hover {
     background: color-mix(in srgb, var(--accent) 20%, transparent);

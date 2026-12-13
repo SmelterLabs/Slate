@@ -86,6 +86,8 @@
   --sp-4: 16px;
   --sp-5: 20px;
   --sp-6: 24px;
+  --target-mouse: 24px;
+  --target-touch: 44px;
   --fs-xs: 0.786rem; /* 11px: nothing on the board is smaller */
   --fs-sm: 0.857rem;
   --fs-md: 1rem;
