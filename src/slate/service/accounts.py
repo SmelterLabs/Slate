@@ -296,9 +296,11 @@ def create_account(
     kind: str,
     role: str = "member",
     wake: str = "push",
+    initial_shares: dict[str, Any] | None = None,
 ) -> Account:
-    """Create an account. `role` is member by default; `guest` sees only what is shared with
-    it (service/permissions.py). Only the owner creates admins; nobody creates a second owner."""
+    """Create an account, optionally granting initial list shares in the same transaction.
+    `role` is member by default; `guest` sees only what is shared with it
+    (service/permissions.py). Only the owner creates admins; nobody creates a second owner."""
     account_kind = _validate_account(handle, display_name, kind)
     try:
         account_role = Role(role)
@@ -310,19 +312,52 @@ def create_account(
         creator = session.get(Account, actor.account_id)
         if creator is None or creator.role != Role.owner:
             raise Forbidden("only the owner can create admins")
+    account_wake = _wake(wake)
     if session.scalar(select(Account.id).where(Account.handle == handle)):
         raise Conflict(f"handle '{handle}' is taken")
+    share_list_ids: list[str] = []
+    share_level = None
+    if initial_shares is not None:
+        from slate.models import Share
+        from slate.service import permissions
+
+        unknown = set(initial_shares) - {"list_ids", "level"}
+        if unknown:
+            raise Invalid(f"unknown initial_shares keys: {sorted(unknown)}")
+        raw_ids = initial_shares.get("list_ids") or []
+        if not isinstance(raw_ids, list) or not all(isinstance(i, str) for i in raw_ids):
+            raise Invalid("initial_shares.list_ids must be a list of list ids")
+        share_list_ids, share_level = permissions._validate_initial_list_shares(
+            session,
+            display_name=display_name,
+            kind=account_kind,
+            role=account_role,
+            list_ids=raw_ids,
+            level=initial_shares.get("level") or "edit",
+        )
     with apply_change(session, actor) as cx:
-        return cx.create(
+        account = cx.create(
             Account(
                 handle=handle,
                 display_name=display_name.strip(),
                 kind=account_kind,
                 role=account_role,
-                wake=_wake(wake),
+                wake=account_wake,
             ),
             "account.created",
         )
+        for list_id in share_list_ids:
+            cx.create(
+                Share(
+                    account_id=account.id,
+                    scope_kind="list",
+                    scope_id=list_id,
+                    level=share_level,
+                    created_by=actor.account_id,
+                ),
+                "share.granted",
+            )
+        return account
 
 
 def _normalize_limit(session: Session, limit: dict[str, Any] | None) -> dict[str, Any] | None:
