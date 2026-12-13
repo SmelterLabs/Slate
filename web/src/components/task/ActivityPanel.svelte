@@ -135,7 +135,19 @@
     else liveActivity.clear(id);
   });
   const liveLines = $derived(workingBy ? (liveActivity.lines[item.id] ?? []) : []);
-  const liveApproval = $derived(workingBy ? (liveActivity.approvals[item.id] ?? null) : null);
+  const liveApproval = $derived.by(() => {
+    void liveActivity.approvalRev;
+    if (!workingBy) return null;
+    if (item.id in liveActivity.approvals) return liveActivity.approvals[item.id];
+    return item.agent?.approval ?? board.items?.[item.id]?.agent?.approval ?? null;
+  });
+  const awaitingApproval = $derived(!!liveApproval && !liveApproval.decided);
+  let liveLogManual = $state<boolean | null>(null);
+  $effect(() => {
+    void item.id;
+    liveLogManual = null;
+  });
+  const showLiveLog = $derived(liveLogManual ?? !awaitingApproval);
   // Who the Ask picker starts on (the card's agent, else the one you asked last).
   const askDefault = $derived(defaultAsk(item, allComments, board.pickable, lastAsk(), board.projectAgents(item.list_id)));
 
@@ -336,17 +348,92 @@
     <WatchersPicker itemId={item.id} watchers={item.watchers ?? []} />
   </header>
 
-  {#if working}
-    <div class="live" role="status" aria-live="polite" data-live-bubble>
-      <span class="live-dot" aria-hidden="true"></span>
-      <div class="live-body">
-        <div class="live-head">
-          <strong>{board.accountName(working.by) ?? 'An agent'}</strong> is working{#if shownProgress(working.progress) != null}
-            · {shownProgress(working.progress)}%{/if}
-          <time datetime={working.at} data-live-age>{updatedAgo(working.at, clock)}</time>
+  {#if pending || working}
+    <div class="run-strip" class:awaiting-approval={awaitingApproval} data-run-strip>
+      {#if pending && unpicked}
+        <div
+          class="typing unpicked"
+          role="status"
+          aria-live="polite"
+          data-agent-pending="unpicked"
+          title="No run has started for this Ask. The agent may have no runner connected; open Agents to check, or assign the card to an agent that runs."
+        >
+          <span>
+            <strong>{board.accountName(pending.id) ?? 'The agent'}</strong>
+            hasn't picked this up{pending.since ? ` (asked ${shortAge(pending.since, askClock)} ago)` : ''}. Check agent status.
+          </span>
         </div>
-        {#if working.note}<div class="live-note">{working.note}</div>{/if}
-      </div>
+      {:else if pending}
+        <div
+          class="typing"
+          class:has-lines={liveLines.length > 0 || !!liveApproval}
+          class:awaiting-approval={awaitingApproval}
+          data-agent-pending={pending.picked ? 'working' : 'sent'}
+        >
+          <div class="typing-head" role="status" aria-live="polite">
+            {#if awaitingApproval}
+              <span class="approval-ic" aria-hidden="true"><Icon name="alert" size={14} /></span>
+            {:else}
+              <span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>
+            {/if}
+            <span class="typing-status">
+              <strong>{board.accountName(pending.id) ?? 'The agent'}</strong>
+              {stopping
+                ? 'is stopping…'
+                : awaitingApproval
+                  ? 'is waiting for approval'
+                  : 'is typing…'}
+            </span>
+            <span class="run-controls">
+              {#if liveLines.length}
+                <button
+                  type="button"
+                  class="log-toggle"
+                  data-toggle-live-log
+                  aria-expanded={showLiveLog}
+                  onclick={() => (liveLogManual = !showLiveLog)}
+                >{showLiveLog ? 'Hide live log' : 'Show live log'}</button>
+              {/if}
+              {#if pending.picked && run.start}
+                <button
+                  type="button"
+                  class="stop"
+                  data-stop-run
+                  disabled={stopping}
+                  title={stopping ? 'Stop was sent; waiting for the agent to end its run' : 'Stop what the agent is doing on this task'}
+                  onclick={stop}
+                >
+                  <span class="stop-square" aria-hidden="true"></span>{stopping ? 'Stopping' : 'Stop'}
+                </button>
+              {/if}
+            </span>
+          </div>
+          {#if working && !awaitingApproval}
+            <div class="live-inline" data-live-bubble>
+              <span class="live-head">
+                <strong>{board.accountName(working.by) ?? 'An agent'}</strong> is working{#if shownProgress(working.progress) != null}
+                  · {shownProgress(working.progress)}%{/if}
+                <time datetime={working.at} data-live-age>{updatedAgo(working.at, clock)}</time>
+              </span>
+              {#if working.note}<div class="live-note">{working.note}</div>{/if}
+            </div>
+          {/if}
+          {#if liveApproval}<InlineApprovalCard itemId={item.id} approval={liveApproval} />{/if}
+          {#if liveLines.length && showLiveLog}<LiveActivity lines={liveLines} />{/if}
+        </div>
+      {:else if working}
+        <div class="live" role="status" aria-live="polite" data-live-bubble>
+          <span class="live-dot" aria-hidden="true"></span>
+          <div class="live-body">
+            <div class="live-head">
+              <strong>{board.accountName(working.by) ?? 'An agent'}</strong> is working{#if shownProgress(working.progress) != null}
+                · {shownProgress(working.progress)}%{/if}
+              <time datetime={working.at} data-live-age>{updatedAgo(working.at, clock)}</time>
+            </div>
+            {#if working.note}<div class="live-note">{working.note}</div>{/if}
+          </div>
+        </div>
+      {/if}
     </div>
   {/if}
 
@@ -498,9 +585,9 @@
                 </span>
               {/if}
             </span>
-            <button class="act" onclick={() => composer?.mentionPerson(board.accounts[c.author_id]?.handle ?? '')}>Reply</button>
+            <button class="act act-visible" onclick={() => composer?.mentionPerson(board.accounts[c.author_id]?.handle ?? '')}>Reply</button>
             {#if c.assignee_id && !c.resolved_at && (c.assignee_id === task.me || c.author_id === task.me)}
-              <button class="act" onclick={() => task.resolveComment(c.id)}>Resolve</button>
+              <button class="act act-visible" onclick={() => task.resolveComment(c.id)}>Resolve</button>
             {/if}
             {#if c.author_id === task.me && editing !== c.id}
               <button class="act" onclick={() => startEdit(c)}>Edit</button>
@@ -544,34 +631,6 @@
     {:else}
       <p class="empty muted">No {task.filter === 'comments' ? 'comments' : 'activity'} yet.</p>
     {/each}
-    {#if pending && unpicked && task.filter !== 'events'}
-      <div class="typing unpicked" role="status" aria-live="polite" data-agent-pending="unpicked"
-        title="No run has started for this Ask. The agent may have no runner connected; open Agents to check, or assign the card to an agent that runs.">
-        <span>
-          <strong>{board.accountName(pending.id) ?? 'The agent'}</strong>
-          hasn't picked this up{pending.since ? ` (asked ${shortAge(pending.since, askClock)} ago)` : ''}. Check agent status.
-        </span>
-      </div>
-    {:else if pending && task.filter !== 'events'}
-      <div class="typing" class:has-lines={liveLines.length > 0 || !!liveApproval} data-agent-pending={pending.picked ? 'working' : 'sent'}>
-        <div class="typing-head" role="status" aria-live="polite">
-          <span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>
-          <span>
-            <strong>{board.accountName(pending.id) ?? 'The agent'}</strong>
-            {stopping ? 'is stopping…' : liveApproval && !liveApproval.decided ? 'is waiting for approval…' : 'is typing…'}
-          </span>
-          {#if pending.picked && run.start}
-            <button class="stop" data-stop-run disabled={stopping}
-              title={stopping ? 'Stop was sent; waiting for the agent to end its run' : 'Stop what the agent is doing on this task'}
-              onclick={stop}>
-              <span class="stop-square" aria-hidden="true"></span>{stopping ? 'Stopping' : 'Stop'}
-            </button>
-          {/if}
-        </div>
-        {#if liveApproval}<InlineApprovalCard itemId={item.id} approval={liveApproval} />{/if}
-        {#if liveLines.length}<LiveActivity lines={liveLines} />{/if}
-      </div>
-    {/if}
   </div>
 
   <div class="compose">
@@ -581,16 +640,27 @@
 </aside>
 
 <style>
+  .run-strip {
+    flex: none;
+    padding: 8px 12px 0;
+  }
   .live {
     display: flex;
     gap: 10px;
     align-items: flex-start;
-    margin: 10px 16px 0;
     padding: 8px 12px;
-    border-radius: 12px;
+    border-radius: 10px;
     border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
     background: color-mix(in srgb, var(--accent) 10%, transparent);
     font-size: 13px;
+  }
+  .live-inline {
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .live-inline .live-head strong {
+    color: var(--text);
   }
   .live-dot {
     flex: none;
@@ -632,6 +702,43 @@
     display: flex;
     align-items: center;
     gap: 8px;
+    min-width: 0;
+  }
+  .typing-status {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .run-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+    flex: none;
+  }
+  .log-toggle {
+    border: 0;
+    background: none;
+    padding: 2px 4px;
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--muted);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+  .log-toggle:hover {
+    color: var(--text);
+  }
+  .typing.awaiting-approval .log-toggle {
+    color: var(--review-ink, var(--text));
+  }
+  .approval-ic {
+    display: inline-flex;
+    color: var(--review-ink, var(--prio-high));
+    flex: none;
   }
   .typing.has-lines {
     display: block;
@@ -640,12 +747,17 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    margin-right: 24px;
-    padding: 8px 12px;
-    border-radius: 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
     background: color-mix(in srgb, var(--accent) 8%, transparent);
-    font-size: 13px;
+    font-size: 12.5px;
     color: var(--muted);
+  }
+  .typing.awaiting-approval {
+    border-color: color-mix(in srgb, var(--prio-high) 45%, transparent);
+    background: color-mix(in srgb, var(--prio-high) 10%, var(--panel));
+    color: var(--text);
   }
   .typing strong {
     color: var(--text);
@@ -653,19 +765,19 @@
   .stop {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    margin-left: auto;
-    padding: 3px 10px;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    background: var(--panel);
-    color: var(--text);
-    font-size: 12px;
+    gap: 5px;
+    padding: 2px 9px;
+    border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--danger) 10%, var(--panel));
+    color: var(--danger-ink, var(--danger));
+    font-size: 11.5px;
+    font-weight: 600;
     cursor: pointer;
   }
   .stop:hover:not(:disabled) {
     border-color: var(--danger);
-    color: var(--danger-ink);
+    background: color-mix(in srgb, var(--danger) 18%, var(--panel));
   }
   .stop:disabled {
     cursor: default;
@@ -1028,8 +1140,12 @@
     align-items: center;
     opacity: 0;
   }
+  .act.act-visible {
+    opacity: 0.72;
+  }
   .comment:hover .act,
   .act:focus-visible,
+  .act.act-visible:hover,
   .react-wrap:has(.react-pop) .act {
     opacity: 1;
   }

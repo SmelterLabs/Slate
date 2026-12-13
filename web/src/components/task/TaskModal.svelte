@@ -121,18 +121,48 @@
       (!!agentFlag || agentThreads.length > 0 || d.assignees.some((a) => board.accounts[a.id]?.kind === 'agent')),
   );
   // Waiting on me: who asked and what, pulled up from the thread so the question is never just
-  // the last line of a long comment (the "Needs you" pill's Answer lands here).
+  // the last line of a long comment (the "Needs you" pill's Answer lands here). When
+  // waiting_on_account_id is unset, fall back to the newest open Ask comment assigned to task.me.
   const waitQ = $derived.by(() => {
     if (!d || !task.me) return null;
     const current = board.items[d.id] ?? d;
-    if (current.waiting_on_account_id !== task.me) return null;
-    const ask = current.ask !== undefined ? current.ask : d.waiting_on_account_id === task.me ? d.ask : null;
-    if (ask) return { structured: true, by: ask.by_id, commentId: ask.comment_id, question: ask.question, questions: ask.questions };
     const feed = task.activity ?? [];
     const comments = [...d.comments, ...feed.flatMap((e) => (e.comment ? [e.comment] : []))];
-    const events = [...d.events, ...feed.flatMap((e) => (e.event ? [e.event] : []))];
-    const context = waitingContext(current, comments, events, task.me);
-    return context ? { structured: false, ...context, question: null, questions: [] } : null;
+    if (current.waiting_on_account_id === task.me) {
+      const ask = current.ask !== undefined ? current.ask : d.waiting_on_account_id === task.me ? d.ask : null;
+      if (ask) return { structured: true, waiting: true, by: ask.by_id, commentId: ask.comment_id, question: ask.question, questions: ask.questions };
+      const events = [...d.events, ...feed.flatMap((e) => (e.event ? [e.event] : []))];
+      const context = waitingContext(current, comments, events, task.me);
+      return context ? { structured: false, waiting: true, ...context, question: null, questions: [] } : null;
+    }
+    if (!current.waiting_on_account_id && isOpen(current) && !current.archived_at && !current.trashed_at) {
+      const byId = new Map(comments.map((c) => [c.id, c]));
+      const openAsk = [...byId.values()]
+        .filter((c) => c.assignee_id === task.me && !c.resolved_at)
+        .sort((a, b) => a.created_at.localeCompare(b.created_at))
+        .at(-1);
+      if (openAsk) {
+        if (openAsk.ask) {
+          return {
+            structured: true,
+            waiting: false,
+            by: openAsk.author_id,
+            commentId: openAsk.id,
+            question: openAsk.ask.question,
+            questions: openAsk.ask.questions,
+          };
+        }
+        return {
+          structured: false,
+          waiting: false,
+          by: openAsk.author_id,
+          commentId: openAsk.id,
+          question: null,
+          questions: [],
+        };
+      }
+    }
+    return null;
   });
 
   // The agent that asked is still flagged blocked: its badge would say the banner's sentence a

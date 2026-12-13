@@ -317,6 +317,22 @@ class StatusRef(BaseModel):
     color: str | None
 
 
+class ApprovalDecidedOut(BaseModel):
+    choice: Literal["once", "session", "deny"]
+    by: str | None = None
+    at: datetime
+
+
+class ApprovalPromptOut(BaseModel):
+    request_id: str
+    tool: str | None = None
+    command: str | None = None
+    description: str | None = None
+    choices: list[Literal["once", "session", "deny"]]
+    at: datetime
+    decided: ApprovalDecidedOut | None = None
+
+
 class AgentFlag(BaseModel):
     state: Literal["working", "blocked", "review", "failed"] = Field(
         description="failed: the run broke (note: the first line of what broke); nobody is "
@@ -333,6 +349,10 @@ class AgentFlag(BaseModel):
         default=None,
         description="True on a review when the agent finished (done) and the workspace holds "
         "the card open for a person's OK; closing the card is that OK",
+    )
+    approval: ApprovalPromptOut | None = Field(
+        default=None,
+        description="Pending command approval prompt while the agent is waiting for permission",
     )
 
 

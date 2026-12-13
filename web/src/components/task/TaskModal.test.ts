@@ -93,6 +93,49 @@ beforeEach(() => {
   task.filter = 'all';
 });
 
+  it('shows TurnBanner for an open Ask addressed to task.me even when waiting_on_account_id is null', async () => {
+    const multiAsk = {
+      question: '2 questions: Which callback domains should stay allowlisted?',
+      options: [],
+      questions: [
+        { question: 'Which callback domains should stay allowlisted?', options: ['Production only', 'Production + staging'] },
+        { question: 'Should wildcard subdomains be rejected?', options: ['Yes, strict match', 'Allow preview subdomains'] },
+      ],
+    };
+    const askComment = makeComment({
+      id: 'C_open',
+      assignee_id: 'me',
+      resolved_at: null,
+      ask: multiAsk,
+    });
+    const detail = makeDetail({
+      waiting_on_account_id: null,
+      ask: null,
+      agent: null,
+      open_asks: ['me'],
+      comments: [askComment],
+    });
+    board.items = { I1: { ...detail } };
+    board.detail = detail;
+    task.activity = [{ kind: 'comment', at: askComment.created_at, comment: askComment, event: null }];
+
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(TaskModal, { target });
+    flushSync();
+
+    try {
+      const banner = target.querySelector('[data-banner="asked"]');
+      expect(banner).not.toBeNull();
+      expect(banner?.textContent).toContain('My Agent needs 2 answers from you');
+      expect(banner?.querySelector('[data-send-answers]')).not.toBeNull();
+      expect(banner?.querySelector('[data-not-waiting]')).toBeNull();
+    } finally {
+      await unmount(app);
+      target.remove();
+    }
+  });
+
 it('requires both a note and a future date to park, and clears them together', async () => {
   const detail = makeDetail({ waiting_on_account_id: null, agent: null });
   board.items = { I1: detail };
@@ -475,6 +518,32 @@ describe('TaskModal questions and reviews', () => {
       await Promise.resolve();
       await Promise.resolve();
       expect(board.openId).toBeNull();
+    } finally {
+      await close();
+    }
+  });
+
+  it('falls back to the newest open Ask assigned to the viewer when waiting_on_account_id is unset', async () => {
+    const q = { question: 'Which environment?', options: ['Staging', 'Prod'] };
+    const openAsk = {
+      id: 'C_ASK',
+      item_id: 'I1',
+      author_id: 'sc',
+      assignee_id: 'me',
+      body_md: 'Which environment?',
+      ask: { question: q.question, options: q.options, questions: [q] },
+      created_at: '2026-10-29T10:00:00Z',
+      edited_at: null,
+      resolved_at: null,
+      resolved_by: null,
+    };
+    const { target, close } = await open(makeDetail({ waiting_on_account_id: null, ask: null, comments: [openAsk] }));
+    try {
+      expect(target.querySelector('[data-banner="waiting"]')).toBeNull();
+      const banner = target.querySelector('[data-banner="asked"]')!;
+      expect(banner).not.toBeNull();
+      expect(banner.textContent).toContain('Which environment?');
+      expect(banner.querySelector('[data-not-waiting]')).toBeNull();
     } finally {
       await close();
     }

@@ -559,6 +559,9 @@
     0 0 0 1.5px color-mix(in srgb, var(--need-tone) 70%, transparent),
     var(--card-shadow);
 }
+.card.cu.needs-me[data-need='approval'] {
+  --need-tone: var(--need-approval);
+}
 .card.cu.needs-me[data-need='asked'] {
   --need-tone: var(--need-asked);
 }

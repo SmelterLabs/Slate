@@ -212,6 +212,68 @@ def test_a_guest_never_sees_a_workspace_agents_lines(client, alex, world, db):  
         assert (gate.project(db, line) is not None) is hears
 
 
+def test_pending_approval_is_hydrated_into_item_views_and_hidden_from_guests(
+    client,
+    alex,
+    world,  # noqa: F811
+    make_account,
+):
+    card = world["ids"]["item_id"][0]
+    agent = world["agent"]
+    ah = _headers(client, alex, agent["id"])
+    client.post(f"{API}/items/{card}/run", headers=alex)
+    _take(client, ah, card)
+
+    approval = {
+        "request_id": "req-1",
+        "tool": "terminal",
+        "command": "uv run pytest -q",
+        "description": "Run test suite",
+        "choices": ["once", "session", "deny"],
+    }
+    r = client.post(
+        f"{API}/work/{card}/approval",
+        json=run_fields(client, ah, card, approval=approval),
+        headers=ah,
+    )
+    assert r.status_code == 204, r.text
+
+    # Single-item read and list read both expose the hydrated pending approval.
+    detail = client.get(f"{API}/items/{card}", headers=alex).json()
+    assert detail["agent"]["approval"]["request_id"] == "req-1"
+    assert detail["agent"]["approval"]["command"] == "uv run pytest -q"
+    assert detail["agent"]["approval"]["decided"] is None
+
+    listed = client.get(f"{API}/items", headers=alex).json()
+    match = next(i for i in listed if i["id"] == card)
+    assert match["agent"]["approval"]["request_id"] == "req-1"
+    assert match["agent"]["approval"]["decided"] is None
+
+    # A project guest never sees a workspace agent or its approval prompt.
+    guest_detail = client.get(f"{API}/items/{card}", headers=world["guests"]["guest"]).json()
+    assert guest_detail["agent"] is None
+
+    # Deciding the approval updates the hydrated view immediately.
+    dec = client.post(
+        f"{API}/items/{card}/approval",
+        json={"request_id": "req-1", "choice": "once"},
+        headers=alex,
+    )
+    assert dec.status_code == 202, dec.text
+    after = client.get(f"{API}/items/{card}", headers=alex).json()
+    assert after["agent"]["approval"]["decided"]["choice"] == "once"
+
+    # Finishing the run clears the ephemeral approval from item views.
+    fin = client.post(
+        f"{API}/work/{card}/finish",
+        json=run_fields(client, ah, card, outcome="review", status="Tests passed", reply="Done"),
+        headers=ah,
+    )
+    assert fin.status_code == 200, fin.text
+    done = client.get(f"{API}/items/{card}", headers=alex).json()
+    assert done["agent"]["approval"] is None
+
+
 def _headers(client, alex, account_id):
     tok = client.post(
         f"{API}/accounts/{account_id}/tokens", json={"scopes": ["write"]}, headers=alex

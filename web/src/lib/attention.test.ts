@@ -80,6 +80,34 @@ describe('needOf', () => {
     expect(needOf(item({ created_by: 'guest', stalled: true }), ME, accounts)).toBeNull();
     expect(needOf(item({ created_by: 'sc', stalled: true }), ME, accounts)).toBeNull();
   });
+  it('pending command approval ranks above waiting and excludes guests', () => {
+    const ap = {
+      request_id: 'req-1',
+      tool: 'terminal',
+      command: 'uv run pytest -q',
+      choices: ['once', 'session', 'deny'] as ('once' | 'session' | 'deny')[],
+      at: '2026-10-29T10:05:00Z',
+      decided: null,
+    };
+    const hydrated = item({ id: 'ap1', created_by: 'guest', waiting_on_account_id: ME, agent: { ...flag('working'), approval: ap } });
+    expect(needOf(hydrated, ME, accounts)).toBe('approval');
+    expect(needOf(hydrated, ME, accounts, { canApprove: false })).toBe('waiting');
+    expect(
+      needOf(hydrated, 'guest', { ...accounts, guest: { ...accounts.guest, role: 'guest' } }),
+    ).toBeNull();
+
+    // Live stream override: decided or cleared approval drops the approval need.
+    expect(
+      needOf(hydrated, ME, accounts, {
+        approvals: { ap1: { ...ap, decided: { choice: 'once', by: 'alex', at: '2026-10-29T10:06:00Z' } } },
+      }),
+    ).toBe('waiting');
+    expect(needOf(hydrated, ME, accounts, { approvals: { ap1: null } })).toBe('waiting');
+
+    // Live stream approval on an item whose server snapshot had approval: null.
+    const workingOnly = item({ id: 'ap2', created_by: ME, agent: flag('working') });
+    expect(needOf(workingOnly, ME, accounts, { approvals: { ap2: ap } })).toBe('approval');
+  });
   it('working agents, dependency blocks, closed and archived cards never count', () => {
     expect(needOf(item({ created_by: ME, agent: flag('working') }), ME, accounts)).toBeNull();
     expect(needOf(item({ created_by: ME, blocked: true }), ME, accounts)).toBeNull();
@@ -114,7 +142,7 @@ describe('attention', () => {
       accounts,
     );
     expect(list.map((x) => x.item.id)).toEqual(['w', 'a', 'r1', 'r2', 's']);
-    expect(countBy(list)).toEqual({ waiting: 1, blocked: 0, asked: 1, review: 2, finished: 0, stalled: 1 });
+    expect(countBy(list)).toEqual({ approval: 0, waiting: 1, blocked: 0, asked: 1, review: 2, finished: 0, stalled: 1 });
   });
   it('nobody signed in: nothing', () => {
     expect(attention([item({ waiting_on_account_id: ME })], '', accounts)).toEqual([]);

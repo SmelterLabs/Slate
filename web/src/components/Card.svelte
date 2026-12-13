@@ -25,6 +25,7 @@
   import { RUN_TITLE } from '../lib/runmode';
   import { DEPENDS_ON, LEAVES, waitingOn } from '../lib/words';
   import { needOf } from '../lib/attention';
+  import { liveActivity } from '../lib/liveactivity.svelte';
   import { rowHandlers } from '../lib/itemrow';
 
   let {
@@ -57,7 +58,13 @@
   // Why this card is in the viewer's "Needs you" (the same rule as the pill and the sidebar
   // count): the card gets that tone's edge, and a wait on the viewer gets its own chip under the
   // title, whatever the card's field settings, unless the agent badge already says it.
-  const need = $derived(needOf(item, board.me?.account.id ?? '', board.accounts));
+  const need = $derived.by(() => {
+    void liveActivity.approvalRev;
+    return needOf(item, board.me?.account.id ?? '', board.accounts, {
+      approvals: liveActivity.approvals,
+      canApprove: board.me?.account.role !== 'guest',
+    });
+  });
   const waitsOnMe = $derived(need === 'waiting' && !waitingInBadge);
   const blockers = $derived(item.blocked && !closed ? openBlockers(item, board.items) : []);
   const hasBody = $derived(!!item.body_md.trim());

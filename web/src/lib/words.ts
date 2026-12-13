@@ -12,6 +12,7 @@
 import type { Account } from './types';
 
 export const DEPENDS_ON = 'Depends on';
+export const NEEDS_APPROVAL = 'Needs approval';
 export const AGENT_BLOCKED = 'Agent blocked';
 export const READY_FOR_REVIEW = 'Ready for review';
 export const FINISHED = 'Finished';

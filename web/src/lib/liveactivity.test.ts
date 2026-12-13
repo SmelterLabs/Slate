@@ -79,4 +79,56 @@ describe('the stream', () => {
     expect(liveActivity.lines.I1).toBeUndefined();
     expect(liveActivity.approvals.I1).toBeUndefined();
   });
+
+  it('invalidates board.needsMe when item.activity publishes or resolves an approval', async () => {
+    const { liveActivity } = await import('./liveactivity.svelte');
+    FakeEventSource.last.emit(
+      ev({
+        type: 'item.reported',
+        actor_id: 'A_agent',
+        after: { state: 'working', by: 'A_agent', at: line(1).at, note: null, progress: null, url: null, finished: false },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(10);
+    await settle();
+    expect(board.needsMe.find((a) => a.item.id === 'I1')).toBeUndefined();
+
+    const revBefore = liveActivity.approvalRev;
+    const prompt = {
+      request_id: 'ap-live',
+      tool: 'terminal',
+      command: 'uv run pytest',
+      description: 'Run tests',
+      choices: ['once', 'session', 'deny'],
+      at: line(2).at,
+      decided: null,
+    };
+    FakeEventSource.last.emit({
+      type: 'item.activity',
+      item_id: 'I1',
+      subject_id: 'I1',
+      actor_id: 'A_agent',
+      at: line(2).at,
+      after: { approval: prompt },
+    } as unknown as SlateEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    await settle();
+
+    expect(liveActivity.approvalRev).toBeGreaterThan(revBefore);
+    expect(board.needsMe.find((a) => a.item.id === 'I1')?.need).toBe('approval');
+
+    FakeEventSource.last.emit({
+      type: 'item.activity',
+      item_id: 'I1',
+      subject_id: 'I1',
+      actor_id: 'A_agent',
+      at: line(3).at,
+      after: { approval: { ...prompt, decided: { choice: 'once', by: 'alex', at: line(3).at } } },
+    } as unknown as SlateEvent);
+    await vi.advanceTimersByTimeAsync(10);
+    await settle();
+
+    expect(board.needsMe.find((a) => a.item.id === 'I1')).toBeUndefined();
+    liveActivity.clear('I1');
+  });
 });

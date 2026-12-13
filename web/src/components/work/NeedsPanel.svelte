@@ -2,8 +2,9 @@
   // "Needs you" on My Work and the Inbox (grouped by reason), and in the bottom-right pill's
   // pop-up (rows): each card that waits on the viewer, colored by why
   // (lib/attention.ts), with the agent's note and the one action that moves it on.
-  import { countBy, needLabel, NEEDS, type Attention, type Need } from '../../lib/attention';
+  import { countBy, needLabel, NEEDS, pendingApproval, type Attention, type Need } from '../../lib/attention';
   import { ago } from '../../lib/format';
+  import { liveActivity, type ApprovalChoice } from '../../lib/liveactivity.svelte';
   import { board } from '../../lib/store.svelte';
   import { task } from '../../lib/task.svelte';
   import { OK_CLOSE } from '../../lib/words';
@@ -16,8 +17,17 @@
   const LABEL = $derived(
     Object.fromEntries(NEEDS.map((n) => [n.key, needLabel(n.key, board.me?.account.display_name)])) as Record<Need, string>,
   );
-  const ICON: Record<Need, IconName> = { waiting: 'hourglass', blocked: 'alert', asked: 'at', review: 'eye', finished: 'check', stalled: 'clock' };
+  const ICON: Record<Need, IconName> = {
+    approval: 'alert',
+    waiting: 'hourglass',
+    blocked: 'alert',
+    asked: 'at',
+    review: 'eye',
+    finished: 'check',
+    stalled: 'clock',
+  };
   let cleared = $state<Set<string>>(new Set());
+  let deciding = $state<Record<string, ApprovalChoice | null>>({});
 
   function when(a: Attention): string {
     return ago(a.item.agent?.at ?? a.item.updated_at, board.now);
@@ -30,6 +40,13 @@
   function runStalled(e: MouseEvent, a: Attention) {
     e.stopPropagation();
     void board.runAction(a.item);
+  }
+  async function decide(e: MouseEvent, itemId: string, requestId: string, choice: ApprovalChoice) {
+    e.stopPropagation();
+    if (deciding[requestId]) return;
+    deciding[requestId] = choice;
+    const ok = await board.decideApproval(itemId, requestId, choice);
+    if (!ok) deciding[requestId] = null;
   }
   const shown = $derived(list.filter((a) => !cleared.has(a.item.id)));
   const projects = $derived(board.projectNeeds ?? []);
@@ -64,17 +81,19 @@
 
 {#snippet row(a: Attention)}
   {@const viewer = board.me?.account.id}
-  {@const ask = viewer && a.item.waiting_on_account_id === viewer ? a.item.ask : null}
+  {@const ap = a.need === 'approval' ? (void liveActivity.approvalRev, pendingApproval(a.item, liveActivity.approvals)) : null}
+  {@const ask = !ap && viewer && a.item.waiting_on_account_id === viewer ? a.item.ask : null}
   {@const questions = ask?.questions ?? []}
   {@const options = questions.length === 1 ? questions[0].options : []}
   {@const by = ask?.by_id ?? a.item.agent?.by}
   {@const who = by ? board.accountName(by) : null}
+  {@const apSummary = ap ? (ap.command ?? ap.description ?? (ap.tool ? `${ap.tool} approval` : null)) : null}
   {@const note = a.need === 'review' || a.need === 'finished'
     ? a.item.standing?.line || a.item.agent?.note
     : a.item.ask && !ask ? null : a.item.agent?.note}
   <div
     class="nd-row need-{a.need}"
-    class:has-opts={options.length > 0}
+    class:has-opts={options.length > 0 || !!ap}
     role="listitem"
     data-item={a.item.id}
     data-need={a.need}
@@ -89,7 +108,9 @@
         {/if}
       </span>
       <span class="nd-meta">
-        {#if ask}
+        {#if ap}
+          {#if who}<Icon name="robot" size={11} /><b>{who}</b>{/if}{#if ap.tool}<span class="nd-tool">{ap.tool}</span>{/if}{#if apSummary}<span class="nd-note nd-cmd" data-approval-summary>{apSummary}</span>{/if}
+        {:else if ask}
           {#if who}<Icon name="robot" size={11} /><b>{who}</b><span class="nd-note">{a.item.title}</span>{:else}<span>{a.item.title}</span>{/if}
         {:else if who}<Icon name="robot" size={11} /><b>{who}</b>{#if note}<span class="nd-note">{note}</span>{/if}{:else}<span
             >{board.lists[a.item.list_id]?.name ?? ''}</span
@@ -97,7 +118,34 @@
       </span>
     </button>
     <span class="nd-when">{when(a)}</span>
-    {#if ask && options.length}
+    {#if ap}
+      {@const busy = !!deciding[ap.request_id]}
+      <span class="nd-opts">
+        <button
+          type="button"
+          class="nd-act nd-approve-once"
+          data-approval-choice="once"
+          disabled={busy}
+          onclick={(e) => decide(e, a.item.id, ap.request_id, 'once')}
+        >{deciding[ap.request_id] === 'once' ? 'Approving…' : 'Approve Once'}</button>
+        {#if ap.choices.includes('session')}
+          <button
+            type="button"
+            class="nd-act nd-approve-session"
+            data-approval-choice="session"
+            disabled={busy}
+            onclick={(e) => decide(e, a.item.id, ap.request_id, 'session')}
+          >{deciding[ap.request_id] === 'session' ? 'Allowing…' : 'Allow Session'}</button>
+        {/if}
+        <button
+          type="button"
+          class="nd-act nd-approve-deny"
+          data-approval-choice="deny"
+          disabled={busy}
+          onclick={(e) => decide(e, a.item.id, ap.request_id, 'deny')}
+        >{deciding[ap.request_id] === 'deny' ? 'Denying…' : 'Deny'}</button>
+      </span>
+    {:else if ask && options.length}
       <span class="nd-opts">
         {#each options as option}
           <button class="nd-act" data-answer-option={option} onclick={(e) => {
@@ -167,6 +215,7 @@
 
 <style>
   .needs {
+    --t-approval: var(--need-approval);
     --t-waiting: var(--need-waiting);
     --t-blocked: var(--need-blocked);
     --t-asked: var(--need-asked);
@@ -178,6 +227,10 @@
     background: var(--panel);
     padding: 12px 12px 8px;
     margin-bottom: 16px;
+  }
+  .need-approval {
+    --tone: var(--t-approval);
+    --ink: var(--review-ink);
   }
   .need-waiting,
   .need-blocked {
@@ -369,6 +422,48 @@
   }
   .nd-act:hover {
     background: color-mix(in srgb, var(--tone) 28%, transparent);
+  }
+  .nd-act:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+  .nd-tool {
+    flex: none;
+    padding: 0 5px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--card);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 10.5px;
+    color: var(--muted);
+  }
+  .nd-cmd {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+  }
+  .nd-act.nd-approve-once {
+    border-color: var(--accent-fill);
+    background: var(--accent-fill);
+    color: var(--on-accent-fill);
+  }
+  .nd-act.nd-approve-once:hover:not(:disabled) {
+    background: var(--accent-fill-hover);
+  }
+  .nd-act.nd-approve-session {
+    border-color: var(--line-strong);
+    background: var(--card);
+    color: var(--text);
+  }
+  .nd-act.nd-approve-session:hover:not(:disabled) {
+    background: var(--card-hover);
+  }
+  .nd-act.nd-approve-deny {
+    border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+    color: var(--danger-ink, var(--danger));
+  }
+  .nd-act.nd-approve-deny:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--danger) 18%, transparent);
   }
   @media (pointer: coarse) {
     .nd-row .nd-act {

@@ -250,6 +250,18 @@ export interface ItemStanding {
   move_id: string | null;
 }
 
+export type ApprovalChoice = 'once' | 'session' | 'deny';
+
+export interface LiveApproval {
+  request_id: string;
+  tool?: string | null;
+  command?: string | null;
+  description?: string | null;
+  choices: ApprovalChoice[];
+  at: string;
+  decided?: { choice: ApprovalChoice; by?: string | null; at: string } | null;
+}
+
 export interface AgentFlag {
   state: AgentState;
   /** Account id of the reporting agent. */
@@ -261,6 +273,8 @@ export interface AgentFlag {
   url?: string | null;
   /** On a review: the agent finished and the card is held open for a person's OK (closing it). */
   finished?: boolean | null;
+  /** Pending command approval prompt while the agent is waiting for permission. */
+  approval?: LiveApproval | null;
 }
 
 /** An agent's own session for a task in its runtime: opaque to Slate. */

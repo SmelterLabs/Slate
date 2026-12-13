@@ -48,6 +48,7 @@ const { answer, askItem, boardState } = vi.hoisted(() => {
       canRun: () => true,
       runLabel: () => 'Run now',
       runAction: vi.fn(),
+      decideApproval: vi.fn(async () => true),
     },
   };
 });
@@ -180,6 +181,45 @@ describe('NeedsPanel questions and reviews', () => {
     const meta = target.querySelector('[data-item="I3"] .nd-meta')!;
     expect(meta.textContent).toContain('Check the totals in the March column');
     expect(meta.textContent).not.toContain('weekly report');
+    await unmount(app);
+  });
+
+  it('renders pending approvals with command summary and direct Approve Once / Allow Session / Deny buttons', async () => {
+    const approvalItem: Item = {
+      ...askItem,
+      id: 'I_ap',
+      title: 'Audit OAuth callback validation',
+      ask: null,
+      waiting_on_account_id: null,
+      agent: {
+        state: 'working',
+        by: 'sc',
+        at: '2026-10-29T11:00:00Z',
+        approval: {
+          request_id: 'req-42',
+          tool: 'terminal',
+          command: 'uv run scripts/verify_oauth.py',
+          description: 'Verify OAuth redirect allowlist',
+          choices: ['once', 'session', 'deny'],
+          at: '2026-10-29T11:01:00Z',
+          decided: null,
+        },
+      },
+    };
+    boardState.needsMe = [{ item: approvalItem, need: 'approval' }];
+    const target = document.createElement('div');
+    const app = mount(NeedsPanel, { target });
+    const row = target.querySelector('[data-item="I_ap"]')!;
+    expect(row.getAttribute('data-need')).toBe('approval');
+    expect(row.querySelector('[data-approval-summary]')?.textContent).toContain('uv run scripts/verify_oauth.py');
+    const onceBtn = row.querySelector<HTMLButtonElement>('[data-approval-choice="once"]')!;
+    const sessionBtn = row.querySelector<HTMLButtonElement>('[data-approval-choice="session"]')!;
+    const denyBtn = row.querySelector<HTMLButtonElement>('[data-approval-choice="deny"]')!;
+    expect(onceBtn.textContent?.trim()).toBe('Approve Once');
+    expect(sessionBtn.textContent?.trim()).toBe('Allow Session');
+    expect(denyBtn.textContent?.trim()).toBe('Deny');
+    onceBtn.click();
+    expect(boardState.decideApproval).toHaveBeenCalledWith('I_ap', 'req-42', 'once');
     await unmount(app);
   });
 });

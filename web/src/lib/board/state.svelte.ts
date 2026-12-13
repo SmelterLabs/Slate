@@ -13,6 +13,7 @@ import { workspaceTimezone } from '../timezone';
 import { SvelteSet } from 'svelte/reactivity';
 import { hiddenAsFinished, isOpen, isParked } from '../format';
 import { attention, byList, projectAttention, type Attention, type Need, type ProjectNeed } from '../attention';
+import { liveActivity } from '../liveactivity.svelte';
 import { workspaceDay } from '../quickadd';
 import { workingItems } from '../pickup';
 import { listLevel } from '../permissions';
@@ -239,11 +240,16 @@ export class BoardState {
   /** Open cards that wait on the viewer (lib/attention.ts): the "Needs you" badge and panels. */
   get needsMe(): Attention[] {
     void this.rev;
+    const apRev = liveActivity.approvalRev;
     const me = this.me?.account.id ?? '';
-    const key = `${this.rev}|${me}|${Object.keys(this.accounts).length}|${[...this.referenceListIds()].join(',')}`;
+    const role = this.me?.account.role ?? '';
+    const key = `${this.rev}|${apRev}|${me}|${role}|${Object.keys(this.accounts).length}|${[...this.referenceListIds()].join(',')}`;
     if (key !== this.#attnKey) {
       this.#attnKey = key;
-      this.#attn = attention([...this.#plain.values()], me, this.accounts, this.referenceListIds());
+      this.#attn = attention([...this.#plain.values()], me, this.accounts, this.referenceListIds(), {
+        approvals: liveActivity.approvals,
+        canApprove: role !== 'guest',
+      });
       this.#attnByList = byList(this.#attn);
     }
     return this.#attn;
@@ -314,6 +320,9 @@ export class BoardState {
   protected storeItem(item: Item) {
     this.items[item.id] = item;
     this.sync(item.id);
+    if (item.agent?.state !== 'working' && item.id in liveActivity.approvals) {
+      liveActivity.clear(item.id);
+    }
     for (const a of item.assignees) this.accounts[a.id] ??= a;
   }
 

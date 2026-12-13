@@ -11,14 +11,20 @@
 
 import { isOpen, isParked } from './format';
 import { atLeast, sectionLevel } from './permissions';
-import type { Account, Item, List, MyAccess, Section } from './types';
-import { AGENT_BLOCKED, FINISHED, READY_FOR_REVIEW, STALLED, waitingOn } from './words';
+import type { Account, Item, List, LiveApproval, MyAccess, Section } from './types';
+import { AGENT_BLOCKED, FINISHED, NEEDS_APPROVAL, READY_FOR_REVIEW, STALLED, waitingOn } from './words';
 
-export type Need = 'waiting' | 'asked' | 'blocked' | 'review' | 'finished' | 'stalled';
+export type Need = 'approval' | 'waiting' | 'asked' | 'blocked' | 'review' | 'finished' | 'stalled';
+
+export interface NeedOptions {
+  approvals?: Record<string, LiveApproval | null>;
+  canApprove?: boolean;
+}
 
 /** Most urgent first: this is also the sort order. The words are lib/words.ts's; `waiting`
  * names the viewer ("Waiting on Alex") through `needLabel`. */
 export const NEEDS: { key: Need; label: string; short: string }[] = [
+  { key: 'approval', label: NEEDS_APPROVAL, short: 'Approval' },
   { key: 'waiting', label: 'Waiting on you', short: 'Waiting' },
   { key: 'blocked', label: AGENT_BLOCKED, short: 'Blocked' },
   { key: 'asked', label: 'Asked of you', short: 'Asked' },
@@ -37,13 +43,39 @@ export interface Attention {
   need: Need;
 }
 
-const RANK: Record<Need, number> = { waiting: 0, blocked: 1, asked: 2, review: 3, finished: 4, stalled: 5 };
+const RANK: Record<Need, number> = {
+  approval: 0,
+  waiting: 1,
+  blocked: 2,
+  asked: 3,
+  review: 4,
+  finished: 5,
+  stalled: 6,
+};
+
+/** The item's active undecided command approval prompt, merging live stream updates over the
+ * server-hydrated item view. Returns null unless an agent is currently working on the item. */
+export function pendingApproval(
+  item: Pick<Item, 'id' | 'agent'>,
+  approvals?: Record<string, LiveApproval | null>,
+): LiveApproval | null {
+  if (item.agent?.state !== 'working') return null;
+  const ap = approvals && item.id in approvals ? approvals[item.id] : (item.agent.approval ?? null);
+  return ap && !ap.decided ? ap : null;
+}
 
 /** Why this item needs `me`, or null. */
-export function needOf(item: Item, me: string, accounts: Record<string, Account>): Need | null {
+export function needOf(
+  item: Item,
+  me: string,
+  accounts: Record<string, Account>,
+  opts?: NeedOptions,
+): Need | null {
   if (item.archived_at || item.trashed_at || !isOpen(item)) return null;
   // Set aside on purpose (parked, or not yet started): the server's Today leaves these out too.
   if (item.later || isParked(item)) return null;
+  const canApprove = opts?.canApprove ?? accounts[me]?.role !== 'guest';
+  if (canApprove && pendingApproval(item, opts?.approvals)) return 'approval';
   if (item.waiting_on_account_id === me) return 'waiting';
   // A run that failed is Slate's to retry, not the viewer's to chase; what was asked of the
   // viewer in so many words (a wait above, an Ask here) still stands, as on the server's Today.
@@ -73,20 +105,33 @@ export function attention(
   me: string,
   accounts: Record<string, Account>,
   referenceLists: ReadonlySet<string> = new Set(),
+  opts?: NeedOptions,
 ): Attention[] {
   if (!me) return [];
   const out: Attention[] = [];
   for (const item of items) {
     if (referenceLists.has(item.list_id)) continue;
-    const need = needOf(item, me, accounts);
+    const need = needOf(item, me, accounts, opts);
     if (need) out.push({ item, need });
   }
-  const at = (a: Attention) => a.item.ask?.at ?? a.item.agent?.at ?? a.item.updated_at;
+  const at = (a: Attention) =>
+    (a.need === 'approval' ? pendingApproval(a.item, opts?.approvals)?.at : undefined) ??
+    a.item.ask?.at ??
+    a.item.agent?.at ??
+    a.item.updated_at;
   return out.sort((a, b) => RANK[a.need] - RANK[b.need] || at(a).localeCompare(at(b)));
 }
 
 export function countBy(list: Attention[]): Record<Need, number> {
-  const n: Record<Need, number> = { waiting: 0, blocked: 0, asked: 0, review: 0, finished: 0, stalled: 0 };
+  const n: Record<Need, number> = {
+    approval: 0,
+    waiting: 0,
+    blocked: 0,
+    asked: 0,
+    review: 0,
+    finished: 0,
+    stalled: 0,
+  };
   for (const a of list) n[a.need]++;
   return n;
 }

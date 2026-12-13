@@ -2928,6 +2928,9 @@ a.nav-heading,
   border-radius: 50%;
   background: var(--tone);
 }
+.needs-mark.need-approval {
+  --tone: var(--need-approval);
+}
 .needs-mark.need-waiting,
 .needs-mark.need-blocked {
   --tone: var(--need-waiting);

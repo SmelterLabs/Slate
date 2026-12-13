@@ -85,7 +85,7 @@ describe('the question block on a comment', () => {
     expect(task.answer).toHaveBeenCalledWith('C1', 'No');
   });
 
-  it('numbers three questions, each with its options as plain chips', () => {
+  it('numbers three questions, lets the viewer pick options per question, and submits in one reply', async () => {
     const el = show(AskQuestions, { comment: askComment({ ask: THREE }) });
     expect(text(el.querySelector('.aq-head'))).toBe('Questions for you Open');
     expect([...el.querySelectorAll('.aq-q')].map(text)).toEqual([
@@ -98,8 +98,22 @@ describe('the question block on a comment', () => {
       ['Yes', 'No'],
       [],
     ]);
-    expect(el.querySelectorAll('button')).toHaveLength(0);
-    expect([...el.querySelectorAll('[data-ask-option]')].map(text)).toEqual(['main', 'next', 'Yes', 'No']);
+    const send = el.querySelector<HTMLButtonElement>('[data-send-answers]')!;
+    expect(send.disabled).toBe(true);
+    const mainBtn = el.querySelector<HTMLButtonElement>('[data-pick-option="main"]')!;
+    const yesBtn = el.querySelector<HTMLButtonElement>('[data-pick-option="Yes"]')!;
+    mainBtn.click();
+    flushSync();
+    expect(mainBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(send.disabled).toBe(false);
+    yesBtn.click();
+    flushSync();
+    send.click();
+    await vi.waitFor(() => expect(task.comment).toHaveBeenCalledTimes(1));
+    expect(task.comment).toHaveBeenCalledWith(
+      'I1',
+      '1. Which branch should I ship? **main**\n2. Tell the customer today? **Yes**\n3. Who signs off the invoice? (no answer)',
+    );
   });
 
   it('never offers live answers to someone the ask is not for, or once it is answered', () => {

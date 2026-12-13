@@ -3,6 +3,7 @@
 
 import type { RunMode, Item } from '../types';
 import { ApiError, get, post } from '../api';
+import { liveActivity } from '../liveactivity.svelte';
 import { agents } from '../agents.svelte';
 import { pickupSince, pickupStatus } from '../pickup';
 import { isClosed } from '../views';
@@ -107,6 +108,7 @@ export class BoardRun extends BoardItems {
   async decideApproval(id: string, requestId: string, choice: 'once' | 'session' | 'deny'): Promise<boolean> {
     try {
       await post(`/items/${id}/approval`, { request_id: requestId, choice });
+      liveActivity.markDecided(id, requestId, choice, this.me?.account.handle, this.items[id]?.agent?.approval);
       return true;
     } catch (e) {
       this.flash(e instanceof ApiError ? e.message : 'Could not send approval decision');

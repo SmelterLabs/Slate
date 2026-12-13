@@ -5,8 +5,9 @@
    task window and the sheet use for centring), and stops entirely for reduced motion. */
 
 :root {
-  /* "Needs you" colours: waiting and blocked are danger, asked is the accent, review is high
-     priority. The badge, the home panel, the sidebar mark and the card ring all read these. */
+  /* "Needs you" colours: approval is amber, waiting and blocked are danger, asked is the accent,
+     review is high priority. The badge, the home panel, the sidebar mark and the card ring all read these. */
+  --need-approval: var(--prio-high);
   --need-waiting: var(--danger);
   --need-blocked: var(--danger);
   --need-asked: var(--accent);

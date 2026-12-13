@@ -18,6 +18,7 @@
 
   type Wait = {
     structured: boolean;
+    waiting?: boolean;
     by: string | null;
     commentId: string | null;
     question: string | null;
@@ -75,9 +76,12 @@
 {/snippet}
 
 {#if wait}
-  <div class="turn waiting" data-banner="waiting">
+  <div class="turn waiting" class:asked-only={wait.waiting === false} data-banner={wait.waiting === false ? 'asked' : 'waiting'}>
     {#if several}
-      <p class="wq-heading">{who} needs {wait.questions.length} answers from you</p>
+      <div class="wq-title-row">
+        <span class="wq-pill">Your turn</span>
+        <p class="wq-heading">{who} needs {wait.questions.length} answers from you</p>
+      </div>
       <div class="wq-head wq-sub"><Icon name="hourglass" size={13} /><span>Answer what you can, then send</span>{@render meta()}</div>
       <ol class="wq-list">
         {#each wait.questions as q, i}
@@ -134,9 +138,11 @@
         {/each}
       {/if}
       <button class={several ? 'secondary' : 'primary'} data-answer onclick={() => task.reveal(wait.commentId)}>{several ? 'Reply in the thread' : wait.structured ? 'Answer' : 'Reply'}</button>
-      <button class="link" data-not-waiting onclick={() => board.update(itemId, { waiting_on_account_id: null })}
-        >Not waiting on me</button
-      >
+      {#if wait.waiting !== false}
+        <button class="link" data-not-waiting onclick={() => board.update(itemId, { waiting_on_account_id: null })}
+          >Not waiting on me</button
+        >
+      {/if}
       {#if flag}
         <button
           class="link"
@@ -181,6 +187,10 @@
     background: color-mix(in srgb, var(--tone) 8%, transparent);
     font-size: 13px;
   }
+  .turn.asked-only {
+    --tone: var(--prio-high);
+    --ink: var(--review-ink);
+  }
   .turn.review {
     --tone: var(--prio-high);
     --ink: var(--review-ink);
@@ -188,6 +198,27 @@
   .turn.review.finished {
     --tone: var(--success);
     --ink: var(--done-ink);
+  }
+  .wq-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 4px;
+  }
+  .wq-title-row .wq-heading {
+    margin: 0;
+  }
+  .wq-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--ink);
+    background: color-mix(in srgb, var(--tone) 16%, transparent);
+    border: 1px solid color-mix(in srgb, var(--tone) 38%, transparent);
   }
   .wq-heading {
     margin: 0 0 4px;

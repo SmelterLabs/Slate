@@ -17,6 +17,7 @@ from typing import Any
 from sqlalchemy import and_, func, or_, select, type_coerce
 from sqlalchemy.orm import Session, aliased
 
+from slate import liveactivity
 from slate.dates import is_date_only_input, parse_when
 from slate.db import contains
 from slate.ids import new_id
@@ -357,6 +358,11 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
                         "progress": item.agent_progress,
                         "url": item.agent_url,
                         "finished": item.agent_finished,
+                        "approval": (
+                            liveactivity.live.lines(item.id, item.agent_state_by)["approval"]
+                            if item.agent_state == AgentState.working
+                            else None
+                        ),
                     }
                     if item.agent_state
                     else None

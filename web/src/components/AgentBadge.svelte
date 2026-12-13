@@ -7,13 +7,15 @@
   // nobody (lib/words.ts: one word per mechanism); a working badge shows how
   // long since the agent last reported, so a stalled run is visible on the card.
   import { agents, STATE_LABEL } from '../lib/agents.svelte';
+  import { pendingApproval } from '../lib/attention';
   import { badgeLabel, safeAgentUrl, shortAge, shownProgress } from '../lib/conversation';
   import { ago } from '../lib/format';
+  import { liveActivity } from '../lib/liveactivity.svelte';
   import { WORK_FRESH_MS } from '../lib/pickup';
   import { board } from '../lib/store.svelte';
   import { task } from '../lib/task.svelte';
   import type { AgentFlag, Item } from '../lib/types';
-  import { OK_CLOSE } from '../lib/words';
+  import { NEEDS_APPROVAL, OK_CLOSE } from '../lib/words';
   import Icon from './Icon.svelte';
   import RunNow from './RunNow.svelte';
 
@@ -27,8 +29,17 @@
   const stale = $derived(
     flag.state === 'working' && board.now.getTime() - new Date(flag.at).getTime() > WORK_FRESH_MS,
   );
-  const pct = $derived(shownProgress(flag.progress));
-  const label = $derived(badgeLabel(flag, item, (id) => board.accounts[id], STATE_LABEL));
+  const approval = $derived.by(() => {
+    void liveActivity.approvalRev;
+    if (flag.state !== 'working') return null;
+    return item
+      ? pendingApproval({ id: item.id, agent: flag }, liveActivity.approvals)
+      : flag.approval && !flag.approval.decided
+        ? flag.approval
+        : null;
+  });
+  const pct = $derived(approval ? null : shownProgress(flag.progress));
+  const label = $derived(approval ? NEEDS_APPROVAL : badgeLabel(flag, item, (id) => board.accounts[id], STATE_LABEL));
   const waitingOnMe = $derived(
     flag.state === 'blocked' && !!item?.waiting_on_account_id && item.waiting_on_account_id === board.me?.account.id,
   );
@@ -39,11 +50,22 @@
   const newTab = $derived(!!safeUrl && /^https?:/i.test(safeUrl));
   // The full task-window review badge says what to check.
   const note = $derived((full && flag.state === 'review' && item?.standing?.line) || flag.note);
-  const tip = $derived(`${who}: ${label}${pct != null ? ` (${pct}%)` : ''} · ${when}` + (note ? `\n${note}` : ''));
+  const approvalDetail = $derived(
+    approval
+      ? [approval.tool ? `[${approval.tool}]` : null, approval.command, approval.description]
+          .filter(Boolean)
+          .join(' — ')
+      : null,
+  );
+  const tip = $derived(
+    `${who}: ${label}${pct != null ? ` (${pct}%)` : ''} · ${when}` +
+      (approvalDetail ? `\n${approvalDetail}` : note ? `\n${note}` : ''),
+  );
 </script>
 
 <span
   class="agent-badge state-{flag.state}"
+  class:needs-approval={!!approval}
   class:finished={flag.state === 'review' && flag.finished}
   class:full
   class:stale
@@ -51,6 +73,7 @@
   title={tip}
   data-agent-state={flag.state}
   data-agent-label={label}
+  data-agent-approval={approval?.request_id}
 >
   <span class="ab-row">
     <span class="dot" aria-hidden="true"></span>
@@ -58,7 +81,7 @@
     <span class="who">{who}</span>
     <span class="sep">·</span>
     <span class="what">{label}{#if pct != null}&nbsp;{pct}%{/if}</span>
-    {#if full}<span class="sep">·</span><span class="when">{when}</span>{:else if flag.state === 'working'}<span
+    {#if full}<span class="sep">·</span><span class="when">{when}</span>{:else if flag.state === 'working' && !approval}<span
         class="sep">·</span><span class="when" data-agent-age>{shortAge(flag.at, board.now)}</span>{/if}
     {#if safeUrl}<span class="sep">·</span><a
         class="open"
@@ -139,6 +162,11 @@
     font-size: 13px;
     width: 100%;
     box-sizing: border-box;
+  }
+  .agent-badge.needs-approval {
+    --tone: var(--prio-high);
+    --ink: var(--review-ink);
+    font-weight: 600;
   }
   .state-blocked {
     --tone: var(--danger);

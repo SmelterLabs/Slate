@@ -3,22 +3,13 @@
 // the stream delivers them without an id (`item.activity`), nothing stores them, and they never
 // refresh the task or its history. One list per item, for the current run only.
 import { get } from './api';
+import type { ApprovalChoice, LiveApproval } from './types';
+
+export type { ApprovalChoice, LiveApproval };
 
 export interface LiveLine {
   at: string;
   text: string;
-}
-
-export type ApprovalChoice = 'once' | 'session' | 'deny';
-
-export interface LiveApproval {
-  request_id: string;
-  tool?: string | null;
-  command?: string | null;
-  description?: string | null;
-  choices: ApprovalChoice[];
-  at: string;
-  decided?: { choice: ApprovalChoice; by?: string | null; at: string } | null;
 }
 
 /** How far back the box scrolls (the server keeps the same number per run). */
@@ -43,6 +34,8 @@ export function lineTime(at: string): string {
 class LiveActivity {
   lines = $state<Record<string, LiveLine[]>>({});
   approvals = $state<Record<string, LiveApproval | null>>({});
+  /** Bumped whenever any item's approval state changes so board attention recomputes. */
+  approvalRev = $state(0);
 
   /** An `item.activity` message from the stream. */
   take(ev: { item_id?: string | null; after?: unknown }) {
@@ -54,6 +47,7 @@ class LiveActivity {
     }
     if ('approval' in after) {
       this.approvals[ev.item_id] = after.approval ?? null;
+      this.approvalRev++;
     }
   }
 
@@ -63,15 +57,42 @@ class LiveActivity {
       const got = await get<{ lines: LiveLine[]; approval?: LiveApproval | null }>(`/work/${itemId}/activity`);
       this.lines[itemId] = mergeLines(this.lines[itemId] ?? [], got.lines ?? []);
       this.approvals[itemId] = got.approval ?? null;
+      this.approvalRev++;
     } catch {
       // the box fills from the stream instead
     }
   }
 
+  /** Mark a pending approval decided locally so all surfaces clear without waiting for SSE. */
+  markDecided(
+    itemId: string,
+    requestId: string,
+    choice: ApprovalChoice,
+    by?: string | null,
+    fallback?: LiveApproval | null,
+  ) {
+    const cur = this.approvals[itemId] ?? fallback ?? null;
+    const now = new Date().toISOString();
+    if (cur && cur.request_id === requestId) {
+      this.approvals[itemId] = { ...cur, decided: { choice, by: by ?? null, at: now } };
+    } else {
+      this.approvals[itemId] = {
+        request_id: requestId,
+        choices: [choice],
+        at: now,
+        decided: { choice, by: by ?? null, at: now },
+      };
+    }
+    this.approvalRev++;
+  }
+
   /** The run is over: the next one starts an empty box. */
   clear(itemId: string) {
     if (itemId in this.lines) delete this.lines[itemId];
-    if (itemId in this.approvals) delete this.approvals[itemId];
+    if (itemId in this.approvals) {
+      delete this.approvals[itemId];
+      this.approvalRev++;
+    }
   }
 }
 

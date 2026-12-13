@@ -58,3 +58,30 @@ describe('AgentBadge failed', () => {
     await unmount(app);
   });
 });
+
+describe('AgentBadge approval', () => {
+  it('shows amber Needs approval with command details in tooltip when an undecided approval is active', async () => {
+    const target = document.createElement('div');
+    const flag = {
+      state: 'working' as const,
+      by: 'sc',
+      at: '2026-10-29T10:00:00Z',
+      approval: {
+        request_id: 'req-9',
+        tool: 'terminal',
+        command: 'uv run scripts/verify.py',
+        description: 'Verify staging config',
+        choices: ['once', 'session', 'deny'] as ('once' | 'session' | 'deny')[],
+        at: '2026-10-29T10:01:00Z',
+        decided: null,
+      },
+    };
+    const app = mount(AgentBadge, { target, props: { flag, item: item({ id: 'I_ap', agent: flag }) } });
+    const badge = target.querySelector('[data-agent-state="working"]')!;
+    expect(badge.getAttribute('data-agent-label')).toBe('Needs approval');
+    expect(badge.classList.contains('needs-approval')).toBe(true);
+    expect(badge.getAttribute('title')).toContain('uv run scripts/verify.py');
+    expect(badge.getAttribute('title')).toContain('Verify staging config');
+    await unmount(app);
+  });
+});

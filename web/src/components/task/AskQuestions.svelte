@@ -2,9 +2,8 @@
   // The questions a comment asks a person, in one tinted block at the top of the comment: the
   // first thing read, whatever the comment says around them, and shown in full when the comment
   // is folded. Nothing for a comment that asks nothing. Numbered when there are several. An
-  // option is a live answer only on an open ask with one question, addressed to the viewer;
-  // anyone else sees plain chips. Several questions are answered in one comment (the task
-  // window's banner composes it).
+  // option is a live answer on an open ask addressed to the viewer: single-question options send
+  // immediately, and multi-question options toggle per question with an inline Send answers button.
   import { board } from '../../lib/store.svelte';
   import { task } from '../../lib/task.svelte';
   import type { Comment } from '../../lib/types';
@@ -14,12 +13,38 @@
   const questions = $derived(comment.ask?.questions ?? []);
   const open = $derived(!comment.resolved_at);
   // Closed by hand with no answer (resolved or withdrawn) is not "Answered".
-  const state = $derived(open ? 'Open' : comment.ask?.answered === false ? 'Closed' : 'Answered');
+  const status = $derived(open ? 'Open' : comment.ask?.answered === false ? 'Closed' : 'Answered');
   const forMe = $derived(!!comment.assignee_id && comment.assignee_id === task.me);
-  const live = $derived(open && forMe && questions.length === 1);
+  const liveSingle = $derived(open && forMe && questions.length === 1);
+  const liveMulti = $derived(open && forMe && questions.length > 1);
   const forWhom = $derived(
     forMe ? 'you' : (board.accountName(comment.assignee_id ?? '') ?? 'someone'),
   );
+
+  let picked = $state<Record<string, string>>({});
+  let sending = $state(false);
+  const key = (i: number) => `${comment.id}:${i}`;
+  const ready = $derived(liveMulti && questions.some((_, i) => !!picked[key(i)]));
+
+  function toggleOption(i: number, option: string) {
+    const k = key(i);
+    picked[k] = picked[k] === option ? '' : option;
+  }
+
+  async function sendAnswers() {
+    if (!liveMulti || !ready || sending) return;
+    const body = questions
+      .map((q, i) => {
+        const answer = (picked[key(i)] ?? '').replace(/[\\`*_[\]~:]/g, '\\$&');
+        return `${i + 1}. ${q.question} ${answer ? `**${answer}**` : '(no answer)'}`;
+      })
+      .join('\n');
+    sending = true;
+    if (await task.comment(comment.item_id, body)) {
+      picked = {};
+    }
+    sending = false;
+  }
 </script>
 
 {#if questions.length}
@@ -27,12 +52,12 @@
     class="aq"
     class:answered={!open}
     data-ask-box
-    data-ask-state={state.toLowerCase()}
+    data-ask-state={status.toLowerCase()}
     data-open-ask-for-me={open && forMe ? comment.id : undefined}
   >
     <header class="aq-head">
       <span>{questions.length > 1 ? 'Questions' : 'Question'} for {forWhom}</span>
-      <span class="aq-state">{state}</span>
+      <span class="aq-state">{status}</span>
     </header>
     <ol class="aq-list">
       {#each questions as q, i}
@@ -44,8 +69,16 @@
           {#if q.options.length}
             <div class="aq-opts">
               {#each q.options as option}
-                {#if live}
-                  <button class="aq-opt" data-answer-option={option} onclick={() => void task.answer(comment.id, option)}>{option}</button>
+                {#if liveSingle}
+                  <button type="button" class="aq-opt" data-answer-option={option} onclick={() => void task.answer(comment.id, option)}>{option}</button>
+                {:else if liveMulti}
+                  <button
+                    type="button"
+                    class="aq-opt"
+                    aria-pressed={picked[key(i)] === option}
+                    data-pick-option={option}
+                    onclick={() => toggleOption(i, option)}>{option}</button
+                  >
                 {:else}
                   <span class="aq-opt plain" data-ask-option>{option}</span>
                 {/if}
@@ -55,6 +88,17 @@
         </li>
       {/each}
     </ol>
+    {#if liveMulti && questions.some((q) => q.options.length > 0)}
+      <div class="aq-actions">
+        <button
+          type="button"
+          class="primary aq-send"
+          data-send-answers
+          disabled={!ready || sending}
+          onclick={sendAnswers}>{sending ? 'Sending…' : 'Send answers'}</button
+        >
+      </div>
+    {/if}
   </section>
 {/if}
 
@@ -139,9 +183,24 @@
   button.aq-opt:hover {
     border-color: var(--prio-high);
   }
+  button.aq-opt[aria-pressed='true'] {
+    border-color: var(--prio-high);
+    background: color-mix(in srgb, var(--prio-high) 28%, var(--panel));
+  }
   .aq-opt.plain {
     color: var(--muted);
     background: none;
     font-weight: 500;
+  }
+  .aq-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .aq-send {
+    min-height: 28px;
+    padding: 4px 12px;
+    font-size: 12px;
   }
 </style>

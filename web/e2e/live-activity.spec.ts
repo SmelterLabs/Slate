@@ -66,3 +66,72 @@ test('the box under "is typing" shows what the agent is doing and scrolls only i
   await expect(tw.locator('[data-chat="agent"]')).toContainText('Rebuilt.');
   await expect(tw.locator('[data-live-activity]')).toHaveCount(0);
 });
+
+test('pending approval surfaces on the board, in Needs you, and stays pinned across tabs', async ({ page }) => {
+  const { agent } = seed();
+  const section = await api<{ id: string }>('POST', '/sections', { name: 'Approvals', audience: 'ai' });
+  const list = await api<{ id: string }>('POST', '/lists', { section_id: section.id, name: 'Deploy' });
+  const item = await api<{ id: string }>('POST', '/items', {
+    list_id: list.id,
+    title: 'Deploy database migration',
+    assignees: ['agent'],
+  });
+  const firstRun = await api<{ lease: { run_id: string } }>('POST', '/work/next', { item_id: item.id }, agent);
+  await api('POST', `/work/${item.id}/finish`, {
+    run_id: firstRun.lease.run_id,
+    outcome: 'ask',
+    waiting_on: 'alex',
+    reply: 'Prepared the migration plan and verified dry-run output.',
+    questions: [
+      { question: 'Which target environment?', options: ['Staging', 'Production'] },
+      { question: 'Run post-deploy smoke tests?', options: ['Yes', 'No'] },
+    ],
+  }, agent);
+  await api('PATCH', `/items/${item.id}`, { waiting_on_account_id: null });
+  await api('POST', `/items/${item.id}/run`);
+
+  const taken = await api<{ lease: { run_id: string } }>('POST', '/work/next', { item_id: item.id }, agent);
+  await api('POST', `/work/${item.id}/activity`, {
+    run_id: taken.lease.run_id,
+    lines: ['terminal: alembic check', 'waiting for approval on destructive migration'],
+  }, agent);
+  await api('POST', `/work/${item.id}/approval`, {
+    run_id: taken.lease.run_id,
+    approval: {
+      request_id: 'req-e2e-1',
+      tool: 'terminal',
+      command: 'uv run alembic upgrade head --purge-stale',
+      description: 'Apply schema migration and purge stale rows',
+      choices: ['once', 'session', 'deny'],
+    },
+  }, agent);
+
+  await signIn(page);
+  await page.goto(`/#/list/${list.id}`);
+  const card = page.locator('.card', { hasText: 'Deploy database migration' });
+  await expect(card.locator('[data-agent-label="Needs approval"]')).toBeVisible();
+
+  // Needs you panel lists the approval at the top with inline decision buttons.
+  await page.goto('/#/home');
+  const needRow = page.locator(`[data-item="${item.id}"][data-need="approval"]`);
+  await expect(needRow).toBeVisible();
+  await expect(needRow.locator('[data-approval-choice="once"]')).toBeVisible();
+  await expect(needRow.locator('[data-approval-choice="session"]')).toBeVisible();
+  await expect(needRow.locator('[data-approval-choice="deny"]')).toBeVisible();
+
+  // Opening the modal shows the TurnBanner fallback and keeps the approval + Stop pinned on History.
+  await page.goto(`/#/list/${list.id}?task=${item.id}`);
+  const tw = page.locator('.tw');
+  await expect(tw.locator('[data-banner="asked"]')).toContainText('Your turn');
+  await expect(tw.locator('[data-inline-approval]')).toBeVisible();
+  await expect(tw.locator('[data-stop-run]')).toBeVisible();
+
+  await tw.getByRole('tab', { name: 'History' }).click();
+  await expect(tw.locator('[data-inline-approval]')).toBeVisible();
+  await expect(tw.locator('[data-stop-run]')).toBeVisible();
+
+  // Approving inline clears the pending approval state.
+  await tw.locator('[data-inline-approval] [data-approval-choice="once"]').click();
+  await expect(tw.locator('[data-inline-approval]')).toContainText('Approved once');
+  await api('POST', `/work/${item.id}/finish`, { run_id: taken.lease.run_id, outcome: 'done', reply: 'Migrated.' }, agent);
+});

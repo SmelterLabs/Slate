@@ -24,6 +24,7 @@ from slate.api.schemas import (
     THREAD_FIELD,
     ActivityOut,
     AgentThreadOut,
+    ApprovalPromptOut,
     AskOption,
     CommentOut,
     ItemOut,
@@ -779,22 +780,6 @@ class LiveApprovalIn(BaseModel):
         default=None,
         description="Pending command approval prompt for the card chat, or null to clear it",
     )
-
-
-class ApprovalDecidedOut(BaseModel):
-    choice: Literal["once", "session", "deny"]
-    by: str | None = None
-    at: datetime
-
-
-class ApprovalPromptOut(BaseModel):
-    request_id: str
-    tool: str | None = None
-    command: str | None = None
-    description: str | None = None
-    choices: list[Literal["once", "session", "deny"]]
-    at: datetime
-    decided: ApprovalDecidedOut | None = None
 
 
 class LiveActivityOut(BaseModel):
