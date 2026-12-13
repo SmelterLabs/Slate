@@ -168,6 +168,7 @@ export function popover(node: HTMLElement, options: PopoverOptions) {
   let outsideDismissed = false;
   let focusRestored = false;
   let rafId = 0;
+  let contentObserver: MutationObserver | null = null;
 
   if (!node.hasAttribute('tabindex')) node.tabIndex = -1;
 
@@ -192,6 +193,27 @@ export function popover(node: HTMLElement, options: PopoverOptions) {
   stack.push(entry);
   syncListener();
 
+  function stopWatchingContent() {
+    contentObserver?.disconnect();
+    contentObserver = null;
+  }
+
+  function watchForContent() {
+    if (contentObserver || typeof MutationObserver === 'undefined') return;
+    contentObserver = new MutationObserver(() => {
+      if (destroyed || !node.isConnected || document.activeElement !== node) {
+        stopWatchingContent();
+        return;
+      }
+      const target = initialFocusTarget(node);
+      if (target !== node) {
+        stopWatchingContent();
+        target.focus({ preventScroll: true });
+      }
+    });
+    contentObserver.observe(node, { childList: true, subtree: true });
+  }
+
   function enterFocus(retriesLeft: number) {
     if (destroyed || !node.isConnected || opts.autofocus === false) return;
     if (node.contains(document.activeElement)) return;
@@ -201,6 +223,9 @@ export function popover(node: HTMLElement, options: PopoverOptions) {
     }
     const target = initialFocusTarget(node);
     target.focus({ preventScroll: true });
+    if (target === node && document.activeElement === node) {
+      watchForContent();
+    }
   }
 
   if (opts.autofocus !== false) {
@@ -272,6 +297,7 @@ export function popover(node: HTMLElement, options: PopoverOptions) {
     destroy() {
       destroyed = true;
       cancelAnimationFrame(rafId);
+      stopWatchingContent();
       node.removeEventListener('keydown', onNodeKeydown);
       bindOutside(false);
       const at = stack.indexOf(entry);

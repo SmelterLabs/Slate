@@ -20,7 +20,7 @@ test('portaled Move, Dock, Reminders, and Task actions menus inside centered Tas
     due_at: '2030-01-15T17:00:00Z',
   });
 
-  await signedIn(page, `/#/list/${listA.id}?task=${item.id}`);
+  await signedIn(page, `/#/list/${listA.id}?task=${item.id}`, { ready: true });
   const win = page.getByRole('dialog', { name: `Task: Keyboard menu task ${tag}` });
   await expect(win).toBeVisible();
   await expect(win).toHaveAttribute('aria-modal', 'true');
@@ -117,7 +117,7 @@ test('inline pickers and reaction popover inside TaskModal: arrow navigation and
   });
   await api('POST', `/items/${item.id}/comments`, { body_md: `Reaction check ${tag}` });
 
-  await signedIn(page, `/#/list/${seed().listId}?task=${item.id}`);
+  await signedIn(page, `/#/list/${seed().listId}?task=${item.id}`, { ready: true });
   const win = page.getByRole('dialog', { name: `Task: Inline pickers ${tag}` });
   await expect(win).toBeVisible();
 
@@ -128,7 +128,7 @@ test('inline pickers and reaction popover inside TaskModal: arrow navigation and
   const statusList = win.getByRole('listbox', { name: 'Statuses' });
   await expect(statusList).toBeVisible();
   const statusOpts = statusList.locator('[role="option"] button');
-  await expect.poll(() => holdsFocus(statusList)).toBe(true);
+  await expect(statusOpts.first()).toBeFocused();
   await page.keyboard.press('End');
   await expect(statusOpts.last()).toBeFocused();
   await page.keyboard.press('Home');
@@ -206,7 +206,7 @@ test('inline pickers and reaction popover inside TaskModal: arrow navigation and
 test('CardMenu to MovePicker nested Escape closes MovePicker first, then CardMenu', async ({ page }) => {
   const tag = fresh();
   await api<{ id: string }>('POST', '/items', { list_id: seed().listId, title: `Nested card ${tag}` });
-  await signedIn(page, `/#/list/${seed().listId}`);
+  await signedIn(page, `/#/list/${seed().listId}`, { ready: true });
 
   const card = page.locator('.card', { hasText: `Nested card ${tag}` });
   await card.hover();

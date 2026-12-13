@@ -196,4 +196,20 @@ describe('popover', () => {
     h3.destroy();
     expect(document.activeElement).toBe(outsideBtn);
   });
+
+  it('moves focus from fallback container to selected option when async items mount', async () => {
+    const trigger = el('<button id="trig">Status</button>');
+    const panel = el('<ul role="listbox"></ul>');
+    const h = popover(panel, { close: vi.fn(), trigger });
+    await Promise.resolve();
+    expect(document.activeElement).toBe(panel);
+
+    panel.innerHTML =
+      '<li role="option" aria-selected="false"><button id="s1">Open</button></li>' +
+      '<li role="option" aria-selected="true"><button id="s2">Ready</button></li>';
+    await Promise.resolve();
+    expect(document.activeElement?.id).toBe('s2');
+
+    h.destroy();
+  });
 });
