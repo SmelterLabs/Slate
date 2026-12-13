@@ -22,21 +22,17 @@ async function setupWorkspace() {
       ],
     })
   ).id;
-  // Ensure an agent exists so .card-run appears on assigned cards.
-  const accounts = await api<{ handle: string; kind: string }[]>('GET', '/accounts');
-  let agentHandle = accounts.find((a) => a.kind === 'agent')?.handle;
-  if (!agentHandle) {
-    agentHandle = `audit-agent-${Date.now()}`;
-    await api('POST', '/accounts', { handle: agentHandle, display_name: 'Audit Agent', kind: 'agent' });
-  }
+  // Ensure an agent exists so .card-run appears on assigned cards and .now .link appears on /#/agents.
+  const { agent } = seed();
   const item1 = await api<{ id: string }>('POST', '/items', {
     list_id: listId,
     title: 'Primary audit task',
     priority: 'high',
     tags: ['ux'],
-    assignees: ['alex', agentHandle],
+    assignees: ['alex', 'agent'],
     body_md: 'Audit description',
   });
+  await api('POST', `/items/${item1.id}/report`, { state: 'working', note: 'Auditing target sizes' }, agent);
   await api('POST', `/items/${item1.id}/checklists`, { name: 'Steps', items: ['First check'] });
   const item2 = await api<{ id: string }>('POST', '/items', {
     list_id: listId,
@@ -109,9 +105,9 @@ test.describe('desktop targets and keyboard focus', () => {
     expect(await auditDesktopMin24(page), 'Task modal sub-24px controls').toEqual([]);
     await page.keyboard.press('Escape');
 
-    // Agents view
+    // Agents view (wait for roster and active working item .now .link to render)
     await page.goto('/#/agents');
-    await expect(page.locator('.agents-page, .roster, h2').first()).toBeVisible();
+    await expect(page.locator('.agent .now .link').first()).toBeVisible();
     expect(await auditDesktopMin24(page), 'Agents view sub-24px controls').toEqual([]);
   });
 

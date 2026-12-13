@@ -526,6 +526,7 @@
     align-items: center;
     gap: 6px;
     min-width: 0;
+    min-height: var(--target-mouse);
     text-align: left;
     background: none;
     border: 0;

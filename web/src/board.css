@@ -336,38 +336,38 @@
    covers the title, the "Subtask of" line or the subtask link that meets the card's left side. */
 .card-select {
   position: absolute;
-  top: -10px;
-  left: -10px;
-  display: inline-grid;
-  place-items: center;
+  top: -6px;
+  left: -6px;
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 0;
   border-radius: 5px;
-  background: transparent;
+  background: var(--card);
+  box-shadow: 0 0 0 1px var(--line);
   opacity: 0;
   pointer-events: none;
   z-index: 2;
 }
 .card-select .select {
+  flex: none;
   opacity: 1;
   margin: 0;
 }
-.card-select .select::before {
-  background: var(--card);
-  box-shadow: 0 0 0 2px var(--card);
-}
-.card-select .select:checked::before {
-  background: var(--accent);
-}
 /* A subtask's link runs down 6px into its indent: keep the chip just right of that line. */
 .card.cu.subtask .card-select {
-  left: -8px;
+  left: -4px;
 }
-/* Touch screens get a larger visual box: sit it slightly further out so it still clears the text. */
+/* Touch screens get a 20px box: sit it further out so it still clears the text. */
 @media (pointer: coarse) {
   .card-select,
   .card.cu.subtask .card-select {
-    top: -10px;
-    left: -10px;
+    top: -9px;
+    left: -9px;
+    width: 20px;
+    height: 20px;
     padding: 0;
   }
   .cu-board .cards {
