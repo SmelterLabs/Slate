@@ -42,7 +42,7 @@ class ReminderOut(BaseModel):
     at: datetime | None = Field(description="When it goes off (null: before an unset due date)")
     note: str | None
     fired: bool
-    created_by: str
+    created_by: str | None
     created_at: datetime
 
 

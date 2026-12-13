@@ -79,6 +79,7 @@ from slate.models import (
     Message,
     MessageFile,
     MessageReaction,
+    Reminder,
     Role,
     ScopeKind,
     Section,
@@ -86,6 +87,7 @@ from slate.models import (
     ShareLevel,
     Token,
     View,
+    Watcher,
     WorkspaceSetting,
     utcnow,
 )
@@ -1158,7 +1160,10 @@ def _guest_criteria_by_table() -> dict[Table, tuple[Any, ...]]:
             _comments: (opts[0],),
             _doc_comments: (opts[1],),
             ItemAssignee.__table__: (opts[2],),
-            _events: (opts[3],),
+            Watcher.__table__: (opts[3],),
+            Reminder.__table__: (opts[4],),
+            DocWake.__table__: (opts[5],),
+            _events: (opts[6],),
         }
     return _GUEST_CRITERIA_BY_TABLE
 
@@ -1187,6 +1192,21 @@ def _guest_criteria() -> list[Any]:
         ),
         with_loader_criteria(
             ItemAssignee,
+            lambda c: c.account_id.not_in(guests.workspace_agents()),
+            include_aliases=True,
+        ),
+        with_loader_criteria(
+            Watcher,
+            lambda c: c.account_id.not_in(guests.workspace_agents()),
+            include_aliases=True,
+        ),
+        with_loader_criteria(
+            Reminder,
+            lambda c: c.account_id.not_in(guests.workspace_agents()),
+            include_aliases=True,
+        ),
+        with_loader_criteria(
+            DocWake,
             lambda c: c.account_id.not_in(guests.workspace_agents()),
             include_aliases=True,
         ),
