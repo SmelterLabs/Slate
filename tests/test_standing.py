@@ -7,13 +7,13 @@ import sqlite3
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 from conftest import API
 from conftest import item_events as _events
 from run_proofs import remember, run_fields
 from slate.models import Event, Source, utcnow
-from slate.service import due, push, work
+from slate.service import access, core, due, push, work
 from slate.service import items as items_svc
 from slate.service.brief import closing_line
 from slate.service.core import Actor
@@ -797,3 +797,141 @@ def test_a_retried_run_is_told_why_its_last_run_failed(client, alex, todo, make_
     _done(client, ch, item["id"], outcome="answered", reply="Sorted.")
     after = client.get(f"{API}/items/{item['id']}/brief", headers=ch).json()["text"]
     assert "last run" not in after
+
+
+def test_poke_stalled_skips_write_lock_and_stays_o1_on_non_stalled_items(
+    client, alex, todo, make_account, db, monkeypatch
+):
+    _, ch = make_account("agent")
+    make_account("person", kind="person")
+    # Create a private list so access.compute() would run its full path if invoked.
+    priv_sec = client.post(
+        f"{API}/sections", json={"name": "Priv", "audience": "work"}, headers=alex
+    ).json()
+    client.patch(f"{API}/sections/{priv_sec['id']}", json={"private": True}, headers=alex)
+    # Non-stalled open items: agent-assigned with a finish younger than STALL_AFTER,
+    # unassigned, person-assigned, and agent-assigned with no finish.
+    recent = _answered(client, alex, ch, todo, title="Recent answer")
+    assert recent["id"]
+    for i in range(5):
+        _item(client, alex, todo["id"], title=f"Unassigned {i}")
+        _item(client, alex, todo["id"], title=f"Person {i}", assignees=["person"])
+        _item(client, alex, todo["id"], title=f"Agent {i}", assignees=["agent"])
+
+    sql_queries: list[str] = []
+
+    def count_sql(_conn, _cursor, statement, *_rest):
+        sql_queries.append(statement)
+
+    apply_calls = 0
+    real_apply = due.apply_change
+
+    def spy_apply(*a, **kw):
+        nonlocal apply_calls
+        apply_calls += 1
+        return real_apply(*a, **kw)
+
+    lock_acquisitions = 0
+    real_lock = core.write_lock
+
+    class CountingLock:
+        def __enter__(self):
+            nonlocal lock_acquisitions
+            lock_acquisitions += 1
+            return real_lock.__enter__()
+
+        def __exit__(self, *a):
+            return real_lock.__exit__(*a)
+
+    monkeypatch.setattr(due, "apply_change", spy_apply)
+    monkeypatch.setattr(core, "write_lock", CountingLock())
+    event.listen(db.get_bind(), "before_cursor_execute", count_sql)
+    try:
+        db.expire_all()
+        poked = due.poke_stalled(db, now=utcnow() + timedelta(hours=1))
+    finally:
+        event.remove(db.get_bind(), "before_cursor_execute", count_sql)
+
+    assert poked == 0
+    assert apply_calls == 0
+    assert lock_acquisitions == 0
+    assert len(sql_queries) == 1
+
+
+def test_poke_stalled_caches_access_compute_per_agent_per_tick(
+    client, alex, make_account, db, monkeypatch
+):
+    agent, ch = make_account("agent")
+    sec = client.post(f"{API}/sections", json={"name": "Work", "audience": "work"}, headers=alex)
+    sec = sec.json()
+    lst = client.post(
+        f"{API}/lists", json={"section_id": sec["id"], "name": "Private"}, headers=alex
+    ).json()
+    client.patch(f"{API}/lists/{lst['id']}", json={"private": True}, headers=alex)
+    share = {
+        "account_id": agent["id"],
+        "scope_kind": "list",
+        "scope_id": lst["id"],
+        "level": "edit",
+    }
+    assert client.put(f"{API}/shares", json=share, headers=alex).status_code in (200, 201)
+
+    items = [_answered(client, alex, ch, lst, title=f"Card {i}") for i in range(4)]
+
+    # Revoke edit share so the 4 answered cards are candidates in SQL but fail can_take().
+    revoke = {
+        "account_id": agent["id"],
+        "scope_kind": "list",
+        "scope_id": lst["id"],
+        "level": None,
+    }
+    assert client.put(f"{API}/shares", json=revoke, headers=alex).status_code in (200, 201, 204)
+
+    compute_calls = 0
+    real_compute = access.compute
+
+    def spy_compute(*a, **kw):
+        nonlocal compute_calls
+        compute_calls += 1
+        return real_compute(*a, **kw)
+
+    monkeypatch.setattr(access, "compute", spy_compute)
+    db.expire_all()
+    assert due.poke_stalled(db, now=utcnow() + timedelta(hours=4.1)) == 0
+    assert compute_calls == 1
+
+    # Re-grant edit share: the next tick must not reuse the previous tick's cache.
+    assert client.put(f"{API}/shares", json=share, headers=alex).status_code in (200, 201)
+    compute_calls = 0
+    db.expire_all()
+    assert due.poke_stalled(db, now=utcnow() + timedelta(hours=4.1)) == len(items)
+    assert compute_calls == 1
+
+
+def test_poke_stalled_rechecks_event_race_under_lock(
+    client, alex, todo, make_account, db, monkeypatch
+):
+    _, ch = make_account("agent")
+    item = _answered(client, alex, ch, todo)
+    db.expire_all()
+    actor = Actor(account_id=_me(client, alex)["id"], source=Source.api)
+    # Between read-only discovery and apply_change(), someone triggers Run now.
+    _between(monkeypatch, lambda: work.request_run(db, actor, item["id"]))
+    assert due.poke_stalled(db, now=utcnow() + timedelta(hours=4.1)) == 0
+    assert _pokes(client, alex, item["id"]) == []
+
+
+def test_poke_stalled_preserves_agent_assignee_order(client, alex, todo, make_account, db):
+    first, fh = make_account("agent")
+    second, sh = make_account("other-agent")
+    item = _item(client, alex, todo["id"], assignees=["agent", "other-agent"])
+    # Both agents take and finish with `answered` long ago.
+    assert _next(client, fh)["item"]["id"] == item["id"]
+    _done(client, fh, item["id"], outcome="answered", reply="First part.")
+    assert _next(client, sh)["item"]["id"] == item["id"]
+    _done(client, sh, item["id"], outcome="answered", reply="Second part.")
+
+    expected_agent = min(first["id"], second["id"])
+    assert _tick(db) == 1
+    (poke,) = _pokes(client, alex, item["id"])
+    assert poke["after"]["for"] == [expected_agent]
