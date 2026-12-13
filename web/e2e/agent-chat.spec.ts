@@ -112,7 +112,7 @@ test.describe('guest', () => {
 
     await box.fill(`@guest-agent-${stamp} please check`);
     await box.press('Enter');
-    await expect(panel.getByText('Guest Agent will answer', { exact: false })).toBeVisible();
+    await expect(panel.getByText('Guest Agent is not connected', { exact: false })).toBeVisible();
     const next = await api<{ chat: { lease: { run_id: string } } }>('POST', '/work/next', { channel: key }, guestAgentTok.token);
     await expect(panel.getByText('Guest Agent is working', { exact: false })).toBeVisible();
     await api('POST', '/work/chat/finish', { channel: key, run_id: next.chat.lease.run_id, outcome: 'done', reply: 'Draft B.' }, guestAgentTok.token);
