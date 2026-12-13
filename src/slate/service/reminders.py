@@ -82,20 +82,23 @@ def reminder_view(session: Session, r: Reminder, item: Item | None = None) -> di
     item = item or session.get(Item, r.item_id)
     at = effective_at(r, item.due_at if item else None)
     account = session.get(Account, r.account_id)
-    return {
-        "id": r.id,
-        "item_id": r.item_id,
-        "item_title": item.title if item else None,
-        "account_id": r.account_id,
-        "account": account.handle if account else None,
-        "remind_at": r.remind_at,
-        "before_minutes": r.before_minutes,
-        "at": at,
-        "note": r.note,
-        "fired": at is not None and r.fired_for == at,
-        "created_by": r.created_by,
-        "created_at": r.created_at,
-    }
+    return access.scrub(
+        session,
+        {
+            "id": r.id,
+            "item_id": r.item_id,
+            "item_title": item.title if item else None,
+            "account_id": r.account_id,
+            "account": account.handle if account else None,
+            "remind_at": r.remind_at,
+            "before_minutes": r.before_minutes,
+            "at": at,
+            "note": r.note,
+            "fired": at is not None and r.fired_for == at,
+            "created_by": r.created_by,
+            "created_at": r.created_at,
+        },
+    )
 
 
 def reminders_of(session: Session, item_id: str) -> list[dict[str, Any]]:

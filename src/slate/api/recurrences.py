@@ -116,7 +116,7 @@ class RecurrenceOut(BaseModel):
     lead_days: int
     missed_policy: MissedPolicy
     next_run_at: datetime | None = Field(description="The next occurrence not yet materialized")
-    created_by: str
+    created_by: str | None
     paused_at: datetime | None
     ended_at: datetime | None
     trigger: Trigger

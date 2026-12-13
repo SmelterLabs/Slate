@@ -19,6 +19,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from slate.models import Account, AccountKind, Event, Item, List, Section, Source
+from slate.service import guests
 from slate.service.access import event_snapshots
 from slate.service.core import jsonable
 from slate.service.errors import Invalid
@@ -154,16 +155,16 @@ def _field(name: str) -> str:
     return name.replace("_", " ")
 
 
-def _describe(ev: Event, item: dict | None, names: _Names) -> str:
+def _describe(ev: Event, item: dict | None, names: _Names, *, before: Any, after: Any) -> str:
     """One short line in words: "changed title on “Buy milk”", "shared Work with alex"."""
-    row = ev.after_json if isinstance(ev.after_json, dict) else (ev.before_json or {})
+    row = after if isinstance(after, dict) else (before or {})
     if not isinstance(row, dict):
         row = {}
     scope_id = row.get("scope_id") or ev.subject_id
     if ev.field == "private" and ev.type in ("list.updated", "section.updated"):
         kind = ev.type.split(".")[0]
         name = names.scopes.get(ev.subject_id or "", f"a {kind}")
-        return f"made the {kind} {name} {'private' if ev.after_json else 'public'}"
+        return f"made the {kind} {name} {'private' if after else 'public'}"
     verb = VERBS.get(ev.type)
     if verb is None:
         verb = ev.type.replace(".", " ").replace("_", " ")
@@ -175,7 +176,7 @@ def _describe(ev: Event, item: dict | None, names: _Names) -> str:
             scope=names.scopes.get(scope_id or "", "a list"),
             who=names.accounts.get(row.get("account_id") or "", "someone"),
             subject=names.accounts.get(ev.subject_id or "", "an account"),
-            after=ev.after_json if isinstance(ev.after_json, str) else "",
+            after=after if isinstance(after, str) else "",
         ).strip()
     if item:
         return f"{verb} “{item['title']}”"
@@ -197,9 +198,10 @@ def _rows(session: Session, events: list[Event]) -> list[dict[str, Any]]:
     scopes.update(dict(session.execute(select(Section.id, Section.name)).all()))
     for i in items.values():
         i["list_name"] = scopes.get(i["list_id"])
-    names = _Names(
-        accounts={a.id: a.handle for a in session.scalars(select(Account))}, scopes=scopes
-    )
+    accounts_q = select(Account)
+    if guests.viewer_is_guest(session):
+        accounts_q = accounts_q.where(Account.id.not_in(guests.workspace_agents()))
+    names = _Names(accounts={a.id: a.handle for a in session.scalars(accounts_q)}, scopes=scopes)
     out = []
     for ev in events:
         item = items.get(ev.item_id) if ev.item_id else None
@@ -219,7 +221,7 @@ def _rows(session: Session, events: list[Event]) -> list[dict[str, Any]]:
                 "item_id": ev.item_id,
                 "subject_id": ev.subject_id,
                 "item": item,
-                "summary": _describe(ev, item, names),
+                "summary": _describe(ev, item, names, before=before, after=after),
             }
         )
     return out

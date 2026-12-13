@@ -15,8 +15,8 @@ from datetime import timedelta
 import pytest
 
 from conftest import API
-from slate.models import Item, Source, utcnow
-from slate.service import access, attention, due
+from slate.models import ChatWake, DocWake, Item, Source, utcnow
+from slate.service import access, attention, due, turns
 from slate.service.core import Actor, apply_change, event_payload
 from test_mcp import call, http_mcp, ok
 
@@ -183,6 +183,48 @@ def world(client, alex):
             headers=alex,
         )
     )
+    _ok(
+        client.put(
+            f"{url}/watchers",
+            json={"watchers": ["alex", "my-agent", "guest", "other-agent"]},
+            headers=alex,
+        )
+    )
+    _ok(
+        client.post(
+            f"{url}/reminders",
+            json={
+                "at": (utcnow() + timedelta(days=2)).isoformat(),
+                "account": "my-agent",
+                "note": "Agent check",
+            },
+            headers=alex,
+        )
+    )
+    _ok(
+        client.post(
+            f"{url}/reminders",
+            json={
+                "at": (utcnow() + timedelta(days=3)).isoformat(),
+                "account": "guest",
+                "note": "Guest check",
+            },
+            headers=ah,
+        )
+    )
+    rec = _ok(
+        client.post(
+            f"{API}/recurrences",
+            json={
+                "list_id": todo["id"],
+                "title_template": "Weekly sync {date}",
+                "rrule": "FREQ=WEEKLY;BYDAY=MO",
+                "dtstart": (utcnow() + timedelta(days=1)).date().isoformat(),
+                "assignees": ["my-agent", "guest", "other-agent"],
+            },
+            headers=ah,
+        )
+    )
 
     return {
         "agent": agent,
@@ -194,6 +236,7 @@ def world(client, alex):
             "section_id": [sec["id"]],
             "list_id": [todo["id"]],
             "doc_id": [doc["id"]],
+            "recurrence_id": [rec["id"]],
             "key": [key, f"agent:{helper['id']}"],
             "message_id": [question["id"]],
             "account_id": [guest["id"], helper["id"]],
@@ -680,3 +723,222 @@ def test_a_guests_inbox_names_no_workspace_agent(client, alex, world):
     entries = client.get(f"{API}/inbox", params={"limit": 200}, headers=gh).json()
     assigned = [e for e in entries if e["event"]["type"] == "item.assigned"]
     assert assigned and all("my-agent" not in e["event"]["after"] for e in assigned)
+
+
+@pytest.mark.parametrize("who", ["guest", "other-agent"])
+def test_guest_watchers_and_reminders_hide_workspace_agents(client, alex, world, who):
+    headers = world["guests"][who]
+    card_id = world["ids"]["item_id"][0]
+    agent = world["agent"]
+
+    watchers = _ok(client.get(f"{API}/items/{card_id}/watchers", headers=headers))
+    handles = {w["handle"] for w in watchers}
+    assert {"guest", "other-agent"}.issubset(handles)
+    assert agent["handle"] not in handles
+    assert _leaks(str(watchers), agent) == []
+
+    item_detail = _ok(client.get(f"{API}/items/{card_id}", headers=headers))
+    assert agent["handle"] not in {w["handle"] for w in item_detail["watchers"]}
+    assert _leaks(str(item_detail), agent) == []
+
+    reminders = _ok(client.get(f"{API}/items/{card_id}/reminders", headers=headers))
+    assert len(reminders) == 1
+    assert reminders[0]["account"] == "guest"
+    assert reminders[0]["created_by"] is None
+    assert _leaks(str(reminders), agent) == []
+
+    if who == "guest":
+        mine = _ok(client.get(f"{API}/reminders", headers=headers))
+        assert len(mine) == 1 and mine[0]["created_by"] is None
+        assert _leaks(str(mine), agent) == []
+
+    # Members still see workspace agent watchers, reminders, and creator ids.
+    alex_watchers = _ok(client.get(f"{API}/items/{card_id}/watchers", headers=alex))
+    assert agent["handle"] in {w["handle"] for w in alex_watchers}
+    alex_reminders = _ok(client.get(f"{API}/items/{card_id}/reminders", headers=alex))
+    assert any(r["account"] == agent["handle"] for r in alex_reminders)
+    assert any(r["account"] == "guest" and r["created_by"] == agent["id"] for r in alex_reminders)
+
+
+@pytest.mark.parametrize("who", ["guest", "other-agent"])
+def test_guest_recurrences_hide_workspace_agents(client, alex, world, who):
+    headers = world["guests"][who]
+    (list_id,) = world["ids"]["list_id"]
+    (rec_id,) = world["ids"]["recurrence_id"]
+    guest_id, helper_id = world["ids"]["account_id"]
+    agent = world["agent"]
+    start = utcnow().date().isoformat()
+    end = (utcnow() + timedelta(days=30)).date().isoformat()
+
+    listed = _ok(client.get(f"{API}/recurrences?list_id={list_id}", headers=headers))
+    assert len(listed) == 1
+    assert listed[0]["created_by"] is None
+    assert set(listed[0]["assignee_ids"]) == {guest_id, helper_id}
+    assert _leaks(str(listed), agent) == []
+
+    fetched = _ok(client.get(f"{API}/recurrences/{rec_id}", headers=headers))
+    assert fetched["created_by"] is None
+    assert set(fetched["assignee_ids"]) == {guest_id, helper_id}
+    assert _leaks(str(fetched), agent) == []
+
+    upcoming = _ok(
+        client.get(
+            f"{API}/recurrences/upcoming?start={start}&end={end}&list_id={list_id}",
+            headers=headers,
+        )
+    )
+    assert upcoming
+    for occ in upcoming:
+        assert set(occ["assignee_ids"]) == {guest_id, helper_id}
+    assert _leaks(str(upcoming), agent) == []
+
+    # Members still see workspace agent as creator and assignee.
+    alex_rec = _ok(client.get(f"{API}/recurrences/{rec_id}", headers=alex))
+    assert alex_rec["created_by"] == agent["id"]
+    assert agent["id"] in alex_rec["assignee_ids"]
+    alex_up = _ok(
+        client.get(
+            f"{API}/recurrences/upcoming?start={start}&end={end}&list_id={list_id}",
+            headers=alex,
+        )
+    )
+    assert alex_up and all(agent["id"] in occ["assignee_ids"] for occ in alex_up)
+
+
+def test_guest_audit_summary_hides_workspace_agents(client, alex, db, world):
+    card_id = world["ids"]["item_id"][0]
+    (section_id,) = world["ids"]["section_id"]
+    agent = world["agent"]
+    gh = world["guests"]["guest"]
+    with apply_change(db, due.system_actor(db)) as cx:
+        cx.record(
+            "share.granted",
+            item_id=card_id,
+            after={"scope_id": section_id, "account_id": agent["id"]},
+        )
+
+    guest_audit = _ok(client.get(f"{API}/audit?item_id={card_id}&limit=500", headers=gh))
+    assert _leaks(str(guest_audit), agent) == []
+    shared = [e for e in guest_audit["entries"] if e["type"] == "share.granted"]
+    assert shared and "someone" in shared[0]["summary"]
+
+    alex_audit = _ok(client.get(f"{API}/audit?item_id={card_id}&limit=500", headers=alex))
+    alex_shared = [e for e in alex_audit["entries"] if e["type"] == "share.granted"]
+    assert alex_shared and agent["handle"] in alex_shared[0]["summary"]
+
+
+def test_guest_cannot_clear_workspace_agent_turn_but_can_clear_project_agent_turn(
+    client, alex, db, world
+):
+    (list_id,) = world["ids"]["list_id"]
+    (section_id,) = world["ids"]["section_id"]
+    agent = world["agent"]
+    ah = world["agent_headers"]
+    gh = world["guests"]["guest"]
+    hh = world["guests"]["other-agent"]
+    _, helper_id = world["ids"]["account_id"]
+
+    _ok(client.patch(f"{API}/accounts/{agent['id']}", json={"wake": "push"}, headers=alex))
+    _ok(client.patch(f"{API}/accounts/{helper_id}", json={"wake": "push"}, headers=alex))
+
+    page = _ok(
+        client.post(
+            f"{API}/docs",
+            json={"list_id": list_id, "title": "Turn test page", "body_md": "@my-agent review"},
+            headers=alex,
+        )
+    )
+    helper_comment = _ok(
+        client.post(
+            f"{API}/docs/{page['id']}/comments",
+            json={"body_md": "@other-agent review this"},
+            headers=gh,
+        )
+    )
+    ws_take = _ok(client.post(f"{API}/work/next", json={"doc_id": page["id"]}, headers=ah))
+    assert ws_take["doc"] is not None
+    helper_take = _ok(
+        client.post(
+            f"{API}/work/next",
+            json={"doc_id": page["id"], "thread_id": helper_comment["id"]},
+            headers=hh,
+        )
+    )
+    assert helper_take["doc"] is not None
+
+    channel = f"section:{section_id}"
+    _ok(
+        client.post(
+            f"{API}/channels/{channel}/messages",
+            json={"body_md": "@my-agent check chat"},
+            headers=alex,
+        )
+    )
+    ws_chat = _ok(client.post(f"{API}/work/next", json={"channel": channel}, headers=ah))
+    assert ws_chat["chat"] is not None
+
+    past = utcnow() - timedelta(minutes=5)
+    for row in db.query(DocWake).all():
+        row.until = past
+    for row in db.query(ChatWake).all():
+        row.until = past
+    db.commit()
+    turns.expire("doc", db, utcnow())
+    turns.expire("chat", db, utcnow())
+    db.expire_all()
+
+    # Guest cannot read the workspace agent's DocWake, but can read the project agent's.
+    guest_acct_id = world["ids"]["account_id"][0]
+    from slate.models import Account
+
+    guest_access = access.compute(db, db.get(Account, guest_acct_id))
+    access.attach(db, guest_access)
+    try:
+        visible_wakes = db.query(DocWake).filter(DocWake.doc_id == page["id"]).all()
+        assert [w.account_id for w in visible_wakes] == [helper_id]
+    finally:
+        db.info.pop(access.ACCESS_KEY, None)
+        db.info.pop(access.CALLER_KEY, None)
+
+    # Guest is refused when targeting the workspace agent's doc or chat turn, without mutation.
+    refused_doc = client.post(
+        f"{API}/work/doc/clear",
+        json={"doc_id": page["id"], "thread_id": None, "agent_id": agent["id"]},
+        headers=gh,
+    )
+    assert refused_doc.status_code == 403, refused_doc.text
+    assert _leaks(refused_doc.text, agent) == []
+    db.expire_all()
+    assert db.query(DocWake).filter_by(account_id=agent["id"], doc_id=page["id"]).count() == 1
+
+    refused_chat = client.post(
+        f"{API}/work/chat/clear",
+        json={"channel": channel, "thread_id": None, "agent_id": agent["id"]},
+        headers=gh,
+    )
+    assert refused_chat.status_code == 403, refused_chat.text
+    assert _leaks(refused_chat.text, agent) == []
+    db.expire_all()
+    assert db.query(ChatWake).filter_by(account_id=agent["id"], channel=channel).count() == 1
+
+    # Human guest can clear the project agent's expired doc turn.
+    helper_thread = helper_take["doc"]["thread_id"]
+    cleared_helper = _ok(
+        client.post(
+            f"{API}/work/doc/clear",
+            json={"doc_id": page["id"], "thread_id": helper_thread, "agent_id": helper_id},
+            headers=gh,
+        )
+    )
+    assert cleared_helper == {"cleared": True, "pending": False}
+
+    # Member can still clear the workspace agent's expired doc turn.
+    ws_thread = ws_take["doc"]["thread_id"]
+    cleared_ws = _ok(
+        client.post(
+            f"{API}/work/doc/clear",
+            json={"doc_id": page["id"], "thread_id": ws_thread, "agent_id": agent["id"]},
+            headers=alex,
+        )
+    )
+    assert cleared_ws == {"cleared": True, "pending": False}
