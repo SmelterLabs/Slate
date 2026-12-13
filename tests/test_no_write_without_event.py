@@ -1105,7 +1105,9 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
     },
     "slate.service.ai_settings": {
         "save": lambda db, a, p: ai_settings.save(
-            db, a, {"enabled": True, "provider": "ollama", "url": "http://localhost:11434"}
+            db,
+            a,
+            {"enabled": True, "provider": "ollama", "url": "https://ollama.example.com:11434"},
         ),
         # Requires an interactive PKCE callback + mocked OpenAI token exchange; covered in
         # tests/test_ai_settings.py.
