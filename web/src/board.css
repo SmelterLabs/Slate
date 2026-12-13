@@ -103,7 +103,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 10px 12px 2px;
+  padding: 10px 12px 0;
   font-size: 0.92rem;
 }
 .col-title {
@@ -166,8 +166,8 @@
 .cu-board .cards {
   overflow-y: auto;
   min-height: 0;
-  padding: 6px 8px 8px;
-  gap: 8px;
+  padding: 11px 8px 8px;
+  gap: 10px;
 }
 
 .kanban.cu-board.compact .column:not(.collapsed) {
@@ -262,7 +262,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 12px;
+  padding: 14px 12px 10px;
   background: var(--card);
   border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
   /* the left edge says the priority (the .prio-stripe-* colours in app.css); overdue paints it red */
@@ -308,7 +308,11 @@
   color: var(--muted);
 }
 
-/* Hover tools: complete, run, ⋯ — top right, over the title's end. */
+/* Hover tools: complete, run, ⋯ — top right, over the title's end on desktop.
+   On desktop, .card-actions uses display:contents so .card-tools and .card-copy stay in their corners. */
+.card-actions {
+  display: contents;
+}
 .card-tools {
   position: absolute;
   top: 6px;
@@ -328,12 +332,12 @@
    covers the title, the "Subtask of" line or the subtask link that meets the card's left side. */
 .card-select {
   position: absolute;
-  top: -6px;
-  left: -6px;
+  top: -11px;
+  left: -8px;
   display: inline-grid;
   place-items: center;
-  padding: 1px;
-  border-radius: 5px;
+  padding: 0;
+  border-radius: 6px;
   background: var(--card);
   box-shadow: 0 0 0 1px var(--line);
   opacity: 0;
@@ -348,19 +352,15 @@
 .card.cu.subtask .card-select {
   left: -4px;
 }
-/* Touch screens get a 20px box: sit it further out so it still clears the text. */
+/* Touch screens get a 44px box: sit it statically at the top of the card so it never clips or covers the title. */
 @media (pointer: coarse) {
   .card-select,
   .card.cu.subtask .card-select {
-    top: -9px;
-    left: -9px;
+    position: static;
+    align-self: flex-start;
     padding: 0;
-  }
-  .cu-board .cards {
-    padding-top: 9px;
-  }
-  .cu-board .column-head {
-    padding-bottom: 0;
+    background: transparent;
+    box-shadow: none;
   }
 }
 .card.cu:hover .card-tools,
@@ -380,8 +380,10 @@
   z-index: 5;
 }
 .card-tools .check {
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
   margin: 0;
   color: transparent;
 }
@@ -389,14 +391,16 @@
   color: var(--done-ink);
 }
 .card-tools .check.done {
-  color: #fff;
+  color: var(--on-bright);
 }
 .card-more,
 .card-tools .dd-btn.icon {
   display: inline-grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
   padding: 0;
   border-radius: 5px;
   color: var(--muted);
@@ -410,7 +414,7 @@
    pills never wrap early because of it. */
 .card.cu .pills:has(> *)::after {
   content: '';
-  flex: 0 0 14px;
+  flex: 0 0 22px;
   height: 1px;
 }
 /* A title-only card is too short for both corners: the hover tools (top right) would cover
@@ -424,8 +428,10 @@
   bottom: 5px;
   display: inline-grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 6px;
@@ -595,8 +601,10 @@
 .card-tools .card-run {
   display: inline-grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
   padding: 0;
   border-radius: 5px;
   color: var(--accent);
@@ -678,6 +686,10 @@
   display: inline-flex;
 }
 .pills .dd-btn.pill-btn {
+  display: inline-flex;
+  align-items: center;
+  min-width: 24px;
+  min-height: 24px;
   padding: 1px 6px;
   border: 1px solid transparent;
   background: none;
@@ -1096,6 +1108,7 @@ input[type='checkbox'][role='switch']:checked::after {
   flex: 0 0 38px;
   min-width: 38px;
 }
+.kiosk .card-actions,
 .kiosk .card-tools,
 .kiosk .card-select {
   display: none !important;
@@ -1256,6 +1269,7 @@ input[type='checkbox'][role='switch']:checked::after {
 }
 .toolbar.cu-bar .seg button {
   padding: 3px 10px;
+  min-height: 24px;
   font-size: var(--fs-sm);
 }
 .toolbar.cu-bar .chip-btn,
@@ -1367,18 +1381,104 @@ input[type='checkbox'][role='switch']:checked::after {
   font-weight: 600;
 }
 
+/* --- touch / no-hover: static footer action strip and always-visible column tools --- */
+@media (hover: none) {
+  .col-tools {
+    opacity: 1;
+  }
+  .card-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 4px;
+    padding-top: 6px;
+    border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  }
+  .card-tools {
+    position: static;
+    opacity: 1;
+    pointer-events: auto;
+    box-shadow: none;
+    background: transparent;
+    padding: 0;
+    gap: 4px;
+  }
+  .card.cu.section-tint:not(.closed) .card-tools {
+    background: transparent;
+  }
+  .card.cu.closed .card-tools .dd {
+    display: inline-block;
+  }
+  .card-copy {
+    position: static;
+    margin-left: auto;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .card.cu .card-title,
+  .card.cu .card-parent,
+  .card.cu:has(.card-run) .card-title,
+  .card.cu:has(.card-run) .card-parent {
+    padding-right: 4px;
+  }
+  .card.cu .pills:has(> *)::after {
+    display: none;
+  }
+  .card.cu:not(:has(.pills > *)) {
+    min-height: 0;
+  }
+  .card-dot {
+    top: 10px;
+    bottom: auto;
+    right: 10px;
+  }
+  .card-dot.dot-agent {
+    top: 11px;
+    bottom: auto;
+    right: 11px;
+  }
+}
+
 @media (pointer: coarse) {
-  /* the finger's target, taller than the small tool it belongs to */
+  /* Explicit 44x44px touch targets for 1:1 visual-to-hit-area alignment. */
   .card-tools .check,
   .card-tools .card-run,
-  .card-tools .dd-btn.icon {
-    position: relative;
+  .card-more,
+  .card-tools .dd-btn.icon,
+  .card-copy,
+  .col-tools .icon,
+  .col-tools .dd-btn.icon {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: var(--radius);
   }
-  .card-tools .check::after,
-  .card-tools .card-run::after,
-  .card-tools .dd-btn.icon::after {
-    content: '';
-    position: absolute;
-    inset: -6px -1px;
+  .card-tools .check {
+    border-radius: 50%;
+    color: var(--muted);
+  }
+  .card-tools .check.done {
+    color: var(--on-bright);
+  }
+  .col-add-btn {
+    min-height: 44px;
+  }
+  .cu-board .column-head {
+    min-height: 48px;
+    padding: 6px 10px 4px;
+  }
+  .toolbar.cu-bar .chip-btn,
+  .toolbar.cu-bar .dd-btn.chip-btn,
+  .toolbar.cu-bar .search-box,
+  .toolbar.cu-bar .add-task,
+  .toolbar.cu-bar .seg button {
+    height: auto;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .pills .dd-btn.pill-btn {
+    min-width: 44px;
+    min-height: 44px;
   }
 }

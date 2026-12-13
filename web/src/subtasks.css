@@ -11,8 +11,8 @@
   width: auto;
   min-width: 0;
   max-width: calc(100% - 14px);
-  /* Left padding stays 12px: the select chip on the corner must clear the "Subtask of" line. */
-  padding: 7px 12px;
+  /* Top padding clears the 24px select chip above the "Subtask of" line (which has margin-top: -2px). */
+  padding: 16px 12px 7px;
   gap: 4px;
   box-shadow: none;
   font-size: 0.82rem;
