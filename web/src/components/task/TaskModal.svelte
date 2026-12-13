@@ -15,6 +15,7 @@
   import { api, get } from '../../lib/api';
   import { stamp } from '../../lib/activity';
   import { purgeLabel } from '../../lib/archive';
+  import { copyText } from '../../lib/clipboard';
   import { docs } from '../../lib/docs.svelte';
   import type { DocSummary } from '../../lib/docs';
   import { saveControl } from '../../lib/control';
@@ -306,13 +307,27 @@
     else if (t !== d.title) void save({ title: t });
   }
 
+  let idCopied = $state(false);
+  let idCopiedTimer: ReturnType<typeof setTimeout> | undefined;
+
+  $effect(() => {
+    void d?.id;
+    idCopied = false;
+    clearTimeout(idCopiedTimer);
+    return () => clearTimeout(idCopiedTimer);
+  });
+
   async function copy(text: string, what: string) {
-    try {
-      await navigator.clipboard.writeText(text);
-      board.flash(`${what} copied`);
-    } catch {
-      board.flash(text);
-    }
+    if (await copyText(text)) board.flash(`${what} copied`);
+    else board.flash(text);
+  }
+
+  async function copyId() {
+    if (!d) return;
+    if (!(await copyText(d.id))) return board.flash(d.id);
+    idCopied = true;
+    clearTimeout(idCopiedTimer);
+    idCopiedTimer = setTimeout(() => (idCopied = false), 1400);
   }
 
   async function remove() {
@@ -479,7 +494,17 @@
         <button class="crumb" title={i === ancestors.length - 1 ? 'Open parent task' : 'Open this task'} onclick={() => board.open(a.id)}>{a.title}</button>
       {/each}
       {#if d}
-        <button class="id" title="Copy ID" onclick={() => copy(d.id, 'ID')}>#{d.id}</button>
+        <button
+          type="button"
+          class="id"
+          class:copied={idCopied}
+          aria-label={idCopied ? 'Copied task ID' : 'Copy task ID'}
+          title={idCopied ? 'Copied!' : `Copy ID ${d.id}`}
+          onclick={copyId}
+        >
+          <span class="id-text">#{d.id}</span>
+          {#if idCopied}<span class="id-copied" role="status"><Icon name="check" size={11} />Copied</span>{/if}
+        </button>
       {/if}
     </nav>
     <div class="top-actions">
@@ -1002,18 +1027,53 @@
   }
   .id {
     flex: 0 1 auto;
+    display: inline-grid;
+    place-items: center;
     min-width: 0;
     min-height: 24px;
     overflow: hidden;
-    text-overflow: ellipsis;
     margin-left: 6px;
     border: 1px solid var(--line);
     border-radius: 5px;
     background: none;
     color: var(--muted);
-    font-family: ui-monospace, monospace;
     font-size: 11.5px;
     padding: 1px 6px;
+    cursor: copy;
+    transition:
+      background 0.12s,
+      border-color 0.12s,
+      color 0.12s;
+  }
+  .id:hover {
+    background: var(--card-hover);
+    color: var(--text);
+  }
+  .id.copied {
+    color: var(--done-ink);
+    background: color-mix(in srgb, var(--success) 14%, transparent);
+    border-color: color-mix(in srgb, var(--success) 40%, transparent);
+  }
+  .id-text,
+  .id-copied {
+    grid-area: 1 / 1;
+    min-width: 0;
+  }
+  .id-text {
+    font-family: ui-monospace, monospace;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .id.copied .id-text {
+    visibility: hidden;
+  }
+  .id-copied {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-weight: 600;
+    white-space: nowrap;
   }
   .top-actions {
     flex: none;

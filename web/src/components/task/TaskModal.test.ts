@@ -4,9 +4,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LIST, ev, item } from '../../lib/fixtures';
 import type { Comment, ItemDetail } from '../../lib/types';
 
-const { getMock, postMock } = vi.hoisted(() => ({
+const { getMock, postMock, copyTextMock } = vi.hoisted(() => ({
   getMock: vi.fn(async (): Promise<unknown[]> => []),
   postMock: vi.fn(async () => ({})),
+  copyTextMock: vi.fn(async () => true),
+}));
+
+vi.mock('../../lib/clipboard', () => ({
+  copyText: copyTextMock,
 }));
 
 vi.mock('../../lib/api', async (importOriginal) => {
@@ -75,6 +80,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   getMock.mockResolvedValue([]);
   postMock.mockResolvedValue({});
+  copyTextMock.mockResolvedValue(true);
+  board.toast = null;
   board.me = {
     account: { id: 'me', handle: 'alex', display_name: 'Alex', kind: 'person', role: 'owner' },
     token_id: 'T1',
@@ -636,6 +643,115 @@ describe('TaskModal questions and reviews', () => {
       expect(board.openId).toBeNull();
     } finally {
       await close();
+    }
+  });
+});
+
+describe('TaskModal ID copy feedback', () => {
+  it('shows inline copied state on the ID button and clears it after 1400ms', async () => {
+    vi.useFakeTimers();
+    const detail = makeDetail({ id: 'abc123def456', waiting_on_account_id: null, agent: null });
+    board.items = { [detail.id]: detail };
+    board.detail = detail;
+    board.openId = detail.id;
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(TaskModal, { target });
+    flushSync();
+
+    try {
+      const btn = target.querySelector<HTMLButtonElement>('.tw-top .id')!;
+      expect(btn).not.toBeNull();
+      expect(btn.classList.contains('copied')).toBe(false);
+      expect(btn.getAttribute('aria-label')).toBe('Copy task ID');
+      expect(btn.getAttribute('title')).toBe(`Copy ID ${detail.id}`);
+      expect(btn.querySelector('[role="status"]')).toBeNull();
+
+      btn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      flushSync();
+
+      expect(copyTextMock).toHaveBeenCalledWith(detail.id);
+      expect(btn.classList.contains('copied')).toBe(true);
+      expect(btn.getAttribute('aria-label')).toBe('Copied task ID');
+      expect(btn.getAttribute('title')).toBe('Copied!');
+      expect(btn.querySelector('[role="status"]')?.textContent?.trim()).toBe('Copied');
+
+      vi.advanceTimersByTime(1399);
+      flushSync();
+      expect(btn.classList.contains('copied')).toBe(true);
+
+      vi.advanceTimersByTime(1);
+      flushSync();
+      expect(btn.classList.contains('copied')).toBe(false);
+      expect(btn.getAttribute('aria-label')).toBe('Copy task ID');
+      expect(btn.getAttribute('title')).toBe(`Copy ID ${detail.id}`);
+      expect(btn.querySelector('[role="status"]')).toBeNull();
+    } finally {
+      await unmount(app);
+      target.remove();
+      vi.useRealTimers();
+    }
+  });
+
+  it('clears copied state when switching to another task', async () => {
+    vi.useFakeTimers();
+    const first = makeDetail({ id: 'first1234567', waiting_on_account_id: null, agent: null });
+    const second = makeDetail({ id: 'second123456', waiting_on_account_id: null, agent: null });
+    board.items = { [first.id]: first, [second.id]: second };
+    board.detail = first;
+    board.openId = first.id;
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(TaskModal, { target });
+    flushSync();
+
+    try {
+      const btn = target.querySelector<HTMLButtonElement>('.tw-top .id')!;
+      btn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      flushSync();
+      expect(btn.classList.contains('copied')).toBe(true);
+
+      board.detail = second;
+      board.openId = second.id;
+      flushSync();
+      expect(btn.classList.contains('copied')).toBe(false);
+      expect(btn.getAttribute('title')).toBe(`Copy ID ${second.id}`);
+    } finally {
+      await unmount(app);
+      target.remove();
+      vi.useRealTimers();
+    }
+  });
+
+  it('falls back to flashing the raw ID without marking copied when clipboard copy fails', async () => {
+    copyTextMock.mockResolvedValueOnce(false);
+    const detail = makeDetail({ id: 'fail12345678', waiting_on_account_id: null, agent: null });
+    board.items = { [detail.id]: detail };
+    board.detail = detail;
+    board.openId = detail.id;
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(TaskModal, { target });
+    flushSync();
+
+    try {
+      const btn = target.querySelector<HTMLButtonElement>('.tw-top .id')!;
+      btn.click();
+      await Promise.resolve();
+      await Promise.resolve();
+      flushSync();
+
+      expect(copyTextMock).toHaveBeenCalledWith(detail.id);
+      expect(btn.classList.contains('copied')).toBe(false);
+      expect(btn.querySelector('[role="status"]')).toBeNull();
+      expect(board.toast).toBe(detail.id);
+    } finally {
+      await unmount(app);
+      target.remove();
     }
   });
 });
