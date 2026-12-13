@@ -103,7 +103,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: 10px 12px 2px;
+  padding: 10px 12px 0;
   font-size: 0.92rem;
 }
 .col-title {
@@ -166,8 +166,8 @@
 .cu-board .cards {
   overflow-y: auto;
   min-height: 0;
-  padding: 6px 8px 8px;
-  gap: 8px;
+  padding: 11px 8px 8px;
+  gap: 10px;
 }
 
 .kanban.cu-board.compact .column:not(.collapsed) {
@@ -262,7 +262,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 10px 12px;
+  padding: 14px 12px 10px;
   background: var(--card);
   border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
   /* the left edge says the priority (the .prio-stripe-* colours in app.css); overdue paints it red */
@@ -332,11 +332,11 @@
    covers the title, the "Subtask of" line or the subtask link that meets the card's left side. */
 .card-select {
   position: absolute;
-  top: -8px;
+  top: -11px;
   left: -8px;
   display: inline-grid;
   place-items: center;
-  padding: 1px;
+  padding: 0;
   border-radius: 6px;
   background: var(--card);
   box-shadow: 0 0 0 1px var(--line);
