@@ -196,6 +196,45 @@ def _one_project(session: Session, account: Account, scope_kind: str, scope_id: 
         )
 
 
+def _validate_initial_list_shares(
+    session: Session,
+    *,
+    display_name: str,
+    kind: AccountKind,
+    role: Role,
+    list_ids: list[str],
+    level: str = "edit",
+) -> tuple[list[str], ShareLevel]:
+    """Validate optional initial list shares before creating an account and its shares in one
+    transaction. Enforces the one-project guest rule across all requested lists."""
+    try:
+        share_level = ShareLevel(level)
+    except ValueError:
+        raise Invalid("level must be view, comment or edit") from None
+    deduped = list(dict.fromkeys(list_ids))
+    if not deduped:
+        return [], share_level
+    resolved: list[List] = []
+    for list_id in deduped:
+        lst = session.get(List, list_id)
+        if lst is None:
+            raise NotFound(f"list {list_id} not found")
+        resolved.append(lst)
+    if kind == AccountKind.agent and role == Role.guest:
+        projects = {lst.section_id for lst in resolved}
+        if len(projects) > 1:
+            names = sorted(
+                session.scalars(select(Section.name).where(Section.id.in_(projects))),
+                key=str.lower,
+            )
+            raise Invalid(
+                f"{display_name.strip()} cannot be shared into {len(projects)} projects "
+                f"({', '.join(names)}); a guest agent works in one project only (its chat is that "
+                "project's). Pick lists from one project only"
+            )
+    return deduped, share_level
+
+
 def _one_project_for_guest_role(session: Session, account: Account) -> None:
     """An agent made a guest becomes a project's agent, so it may hold shares in one project
     only (`_one_project`)."""
