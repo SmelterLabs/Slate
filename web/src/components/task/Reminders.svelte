@@ -24,9 +24,12 @@
   import Dropdown from '../Dropdown.svelte';
   import Icon from '../Icon.svelte';
 
-  let { item }: { item: Item } = $props();
+  let {
+    item,
+    list = $bindable<Reminder[]>([]),
+    managed = false,
+  }: { item: Item; list?: Reminder[]; managed?: boolean } = $props();
 
-  let list = $state<Reminder[]>([]);
   let open = $state(false);
   let custom = $state('');
   let note = $state('');
@@ -56,10 +59,10 @@
   }
 
   $effect(() => {
-    void load(item.id);
+    if (!managed) void load(item.id);
   });
   const off = board.onEvent((ev) => {
-    if (ev.item_id === item.id && ev.type.startsWith('item.reminder')) void load(item.id);
+    if (!managed && ev.item_id === item.id && ev.type.startsWith('item.reminder')) void load(item.id);
   });
   onDestroy(off);
 

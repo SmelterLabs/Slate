@@ -11,12 +11,14 @@
     label,
     value,
     dateOnly,
+    emptyLabel = 'Set date',
     onchange,
   }: {
     label: string;
     value: string | null;
     /** The item's `due_date_only` (a due date); start dates leave it out. */
     dateOnly?: boolean;
+    emptyLabel?: string;
     onchange: (when: string | null) => void;
   } = $props();
 
@@ -57,7 +59,7 @@
     class:empty={!shown}
     aria-label="{label}: {shown || 'none'}"
     aria-expanded={open}
-    onclick={() => (open = !open)}>{shown || 'Set date'}</button
+    onclick={() => (open = !open)}>{shown || emptyLabel}</button
   >
   {#if open}
     <div class="datepick-pop" role="group" aria-label="{label} picker">

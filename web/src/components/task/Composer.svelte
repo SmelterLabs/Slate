@@ -239,7 +239,7 @@
     >
       <option value="">No one (comment)</option>
       {#each askable as a (a.id)}
-        <option value={a.handle}>{a.display_name}{a.kind === 'agent' ? ' (agent)' : ''}</option>
+        <option value={a.handle}>{a.display_name}{a.kind === 'agent' ? ' 🤖' : ''}</option>
       {/each}
     </select>
     <button class="send" disabled={!ready || sending} onclick={send}
@@ -298,11 +298,11 @@
   .ask {
     margin-left: auto;
     margin-right: 4px;
+    flex: 0 1 auto;
     min-width: 0;
-    flex: 0 1 140px;
-    max-width: 140px;
+    max-width: 100%;
     font-size: 12px;
-    padding: 3px 6px;
+    padding: 4px 8px;
   }
   .send {
     flex: 0 1 auto;
