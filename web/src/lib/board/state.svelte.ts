@@ -38,6 +38,21 @@ export const TOKEN_KEY = 'slate.token';
 /** Where the board is looking: everything, one section or one list (a view's scope). */
 export type Selection = Scope;
 export type Conn = 'connecting' | 'live' | 'reconnecting';
+export type ConnState = Conn | 'offline';
+
+export interface ConnIndicator {
+  state: ConnState;
+  label: 'Live' | 'Connecting' | 'Reconnecting' | 'Offline';
+  className: `conn-${ConnState}`;
+}
+
+/** Pure status mapping for the shell connection indicator (sidebar and kiosk). */
+export function connectionIndicator(conn: Conn, online: boolean): ConnIndicator {
+  if (!online) return { state: 'offline', label: 'Offline', className: 'conn-offline' };
+  if (conn === 'live') return { state: 'live', label: 'Live', className: 'conn-live' };
+  if (conn === 'connecting') return { state: 'connecting', label: 'Connecting', className: 'conn-connecting' };
+  return { state: 'reconnecting', label: 'Reconnecting', className: 'conn-reconnecting' };
+}
 
 /** The view in use: a saved one, or the scope's built-in default before anything is saved. */
 export interface ActiveView {

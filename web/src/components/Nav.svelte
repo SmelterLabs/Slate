@@ -1,7 +1,7 @@
 <script lang="ts">
   import { download, exportPath } from '../lib/archive';
   import { withStorage } from '../lib/storage';
-  import { board } from '../lib/store.svelte';
+  import { board, connectionIndicator } from '../lib/store.svelte';
   import { docGlyph, topOf } from '../lib/docs';
   import { docs } from '../lib/docs.svelte';
   import { inbox } from '../lib/inbox.svelte';
@@ -38,6 +38,7 @@
   import { COOKIE_SESSION, moreDestination } from '../lib/collaboration';
   import { shortDate } from '../lib/format';
   const moreKey = $derived(`slate.nav.more.${board.me?.account.id ?? ''}`);
+  const conn = $derived(connectionIndicator(board.conn, board.online));
   let moreOpen = $state(false);
   $effect(() => {
     // The key gains the account id a moment after the page opens. With nothing stored under
@@ -362,7 +363,7 @@
         <span class="brand-rev" title="Slate {build.fullLabel}">{build.label}</span>
       {/if}
     {/if}
-    <span class="conn-dot conn-{board.conn}" title={board.conn === 'live' ? 'Live' : 'Reconnecting'}></span>
+    <span class="conn-dot {conn.className}" role="status" aria-label={conn.label} title={conn.label}></span>
   </div>
   <a class="nav-item" href="#/home" onclick={onpick} class:active={page === 'home'}>
     <span class="nav-label"><Icon name="target" size={15} /><span>My Work</span></span>

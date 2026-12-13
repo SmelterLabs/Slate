@@ -1136,10 +1136,17 @@ a.nav-heading.active {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: var(--prio-high);
+  background: var(--muted);
 }
-.conn-live {
-  background: var(--kind-done);
+.conn.conn-live {
+  background: var(--success);
+}
+.conn.conn-connecting,
+.conn.conn-reconnecting {
+  background: var(--warning);
+}
+.conn.conn-offline {
+  background: var(--muted);
 }
 /* On the monitor every column fits the screen: no sideways scrolling to see Thursday. */
 .kiosk .column {
@@ -2219,9 +2226,6 @@ html.touch-dragging .kanban {
 .swipe-under.tone-snooze {
   background: var(--warning, #d08a1e);
 }
-.banner.offline {
-  background: #4b5160;
-}
 /* Sheets only fade in: the phone e2e measures them the moment they open. */
 @keyframes sheet-up {
   from {
@@ -2364,6 +2368,14 @@ html.touch-dragging .kanban {
 .banner .ic {
   color: var(--today-ink);
 }
+.banner.offline {
+  background: var(--inverse);
+  color: var(--inverse-text);
+  border-bottom-color: color-mix(in srgb, var(--inverse-text) 18%, var(--inverse));
+}
+.banner.offline .ic {
+  color: var(--inverse-text);
+}
 
 .avatar {
   width: 22px;
@@ -2462,12 +2474,21 @@ html.touch-dragging .kanban {
   width: 8px;
   height: 8px;
   border-radius: 50%;
+  background: var(--muted);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--muted) 20%, transparent);
+}
+.conn-dot.conn-live {
   background: var(--success);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 20%, transparent);
 }
+.conn-dot.conn-connecting,
 .conn-dot.conn-reconnecting {
   background: var(--warning);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 20%, transparent);
+}
+.conn-dot.conn-offline {
+  background: var(--muted);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--muted) 20%, transparent);
 }
 .nav-item {
   display: flex;

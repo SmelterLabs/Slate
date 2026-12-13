@@ -10,7 +10,7 @@
   import { chatPanelOf, FLASH_MS, flashTitle, windowBadge } from './lib/chatpanel';
   import AiReceipt from './components/AiReceipt.svelte';
   import ChatPanel from './components/chat/ChatPanel.svelte';
-  import { board, scopeKey } from './lib/store.svelte';
+  import { board, connectionIndicator, scopeKey } from './lib/store.svelte';
   import { checkForNewBuild } from './lib/freshness';
   import { updates } from './lib/updates.svelte';
   import UpdateButton from './components/UpdateButton.svelte';
@@ -41,6 +41,7 @@
   import { pages, prefetchPages } from './lib/lazy.svelte';
 
   let navOpen = $state(false);
+  const conn = $derived(connectionIndicator(board.conn, board.online));
   let sheet = $state(false);
   let palette = $state(false);
   /** My Work or Inbox, when the hash names one; otherwise the scope page. */
@@ -409,7 +410,7 @@
       <header class="kiosk-bar">
         <span class="brand">Slate</span>
         <span class="clock">{clockFmt.format(board.now)}</span>
-        <span class="conn conn-{board.conn}" title={board.conn === 'live' ? 'Live' : 'Reconnecting'}></span>
+        <span class="conn {conn.className}" role="status" aria-label={conn.label} title={conn.label}></span>
       </header>
     {:else}
       <header class="topbar">

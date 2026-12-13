@@ -26,6 +26,7 @@
   import { isSendKey } from '../../lib/mentions.svelte';
   import { liveActivity, type LiveLine } from '../../lib/liveactivity.svelte';
   import { renderMarkdown } from '../../lib/markdown';
+  import { WORK_FRESH_MS } from '../../lib/pickup';
   import { liveRefs } from '../../lib/refs.svelte';
   import { ApiError, get } from '../../lib/api';
   import { canRevert, revertEvent, revertQuestion } from '../../lib/revert';
@@ -94,12 +95,23 @@
   let opened = $state<Record<string, boolean>>({});
 
   // The live bubble: while an agent works, its latest note and how long ago it reported.
+  // A working flag older than WORK_FRESH_MS (6 h) is dimmed and stops ticking.
   const working = $derived(item.agent?.state === 'working' ? item.agent : null);
   let clock = $state(new Date());
+  const workingStale = $derived(
+    !!working && clock.getTime() - new Date(working.at).getTime() > WORK_FRESH_MS,
+  );
   $effect(() => {
     if (!working) return;
-    clock = new Date();
-    const t = setInterval(() => (clock = new Date()), 1000);
+    const at = new Date(working.at).getTime();
+    const now = new Date();
+    clock = now;
+    if (now.getTime() - at > WORK_FRESH_MS) return;
+    const t = setInterval(() => {
+      const next = new Date();
+      clock = next;
+      if (next.getTime() - at > WORK_FRESH_MS) clearInterval(t);
+    }, 1000);
     return () => clearInterval(t);
   });
 
@@ -337,15 +349,16 @@
   </header>
 
   {#if working}
-    <div class="live" role="status" aria-live="polite" data-live-bubble>
+    <div class="live" class:stale={workingStale} data-live-bubble data-live-stale={workingStale ? '' : undefined}>
       <span class="live-dot" aria-hidden="true"></span>
       <div class="live-body">
         <div class="live-head">
-          <strong>{board.accountName(working.by) ?? 'An agent'}</strong> is working{#if shownProgress(working.progress) != null}
-            · {shownProgress(working.progress)}%{/if}
+          <span class="live-status" role="status" aria-live="polite">
+            <strong>{board.accountName(working.by) ?? 'An agent'}</strong> is working{#if shownProgress(working.progress) != null}{' '}· {shownProgress(working.progress)}%{/if}{#if working.note}<span class="sr-only">: {working.note}</span>{/if}
+          </span>
           <time datetime={working.at} data-live-age>{updatedAgo(working.at, clock)}</time>
         </div>
-        {#if working.note}<div class="live-note">{working.note}</div>{/if}
+        {#if working.note}<div class="live-note" aria-hidden="true">{working.note}</div>{/if}
       </div>
     </div>
   {/if}
@@ -592,6 +605,9 @@
     background: color-mix(in srgb, var(--accent) 10%, transparent);
     font-size: 13px;
   }
+  .live.stale {
+    opacity: 0.55;
+  }
   .live-dot {
     flex: none;
     width: 8px;
@@ -600,6 +616,9 @@
     border-radius: 50%;
     background: var(--accent);
     animation: live-pulse 1.6s ease-in-out infinite;
+  }
+  .live.stale .live-dot {
+    animation: none;
   }
   @keyframes live-pulse {
     0%,

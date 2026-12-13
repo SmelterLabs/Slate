@@ -17,7 +17,15 @@
 
 import { BoardSelection } from './board/selection.svelte';
 
-export { scopeKey, type ActiveView, type Conn, type Selection } from './board/state.svelte';
+export {
+  connectionIndicator,
+  scopeKey,
+  type ActiveView,
+  type Conn,
+  type ConnIndicator,
+  type ConnState,
+  type Selection,
+} from './board/state.svelte';
 
 class Board extends BoardSelection {}
 

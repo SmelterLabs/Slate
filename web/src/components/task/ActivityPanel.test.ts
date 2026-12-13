@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { flushSync, mount, unmount } from 'svelte';
-import { expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { item } from '../../lib/fixtures';
+import { WORK_FRESH_MS } from '../../lib/pickup';
 import type { Comment } from '../../lib/types';
 import ActivityPanel from './ActivityPanel.svelte';
 
@@ -106,4 +107,121 @@ it('marks an open agent Ask as working while the agent is handling it, and keeps
   } finally {
     await unmount(app);
   }
+});
+
+describe('ActivityPanel live working bubble', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-20T12:00:00Z'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('keeps <time data-live-age> outside role=status so 1-second ticks do not mutate the live region', async () => {
+    const target = document.createElement('div');
+    const app = mount(ActivityPanel, {
+      target,
+      props: {
+        item: {
+          ...item(),
+          agent: { state: 'working', by: 'my-agent', at: '2026-10-20T11:59:55Z', progress: 40, note: 'Running tests' },
+          subtasks: [],
+          comments: [],
+          events: [],
+        },
+        onattach: vi.fn(),
+      },
+    });
+    flushSync();
+
+    try {
+      const bubble = target.querySelector<HTMLElement>('[data-live-bubble]')!;
+      const status = bubble.querySelector<HTMLElement>('[role="status"]')!;
+      const age = bubble.querySelector<HTMLElement>('[data-live-age]')!;
+
+      expect(bubble.getAttribute('role')).toBeNull();
+      expect(status).not.toBeNull();
+      expect(status.contains(age)).toBe(false);
+      expect(status.textContent).toContain('My Agent');
+      expect(status.textContent).toContain('40%');
+      expect(status.textContent).toContain('Running tests');
+      expect(age.textContent).toBe('updated 5 s ago');
+
+      const beforeStatus = status.innerHTML;
+      vi.advanceTimersByTime(3000);
+      flushSync();
+
+      expect(age.textContent).toBe('updated 8 s ago');
+      expect(status.innerHTML).toBe(beforeStatus);
+      expect(bubble.classList.contains('stale')).toBe(false);
+    } finally {
+      await unmount(app);
+    }
+  });
+
+  it('dims working flags older than WORK_FRESH_MS and runs no 1-second interval', async () => {
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
+    const staleAt = new Date(Date.now() - WORK_FRESH_MS - 60_000).toISOString();
+    const target = document.createElement('div');
+    const app = mount(ActivityPanel, {
+      target,
+      props: {
+        item: {
+          ...item(),
+          agent: { state: 'working', by: 'my-agent', at: staleAt, progress: null, note: 'Old work' },
+          subtasks: [],
+          comments: [],
+          events: [],
+        },
+        onattach: vi.fn(),
+      },
+    });
+    flushSync();
+
+    try {
+      const bubble = target.querySelector<HTMLElement>('[data-live-bubble]')!;
+      expect(bubble.classList.contains('stale')).toBe(true);
+      expect(bubble.hasAttribute('data-live-stale')).toBe(true);
+      expect(setIntervalSpy.mock.calls.filter(([, ms]) => ms === 1000)).toHaveLength(0);
+    } finally {
+      setIntervalSpy.mockRestore();
+      await unmount(app);
+    }
+  });
+
+  it('stops the 1-second interval once a fresh working flag crosses WORK_FRESH_MS', async () => {
+    const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
+    const almostStaleAt = new Date(Date.now() - WORK_FRESH_MS + 1500).toISOString();
+    const target = document.createElement('div');
+    const app = mount(ActivityPanel, {
+      target,
+      props: {
+        item: {
+          ...item(),
+          agent: { state: 'working', by: 'my-agent', at: almostStaleAt, progress: null, note: 'Finishing' },
+          subtasks: [],
+          comments: [],
+          events: [],
+        },
+        onattach: vi.fn(),
+      },
+    });
+    flushSync();
+
+    try {
+      const bubble = target.querySelector<HTMLElement>('[data-live-bubble]')!;
+      expect(bubble.classList.contains('stale')).toBe(false);
+
+      vi.advanceTimersByTime(2000);
+      flushSync();
+
+      expect(bubble.classList.contains('stale')).toBe(true);
+      expect(clearIntervalSpy).toHaveBeenCalled();
+    } finally {
+      clearIntervalSpy.mockRestore();
+      await unmount(app);
+    }
+  });
 });

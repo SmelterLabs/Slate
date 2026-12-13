@@ -30,6 +30,9 @@ test('the box under "is typing" shows what the agent is doing and scrolls only i
 
   // Opened mid-run: the line posted before the window opened is there.
   const box = typing.locator('[data-live-activity]');
+  await expect(box).toHaveAttribute('role', 'region');
+  await expect(box).toHaveAttribute('aria-label', 'What the agent is doing now');
+  await expect(box).not.toHaveAttribute('aria-live', /.+/);
   await expect(box).toContainText('terminal: uv run pytest -q');
   const height = (await box.boundingBox())!.height;
   const head = (await typing.locator('.typing-head').boundingBox())!.height;
@@ -49,14 +52,55 @@ test('the box under "is typing" shows what the agent is doing and scrolls only i
   expect(await box.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
   expect(await box.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2);
 
-  // Scrolled back inside the box, it stays where the reader put it.
+  // Inline Wrap and Expand toggles let keyboard/touch readers inspect full lines and taller logs.
+  const wrapBtn = typing.locator('[data-live-wrap]');
+  const expandBtn = typing.locator('[data-live-expand]');
+  await expect(wrapBtn).toHaveAttribute('aria-pressed', 'false');
+  await wrapBtn.click();
+  await expect(wrapBtn).toHaveAttribute('aria-pressed', 'true');
+  await expect(box).toHaveClass(/\bwrap\b/);
+  await wrapBtn.click();
+  await expect(wrapBtn).toHaveAttribute('aria-pressed', 'false');
+
+  await expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
+  await expandBtn.click();
+  await expect(expandBtn).toHaveAttribute('aria-expanded', 'true');
+  expect((await box.boundingBox())!.height).toBeGreaterThan(height);
+  await expandBtn.click();
+  await expect(expandBtn).toHaveAttribute('aria-expanded', 'false');
+  expect((await box.boundingBox())!.height).toBe(height);
+
+  // Scrolled back inside the box, it stays where the reader put it and reveals Jump to latest.
   await box.evaluate((el) => {
     el.scrollTop = 0;
     el.dispatchEvent(new Event('scroll'));
   });
+  const jumpBtn = typing.locator('[data-live-jump]');
+  await expect(jumpBtn).toBeVisible();
   await say('patch: src/search.py');
   await expect(box).toContainText('patch: src/search.py');
   expect(await box.evaluate((el) => el.scrollTop)).toBe(0);
+
+  // Activating Jump to latest scrolls to the bottom and resumes auto-follow.
+  await jumpBtn.click();
+  await expect(jumpBtn).toHaveCount(0);
+  await expect.poll(() => box.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2);
+  await say('terminal: done indexing');
+  await expect(box).toContainText('terminal: done indexing');
+  await expect.poll(() => box.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(2);
+
+  // Connection dot exposes role=status and accurate labels for Live and Offline.
+  const connDot = page.locator('.nav .conn-dot');
+  await expect(connDot).toHaveAttribute('role', 'status');
+  await expect(connDot).toHaveAttribute('aria-label', 'Live');
+  await page.context().setOffline(true);
+  await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+  await expect(connDot).toHaveAttribute('aria-label', 'Offline');
+  await expect(connDot).toHaveClass(/\bconn-offline\b/);
+  await expect(page.locator('.banner.offline')).toBeVisible();
+  await page.context().setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(page.locator('.banner.offline')).toHaveCount(0);
 
   // None of it is history, and it ends with the run.
   await tw.getByRole('tab', { name: 'History' }).click();
