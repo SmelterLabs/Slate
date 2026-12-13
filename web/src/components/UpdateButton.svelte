@@ -3,6 +3,7 @@
   // only). Appears quietly only when a newer build is ready on the chosen channel or while an
   // update is running.
   import { copyText } from '../lib/clipboard';
+  import { trapFocus } from '../lib/focustrap';
   import { board } from '../lib/store.svelte';
   import { stageLabel, updates } from '../lib/updates.svelte';
   import Icon from './Icon.svelte';
@@ -75,7 +76,13 @@
       if (e.target === e.currentTarget) updates.closeDialog();
     }}
   >
-    <div class="upd-modal" role="dialog" aria-modal="true" aria-label="Update Slate">
+    <div
+      class="upd-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Update Slate"
+      use:trapFocus={{ onescape: () => updates.closeDialog() }}
+    >
       <div class="upd-head">
         <div>
           <h3>{updates.isRunning ? 'Updating Slate' : 'Update Slate'}</h3>

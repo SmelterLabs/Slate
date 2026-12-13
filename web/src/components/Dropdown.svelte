@@ -26,8 +26,10 @@
   } = $props();
 
   let root = $state<HTMLElement>();
+  let trigger = $state<HTMLButtonElement>();
   let panel = $state<HTMLElement>();
   let pos = $state<{ top: number; left: number } | null>(null);
+  const waitingPos = $derived(float && open && !pos && !window.matchMedia('(max-width: 760px)').matches);
 
   $effect(() => {
     // Phones show every panel as a bottom sheet (app.css), so only wider screens float.
@@ -41,6 +43,19 @@
     const top = below + p.height > window.innerHeight - 8 ? Math.max(8, b.top - 4 - p.height) : below;
     const want = align === 'right' ? b.right - p.width : b.left;
     pos = { top, left: Math.max(8, Math.min(want, window.innerWidth - p.width - 8)) };
+  });
+
+  $effect(() => {
+    if (!open || !panel || waitingPos) return;
+    const node = panel;
+    if (!node.contains(document.activeElement)) {
+      const target = node.querySelector<HTMLElement>('[role="dialog"], [role="alertdialog"]') ?? node;
+      target.focus({ preventScroll: true });
+    }
+    return () => {
+      const active = document.activeElement;
+      if (active && node.contains(active)) trigger?.focus({ preventScroll: true });
+    };
   });
 
   function outside(e: MouseEvent) {
@@ -58,8 +73,10 @@
   }
   function key(e: KeyboardEvent) {
     if (open && e.key === 'Escape') {
+      e.preventDefault();
       e.stopPropagation();
       open = false;
+      trigger?.focus({ preventScroll: true });
     }
   }
 </script>
@@ -78,6 +95,7 @@
     aria-expanded={open}
     aria-label={title || undefined}
     {title}
+    bind:this={trigger}
     onclick={() => (open = !open)}>{@render label()}</button
   >
   {#if open}
@@ -85,13 +103,12 @@
       class="dd-panel"
       class:right={align === 'right'}
       class:floating={float}
+      tabindex="-1"
       bind:this={panel}
       use:portal={float}
       style:top={pos ? `${pos.top}px` : undefined}
       style:left={pos ? `${pos.left}px` : undefined}
-      style:visibility={float && open && !pos && !window.matchMedia('(max-width: 760px)').matches
-        ? 'hidden'
-        : undefined}
+      style:visibility={waitingPos ? 'hidden' : undefined}
     >
       {@render children()}
     </div>

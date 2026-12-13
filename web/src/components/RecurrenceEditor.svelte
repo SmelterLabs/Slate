@@ -6,6 +6,7 @@
   import { untrack } from 'svelte';
   import { ApiError } from '../lib/api';
   import { describeRrule, shortDate } from '../lib/format';
+  import { trapFocus } from '../lib/focustrap';
   import { workspaceDate, workspaceTimezone } from '../lib/timezone';
   import {
     DAYS,
@@ -266,7 +267,7 @@
       {/if}
     </div>
     {#if confirmEnd}
-      <div class="nav-confirm" role="alertdialog" aria-label="Confirm end">
+      <div class="nav-confirm" role="alertdialog" aria-label="Confirm end" use:trapFocus={{ onescape: () => (confirmEnd = false) }}>
         <span>End this rule for good? Items it already made stay.</span>
         <span class="inline">
           <button

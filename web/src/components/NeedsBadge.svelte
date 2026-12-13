@@ -3,6 +3,7 @@
   // bottom-right that opens the list (desktop); `top`: the phone top bar's pill, which goes to
   // My Work. Colored by the most urgent reason: red while anything is blocked on you.
   import { countBy, needLabel, NEEDS, type Need } from '../lib/attention';
+  import { trapFocus } from '../lib/focustrap';
   import { board } from '../lib/store.svelte';
   import NeedsPanel from './work/NeedsPanel.svelte';
 
@@ -29,7 +30,7 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && (open = false)} onclick={outside} />
+<svelte:window onclick={outside} />
 
 {#if mode === 'top'}
   {#if n}
@@ -47,6 +48,7 @@
           role="dialog"
           tabindex="-1"
           aria-label="Needs you"
+          use:trapFocus={{ onescape: () => (open = false) }}
           onclick={(e) => {
             if ((e.target as HTMLElement).closest('.nd-main')) open = false;
           }}
