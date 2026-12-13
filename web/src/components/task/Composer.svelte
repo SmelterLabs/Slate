@@ -295,7 +295,8 @@
   }
   .ask {
     margin-left: auto;
-    max-width: 140px;
+    min-width: 0;
+    flex: 0 1 auto;
     font-size: 12px;
     padding: 3px 6px;
   }

@@ -1173,16 +1173,6 @@ input[type='checkbox'][role='switch']:checked::after {
   align-items: center;
   gap: 5px;
 }
-.dd-btn.tw-list-pick {
-  text-align: left;
-  border-color: transparent;
-  background: none;
-  padding: 2px 6px;
-  font-weight: 400;
-}
-.dd-btn.tw-list-pick:hover {
-  background: var(--card-hover);
-}
 
 /* Unsent text on this card (a comment, a subtask or a hand-off typed and left). */
 .card-draft {

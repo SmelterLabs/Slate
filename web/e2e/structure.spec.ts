@@ -205,6 +205,7 @@ test('drawer editors: due date quick pick and time, tags with autocomplete, assi
   const got = () => api<Got>('GET', `/items/${item.id}`);
 
   // Due: Tomorrow, then 9:30.
+  await drawer.locator('[data-inspector-tab="properties"]').click();
   await drawer.getByRole('button', { name: /^Due:/ }).click();
   await drawer.getByRole('button', { name: 'Tomorrow' }).click();
   const tomorrow = addDays(today(), 1);
@@ -256,11 +257,10 @@ test('drawer editors: due date quick pick and time, tags with autocomplete, assi
   await drawer.getByRole('button', { name: 'Reopen' }).click();
   await expect.poll(async () => (await got()).status.name).toBe('To do');
 
-  // Move to another list (reopening an agent card folds Details: open it for the List field).
-  await drawer.locator('[data-refs-toggle]').click();
-  await drawer.getByRole('button', { name: 'Move to list' }).click();
-  await drawer.getByLabel('Find a list').fill('Shed');
-  await drawer.getByLabel('Find a list').press('Enter');
+  // Move to another list via header Move control.
+  await drawer.getByRole('button', { name: 'Move to another list' }).click();
+  await page.getByLabel('Find a list').fill('Shed');
+  await page.getByLabel('Find a list').press('Enter');
   await expect.poll(async () => (await got()).list_id).toBe(other.id);
   await expect(page.locator('.card', { hasText: 'Sharpen the mower blade' })).toHaveCount(0);
 });
@@ -275,6 +275,7 @@ test('assignee picker: each tick saves at once, rows sit on one line, Escape and
   await signedIn(page, `/#/list/${list.id}`, { ready: true });
   await page.locator('.card', { hasText: 'Pick a helper' }).click();
   const drawer = page.locator('.tw');
+  await drawer.locator('[data-inspector-tab="properties"]').click();
   const pop = drawer.locator('.assignee-picker .picker-pop');
 
   await drawer.getByRole('button', { name: '+ assign' }).click();
@@ -327,6 +328,7 @@ test('make an item recurring on the 2nd and 4th Wednesday with a live preview', 
   await page.locator('.column[data-group="later"] .column-strip').click();
   await page.locator('.card', { hasText: 'Recycling out' }).click();
   const drawer = page.locator('.tw');
+  await drawer.locator('[data-inspector-tab="properties"]').click();
 
   await drawer.getByRole('button', { name: '↻ Make recurring' }).click();
   const editor = drawer.getByRole('group', { name: 'Recurrence' });

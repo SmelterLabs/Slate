@@ -18,6 +18,7 @@ test('remind me from the task window, then remove it', async ({ page }) => {
   const modal = page.getByRole('dialog', { name: /Pay the water bill/ });
   await expect(modal).toBeVisible();
 
+  await modal.locator('[data-inspector-tab="properties"]').click();
   await modal.getByRole('button', { name: 'Remind me' }).click();
   await page.getByLabel('Reminder note').fill('Autopay is off');
   await page.getByRole('button', { name: '1 day before due', exact: true }).click();
@@ -37,10 +38,12 @@ test('remind me from the task window, then remove it', async ({ page }) => {
   // the open window, at most its own reload and one still due from the reminder before it go out;
   // a load that fed itself would keep going.
   const settled = loads();
+  await modal.locator('[data-inspector-tab="activity"]').click();
   await api('POST', `/items/${item.id}/comments`, { body_md: 'Autopay stays off this month' });
   await expect(modal.getByText('Autopay stays off this month')).toBeVisible();
   expect(loads() - settled, 'the reminder chips load once per change, not in a loop').toBeLessThanOrEqual(2);
 
+  await modal.locator('[data-inspector-tab="properties"]').click();
   await modal.getByRole('button', { name: /Remove reminder 1 day before due/ }).click();
   await expect(chip).toHaveCount(1);
   await expect.poll(async () => (await api<unknown[]>('GET', `/items/${item.id}/reminders`)).length).toBe(1);
@@ -59,6 +62,7 @@ test('several alerts before due from the toggles, and a custom one', async ({ pa
 
   await page.goto(`/#/list/${list.id}?task=${undated.id}`);
   const plain = page.getByRole('dialog', { name: /Someday/ });
+  await plain.locator('[data-inspector-tab="properties"]').click();
   await plain.getByRole('button', { name: 'Remind me' }).click();
   await expect(page.getByText('Give the task a due date to set alerts before it.')).toBeVisible();
   await page.keyboard.press('Escape');
@@ -66,6 +70,7 @@ test('several alerts before due from the toggles, and a custom one', async ({ pa
   await page.goto(`/#/list/${list.id}?task=${item.id}`);
   const modal = page.getByRole('dialog', { name: /Dentist/ });
   await expect(modal).toBeVisible();
+  await modal.locator('[data-inspector-tab="properties"]').click();
   await expect(modal.locator('.rem-chip')).toHaveCount(0); // none by default
   await modal.getByRole('button', { name: 'Remind me' }).click();
   const before = page.getByRole('group', { name: 'Before due' });

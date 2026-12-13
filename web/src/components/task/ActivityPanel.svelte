@@ -42,7 +42,19 @@
 
   // `actions`: how the next turn starts (Run now, Hand off), shown with the composer and its Ask
   // picker so the three sit together.
-  let { item, onattach, actions }: { item: ItemDetail; onattach: () => void; actions?: Snippet } = $props();
+  let {
+    item,
+    onattach,
+    actions,
+    hidden = false,
+    hideHeading = false,
+  }: {
+    item: ItemDetail;
+    onattach: () => void;
+    actions?: Snippet;
+    hidden?: boolean;
+    hideHeading?: boolean;
+  } = $props();
 
   let feed = $state<HTMLElement>();
   let composer = $state<ReturnType<typeof Composer>>();
@@ -147,6 +159,26 @@
     }
   }
 
+  // Preserve feed scroll position when hidden/shown across right-pane tab switches.
+  let savedScrollTop: number | null = null;
+  let wasHidden = false;
+  $effect.pre(() => {
+    if (hidden && !wasHidden && feed) {
+      savedScrollTop = feed.scrollTop;
+    }
+    wasHidden = hidden;
+  });
+  $effect(() => {
+    if (!hidden && savedScrollTop !== null && feed) {
+      const top = savedScrollTop;
+      savedScrollTop = null;
+      const viewport = feed;
+      void tick().then(() => {
+        if (viewport === feed && !hidden) viewport.scrollTop = top;
+      });
+    }
+  });
+
   // Stay pinned to the bottom unless the reader scrolled up. Bring the viewer's newest open Ask
   // to the top once if the bottom would hide it above a long comment.
   let pinned = true;
@@ -160,7 +192,7 @@
     void pending;
     void (liveLines.length > 0); // the box appearing grows the feed once; its lines never do
     void liveApproval?.request_id;
-    if (!pinned || !viewport) return;
+    if (hidden || !pinned || !viewport) return;
     void tick().then(() => {
       if (viewport !== feed || !pinned) return;
       const bottom = viewport.scrollHeight - viewport.clientHeight;
@@ -323,9 +355,9 @@
 
 <svelte:document onmousedown={(e) => picking && !(e.target as HTMLElement).closest('.react-pop, .react-add') && (picking = null)} />
 
-<aside class="activity" aria-label="Activity">
-  <header>
-    <h2>Activity</h2>
+<aside class="activity" {hidden} aria-label="Activity">
+  <header class:compact={hideHeading}>
+    {#if !hideHeading}<h2>Activity</h2>{/if}
     <div class="seg" role="tablist" aria-label="Show">
       <button role="tab" aria-selected={task.filter === 'all'} onclick={() => (task.filter = 'all')}>All</button>
       <button role="tab" aria-selected={task.filter === 'comments'} onclick={() => (task.filter = 'comments')}
@@ -763,9 +795,12 @@
   .activity {
     display: flex;
     flex-direction: column;
+    flex: 1;
     min-height: 0;
     background: color-mix(in srgb, var(--bg) 60%, var(--panel));
-    border-left: 1px solid var(--line);
+  }
+  .activity[hidden] {
+    display: none;
   }
   header {
     display: flex;
@@ -773,6 +808,10 @@
     gap: 8px;
     padding: 12px 16px;
     border-bottom: 1px solid var(--line);
+  }
+  header.compact {
+    padding: 8px 16px;
+    justify-content: space-between;
   }
   h2 {
     margin: 0;

@@ -28,6 +28,7 @@ test('workspace metadata changes home, cards and new rules; stored rule zones su
   await expect(card).toContainText('8:30 am');
   await card.getByText('Timezone boundary', { exact: true }).click();
   const task = page.locator('.tw');
+  await task.locator('[data-inspector-tab="properties"]').click();
   await task.getByRole('button', { name: '↻ Make recurring' }).click();
   const editor = task.getByRole('group', { name: 'Recurrence' });
   await expect(editor.locator('[data-rule-preview]')).toBeVisible();
@@ -46,6 +47,7 @@ test('workspace metadata changes home, cards and new rules; stored rule zones su
   await page.goto(`/#/list/${list.id}`);
   await expect(card).toContainText('5:30 pm');
   await card.getByText('Timezone boundary', { exact: true }).click();
+  await task.locator('[data-inspector-tab="properties"]').click();
   const previewRequest = page.waitForRequest((request) => request.url().includes('/recurrences/preview'));
   await task.locator('[data-rule-line]').locator('..').getByRole('button', { name: 'Edit' }).click();
   const request = await previewRequest;

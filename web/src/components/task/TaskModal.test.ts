@@ -103,6 +103,11 @@ it('requires both a note and a future date to park, and clears them together', a
   const app = mount(TaskModal, { target });
   flushSync();
 
+  target.querySelector<HTMLButtonElement>('[data-inspector-tab="properties"]')!.click();
+  flushSync();
+  target.querySelector<HTMLButtonElement>('[data-wait-mode="external"]')!.click();
+  flushSync();
+
   const button = target.querySelector<HTMLButtonElement>('[data-park-save]')!;
   const note = target.querySelector<HTMLInputElement>('[aria-label="Waiting on note"]')!;
   const date = target.querySelector<HTMLInputElement>('[aria-label="Waiting until date"]')!;
@@ -477,6 +482,155 @@ describe('TaskModal questions and reviews', () => {
       expect(board.openId).toBeNull();
     } finally {
       await close();
+    }
+  });
+});
+
+describe('TaskModal right-pane Properties inspector', () => {
+  it('defaults to Activity, switches cleanly to Properties, and removes the inline List field', async () => {
+    const detail = makeDetail({
+      waiting_on_account_id: null,
+      agent: null,
+      priority: 'high',
+      tags: ['auth'],
+      body_md: 'Fix the race condition.',
+      acceptance_md: '- [ ] Coalesce refresh requests',
+      comments: [makeComment({ id: 'C1', assignee_id: null })],
+    });
+    board.items = { I1: detail };
+    board.detail = detail;
+    task.activity = [{ kind: 'comment', at: detail.comments[0].created_at, comment: detail.comments[0], event: null }];
+
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(TaskModal, { target });
+    flushSync();
+
+    try {
+      const actTab = target.querySelector<HTMLButtonElement>('[data-inspector-tab="activity"]')!;
+      const propTab = target.querySelector<HTMLButtonElement>('[data-inspector-tab="properties"]')!;
+      const activityPanel = target.querySelector<HTMLElement>('aside.activity')!;
+      const propsPanel = target.querySelector<HTMLElement>('[data-properties-panel]')!;
+
+      // Left pane has no metadata grid or inline List row; header Move stays.
+      expect(target.querySelector('.main .fields')).toBeNull();
+      expect(target.querySelector('.tw-list-pick')).toBeNull();
+      expect(target.querySelector('.tw-top .tw-move')).not.toBeNull();
+      expect(target.querySelector('.main .desc')).not.toBeNull();
+      expect(target.querySelector('.main .done-means')).not.toBeNull();
+
+      // Defaults to Activity tab with count badges.
+      expect(actTab.getAttribute('aria-selected')).toBe('true');
+      expect(actTab.textContent).toContain('Activity (1)');
+      expect(propTab.getAttribute('aria-selected')).toBe('false');
+      expect(propTab.textContent).toContain('2');
+      expect(activityPanel.hidden).toBe(false);
+      expect(propsPanel.hidden).toBe(true);
+
+      // Switching to Properties shows grouped inspector and hides Activity.
+      propTab.click();
+      flushSync();
+      expect(actTab.getAttribute('aria-selected')).toBe('false');
+      expect(propTab.getAttribute('aria-selected')).toBe('true');
+      expect(activityPanel.hidden).toBe(true);
+      expect(propsPanel.hidden).toBe(false);
+      expect(propsPanel.querySelector('[aria-label="Basics"]')).not.toBeNull();
+      expect(propsPanel.querySelector('[aria-label="Waiting"]')).not.toBeNull();
+      expect(propsPanel.querySelector('[aria-label="Schedule"]')).not.toBeNull();
+      expect(propsPanel.querySelector('[aria-label="Dependencies"]')).not.toBeNull();
+    } finally {
+      await unmount(app);
+      target.remove();
+    }
+  });
+
+  it('saves unified Waiting control for both person/agent and external date modes', async () => {
+    const detail = makeDetail({ waiting_on_account_id: null, agent: null });
+    board.items = { I1: detail };
+    board.detail = detail;
+    const update = vi.spyOn(board, 'update').mockResolvedValue(true);
+
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(TaskModal, { target });
+    flushSync();
+
+    try {
+      target.querySelector<HTMLButtonElement>('[data-inspector-tab="properties"]')!.click();
+      flushSync();
+
+      // Person or agent mode is active by default.
+      const waitSelect = target.querySelector<HTMLSelectElement>('select[aria-label="Waiting on"]')!;
+      expect(waitSelect).not.toBeNull();
+      waitSelect.value = 'sc';
+      waitSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      flushSync();
+      expect(update).toHaveBeenLastCalledWith('I1', { waiting_on_account_id: 'sc' });
+
+      // Update item to reflect waiting on agent, then switch to External date and park (clears waiting_on_account_id).
+      board.items.I1 = { ...detail, waiting_on_account_id: 'sc' };
+      board.detail = { ...detail, waiting_on_account_id: 'sc' };
+      flushSync();
+
+      target.querySelector<HTMLButtonElement>('[data-wait-mode="external"]')!.click();
+      flushSync();
+      const note = target.querySelector<HTMLInputElement>('[aria-label="Waiting on note"]')!;
+      const date = target.querySelector<HTMLInputElement>('[aria-label="Waiting until date"]')!;
+      note.value = 'Vendor sign-off';
+      note.dispatchEvent(new Event('input', { bubbles: true }));
+      date.value = '2026-11-05';
+      date.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+      target.querySelector<HTMLButtonElement>('[data-park-save]')!.click();
+      expect(update).toHaveBeenLastCalledWith('I1', {
+        parked_note: 'Vendor sign-off',
+        parked_until: '2026-11-05',
+        waiting_on_account_id: null,
+      });
+    } finally {
+      await unmount(app);
+      target.remove();
+      update.mockRestore();
+    }
+  });
+
+  it('preserves composer draft and feed scroll position across Activity and Properties tab switches', async () => {
+    const detail = makeDetail({ waiting_on_account_id: null, agent: null });
+    board.items = { I1: detail };
+    board.detail = detail;
+    task.activity = [];
+
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(TaskModal, { target });
+    flushSync();
+
+    try {
+      const textarea = target.querySelector<HTMLTextAreaElement>('.compose textarea')!;
+      textarea.value = 'Draft comment that must survive tab switch';
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+
+      const feed = target.querySelector<HTMLElement>('aside.activity .feed')!;
+      feed.scrollTop = 140;
+
+      // Switch to Properties and back to Activity.
+      target.querySelector<HTMLButtonElement>('[data-inspector-tab="properties"]')!.click();
+      flushSync();
+      expect(target.querySelector<HTMLElement>('aside.activity')!.hidden).toBe(true);
+
+      target.querySelector<HTMLButtonElement>('[data-inspector-tab="activity"]')!.click();
+      flushSync();
+      await Promise.resolve();
+
+      expect(target.querySelector<HTMLElement>('aside.activity')!.hidden).toBe(false);
+      expect(target.querySelector<HTMLTextAreaElement>('.compose textarea')!.value).toBe(
+        'Draft comment that must survive tab switch',
+      );
+      expect(target.querySelector<HTMLElement>('aside.activity .feed')!.scrollTop).toBe(140);
+    } finally {
+      await unmount(app);
+      target.remove();
     }
   });
 });

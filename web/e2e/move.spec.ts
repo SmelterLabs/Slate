@@ -92,7 +92,7 @@ test('the ⋯ menu has Move to…, and Back returns to the actions', async ({ pa
   await expect.poll(() => listOf(item.id)).toBe(todo);
 });
 
-test('the open task window moves a task from its header and from the List field', async ({ page }) => {
+test('the open task window moves a task from its header', async ({ page }) => {
   const { stamp, home, todo } = await lab('tw');
   const item = await api<{ id: string }>('POST', '/items', { list_id: home, title: 'Window move me' });
   await page.goto(`/#/list/${home}`);
@@ -105,10 +105,10 @@ test('the open task window moves a task from its header and from the List field'
   await page.getByLabel('Find a list').fill(`To Do ${stamp}`);
   await page.getByLabel('Find a list').press('Enter');
   await expect.poll(() => listOf(item.id)).toBe(todo);
-  // The window stays open on the task and shows where it is now.
-  await expect(tw.getByRole('button', { name: 'Move to list' })).toContainText(`To Do ${stamp}`);
+  // The window stays open on the task and the header breadcrumb shows where it is now.
+  await expect(tw.locator('.crumbs')).toContainText(`To Do ${stamp}`);
 
-  await tw.getByRole('button', { name: 'Move to list' }).click();
+  await tw.getByRole('button', { name: 'Move to another list' }).click();
   await page.getByRole('menuitem', { name: `Home ${stamp}` }).click();
   await expect.poll(() => listOf(item.id)).toBe(home);
 });

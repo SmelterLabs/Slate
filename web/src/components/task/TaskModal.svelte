@@ -17,40 +17,31 @@
   import { purgeLabel } from '../../lib/archive';
   import { docs } from '../../lib/docs.svelte';
   import type { DocSummary } from '../../lib/docs';
-  import { saveControl } from '../../lib/control';
   import { board } from '../../lib/store.svelte';
   import { task } from '../../lib/task.svelte';
   import { taskWindow } from '../../lib/taskwindow.svelte';
   import { clampActivity, DOCK_LABELS, DOCKS, STACK_BELOW, windowWidth, type Dock } from '../../lib/taskwindow';
-  import type { Item, Priority } from '../../lib/types';
+  import type { Item } from '../../lib/types';
   import AgentBadge from '../AgentBadge.svelte';
   import StalledBadge from '../StalledBadge.svelte';
   import StandingLine from '../StandingLine.svelte';
-  import AssigneePicker from '../AssigneePicker.svelte';
   import HandOff from './HandOff.svelte';
   import ThreadLinks from './ThreadLinks.svelte';
   import RunNow from '../RunNow.svelte';
-  import Reminders from './Reminders.svelte';
-  import DatePicker from '../DatePicker.svelte';
-  import DependenciesPanel from '../DependenciesPanel.svelte';
   import Menu, { type MenuEntry } from '../Menu.svelte';
   import Dropdown from '../Dropdown.svelte';
   import MovePicker from '../MovePicker.svelte';
-  import RecurrenceEditor from '../RecurrenceEditor.svelte';
-  import TagEditor from '../TagEditor.svelte';
   import ActivityPanel from './ActivityPanel.svelte';
   import Attachments from './Attachments.svelte';
   import AutoText from './AutoText.svelte';
   import Checklists from './Checklists.svelte';
   import Icon from '../Icon.svelte';
-  import { dateInput, fullStamp, isOpen, openBlockers, shortDate } from '../../lib/format';
-  import { workspaceDay } from '../../lib/quickadd';
-  import { addDays } from '../../lib/when';
-  import { DEPENDS_ON, LEAVES, PUT_AWAY, waitingOn } from '../../lib/words';
+  import { fullStamp, isOpen, openBlockers } from '../../lib/format';
+  import { DEPENDS_ON, LEAVES, PUT_AWAY } from '../../lib/words';
   import { waitingContext } from '../../lib/conversation';
-  import PriorityPicker from '../PriorityPicker.svelte';
   import StatusPicker from './StatusPicker.svelte';
   import Subtasks from './Subtasks.svelte';
+  import TaskPropertiesPanel from './TaskPropertiesPanel.svelte';
   import TurnBanner from './TurnBanner.svelte';
   import { trapFocus } from '../../lib/focustrap';
 
@@ -64,11 +55,9 @@
   const section = $derived(list ? board.sections.find((s) => s.id === list.section_id) : undefined);
   // "Move to…" in the header; subtasks live in their parent's list, so they have none.
   let moveOpen = $state(false);
-  let fieldMoveOpen = $state(false);
   const canMove = $derived(!!d && !d.parent_id && !d.trashed_at);
   function moveTo(listId: string) {
     moveOpen = false;
-    fieldMoveOpen = false;
     if (d) void board.moveItem(d.id, listId);
   }
   const parent = $derived(d?.parent_id ? board.items[d.parent_id] : undefined);
@@ -111,10 +100,6 @@
   const agentThreads = $derived(
     d ? ((d.id in board.items ? board.items[d.id].agent_threads : undefined) ?? d.agent_threads ?? []) : [],
   );
-  const accounts = $derived(
-    [...board.pickable]
-      .sort((a, b) => a.display_name.localeCompare(b.display_name)),
-  );
   // An agent is on this card: it reported, worked it before, or is assigned.
   const agentOn = $derived(
     !!d &&
@@ -147,23 +132,39 @@
     !waitQ && agentFlag?.state === 'review' && !!standing?.move_id && standing.move_id === task.me ? standing : null,
   );
 
-  // The folded Details line: what is set, in a few words.
-  const refSummary = $derived.by((): string[] => {
-    if (!d) return [];
-    const out: string[] = [];
-    if (d.assignees.length) out.push(d.assignees.map((a) => board.accountName(a.id) ?? a.handle).join(', '));
-    if (d.due_at) out.push(`Due ${shortDate(d.due_at, board.now)}`);
-    else if (d.start_at) out.push(`Starts ${shortDate(d.start_at, board.now)}`);
-    if (d.priority) out.push(d.priority[0].toUpperCase() + d.priority.slice(1));
-    if (d.waiting_on_account_id) out.push(waitingOn(board.accounts[d.waiting_on_account_id]));
-    for (const t of d.tags.slice(0, 3)) out.push(`#${t}`);
-    if (d.tags.length > 3) out.push(`+${d.tags.length - 3}`);
-    if (d.recurrence_id) out.push('Repeats');
-    const deps = (d.blocked_by?.length ?? 0) + (d.blocking?.length ?? 0) + (d.related?.length ?? 0);
-    if (deps) out.push(`${deps} link${deps > 1 ? 's' : ''}`);
-    return out;
+  const commentCount = $derived(
+    d
+      ? task.activity
+        ? task.activity.filter((e) => e.kind === 'comment').length
+        : d.comments.length
+      : 0,
+  );
+
+  const activePropsCount = $derived.by(() => {
+    if (!d) return 0;
+    const live = board.items[d.id] ?? d;
+    let n = 0;
+    if (d.assignees.length) n += 1;
+    if (d.priority) n += 1;
+    if (d.start_at || d.due_at) n += 1;
+    if (d.tags.length) n += 1;
+    if (d.waiting_on_account_id || d.parked_until || d.parked_note) n += 1;
+    if (d.recurrence_id) n += 1;
+    const deps =
+      (live.blocked_by?.length ?? 0) +
+      (live.blocking?.length ?? 0) +
+      (live.related?.length ?? 0) +
+      (live.duplicate_of?.length ?? 0) +
+      (live.duplicated_by?.length ?? 0);
+    if (deps > 0) n += 1;
+    return n;
   });
-  let refsOpen = $state(true);
+
+  type RightTab = 'activity' | 'properties';
+  type StackedTab = 'task' | 'properties' | 'activity';
+  let rightTab = $state<RightTab>('activity');
+  let stackedTab = $state<StackedTab>('task');
+
   const canUndoCreate = $derived(
     !!d && d.created_by === task.me && board.now.getTime() - new Date(d.created_at).getTime() < 10 * 60_000,
   );
@@ -174,10 +175,6 @@
   let picker = $state<HTMLInputElement>();
   let dropping = $state(false);
   let showDone = $state(false);
-  let parkNote = $state('');
-  let parkDate = $state('');
-  const minParkDate = $derived(addDays(workspaceDay(board.now), 1));
-  const canPark = $derived(!!parkNote.trim() && !!parkDate && parkDate >= minParkDate);
   // Doc pages that embed or link this task, so a task filed from a meeting note leads back to it.
   let inDocs = $state<DocSummary[]>([]);
   const detailId = $derived(d?.id);
@@ -204,11 +201,18 @@
       task.reset();
       addingSubtask = false;
       showDone = !!d.acceptance_md;
-      refsOpen = !(agentOn && refSummary.length);
+      rightTab = 'activity';
+      stackedTab = agentOn ? 'activity' : 'task';
     }
     if (document.activeElement !== titleArea) title = d.title;
-    parkNote = d.parked_note ?? '';
-    parkDate = dateInput(d.parked_until ?? null);
+  });
+
+  // Clicking Answer on a TurnBanner reveals the comment in Activity even if Properties was open.
+  $effect(() => {
+    if (task.revealing) {
+      rightTab = 'activity';
+      stackedTab = 'activity';
+    }
   });
 
   // The URL names the open task, so reload and copy-link land on it.
@@ -569,135 +573,38 @@
         ></textarea>
         </div>
 
-        <div class="tw-rest">
-        {#if agentOn && refSummary.length}
-          <button class="refs-toggle" aria-expanded={refsOpen} data-refs-toggle onclick={() => (refsOpen = !refsOpen)}>
-            <span class="caret" class:open={refsOpen}><Icon name="chevronRight" size={13} /></span>
-            <span class="refs-label">Details</span>
-            {#if !refsOpen}<span class="refs-sum">{refSummary.join(' · ')}</span>{/if}
-          </button>
-        {/if}
-        {#if refsOpen || !agentOn || !refSummary.length}
-        <div class="fields">
-          <div class="field">
-            <span class="label"><Icon name="user" size={16} /> Assignees</span>
-            <div class="value"><AssigneePicker assignees={d.assignees} onchange={(handles) => save({ assignees: handles })} /></div>
+        {#if stacked}
+          <div class="tw-stacked-tabs" role="tablist" aria-label="Task sections">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={stackedTab === 'task'}
+              class:active={stackedTab === 'task'}
+              data-stacked-tab="task"
+              onclick={() => (stackedTab = 'task')}
+            >Task</button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={stackedTab === 'properties'}
+              class:active={stackedTab === 'properties'}
+              data-stacked-tab="properties"
+              onclick={() => (stackedTab = 'properties')}
+            >Properties{#if activePropsCount} <span class="tab-count">{activePropsCount}</span>{/if}</button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={stackedTab === 'activity'}
+              class:active={stackedTab === 'activity'}
+              data-stacked-tab="activity"
+              onclick={() => (stackedTab = 'activity')}
+            >Activity{#if commentCount} <span class="tab-count">{commentCount}</span>{/if}</button>
           </div>
-          <div class="field">
-            <span class="label"><Icon name="flag" size={16} /> Priority</span>
-            <div class="value">
-              <PriorityPicker value={d.priority} onchange={(p: Priority | null) => save({ priority: p })} />
-            </div>
-          </div>
-          <div class="field">
-            <span class="label"><Icon name="calendar" size={16} /> Dates</span>
-            <div class="value dates">
-              <DatePicker label="Start" value={d.start_at} onchange={(when) => save({ start_at: when })} />
-              <span class="muted arrow">→</span>
-              <DatePicker label="Due" value={d.due_at} dateOnly={d.due_date_only} onchange={(when) => save({ due_at: when })} />
-            </div>
-          </div>
-          <div class="field wide">
-            <span class="label" title="Park this task until a date while waiting on someone"><Icon name="clock" /> Park until</span>
-            <div class="value park-row">
-              <input
-                type="text"
-                aria-label="Waiting on note"
-                maxlength="140"
-                placeholder="Who or what it waits for"
-                bind:value={parkNote}
-              />
-              <input
-                type="date"
-                aria-label="Waiting until date"
-                min={minParkDate}
-                bind:value={parkDate}
-              />
-              <button
-                class="secondary"
-                data-park-save
-                disabled={!canPark}
-                onclick={() => void save({ parked_note: parkNote.trim(), parked_until: parkDate })}>Park</button
-              >
-              {#if d.parked_until || d.parked_note}
-                <button
-                  class="link"
-                  data-park-clear
-                  onclick={() => void save({ parked_note: null, parked_until: null })}>Clear</button
-                >
-              {/if}
-            </div>
-          </div>
-          <div class="field">
-            <span class="label"><Icon name="tag" size={16} /> Tags</span>
-            <div class="value"><TagEditor tags={d.tags} onchange={(tags) => save({ tags })} /></div>
-          </div>
-          <div class="field">
-            <span class="label"><Icon name="wait" size={16} /> Waiting on</span>
-            <div class="value">
-              <select
-                class="bare"
-                aria-label="Waiting on"
-                value={d.waiting_on_account_id ?? ''}
-                onchange={(e) => {
-                  const el = e.currentTarget;
-                  const saved = () => board.detail?.waiting_on_account_id ?? '';
-                  void saveControl(el, saved, () => save({ waiting_on_account_id: el.value || null }));
-                }}
-              >
-                <option value="">Nobody</option>
-                {#each accounts as a (a.id)}<option value={a.id}>{a.display_name}{a.kind === 'agent' ? ' 🤖' : ''}</option>{/each}
-              </select>
-            </div>
-          </div>
-          <div class="field wide">
-            <span class="label"><Icon name="bell" size={16} /> Reminders</span>
-            <div class="value"><Reminders item={d} /></div>
-          </div>
-          {#if !d.parent_id}
-            <div class="field">
-              <span class="label"><Icon name="list" size={16} /> List</span>
-              <div class="value">
-                {#if d.trashed_at}
-                  <span>{section ? `${section.name} › ` : ''}{list?.name ?? ''}</span>
-                {:else}
-                  <Dropdown title="Move to list" cls="bare tw-list-pick" bind:open={fieldMoveOpen}>
-                    {#snippet label()}{section ? `${section.name} › ` : ''}{list?.name ?? 'Pick a list'}{/snippet}
-                    <div class="menu card-menu" role="menu">
-                      <MovePicker current={d.list_id} onpick={moveTo} />
-                    </div>
-                  </Dropdown>
-                {/if}
-              </div>
-            </div>
-          {/if}
-          {#if !d.parent_id || d.recurrence_id}
-            <div class="field wide">
-              <span class="label"><Icon name="repeat" size={16} /> Repeats</span>
-              <div class="value"><RecurrenceEditor item={d} {rule} /></div>
-            </div>
-          {/if}
-          {#if showDone}
-            <div class="field wide">
-              <span class="label"><Icon name="target" size={16} /> Done means</span>
-              <div class="value">
-                <AutoText
-                  label="What done means"
-                  placeholder="What has to be true for this to be done?"
-                  value={d.acceptance_md ?? ''}
-                  onsave={(t) => save({ acceptance_md: t || null })}
-                />
-              </div>
-            </div>
-          {/if}
-        </div>
-        <!-- dependencies -->
-        <div class="panels">
-          <DependenciesPanel item={d} />
-        </div>
         {/if}
 
+        <div class="tw-rest" hidden={stacked && stackedTab !== 'task'}>
         <section class="desc" aria-label="Description">
+          <h2 class="section-label">Description</h2>
           <AutoText
             big
             label="Description"
@@ -707,6 +614,18 @@
             onpaste={(files) => void task.upload(d.id, files)}
           />
         </section>
+
+        {#if showDone}
+          <section class="done-means" aria-label="Done means">
+            <h2 class="section-label">Done means</h2>
+            <AutoText
+              label="What done means"
+              placeholder="What has to be true for this to be done?"
+              value={d.acceptance_md ?? ''}
+              onsave={(t) => save({ acceptance_md: t || null })}
+            />
+          </section>
+        {/if}
 
         <div class="adders">
           {#if canNest}
@@ -747,14 +666,47 @@
           onkeydown={activityKey}
         ></button>
       {/if}
-      <ActivityPanel item={d} onattach={() => picker?.click()}>
-        {#snippet actions()}
-          <div class="turn-actions" data-turn-actions>
-            <RunNow item={d} />
-            {#if !agentFlag}<HandOff item={d} />{/if}
+      <div class="tw-side" hidden={stacked && stackedTab === 'task'}>
+        {#if !stacked}
+          <div class="tw-side-tabs" role="tablist" aria-label="Task inspector">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rightTab === 'activity'}
+              class:active={rightTab === 'activity'}
+              data-inspector-tab="activity"
+              onclick={() => (rightTab = 'activity')}
+            >Activity{#if commentCount}{' '}({commentCount}){/if}</button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={rightTab === 'properties'}
+              class:active={rightTab === 'properties'}
+              data-inspector-tab="properties"
+              onclick={() => (rightTab = 'properties')}
+            >Properties{#if activePropsCount} <span class="tab-badge">{activePropsCount}</span>{/if}</button>
           </div>
-        {/snippet}
-      </ActivityPanel>
+        {/if}
+        <ActivityPanel
+          item={d}
+          hideHeading={!stacked}
+          hidden={stacked ? stackedTab !== 'activity' : rightTab !== 'activity'}
+          onattach={() => picker?.click()}
+        >
+          {#snippet actions()}
+            <div class="turn-actions" data-turn-actions>
+              <RunNow item={d} />
+              {#if !agentFlag}<HandOff item={d} />{/if}
+            </div>
+          {/snippet}
+        </ActivityPanel>
+        <TaskPropertiesPanel
+          item={d}
+          {rule}
+          {save}
+          hidden={stacked ? stackedTab !== 'properties' : rightTab !== 'properties'}
+        />
+      </div>
     </div>
   {/if}
 
@@ -832,7 +784,7 @@
     user-select: none;
   }
   .tw.sizing .main,
-  .tw.sizing :global(.activity) {
+  .tw.sizing .tw-side {
     pointer-events: none; /* the content under a fast drag must not grab the pointer */
   }
   .tw-corner-grip {
@@ -984,10 +936,113 @@
     background: var(--card-hover);
     color: var(--text);
   }
-  .panels {
+  .tw-side {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+    background: color-mix(in srgb, var(--bg) 60%, var(--panel));
+  }
+  .tw-side[hidden],
+  .tw-rest[hidden] {
+    display: none;
+  }
+  .tw-side-tabs {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    padding: 0 18px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+    flex: none;
+  }
+  .tw-side-tabs button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 500;
+    padding: 11px 2px 9px;
+    margin-bottom: -1px;
+    border-radius: 0;
+  }
+  .tw-side-tabs button:hover {
+    color: var(--text);
+  }
+  .tw-side-tabs button.active {
+    color: var(--text);
+    font-weight: 600;
+    border-bottom-color: var(--text);
+  }
+  .tab-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--chip);
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .tw-side-tabs button.active .tab-badge {
+    color: var(--text);
+  }
+  .tw-stacked-tabs {
     display: grid;
-    gap: 12px;
-    margin: 4px 0 18px;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 2px;
+    margin: 6px 16px 12px;
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--chip);
+  }
+  .tw-stacked-tabs button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 500;
+    padding: 6px 8px;
+    border-radius: 6px;
+  }
+  .tw-stacked-tabs button.active {
+    background: var(--panel);
+    color: var(--text);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgb(0 0 0 / 0.14);
+  }
+  .tab-count {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .section-label {
+    margin: 0 0 4px;
+    font-size: 11.5px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  .desc {
+    margin: 6px 0 14px;
+  }
+  .done-means {
+    margin: 0 0 14px;
+  }
+  .desc :global(.autotext .rendered),
+  .done-means :global(.autotext .rendered) {
+    margin: 0 -12px;
   }
   .fav-star {
     font-size: 17px;
@@ -1010,6 +1065,7 @@
   .main {
     overflow-y: auto;
     padding: 20px 32px 40px;
+    border-right: 1px solid var(--line);
   }
   .loading {
     padding: 32px;
@@ -1043,45 +1099,6 @@
   }
   .turn-actions:not(:has(*)) {
     display: none;
-  }
-  .refs-toggle {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    min-width: 0;
-    margin: 0 0 12px;
-    padding: 7px 10px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: none;
-    color: var(--text);
-    font: inherit;
-    font-size: 13px;
-    text-align: left;
-    cursor: pointer;
-  }
-  .refs-toggle:hover {
-    background: var(--card-hover);
-  }
-  .refs-toggle .caret {
-    display: inline-flex;
-    color: var(--muted);
-    transition: rotate 0.12s;
-  }
-  .refs-toggle .caret.open {
-    rotate: 90deg;
-  }
-  .refs-label {
-    font-weight: 600;
-    flex: none;
-  }
-  .refs-sum {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: var(--muted);
   }
   .status-row {
     display: flex;
@@ -1119,70 +1136,6 @@
     outline: none;
     border-color: var(--accent);
     background: var(--panel);
-  }
-  .fields {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    column-gap: 28px;
-    row-gap: 2px;
-    margin-bottom: 18px;
-  }
-  .field {
-    display: grid;
-    grid-template-columns: 128px minmax(0, 1fr);
-    align-items: start;
-    min-height: 38px;
-    padding: 4px 0;
-    border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
-  }
-  .field.wide {
-    grid-column: 1 / -1;
-    grid-template-columns: 128px minmax(0, 1fr);
-  }
-  .label {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    color: var(--muted);
-    font-size: 13px;
-    padding-top: 6px;
-  }
-  .value {
-    min-width: 0;
-    padding-top: 2px;
-    font-size: 13.5px;
-  }
-  .dates {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    flex-wrap: wrap;
-  }
-  .park-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  .park-row input[type='text'] {
-    flex: 1;
-    min-width: 140px;
-  }
-  .arrow {
-    padding: 0 2px;
-  }
-  .bare {
-    border: 0;
-    background: transparent;
-    padding: 4px 6px;
-    border-radius: 6px;
-    max-width: 100%;
-  }
-  .bare:hover {
-    background: var(--card-hover);
-  }
-  .desc {
-    margin: 0 0 8px;
   }
   .adders {
     display: flex;
@@ -1225,65 +1178,36 @@
 
   /* Shared by the task window's sections (subtasks, checklists, attachments). */
   @media (max-width: 1000px) {
-    .fields {
-      grid-template-columns: 1fr;
-    }
     .meta {
       display: none;
     }
   }
-  /* A narrow window (a dock under 760px, the phone): the activity stacks under the task. */
+  /* A narrow window (a dock under 760px, the phone): segmented bar switches Task / Properties / Activity. */
   .tw.stacked .tw-body {
-    display: block;
+    display: flex;
+    flex-direction: column;
     overflow-y: auto;
   }
   .tw.stacked .main {
     overflow: visible;
     padding: 0;
+    flex: none;
+    border-right: 0;
   }
   .tw.stacked .tw-head {
     padding: 16px 16px 0;
   }
   .tw.stacked .tw-rest {
-    padding: 0 16px 8px;
+    padding: 0 16px 16px;
   }
-  /* An agent is on the card: the thread and its composer come straight after the title. The
-     head, the conversation and the rest are siblings for the column, in that order. */
-  .tw.stacked .tw-body.agent-first {
-    display: flex;
-    flex-direction: column;
-  }
-  .tw.stacked .agent-first .main {
-    display: contents;
-  }
-  .tw.stacked .agent-first .tw-head,
-  .tw.stacked .agent-first .tw-rest,
-  .tw.stacked .agent-first :global(.activity) {
-    flex: none;
-  }
-  .tw.stacked .agent-first .tw-head {
-    order: 0;
-  }
-  .tw.stacked .agent-first :global(.activity) {
-    order: 1;
-    min-height: 0;
-    border-bottom: 1px solid var(--line);
-  }
-  .tw.stacked .agent-first .tw-rest {
-    order: 2;
-    padding-top: 14px;
-  }
-  .tw.stacked .tw-body :global(.activity) {
+  .tw.stacked .tw-side {
+    flex: 1;
     border-left: 0;
     border-top: 1px solid var(--line);
+    min-height: 0;
+  }
+  .tw.stacked .tw-side :global(.activity) {
     min-height: 60dvh;
-  }
-  .tw.stacked .field,
-  .tw.stacked .field.wide {
-    grid-template-columns: 110px minmax(0, 1fr);
-  }
-  .tw.stacked .fields {
-    grid-template-columns: 1fr;
   }
   .tw.stacked .title {
     font-size: 21px;

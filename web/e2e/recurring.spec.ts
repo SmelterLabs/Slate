@@ -24,6 +24,7 @@ test('recur when done: reopen the same task, skip weekends, label on the card', 
   await signedIn(page, `/#/list/${list.id}`);
   await page.locator('.card', { hasText: 'Change AC filter' }).click();
   const tw = page.locator('.tw');
+  await tw.locator('[data-inspector-tab="properties"]').click();
   await tw.getByRole('button', { name: '↻ Make recurring' }).click();
   const editor = tw.getByRole('group', { name: 'Recurrence' });
   await editor.getByRole('radio', { name: 'When done' }).click();
@@ -76,6 +77,7 @@ test('the rule editor sets who each new one is assigned to', async ({ page }) =>
   await signedIn(page, `/#/list/${list.id}`);
   await page.locator('.card', { hasText: 'Friday report' }).click();
   const tw = page.locator('.tw');
+  await tw.locator('[data-inspector-tab="properties"]').click();
   await tw.getByRole('button', { name: '↻ Make recurring' }).click();
   const editor = tw.getByRole('group', { name: 'Recurrence' });
   // The item's assignees are the starting point; swap Alex for the agent on the rule only.
