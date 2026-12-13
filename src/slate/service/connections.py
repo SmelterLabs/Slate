@@ -148,6 +148,46 @@ def view(session: Session, row: AgentConnection) -> dict:
     }
 
 
+def has_ready_connection(session: Session, account_id: str) -> bool:
+    """True when this agent has at least one verified, active (`ready`) local connection."""
+    with access.unrestricted(session):
+        rows = list(
+            session.scalars(select(AgentConnection).where(AgentConnection.account_id == account_id))
+        )
+        return any(view(session, row)["state"] == "ready" for row in rows)
+
+
+def has_legacy_token(session: Session, account_id: str) -> bool:
+    """Rollout compatibility for existing CLI runners and MCP clients that already hold a
+    valid standalone token and have no local AgentConnection rows."""
+    now = utcnow()
+    with access.unrestricted(session):
+        has_any_connection = (
+            session.scalar(
+                select(AgentConnection.id).where(AgentConnection.account_id == account_id).limit(1)
+            )
+            is not None
+        )
+        if has_any_connection:
+            return False
+        token = session.scalar(
+            select(Token.id)
+            .where(
+                Token.account_id == account_id,
+                Token.revoked_at.is_(None),
+                (Token.expires_at.is_(None)) | (Token.expires_at > now),
+            )
+            .limit(1)
+        )
+        return token is not None
+
+
+def is_ready(session: Session, account_id: str) -> bool:
+    """Can this agent answer push turns now? True with a verified `ready` local connection,
+    or (for rollout compatibility) a valid standalone token with no local connections."""
+    return has_ready_connection(session, account_id) or has_legacy_token(session, account_id)
+
+
 def _event(cx, row: AgentConnection, verb: str):
     cx.record(
         CONNECTION_EVENTS[verb],
@@ -328,6 +368,9 @@ def heartbeat(
         row.last_seen_at = utcnow()
         if check == "probe_passed":
             row.verified_at = row.last_seen_at
+            agent = session.get(Account, row.account_id)
+            if agent is not None and agent.kind == AccountKind.agent and agent.wake != "push":
+                cx.set(agent, "wake", "push", "account.updated")
         elif check in ("runtime_unavailable", "needs_setup") or "probe" not in caps:
             row.verified_at = None
         row.check, row.capabilities = normalized, caps

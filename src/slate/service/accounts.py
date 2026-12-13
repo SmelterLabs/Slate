@@ -470,11 +470,20 @@ def update_account(
     if disabled and account.id == by.account.id:
         raise Invalid("you cannot disable your own account")
     _require_outranks(by, account, "rename, disable or enable")
+    if wake is not None:
+        normalized_wake = _wake(wake)
+        if normalized_wake == "push" and account.kind == AccountKind.agent:
+            from slate.service import connections
+
+            if not connections.has_ready_connection(session, account.id):
+                raise Invalid(
+                    "A verified local connection is required before enabling local push delivery."
+                )
     with apply_change(session, actor) as cx:
         if display_name is not None:
             cx.set(account, "display_name", display_name.strip(), "account.updated")
         if wake is not None:
-            cx.set(account, "wake", _wake(wake), "account.updated")
+            cx.set(account, "wake", normalized_wake, "account.updated")
         if disabled is True and account.disabled_at is None:
             cx.set(account, "disabled_at", utcnow(), "account.disabled")
         elif disabled is False and account.disabled_at is not None:

@@ -26,7 +26,9 @@
     {#each shown as { t, who, line } (t.agent_id)}
       <div class="chat-working-row" data-agent-turn={line} data-agent={t.agent_id}>
         <Avatars people={[who]} />
-        {#if t.state === 'expired'}
+        {#if t.state === 'unavailable'}
+          <span>{who.display_name} is not connected yet</span>
+        {:else if t.state === 'expired'}
           <span>{who.display_name} stopped answering</span>
           {#if person}
             <button

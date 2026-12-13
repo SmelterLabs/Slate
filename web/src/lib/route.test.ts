@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AGENDA_VIEW_ID, docOf, isKiosk, pageOf, parseRoute } from './route';
+import { AGENDA_VIEW_ID, agentHandleOf, docOf, isKiosk, pageOf, parseRoute } from './route';
 
 describe('routes', () => {
   it('parses every scope with and without a view', () => {
@@ -41,6 +41,15 @@ describe('routes', () => {
     expect(pageOf('#/chat/list:L1?thread=m1')).toBe('chat');
     expect(pageOf('#/everything')).toBeNull();
     expect(pageOf('')).toBeNull();
+  });
+
+  it('parses agent detail routes', () => {
+    expect(parseRoute('#/agents/scout').page).toBe('agents');
+    expect(pageOf('#/agents/scout')).toBe('agents');
+    expect(agentHandleOf('#/agents/scout')).toBe('scout');
+    expect(agentHandleOf('#/agents/my-bot?tab=access')).toBe('my-bot');
+    expect(agentHandleOf('#/agents')).toBeNull();
+    expect(agentHandleOf('#/everything')).toBeNull();
   });
 
   it('an old automations link lands on Everything', () => {

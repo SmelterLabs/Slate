@@ -386,3 +386,33 @@ def test_the_channel_lists_its_open_agent_turns(client, alex, todo, db):
     _next(client, ch, channel=key, lease_seconds=60)
     turns.expire("chat", db, utcnow() + timedelta(hours=1))
     assert _turns(client, alex, key) == [(agent["id"], None, "expired")]
+
+
+def test_mentioning_unconfigured_agent_emits_unavailable_instead_of_waiting(
+    client, alex, make_account
+):
+    """Mentioning an agent without a verified ready connection emits `unavailable` and opens no
+    waiting ChatWake turn, consistently for both admins and non-admin members."""
+    r = client.post(
+        f"{API}/accounts",
+        json={"handle": "codex", "display_name": "Codex Runner", "kind": "agent", "wake": "manual"},
+        headers=alex,
+    )
+    assert r.status_code == 201, r.text
+    codex = r.json()
+    _, member_h = make_account("member", kind="person")
+
+    for poster_h in (alex, member_h):
+        msg = _post(client, poster_h, "general", "@codex can you check this?")
+        wakes = [
+            e
+            for e in _events(client, alex, "message.mentioned_agent")
+            if e["subject_id"] == msg["id"]
+        ]
+        assert len(wakes) == 1
+        assert wakes[0]["after"]["for"] == []
+        assert wakes[0]["after"]["queued"] == []
+        assert wakes[0]["after"]["unavailable"] == [
+            {"agent_id": codex["id"], "reason": "not_connected"}
+        ]
+        assert _turns(client, poster_h, "general") == []

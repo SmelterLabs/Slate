@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from slate.models import Account, AccountKind, ChatWake, Message, Role, utcnow
-from slate.service import access, chat, guests, turns
+from slate.service import access, chat, connections, guests, turns
 from slate.service.core import Actor
 
 # The board's end-to-end harness advances chat leases through this binding.
@@ -51,14 +51,16 @@ def on_posted(
 def on_mentioned(
     cx: Any, session: Session, actor: Actor, msg: Message, handles: list[str], ch: chat.Channel
 ) -> None:
-    """Wake every push agent among `handles` that may post in `ch`, unless the poster is an
-    agent. One `message.mentioned_agent` event when anyone is woken or queued."""
+    """Wake every ready push agent among `handles` that may post in `ch`, unless the poster is an
+    agent. Agents that lack a verified ready connection are reported in `unavailable` without
+    opening a `ChatWake` turn. One `message.mentioned_agent` event when anyone is woken, queued
+    or unavailable."""
     if not handles:
         return
     poster = session.get(Account, actor.account_id)
     if poster is None or poster.kind == AccountKind.agent:
         return
-    agents = [
+    reachable = [
         a
         for a in session.scalars(
             select(Account).where(
@@ -67,26 +69,39 @@ def on_mentioned(
                 Account.disabled_at.is_(None),
             )
         )
-        if (a.wake or "push") == "push"
-        and _chat_can_post(session, a, ch.key)
-        and _chat_reaches(poster, a, msg)
+        if _chat_can_post(session, a, ch.key) and _chat_reaches(poster, a, msg)
     ]
-    if not agents:
+    if not reachable:
         return
-    agents.sort(key=lambda a: a.id)
+    reachable.sort(key=lambda a: a.id)
+    agents: list[Account] = []
+    unavailable: list[dict[str, str]] = []
+    for a in reachable:
+        mode = a.wake or "push"
+        ready = connections.is_ready(session, a.id)
+        if mode == "push" and ready:
+            agents.append(a)
+        elif mode in ("push", "manual") and not ready:
+            unavailable.append({"agent_id": a.id, "reason": "not_connected"})
+    if not agents and not unavailable:
+        return
     thread_key = msg.parent_id or ""
     now = utcnow()
     # Every read first: a query after the first row changes would flush it uncovered.
-    rows = {
-        r.account_id: r
-        for r in session.scalars(
-            select(ChatWake).where(
-                ChatWake.account_id.in_([a.id for a in agents]),
-                ChatWake.channel == ch.key,
-                ChatWake.thread_id == thread_key,
+    rows = (
+        {
+            r.account_id: r
+            for r in session.scalars(
+                select(ChatWake).where(
+                    ChatWake.account_id.in_([a.id for a in agents]),
+                    ChatWake.channel == ch.key,
+                    ChatWake.thread_id == thread_key,
+                )
             )
-        )
-    }
+        }
+        if agents
+        else {}
+    )
     woken: list[str] = []
     queued: list[str] = []
     covers: list[ChatWake] = []
@@ -125,6 +140,7 @@ def on_mentioned(
             "message_id": msg.id,
             "for": woken,
             "queued": queued,
+            "unavailable": unavailable,
         },
         covers=covers,
     )

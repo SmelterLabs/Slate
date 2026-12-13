@@ -13,28 +13,37 @@ test('connect an agent: token once, setup snippets, usage and revoke', async ({ 
 
   await page.getByRole('button', { name: 'Add my agent' }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Add my agent' });
-  await dialog.getByRole('radio', { name: 'Let my agent use Slate', exact: true }).check();
-  const form = dialog.getByRole('form', { name: 'Agent setup' });
+  const form = dialog.getByRole('form', { name: 'New agent' });
   await form.getByLabel('Name').fill('Research Bot');
   await expect(form.getByLabel(/^Handle/)).toHaveValue('research-bot');
-  await form.getByRole('radio', { name: /Write/ }).check();
   await form.getByRole('checkbox', { name: 'Personal › Home', exact: true }).check();
-  await form.getByLabel(/^Token label/).fill('e2e laptop');
-  await form.getByRole('button', { name: 'Create token' }).click();
-
-  const token = (await dialog.getByTestId('new-token').textContent())!.trim();
-  await expect(dialog).toContainText('does not set up or test a local executor');
-  expect(token).toMatch(/^slate_[0-9A-Za-z]{12}_/);
-  await expect(dialog.getByRole('tabpanel')).toContainText(`${BASE_URL}/mcp`);
-  await expect(dialog.getByRole('tabpanel')).toContainText(token);
-  await dialog.getByRole('tab', { name: 'Python' }).click();
-  await expect(dialog.getByRole('tabpanel')).toContainText(`Slate("${BASE_URL}", os.environ["SLATE_TOKEN"]`);
-  await dialog.getByRole('tab', { name: '.mcp.json' }).click();
-  await expect(dialog.getByRole('tabpanel').locator('pre')).not.toContainText(token);
-  await dialog.getByRole('button', { name: 'Copy' }).first().click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(token);
-  await dialog.getByRole('button', { name: 'Done' }).click();
+  await form.getByRole('button', { name: 'Create agent' }).click();
   await expect(dialog).toBeHidden();
+
+  // Lands directly on the new agent's workspace; open Access & Tokens to mint a token.
+  await expect(page).toHaveURL(/#\/agents\/research-bot$/);
+  await page.getByRole('tab', { name: 'Access & Tokens' }).click();
+  const manage = page.getByLabel('Usage and tokens for Research Bot');
+  await manage.getByRole('button', { name: 'New token' }).click();
+  const tokenForm = manage.getByRole('form', { name: 'Create access token' });
+  await tokenForm.getByRole('radio', { name: /Write/ }).check();
+  await tokenForm.getByRole('checkbox', { name: 'Personal › Home', exact: true }).check();
+  await tokenForm.getByLabel(/^Token label/).fill('e2e laptop');
+  await tokenForm.getByRole('button', { name: 'Create token' }).click();
+
+  const tokenBox = manage.getByLabel('Token', { exact: true });
+  const token = (await tokenBox.getByTestId('new-token').textContent())!.trim();
+  await expect(tokenBox).toContainText('does not set up or test a local computer connection');
+  expect(token).toMatch(/^slate_[0-9A-Za-z]{12}_/);
+  await expect(tokenBox.getByRole('tabpanel')).toContainText(`${BASE_URL}/mcp`);
+  await expect(tokenBox.getByRole('tabpanel')).toContainText(token);
+  await tokenBox.getByRole('tab', { name: 'Python' }).click();
+  await expect(tokenBox.getByRole('tabpanel')).toContainText(`Slate("${BASE_URL}", os.environ["SLATE_TOKEN"]`);
+  await tokenBox.getByRole('tab', { name: '.mcp.json' }).click();
+  await expect(tokenBox.getByRole('tabpanel').locator('pre')).not.toContainText(token);
+  await tokenBox.getByRole('button', { name: 'Copy' }).first().click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(token);
+  await tokenBox.getByRole('button', { name: 'Done' }).click();
 
   // The token works: the agent files one item through the client.
   const bot = new Slate(BASE_URL, token, { sessionRef: 'e2e-kit' });
@@ -42,11 +51,9 @@ test('connect an agent: token once, setup snippets, usage and revoke', async ({ 
   expect(botAccount.handle).toBe('research-bot');
   await bot.create(listId, 'Filed by the research bot');
 
-  // Its card shows usage and the token; revoking it stops the agent at once.
-  const card = page.locator('.agents-page article.agent', { hasText: 'Research Bot' });
-  await expect(card).toBeVisible();
-  await card.getByRole('button', { name: 'Manage' }).click();
-  const manage = card.getByLabel('Usage and tokens for Research Bot');
+  // Re-opening Access & Tokens refreshes usage and shows the live token; revoking stops it at once.
+  await page.getByRole('tab', { name: 'Overview & Setup' }).click();
+  await page.getByRole('tab', { name: 'Access & Tokens' }).click();
   await expect(manage).toContainText(/\d+ changes? in 14 days/);
   const row = manage.locator('li.token', { hasText: 'e2e laptop' });
   await expect(row).toContainText('Write');

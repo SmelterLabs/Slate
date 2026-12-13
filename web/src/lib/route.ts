@@ -17,7 +17,7 @@ export interface Route {
 
 export function parseRoute(hash: string): Route {
   const path = hash.replace(/^#/, '').split('?')[0];
-  if (/^\/agents\/?$/.test(path)) return { scope: { kind: 'everything' }, viewId: null, page: 'agents' };
+  if (/^\/agents(\/[^/]+)?\/?$/.test(path)) return { scope: { kind: 'everything' }, viewId: null, page: 'agents' };
   if (/^\/today\/?$/.test(path)) return { scope: { kind: 'everything' }, viewId: AGENDA_VIEW_ID };
   const m = /^\/(list|section)\/([^/]+)(?:\/v\/([^/]+))?/.exec(path);
   if (m) {
@@ -53,7 +53,7 @@ export function pageOf(hash: string): Page | null {
   const path = hash.replace(/^#/, '').split('?')[0];
   if (/^\/home\/?$/.test(path)) return 'home';
   if (/^\/inbox\/?$/.test(path)) return 'inbox';
-  if (/^\/agents\/?$/.test(path)) return 'agents';
+  if (/^\/agents(\/[^/]+)?\/?$/.test(path)) return 'agents';
   if (/^\/archive\/?$/.test(path)) return 'archive';
   if (/^\/docs(\/[^/]+)?\/?$/.test(path)) return 'docs';
   if (/^\/chat(\/[^/]+)?\/?$/.test(path)) return 'chat';
@@ -92,6 +92,12 @@ export function settingsCategoryOf(hash: string): SettingsCategory {
 /** The page id in `#/docs/<id>`, or null for `#/docs`. */
 export function docOf(hash: string): string | null {
   const m = /^\/docs\/([^/?]+)/.exec(hash.replace(/^#/, ''));
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
+/** The agent handle in `#/agents/<handle>`, or null for `#/agents`. */
+export function agentHandleOf(hash: string): string | null {
+  const m = /^\/agents\/([^/?]+)/.exec(hash.replace(/^#/, ''));
   return m ? decodeURIComponent(m[1]) : null;
 }
 

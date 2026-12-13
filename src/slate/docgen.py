@@ -217,12 +217,13 @@ EVENT_DOCS: dict[str, str] = {
     "message.reacted": "An emoji reaction was added to a chat message.",
     "message.unreacted": "An emoji reaction was removed from a chat message.",
     "message.task_created": "A chat message was turned into a task (`item_id` = the new task).",
-    "message.mentioned_agent": "A person @mentioned agents whose runner Slate can wake (wake "
-    "`push`, and they may post in the channel) in a chat message: `after.for` = their account "
-    "ids (a `work` hint with `channel`, `thread_id`, `message_id` on each one's stream; a "
-    "runner takes it with `POST /work/next {channel, thread_id}`), `after.queued` = agents "
-    "whose turn there is already open (the mention joins it, no second run). An agent's "
-    "mention of an agent never wakes it.",
+    "message.mentioned_agent": "A person @mentioned agents that may post in the channel: "
+    "`after.for` = ready push agent account ids woken for a new turn (a `work` hint with "
+    "`channel`, `thread_id`, `message_id` on each one's stream; a runner takes it with "
+    "`POST /work/next {channel, thread_id}`), `after.queued` = ready push agents whose turn "
+    "there is already open (the mention joins it, no second run), and `after.unavailable` = "
+    "mentioned agents lacking a verified ready connection (`{agent_id, reason}`; no turn is "
+    "opened). An agent's mention of an agent never wakes it.",
     "message.agent_turn": "An agent's chat turn (`after.agent`): `state` started (taken with "
     "/work/next), done (`reply_id` = its message, or none), released (given up, nothing "
     "posted; `reconciled` when an expired turn was settled by its run proof, a person's "

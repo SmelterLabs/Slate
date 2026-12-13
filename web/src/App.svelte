@@ -1,7 +1,7 @@
 <script lang="ts">
   import { workspaceFormatter } from './lib/timezone';
   import { flushSync, untrack } from 'svelte';
-  import { docOf, isKiosk, pageOf, parseRoute, settingsCategoryOf, type Page } from './lib/route';
+  import { agentHandleOf, docOf, isKiosk, pageOf, parseRoute, settingsCategoryOf, type Page } from './lib/route';
   import { docs } from './lib/docs.svelte';
   import { inbox } from './lib/inbox.svelte';
   import { chat } from './lib/chat.svelte';
@@ -47,6 +47,7 @@
   let page = $state<Page | null>(pageOf(location.hash));
   const kiosk = isKiosk(location.search, location.hash);
   let docId = $state<string | null>(docOf(location.hash));
+  let agentHandle = $state<string | null>(agentHandleOf(location.hash));
   let settingsCategory = $state(settingsCategoryOf(location.hash));
   let chatChannel = $state<string | null>(chatChannelOf(location.hash));
   let chatThread = $state<string | null>(threadOf(location.hash));
@@ -68,6 +69,7 @@
     page = pageOf(location.hash);
     navOpen = false;
     docId = docOf(location.hash);
+    agentHandle = agentHandleOf(location.hash);
     settingsCategory = settingsCategoryOf(location.hash);
     chatChannel = chatChannelOf(location.hash);
     chatThread = threadOf(location.hash);
@@ -458,7 +460,7 @@
         <Skeleton />
       {:else if page === 'agents'}
         {@const AgentsPage = pages.agents.component}
-        {#if AgentsPage}<AgentsPage />{:else}<PageLoad page={pages.agents} />{/if}
+        {#if AgentsPage}<AgentsPage handle={agentHandle} />{:else}<PageLoad page={pages.agents} />{/if}
       {:else if page === 'docs' && !kiosk}
         {@const DocsPage = pages.docs.component}
         {#if DocsPage}<DocsPage id={docId} />{:else}<PageLoad page={pages.docs} />{/if}

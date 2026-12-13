@@ -103,19 +103,19 @@ export function snippets(origin: string, token: string, handle: string): Snippet
     {
       key: 'claude',
       label: 'Claude Code',
-      hint: 'Run once on the machine the agent uses. Then add the Slate skill from integrations/claude-code/skills/slate.',
+      hint: 'Run once on the computer your agent uses to register Slate as an agent tool.',
       code: `claude mcp add --transport http --scope user slate \\\n  ${base}/mcp \\\n  --header "Authorization: Bearer ${token}"`,
     },
     {
       key: 'mcp-json',
       label: '.mcp.json',
-      hint: `Commit this as .mcp.json in a project, and set SLATE_TOKEN=${token} in the agent's environment.`,
+      hint: `Save this configuration in your project folder and set SLATE_TOKEN=${token} in the agent's environment.`,
       code: mcpJson,
     },
     {
       key: 'python',
       label: 'Python',
-      hint: 'Copy clients/python/slate_client.py next to the agent (needs httpx).',
+      hint: 'Use the Python client in your agent environment with your access token.',
       code: [
         `# export SLATE_TOKEN=${token}`,
         'import os',
@@ -135,7 +135,7 @@ export function snippets(origin: string, token: string, handle: string): Snippet
     {
       key: 'typescript',
       label: 'TypeScript',
-      hint: 'Copy clients/typescript/slate.ts next to the agent (any runtime with fetch).',
+      hint: 'Use the TypeScript client in your agent environment with your access token.',
       code: [
         `// export SLATE_TOKEN=${token}`,
         "import { Slate } from './slate';",

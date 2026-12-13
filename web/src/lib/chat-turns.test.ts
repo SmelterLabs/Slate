@@ -81,4 +81,29 @@ describe('chat store agent turns', () => {
     await refresh;
     expect(chat.turns['list:L1'].map((t) => t.state)).toEqual(['working']);
   });
+
+  it('records unavailable state when a mentioned agent is not connected', async () => {
+    chat.applyTurn(
+      ev('message.mentioned_agent', {
+        for: [],
+        queued: [],
+        unavailable: [{ agent_id: 'A2', reason: 'not_connected' }],
+      }),
+    );
+    expect(chat.turns['list:L1']).toEqual([
+      {
+        agent_id: 'A2',
+        thread_id: null,
+        state: 'unavailable',
+        reason: 'not_connected',
+        since: '2026-11-04T15:00:00Z',
+      },
+    ]);
+
+    // A subsequent channel list refresh (e.g., unread count update) keeps the unavailable notice.
+    const release = serve([channel({ agent_turns: [] })]);
+    release();
+    await chat.refreshChannels();
+    expect(chat.turns['list:L1'].map((t) => t.state)).toEqual(['unavailable']);
+  });
 });

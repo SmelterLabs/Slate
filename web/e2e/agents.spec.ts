@@ -39,21 +39,22 @@ test('agent reports: card badge, task window, Agents page roster and live feed',
   await expect(tw.locator('.agent-now .agent-badge')).toContainText('Reading the logs');
   await page.keyboard.press('Escape');
 
-  // The Agents page: the agent is on the roster with what it is on, and the feed has the report.
-  await page.goto('/#/agents');
-  const agentCard = page.locator('.agents-page article.agent', { hasText: /@agent(?![\w-])/ });
-  await expect(agentCard).toContainText('Summarise the router logs');
+  // The Agents page: the agent is in the roster, and Activity & Queue shows its work and live feed.
+  await page.goto('/#/agents/agent');
+  await page.getByRole('tab', { name: /Activity & Queue/ }).click();
+  const detail = page.locator('.ag-detail');
+  await expect(detail).toContainText('Summarise the router logs');
   const feed = page.getByLabel('Agent activity');
   await expect(feed.locator('.ev').first()).toContainText('is working on this');
 
-  // A new report lands in the feed and the roster without a reload.
+  // A new report lands in the feed and the workspace without a reload.
   await api('POST', `/items/${item.id}/report`, { state: 'blocked', note: 'Need the VPN key' }, agent);
   await expect(feed.locator('.ev').first()).toContainText('is blocked on this');
-  await expect(agentCard.locator('li.state-blocked')).toBeVisible();
+  await expect(detail.locator('li.state-blocked')).toBeVisible();
 
   // Done clears the badge.
   await api('POST', `/items/${item.id}/report`, { state: 'done' }, agent);
-  await expect(agentCard).not.toContainText('Summarise the router logs');
+  await expect(detail.locator('.now')).toHaveCount(0);
   await page.goto(`/#/list/${list.id}`);
   await expect(page.locator('.card', { hasText: 'Summarise the router logs' }).locator('.agent-badge')).toHaveCount(0);
 
@@ -109,7 +110,8 @@ test('Next up on the Agents page: what each agent runs next, live after Run now'
   });
 
   await signIn(page);
-  await page.goto('/#/agents');
+  await page.goto('/#/agents/agent');
+  await page.getByRole('tab', { name: /Activity & Queue/ }).click();
   const next = page.locator('[data-next-up]');
   const agentPlan = next.locator('[data-plan-agent="agent"]');
   await expect(agentPlan).toContainText('Water the ferns');
@@ -192,4 +194,29 @@ test('a member opens the Agents page without an error: statistics are for owners
   await plan;
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(stats).toEqual([]);
+});
+
+test('mentioning an unconfigured agent in chat shows it is not connected yet', async ({ page }) => {
+  const { listId } = seed();
+  const unready = await api<{ id: string }>('POST', '/accounts', {
+    handle: `unready-${Date.now()}`,
+    display_name: 'Offline Helper',
+    kind: 'agent',
+    role: 'member',
+    wake: 'manual',
+  });
+  try {
+    await signIn(page);
+    await page.goto(`/#/chat/list:${listId}`);
+    const composer = page.getByPlaceholder(/Message/i).first();
+    await composer.fill(`@unready-${unready.id ? '' : ''}`);
+    // Use the exact handle we created via API response
+    const accounts = await api<{ id: string; handle: string }[]>('GET', '/accounts');
+    const handle = accounts.find((a) => a.id === unready.id)!.handle;
+    await composer.fill(`@${handle} please check this`);
+    await composer.press('Enter');
+    await expect(page.locator('[data-agent-turn="unavailable"]')).toContainText('Offline Helper is not connected yet');
+  } finally {
+    await api('PATCH', `/accounts/${unready.id}`, { disabled: true });
+  }
 });

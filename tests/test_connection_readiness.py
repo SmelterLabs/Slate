@@ -66,3 +66,54 @@ def test_healthy_heartbeats_emit_bounded_freshness_events(client, alex, setup_co
     with freeze_time(utcnow() + timedelta(seconds=95)):
         assert client.post(url, headers=own, json={"check": "ready"}).status_code == 200
     assert len(events()) == 2
+
+
+def test_wake_push_requires_verified_connection_and_auto_activates_on_probe(
+    client, alex, setup_connection
+):
+    agent, _, body = setup_connection
+    # Agent starts in manual mode without a verified connection.
+    assert (
+        client.patch(
+            f"/api/v1/accounts/{agent['id']}", headers=alex, json={"wake": "manual"}
+        ).status_code
+        == 200
+    )
+    # Enabling wake=push without a verified ready connection is rejected.
+    blocked = client.patch(f"/api/v1/accounts/{agent['id']}", headers=alex, json={"wake": "push"})
+    assert blocked.status_code == 422
+    assert "verified local connection" in blocked.json()["detail"].lower()
+
+    # Pairing alone (connected, not yet probed) still cannot enable push.
+    data = exchange(
+        client, issue(client, alex, body)["code"], capabilities=["task", "probe"]
+    ).json()
+    assert (
+        client.patch(
+            f"/api/v1/accounts/{agent['id']}", headers=alex, json={"wake": "push"}
+        ).status_code
+        == 422
+    )
+
+    # A passing probe automatically activates wake=push.
+    hb_url = API + "/" + data["connection"]["id"] + "/heartbeat"
+    own = {"Authorization": "Bearer " + data["token"]}
+    probed = client.post(hb_url, headers=own, json={"check": "probe_passed"})
+    assert probed.status_code == 200, probed.text
+    assert probed.json()["state"] == "ready"
+    accounts = {a["id"]: a for a in client.get("/api/v1/accounts", headers=alex).json()}
+    assert accounts[agent["id"]]["wake"] == "push"
+
+    # Switching to manual and back to push succeeds while the connection is ready.
+    assert (
+        client.patch(
+            f"/api/v1/accounts/{agent['id']}", headers=alex, json={"wake": "manual"}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch(
+            f"/api/v1/accounts/{agent['id']}", headers=alex, json={"wake": "push"}
+        ).status_code
+        == 200
+    )

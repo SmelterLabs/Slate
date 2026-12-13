@@ -85,7 +85,19 @@ class Chat {
       const seq = this.#turnSeq;
       const found = await get<Channel[]>('/channels');
       this.channels = found;
-      if (seq === this.#turnSeq) this.turns = Object.fromEntries(found.map((c) => [c.key, c.agent_turns ?? []]));
+      if (seq === this.#turnSeq) {
+        const next: Record<string, AgentTurn[]> = {};
+        for (const c of found) {
+          const serverTurns = c.agent_turns ?? [];
+          const keepUnavailable = (this.turns[c.key] ?? []).filter(
+            (t) =>
+              t.state === 'unavailable' &&
+              !serverTurns.some((s) => s.agent_id === t.agent_id && s.thread_id === t.thread_id),
+          );
+          next[c.key] = [...serverTurns, ...keepUnavailable];
+        }
+        this.turns = next;
+      }
       this.loaded = true;
     } catch (e) {
       board.loadFailed('refresh chat channels', e);
