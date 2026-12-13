@@ -114,6 +114,9 @@ def test_changing_the_list_is_an_event_with_an_actor_and_takes_effect(client, al
     r = client.get(f"{API}/export", headers=agent)
     assert r.status_code == 403 and "agents may not export here" in r.text
     assert client.get(f"{API}/export", headers=alex).status_code == 200
+    r = client.get(f"{API}/audit.csv", headers=agent)
+    assert r.status_code == 403 and "agents may not export here (workspace rule)" in r.text
+    assert client.get(f"{API}/audit.csv", headers=alex).status_code == 200
     # Purging is no longer denied.
     item = _trashed(client, alex, todo)
     assert client.post(f"{API}/items/{item['id']}/purge", headers=agent).status_code == 204
@@ -121,6 +124,26 @@ def test_changing_the_list_is_an_event_with_an_actor_and_takes_effect(client, al
     client.put(f"{API}/settings/agents", json={"denied": ["trash", "export"]}, headers=alex)
     with SessionLocal() as s:
         assert len(s.scalars(select(Event).where(Event.type == "settings.changed")).all()) == 1
+
+
+def test_audit_csv_respects_export_deny_rule(client, alex, db):
+    from slate.service import audit
+
+    _, agent = _admin(client, alex)
+    _, person = _admin(client, alex, "person-audit", kind="person")
+    # Default rules do not deny export: agent can download audit CSV.
+    assert client.get(f"{API}/audit.csv", headers=agent).status_code == 200
+    # Deny export: agent is refused audit CSV, but still gets paginated JSON audit.
+    r = client.put(f"{API}/settings/agents", json={"denied": ["export"]}, headers=alex)
+    assert r.status_code == 200, r.text
+    r = client.get(f"{API}/audit.csv", headers=agent)
+    assert r.status_code == 403
+    assert "agents may not export here (workspace rule)" in r.text
+    assert client.get(f"{API}/audit", headers=agent).status_code == 200
+    # Humans (owner and person) and internal sessions with no caller are unaffected.
+    assert client.get(f"{API}/audit.csv", headers=alex).status_code == 200
+    assert client.get(f"{API}/audit.csv", headers=person).status_code == 200
+    assert audit.export_csv(db, audit.AuditFilter()).startswith("id,at,actor,")
 
 
 def test_only_people_who_manage_may_change_it(client, alex, make_account):
