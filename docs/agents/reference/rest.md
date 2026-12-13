@@ -264,7 +264,7 @@ Change an account's role. Members see everything not private; guests only what i
 
 Scope: `read` · MCP: `slate_account access`
 
-What an account reaches with an unlimited token: every section and list with its level. Admin, or yourself.
+What an account reaches: every section and list with its level. Admin, or yourself; a limited token sees only its own scoped access.
 
 - Returns: `200` [AccountAccessOut](#accountaccessout)
 
