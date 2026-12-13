@@ -319,12 +319,15 @@
 :root[data-style='glass'] .tw .rows > li + li {
   border-top-color: transparent;
 }
-:root[data-style='glass'] .tw :is(.adders button, .complete, .id, .run-now, .revert, .watch) {
+:root[data-style='glass'] .tw :is(.adders button, .complete, .id:not(.copied), .run-now, .revert, .watch) {
   border-color: transparent;
   background: var(--glass-wash);
   border-radius: var(--g-row-radius);
 }
-:root[data-style='glass'] .tw :is(.adders button, .run-now, .revert, .watch):hover {
+:root[data-style='glass'] .tw .id.copied {
+  border-radius: var(--g-row-radius);
+}
+:root[data-style='glass'] .tw :is(.adders button, .id:not(.copied), .run-now, .revert, .watch):hover {
   background: var(--glass-wash-hover);
 }
 /* A question or a turn waiting on someone keeps its colour as a tint, without a frame. */

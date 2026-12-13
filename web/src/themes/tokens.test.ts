@@ -186,7 +186,7 @@ describe('CSS custom property integrity', () => {
   it('no stylesheet or Svelte <style> block references an undefined CSS variable', () => {
     const violations: string[] = [];
     for (const full of walkStyleFiles(SRC_DIR)) {
-      const rel = relative(SRC_DIR, full);
+      const rel = relative(SRC_DIR, full).replace(/\\/g, '/');
       const raw = readFileSync(full, 'utf8');
       const css = extractCss(full, raw);
 
@@ -208,7 +208,7 @@ describe('CSS custom property integrity', () => {
     const forbidden = /var\(\s*(--(?:ok|warn|ink-2|surface-2|shadow))(?![\w-])/g;
     const hits: string[] = [];
     for (const full of walkStyleFiles(SRC_DIR)) {
-      const rel = relative(SRC_DIR, full);
+      const rel = relative(SRC_DIR, full).replace(/\\/g, '/');
       const css = extractCss(full, readFileSync(full, 'utf8'));
       for (const m of css.matchAll(forbidden)) hits.push(`${rel}: ${m[1]}`);
     }
@@ -244,7 +244,7 @@ describe('Raw hex literal guard', () => {
   it('no feature stylesheet or component <style> introduces unapproved raw hex literals', () => {
     const violations: string[] = [];
     for (const full of walkStyleFiles(SRC_DIR)) {
-      const rel = relative(SRC_DIR, full);
+      const rel = relative(SRC_DIR, full).replace(/\\/g, '/');
       if (rel === 'design.css' || rel.startsWith('themes/') || ALLOWLISTED_FILES.has(rel)) continue;
       const css = extractCss(full, readFileSync(full, 'utf8'));
       const matches = [...css.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0]);
