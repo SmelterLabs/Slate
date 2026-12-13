@@ -11,30 +11,21 @@
 
 <script lang="ts">
   // A small ⋯ menu: a button and a popover of actions. Closes on pick, outside click or Esc.
+  import { popover } from '../lib/popover';
+
   let {
     label,
     entries,
     open = $bindable(false),
   }: { label: string; entries: MenuEntry[]; open?: boolean } = $props();
   let root: HTMLElement | undefined = $state();
-
-  function onWindowClick(e: MouseEvent) {
-    if (open && root && !root.contains(e.target as Node)) open = false;
-  }
-
-  function onKey(e: KeyboardEvent) {
-    if (open && e.key === 'Escape') {
-      e.stopPropagation();
-      open = false;
-    }
-  }
+  let trigger: HTMLButtonElement | undefined = $state();
 </script>
-
-<svelte:window onclick={onWindowClick} onkeydowncapture={onKey} />
 
 <span class="menu" bind:this={root}>
   <button
     class="menu-button"
+    bind:this={trigger}
     aria-label={label}
     aria-haspopup="menu"
     aria-expanded={open}
@@ -45,7 +36,7 @@
     }}>⋯</button
   >
   {#if open}
-    <div class="menu-pop" role="menu">
+    <div class="menu-pop" role="menu" use:popover={{ close: () => (open = false), trigger, root, outside: 'click' }}>
       {#each entries as entry (entry.label)}
         <button
           role="menuitem"

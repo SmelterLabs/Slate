@@ -151,6 +151,7 @@ describe('WaitingBell', () => {
       btn.focus();
       btn.click();
       flushSync();
+      await Promise.resolve();
 
       const menu = document.body.querySelector<HTMLElement>('.wb-menu')!;
       expect(menu).not.toBeNull();

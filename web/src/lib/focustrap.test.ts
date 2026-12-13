@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { trapFocus } from './focustrap';
+import { trapFocus, registerPortal } from './focustrap';
+import { popover } from './popover';
 
 function el(html: string): HTMLElement {
   const host = document.createElement('div');
@@ -213,5 +214,54 @@ describe('trapFocus', () => {
     expect(tab()).toBe(true);
     trap.destroy();
     window.removeEventListener('keydown', behind);
+  });
+
+  it('keeps Tab cycling inside a registered portaled panel and regains focus if the panel closes to body', () => {
+    const dialog = el('<div role="dialog"><button id="trig">Dock</button><button id="close">Close</button></div>');
+    const trig = dialog.querySelector<HTMLButtonElement>('#trig')!;
+    const trap = trapFocus(dialog);
+    trig.focus();
+
+    const portal = el('<div class="dd-panel floating"><button id="p1">One</button><button id="p2">Two</button></div>');
+    const unregister = registerPortal(portal, trig);
+
+    const p1 = portal.querySelector<HTMLButtonElement>('#p1')!;
+    const p2 = portal.querySelector<HTMLButtonElement>('#p2')!;
+    p1.focus();
+    expect(tab(true)).toBe(true); // Shift+Tab from first portal control wraps to last portal control
+    expect(document.activeElement).toBe(p2);
+    expect(tab()).toBe(true); // Tab from last portal control wraps to first portal control
+    expect(document.activeElement).toBe(p1);
+    expect(tab()).toBe(false); // p1 -> p2 stays inside portal
+
+    // If the portaled panel is removed while holding focus, focus regains onto the dialog instead of body.
+    portal.remove();
+    unregister();
+    expect(document.activeElement).toBe(dialog);
+    trap.destroy();
+  });
+
+  it('yields Escape to an open popover inside the dialog before closing the dialog', async () => {
+    const dialogClose = vi.fn();
+    const popClose = vi.fn();
+    const dialog = el('<div role="dialog"><button id="trig">Open</button></div>');
+    const trig = dialog.querySelector<HTMLButtonElement>('#trig')!;
+    const trap = trapFocus(dialog, { onescape: dialogClose });
+    trig.focus();
+
+    const panel = el('<div role="menu"><button role="menuitem" id="m1">Choice</button></div>');
+    const pop = popover(panel, { close: popClose, trigger: trig, portal: true });
+    await Promise.resolve();
+    expect(document.activeElement?.id).toBe('m1');
+
+    escape();
+    expect(popClose).toHaveBeenCalledTimes(1);
+    expect(dialogClose).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(trig);
+    pop.destroy();
+
+    escape();
+    expect(dialogClose).toHaveBeenCalledTimes(1);
+    trap.destroy();
   });
 });

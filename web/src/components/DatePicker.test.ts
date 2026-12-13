@@ -106,4 +106,76 @@ describe('DatePicker and TimePicker', () => {
     expect(patchMock).toHaveBeenCalledWith('I1', { due_at: '2026-11-23' });
     patchMock.mockRestore();
   });
+
+  it('closes TimePicker list on first Escape, DatePicker on second Escape, and restores focus without bubbling', async () => {
+    const onchange = vi.fn();
+    const behind = vi.fn();
+    window.addEventListener('keydown', behind);
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(DatePicker, {
+      target,
+      props: { label: 'Due', value: '2026-11-23T23:00:00Z', dateOnly: true, onchange },
+    });
+    try {
+      const trigger = target.querySelector<HTMLButtonElement>('.datepick-value')!;
+      trigger.focus();
+      trigger.click();
+      flushSync();
+      await Promise.resolve();
+
+      const input = target.querySelector<HTMLInputElement>('[aria-label="Due time"]')!;
+      input.focus();
+      flushSync();
+      expect(target.querySelector('[role="listbox"]')).not.toBeNull();
+
+      // First Escape closes only TimePicker's list.
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      flushSync();
+      expect(target.querySelector('[role="listbox"]')).toBeNull();
+      expect(target.querySelector('.datepick-pop')).not.toBeNull();
+      expect(behind).not.toHaveBeenCalled();
+
+      // Second Escape closes DatePicker and restores focus to trigger.
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      flushSync();
+      expect(target.querySelector('.datepick-pop')).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+      expect(behind).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('keydown', behind);
+      await unmount(app);
+      target.remove();
+    }
+  });
+
+  it('preserves bubble-click outside dismissal', async () => {
+    const onchange = vi.fn();
+    const target = document.createElement('div');
+    const outside = document.createElement('button');
+    document.body.append(target, outside);
+    const app = mount(DatePicker, {
+      target,
+      props: { label: 'Due', value: null, dateOnly: true, onchange },
+    });
+    try {
+      target.querySelector<HTMLButtonElement>('.datepick-value')!.click();
+      flushSync();
+      expect(target.querySelector('.datepick-pop')).not.toBeNull();
+
+      // mousedown outside does NOT close DatePicker (prevents shifting controls mid-click).
+      outside.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      flushSync();
+      expect(target.querySelector('.datepick-pop')).not.toBeNull();
+
+      // bubble click outside closes DatePicker.
+      outside.click();
+      flushSync();
+      expect(target.querySelector('.datepick-pop')).toBeNull();
+    } finally {
+      await unmount(app);
+      target.remove();
+      outside.remove();
+    }
+  });
 });

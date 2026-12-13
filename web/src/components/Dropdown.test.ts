@@ -15,7 +15,7 @@ describe('Dropdown', () => {
     vi.restoreAllMocks();
   });
 
-  it('moves focus into a floating portal panel on open and restores focus to trigger on Escape without leaking', () => {
+  it('moves focus into a floating portal panel on open and restores focus to trigger on Escape without leaking', async () => {
     const windowEsc = vi.fn();
     window.addEventListener('keydown', windowEsc);
     const target = document.createElement('div');
@@ -30,12 +30,13 @@ describe('Dropdown', () => {
       btn.focus();
       btn.click();
       flushSync();
+      await Promise.resolve();
 
       const panel = document.body.querySelector<HTMLElement>('.dd-panel.floating')!;
       expect(panel).not.toBeNull();
       expect(panel.parentElement).toBe(document.body);
       expect(panel.tabIndex).toBe(-1);
-      expect(document.activeElement).toBe(panel);
+      expect(panel.contains(document.activeElement)).toBe(true);
 
       const item = panel.querySelector<HTMLButtonElement>('#item-a')!;
       item.focus();
@@ -53,7 +54,7 @@ describe('Dropdown', () => {
     }
   });
 
-  it('accepts focus on empty panels so Escape stays scoped to the open layer', () => {
+  it('accepts focus on empty panels so Escape stays scoped to the open layer', async () => {
     const target = document.createElement('div');
     document.body.appendChild(target);
     const empty = createRawSnippet(() => ({ render: () => '<p>Nothing here</p>' }));
@@ -64,6 +65,7 @@ describe('Dropdown', () => {
       btn.focus();
       btn.click();
       flushSync();
+      await Promise.resolve();
 
       const panel = target.querySelector<HTMLElement>('.dd-panel')!;
       expect(document.activeElement).toBe(panel);
@@ -78,7 +80,7 @@ describe('Dropdown', () => {
     }
   });
 
-  it('does not pull focus back to the trigger when an action moves focus elsewhere before closing', () => {
+  it('does not pull focus back to the trigger when an action moves focus elsewhere before closing', async () => {
     const target = document.createElement('div');
     document.body.appendChild(target);
     const external = document.createElement('button');
@@ -93,8 +95,9 @@ describe('Dropdown', () => {
 
     try {
       flushSync();
+      await Promise.resolve();
       const panel = document.body.querySelector<HTMLElement>('.dd-panel')!;
-      expect(document.activeElement).toBe(panel);
+      expect(panel.contains(document.activeElement)).toBe(true);
 
       external.focus();
       expect(document.activeElement).toBe(external);
