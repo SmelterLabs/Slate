@@ -5,7 +5,7 @@
 // reducer are real.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LIST, ev, item } from './fixtures';
-import type { Item, SlateEvent } from './types';
+import type { Account, AgentEntry, Favorite, Item, List, Me, SavedView, Section, SlateEvent } from './types';
 import {
   FakeEventSource,
   ME,
@@ -294,5 +294,277 @@ describe('reload', () => {
     await settle();
     expect(board.items.I1.title).toBe('Newer');
     answers = [];
+  });
+});
+
+describe('parallel startup and progressive accounts', () => {
+  const ADMIN_ME: Me = { ...ME, scopes: ['read', 'write', 'admin'] };
+  const PRIVATE_SECTION: Section = {
+    id: 'S_priv',
+    slug: 'secret-project',
+    name: 'Secret Project',
+    position: 0,
+    audience: 'work',
+    color: null,
+    private: true,
+    project: true,
+    archived_at: null,
+    created_at: '2026-01-01T00:00:00Z',
+  };
+  const PROJECT_AGENT: Account = {
+    id: 'A_proj',
+    handle: 'my-agent',
+    display_name: 'My Agent',
+    kind: 'agent',
+  };
+  const EXTRA_ADMIN_ACCOUNT: Account = {
+    id: 'A_other',
+    handle: 'other-person',
+    display_name: 'Other Person',
+    kind: 'person',
+  };
+
+  it('runs /me and all six core reads concurrently after SSE onopen, does not block ready on accounts or projects, and replays buffered events in order', async () => {
+    const meDef = deferred<Me>();
+    const sectionsDef = deferred<Section[]>();
+    const listsDef = deferred<List[]>();
+    const itemsDef = deferred<Item[]>();
+    const viewsDef = deferred<SavedView[]>();
+    const favoritesDef = deferred<Favorite[]>();
+    const agentsDef = deferred<AgentEntry[]>();
+    const accountsDef = deferred<Account[]>();
+    const projectDef = deferred<{ participants: Account[] }>();
+
+    routes.set('/me', () => meDef.promise);
+    routes.set('/sections', () => sectionsDef.promise);
+    routes.set('/lists', () => listsDef.promise);
+    routes.set('/items', () => itemsDef.promise);
+    routes.set('/views', () => viewsDef.promise);
+    routes.set('/favorites', () => favoritesDef.promise);
+    routes.set('/agents', () => agentsDef.promise);
+    routes.set('/accounts', () => accountsDef.promise);
+    routes.set('/sections/S_priv/project', () => projectDef.promise);
+
+    const seen: SlateEvent[] = [];
+    board.onEvent((e) => seen.push(e));
+
+    const started = board.start();
+    await settle();
+    // Zero REST requests before EventSource.onopen
+    expect(calls).toEqual([]);
+
+    FakeEventSource.last.open();
+    await settle();
+
+    // /me and all six core endpoints are in flight concurrently before any resolves
+    expect(calls).toEqual(
+      expect.arrayContaining(['/me', '/sections', '/lists', '/items', '/views', '/favorites', '/agents']),
+    );
+    expect(calls).not.toContain('/accounts');
+    expect(calls).not.toContain('/sections/S_priv/project');
+    expect(board.ready).toBe(false);
+
+    // Emit two buffered SSE events during the parallel load (with a duplicate id)
+    const ev1 = ev({ id: 'E1', field: 'title', before: 'Fix gutter', after: 'Step 1' });
+    const ev2 = ev({ id: 'E2', field: 'title', before: 'Step 1', after: 'Step 2' });
+    FakeEventSource.last.emit(ev1);
+    FakeEventSource.last.emit(ev1); // duplicate cursor dropped
+    FakeEventSource.last.emit(ev2);
+    expect(seen).toEqual([]);
+
+    // Resolving /me with admin scope starts /accounts immediately while /items is still pending
+    meDef.resolve(ADMIN_ME);
+    await settle();
+    expect(board.me?.account.id).toBe(ADMIN_ME.account.id);
+    expect(board.authenticated).toBe(true);
+    expect(calls).toContain('/accounts');
+    expect(board.ready).toBe(false);
+
+    // Resolving /sections starts /sections/S_priv/project in the background while /items is still pending
+    sectionsDef.resolve([PRIVATE_SECTION]);
+    await settle();
+    expect(calls).toContain('/sections/S_priv/project');
+    expect(board.ready).toBe(false);
+
+    // Resolve remaining core reads while /accounts and /sections/S_priv/project are STILL pending
+    listsDef.resolve([LIST]);
+    itemsDef.resolve([item()]);
+    viewsDef.resolve([]);
+    favoritesDef.resolve([]);
+    agentsDef.resolve([]);
+    await started;
+
+    // board.ready turns true without waiting for /accounts or /sections/S_priv/project
+    expect(board.ready).toBe(true);
+    // Buffered SSE events applied once in order before ready
+    expect(seen.map((e) => e.id)).toEqual(['E1', 'E2']);
+    expect(board.items.I1.title).toBe('Step 2');
+    // Self account seeded synchronously before ready
+    expect(board.accounts[ADMIN_ME.account.id]?.handle).toBe('alex');
+    expect(board.accounts[EXTRA_ADMIN_ACCOUNT.id]).toBeUndefined();
+    expect(board.sectionAgents.S_priv).toBeUndefined();
+
+    // Resolving /accounts and /sections/S_priv/project updates accounts and sectionAgents reactively
+    accountsDef.resolve([ADMIN_ME.account, EXTRA_ADMIN_ACCOUNT]);
+    projectDef.resolve({ participants: [PROJECT_AGENT] });
+    await settle();
+    expect(board.accounts[EXTRA_ADMIN_ACCOUNT.id]?.display_name).toBe('Other Person');
+    expect(board.accounts[PROJECT_AGENT.id]?.handle).toBe('my-agent');
+    expect(board.sectionAgents.S_priv?.map((a) => a.handle)).toEqual(['my-agent']);
+  });
+
+  it('bounds background private project participant fetches to 4 concurrent requests', async () => {
+    const privateSections: Section[] = Array.from({ length: 10 }, (_, idx) => ({
+      id: `S_${idx}`,
+      slug: `project-${idx}`,
+      name: `Project ${idx}`,
+      position: idx,
+      audience: 'work',
+      color: null,
+      private: true,
+      project: true,
+      archived_at: null,
+      created_at: '2026-01-01T00:00:00Z',
+    }));
+    routes.set('/sections', () => privateSections);
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const pending: Array<{ id: string; def: ReturnType<typeof deferred<{ participants: Account[] }>> }> = [];
+    for (const s of privateSections) {
+      routes.set(`/sections/${s.id}/project`, () => {
+        inFlight++;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        const def = deferred<{ participants: Account[] }>();
+        pending.push({ id: s.id, def });
+        return def.promise.finally(() => {
+          inFlight--;
+        });
+      });
+    }
+
+    await startLive();
+    expect(board.ready).toBe(true);
+    await settle();
+    expect(inFlight).toBe(4);
+    expect(maxInFlight).toBe(4);
+
+    // Drain all 10 project fetches in batches
+    while (pending.length) {
+      const batch = pending.splice(0, pending.length);
+      for (const { id, def } of batch) {
+        def.resolve({
+          participants: [{ id: `A_${id}`, handle: `agent-${id}`, display_name: `Agent ${id}`, kind: 'agent' }],
+        });
+      }
+      await settle();
+    }
+    expect(maxInFlight).toBe(4);
+    expect(Object.keys(board.sectionAgents)).toHaveLength(10);
+  });
+
+  it('never calls /accounts for non-admin tokens and signs out without retrying on 401 from parallel core reads', async () => {
+    await startLive();
+    await settle();
+    expect(calls).not.toContain('/accounts');
+
+    // A 401 on a parallel core read (while /me succeeds) signs out without retrying
+    board = await freshBoard();
+    routes.set('/items', () => ({ status: 401, body: { detail: 'unauthorized' } }));
+    await startLive();
+    expect(board.token).toBeNull();
+    expect(board.authenticated).toBe(false);
+    expect(board.ready).toBe(false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(FakeEventSource.all).toHaveLength(1);
+  });
+
+  it('discards stale background /accounts and project participant responses after signOut', async () => {
+    const accountsDef = deferred<Account[]>();
+    const projectDef = deferred<{ participants: Account[] }>();
+    routes.set('/me', () => ADMIN_ME);
+    routes.set('/sections', () => [PRIVATE_SECTION]);
+    routes.set('/accounts', () => accountsDef.promise);
+    routes.set('/sections/S_priv/project', () => projectDef.promise);
+
+    await startLive();
+    expect(board.ready).toBe(true);
+
+    board.signOut();
+    accountsDef.resolve([EXTRA_ADMIN_ACCOUNT]);
+    projectDef.resolve({ participants: [PROJECT_AGENT] });
+    await settle();
+    expect(board.accounts[EXTRA_ADMIN_ACCOUNT.id]).toBeUndefined();
+    expect(board.sectionAgents.S_priv).toBeUndefined();
+  });
+
+  it('starts inbox, docs, and chat once board.me is set (before /items finishes) and delivers buffered events to all three', async () => {
+    const { inbox } = await import('./inbox.svelte');
+    const { docs } = await import('./docs.svelte');
+    const { chat } = await import('./chat.svelte');
+
+    const meDef = deferred<Me>();
+    const itemsDef = deferred<Item[]>();
+    routes.set('/me', () => meDef.promise);
+    routes.set('/items', () => itemsDef.promise);
+    routes.set('/inbox', () => []);
+    routes.set('/docs', () => []);
+    routes.set('/channels', () => []);
+
+    const docsStop = vi.spyOn(docs, 'stop');
+
+    try {
+      const started = board.start();
+      FakeEventSource.last.open();
+      await settle();
+
+      // Before /me resolves, board is not yet authenticated
+      expect(board.me).toBeNull();
+      expect(board.authenticated).toBe(false);
+
+      // Emit buffered events for inbox, docs, and chat while /items is still pending
+      FakeEventSource.last.emit(ev({ id: 'E_doc', type: 'doc.created', item_id: null, subject_id: 'D1', actor_id: 'A_other' }));
+      FakeEventSource.last.emit(ev({ id: 'E_msg', type: 'message.posted', item_id: null, subject_id: 'M1', actor_id: 'A_other', after: { channel: 'general' } }));
+
+      // Resolve /me while /items is still pending
+      meDef.resolve(ME);
+      await settle();
+
+      expect(board.me?.account.id).toBe(ME.account.id);
+      expect(board.authenticated).toBe(true);
+      expect(board.ready).toBe(false);
+
+      // Start secondary stores as App.svelte's board.authenticated effects do
+      inbox.start();
+      docs.start();
+      chat.start();
+      await settle();
+
+      expect(calls).toEqual(expect.arrayContaining(['/inbox', '/docs', '/channels']));
+
+      // Calling docs.start() again with the same loaded account keeps the account without calling stop()
+      docsStop.mockClear();
+      docs.start();
+      expect(docsStop).not.toHaveBeenCalled();
+
+      // Now resolve /items so #buffer drains; buffered events should trigger refreshes in all three stores
+      const inboxBefore = calls.filter((p) => p === '/inbox').length;
+      const docsBefore = calls.filter((p) => p === '/docs').length;
+      const channelsBefore = calls.filter((p) => p === '/channels').length;
+      itemsDef.resolve([item()]);
+      await started;
+      expect(board.ready).toBe(true);
+
+      // Advance debounce timers for inbox (600ms), docs (150ms), chat (300ms)
+      await vi.advanceTimersByTimeAsync(700);
+      await settle();
+      expect(calls.filter((p) => p === '/inbox').length).toBeGreaterThan(inboxBefore);
+      expect(calls.filter((p) => p === '/docs').length).toBeGreaterThan(docsBefore);
+      expect(calls.filter((p) => p === '/channels').length).toBeGreaterThan(channelsBefore);
+    } finally {
+      inbox.stop();
+      docs.stop();
+      chat.stop();
+    }
   });
 });
