@@ -97,8 +97,9 @@ test('browser Back closes an in-app opened task without leaving the page', async
 });
 
 test('deep-linked ?task= reopens on secondary pages and closing strips ?task= in place', async ({ page }) => {
-  const { listId } = seed();
-  const item = await api<{ id: string }>('POST', '/items', { list_id: listId, title: 'Deep link secondary task' });
+  const { sectionId } = seed();
+  const list = await api<{ id: string }>('POST', '/lists', { section_id: sectionId, name: 'Deep link secondary' });
+  const item = await api<{ id: string }>('POST', '/items', { list_id: list.id, title: 'Deep link secondary task' });
 
   await signIn(page);
   for (const route of [
@@ -120,6 +121,7 @@ test('deep-linked ?task= reopens on secondary pages and closing strips ?task= in
     await expect(tw).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => location.hash)).toBe(route);
   }
+  await api('PATCH', `/lists/${list.id}`, { archived: true });
 });
 
 test('g chords close centered TaskModal cleanly, save title edits, and keep docked windows open on nav', async ({ page }) => {

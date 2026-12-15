@@ -46,9 +46,10 @@ test('a list that does not exist says so instead of showing another page', async
 });
 
 test('failed checklist mutations revert local state and restore add draft', async ({ page }) => {
-  const { listId } = seed();
+  const { sectionId } = seed();
+  const list = await api<{ id: string }>('POST', '/lists', { section_id: sectionId, name: 'Checklist rollback' });
   const item = await api<{ id: string }>('POST', '/items', {
-    list_id: listId,
+    list_id: list.id,
     title: 'Checklist rollback task',
   });
   await api('POST', `/items/${item.id}/checklists`, {
@@ -73,7 +74,7 @@ test('failed checklist mutations revert local state and restore add draft', asyn
   );
 
   await signIn(page);
-  await page.goto(`/#/list/${listId}?task=${item.id}`);
+  await page.goto(`/#/list/${list.id}?task=${item.id}`);
   const section = page.locator('section.checklist[aria-label="Checklist Launch steps"]');
   await expect(section).toBeVisible();
 
@@ -106,12 +107,14 @@ test('failed checklist mutations revert local state and restore add draft', asyn
   await renameInput.press('Enter');
   await expect(page.getByRole('alert')).toContainText('Checklist rename failed');
   await expect(section.getByRole('button', { name: 'Launch steps', exact: true })).toBeVisible();
+  await api('PATCH', `/lists/${list.id}`, { archived: true });
 });
 
 test('failed Mark reviewed restores the row in Needs you', async ({ page }) => {
-  const { agent, listId } = seed();
+  const { agent, sectionId } = seed();
+  const list = await api<{ id: string }>('POST', '/lists', { section_id: sectionId, name: 'Review rollback' });
   const review = await api<{ id: string }>('POST', '/items', {
-    list_id: listId,
+    list_id: list.id,
     title: 'Review rollback card',
     assignees: ['agent'],
   });
@@ -128,12 +131,14 @@ test('failed Mark reviewed restores the row in Needs you', async ({ page }) => {
   await row.locator('[data-mark-reviewed]').click();
   await expect(page.getByRole('alert')).toContainText('Could not clear review flag');
   await expect(row).toBeVisible();
+  await api('PATCH', `/lists/${list.id}`, { archived: true });
 });
 
 test('Command Palette shows loading and error states, blocks Enter while loading, and retries', async ({ page }) => {
-  const { listId } = seed();
+  const { sectionId } = seed();
+  const list = await api<{ id: string }>('POST', '/lists', { section_id: sectionId, name: 'Palette status' });
   const item = await api<{ id: string }>('POST', '/items', {
-    list_id: listId,
+    list_id: list.id,
     title: 'Database upgrade',
   });
   await api('POST', `/items/${item.id}/comments`, { body_md: 'Notes for migrationcutover77' });
@@ -156,7 +161,7 @@ test('Command Palette shows loading and error states, blocks Enter while loading
   const itemCreates = countRequests(page, 'POST', '/items');
 
   await signIn(page);
-  await page.goto(`/#/list/${listId}`);
+  await page.goto(`/#/list/${list.id}`);
   await page.keyboard.press('Control+k');
   const input = page.locator('.palette input');
   await expect(input).toBeVisible();
@@ -181,6 +186,7 @@ test('Command Palette shows loading and error states, blocks Enter while loading
   await errRow.getByRole('button', { name: 'Retry' }).click();
   await expect(page.locator('.palette-row.remote', { hasText: 'Database upgrade' })).toBeVisible();
   await expect(errRow).toHaveCount(0);
+  await api('PATCH', `/lists/${list.id}`, { archived: true });
 });
 
 test('Docs search shows loading, falls back to title matches on error, and retries', async ({ page }) => {
