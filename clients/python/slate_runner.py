@@ -429,9 +429,10 @@ class _UpdateEmitter:
     terminal `outcome` line from the child's stdout pipe.
     """
 
-    def __init__(self, runner: Runner, item_id: str) -> None:
+    def __init__(self, runner: Runner, item_id: str, run_id: str | None = None) -> None:
         self._runner = runner
         self._item_id = item_id
+        self._run_id = run_id
         self._cond = threading.Condition()
         self._activities: deque[Any] = deque()
         self._approvals: deque[tuple[int, Any]] = deque()
@@ -602,7 +603,9 @@ class _UpdateEmitter:
                     return
                 if kind == "progress":
                     timeout = None if payload.get("seen") else BEST_EFFORT_TIMEOUT
-                    with self._runner._call_options(timeout=timeout, cancel=self._fenced):
+                    with self._runner._call_options(
+                        timeout=timeout, cancel=self._fenced, run_id=self._run_id
+                    ):
                         ok = self._runner.heartbeat(self._item_id, **payload)
                     if ok is not False and payload.get("seen"):
                         confirmed = set(_seen_ids(payload.get("seen")))
@@ -616,7 +619,7 @@ class _UpdateEmitter:
                 elif kind == "approval":
                     gen, prompt = payload
                     with self._runner._call_options(
-                        timeout=BEST_EFFORT_TIMEOUT, cancel=self._fenced
+                        timeout=BEST_EFFORT_TIMEOUT, cancel=self._fenced, run_id=self._run_id
                     ):
                         status = self._runner.approval(self._item_id, prompt)
                     if status == "retry" and prompt is not None:
@@ -632,7 +635,9 @@ class _UpdateEmitter:
                                 self._approval_retry_delay = min(delay * 2, APPROVAL_RETRY_MAX)
                 elif kind == "activity":
                     with self._runner._call_options(
-                        timeout=BEST_EFFORT_TIMEOUT, cancel=self._activity_cancel
+                        timeout=BEST_EFFORT_TIMEOUT,
+                        cancel=self._activity_cancel,
+                        run_id=self._run_id,
                     ):
                         self._runner.activity(self._item_id, payload)
             finally:
@@ -719,17 +724,32 @@ class Runner:
 
     @contextlib.contextmanager
     def _call_options(
-        self, *, timeout: float | None = None, cancel: threading.Event | None = None
+        self,
+        *,
+        timeout: float | None = None,
+        cancel: threading.Event | None = None,
+        run_id: str | None = None,
     ) -> Any:
         prev_timeout = getattr(self._call_opts, "timeout", None)
         prev_cancel = getattr(self._call_opts, "cancel", None)
+        prev_run_id = getattr(self._call_opts, "run_id", None)
         self._call_opts.timeout = timeout
         self._call_opts.cancel = cancel
+        if run_id is not None:
+            self._call_opts.run_id = run_id
         try:
             yield
         finally:
             self._call_opts.timeout = prev_timeout
             self._call_opts.cancel = prev_cancel
+            self._call_opts.run_id = prev_run_id
+
+    def _run_id_for(self, key: str) -> str | None:
+        bound = getattr(self._call_opts, "run_id", None)
+        if bound is not None:
+            return bound
+        with self._state_lock:
+            return self._records.get(key, {}).get("run_id")
 
     def call(self, method: str, path: str, body: Any = None) -> Any:
         timeout = getattr(self._call_opts, "timeout", None)
@@ -929,6 +949,7 @@ class Runner:
         cancel = getattr(self._call_opts, "cancel", None)
         if cancel is not None and cancel.is_set():
             return False
+        run_id = self._run_id_for(item_id)
         try:
             ref = turn_ref(item_id)
             if ref is not None:
@@ -939,7 +960,7 @@ class Runner:
                     {
                         **ref[1],
                         "lease_seconds": self.lease,
-                        "run_id": self._records.get(item_id, {}).get("run_id"),
+                        "run_id": run_id,
                     },
                 )
                 return not (cancel is not None and cancel.is_set())
@@ -949,18 +970,18 @@ class Runner:
                 {
                     "lease_seconds": self.lease,
                     **{k: v for k, v in body.items() if v is not None},
-                    "run_id": self._records.get(item_id, {}).get("run_id"),
+                    "run_id": run_id,
                 },
             )
             if cancel is not None and cancel.is_set() and got is None:
                 return False
             if isinstance(got, dict):
-                self._tell(item_id, got)
+                self._tell(item_id, got, run_id=run_id)
             return True
         except (SlateHTTPError, httpx.HTTPError) as e:
             self.log(f"heartbeat for {item_id} failed: {e}")
             if isinstance(e, SlateHTTPError) and e.status in (401, 403, 404, 409, 410, 426):
-                self._lost_execution(item_id)
+                self._lost_execution(item_id, run_id=run_id)
             return False
 
     def activity(self, item_id: str, lines: Any) -> None:
@@ -971,6 +992,7 @@ class Runner:
         said = [str(x) for x in (lines if isinstance(lines, list) else [lines]) if x]
         if not said:
             return
+        run_id = self._run_id_for(item_id)
         try:
             with self._call_options(
                 timeout=getattr(self._call_opts, "timeout", None) or BEST_EFFORT_TIMEOUT,
@@ -979,7 +1001,7 @@ class Runner:
                 self.call(
                     "POST",
                     f"/work/{item_id}/activity",
-                    {"run_id": self._records.get(item_id, {}).get("run_id"), "lines": said[-20:]},
+                    {"run_id": run_id, "lines": said[-20:]},
                 )
         except SlateHTTPError as e:
             if _is_unsupported_endpoint(e):  # a server from before live activity
@@ -998,6 +1020,7 @@ class Runner:
         cancel = getattr(self._call_opts, "cancel", None)
         if cancel is not None and cancel.is_set():
             return "cancelled"
+        run_id = self._run_id_for(item_id)
         try:
             with self._call_options(
                 timeout=getattr(self._call_opts, "timeout", None) or BEST_EFFORT_TIMEOUT,
@@ -1006,7 +1029,7 @@ class Runner:
                 self.call(
                     "POST",
                     f"/work/{item_id}/approval",
-                    {"run_id": self._records.get(item_id, {}).get("run_id"), "approval": prompt},
+                    {"run_id": run_id, "approval": prompt},
                 )
             if cancel is not None and cancel.is_set():
                 return "cancelled"
@@ -1023,33 +1046,41 @@ class Runner:
             self.log(f"approval for {item_id} failed: {e}")
             return "retry"
 
-    def _open_control(self, item_id: str) -> None:
+    def _open_control(self, item_id: str, run_id: str | None = None) -> None:
         """The running command's control file (`SLATE_CONTROL`), empty until there is news."""
         fd, path = tempfile.mkstemp(prefix="slate-control-", suffix=".jsonl")
         os.close(fd)
         self._control[item_id] = {
             "path": Path(path),
+            "run_id": run_id,
             "lock": threading.Lock(),
             "sent": set(),
             "approvals_sent": set(),
             "stop": None,
             "stop_deadline": None,
             "kick": threading.Event(),
+            "closed": False,
         }
 
     def _close_control(self, item_id: str) -> None:
         control = self._control.pop(item_id, None)
         if control is not None:
-            with contextlib.suppress(OSError):
-                control["path"].unlink()
+            with control["lock"]:
+                control["closed"] = True
+                with contextlib.suppress(OSError):
+                    control["path"].unlink()
 
-    def _tell(self, item_id: str, got: dict[str, Any]) -> None:
+    def _tell(self, item_id: str, got: dict[str, Any], *, run_id: str | None = None) -> None:
         """Pass a heartbeat's news to the running command: each new message once, Stop once."""
         control = self._control.get(item_id)
         if control is None:
             return
+        if run_id is not None and control.get("run_id") != run_id:
+            return
         lines: list[dict[str, Any]] = []
         with control["lock"]:
+            if control.get("closed"):
+                return
             for message in got.get("messages") or []:
                 if isinstance(message, dict) and message.get("id") not in control["sent"]:
                     control["sent"].add(message.get("id"))
@@ -1080,9 +1111,24 @@ class Runner:
             + " before it finished. Reply here to carry on, or press Run now.",
         }
 
-    def _lost_execution(self, key: str) -> None:
-        self._record(key, state="reconciliation_required", remote_state="unknown")
+    def _lost_execution(self, key: str, run_id: str | None = None) -> None:
         with self._state_lock:
+            record = self._records.get(key, {})
+            current = record.get("run_id")
+            if run_id is not None and (
+                current != run_id or record.get("state") in ("delivered", "delivery_failed")
+            ):
+                self.log(
+                    f"ignoring stale heartbeat failure for {key} "
+                    f"(run {run_id}, current {current}, state {record.get('state')})"
+                )
+                return
+            self._records[key] = {
+                **record,
+                "state": "reconciliation_required",
+                "remote_state": "unknown",
+            }
+            self._save_state()
             self._interrupted.add(key)
             proc = self.running.get(key)
         if proc is not None and proc.poll() is None:
@@ -1141,6 +1187,7 @@ class Runner:
             self.log(f"answering a mention in #{task['chat'].get('channel_name') or item_id}")
         # Stop and spawn share this lock: a child is either registered before shutdown's
         # snapshot, or never launched. No HTTP call is made while holding the state lock.
+        proof: str | None = None
         with self._state_lock:
             if self._closed():
                 proc = None
@@ -1151,7 +1198,7 @@ class Runner:
                     raise SlateHTTPError(409, "attempt is not a locally unstarted, proved take")
                 self._record(item_id, state="running", remote_state="unknown")
                 if task.get("item"):
-                    self._open_control(item_id)
+                    self._open_control(item_id, run_id=proof)
                 # Python 3.12+ is required; encoding/errors are supported. self.command is
                 # operator configuration, never chat text (which is supplied on stdin).
                 proc = subprocess.Popen(  # nosemgrep: python.lang.compatibility.python36.python36-compatibility-Popen1, python.lang.compatibility.python36.python36-compatibility-Popen2  # noqa: E501
@@ -1173,12 +1220,13 @@ class Runner:
                 return self._release_unstarted(item_id)
             self._leave_for_resume(item_id)
             return "release"
+        assert proof is not None
         result: dict[str, Any] | None = None
         plain: list[str] = []
         errors: list[str] = []
         output_lock = threading.Lock()
         output_closed = threading.Event()
-        emitter = _UpdateEmitter(self, item_id)
+        emitter = _UpdateEmitter(self, item_id, run_id=proof)
         emitter.start()
 
         def read_stdout() -> None:
@@ -1209,6 +1257,9 @@ class Runner:
         for t in readers:
             t.start()
         normal_exit = False
+        control = self._control.get(item_id)
+        ended = threading.Event()
+        control_watcher: threading.Thread | None = None
         try:
             try:
                 assert proc.stdin is not None
@@ -1223,8 +1274,6 @@ class Runner:
                 if os.name != "nt" or exc.errno != errno.EINVAL:
                     raise
             beat = max(5.0, self.lease / 3)
-            control = self._control.get(item_id)
-            ended = threading.Event()
 
             def watch_control() -> None:
                 # The stream's doorbell (a new message, Stop): heartbeat now, not at the next
@@ -1233,7 +1282,7 @@ class Runner:
                     if control["kick"].wait(CONTROL_POLL):
                         control["kick"].clear()
                         if not ended.is_set() and item_id in self.running:
-                            with self._call_options(cancel=ended):
+                            with self._call_options(cancel=ended, run_id=proof):
                                 self.heartbeat(item_id)
                     deadline = control["stop_deadline"]
                     if deadline is not None and time.monotonic() >= deadline:
@@ -1245,7 +1294,8 @@ class Runner:
                         return
 
             if control is not None:
-                threading.Thread(target=watch_control, daemon=True).start()
+                control_watcher = threading.Thread(target=watch_control, daemon=True)
+                control_watcher.start()
             try:
                 while True:
                     try:
@@ -1253,15 +1303,21 @@ class Runner:
                         break
                     except subprocess.TimeoutExpired:
                         if item_id in self.running:
-                            self.heartbeat(item_id)
+                            with self._call_options(run_id=proof):
+                                self.heartbeat(item_id)
             finally:
                 ended.set()
+                if control is not None:
+                    control["kick"].set()
             # A descendant may inherit the pipes after the shell exits. Drain only briefly.
             deadline = time.monotonic() + DRAIN_GRACE
             for t in readers:
                 t.join(timeout=max(0, deadline - time.monotonic()))
             normal_exit = True
         finally:
+            ended.set()
+            if control is not None:
+                control["kick"].set()
             # Fence both output and queued updates before finish (also on failure).
             # Remaining daemon readers only discard data until EOF; never close a pipe
             # from here, since close itself can block behind the reader's pending read.
@@ -1273,6 +1329,10 @@ class Runner:
                 emitter.flush(min(DRAIN_GRACE, EMIT_FLUSH_GRACE))
             else:
                 emitter.fence()
+            join_deadline = time.monotonic() + min(DRAIN_GRACE, 0.5)
+            if control_watcher is not None:
+                control_watcher.join(timeout=max(0.0, join_deadline - time.monotonic()))
+            emitter._thread.join(timeout=max(0.0, join_deadline - time.monotonic()))
         stop = (self._control.get(item_id) or {}).get("stop")
         self._close_control(item_id)
         with self._state_lock:
@@ -1289,7 +1349,7 @@ class Runner:
                     body["thread"] = result["thread"]
         else:
             body = self._result(task, proc.returncode, result, "".join(plain), "".join(errors))
-        body["run_id"] = self._records[item_id]["run_id"]
+        body["run_id"] = proof
         path = f"/work/{item_id}/finish"
         ref = turn_ref(item_id)
         if ref is not None:
