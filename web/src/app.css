@@ -2166,6 +2166,9 @@ html {
   .grid-table .t-cell .tag-editor input.tiny {
     min-height: 44px;
   }
+  .quick-add input {
+    min-height: 44px;
+  }
 }
 
 @media (max-width: 760px) {

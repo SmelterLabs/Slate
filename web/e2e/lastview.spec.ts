@@ -80,7 +80,7 @@ test('the view tab you last opened on a list is the one you come back to', async
   try {
     await signedIn(page, `/#/list/${id}`);
     await expect(page.getByRole('tab', { name: /Tasks board/ })).toHaveAttribute('aria-selected', 'true');
-    await page.getByRole('tab', { name: /Tasks table/ }).getByRole('link').click();
+    await page.getByRole('tab', { name: /Tasks table/ }).click();
     await expect(page.locator('table.grid-table')).toBeVisible();
 
     await page.goto('/#/everything');

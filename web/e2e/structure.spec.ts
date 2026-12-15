@@ -251,7 +251,7 @@ test('drawer editors: due date quick pick and time, tags with autocomplete, assi
   await expect(drawer).toHaveCount(0);
   await expect.poll(async () => (await got()).status.name).toBe('Done');
   expect((await got()).completed_at).not.toBeNull();
-  await page.locator('.card', { hasText: 'Sharpen the mower blade' }).click();
+  await page.locator('.card', { hasText: 'Sharpen the mower blade' }).getByRole('button', { name: 'Sharpen the mower blade' }).click();
   await expect(drawer).toBeVisible();
   await drawer.getByRole('button', { name: 'Reopen' }).click();
   await expect.poll(async () => (await got()).status.name).toBe('To do');

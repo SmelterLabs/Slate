@@ -71,13 +71,14 @@ test('the task window, the file viewer over it, and the docked window', async ({
   await attachImage(item.id, 'tiny.png');
   await signedIn(page, `/#/list/${seed().listId}`);
   const card = page.locator('.card', { hasText: title });
+  const opener = card.getByRole('button', { name: title });
   const win = page.getByRole('dialog', { name: `Task: ${title}` });
 
-  await checkDialog(page, win, () => card.click(), card);
+  await checkDialog(page, win, () => opener.click(), opener);
 
   // The viewer over the window: Escape closes the viewer only, and focus goes back to the
   // thumbnail that opened it.
-  await card.click();
+  await opener.click();
   await expect(win).toBeVisible();
   const thumb = win.getByRole('button', { name: 'Open tiny.png' });
   const viewer = page.getByRole('dialog', { name: 'Viewing tiny.png' });
