@@ -236,6 +236,17 @@ class SlateHTTPError(Exception):
         super().__init__(f"{status}: {detail}")
 
 
+def _is_unsupported_endpoint(err: SlateHTTPError) -> bool:
+    """True when the server response indicates the route itself does not exist."""
+    if err.status == 405:
+        return True
+    return (
+        err.status == 404
+        and isinstance(err.detail, str)
+        and err.detail.strip().lower() == "not found"
+    )
+
+
 def _tail(text: str, n: int = TAIL) -> str:
     text = text.strip()
     return text if len(text) <= n else "…" + text[-(n - 1) :]
@@ -860,7 +871,7 @@ class Runner:
                     {"run_id": self._records.get(item_id, {}).get("run_id"), "lines": said[-20:]},
                 )
         except SlateHTTPError as e:
-            if e.status in (404, 405):  # a server from before live activity
+            if _is_unsupported_endpoint(e):  # a server from before live activity
                 self._no_activity = True
         except httpx.HTTPError:
             pass
@@ -883,7 +894,7 @@ class Runner:
                     {"run_id": self._records.get(item_id, {}).get("run_id"), "approval": prompt},
                 )
         except SlateHTTPError as e:
-            if e.status in (404, 405):
+            if _is_unsupported_endpoint(e):
                 self._no_approval = True
         except httpx.HTTPError:
             pass
