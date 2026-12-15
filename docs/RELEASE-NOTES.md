@@ -5,6 +5,29 @@ How to deploy a new version is in `deploy/server/RUNBOOK.md`.
 
 ## Unreleased
 
+## 0.2.5
+
+- **Live SSE update detection & pre-update confirmation:** Open admin boards detect new releases and
+  `main` commits automatically over SSE, show a clearer **Update** pill, display exact release
+  distance (`vX.Y.Z+N · <sha>`) and commits behind, and open a pre-update confirmation dialog
+  (including on mobile) showing release notes and active task work before restarting.
+- **Board polish, mobile ergonomics & accessibility:** One compact board toolbar, task descriptions
+  promoted above a compact property strip with collapsible Details, 24px desktop / 44px touch
+  targets with dedicated touch action bars, standardized dialog/popover focus trapping and LIFO
+  Escape, WCAG contrast remediation with automated contrast linting, and unified hash routing with
+  contextual tab titles.
+- **Faster startup & search:** Parallelized frontend startup with progressive account loading,
+  SQL-backed task search ranking and `LIMIT`, and cached backend read criteria and stalled-task
+  sweeps.
+- **Runner & MCP reliability:** Generic `on_close` runner hook, configurable Hermes session links,
+  async stdout update emitter, async local dispatch for long-polling MCP actions, `run_id`-fenced
+  heartbeats and live activity, reliable control delivery, and transient heartbeat retries in
+  `slate-connect`.
+- **Security & guest isolation hardening:** Strict guest workspace-agent isolation across reads,
+  turns, and supervision events; atomic guest setup; source and destination edit checks on list
+  moves; credential checks before lifting body limits or returning 304/cursor headers; trusted-origin
+  binding for ChatGPT OAuth / CLI bridge; and outbound AI provider URL validation and pinning.
+
 ## 0.2.0
 
 - **In-app Updates & pre-built Docker images:** Owners and admins get a quiet **Update** button in
