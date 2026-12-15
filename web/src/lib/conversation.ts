@@ -179,11 +179,15 @@ export function pendingAgent(
     if (event.type === 'item.work_started' && event.actor_id && event.id > (started.get(event.actor_id) ?? '')) {
       started.set(event.actor_id, event.id);
     }
-    if (event.type === 'item.work_finished' && event.actor_id) {
-      if (event.id > (finished.get(event.actor_id) ?? '')) finished.set(event.actor_id, event.id);
-      const through = (event.after as { through?: string } | null)?.through;
-      if (typeof through === 'string' && through > (settled.get(event.actor_id) ?? '')) {
-        settled.set(event.actor_id, through);
+    if (event.type === 'item.work_finished') {
+      const after = event.after as { through?: string | null; reconciled?: boolean; agent_id?: string } | null;
+      const who = after?.agent_id || event.actor_id;
+      if (who) {
+        if (event.id > (finished.get(who) ?? '')) finished.set(who, event.id);
+        const through = after?.through;
+        if (!after?.reconciled && typeof through === 'string' && through > (settled.get(who) ?? '')) {
+          settled.set(who, through);
+        }
       }
     }
   }

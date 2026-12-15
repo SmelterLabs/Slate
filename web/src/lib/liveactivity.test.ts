@@ -3,11 +3,21 @@
 // an `item.activity` message has no id, so it must not touch the cursor, the reducer or the task.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ev } from './fixtures';
-import { FakeEventSource, calls, freshBoard, routes, settle, startLive, tearDown, type Board } from './board/testkit';
-import { LIVE_KEEP, mergeLines } from './liveactivity.svelte';
+import { FakeEventSource, calls, deferred, freshBoard, routes, settle, startLive, tearDown, type Board } from './board/testkit';
+import { LIVE_KEEP, mergeLines, type LiveApproval } from './liveactivity.svelte';
 import type { SlateEvent } from './types';
 
 const line = (n: number, text = `line ${n}`) => ({ at: `2026-01-01T00:00:${String(n).padStart(2, '0')}.000Z`, text });
+const approval = (overrides: Partial<LiveApproval> = {}): LiveApproval => ({
+  request_id: 'ap-1',
+  tool: 'terminal',
+  command: 'rm -rf /tmp/demo',
+  description: 'Clean temp dir',
+  choices: ['once', 'session', 'deny'],
+  at: line(2).at,
+  decided: null,
+  ...overrides,
+});
 
 describe('mergeLines', () => {
   it('adds new lines in time order and shows a line once', () => {
@@ -78,5 +88,106 @@ describe('the stream', () => {
     liveActivity.clear('I1');
     expect(liveActivity.lines.I1).toBeUndefined();
     expect(liveActivity.approvals.I1).toBeUndefined();
+  });
+
+  it('a slow load() does not overwrite a newer approval from take()', async () => {
+    const { liveActivity } = await import('./liveactivity.svelte');
+    const pending = deferred<unknown>();
+    routes.set('/work/I1/activity', () => pending.promise);
+
+    const loading = liveActivity.load('I1');
+    liveActivity.take({
+      item_id: 'I1',
+      after: {
+        lines: [line(3, 'newer line')],
+        approval: approval({ request_id: 'ap-2', command: 'echo newer' }),
+      },
+    });
+
+    pending.resolve({
+      lines: [line(1, 'older line')],
+      approval: approval({ request_id: 'ap-1', command: 'echo older' }),
+    });
+    await loading;
+
+    expect(liveActivity.lines.I1.map((l) => l.text)).toEqual(['older line', 'newer line']);
+    expect(liveActivity.approvals.I1?.request_id).toBe('ap-2');
+  });
+
+  it('a slow load() does not overwrite an approval decided by item.approval_decided', async () => {
+    const { liveActivity } = await import('./liveactivity.svelte');
+    liveActivity.take({ item_id: 'I1', after: { approval: approval({ request_id: 'ap-1' }) } });
+
+    const pending = deferred<unknown>();
+    routes.set('/work/I1/activity', () => pending.promise);
+    const loading = liveActivity.load('I1');
+
+    FakeEventSource.last.emit(
+      ev({
+        type: 'item.approval_decided',
+        item_id: 'I1',
+        actor_id: 'A_alex',
+        at: line(4).at,
+        after: { for: ['A_agent'], request_id: 'ap-1', choice: 'deny' },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(1);
+    expect(liveActivity.approvals.I1?.decided).toEqual({
+      choice: 'deny',
+      by: 'alex',
+      at: line(4).at,
+    });
+
+    pending.resolve({
+      lines: [line(1, 'from snapshot')],
+      approval: approval({ request_id: 'ap-1', decided: null }),
+    });
+    await loading;
+
+    expect(liveActivity.lines.I1.map((l) => l.text)).toEqual(['from snapshot']);
+    expect(liveActivity.approvals.I1?.decided).toEqual({
+      choice: 'deny',
+      by: 'alex',
+      at: line(4).at,
+    });
+  });
+
+  it('item.approval_decided ignores non-matching request_ids', async () => {
+    const { liveActivity } = await import('./liveactivity.svelte');
+    liveActivity.take({ item_id: 'I1', after: { approval: approval({ request_id: 'ap-1' }) } });
+
+    FakeEventSource.last.emit(
+      ev({
+        type: 'item.approval_decided',
+        item_id: 'I1',
+        actor_id: 'A_alex',
+        at: line(4).at,
+        after: { for: ['A_agent'], request_id: 'ap-other', choice: 'once' },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(1);
+    expect(liveActivity.approvals.I1?.decided).toBeNull();
+  });
+
+  it('a slow load() does not repopulate state after clear() or reset()', async () => {
+    const { liveActivity } = await import('./liveactivity.svelte');
+
+    const pendingClear = deferred<unknown>();
+    routes.set('/work/I1/activity', () => pendingClear.promise);
+    const loadForClear = liveActivity.load('I1');
+    liveActivity.clear('I1');
+    pendingClear.resolve({ lines: [line(1)], approval: approval() });
+    await loadForClear;
+    expect(liveActivity.lines.I1).toBeUndefined();
+    expect(liveActivity.approvals.I1).toBeUndefined();
+
+    const pendingReset = deferred<unknown>();
+    routes.set('/work/I1/activity', () => pendingReset.promise);
+    const loadForReset = liveActivity.load('I1');
+    liveActivity.reset();
+    pendingReset.resolve({ lines: [line(2)], approval: approval() });
+    await loadForReset;
+    expect(liveActivity.lines).toEqual({});
+    expect(liveActivity.approvals).toEqual({});
   });
 });

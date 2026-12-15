@@ -350,6 +350,24 @@
 .palette-foot kbd + kbd {
   margin-left: 2px;
 }
+.palette-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  margin: 2px 0;
+  border-radius: 8px;
+}
+.palette-status.is-error {
+  color: var(--muted);
+  background: var(--card-hover);
+  border: 1px solid var(--line);
+}
+.palette-status .link {
+  flex: none;
+  font-weight: 600;
+}
 .pad-row {
   padding: 10px 12px;
 }

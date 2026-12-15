@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
-import { mount, unmount } from 'svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { flushSync, mount, unmount } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Attention } from '../../lib/attention';
 import type { Item } from '../../lib/types';
 
-const { answer, askItem, boardState } = vi.hoisted(() => {
+const { answer, answeringMap, askItem, boardState } = vi.hoisted(() => {
+  const answeringMap = { current: null as SvelteMap<string, string> | null };
   const askItem: Item = {
     id: 'I1',
     list_id: 'L1',
@@ -36,7 +38,8 @@ const { answer, askItem, boardState } = vi.hoisted(() => {
       questions: [{ question: 'Start the import now?', options: ['Yes', 'No'] }], by_id: 'sc', at: '2026-10-29T10:00:00Z' },
   };
   return {
-    answer: vi.fn(async () => true),
+    answer: vi.fn(async (_id: string, _option: string) => true),
+    answeringMap,
     askItem,
     boardState: {
       needsMe: [{ item: askItem, need: 'waiting' }] as Attention[],
@@ -53,9 +56,23 @@ const { answer, askItem, boardState } = vi.hoisted(() => {
 });
 
 vi.mock('../../lib/store.svelte', () => ({ board: boardState }));
-vi.mock('../../lib/task.svelte', () => ({ task: { clearAgentFlag: vi.fn(), answer } }));
+vi.mock('../../lib/task.svelte', () => ({
+  task: {
+    clearAgentFlag: vi.fn(),
+    answer,
+    get answering(): Record<string, string> {
+      return answeringMap.current ? Object.fromEntries(answeringMap.current.entries()) : {};
+    },
+  },
+}));
 
 import NeedsPanel from './NeedsPanel.svelte';
+
+beforeEach(() => {
+  answeringMap.current = new SvelteMap();
+  answer.mockReset();
+  answer.mockResolvedValue(true);
+});
 
 describe('NeedsPanel ask row', () => {
   it('shows the question as headline, agent and title second, and tap answers call the answer endpoint', async () => {
@@ -181,5 +198,157 @@ describe('NeedsPanel questions and reviews', () => {
     expect(meta.textContent).toContain('Check the totals in the March column');
     expect(meta.textContent).not.toContain('weekly report');
     await unmount(app);
+  });
+
+  it('disables all option buttons for a question while an answer is in flight', async () => {
+    boardState.needsMe = [{ item: askItem, need: 'waiting' }];
+    answer.mockImplementation(async (id: string, option: string) => {
+      answeringMap.current!.set(id, option);
+      return true;
+    });
+    const target = document.createElement('div');
+    const app = mount(NeedsPanel, { target });
+    try {
+      const buttons = [...target.querySelectorAll<HTMLButtonElement>('[data-answer-option]')];
+      expect(buttons.map((b) => b.disabled)).toEqual([false, false]);
+
+      flushSync(() => buttons[0].click());
+      expect(answer).toHaveBeenCalledTimes(1);
+      expect(answer).toHaveBeenCalledWith('C1', 'Yes');
+      expect(buttons.map((b) => b.disabled)).toEqual([true, true]);
+
+      // Rapid second click on sibling button while disabled does not fire a second request.
+      flushSync(() => buttons[1].click());
+      expect(answer).toHaveBeenCalledTimes(1);
+
+      // Re-enables once in-flight state clears (e.g. after error).
+      flushSync(() => answeringMap.current!.delete('C1'));
+      expect(buttons.map((b) => b.disabled)).toEqual([false, false]);
+    } finally {
+      await unmount(app);
+    }
+  });
+});
+
+describe('NeedsPanel mark reviewed with board store', () => {
+  it('optimistically dismisses, rolls back on failure, protects concurrent SSE updates, and re-enters on a new turn', async () => {
+    vi.doUnmock('../../lib/store.svelte');
+    vi.doUnmock('../../lib/task.svelte');
+    const { ev, item } = await import('../../lib/fixtures');
+    const { FakeEventSource, deferred, freshBoard, routes, settle, startLive, tearDown } = await import('../../lib/board/testkit');
+
+    const board = await freshBoard();
+    const svelte = await import('svelte');
+    const reviewItem = item({
+      id: 'I1',
+      title: 'Weekly report',
+      agent: { state: 'review', by: 'A_agent', at: '2026-10-29T10:00:00Z', note: 'Ready to check' },
+    });
+    routes.set('/items', () => [reviewItem]);
+    await startLive(board);
+    await settle();
+
+    const { default: LiveNeedsPanel } = await import('./NeedsPanel.svelte');
+    const target = document.createElement('div');
+    const app = svelte.mount(LiveNeedsPanel, { target });
+    svelte.flushSync();
+
+    try {
+      // 1. Failure rollback: optimistic hide, then restore with toast and matching legend counts.
+      expect(target.querySelector('[data-item="I1"]')).not.toBeNull();
+      expect(target.querySelector('.nd-n')?.textContent?.trim()).toBe('1');
+      expect(target.querySelector('.nd-legend')?.textContent).toContain('1 Ready for review');
+      expect(board.needsTotal).toBe(1);
+
+      const failAnswer = deferred<unknown>();
+      routes.set('POST /items/I1/report', () => failAnswer.promise);
+      target.querySelector<HTMLButtonElement>('[data-mark-reviewed]')!.click();
+      svelte.flushSync();
+
+      // Immediately hidden and all store counts decremented in the same reactive cycle.
+      expect(target.querySelector('[data-item="I1"]')).toBeNull();
+      expect(target.querySelector('.needs')).toBeNull();
+      expect(board.needsMe).toHaveLength(0);
+      expect(board.needsTotal).toBe(0);
+
+      failAnswer.resolve({ status: 500, body: { detail: 'Could not mark reviewed' } });
+      await settle();
+      svelte.flushSync();
+
+      expect(board.toast).toBe('Could not mark reviewed');
+      expect(target.querySelector('[data-item="I1"]')).not.toBeNull();
+      expect(target.querySelector('.nd-n')?.textContent?.trim()).toBe('1');
+      expect(target.querySelector('.nd-legend')?.textContent).toContain('1 Ready for review');
+      expect(board.needsTotal).toBe(1);
+
+      // 2. Concurrent SSE update protection: a failing clear does not overwrite a newer blocked state.
+      const raceAnswer = deferred<unknown>();
+      routes.set('POST /items/I1/report', () => raceAnswer.promise);
+      target.querySelector<HTMLButtonElement>('[data-mark-reviewed]')!.click();
+      svelte.flushSync();
+      expect(target.querySelector('[data-item="I1"]')).toBeNull();
+
+      FakeEventSource.last.emit(
+        ev({
+          type: 'item.reported',
+          item_id: 'I1',
+          actor_id: 'A_agent',
+          at: '2026-10-29T10:05:00Z',
+          after: { state: 'blocked', note: 'Needs API key' },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(1);
+      svelte.flushSync();
+      expect(target.querySelector('[data-item="I1"]')?.getAttribute('data-need')).toBe('blocked');
+
+      raceAnswer.resolve({ status: 500, body: { detail: 'Stale failure' } });
+      await settle();
+      svelte.flushSync();
+      expect(target.querySelector('[data-item="I1"]')?.getAttribute('data-need')).toBe('blocked');
+      expect(target.querySelector('.nd-legend')?.textContent).toContain('1 Agent blocked');
+
+      // 3. Successful dismissal followed by card re-entry on a subsequent agent turn without remounting.
+      FakeEventSource.last.emit(
+        ev({
+          type: 'item.reported',
+          item_id: 'I1',
+          actor_id: 'A_agent',
+          at: '2026-10-29T10:06:00Z',
+          after: { state: 'review', note: 'Ready again' },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(1);
+      svelte.flushSync();
+      expect(target.querySelector('[data-item="I1"]')?.getAttribute('data-need')).toBe('review');
+
+      routes.set('POST /items/I1/report', () => ({}));
+      target.querySelector<HTMLButtonElement>('[data-mark-reviewed]')!.click();
+      svelte.flushSync();
+      expect(target.querySelector('[data-item="I1"]')).toBeNull();
+      expect(board.needsTotal).toBe(0);
+      await settle();
+      svelte.flushSync();
+      expect(target.querySelector('[data-item="I1"]')).toBeNull();
+
+      FakeEventSource.last.emit(
+        ev({
+          type: 'item.reported',
+          item_id: 'I1',
+          actor_id: 'A_agent',
+          at: '2026-10-29T10:15:00Z',
+          after: { state: 'review', note: 'Follow-up review' },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(1);
+      svelte.flushSync();
+      expect(target.querySelector('[data-item="I1"]')).not.toBeNull();
+      expect(target.querySelector('.nd-n')?.textContent?.trim()).toBe('1');
+      expect(target.querySelector('.nd-legend')?.textContent).toContain('1 Ready for review');
+      expect(target.querySelectorAll('[role="listitem"]')).toHaveLength(1);
+      expect(board.needsTotal).toBe(1);
+    } finally {
+      await svelte.unmount(app);
+      tearDown(board);
+    }
   });
 });
