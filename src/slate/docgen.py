@@ -323,6 +323,9 @@ EVENT_DOCS: dict[str, str] = {
     "settings.changed": "A workspace setting changed. `field` is its key (`agents.denied`, "
     "`agents.hold_done`, `inbox_list_id`, `ai.config`, or `updates.channel`), and "
     "`before`/`after` are its values.",
+    "updates.available": "Not a stored event: the server's update check saw a change in "
+    "available builds on the workspace's channel (`after` = the `/settings/updates` payload). "
+    "It has no `id`, reaches only admins on `/events/stream`, and is never replayed or polled.",
 }
 
 _EVENT_RE = re.compile(r"^[a-z]+(_[a-z]+)*\.[a-z]+(_[a-z]+)*$")

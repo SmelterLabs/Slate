@@ -268,6 +268,12 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 | `token.created` | A token was issued (never carries the secret). |
 | `token.revoked` | A token was revoked (`field` = `revoked_at`). |
 
+## updates
+
+| Type | Meaning |
+|---|---|
+| `updates.available` | Not a stored event: the server's update check saw a change in available builds on the workspace's channel (`after` = the `/settings/updates` payload). It has no `id`, reaches only admins on `/events/stream`, and is never replayed or polled. |
+
 ## view
 
 | Type | Meaning |

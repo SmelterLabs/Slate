@@ -557,7 +557,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 [Health](docs/health.md#health-and-observability) · [State transitions](docs/state-machines.md)
 
 - Inspect failures first in Settings → Health or request the report over REST or MCP.
-- Background jobs: eleven scheduler pollers with last run, last success, errors.
+- Background jobs: twelve scheduler pollers with last run, last success, errors.
 - Engines: scheduler, automations, push, email (running, off with reason, failing).
 - Calls, errors and slow calls per token over the last hour.
 - Response-time percentiles and slowest routes.
@@ -577,7 +577,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 - Apply database migrations at container start or explicitly with the CLI.
 - Check enabled private webhook targets before changing outbound policy.
 - Inspect version, commit distance and board bundle identity independently of runner compatibility.
-- Select Stable or Main, refresh the check, inspect notes and review active task work before updating.
+- Select Stable or Main; open admin boards detect new builds automatically via periodic checks and live SSE pushes, surface a compact Update pill when behind, and show notes and active task work before updating.
 - Apply through the optional host helper, follow its log and reload, or update manually by installation type.
 - Take scheduled and pre-change backups, check their integrity and monitor the last outcome.
 - Roll back a compatible build or restore a matching backup when the older code lacks a migration.

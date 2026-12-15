@@ -2076,6 +2076,8 @@ class EventGate:
         if self.denied:
             return False
         type_ = str(payload.get("type", ""))
+        if type_.startswith("updates."):
+            return self._admin
         if is_personal(type_) and not self._admin:
             return self._owns(session, payload)
         if type_.startswith("view.") and not self._sees_view(session, payload.get("subject_id")):

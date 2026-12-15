@@ -186,13 +186,28 @@
 
   // A new deploy reaches an open board by itself: look when the live stream comes back (a
   // deploy restarts the server) and when the tab is shown again (lib/freshness.ts).
+  // Update availability follows the same rhythm plus live `updates.available` SSE pushes.
+  let wasReconnecting = false;
   $effect(() => {
-    if (board.conn === 'live') untrack(() => void checkForNewBuild());
+    const conn = board.conn;
+    if (conn === 'reconnecting') {
+      wasReconnecting = true;
+    } else if (conn === 'live') {
+      const reconnected = wasReconnecting;
+      wasReconnecting = false;
+      untrack(() => {
+        void checkForNewBuild();
+        if (reconnected && board.ready && board.canManage) void updates.load(true);
+      });
+    }
     if (board.ready && board.canManage) untrack(() => void updates.load());
   });
   $effect(() => {
     const onShow = () => {
-      if (!document.hidden) void checkForNewBuild();
+      if (!document.hidden) {
+        void checkForNewBuild();
+        if (board.ready && board.canManage) void updates.refreshIfStale();
+      }
     };
     document.addEventListener('visibilitychange', onShow);
     return () => document.removeEventListener('visibilitychange', onShow);

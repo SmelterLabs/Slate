@@ -30,9 +30,9 @@ Server-Sent Events. Primary users are agents; the board is for the people who ow
   email engines, which each read the events table after their own cursor.
 - Routers and the MCP server are thin: validate input, call a service function, shape output.
 - Background asyncio tasks start in `lifespan` and are registered with `monitor.track`: the
-  scheduler (eleven hooks on one tick: recurrences, due events with failed-run retries,
+  scheduler (twelve hooks on one tick: recurrences, due events with failed-run retries,
   stale badges, stalled cards and returning Parked cards, reminders, escalation, digest, trash purge, lease expiry,
-  chat-turn expiry, doc-turn expiry, session-expiry notices, the sweep of unsent chat files),
+  chat-turn expiry, doc-turn expiry, session-expiry notices, the sweep of unsent chat files, update checks),
   plus the automations, push and email engines. A thread warms the item cache. The tick and the three engines have separate enablement; disabling the scheduler alone does not stop the engines.
 
 ### Modules
@@ -89,7 +89,7 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 | `service/chat_files.py` | Files on chat messages: upload to a channel, send with a message, read where the message is read ([`docs/chat.md`](docs/chat.md), "Files on messages"). |
 | `service/doc_pages.py`, `doc_files.py`, `doc_threads.py` | Page and drawer trees, versions, links and views; uploads, file revisions and text extraction; discussion, review and file comparison ([`docs/docs-and-files.md`](docs/docs-and-files.md)). |
 | `service/health.py` | The health report. |
-| `service/updates.py` | Self-update checks (`stable` GitHub Releases or `main` branch, cached 6 h) and optional one-click updates through the host updater helper (`scripts/slate_updater.py`). |
+| `service/updates.py` | Self-update checks (`stable` GitHub Releases or `main` branch, cached 20 min), periodic scheduler polling with live admin-only `updates.available` SSE broadcasts, and optional one-click updates through the host updater helper (`scripts/slate_updater.py`). |
 | `api/auth.py`, `api/schemas.py`, `api/uploads.py`, `api/longpoll.py` | `require(scope)` and the `Auth` aliases; the core request/response models and the text-field limits; the app-wide request body cap (`BodyLimit`), counted raw upload bodies, and `file_response`, the safe response every stored file is served with; the long-poll helpers. |
 | `api/*.py` (the rest) | One router per resource: accounts, connections, collaboration, permissions, sections, lists, items, comments, checklists, attachments, tags, today, views, favorites, inbox, chat, links, stats, batch, agents, checkin, work, automations, reminders, docs, doc_comments, data (export, backup, empty trash), health, search, settings (workspace inbox, AI settings, agent rules, finish review and updates); plus `events` and `recurrences`. |
 

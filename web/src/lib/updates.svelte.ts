@@ -1,8 +1,10 @@
 // Shared reactive state for Slate self-update checks, channel toggle, and one-click updates.
 import { get, post, put } from './api';
 import { board } from './store.svelte';
+import type { SlateEvent } from './types';
 
 export type UpdateChannel = 'stable' | 'main';
+export const REFRESH_MIN_MS = 60_000;
 
 export interface UpdaterJobStatus {
   state: 'idle' | 'running' | 'done' | 'failed' | 'unreachable';
@@ -78,13 +80,14 @@ class UpdatesStore {
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private baselineCommit: string | null = null;
   private loadedForAccount: string | null = null;
+  private lastFetchedAt = 0;
 
   get isRunning(): boolean {
     return this.applying || this.status?.updater_status?.state === 'running';
   }
 
   async load(force = false): Promise<void> {
-    if (!board.canManage) return;
+    if (!board.canManage || this.loading) return;
     const meId = board.me?.account.id ?? null;
     if (!force && this.status && this.loadedForAccount === meId) return;
     this.loading = true;
@@ -93,6 +96,7 @@ class UpdatesStore {
       const data = await get<UpdateStatus>('/settings/updates');
       this.status = data;
       this.loadedForAccount = meId;
+      this.lastFetchedAt = Date.now();
       if (data.updater_status?.state === 'running') {
         this.applying = true;
         this.baselineCommit = data.current_commit;
@@ -105,12 +109,49 @@ class UpdatesStore {
     }
   }
 
+  /** Re-check cached server status when returning to a tab after the client cooldown. */
+  async refreshIfStale(now = Date.now()): Promise<void> {
+    if (!board.canManage || this.loading || this.checking || this.isRunning) return;
+    if (this.status && now - this.lastFetchedAt < REFRESH_MIN_MS) return;
+    await this.load(true);
+  }
+
+  /** Apply an id-less `updates.available` SSE push from the server's background check. */
+  takeEvent(ev: SlateEvent): void {
+    if (!board.canManage) return;
+    const next = ev.after as UpdateStatus | null | undefined;
+    if (!next || typeof next !== 'object') return;
+    if (this.isRunning && this.status?.updater_status && !next.updater_status) {
+      this.status = { ...next, updater_status: this.status.updater_status };
+    } else {
+      this.status = next;
+    }
+    this.loadedForAccount = board.me?.account.id ?? null;
+    this.lastFetchedAt = Date.now();
+  }
+
+  reset(): void {
+    this.stopPolling();
+    this.status = null;
+    this.loading = false;
+    this.checking = false;
+    this.savingChannel = false;
+    this.applying = false;
+    this.dialogOpen = false;
+    this.error = null;
+    this.baselineCommit = null;
+    this.loadedForAccount = null;
+    this.lastFetchedAt = 0;
+  }
+
   async checkNow(): Promise<void> {
     if (!board.canManage || this.checking) return;
     this.checking = true;
     this.error = null;
     try {
       this.status = await post<UpdateStatus>('/settings/updates/check');
+      this.loadedForAccount = board.me?.account.id ?? null;
+      this.lastFetchedAt = Date.now();
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
       board.flash(this.error);
@@ -125,6 +166,8 @@ class UpdatesStore {
     this.error = null;
     try {
       this.status = await put<UpdateStatus>('/settings/updates', { channel: ch });
+      this.loadedForAccount = board.me?.account.id ?? null;
+      this.lastFetchedAt = Date.now();
       board.flash(ch === 'main' ? 'Switched updates to main branch.' : 'Switched updates to stable releases.');
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);

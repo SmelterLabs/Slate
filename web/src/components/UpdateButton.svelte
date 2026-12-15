@@ -21,6 +21,7 @@
     return s.latest_version ? `Update ${s.latest_version}` : 'Update available';
   });
 
+  const mobileLabel = $derived(updates.isRunning ? 'Updating…' : 'Update');
   const summary = $derived(targetSummary(updates.status));
 </script>
 
@@ -28,7 +29,7 @@
   <div class="upd-wrap" class:upd-mobile={mode === 'mobile'}>
     <button
       type="button"
-      class={mode === 'mobile' ? 'icon upd-trigger-icon' : 'upd-pill'}
+      class={mode === 'mobile' ? 'upd-trigger-icon' : 'upd-pill'}
       class:running={updates.isRunning}
       title={updates.status
         ? `Slate ${updates.status.display_version} → ${summary}`
@@ -36,8 +37,9 @@
       aria-label={label}
       onclick={() => void updates.openDialog()}
     >
-      <Icon name={updates.isRunning ? 'refresh' : 'download'} size={mode === 'mobile' ? 18 : 14} />
-      {#if mode === 'desktop'}<span>{label}</span>{/if}
+      <span class="upd-dot" class:pulsing={!updates.isRunning} aria-hidden="true"></span>
+      <Icon name={updates.isRunning ? 'refresh' : 'download'} size={14} />
+      <span class="upd-label">{mode === 'mobile' ? mobileLabel : label}</span>
     </button>
   </div>
 {/if}
@@ -48,26 +50,66 @@
     display: inline-flex;
     align-items: center;
   }
-  .upd-pill {
+  .upd-pill,
+  .upd-trigger-icon {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 5px 11px;
     border-radius: 999px;
-    border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
-    background: color-mix(in srgb, var(--accent) 12%, var(--panel));
-    color: var(--text);
-    font-size: 12.5px;
-    font-weight: 500;
+    border: 1px solid color-mix(in srgb, var(--accent-fill) 80%, var(--line));
+    background: var(--accent-fill);
+    color: var(--on-accent-fill);
+    font-weight: 600;
+    line-height: 1.2;
     cursor: pointer;
     white-space: nowrap;
-    transition: background 120ms ease, border-color 120ms ease;
+    box-shadow: 0 2px 8px -2px color-mix(in srgb, var(--accent-fill) 55%, transparent);
+    transition:
+      background var(--dur-1, 120ms) ease,
+      border-color var(--dur-1, 120ms) ease,
+      box-shadow var(--dur-1, 120ms) ease;
   }
-  .upd-pill:hover {
-    background: color-mix(in srgb, var(--accent) 20%, var(--panel));
-    border-color: var(--accent);
+  .upd-pill {
+    padding: 5px 12px 5px 10px;
+    font-size: 12.5px;
   }
   .upd-trigger-icon {
-    color: var(--accent-ink);
+    padding: 4px 9px 4px 8px;
+    gap: 5px;
+    font-size: 12px;
+  }
+  .upd-pill:hover,
+  .upd-trigger-icon:hover {
+    background: var(--accent-fill-hover);
+    border-color: var(--accent-fill-hover);
+    box-shadow: 0 3px 10px -2px color-mix(in srgb, var(--accent-fill) 65%, transparent);
+  }
+  .upd-pill:active,
+  .upd-trigger-icon:active {
+    scale: 0.98;
+  }
+  .upd-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+    flex: none;
+  }
+  .upd-dot.pulsing {
+    animation: upd-pulse 2.4s ease-in-out infinite;
+  }
+  @keyframes upd-pulse {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.4;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .upd-dot.pulsing {
+      animation: none;
+    }
   }
 </style>
