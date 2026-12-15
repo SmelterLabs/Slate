@@ -47,6 +47,17 @@ ADAPTERS = {"hermes-gateway": "hermes/run_task.py", "hermes-cli": "hermes/run_ta
 class SetupError(Exception):
     """A safe, actionable message, never raw remote or subprocess diagnostics."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int | None = None,
+        transient: bool = False,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.transient = transient
+
 
 def origin(value: str) -> str:
     try:
@@ -205,7 +216,8 @@ def _request(client, method, url, *, token=None, body=None):
         response = client.request(method, url, headers=headers, json=body, follow_redirects=False)
     except httpx.HTTPError:
         raise SetupError(
-            "Server unavailable. Check its address, HTTPS certificate and network."
+            "Server unavailable. Check its address, HTTPS certificate and network.",
+            transient=True,
         ) from None
     if response.status_code >= 300:
         advice = {
@@ -218,7 +230,9 @@ def _request(client, method, url, *, token=None, body=None):
         raise SetupError(
             advice.get(
                 response.status_code, f"Server refused the request (HTTP {response.status_code})."
-            )
+            ),
+            status_code=response.status_code,
+            transient=response.status_code == 429 or 500 <= response.status_code < 600,
         )
     try:
         return response.json() if response.content else None
@@ -645,6 +659,7 @@ def run_local(directory: Path, *, client, once: bool = False, item: str | None =
         # Signal handlers execute inside the main run stack. Waiting there for the
         # runner's own active run would deadlock; only one independent stopper may wait.
         nonlocal stopper
+        stop.set()
         with stopping_lock:
             if stopper is None:
                 stopper = threading.Thread(target=runner.stop, daemon=True)
@@ -664,13 +679,21 @@ def run_local(directory: Path, *, client, once: bool = False, item: str | None =
         )
 
     def monitor():
-        while not stop.wait(HEARTBEAT_SECONDS):
+        delay = HEARTBEAT_SECONDS
+        retry_delay = min(HEARTBEAT_SECONDS, 5.0)
+        while not stop.wait(delay):
             try:
                 beat()
-            except SetupError:
-                failed.set()
-                request_stop()
-                return
+            except SetupError as error:
+                if not error.transient:
+                    failed.set()
+                    request_stop()
+                    return
+                delay = retry_delay
+                retry_delay = min(HEARTBEAT_SECONDS, retry_delay * 2)
+            else:
+                delay = HEARTBEAT_SECONDS
+                retry_delay = min(HEARTBEAT_SECONDS, 5.0)
 
     beat()  # fail before any task mutation if connection authority has disappeared
     thread = threading.Thread(target=monitor, daemon=True)
