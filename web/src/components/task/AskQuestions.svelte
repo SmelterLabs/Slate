@@ -45,7 +45,11 @@
             <div class="aq-opts">
               {#each q.options as option}
                 {#if live}
-                  <button class="aq-opt" data-answer-option={option} onclick={() => void task.answer(comment.id, option)}>{option}</button>
+                  <button
+                    class="aq-opt"
+                    data-answer-option={option}
+                    disabled={!!task.answering?.[comment.id]}
+                    onclick={() => void task.answer(comment.id, option)}>{option}</button>
                 {:else}
                   <span class="aq-opt plain" data-ask-option>{option}</span>
                 {/if}
@@ -136,8 +140,12 @@
     cursor: pointer;
     background: color-mix(in srgb, var(--prio-high) 14%, var(--panel));
   }
-  button.aq-opt:hover {
+  button.aq-opt:hover:not(:disabled) {
     border-color: var(--prio-high);
+  }
+  button.aq-opt:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
   .aq-opt.plain {
     color: var(--muted);

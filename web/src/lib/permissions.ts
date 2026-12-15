@@ -2,7 +2,7 @@
 // (service/access.py) decides what anyone can do; these only decide what the board offers.
 
 import { workspaceDate, workspaceFormatter } from './timezone';
-import type { AuditEntry, Level, Me, MyAccess, Role, SlateEvent } from './types';
+import type { Account, AuditEntry, Level, Me, MyAccess, Role, SlateEvent } from './types';
 
 export const ROLES: Role[] = ['owner', 'admin', 'member', 'guest'];
 export const LEVELS: Level[] = ['view', 'comment', 'edit'];
@@ -49,6 +49,41 @@ export function sectionLevel(access: MyAccess | undefined, sectionId: string): L
 export function canCreateSections(me: Me | null): boolean {
   if ((me?.account.role ?? 'member') === 'guest') return false;
   return !me?.access?.limited && atLeast(me?.access?.level ?? 'edit', 'edit');
+}
+
+/** Whether this token carries at least `write` scope (mirrors src/slate/api/auth.py WriteAuth). */
+export function hasWriteScope(me: Me | null): boolean {
+  if (!me) return false;
+  return (me.scopes ?? []).some((s) => s === 'write' || s === 'admin');
+}
+
+/** Whether an account is a workspace agent rather than a project guest agent or the system account
+ * (mirrors src/slate/service/guests.py workspace_agent). */
+export function isWorkspaceAgent(account: Pick<Account, 'kind' | 'role' | 'handle'> | null | undefined): boolean {
+  return !!account && account.kind === 'agent' && account.role !== 'guest' && account.handle !== 'slate';
+}
+
+/** Can this viewer stop the active agent run on `listId`? Mirrors WriteAuth, edit list level, and
+ * guest workspace-agent isolation (src/slate/service/work.py request_stop). Fails closed when `me` is null. */
+export function canStopRun(
+  me: Me | null,
+  listId: string | null | undefined,
+  agent?: Pick<Account, 'kind' | 'role' | 'handle'> | null,
+): boolean {
+  if (!me || !hasWriteScope(me)) return false;
+  if (!atLeast(me.access?.level ?? 'edit', 'edit') || !atLeast(listLevel(me.access, listId), 'edit')) return false;
+  if (me.account.role === 'guest') {
+    return !!agent && !isWorkspaceAgent(agent);
+  }
+  return true;
+}
+
+/** Can this viewer approve or deny a pending agent command on `listId`? Mirrors WriteAuth, edit list
+ * level, person account kind, and non-guest role (src/slate/service/work.py decide_approval). Fails closed when `me` is null. */
+export function canDecideApproval(me: Me | null, listId: string | null | undefined): boolean {
+  if (!me || !hasWriteScope(me)) return false;
+  if (me.account.kind !== 'person' || me.account.role === 'guest') return false;
+  return atLeast(me.access?.level ?? 'edit', 'edit') && atLeast(listLevel(me.access, listId), 'edit');
 }
 
 /** A live event that may change what this board can see: reload /me and the board. */
