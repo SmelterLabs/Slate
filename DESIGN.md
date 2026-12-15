@@ -50,7 +50,7 @@ Slate uses a **Crisp Utility** visual language: calm, fast, high-legibility surf
 ## Layout & Component Invariants
 
 1. **Consistent Universal Search:** Universal Search sits in `.page-search-row` at the top-center of `<main>` across every non-kiosk desktop/tablet page (rendered once by `App.svelte`, not by each page), and switches to the topbar icon on phones (`<= 760px`).
-2. **Mobile shell (`<= 760px`):** `.shell` is strictly single-column (`grid-template-columns: 1fr`), and `.favbar` spans `1 / -1` so content always uses the full phone width.
+2. **Mobile shell (`<= 760px`):** `.shell` is strictly single-column (`grid-template-columns: 1fr`), and `.favbar` spans `1 / -1` so content always uses the full phone width. On compact phones (`<= 400px`), `.topbar` tightens spacing and hides `.where` and the `.brand` wordmark (`web/src/chat.css`) so the logo tile, labelled agent control, and badges stay on a single row.
 3. **Tablet list rows (`<= 1024px`):** Secondary columns (`.c-list`, `.c-status`, `.c-tags`, `.c-prio`) hide cleanly so `Title`, `Due`, and `Who` never clip at the right edge while the sidebar is open.
 4. **Settings cards:** Every settings section uses `--panel`, `1px solid var(--line)`, and `--radius-lg`, with secondary actions styled as bordered buttons (never bare text).
 5. **Single-line action buttons:** Primary and secondary action buttons (`+ New page`, `Ask <Agent>`, `Refresh`, `Test primary`) stay single-line (`white-space: nowrap`).

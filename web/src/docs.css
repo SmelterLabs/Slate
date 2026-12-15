@@ -1411,7 +1411,7 @@ textarea.doc-title {
 }
 
 /* --- narrow screens: the tree is the first screen, the page opens over it --- */
-@media (max-width: 1100px) {
+@media (max-width: 1024px) {
   .doc-page {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -2827,7 +2827,7 @@ textarea.doc-title {
   border-color: var(--accent);
   color: var(--text);
 }
-@media (max-width: 900px) {
+@media (max-width: 1024px) {
   .drawer-reading {
     grid-template-columns: 1fr;
   }

@@ -212,7 +212,7 @@
   .next {
     right: 16px;
   }
-  @media (max-width: 700px) {
+  @media (max-width: 760px) {
     .stage {
       padding: 0 8px 8px;
     }

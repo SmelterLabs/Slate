@@ -247,7 +247,7 @@ button.ghost:hover {
   align-items: center;
   gap: 8px;
 }
-@media (max-width: 960px) {
+@media (max-width: 1024px) {
   .list-head {
     display: flex;
     flex-wrap: wrap;
@@ -1131,7 +1131,7 @@ a.nav-heading.active {
   padding: 5px 8px;
 }
 /* Narrow screens: icons only, so the bar still fits on one or two rows. */
-@media (max-width: 900px) {
+@media (max-width: 1024px) {
   .bulk-bar .bb-text {
     display: none;
   }

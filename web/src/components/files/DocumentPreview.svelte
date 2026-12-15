@@ -215,7 +215,7 @@
   .docprev-page :global(a) {
     color: #1a5fb4;
   }
-  @media (max-width: 900px) {
+  @media (max-width: 1024px) {
     .docprev-page {
       padding: 32px 24px 48px;
       margin: 0;

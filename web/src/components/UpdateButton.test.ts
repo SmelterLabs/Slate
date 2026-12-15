@@ -15,6 +15,7 @@ vi.mock('../lib/api', async (importOriginal) => {
 import { board } from '../lib/store.svelte';
 import { updates, type UpdateStatus } from '../lib/updates.svelte';
 import UpdateButton from './UpdateButton.svelte';
+import UpdateDialog from './UpdateDialog.svelte';
 
 const status: UpdateStatus = {
   enabled: true,
@@ -59,50 +60,71 @@ describe('UpdateButton', () => {
     vi.restoreAllMocks();
   });
 
-  it('traps Tab in the update dialog, dismisses on Escape without leaking, and returns focus to the trigger', () => {
-    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
-    vi.spyOn(updates, 'checkNow').mockResolvedValue();
-    const windowEsc = vi.fn();
-    const onWindowKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') windowEsc(e);
-    };
-    window.addEventListener('keydown', onWindowKey);
+  for (const mode of ['desktop', 'mobile'] as const) {
+    it(`${mode}: opens the root update dialog, traps Tab, dismisses on Escape without leaking, and returns focus to the trigger`, () => {
+      vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
+      vi.spyOn(updates, 'checkNow').mockResolvedValue();
+      const windowEsc = vi.fn();
+      const onWindowKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') windowEsc(e);
+      };
+      window.addEventListener('keydown', onWindowKey);
 
-    const target = document.createElement('div');
-    document.body.appendChild(target);
-    const app = mount(UpdateButton, { target, props: { mode: 'desktop' } });
+      const target = document.createElement('div');
+      document.body.appendChild(target);
+      const triggerHost = document.createElement('div');
+      const dialogHost = document.createElement('div');
+      target.append(triggerHost, dialogHost);
+      const btn = mount(UpdateButton, { target: triggerHost, props: { mode } });
+      let dialog: ReturnType<typeof mount> | null = null;
 
-    try {
-      const trigger = target.querySelector<HTMLButtonElement>('.upd-pill')!;
-      trigger.focus();
-      trigger.click();
-      flushSync();
+      try {
+        const trigger = triggerHost.querySelector<HTMLButtonElement>(
+          mode === 'desktop' ? '.upd-pill' : '.upd-trigger-icon',
+        )!;
+        expect(trigger).not.toBeNull();
+        trigger.focus();
+        trigger.click();
+        flushSync();
 
-      const modal = target.querySelector<HTMLElement>('.upd-modal[role="dialog"]')!;
-      expect(modal).not.toBeNull();
-      expect(document.activeElement).toBe(modal);
+        expect(updates.dialogOpen).toBe(true);
+        // UpdateButton itself no longer renders the dialog; App.svelte mounts UpdateDialog once at root.
+        expect(triggerHost.querySelector('.upd-modal')).toBeNull();
 
-      const controls = [...modal.querySelectorAll<HTMLElement>('button:not(:disabled), a[href]')];
-      expect(controls.length).toBeGreaterThanOrEqual(3);
-      controls.at(-1)!.focus();
+        dialog = mount(UpdateDialog, { target: dialogHost });
+        flushSync();
 
-      const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
-      controls.at(-1)!.dispatchEvent(tab);
-      expect(tab.defaultPrevented).toBe(true);
-      expect(document.activeElement).toBe(controls[0]);
+        const modal = dialogHost.querySelector<HTMLElement>('.upd-modal[role="dialog"]')!;
+        expect(modal).not.toBeNull();
+        expect(document.activeElement).toBe(modal);
 
-      const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
-      controls[0].dispatchEvent(esc);
-      flushSync();
+        const controls = [...modal.querySelectorAll<HTMLElement>('button:not(:disabled), a[href]')];
+        expect(controls.length).toBeGreaterThanOrEqual(3);
+        controls.at(-1)!.focus();
 
-      expect(updates.dialogOpen).toBe(false);
-      expect(target.querySelector('.upd-modal')).toBeNull();
-      expect(document.activeElement).toBe(trigger);
-      expect(windowEsc).not.toHaveBeenCalled();
-    } finally {
-      window.removeEventListener('keydown', onWindowKey);
-      unmount(app);
-      target.remove();
-    }
-  });
+        const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+        controls.at(-1)!.dispatchEvent(tab);
+        expect(tab.defaultPrevented).toBe(true);
+        expect(document.activeElement).toBe(controls[0]);
+
+        const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+        controls[0].dispatchEvent(esc);
+        flushSync();
+
+        expect(updates.dialogOpen).toBe(false);
+        unmount(dialog);
+        dialog = null;
+        flushSync();
+
+        expect(dialogHost.querySelector('.upd-modal')).toBeNull();
+        expect(document.activeElement).toBe(trigger);
+        expect(windowEsc).not.toHaveBeenCalled();
+      } finally {
+        window.removeEventListener('keydown', onWindowKey);
+        if (dialog) unmount(dialog);
+        unmount(btn);
+        target.remove();
+      }
+    });
+  }
 });

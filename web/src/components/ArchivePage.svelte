@@ -389,7 +389,7 @@
     font-weight: 600;
   }
   /* Narrow screens: same pieces, stacked under the title. */
-  @media (max-width: 700px) {
+  @media (max-width: 760px) {
     .arch-row {
       grid-template-columns: 18px minmax(0, 1fr);
     }

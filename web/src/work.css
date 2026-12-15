@@ -684,8 +684,6 @@ a.work-tile:hover {
   .work-cols {
     grid-template-columns: minmax(0, 1fr);
   }
-}
-@media (max-width: 860px) {
   .work-page {
     padding: 14px 12px 40px;
   }
@@ -696,6 +694,8 @@ a.work-tile:hover {
   .work-list {
     display: none;
   }
+}
+@media (max-width: 760px) {
   .palette {
     top: max(12px, env(safe-area-inset-top));
     max-height: calc(100dvh - 24px);

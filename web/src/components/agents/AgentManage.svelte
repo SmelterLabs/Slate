@@ -247,7 +247,7 @@
   .danger-link {
     color: var(--danger-ink);
   }
-  @media (max-width: 700px) {
+  @media (max-width: 760px) {
     .manage {
       grid-template-columns: minmax(0, 1fr);
     }
