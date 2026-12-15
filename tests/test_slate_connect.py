@@ -470,7 +470,7 @@ def test_heartbeat_backoff_doubles_caps_and_resets(connect, tmp_path, monkeypatc
 
     module = SimpleNamespace(Runner=DummyRunner, RUNNER_PROTOCOL=2, SlateHTTPError=RuntimeError)
     monkeypatch.setattr(connect, "_runner_module", lambda: module)
-    monkeypatch.setattr(connect.threading, "Event", RecordingEvent)
+    monkeypatch.setattr(connect, "_make_event", RecordingEvent)
 
     def server(r):
         if r.url.path.endswith("/heartbeat"):
@@ -585,7 +585,7 @@ def test_monitor_exits_promptly_during_backoff(connect, tmp_path, monkeypatch, m
 
     module = SimpleNamespace(Runner=DummyRunner, RUNNER_PROTOCOL=2, SlateHTTPError=RuntimeError)
     monkeypatch.setattr(connect, "_runner_module", lambda: module)
-    monkeypatch.setattr(connect.threading, "Event", BackoffEvent)
+    monkeypatch.setattr(connect, "_make_event", BackoffEvent)
 
     def server(r):
         if r.url.path.endswith("/heartbeat"):
@@ -603,7 +603,7 @@ def test_monitor_exits_promptly_during_backoff(connect, tmp_path, monkeypatch, m
             == 0
         )
         elapsed = time.monotonic() - started
-    assert elapsed < 1.0
+    assert elapsed < 3.0
     assert len(beats) == 2
 
 

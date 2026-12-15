@@ -39,6 +39,7 @@ import httpx
 
 VERSION = "1"
 HEARTBEAT_SECONDS = 30
+_make_event = threading.Event
 NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\Z")
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 ADAPTERS = {"hermes-gateway": "hermes/run_task.py", "hermes-cli": "hermes/run_task_cli.py"}
@@ -650,7 +651,7 @@ def run_local(directory: Path, *, client, once: bool = False, item: str | None =
         cwd=config["cwd"],
         log=lambda message: None,
     )  # never forward raw remote/runtime diagnostics
-    stop = threading.Event()
+    stop = _make_event()
     failed = threading.Event()
     stopping_lock = threading.RLock()
     stopper = None
@@ -681,6 +682,7 @@ def run_local(directory: Path, *, client, once: bool = False, item: str | None =
     def monitor():
         delay = HEARTBEAT_SECONDS
         retry_delay = min(HEARTBEAT_SECONDS, 5.0)
+        retrying = False
         while not stop.wait(delay):
             try:
                 beat()
@@ -689,9 +691,16 @@ def run_local(directory: Path, *, client, once: bool = False, item: str | None =
                     failed.set()
                     request_stop()
                     return
+                if not retrying:
+                    print(
+                        "Warning: Slate connection heartbeat temporarily unavailable; retrying.",
+                        file=sys.stderr,
+                    )
+                    retrying = True
                 delay = retry_delay
                 retry_delay = min(HEARTBEAT_SECONDS, retry_delay * 2)
             else:
+                retrying = False
                 delay = HEARTBEAT_SECONDS
                 retry_delay = min(HEARTBEAT_SECONDS, 5.0)
 
