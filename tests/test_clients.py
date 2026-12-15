@@ -859,3 +859,77 @@ def test_runner_stops_asking_a_server_that_has_no_live_activity(client, make_acc
     runner.activity("item1", ["two"])
     runner.activity("chat:general", ["never for a chat turn"])
     assert calls == ["/work/item1/activity"]
+
+
+def test_runner_keeps_activity_and_approval_enabled_after_item_404(client, make_account, tmp_path):
+    from slate_runner import SlateHTTPError
+
+    _, h = make_account("agent")
+    runner = _runner(client, h, tmp_path)
+    calls: list[str] = []
+    errors = iter(
+        [
+            SlateHTTPError(404, "item abc not found"),
+            SlateHTTPError(404, ""),
+            SlateHTTPError(404, None),
+            SlateHTTPError(404, {"error": "Not Found"}),
+            SlateHTTPError(404, "<html>404 Not Found</html>"),
+        ]
+    )
+
+    def call(method, path, body=None):
+        calls.append(path)
+        err = next(errors, None)
+        if err is not None:
+            raise err
+        return {"ok": True}
+
+    runner.call = call
+    for i in range(6):
+        runner.activity(f"item{i}", ["working"])
+    assert len(calls) == 6
+    assert runner._no_activity is False
+
+    calls.clear()
+    errors = iter(
+        [
+            SlateHTTPError(404, "item abc not found"),
+            SlateHTTPError(404, ""),
+            SlateHTTPError(404, None),
+            SlateHTTPError(404, ["Not Found"]),
+            SlateHTTPError(404, "<html>404 Not Found</html>"),
+        ]
+    )
+    for i in range(6):
+        runner.approval(f"item{i}", {"id": f"apr{i}", "question": "Proceed?"})
+    assert len(calls) == 6
+    assert runner._no_approval is False
+
+
+def test_runner_disables_activity_and_approval_on_missing_route(client, make_account, tmp_path):
+    from slate_runner import SlateHTTPError
+
+    _, h = make_account("agent")
+    for status, detail in [
+        (404, "Not Found"),
+        (404, " not found \n"),
+        (405, "Method Not Allowed"),
+    ]:
+        runner = _runner(client, h, tmp_path)
+        calls: list[str] = []
+
+        def call(method, path, body=None, *, _status=status, _detail=detail, _calls=calls):
+            _calls.append(path)
+            raise SlateHTTPError(_status, _detail)
+
+        runner.call = call
+        runner.activity("item1", ["one"])
+        runner.activity("item2", ["two"])
+        assert calls == ["/work/item1/activity"]
+        assert runner._no_activity is True
+
+        calls.clear()
+        runner.approval("item1", {"id": "apr1", "question": "Proceed?"})
+        runner.approval("item2", {"id": "apr2", "question": "Proceed?"})
+        assert calls == ["/work/item1/approval"]
+        assert runner._no_approval is True
