@@ -260,3 +260,153 @@ def test_updates_apply_calls_updater_helper(
     assert seen["auth"] == "Bearer secret-token-123"
     assert seen["path"] == "/update"
     assert '"v0.2.0"' in str(seen["body"])
+
+
+def test_updates_poll_respects_disabled_flag(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from slate import db
+    from slate.models import utcnow
+
+    _bootstrap(client)
+    monkeypatch.setattr(settings, "update_check_enabled", False)
+    called = False
+
+    def fail_client(*args, **kwargs):  # noqa: ANN002, ANN003
+        nonlocal called
+        called = True
+        raise AssertionError("should not contact GitHub when update checks are disabled")
+
+    monkeypatch.setattr(updates.httpx, "Client", fail_client)
+    with db.SessionLocal() as session:
+        assert updates.poll(session, utcnow()) is None
+    assert called is False
+
+
+def test_updates_poll_caches_and_broadcasts_live_event(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from slate import db
+    from slate.models import utcnow
+    from slate.service.bus import bus
+
+    _bootstrap(client)
+    assert 900 <= updates.CACHE_TTL_SECONDS <= 1800
+    monkeypatch.setattr(settings, "update_check_enabled", True)
+
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            200,
+            json={
+                "tag_name": "v9.9.9",
+                "name": "Slate 9.9.9",
+                "body": "Live update test",
+                "html_url": "https://github.com/SmelterLabs/Slate/releases/tag/v9.9.9",
+                "published_at": "2026-12-15T12:00:00Z",
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    orig_client = httpx.Client
+    monkeypatch.setattr(
+        updates.httpx,
+        "Client",
+        lambda *a, **kw: orig_client(*a, **{**kw, "transport": transport}),
+    )
+
+    published: list[dict[str, object]] = []
+    monkeypatch.setattr(bus, "publish_live", published.append)
+
+    with db.SessionLocal() as session:
+        first = updates.poll(session, utcnow())
+    assert first == {"available": True, "latest_version": "v9.9.9"}
+    assert calls == 1
+    assert len(published) == 1
+    assert published[0]["type"] == "updates.available"
+    assert published[0]["after"]["available"] is True  # type: ignore[index]
+    assert published[0]["after"]["latest_version"] == "v9.9.9"  # type: ignore[index]
+
+    # A second tick within the cache TTL skips GitHub and does not re-broadcast.
+    with db.SessionLocal() as session:
+        second = updates.poll(session, utcnow())
+    assert second is None
+    assert calls == 1
+    assert len(published) == 1
+
+
+def test_updates_poll_backs_off_on_github_error(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from slate import db
+    from slate.models import utcnow
+
+    _bootstrap(client)
+    monkeypatch.setattr(settings, "update_check_enabled", True)
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(403, json={"message": "API rate limit exceeded"})
+
+    transport = httpx.MockTransport(handler)
+    orig_client = httpx.Client
+    monkeypatch.setattr(
+        updates.httpx,
+        "Client",
+        lambda *a, **kw: orig_client(*a, **{**kw, "transport": transport}),
+    )
+
+    with db.SessionLocal() as session:
+        first = updates.poll(session, utcnow())
+    assert first is not None and "error" in first
+    assert calls == 1
+
+    # Next tick within TTL does not hammer GitHub.
+    with db.SessionLocal() as session:
+        second = updates.poll(session, utcnow())
+    assert second is None
+    assert calls == 1
+
+
+def test_updates_live_event_only_reaches_admins(client: TestClient) -> None:
+    from sqlalchemy import select
+
+    from slate import db
+    from slate.models import Account, Token
+    from slate.service import access
+
+    admin = _bootstrap(client)
+    _create_member(client, admin, handle="sam")
+    guest_acc = client.post(
+        "/api/v1/accounts",
+        json={"handle": "guest1", "display_name": "Guest", "kind": "person", "role": "guest"},
+        headers=admin,
+    )
+    assert guest_acc.status_code == 201, guest_acc.text
+    client.post(
+        f"/api/v1/accounts/{guest_acc.json()['id']}/tokens",
+        json={"label": "g", "scopes": ["read"]},
+        headers=admin,
+    )
+
+    payload = {
+        "type": "updates.available",
+        "at": "2026-12-15T12:00:00Z",
+        "after": {"available": True, "latest_version": "v9.9.9"},
+    }
+
+    with db.SessionLocal() as session:
+        for handle, expected in [("alex", True), ("sam", False), ("guest1", False)]:
+            acc = session.scalar(select(Account).where(Account.handle == handle))
+            assert acc is not None
+            tok = session.scalar(select(Token).where(Token.account_id == acc.id))
+            assert tok is not None
+            gate = access.EventGate(acc.id, tok.id)
+            gate.load(session)
+            projected = gate.project(session, payload)
+            assert (projected is not None) is expected, f"wrong gate result for {handle}"

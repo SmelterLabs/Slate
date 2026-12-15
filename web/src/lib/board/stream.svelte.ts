@@ -13,6 +13,7 @@ import { applyEvent } from '../reducer';
 import { dotsChangedBy } from '../commentdots';
 import { applyLook } from '../theme';
 import { liveActivity } from '../liveactivity.svelte';
+import { updates } from '../updates.svelte';
 import { clearDrafts } from '../drafts';
 import type { Me, Prefs, SlateEvent } from '../types';
 import { COOKIE_SESSION, inviteSecretFrom } from '../collaboration';
@@ -108,6 +109,7 @@ export class BoardStream extends BoardLoad {
     this.runRequested = {};
     agents.resetRoster();
     liveActivity.reset();
+    updates.reset();
   }
 
   // --- lifecycle ----------------------------------------------------------------------------
@@ -331,6 +333,11 @@ export class BoardStream extends BoardLoad {
       liveActivity.take(ev);
       return;
     }
+    // Not a stored event: the server's periodic update check found a newer build for admins.
+    if (ev.type === 'updates.available') {
+      updates.takeEvent(ev);
+      return;
+    }
     if (!ev.id || ev.id <= this.lastEventId) return;
     this.lastEventId = ev.id;
     if (this.#buffer) this.#buffer.push(ev);
@@ -394,6 +401,9 @@ export class BoardStream extends BoardLoad {
     if (ev.type === 'settings.changed' && ev.field === 'ai.config' && this.me) {
       const next = (ev.after as { active?: boolean } | null)?.active;
       if (typeof next === 'boolean') this.me.ai_add = next;
+    }
+    if (ev.type === 'settings.changed' && ev.field === 'updates.channel' && this.canManage) {
+      void updates.load(true);
     }
     // A share, role or privacy change about this account: what the board may show changed.
     if (affectsMyAccess(ev, this.me)) {

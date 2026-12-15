@@ -74,6 +74,7 @@ POLLERS: dict[str, tuple[str, timedelta]] = {
     "doc_turns": ("Agent doc turns", timedelta(minutes=1)),
     "sessions": ("Guest session expiry notices", timedelta(minutes=1)),
     "chat_uploads": ("Unsent chat upload sweep", timedelta(minutes=1)),
+    "updates": ("Update checks", timedelta(minutes=20)),
 }
 ENGINES: dict[str, str] = {
     "scheduler": "Scheduler",
@@ -132,6 +133,8 @@ def _configured(session: Session, key: str) -> str | None:
         return "the scheduler is off (SLATE_SCHEDULER_ENABLED=false)"
     if key == "trash" and settings.trash_days <= 0:
         return "the trash is kept until emptied (SLATE_TRASH_DAYS=0)"
+    if key == "updates" and not settings.update_check_enabled:
+        return "update checks are off (SLATE_UPDATE_CHECK_ENABLED=false)"
     return None
 
 

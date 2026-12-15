@@ -6,8 +6,11 @@ workspace's chosen channel (`updates.channel` in `workspace_settings`):
 - `stable` (default): checks the latest GitHub Release (`vX.Y.Z`) of `SLATE_UPDATE_REPO`.
 - `main`: checks the tip commit of `main` on `SLATE_UPDATE_REPO`.
 
-Checks are cached in memory for `CACHE_TTL_SECONDS` (6 hours) and can be disabled entirely with
-`SLATE_UPDATE_CHECK_ENABLED=false` for air-gapped installs.
+Checks are cached in memory for `CACHE_TTL_SECONDS` (20 minutes) and can be disabled entirely with
+`SLATE_UPDATE_CHECK_ENABLED=false` for air-gapped installs. The in-process scheduler calls `poll()`
+on its tick loop; whenever a fresh check finds a change in update availability, it broadcasts an
+id-less `updates.available` message on the live SSE bus so open admin boards surface the update
+without reloading or visiting Settings.
 
 When a host-side updater helper (`scripts/slate_updater.py`, installed by `deploy/server/deploy.sh`)
 is configured via `SLATE_UPDATER_URL` and `SLATE_UPDATER_TOKEN`, an owner or admin person can
@@ -27,9 +30,10 @@ import httpx
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from slate import __version__, build
+from slate import __version__, build, db
 from slate.models import WorkLease, WorkspaceSetting, utcnow
 from slate.service import access
+from slate.service.bus import bus
 from slate.service.core import Actor, apply_change
 from slate.service.errors import Invalid, Unavailable
 from slate.settings import settings
@@ -37,7 +41,8 @@ from slate.settings import settings
 CHANNEL_KEY = "updates.channel"
 CHANNELS: tuple[Literal["stable", "main"], ...] = ("stable", "main")
 DEFAULT_CHANNEL: Literal["stable", "main"] = "stable"
-CACHE_TTL_SECONDS = 6 * 3600
+EVENT_TYPE = "updates.available"
+CACHE_TTL_SECONDS = 20 * 60
 GITHUB_TIMEOUT = 8.0
 UPDATER_TIMEOUT = 5.0
 NOTES_MAX_CHARS = 4000
@@ -47,12 +52,17 @@ _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 _cache_lock = threading.Lock()
 _cache: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+_last_poll_at: dict[tuple[str, str], float] = {}
+_last_announced: tuple[str, bool, str | None, int | None] | None = None
 
 
 def clear_cache() -> None:
     """Drop all cached update checks (used on channel change and in tests)."""
+    global _last_announced
     with _cache_lock:
         _cache.clear()
+        _last_poll_at.clear()
+        _last_announced = None
 
 
 def active_run_count(session: Session) -> int:
@@ -325,6 +335,7 @@ def status(
     configured = _updater_configured()
 
     remote: dict[str, Any] = {}
+    fetched = False
     if enabled:
         key = (repo, ch)
         now = time.monotonic()
@@ -334,7 +345,8 @@ def status(
             remote = entry[1]
         else:
             remote = _fetch_github(repo, ch, current_commit=current_commit)
-            # Cache clean responses for 6 hours; do not cache transient errors so retry works.
+            fetched = True
+            # Cache clean responses for CACHE_TTL_SECONDS; skip errors so retries work.
             if not remote.get("error"):
                 with _cache_lock:
                     _cache[key] = (now, remote)
@@ -355,7 +367,7 @@ def status(
 
     updater_state = _fetch_updater_status() if include_updater else None
 
-    return {
+    result = {
         "enabled": enabled,
         "channel": ch,
         "current_version": current_version,
@@ -378,6 +390,61 @@ def status(
         "target_ref": target_ref,
         "manual_command": _manual_command(ch, target_ref),
     }
+    if fetched and enabled and not remote.get("error"):
+        _publish_if_changed(result)
+    return result
+
+
+def _publish_if_changed(data: dict[str, Any]) -> bool:
+    """Broadcast `updates.available` on the live SSE bus when availability or target changes."""
+    global _last_announced
+    sig = (
+        str(data["channel"]),
+        bool(data["available"]),
+        data.get("latest_version"),
+        data.get("commits_behind"),
+    )
+    with _cache_lock:
+        prev = _last_announced
+        if prev == sig:
+            return False
+        _last_announced = sig
+    if prev is None and not data["available"]:
+        return False
+    bus.publish_live(
+        {
+            "type": EVENT_TYPE,
+            "at": utcnow().isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            "after": data,
+        }
+    )
+    return True
+
+
+def poll(session: Session, now: datetime) -> dict[str, Any] | None:
+    """Scheduler hook: refresh GitHub update status when the cache TTL expires and notify live
+    admin boards when availability changes. Returns None when skipped (disabled or fresh)."""
+    del now
+    if not settings.update_check_enabled:
+        return None
+    ch = channel(session)
+    repo = settings.update_repo.strip() or "SmelterLabs/Slate"
+    key = (repo, ch)
+    now_mono = time.monotonic()
+    with _cache_lock:
+        entry = _cache.get(key)
+        last_try = _last_poll_at.get(key)
+        if entry is not None and (now_mono - entry[0]) < CACHE_TTL_SECONDS:
+            return None
+        if last_try is not None and (now_mono - last_try) < CACHE_TTL_SECONDS:
+            return None
+        _last_poll_at[key] = now_mono
+    active = active_run_count(session)
+    db.release(session)
+    data = status(ch, force=False, include_updater=False, active_runs=active)
+    if data.get("error"):
+        return {"error": data["error"]}
+    return {"available": data["available"], "latest_version": data["latest_version"]}
 
 
 def apply_update(ch: Literal["stable", "main"], target_ref: str | None = None) -> dict[str, Any]:

@@ -3,7 +3,7 @@
     hooks = [recurrences.materialize, due.run_due_checks, reminders.fire_reminders,
              attention.escalate, reminders.send_digests, trash.purge_expired, work.expire_leases,
              EXPIRE_CHAT, EXPIRE_DOC, sessions.notify_expiring,
-             chat_files.sweep_unsent]
+             chat_files.sweep_unsent, updates.poll]
     last_tick_at                          # UTC time of the last finished tick (for /healthz)
     POLLERS                               # each hook's key on the Health page
 
@@ -52,6 +52,7 @@ from slate.service import (
     sessions,
     trash,
     turns,
+    updates,
     work,
 )
 from slate.settings import settings
@@ -75,6 +76,7 @@ hooks: list[Hook] = [
     EXPIRE_DOC,
     sessions.notify_expiring,
     chat_files.sweep_unsent,
+    updates.poll,
 ]
 # Hook -> its key on the Health page (service/health.py POLLERS has the labels).
 POLLERS: dict[Hook, str] = {
@@ -89,6 +91,7 @@ POLLERS: dict[Hook, str] = {
     EXPIRE_DOC: "doc_turns",
     sessions.notify_expiring: "sessions",
     chat_files.sweep_unsent: "chat_uploads",
+    updates.poll: "updates",
 }
 last_tick_at: datetime | None = None
 _task: asyncio.Task | None = None

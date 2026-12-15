@@ -83,6 +83,8 @@ describe('UpdateButton', () => {
           mode === 'desktop' ? '.upd-pill' : '.upd-trigger-icon',
         )!;
         expect(trigger).not.toBeNull();
+        expect(trigger.querySelector('.upd-dot')).not.toBeNull();
+        expect(trigger.textContent?.trim()).toBe(mode === 'desktop' ? 'Update v0.3.0' : 'Update');
         trigger.focus();
         trigger.click();
         flushSync();
@@ -127,4 +129,29 @@ describe('UpdateButton', () => {
       }
     });
   }
+
+  it('stays hidden when up to date or when the signed-in user is not an admin', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    updates.status = { ...status, available: false };
+    const btn = mount(UpdateButton, { target: host, props: { mode: 'desktop' } });
+    try {
+      flushSync();
+      expect(host.querySelector('button')).toBeNull();
+
+      updates.status = status;
+      board.me = {
+        account: { id: 'm1', handle: 'sam', display_name: 'Sam', kind: 'person', role: 'member' },
+        token_id: 'T2',
+        scopes: ['read', 'write'],
+        prefs: {},
+        access: { all: false, level: 'edit', manage: false, general: true, sections: {}, lists: {} },
+      };
+      flushSync();
+      expect(host.querySelector('button')).toBeNull();
+    } finally {
+      unmount(btn);
+      host.remove();
+    }
+  });
 });
