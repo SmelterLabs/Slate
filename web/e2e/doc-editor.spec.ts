@@ -112,3 +112,54 @@ test('table columns fit their words on a PC and a phone', async ({ browser }) =>
     await context.close();
   }
 });
+
+test('Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z undo and redo formatting, slash commands, and plain-text paste', async ({ page }) => {
+  const doc = await open(page, '## Stages\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\nPlain words here');
+  const editor = page.getByRole('textbox', { name: 'Page text', exact: true });
+
+  // 1. Toolbar formatting (Bold) undo and redo.
+  await page.getByText('Plain words here').click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Shift+Home');
+  await page.getByRole('toolbar', { name: 'Formatting' }).getByRole('button', { name: 'B', exact: true }).click();
+  await expect(editor.locator('strong', { hasText: 'Plain words here' })).toBeVisible();
+
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(editor.locator('strong', { hasText: 'Plain words here' })).toHaveCount(0);
+  await expect.poll(saved(doc.id)).toContain('Plain words here');
+  expect(await saved(doc.id)()).not.toContain('**Plain words here**');
+
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(editor.locator('strong', { hasText: 'Plain words here' })).toBeVisible();
+  await expect.poll(saved(doc.id)).toContain('**Plain words here**');
+
+  // 2. Slash command (/check) undo and redo.
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await editor.pressSequentially('/check');
+  await expect(page.getByRole('listbox', { name: 'Insert' })).toBeVisible();
+  await page.keyboard.press('Enter');
+  await expect(editor.locator('li.md-li-check input[type="checkbox"]')).toHaveCount(1);
+
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(editor.locator('li.md-li-check input[type="checkbox"]')).toHaveCount(0);
+
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(editor.locator('li.md-li-check input[type="checkbox"]')).toHaveCount(1);
+
+  // 3. Plain-text paste undo and redo.
+  await editor.evaluate((el) => {
+    const dt = new DataTransfer();
+    dt.setData('text/plain', 'Pasted line');
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  await expect(editor).toContainText('Pasted line');
+  await expect.poll(saved(doc.id)).toContain('- [ ] Pasted line');
+
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(editor).not.toContainText('Pasted line');
+
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(editor).toContainText('Pasted line');
+  await expect.poll(saved(doc.id)).toContain('- [ ] Pasted line');
+});

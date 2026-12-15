@@ -11,7 +11,27 @@
   // toolbar does the same on a phone and a PC.
   import { mount, onDestroy, tick, unmount } from 'svelte';
   import { statusColor } from '../../lib/activity';
-  import { renderDoc, escape, type Block, type DocCtx } from '../../lib/docmd';
+  import { renderDoc, type Block, type DocCtx } from '../../lib/docmd';
+  import {
+    applyLinkRange,
+    caretPastCheckbox,
+    deleteRange,
+    EditHistory,
+    exitChecklistItem,
+    getSelectionOffsets,
+    indentListItem,
+    insertPageLinkRange,
+    insertText,
+    outdentListItem,
+    restoreSelectionOffsets,
+    splitParagraph,
+    toggleChecklist,
+    toggleHeading,
+    toggleInlineMark,
+    toggleList,
+    toggleQuote,
+    type Snapshot,
+  } from '../../lib/docedit';
   import { matchCommands, occurrenceAt, taskIdFromLink, TABLE_BLOCK, titleFrom, topOf, type SlashCommand } from '../../lib/docs';
   import { docs } from '../../lib/docs.svelte';
   import { post } from '../../lib/api';
@@ -168,7 +188,46 @@
     empty = !!ed && !ed.textContent?.trim() && !ed.querySelector('img, hr, table, .embed-row, input');
   }
 
-  function draw() {
+  const history = new EditHistory();
+  let batching = false;
+
+  /** Capture a clean DOM + selection snapshot (leaving live TaskEmbed mounts empty for remounting). */
+  function snapshot(): Snapshot {
+    if (!ed) return { html: '', selection: null };
+    const clone = ed.cloneNode(true) as HTMLElement;
+    for (const row of clone.querySelectorAll<HTMLElement>('.embed-row[data-task]')) row.textContent = '';
+    return { html: clone.innerHTML, selection: getSelectionOffsets(ed) };
+  }
+
+  function applySnapshot(snap: Snapshot) {
+    if (!ed) return;
+    for (const m of embeds) void unmount(m);
+    embeds = [];
+    ed.innerHTML = snap.html;
+    for (const row of ed.querySelectorAll<HTMLElement>('.embed-row[data-task]')) {
+      row.textContent = '';
+      embeds.push(mount(TaskEmbed, { target: row, props: { id: row.dataset.task! } }));
+    }
+    loadImages();
+    updateEmpty();
+    if (snap.selection) restoreSelectionOffsets(ed, snap.selection);
+    sync();
+    updateSlash();
+  }
+
+  function performUndo() {
+    if (!ed) return;
+    const snap = history.undo();
+    if (snap) applySnapshot(snap);
+  }
+
+  function performRedo() {
+    if (!ed) return;
+    const snap = history.redo();
+    if (snap) applySnapshot(snap);
+  }
+
+  function draw(resetHistory = true) {
     if (!ed) return;
     const caret = focused ? caretOffset() : null;
     for (const m of embeds) void unmount(m);
@@ -182,6 +241,7 @@
     loadImages();
     updateEmpty();
     if (caret !== null) placeCaret(caret);
+    if (resetHistory) history.reset(snapshot());
   }
 
   // Draw when the page changes from outside (an agent, another device, a restore) and, while
@@ -256,94 +316,60 @@
     else placeCaret(Number.MAX_SAFE_INTEGER);
   }
 
-  /** After the browser splits a checklist entry, keep the caret after the new entry's box. */
+  /** After a checklist entry is created or split, keep the caret after the entry's box. */
   function caretPastBox() {
-    const sel = window.getSelection();
-    if (!sel?.rangeCount || !sel.isCollapsed) return;
-    const r = sel.getRangeAt(0);
-    const li = r.startContainer as HTMLElement;
-    if (li.nodeType === 1 && li.classList?.contains('md-li-check') && r.startOffset === 0) setCaret(li, 1);
+    if (ed) caretPastCheckbox(ed);
   }
 
   // --- toolbar ----------------------------------------------------------------------------
 
-  function exec(cmd: string, value?: string) {
-    document.execCommand(cmd, false, value);
-  }
-
   function run(fn: () => void) {
+    if (!ed) return;
     restore();
+    if (!batching) history.seal(snapshot());
     fn();
     sync();
+    if (!batching) history.record(snapshot());
+  }
+
+  function batch(fn: () => void) {
+    if (!ed) return;
+    restore();
+    history.seal(snapshot());
+    batching = true;
+    try {
+      fn();
+    } finally {
+      batching = false;
+    }
+    history.record(snapshot());
   }
 
   function heading(tag: 'h1' | 'h2' | 'h3') {
-    run(() => exec('formatBlock', block()?.tagName.toLowerCase() === tag ? 'p' : tag));
+    run(() => toggleHeading(ed!, tag));
   }
 
   function inlineCode() {
-    run(() => {
-      const code = at('code');
-      if (code && !code.closest('pre')) {
-        code.replaceWith(...Array.from(code.childNodes));
-        return;
-      }
-      const picked = window.getSelection()?.toString() ?? '';
-      exec('insertHTML', `<code>${escape(picked || 'code')}</code>`);
-    });
+    run(() => toggleInlineMark(ed!, 'code'));
   }
 
   function list(kind: 'ul' | 'ol') {
-    run(() => {
-      const ul = at<HTMLElement>('ul, ol');
-      if (ul?.classList.contains('checks') && kind === 'ul') {
-        ul.classList.remove('checks');
-        for (const box of ul.querySelectorAll('input')) box.remove();
-        return;
-      }
-      exec(kind === 'ul' ? 'insertUnorderedList' : 'insertOrderedList');
-    });
+    run(() => toggleList(ed!, kind));
   }
 
   function checklist() {
-    run(() => {
-      const ul = at<HTMLElement>('ul, ol');
-      if (ul?.classList.contains('checks')) {
-        for (const box of ul.querySelectorAll(':scope > li > input')) box.remove();
-        ul.classList.remove('checks');
-        exec('insertUnorderedList');
-        return;
-      }
-      if (!ul || ul.tagName !== 'UL') exec('insertUnorderedList');
-      at<HTMLElement>('ul')?.classList.add('checks');
-      normalizeChecklists(ed!);
-      caretPastBox();
-    });
+    run(() => toggleChecklist(ed!));
   }
 
   function quote(callout = false) {
-    run(() => {
-      const q = at<HTMLElement>('blockquote');
-      if (q) {
-        const p = document.createElement('p');
-        const hasBlocks = Array.from(q.children).some((c) => /^(P|DIV|H\d|UL|OL)$/.test(c.tagName));
-        if (hasBlocks) q.replaceWith(...Array.from(q.childNodes));
-        else {
-          p.append(...Array.from(q.childNodes));
-          q.replaceWith(p);
-          setCaret(p, p.childNodes.length);
-        }
-        return;
-      }
-      exec('formatBlock', 'blockquote');
-      if (callout) exec('insertText', '💡 ');
-    });
+    run(() => toggleQuote(ed!, callout));
   }
 
   /** Put new blocks (written as Markdown) after the block that holds the caret. */
   function insertBlocks(md: string, then?: (added: HTMLElement[]) => void) {
     if (!ed) return;
     restore();
+    if (!batching) history.seal(snapshot());
     const tmp = document.createElement('div');
     drawEditor(tmp, renderDoc(md, ctx, { split: true }));
     const added = Array.from(tmp.children) as HTMLElement[];
@@ -356,9 +382,10 @@
     else ed.append(...added);
     sync();
     const needsDraw = added.some((el) => el.querySelector('img') || el.classList.contains('embed-row'));
-    if (needsDraw) draw();
+    if (needsDraw) draw(false);
     ensureTail();
     then?.(added);
+    if (!batching) history.record(snapshot());
   }
 
   function insertTable() {
@@ -388,7 +415,7 @@
 
   function insertDate() {
     const label = dateFormatter('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date());
-    run(() => exec('insertText', label));
+    run(() => insertText(ed!, label));
   }
 
   // --- links ------------------------------------------------------------------------------
@@ -415,16 +442,7 @@
       sel?.removeAllRanges();
       sel?.addRange(linkRange);
     }
-    run(() => {
-      const existing = at<HTMLAnchorElement>('a[href]');
-      if (!url) {
-        if (existing) existing.replaceWith(...Array.from(existing.childNodes));
-        return;
-      }
-      if (existing) existing.setAttribute('href', url);
-      else if (window.getSelection()?.isCollapsed) exec('insertHTML', `<a href="${escape(url)}">${escape(raw.trim())}</a>`);
-      else exec('createLink', url);
-    });
+    run(() => applyLinkRange(ed!, url, raw.trim()));
   }
 
   // --- slash menu -------------------------------------------------------------------------
@@ -459,18 +477,17 @@
   /** Remove what was typed on this line before the caret ("/tab", "# "). */
   function clearTyped() {
     const hit = beforeCaret();
-    if (!hit) return;
-    const sel = window.getSelection();
-    sel?.removeAllRanges();
-    sel?.addRange(hit.range);
-    exec('delete');
+    if (!hit || !ed) return;
+    deleteRange(ed, hit.range);
   }
 
   function runSlash(cmd: SlashCommand) {
     slash = null;
-    clearTyped();
-    sync();
-    command(cmd.id);
+    batch(() => {
+      clearTyped();
+      sync();
+      command(cmd.id);
+    });
   }
 
   function command(id: string) {
@@ -522,8 +539,10 @@
     const hit = beforeCaret();
     const id = hit ? SHORTCUTS[hit.text] : undefined;
     if (!id || (b.textContent ?? '').replace(/ /g, ' ') !== hit!.text) return false;
-    clearTyped();
-    command(id);
+    batch(() => {
+      clearTyped();
+      command(id);
+    });
     return true;
   }
 
@@ -542,7 +561,7 @@
   );
 
   function insertPageLink(id: string, title: string) {
-    run(() => exec('insertHTML', `<a class="doc-link" href="#/docs/${id}" data-doc="${id}" contenteditable="false">${escape(title)}</a>&nbsp;`));
+    run(() => insertPageLinkRange(ed!, id, title));
   }
 
   async function newSubpage() {
@@ -652,15 +671,22 @@
     } else if (mod && key === 's') {
       e.preventDefault();
       void docs.flush();
+    } else if (mod && key === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) performRedo();
+      else performUndo();
+    } else if (mod && !e.shiftKey && key === 'y') {
+      e.preventDefault();
+      performRedo();
     } else if (mod && key === 'b') {
       e.preventDefault();
-      run(() => exec('bold'));
+      run(() => toggleInlineMark(ed!, 'bold'));
     } else if (mod && key === 'i') {
       e.preventDefault();
-      run(() => exec('italic'));
+      run(() => toggleInlineMark(ed!, 'italic'));
     } else if (mod && e.shiftKey && key === 'x') {
       e.preventDefault();
-      run(() => exec('strikeThrough'));
+      run(() => toggleInlineMark(ed!, 'strikeThrough'));
     } else if (mod && key === 'k') {
       e.preventDefault();
       e.stopPropagation();
@@ -680,39 +706,35 @@
           window.getSelection()?.removeAllRanges();
           window.getSelection()?.addRange(r);
         }
-      } else if (at('li')) run(() => exec(e.shiftKey ? 'outdent' : 'indent'));
-    } else if (e.key === 'Enter' && !e.shiftKey) {
-      if (at('pre')) {
-        e.preventDefault();
-        run(() => exec('insertLineBreak'));
-        return;
-      }
-      const li = at<HTMLElement>('li.md-li-check');
-      if (li && !li.textContent?.trim()) {
-        // Enter on an empty checklist entry ends the checklist.
-        e.preventDefault();
-        run(() => {
-          for (const box of li.querySelectorAll('input')) box.remove();
-          li.classList.remove('md-li-check', 'ticked');
-          exec('insertUnorderedList');
-        });
-      }
+      } else if (at('li')) run(() => (e.shiftKey ? outdentListItem(ed!) : indentListItem(ed!)));
+    } else if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      run(() => splitParagraph(ed!));
     } else if (e.key === 'Backspace') {
       const li = at<HTMLElement>('li.md-li-check');
       const hit = beforeCaret();
       if (li && hit && !hit.text) {
         // Backspace at the start of a checklist entry makes it a plain line.
         e.preventDefault();
-        run(() => {
-          for (const box of li.querySelectorAll('input')) box.remove();
-          li.classList.remove('md-li-check', 'ticked');
-          exec('insertUnorderedList');
-        });
+        run(() => exitChecklistItem(ed!, li));
       }
     }
   }
 
   let pasted = false;
+
+  function onBeforeInput(e: InputEvent) {
+    if (e.inputType === 'historyUndo') {
+      e.preventDefault();
+      performUndo();
+    } else if (e.inputType === 'historyRedo') {
+      e.preventDefault();
+      performRedo();
+    } else if (e.inputType === 'insertParagraph') {
+      e.preventDefault();
+      run(() => splitParagraph(ed!));
+    }
+  }
 
   function onInput(e: Event) {
     const ie = e as InputEvent;
@@ -722,8 +744,9 @@
     if (pasted) {
       // Pasted content shows the way the page stores it (only the formatting pages support).
       pasted = false;
-      draw();
+      draw(false);
     }
+    history.record(snapshot(), { coalesce: ie.inputType === 'insertText' || ie.inputType === 'deleteContentBackward' });
   }
 
   function paste(e: ClipboardEvent) {
@@ -743,7 +766,7 @@
     if (!e.clipboardData?.types.includes('text/html')) {
       // Plain text goes in as typed text, line breaks and all.
       e.preventDefault();
-      exec('insertText', plain);
+      run(() => insertText(ed!, plain));
       return;
     }
     pasted = true;
@@ -816,9 +839,9 @@
     <button title="Heading 2" onmousedown={mouse} onclick={() => heading('h2')}>H2</button>
     <button title="Heading 3" onmousedown={mouse} onclick={() => heading('h3')}>H3</button>
     <span class="sep"></span>
-    <button title="Bold (Ctrl+B)" onmousedown={mouse} onclick={() => run(() => exec('bold'))}><b>B</b></button>
-    <button title="Italic (Ctrl+I)" onmousedown={mouse} onclick={() => run(() => exec('italic'))}><i>I</i></button>
-    <button title="Strikethrough (Ctrl+Shift+X)" onmousedown={mouse} onclick={() => run(() => exec('strikeThrough'))}><s>S</s></button>
+    <button title="Bold (Ctrl+B)" onmousedown={mouse} onclick={() => run(() => toggleInlineMark(ed!, 'bold'))}><b>B</b></button>
+    <button title="Italic (Ctrl+I)" onmousedown={mouse} onclick={() => run(() => toggleInlineMark(ed!, 'italic'))}><i>I</i></button>
+    <button title="Strikethrough (Ctrl+Shift+X)" onmousedown={mouse} onclick={() => run(() => toggleInlineMark(ed!, 'strikeThrough'))}><s>S</s></button>
     <button title="Code" onmousedown={mouse} onclick={inlineCode}>&lt;/&gt;</button>
     <button title="Link (Ctrl+K)" onmousedown={mouse} onclick={openLinkForm}><Icon name="link" size={14} /></button>
     <span class="sep"></span>
@@ -855,10 +878,9 @@
     onpointerdown={() => (wasFocused = document.activeElement === ed)}
     onfocus={() => {
       focused = true;
-      document.execCommand('defaultParagraphSeparator', false, 'p');
-      document.execCommand('styleWithCSS', false, 'false');
     }}
     onblur={blur}
+    onbeforeinput={onBeforeInput}
     oninput={onInput}
     onkeydown={keys}
     onclick={click}
@@ -895,8 +917,8 @@
 
   {#if bubble && !taskForm && !linkForm}
     <div class="doc-bubble" style="left:{bubble.x}px;top:{bubble.y}px">
-      <button title="Bold" onmousedown={mouse} onclick={() => run(() => exec('bold'))}><b>B</b></button>
-      <button title="Italic" onmousedown={mouse} onclick={() => run(() => exec('italic'))}><i>I</i></button>
+      <button title="Bold" onmousedown={mouse} onclick={() => run(() => toggleInlineMark(ed!, 'bold'))}><b>B</b></button>
+      <button title="Italic" onmousedown={mouse} onclick={() => run(() => toggleInlineMark(ed!, 'italic'))}><i>I</i></button>
       <button title="Link" onmousedown={mouse} onclick={openLinkForm}><Icon name="link" size={13} /></button>
       <button onmousedown={mouse} onclick={() => openTaskForm(bubble!.text)}><Icon name="plus" size={13} /> Create task</button>
       <button
