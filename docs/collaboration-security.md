@@ -81,10 +81,11 @@ answers `kind: none` with a `message` naming the unindexed revision instead of p
   (`api/schemas.py`): a task's body and acceptance 200,000 characters, a comment 50,000, a page
   body 1,000,000, a split 100 children, `content_base64` a 25 MB file's length. The service then
   holds a page body to 500,000 characters (`doc_pages.MAX_BODY`, `docs/docs-and-files.md`).
-- **A request with no credential** (no bearer header, no `slate_session` cookie: bootstrap,
-  invitation accept, pairing exchange, a stranger) is capped at 64 KB
-  (`uploads.MAX_ANONYMOUS_BYTES`) before anything parses it; the credential itself is checked
-  later as always.
+- **A request with no verified credential** (bootstrap, invitation accept, pairing exchange, or a
+  stranger with missing, malformed or revoked credentials) is capped at 64 KB
+  (`uploads.MAX_ANONYMOUS_BYTES`) before anything parses it; `BodyLimit` verifies the bearer token
+  or `slate_session` cookie lazily (without touching `last_used_at`) only once a declared or
+  streamed body exceeds 64 KB.
 - **Stored files per account** (attachments, doc files and revisions, chat files, summed by
   `uploaded_by`) are capped at `SLATE_STORAGE_PER_ACCOUNT_BYTES` (default 2 GB, 0 = off) for
   members, guests and agents (`attachments.check_storage`, called by every upload); owners and

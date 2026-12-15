@@ -76,8 +76,8 @@ version for a connection-bound token), `GET /agent-connections?account_id=` (the
 `POST /agent-connections/{id}/heartbeat` (`check`: `connected`, `probe_passed`, `ready`, `runtime_unavailable` or
 `needs_setup`; `ready` needs an earlier `probe_passed` and the `probe` capability) and
 `DELETE /agent-connections/{id}` (revoke). `connections.view` derives the state the board shows: `waiting`,
-`connected`, `ready`, `offline` (no beat for `connections.STALE`, 120 s), `problem` or `revoked`;
-`web/src/lib/connections.ts` adds the board's `Code expired` for an unused code past its time.
+`expired`, `connected`, `ready`, `offline` (no beat for `connections.STALE`, 120 s), `problem` or `revoked`;
+`web/src/lib/connections.ts` also renders `Code expired` locally once an unused code passes its time.
 The local half is `clients/python/slate_connect.py` (`slate-connect connect|doctor|run|
 disconnect|list`): it stores each connection under an owner-only folder, reads the code from a
 private prompt or an owner-only `--code-file`, runs the probe only on `doctor --test`, and

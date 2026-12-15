@@ -1425,14 +1425,17 @@ def check_object(
             raise Forbidden("guests and list-limited tokens cannot create sections")
         return
     if isinstance(obj, List):
-        if field_name is None or field_name == "section_id":
-            sid = value if field_name == "section_id" else obj.section_id
-            if access.section_level(sid) < EDIT and access.list_level(obj.id) < EDIT:
+        if field_name is None:
+            if access.section_level(obj.section_id) < EDIT and access.list_level(obj.id) < EDIT:
                 raise _deny(EDIT, "add lists to this section")
-            if field_name is None:
-                return
+            return
         if access.list_level(obj.id) < EDIT:
             raise _deny(EDIT, "change this list")
+        if field_name == "section_id":
+            if access.section_level(obj.section_id) < EDIT:
+                raise _deny(EDIT, "move lists out of this section")
+            if access.section_level(value) < EDIT:
+                raise _deny(EDIT, "move lists into that section")
         return
     if isinstance(obj, Message | MessageFile | ChannelRead | ChatWake):
         if access.channel_level(obj.channel) < need:
@@ -2208,6 +2211,14 @@ def require_list_level(session: Session, list_id: str | None, need: int, what: s
 def require_admin(session: Session, what: str = "do this") -> None:
     if not is_admin(session):
         raise Forbidden(f"only an owner or admin can {what}")
+
+
+def require_admin_person(session: Session, actor: Any, what: str = "do this") -> None:
+    """Require an owner or admin *person* (not an agent, even on an admin token)."""
+    require_admin(session, what)
+    account = session.get(Account, actor.account_id)
+    if account is None or account.kind != AccountKind.person:
+        raise Forbidden(f"only an owner or admin person can {what}")
 
 
 __all__ = [

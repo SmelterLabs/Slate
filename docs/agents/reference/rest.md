@@ -2028,7 +2028,7 @@ Read whether an agent's finished card waits for a person's OK.
 
 Scope: `admin`
 
-Choose what an agent's `done` does (admin). With `hold`, the card stays open under a `review` flag marked `finished`, for the person who asked this turn, else the owner; that person closing the card is the OK. A status an agent sets directly is not held.
+Choose what an agent's `done` does (owner or admin person only: an agent may not change this, even on an admin token). With `hold`, the card stays open under a `review` flag marked `finished`, for the person who asked this turn, else the owner; that person closing the card is the OK. A status an agent sets directly is not held.
 
 - Body: `AgentDoneSetting`: `hold`\*
 - Returns: `200` [AgentDoneSetting](#agentdonesetting)
