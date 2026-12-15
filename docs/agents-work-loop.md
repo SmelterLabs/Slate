@@ -447,7 +447,11 @@ server records the settlement cursor in `item.work_finished.after.through`, adva
 described below.
 Every agent finish except `failed` and `release` resolves questions in that boundary with
 `reason: "answered"`. Those two outcomes leave the questions open. A failed finish leaves the
-original Asks and any messages seen mid-run pending for the next take. Human finishes also leave
+original Asks and any messages seen mid-run pending for the next take. Reconciled finishes
+(`reconcile`, a person's Clear of an expired lease, or system settlement of an ended lease)
+record `through: null`, `reconciled: true`, and `agent_id` (the ended lease holder) and never
+settle Asks; both `work._pending_asks` and the board also ignore `through` on reconciled events
+so historical rows do not hide open Asks. Human finishes also leave
 questions open. An agent taking an asked-only turn can finish `done` without completing the
 card. Questions outside the settlement boundary remain pending. The board uses the finish
 receipt to stop typing indicators and comment events to update question state.

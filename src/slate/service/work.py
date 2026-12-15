@@ -456,6 +456,7 @@ def _pending_asks(account_id: str) -> Any:
             Event.type == "item.work_finished",
             Event.item_id == Comment.item_id,
             Event.actor_id == account_id,
+            func.coalesce(Event.after_json["reconciled"].as_boolean(), False).is_(False),
         )
         .correlate(Comment)
         .scalar_subquery()
@@ -722,13 +723,37 @@ def _turn_start(session: Session, account_id: str, item_id: str) -> Event | None
         select(Event)
         .where(
             Event.item_id == item_id,
-            Event.actor_id == account_id,
-            Event.type.in_(["item.work_started", "item.work_finished"]),
+            or_(
+                and_(Event.type == "item.work_started", Event.actor_id == account_id),
+                and_(
+                    Event.type == "item.work_finished",
+                    or_(
+                        Event.actor_id == account_id,
+                        Event.after_json["agent_id"].as_string() == account_id,
+                    ),
+                ),
+            ),
         )
         .order_by(Event.id.desc())
         .limit(1)
     )
-    return last if last is not None and last.type == "item.work_started" else None
+    if last is None or last.type != "item.work_started":
+        return None
+    run_digest = (last.after_json or {}).get("run_digest")
+    if isinstance(run_digest, str) and run_digest:
+        closed = session.scalar(
+            select(Event.id)
+            .where(
+                Event.item_id == item_id,
+                Event.type == "item.work_finished",
+                Event.id > last.id,
+                Event.after_json["run_digest"].as_string() == run_digest,
+            )
+            .limit(1)
+        )
+        if closed is not None:
+            return None
+    return last
 
 
 def _is_assigned(session: Session, item_id: str, account_id: str) -> bool:
@@ -1829,14 +1854,14 @@ def _settle_ended(session: Session, cx: Any, item: Item, row: WorkLease, why: st
     nothing they can act on while keeping the card from whoever has it now. Records
     `item.work_finished` (reconciled, `runtime_state` `unknown`), clears the holder's flag and
     drops the lease."""
-    start = _turn_start(session, row.account_id, item.id)
     if item.agent_state_by == row.account_id:
         reports.clear_flag(cx, item)
     cx.record(
         "item.work_finished",
         item_id=item.id,
         after={
-            "through": start.id if start else None,
+            "through": None,
+            "agent_id": row.account_id,
             "outcome": "release",
             "reconciled": True,
             "expired": True,
@@ -1881,7 +1906,6 @@ def reconcile(
             )
         ):
             raise Conflict("current run proof required for reconciliation")
-        start = _turn_start(session, row.account_id, item_id)
         if item.agent_state_by == row.account_id:
             for field in reports.FLAG_FIELDS:
                 setattr(item, field, None)
@@ -1889,7 +1913,8 @@ def reconcile(
             "item.work_finished",
             item_id=item_id,
             after={
-                "through": start.id if start else None,
+                "through": None,
+                "agent_id": row.account_id,
                 "outcome": "release",
                 "reconciled": True,
                 "expired": bool(row.quarantined),
@@ -1923,12 +1948,12 @@ def _person_clears_expired(
     if account is None or account.kind != AccountKind.person:
         return False
     access.check_object(session, item)
-    start = _turn_start(session, row.account_id, item.id)
     cx.record(
         "item.work_finished",
         item_id=item.id,
         after={
-            "through": start.id if start else None,
+            "through": None,
+            "agent_id": row.account_id,
             "outcome": "release",
             "reconciled": True,
             "expired": True,
