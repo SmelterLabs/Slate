@@ -240,6 +240,22 @@
     };
   });
 
+  // Live countdown to the next reconnect attempt; stops cleanly on live, offline, or sign-out.
+  let retrySeconds = $state<number | null>(null);
+  $effect(() => {
+    if (!board.token || board.conn !== 'reconnecting' || !board.online || board.retrying || !board.nextRetryAt) {
+      retrySeconds = null;
+      return;
+    }
+    const target = board.nextRetryAt;
+    const tick = () => {
+      retrySeconds = Math.max(1, Math.ceil((target - Date.now()) / 1000));
+    };
+    tick();
+    const timer = setInterval(tick, 250);
+    return () => clearInterval(timer);
+  });
+
   const missing = $derived.by(() => {
     const s = board.selection;
     if (s.kind === 'list') return !board.lists[s.id];
@@ -360,7 +376,7 @@
       case 'e': {
         // Done: complete the open task, or the one under the pointer or the j/k cursor.
         const id = board.openId ?? focusedItemId();
-        if (id) void board.toggleComplete(id);
+        if (id && board.online) void board.toggleComplete(id);
         return;
       }
       case '/':
@@ -436,11 +452,26 @@
     <main class="main">
       {#if !board.online}
         <div class="banner offline" role="status">
-          <Icon name="wifiOff" />You're offline. This is what was loaded; changes can't be saved until you're back.
+          <Icon name="wifiOff" /><span class="banner-text">You're offline. Editing is paused; changes can't be saved until you're back.</span>
         </div>
       {:else if board.conn === 'reconnecting'}
         <div class="banner" role="status">
-          <Icon name="wifiOff" />Reconnecting… other people's changes will catch up when the line is back.
+          <Icon name="wifiOff" />
+          <span class="banner-text">
+            {#if board.retrying}
+              Checking connection…
+            {:else if retrySeconds !== null}
+              Reconnecting in {retrySeconds}s… Chat, Inbox, and board will resync when back.
+            {:else}
+              Reconnecting… Chat, Inbox, and board will resync when back.
+            {/if}
+          </span>
+          <button
+            type="button"
+            class="banner-retry"
+            disabled={board.retrying}
+            onclick={() => board.retryNow()}
+          >{board.retrying ? 'Checking…' : 'Retry now'}</button>
         </div>
       {/if}
       {#if board.ready && !kiosk}

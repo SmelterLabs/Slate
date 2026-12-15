@@ -187,6 +187,31 @@ describe('optimistic edits', () => {
     await board.moveToStatus('nope', LIST.statuses[1]);
     expect(writes()).toHaveLength(before);
   });
+
+  it('a network failure (status 0) on moveToStatus reverts and offers a working Retry toast action', async () => {
+    let down = true;
+    routes.set('PATCH /items/I1', (body) => {
+      if (down) throw new TypeError('Failed to fetch');
+      const { status } = body as { status: string };
+      return { ...JSON.parse(JSON.stringify(board.items.I1)), status: LIST.statuses.find((s) => s.id === status) ?? null };
+    });
+
+    await board.moveToStatus('I1', LIST.statuses[2]);
+    expect(board.items.I1.status?.id).toBe('st_open');
+    expect(board.toastAction?.label).toBe('Retry');
+
+    down = false;
+    board.toastAction!.run();
+    await settle();
+    expect(board.items.I1.status?.id).toBe('st_done');
+  });
+
+  it('a 409 refusal does not attach a Retry action', async () => {
+    routes.set('PATCH /items/I1', () => refuse('Conflict'));
+    await board.update('I1', { title: 'Nope' });
+    expect(board.toast).toBe('Conflict');
+    expect(board.toastAction).toBeNull();
+  });
 });
 
 describe('drops', () => {

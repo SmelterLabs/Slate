@@ -75,10 +75,12 @@
     <button
       class="check"
       class:done={closed}
+      disabled={!board.online}
       aria-label={closed ? 'Mark not done' : 'Complete'}
+      title={!board.online ? 'Editing paused while offline' : undefined}
       onclick={(e) => {
         e.stopPropagation();
-        void board.toggleComplete(item.id);
+        if (board.online) void board.toggleComplete(item.id);
       }}><Icon name="check" size={11} /></button
     >
     <span class="row-title-col">

@@ -40,6 +40,9 @@ class Chat {
   /** Bumped by every turn event, so a channel list fetched before one cannot undo it. */
   #turnSeq = 0;
   #off: (() => void) | null = null;
+  #offRefresh: (() => void) | null = null;
+  #refreshingChannels: Promise<void> | null = null;
+  #resyncing: Promise<void> | null = null;
   #countTimer: ReturnType<typeof setTimeout> | undefined;
   /** Exact exposures this session, also used for matching Inbox entries. */
   exposed = new Set<string>();
@@ -53,13 +56,19 @@ class Chat {
 
   start() {
     this.#off?.();
+    this.#offRefresh?.();
     this.#off = board.onEvent((ev) => this.#heard(ev));
+    this.#offRefresh = board.onRefresh(() => void this.resync());
     void this.refreshChannels();
   }
 
   stop() {
     this.#off?.();
     this.#off = null;
+    this.#offRefresh?.();
+    this.#offRefresh = null;
+    this.#refreshingChannels = null;
+    this.#resyncing = null;
     clearTimeout(this.#countTimer);
     clearTimeout(this.#exposeTimer);
     this.#exposeTimer = undefined;
@@ -81,15 +90,44 @@ class Chat {
   }
 
   async refreshChannels() {
-    try {
-      const seq = this.#turnSeq;
-      const found = await get<Channel[]>('/channels');
-      this.channels = found;
-      if (seq === this.#turnSeq) this.turns = Object.fromEntries(found.map((c) => [c.key, c.agent_turns ?? []]));
-      this.loaded = true;
-    } catch (e) {
-      board.loadFailed('refresh chat channels', e);
-    }
+    if (this.#refreshingChannels) return this.#refreshingChannels;
+    let run!: Promise<void>;
+    run = (async () => {
+      try {
+        const seq = this.#turnSeq;
+        const found = await get<Channel[]>('/channels');
+        this.channels = found;
+        if (seq === this.#turnSeq) this.turns = Object.fromEntries(found.map((c) => [c.key, c.agent_turns ?? []]));
+        this.loaded = true;
+      } catch (e) {
+        board.loadFailed('refresh chat channels', e);
+      } finally {
+        if (this.#refreshingChannels === run) this.#refreshingChannels = null;
+      }
+    })();
+    this.#refreshingChannels = run;
+    return run;
+  }
+
+  /** Reload channels plus every currently loaded channel page and open thread (coalesced). */
+  async resync() {
+    if (this.#resyncing) return this.#resyncing;
+    let run!: Promise<void>;
+    run = (async () => {
+      try {
+        const pageKeys = Object.keys(this.pages);
+        const threadIds = Object.keys(this.threads);
+        await Promise.allSettled([
+          this.refreshChannels(),
+          ...pageKeys.map((key) => this.load(key, true)),
+          ...threadIds.map((id) => this.loadThread(id, true)),
+        ]);
+      } finally {
+        if (this.#resyncing === run) this.#resyncing = null;
+      }
+    })();
+    this.#resyncing = run;
+    return run;
   }
 
   #counts(delay = 300) {
@@ -155,13 +193,14 @@ class Chat {
     if (this.threads[root]) this.threads[root] = upsert(this.threads[root], m);
   }
 
-  async load(key: string) {
+  async load(key: string, background = false) {
     try {
       const page = await get<ChatMessage[]>(`/channels/${encodeURIComponent(key)}/messages?limit=${PAGE}`);
       this.pages[key] = page;
       this.older[key] = page.length >= PAGE;
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      if (background) board.loadFailed('refresh chat messages', e);
+      else board.flash(e instanceof Error ? e.message : String(e));
     }
   }
 
@@ -179,14 +218,15 @@ class Chat {
     }
   }
 
-  async loadThread(id: string): Promise<string | null> {
+  async loadThread(id: string, background = false): Promise<string | null> {
     try {
       const msgs = await get<ChatMessage[]>(`/messages/${id}/thread`);
       if (!msgs.length) return null;
       this.threads[msgs[0].id] = msgs;
       return msgs[0].id;
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      if (background) board.loadFailed('refresh chat thread', e);
+      else board.flash(e instanceof Error ? e.message : String(e));
       return null;
     }
   }
@@ -371,7 +411,7 @@ class Chat {
       return true;
     } catch (e) {
       drop();
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.flashError(e, () => void this.send(key, body, parentId, files));
       return false;
     }
   }

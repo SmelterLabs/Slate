@@ -1007,6 +1007,43 @@ a.nav-heading.active {
   padding: 7px 12px;
   flex: 1;
 }
+.quick-add.offline .qa-row {
+  align-items: center;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card-hover);
+  opacity: 0.85;
+}
+.quick-add.offline .qa-offline-icon {
+  display: inline-flex;
+  color: var(--muted);
+  flex: none;
+}
+.quick-add.offline input {
+  border: 0;
+  background: transparent;
+  padding: 3px 4px;
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.quick-add.offline .qa-offline-hint {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  white-space: nowrap;
+  flex: none;
+}
+.quick-add.offline .qa-offline-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  cursor: not-allowed;
+  flex: none;
+}
 
 /* bulk */
 /* The selection bar: one row of same-size icon buttons, each opening a card-menu panel. */
@@ -2581,6 +2618,36 @@ html.touch-dragging .kanban {
 }
 .banner .ic {
   color: var(--today-ink);
+  flex: none;
+}
+.banner.offline {
+  color: var(--on-accent-fill);
+  border-bottom-color: transparent;
+}
+.banner.offline .ic {
+  color: var(--on-accent-fill);
+}
+.banner-text {
+  flex: 1;
+  min-width: 0;
+}
+.banner-retry {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--line));
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+.banner-retry:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--warning) 18%, var(--panel));
+}
+.banner-retry:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .avatar {

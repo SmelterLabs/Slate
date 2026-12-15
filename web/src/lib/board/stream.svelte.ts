@@ -29,6 +29,8 @@ export class BoardStream extends BoardLoad {
   #buffer: SlateEvent[] | null = null;
   #backoff = 1000;
   #retryTimer: ReturnType<typeof setTimeout> | undefined;
+  #reconnectGen = 0;
+  #refreshListeners = new Set<() => void>();
   #refetchQueue = new Set<string>();
   /** When each Later card was last asked about, so a clock ahead of the server's cannot ask
    * every tick. */
@@ -53,9 +55,7 @@ export class BoardStream extends BoardLoad {
     window.addEventListener('online', () => {
       this.online = true;
       if (this.conn !== 'reconnecting' || !this.token) return;
-      clearTimeout(this.#retryTimer);
-      this.#backoff = 1000;
-      void this.#reconnect();
+      this.retryNow();
     });
   }
 
@@ -109,6 +109,41 @@ export class BoardStream extends BoardLoad {
     agents.resetRoster();
   }
 
+  /** Secondary stores (chat, inbox, docs) resync whenever start() brings the board ready. */
+  onRefresh(fn: () => void): () => void {
+    this.#refreshListeners.add(fn);
+    return () => {
+      this.#refreshListeners.delete(fn);
+    };
+  }
+
+  #notifyRefresh() {
+    for (const fn of this.#refreshListeners) fn();
+    window.dispatchEvent(new CustomEvent('slate:refresh'));
+  }
+
+  /** Cancel any pending backoff wait, reset backoff to 1,000 ms, and reconnect immediately. */
+  retryNow() {
+    if (!this.token) return;
+    clearTimeout(this.#retryTimer);
+    this.#retryTimer = undefined;
+    this.nextRetryAt = null;
+    this.#backoff = 1000;
+    void this.#reconnect();
+  }
+
+  #scheduleRetry() {
+    clearTimeout(this.#retryTimer);
+    const delay = this.#backoff;
+    this.nextRetryAt = Date.now() + delay;
+    this.#retryTimer = setTimeout(() => {
+      this.#retryTimer = undefined;
+      this.nextRetryAt = null;
+      void this.#reconnect();
+    }, delay);
+    this.#backoff = Math.min(this.#backoff * 2, 30_000);
+  }
+
   // --- lifecycle ----------------------------------------------------------------------------
 
   // Each start() (first load, pull to refresh, a retry) takes a generation; #stop() bumps it,
@@ -150,6 +185,9 @@ export class BoardStream extends BoardLoad {
       for (const ev of buffered) this.#apply(ev);
       this.ready = true;
       this.#backoff = 1000;
+      this.nextRetryAt = null;
+      this.retrying = false;
+      this.#notifyRefresh();
       this.#clock = setInterval(() => {
         const day = workspaceDay(this.now);
         this.now = new Date();
@@ -190,24 +228,26 @@ export class BoardStream extends BoardLoad {
     this.#source?.close();
     this.#source = null;
     this.conn = 'reconnecting';
-    clearTimeout(this.#retryTimer);
-    this.#retryTimer = setTimeout(() => void this.#reconnect(), this.#backoff);
-    this.#backoff = Math.min(this.#backoff * 2, 30_000);
+    this.retrying = false;
+    this.#scheduleRetry();
   }
 
   /** Pull to refresh: load everything again behind the live stream (the board stays up). */
   async refresh() {
     if (!this.token) return;
     await this.start();
-    window.dispatchEvent(new CustomEvent('slate:refresh'));
   }
 
   #stop() {
     this.#startGen++;
+    this.#reconnectGen++;
     this.cancelLoads();
     this.#source?.close();
     this.#source = null;
     clearTimeout(this.#retryTimer);
+    this.#retryTimer = undefined;
+    this.nextRetryAt = null;
+    this.retrying = false;
     clearTimeout(this.#reloadTimer);
     this.#reloadAll = false;
     clearTimeout(this.#refetchTimer);
@@ -253,6 +293,8 @@ export class BoardStream extends BoardLoad {
     return new Promise<boolean>((resolve) => {
       source.onopen = () => {
         this.conn = 'live';
+        this.nextRetryAt = null;
+        this.retrying = false;
         // A reconnected board is back; a starting one has its REST load still to come, so its
         // backoff only resets once it is ready (a server that answers the stream but fails
         // the load must not be hit every second).
@@ -282,9 +324,8 @@ export class BoardStream extends BoardLoad {
     // Before the board is ready there is no cursor worth resuming from: the load that was
     // under way no longer knows what it missed, so it starts over instead of reconnecting.
     if (!this.ready) return this.#retryStart();
-    clearTimeout(this.#retryTimer);
-    this.#retryTimer = setTimeout(() => void this.#reconnect(), this.#backoff);
-    this.#backoff = Math.min(this.#backoff * 2, 30_000);
+    this.retrying = false;
+    this.#scheduleRetry();
   }
 
   /** The backoff timer and the browser's `online` event can both ask while an earlier call
@@ -292,28 +333,34 @@ export class BoardStream extends BoardLoad {
    * to start() (which a newer start overtakes), so one stream is left open either way. */
   async #reconnect() {
     if (!this.token) return;
+    const rgen = ++this.#reconnectGen;
+    this.nextRetryAt = null;
+    this.retrying = true;
     try {
       const fresh = await get<Me>('/me'); // a 401 signs out instead of retrying forever
+      if (rgen !== this.#reconnectGen || !this.token) return;
       setWorkspaceTimezone(fresh.timezone);
       if (this.token === COOKIE_SESSION && JSON.stringify(fresh.access) !== JSON.stringify(this.me?.access)) {
         location.reload(); // scopes changed while disconnected: discard every content/blob cache
         return;
       }
     } catch (e) {
+      if (rgen !== this.#reconnectGen) return;
+      this.retrying = false;
       if (e instanceof ApiError && e.status === 401) return;
       this.loadFailed('check the board connection', e);
-      clearTimeout(this.#retryTimer);
-      this.#retryTimer = setTimeout(() => void this.#reconnect(), this.#backoff);
-      this.#backoff = Math.min(this.#backoff * 2, 30_000);
+      this.#scheduleRetry();
       return;
     }
     if (!this.lastEventId || !this.ready) {
       // No cursor (nothing tells us what we missed), or the board never got ready (the
       // `online` event found a start waiting to retry): reload from scratch behind the stream.
       await this.start();
+      if (rgen === this.#reconnectGen) this.retrying = false;
       return;
     }
-    void this.#connect();
+    await this.#connect();
+    if (rgen === this.#reconnectGen) this.retrying = false;
   }
 
   #receive(m: MessageEvent) {

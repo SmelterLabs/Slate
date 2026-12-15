@@ -82,4 +82,32 @@ describe('StatusPicker', () => {
       target.remove();
     }
   });
+
+  it('disables status controls and closes the menu while offline', async () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(StatusPicker, { target, props: { item: detail } });
+    flushSync();
+
+    try {
+      const trigger = target.querySelector<HTMLButtonElement>('button.name')!;
+      const step = target.querySelector<HTMLButtonElement>('button.step')!;
+      const complete = target.querySelector<HTMLButtonElement>('button.complete')!;
+      trigger.click();
+      flushSync();
+      expect(target.querySelector('ul.menu')).not.toBeNull();
+
+      board.online = false;
+      flushSync();
+
+      expect(trigger.disabled).toBe(true);
+      expect(step.disabled).toBe(true);
+      expect(complete.disabled).toBe(true);
+      expect(target.querySelector('ul.menu')).toBeNull();
+    } finally {
+      board.online = true;
+      unmount(app);
+      target.remove();
+    }
+  });
 });

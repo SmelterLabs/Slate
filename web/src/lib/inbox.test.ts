@@ -1,8 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { open, post } = vi.hoisted(() => ({ open: vi.fn(), post: vi.fn() }));
-vi.mock('./store.svelte', () => ({ board: { open } }));
-vi.mock('./api', () => ({ get: vi.fn(), post }));
+const { open, get, post, onEvent, onRefresh, loadFailed } = vi.hoisted(() => ({
+  open: vi.fn(),
+  get: vi.fn(),
+  post: vi.fn(),
+  onEvent: vi.fn(() => () => {}),
+  onRefresh: vi.fn<(fn: () => void) => () => void>(() => () => {}),
+  loadFailed: vi.fn(),
+}));
+vi.mock('./store.svelte', () => ({ board: { open, onEvent, onRefresh, loadFailed } }));
+vi.mock('./api', () => ({ get, post }));
 
 import { ev } from './fixtures';
 import { describeEntry, groupEntries, inbox, linkEscalations, type InboxEntry } from './inbox.svelte';
@@ -88,5 +95,45 @@ describe('marking an escalated card group', () => {
   it('marks ordinary cards by item id', async () => {
     await inbox.readItem('b');
     expect(post.mock.calls).toEqual([['/inbox/read', { item_id: 'b' }]]);
+  });
+});
+
+describe('resync on board refresh', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    inbox.stop();
+  });
+
+  it('subscribes to board.onRefresh, coalesces concurrent refreshes, and refreshes after settle', async () => {
+    let cb: (() => void) | null = null;
+    const unsub = vi.fn();
+    onRefresh.mockImplementationOnce((fn: () => void) => {
+      cb = fn;
+      return unsub;
+    });
+    let resolveFirst!: (v: InboxEntry[]) => void;
+    get.mockImplementationOnce(() => new Promise<InboxEntry[]>((r) => (resolveFirst = r)));
+
+    inbox.start();
+    // Concurrent resync while initial refresh is in flight coalesces into the single GET /inbox.
+    cb!();
+    cb!();
+    expect(get).toHaveBeenCalledTimes(1);
+
+    resolveFirst([entry('1', 'a')]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(inbox.unread).toBe(1);
+
+    // Subsequent resync triggers a fresh GET /inbox.
+    get.mockResolvedValueOnce([entry('1', 'a'), entry('2', 'b')]);
+    cb!();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(inbox.unread).toBe(2);
+
+    inbox.stop();
+    expect(unsub).toHaveBeenCalledOnce();
   });
 });

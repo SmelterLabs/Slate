@@ -74,6 +74,10 @@ export class BoardState {
   detail = $state<ItemDetail | null>(null);
   openId = $state<string | null>(null);
   conn = $state<Conn>('connecting');
+  /** Epoch ms when the next scheduled reconnect attempt will run, or null when not waiting. */
+  nextRetryAt = $state<number | null>(null);
+  /** True while a reconnect check (/me + stream open) is actively in flight. */
+  retrying = $state(false);
   /** The browser's own idea of the network (navigator.onLine), for the offline banner. */
   online = $state(typeof navigator === 'undefined' ? true : navigator.onLine !== false);
   lastEventId = $state('');
@@ -337,6 +341,16 @@ export class BoardState {
   loadFailed(what: string, e: unknown) {
     if (e instanceof ApiError && [0, 401, 403].includes(e.status)) return;
     this.flash(`Could not ${what}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+
+  /** A write that failed: offer a Retry action when the request never reached Slate (status 0). */
+  flashError(e: unknown, retry?: () => void) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (retry && e instanceof ApiError && e.status === 0) {
+      this.flash(msg, { label: 'Retry', run: retry });
+    } else {
+      this.flash(msg);
+    }
   }
 
   /** Run a write; on refusal show Slate's reason and return null. */

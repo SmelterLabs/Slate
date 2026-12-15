@@ -22,25 +22,38 @@
   });
   const done = $derived(current?.kind === 'done');
   const canComplete = $derived(statuses.some((s) => s.kind === 'done'));
+  const offline = $derived(!board.online);
+
+  $effect(() => {
+    if (offline) open = false;
+  });
 
   function pick(s: Status) {
     open = false;
+    if (offline) return;
     if (s.id !== current?.id) void board.moveToStatus(item.id, s);
   }
 </script>
 
-<div class="status" bind:this={root}>
+<div class="status" class:offline bind:this={root}>
   <div class="pill" style="--c: {colorOf(current)}; --ink: {inkOf(current)}">
     <button
       class="name"
       bind:this={trigger}
+      disabled={offline}
+      title={offline ? 'Editing paused while offline' : undefined}
       aria-label="Status: {current?.name ?? 'none'}"
       aria-haspopup="listbox"
       aria-expanded={open}
       onclick={() => (open = !open)}>{current?.name ?? 'No status'}</button
     >
     {#if next}
-      <button class="step" title="Move to {next.name}" aria-label="Move to {next.name}" onclick={() => pick(next)}
+      <button
+        class="step"
+        disabled={offline}
+        title={offline ? 'Editing paused while offline' : `Move to ${next.name}`}
+        aria-label="Move to {next.name}"
+        onclick={() => pick(next)}
         ><Icon name="chevron" size={14} /></button
       >
     {/if}
@@ -49,8 +62,9 @@
     <button
       class="complete"
       class:on={done}
+      disabled={offline}
       aria-pressed={done}
-      title={done ? 'Reopen' : `Mark complete. ${LEAVES.complete}`}
+      title={offline ? 'Editing paused while offline' : done ? 'Reopen' : `Mark complete. ${LEAVES.complete}`}
       aria-label={done ? 'Reopen' : 'Mark complete'}
       onclick={() => void board.toggleComplete(item.id)}
       ><Icon name="check" size={15} /></button
@@ -101,8 +115,15 @@
     display: inline-flex;
     align-items: center;
   }
-  .pill button:hover {
+  .pill button:hover:not(:disabled) {
     background: rgb(0 0 0 / 0.12);
+  }
+  .status.offline .pill,
+  .status.offline .complete {
+    opacity: 0.55;
+  }
+  .status button:disabled {
+    cursor: not-allowed;
   }
   .complete {
     width: 28px;

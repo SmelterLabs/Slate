@@ -552,6 +552,18 @@
   border-style: dashed;
   background: var(--card-hover);
 }
+.chat-composer.offline {
+  background: var(--card-hover);
+}
+.chat-composer.offline .hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.chat-composer-bar .icon:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
 .chat-attach {
   list-style: none;
   margin: 0;

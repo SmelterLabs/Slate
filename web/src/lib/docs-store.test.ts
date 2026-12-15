@@ -4,7 +4,7 @@ import type { Doc } from './docs';
 
 const mocks = vi.hoisted(() => ({
   board: { token: 'test-only', me: { account: { id: 'Alice' } } as { account: { id: string } } | null,
-    flash: vi.fn(), onEvent: vi.fn(() => () => {}), onSignOut: vi.fn<(fn: () => void) => void>() },
+    flash: vi.fn(), loadFailed: vi.fn(), onEvent: vi.fn(() => () => {}), onRefresh: vi.fn<(fn: () => void) => () => void>(() => () => {}), onSignOut: vi.fn<(fn: () => void) => void>() },
   get: vi.fn(), patch: vi.fn(), post: vi.fn(),
 }));
 vi.mock('./store.svelte', () => ({ board: mocks.board }));
@@ -140,5 +140,32 @@ describe('undo and recovery', () => {
     late.resolve({...initial(), body_md: 'Sent edit', revision: 2}); await saving; await docs.flush();
     expect(mocks.patch.mock.calls[1][1]).toEqual({body_md: 'Original', base_revision: 2});
     expect(localStorage.getItem('slate.doc-draft:Alice:A')).toBeNull();
+  });
+});
+
+describe('resync on board refresh', () => {
+  it('subscribes to board.onRefresh, reloads the index on resync, and coalesces concurrent loads', async () => {
+    let onRefreshCb: (() => void) | null = null;
+    const unsub = vi.fn();
+    mocks.board.onRefresh.mockImplementationOnce((fn: () => void) => {
+      onRefreshCb = fn;
+      return unsub;
+    });
+    const pending = deferred<Doc[]>();
+    mocks.get.mockImplementation((p: string) => (p === '/docs' ? pending.promise : initial()));
+    docs.start();
+    onRefreshCb!();
+    onRefreshCb!();
+    expect(mocks.get.mock.calls.filter(([p]) => p === '/docs')).toHaveLength(1);
+    pending.resolve([initial('D1')]);
+    await settle();
+    expect(docs.list.map((d) => d.id)).toEqual(['D1']);
+
+    mocks.get.mockImplementation(async (p: string) => (p === '/docs' ? [initial('D1'), initial('D2')] : initial()));
+    onRefreshCb!();
+    await settle();
+    expect(docs.list.map((d) => d.id)).toEqual(['D1', 'D2']);
+    docs.stop();
+    expect(unsub).toHaveBeenCalledOnce();
   });
 });

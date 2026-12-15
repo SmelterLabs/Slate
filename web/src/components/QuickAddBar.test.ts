@@ -178,4 +178,40 @@ describe('QuickAddBar list note help and AI routing', () => {
     await unmount(app);
     target.remove();
   });
+
+  it('disables submission while offline and preserves typed draft text', async () => {
+    localStorage.clear();
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(QuickAddBar, { target, props: { scope: { kind: 'everything' }, viewKey: 'everything' } });
+    try {
+      const input = target.querySelector<HTMLInputElement>('#quick-add')!;
+      input.value = 'Review Q4 release checklist';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+
+      board.online = false;
+      flushSync();
+
+      expect(input.disabled).toBe(true);
+      expect(input.value).toBe('Review Q4 release checklist');
+      expect(target.querySelector<HTMLSelectElement>('select[aria-label="Add to list"]')?.disabled).toBe(true);
+      expect(target.querySelector<HTMLButtonElement>('.qa-offline-btn')?.disabled).toBe(true);
+      expect(target.textContent).toContain('Editing paused while offline');
+
+      target.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      expect(postMock).not.toHaveBeenCalled();
+
+      // Coming back online re-enables with the draft still intact.
+      board.online = true;
+      flushSync();
+      expect(input.disabled).toBe(false);
+      expect(input.value).toBe('Review Q4 release checklist');
+    } finally {
+      board.online = true;
+      await unmount(app);
+      target.remove();
+      localStorage.clear();
+    }
+  });
 });

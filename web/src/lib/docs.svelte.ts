@@ -62,6 +62,9 @@ class Docs {
   #savedTimer: ReturnType<typeof setTimeout> | undefined;
   #saving: Promise<void> | null = null;
   #off: (() => void) | null = null;
+  #offRefresh: (() => void) | null = null;
+  #loadingIndex: Promise<void> | null = null;
+  #loadingIndexEpoch = -1;
   #listTimer: ReturnType<typeof setTimeout> | undefined;
   #docTimer: ReturnType<typeof setTimeout> | undefined;
   #files = new Map<string, Promise<string>>();
@@ -136,6 +139,7 @@ class Docs {
     this.#identity();
     void this.load();
     this.#off ??= board.onEvent((ev) => this.#onEvent(ev));
+    this.#offRefresh ??= board.onRefresh(() => void this.load());
   }
 
   stop() {
@@ -145,6 +149,8 @@ class Docs {
     this.#openId = null;
     for (const timer of [this.#saveTimer, this.#savedTimer, this.#listTimer, this.#docTimer, this.#activityTimer]) clearTimeout(timer);
     this.#saving = null;
+    this.#loadingIndex = null;
+    this.#loadingIndexEpoch = -1;
     this.#account = null;
     this.current = null;
     this.draft = null;
@@ -166,18 +172,29 @@ class Docs {
     this.#files.clear();
     this.#off?.();
     this.#off = null;
+    this.#offRefresh?.();
+    this.#offRefresh = null;
   }
 
   async load() {
     const epoch = this.#epoch;
-    try {
-      const list = await get<DocSummary[]>('/docs');
-      if (epoch !== this.#epoch) return;
-      this.list = list;
-    } catch (e) {
-      if (epoch === this.#epoch) board.loadFailed('load the document list', e);
-    }
-    if (epoch === this.#epoch) this.loaded = true;
+    if (this.#loadingIndex && this.#loadingIndexEpoch === epoch) return this.#loadingIndex;
+    let run!: Promise<void>;
+    run = (async () => {
+      try {
+        const list = await get<DocSummary[]>('/docs');
+        if (epoch !== this.#epoch) return;
+        this.list = list;
+      } catch (e) {
+        if (epoch === this.#epoch) board.loadFailed('load the document list', e);
+      } finally {
+        if (this.#loadingIndex === run) this.#loadingIndex = null;
+      }
+      if (epoch === this.#epoch) this.loaded = true;
+    })();
+    this.#loadingIndex = run;
+    this.#loadingIndexEpoch = epoch;
+    return run;
   }
 
   async loadTemplates() {

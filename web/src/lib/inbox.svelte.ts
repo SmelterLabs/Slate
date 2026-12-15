@@ -154,17 +154,24 @@ class Inbox {
   loaded = $state(false);
   #timer: ReturnType<typeof setTimeout> | undefined;
   #off: (() => void) | null = null;
+  #offRefresh: (() => void) | null = null;
+  #refreshing: Promise<void> | null = null;
 
   /** Listen to the board's events; called once the board is running. */
   start() {
     this.#off?.();
+    this.#offRefresh?.();
     this.#off = board.onEvent((ev) => this.#heard(ev));
+    this.#offRefresh = board.onRefresh(() => void this.refresh());
     void this.refresh();
   }
 
   stop() {
     this.#off?.();
     this.#off = null;
+    this.#offRefresh?.();
+    this.#offRefresh = null;
+    this.#refreshing = null;
     clearTimeout(this.#timer);
   }
 
@@ -184,15 +191,23 @@ class Inbox {
   }
 
   async refresh() {
-    try {
-      this.entries = linkEscalations(await get<InboxEntry[]>('/inbox?limit=200'));
-      this.unread = this.entries.filter((e) => !e.read).length;
-      this.loaded = true;
-      // Chat entries need no marking here: the server reads them with their message
-      // (`channel.read` from any device brings a refresh).
-    } catch (e) {
-      board.loadFailed('refresh inbox', e);
-    }
+    if (this.#refreshing) return this.#refreshing;
+    let run!: Promise<void>;
+    run = (async () => {
+      try {
+        this.entries = linkEscalations(await get<InboxEntry[]>('/inbox?limit=200'));
+        this.unread = this.entries.filter((e) => !e.read).length;
+        this.loaded = true;
+        // Chat entries need no marking here: the server reads them with their message
+        // (`channel.read` from any device brings a refresh).
+      } catch (e) {
+        board.loadFailed('refresh inbox', e);
+      } finally {
+        if (this.#refreshing === run) this.#refreshing = null;
+      }
+    })();
+    this.#refreshing = run;
+    return run;
   }
 
   async #mark(path: 'read' | 'clear', body: Record<string, unknown>) {

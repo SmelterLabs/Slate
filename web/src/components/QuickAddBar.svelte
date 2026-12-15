@@ -8,6 +8,7 @@
   import { share } from '../lib/share.svelte';
   import type { Scope } from '../lib/views';
   import AiToggle from './AiToggle.svelte';
+  import Icon from './Icon.svelte';
 
   // When AI add is on, a list page defaults to locking AI to that list (while keeping Auto
   // selectable); wide scopes default to Auto (Claude routes across all editable lists).
@@ -15,6 +16,7 @@
   let { scope, viewKey }: { scope: Scope; viewKey: string } = $props();
 
   const draft = persisted(() => draftKey.quickAdd());
+  const offline = $derived(!board.online);
   let busy = $state(false);
   let picked = $state<string | null>(null);
   let aiPicked = $state<string | null>(null);
@@ -104,6 +106,7 @@
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
+    if (offline) return;
     if (ai) {
       const text = [draft.value.trim(), share.body ?? ''].filter(Boolean).join('\n\n');
       if (!text || busy) return;
@@ -133,13 +136,16 @@
   }
 </script>
 
-<form class="quick-add" class:wide={ai || scope.kind !== 'list'} onsubmit={submit}>
+<form class="quick-add" class:wide={ai || scope.kind !== 'list'} class:offline onsubmit={submit}>
   <div class="qa-row">
+    {#if offline}
+      <span class="qa-offline-icon" aria-hidden="true"><Icon name="lock" size={14} /></span>
+    {/if}
     {#if ai}
       <select
         aria-label="Add to list"
         value={aiLocked}
-        disabled={busy}
+        disabled={busy || offline}
         onchange={(e) => {
           aiPicked = e.currentTarget.value;
         }}
@@ -155,6 +161,7 @@
       <select
         aria-label="Add to list"
         value={listId ?? ''}
+        disabled={busy || offline}
         onchange={(e) => {
           picked = e.currentTarget.value;
           board.rememberQuickAddList(viewKey, picked);
@@ -170,15 +177,20 @@
     <input
       id="quick-add"
       class:error={!!submitError}
-      aria-label="Quick add"
+      aria-label={offline ? 'Quick add task (disabled while offline)' : 'Quick add'}
       aria-invalid={submitError ? 'true' : undefined}
-      aria-describedby={submitError ? 'quick-add-error' : undefined}
+      aria-describedby={submitError ? 'quick-add-error' : offline ? 'quick-add-offline' : undefined}
       placeholder={help ?? defaultPlaceholder}
       bind:value={draft.value}
       bind:this={input}
-      disabled={busy}
+      disabled={busy || offline}
     />
-    <AiToggle />
+    {#if offline}
+      <span id="quick-add-offline" class="qa-offline-hint">Editing paused while offline</span>
+      <button type="submit" class="qa-offline-btn" disabled>Add</button>
+    {:else}
+      <AiToggle />
+    {/if}
   </div>
   {#if submitError}
     <p id="quick-add-error" class="qa-error" role="alert">{submitError}</p>

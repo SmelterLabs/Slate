@@ -14,6 +14,7 @@
     cls = '',
     align = 'left',
     float = false,
+    disabled = false,
     open = $bindable(false),
   }: {
     label: Snippet;
@@ -23,6 +24,7 @@
     cls?: string;
     align?: 'left' | 'right';
     float?: boolean;
+    disabled?: boolean;
     open?: boolean;
   } = $props();
 
@@ -46,6 +48,10 @@
     pos = { top, left: Math.max(8, Math.min(want, window.innerWidth - p.width - 8)) };
   });
 
+  $effect(() => {
+    if (disabled && open) open = false;
+  });
+
   // A floating panel lives under <body>: a parent that is sticky (table cells), transformed or
   // translated (the task window), or clips its overflow would otherwise trap it, so it drew
   // behind later rows or off the window. Out there its clicks no longer pass through the card.
@@ -64,10 +70,13 @@
     {id}
     class="dd-btn {cls}"
     class:on={open}
+    {disabled}
     aria-expanded={open}
     aria-label={title || undefined}
     {title}
-    onclick={() => (open = !open)}>{@render label()}</button
+    onclick={() => {
+      if (!disabled) open = !open;
+    }}>{@render label()}</button
   >
   {#if open}
     <div

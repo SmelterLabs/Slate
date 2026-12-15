@@ -21,6 +21,7 @@
     $props();
 
   const draft = persisted(() => draftKey.newCard(viewKey, group.key));
+  const offline = $derived(!board.online);
   let busy = $state(false);
   let picked = $state<string | null>(null);
   let aiLocked = $state<string>('');
@@ -48,7 +49,7 @@
 
   async function submit(e?: Event) {
     e?.preventDefault();
-    if (busy) return;
+    if (busy || offline) return;
     if (ai) {
       if (!draft.value.trim()) return;
       const target = fixedList ?? (aiLocked || null);
@@ -143,11 +144,11 @@
           onclose();
         }}>Cancel</button
       >
-      <button type="submit" class="primary small" disabled={!draft.value.trim() || busy}>{busy ? 'Saving…' : 'Save'}</button>
+      <button type="submit" class="primary small" disabled={!draft.value.trim() || busy || offline} title={offline ? 'Editing paused while offline' : undefined}>{busy ? 'Saving…' : 'Save'}</button>
     </div>
   </form>
 {:else}
-  <button class="col-add-btn" onclick={onopen}
-    ><Icon name="plus" /> Add Task{#if draft.value.trim()}<span class="draft-tag" title="You started typing a task here">Draft</span>{/if}</button
+  <button class="col-add-btn" disabled={offline} title={offline ? 'Editing paused while offline' : undefined} onclick={onopen}
+    ><Icon name={offline ? 'lock' : 'plus'} /> Add Task{#if draft.value.trim()}<span class="draft-tag" title="You started typing a task here">Draft</span>{/if}</button
   >
 {/if}

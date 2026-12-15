@@ -18,6 +18,7 @@
   const people = $derived([...board.pickable].sort((a, b) => a.display_name.localeCompare(b.display_name)));
   const tags = $derived([...new Set(ids.flatMap((id) => board.items[id]?.tags ?? []))].sort());
   const noun = $derived(ids.length === 1 ? 'task' : 'tasks');
+  const offline = $derived(!board.online);
 
   // The picker marks a list as "here now" only when every selected task is in it.
   const sameList = $derived.by(() => {
@@ -33,14 +34,22 @@
   function closeAll() {
     for (const k of Object.keys(open) as (keyof typeof open)[]) open[k] = false;
   }
+  $effect(() => {
+    if (offline) {
+      closeAll();
+      confirm = null;
+    }
+  });
   async function run(changes: Record<string, unknown>) {
     closeAll();
+    if (offline) return;
     if ((await board.bulk(ids, changes)) && changes.archive) board.clearSelection();
   }
   // Subtasks live in their parent's list and move with it, so a subtask whose parent is not
   // selected stays put.
   async function move(listId: string) {
     closeAll();
+    if (offline) return;
     const picked = new Set(ids);
     const send = ids.filter((id) => {
       const p = board.items[id]?.parent_id;
@@ -60,10 +69,12 @@
   }
   async function archive() {
     confirm = null;
+    if (offline) return;
     await run({ archive: true });
   }
   async function remove() {
     confirm = null;
+    if (offline) return;
     if (await board.trashMany(ids)) board.clearSelection();
   }
 </script>
@@ -79,7 +90,7 @@
     <span class="bb-sep" aria-hidden="true"></span>
 
     <div class="bb-group">
-      <Dropdown title="Set status" cls="bb-btn" bind:open={open.status}>
+      <Dropdown title={offline ? 'Editing paused while offline' : 'Set status'} cls="bb-btn" disabled={offline} bind:open={open.status}>
         {#snippet label()}<Icon name="status" size={14} /><span class="bb-text">Status</span>{/snippet}
         <div class="menu card-menu" role="menu">
           {#if list}
@@ -102,7 +113,7 @@
         </div>
       </Dropdown>
 
-      <Dropdown title="Set due date" cls="bb-btn" bind:open={open.due}>
+      <Dropdown title={offline ? 'Editing paused while offline' : 'Set due date'} cls="bb-btn" disabled={offline} bind:open={open.due}>
         {#snippet label()}<Icon name="calendar" size={14} /><span class="bb-text">Due</span>{/snippet}
         <div class="menu card-menu" role="menu">
           <div class="menu-row chips">
@@ -132,7 +143,7 @@
         </div>
       </Dropdown>
 
-      <Dropdown title="Set priority" cls="bb-btn" bind:open={open.prio}>
+      <Dropdown title={offline ? 'Editing paused while offline' : 'Set priority'} cls="bb-btn" disabled={offline} bind:open={open.prio}>
         {#snippet label()}<Icon name="flag" size={14} /><span class="bb-text">Priority</span>{/snippet}
         <div class="menu card-menu" role="menu">
           <div class="menu-row chips prio-row">
@@ -146,7 +157,7 @@
         </div>
       </Dropdown>
 
-      <Dropdown title="Tags" cls="bb-btn" bind:open={open.tags}>
+      <Dropdown title={offline ? 'Editing paused while offline' : 'Tags'} cls="bb-btn" disabled={offline} bind:open={open.tags}>
         {#snippet label()}<Icon name="tag" size={14} /><span class="bb-text">Tags</span>{/snippet}
         <div class="menu card-menu" role="menu">
           <form
@@ -170,7 +181,7 @@
         </div>
       </Dropdown>
 
-      <Dropdown title="Assign" cls="bb-btn" bind:open={open.assign}>
+      <Dropdown title={offline ? 'Editing paused while offline' : 'Assign'} cls="bb-btn" disabled={offline} bind:open={open.assign}>
         {#snippet label()}<Icon name="user" size={14} /><span class="bb-text">Assign</span>{/snippet}
         <div class="menu card-menu bb-scroll" role="menu">
           {#each people as a (a.id)}
@@ -182,7 +193,7 @@
         </div>
       </Dropdown>
 
-      <Dropdown title="Move to list" cls="bb-btn" bind:open={open.move}>
+      <Dropdown title={offline ? 'Editing paused while offline' : 'Move to list'} cls="bb-btn" disabled={offline} bind:open={open.move}>
         {#snippet label()}<Icon name="folder" size={14} /><span class="bb-text">Move</span>{/snippet}
         <div class="menu card-menu" role="menu">
           <MovePicker current={sameList} onpick={move} />
@@ -206,12 +217,13 @@
       </span>
     {:else}
       <div class="bb-group">
-        <button class="bb-btn" title="Put away: {LEAVES.putAway}" aria-label="Put away" onclick={() => (confirm = 'archive')}
+        <button class="bb-btn" disabled={offline} title={offline ? 'Editing paused while offline' : `Put away: ${LEAVES.putAway}`} aria-label="Put away" onclick={() => (confirm = 'archive')}
           ><Icon name="archive" size={14} /><span class="bb-text">Put away</span></button
         >
         <button
           class="bb-btn danger"
-          title="Trash: {LEAVES.trash}"
+          disabled={offline}
+          title={offline ? 'Editing paused while offline' : `Trash: ${LEAVES.trash}`}
           aria-label="Trash"
           onclick={() => (confirm = 'delete')}><Icon name="trash" size={14} /><span class="bb-text">Trash</span></button
         >

@@ -299,11 +299,12 @@
       <button
         class="check"
         class:done={closed}
+        disabled={!board.online}
         aria-label={closed ? 'Mark not done' : 'Complete'}
-        title={closed ? 'Mark not done' : `Complete. ${LEAVES.complete}`}
+        title={!board.online ? 'Editing paused while offline' : closed ? 'Mark not done' : `Complete. ${LEAVES.complete}`}
         onclick={(e) => {
           e.stopPropagation();
-          void board.toggleComplete(item.id);
+          if (board.online) void board.toggleComplete(item.id);
         }}><Icon name="check" size={11} /></button
       >
       {#if board.canRun(item) && !(item.id in board.runRequested)}

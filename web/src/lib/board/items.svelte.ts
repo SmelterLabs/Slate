@@ -25,7 +25,7 @@ export class BoardItems extends BoardStream {
       }
       return true;
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.flashError(e, () => void this.update(id, changes));
       return false;
     }
   }
@@ -89,7 +89,7 @@ export class BoardItems extends BoardStream {
       });
       return true;
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.flashError(e, () => void this.quickAdd(listId, q, extra));
       return false;
     }
   }
@@ -130,7 +130,7 @@ export class BoardItems extends BoardStream {
       });
       return true;
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.flashError(e, () => void this.aiAdd(listId, text, extra, opts));
       return false;
     } finally {
       this.aiWorking -= 1;
@@ -391,7 +391,7 @@ export class BoardItems extends BoardStream {
         this.items[id].position = pos;
         this.sync(id);
       }
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.flashError(e, () => void this.reposition(moves));
       return false;
     }
   }
@@ -590,7 +590,7 @@ export class BoardItems extends BoardStream {
       }
       return true;
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.flashError(e, () => void this.bulk(ids, changes));
       return false;
     }
   }

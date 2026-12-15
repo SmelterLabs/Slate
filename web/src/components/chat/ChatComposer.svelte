@@ -27,6 +27,7 @@
   }: { channel: string; parentId?: string | null; placeholder?: string; autofocus?: boolean } = $props();
 
   const draft = persisted(() => draftKey.chat(channel, parentId));
+  const offline = $derived(!board.online);
   let area = $state<HTMLTextAreaElement>();
   let mention = $state<{ start: number; query: string } | null>(null);
   let taskRef = $state<{ start: number; query: string } | null>(null);
@@ -49,6 +50,7 @@
   });
 
   async function attach(list: Iterable<File>) {
+    if (offline) return;
     for (const file of list) {
       if (files.length + uploading >= MAX_FILES) {
         board.flash(`A message carries at most ${MAX_FILES} files.`);
@@ -157,11 +159,11 @@
     if (taskRef && area) place(insertHashPick(draft.value, taskRef.start, area.selectionStart, p));
   }
 
-  const ready = $derived(!uploading && (!!draft.value.trim() || files.length > 0));
+  const ready = $derived(!offline && !uploading && (!!draft.value.trim() || files.length > 0));
 
   async function send() {
     const body = draft.value.trim();
-    if (uploading || (!body && !files.length)) return;
+    if (offline || uploading || (!body && !files.length)) return;
     const sending = files;
     draft.value = '';
     files = [];
@@ -210,8 +212,9 @@
 <div
   class="chat-composer"
   class:dragging
+  class:offline
   ondragover={(e) => {
-    if (!hasFiles(e)) return;
+    if (offline || !hasFiles(e)) return;
     e.preventDefault();
     dragging = true;
   }}
@@ -306,10 +309,10 @@
     <button class="icon" type="button" title="Link a task, page or list" aria-label="Link a task, page or list" onclick={() => insert('#')}
       ><Icon name="hash" size={15} /></button
     >
-    <button class="icon" type="button" title="Attach a file (or paste a screenshot)" aria-label="Attach a file" onclick={() => picker?.click()}
+    <button class="icon" type="button" disabled={offline} title={offline ? 'Editing paused while offline' : 'Attach a file (or paste a screenshot)'} aria-label="Attach a file" onclick={() => picker?.click()}
       ><Icon name="clip" size={15} /></button
     >
-    <span class="hint muted">Enter to send · Shift+Enter for a new line</span>
-    <button class="send" disabled={!ready} onclick={send} aria-label="Send"><Icon name="send" size={14} /></button>
+    <span class="hint muted">{#if offline}<Icon name="lock" size={12} /> Editing paused while offline{:else}Enter to send · Shift+Enter for a new line{/if}</span>
+    <button class="send" disabled={!ready} title={offline ? 'Editing paused while offline' : undefined} onclick={send} aria-label={offline ? 'Send (disabled while offline)' : 'Send'}><Icon name="send" size={14} /></button>
   </div>
 </div>

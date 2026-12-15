@@ -109,9 +109,77 @@ describe('resume', () => {
     board.signOut();
     expect(stream.closed).toBe(true);
     expect(board.token).toBeNull();
+    expect(board.nextRetryAt).toBeNull();
+    expect(board.retrying).toBe(false);
     stream.fail();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(FakeEventSource.all).toHaveLength(1);
+  });
+
+  it('retryNow cancels pending backoff, resets backoff to 1,000 ms, and immediately reconnects', async () => {
+    await emit(ev({ field: 'title', after: 'Cursor' }));
+    // First failure schedules 1s backoff, second failure schedules 2s backoff, third schedules 4s.
+    FakeEventSource.last.fail();
+    expect(board.nextRetryAt).not.toBeNull();
+    await vi.advanceTimersByTimeAsync(1000);
+    await settle();
+    FakeEventSource.last.fail();
+    await vi.advanceTimersByTimeAsync(2000);
+    await settle();
+    FakeEventSource.last.fail();
+    const wait4s = board.nextRetryAt! - Date.now();
+    expect(wait4s).toBe(4000);
+
+    // Manual retry interrupts the 4s wait immediately and checks /me.
+    const me = deferred<unknown>();
+    routes.set('/me', () => me.promise);
+    const beforeStreams = FakeEventSource.all.length;
+    board.retryNow();
+    expect(board.nextRetryAt).toBeNull();
+    expect(board.retrying).toBe(true);
+    me.resolve(ME);
+    await settle();
+    expect(FakeEventSource.all).toHaveLength(beforeStreams + 1);
+
+    // If that manual reconnect fails, backoff was reset to 1,000 ms (not 8,000 ms).
+    FakeEventSource.last.fail();
+    expect(board.retrying).toBe(false);
+    expect(board.nextRetryAt! - Date.now()).toBe(1000);
+    await vi.advanceTimersByTimeAsync(1000);
+    await settle();
+    FakeEventSource.last.open();
+    expect(board.conn).toBe('live');
+    expect(board.nextRetryAt).toBeNull();
+    expect(board.retrying).toBe(false);
+  });
+
+  it('onRefresh fires on board.refresh() and on cursor-less reconnects', async () => {
+    const refreshed = vi.fn();
+    const off = board.onRefresh(refreshed);
+    const domRefreshed = vi.fn();
+    window.addEventListener('slate:refresh', domRefreshed);
+    try {
+      // Pull-to-refresh calls start() and notifies listeners once ready.
+      const refreshing = board.refresh();
+      await settle();
+      FakeEventSource.last.open();
+      await refreshing;
+      expect(refreshed).toHaveBeenCalledTimes(1);
+      expect(domRefreshed).toHaveBeenCalledTimes(1);
+
+      // Cursor-less reconnect falls back to start() and notifies listeners again.
+      board.lastEventId = '';
+      FakeEventSource.last.fail();
+      await vi.advanceTimersByTimeAsync(1000);
+      await settle();
+      FakeEventSource.last.open();
+      await settle();
+      expect(refreshed).toHaveBeenCalledTimes(2);
+      expect(domRefreshed).toHaveBeenCalledTimes(2);
+    } finally {
+      off();
+      window.removeEventListener('slate:refresh', domRefreshed);
+    }
   });
 });
 
