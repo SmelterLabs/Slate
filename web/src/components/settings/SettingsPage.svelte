@@ -205,7 +205,7 @@
     font-weight: 600;
   }
   .set-nav-item.active :global(.ic) {
-    color: var(--accent);
+    color: var(--accent-ink);
   }
   .set-pick {
     display: none;

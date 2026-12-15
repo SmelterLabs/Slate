@@ -53,7 +53,7 @@
 }
 .card-parent > svg {
   flex: none;
-  color: var(--accent);
+  color: var(--accent-ink);
   opacity: 0.8;
 }
 .card-parent-of {

@@ -141,6 +141,10 @@
     --success: #1f9d55;
     --warning: #c98a00;
     --chip: #f0f1f4;
+    --prio-urgent: #b91c1c;
+    --prio-high: #9a3412;
+    --prio-normal: #1d4ed8;
+    --prio-low: #525866;
     --fav-star: #e0a100;
     --inverse: #24262c;
     --inverse-text: #f4f5f7;
@@ -176,6 +180,10 @@
   --success: #1f9d55;
   --warning: #c98a00;
   --chip: #f0f1f4;
+  --prio-urgent: #b91c1c;
+  --prio-high: #9a3412;
+  --prio-normal: #1d4ed8;
+  --prio-low: #525866;
   --fav-star: #e0a100;
   --inverse: #24262c;
   --inverse-text: #f4f5f7;
@@ -412,7 +420,7 @@ kbd {
   height: 56px;
   margin-bottom: 6px;
   border-radius: 16px;
-  color: var(--accent);
+  color: var(--accent-ink);
   background: var(--accent-soft);
 }
 .empty-state h3 {

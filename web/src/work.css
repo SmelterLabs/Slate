@@ -220,7 +220,7 @@
   letter-spacing: 0.03em;
 }
 .palette-kind.kind-action {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .palette-kind.kind-create {
   color: var(--done-ink);
@@ -247,7 +247,7 @@
 }
 .palette-label mark {
   background: transparent;
-  color: var(--accent);
+  color: var(--accent-ink);
   font-weight: 700;
 }
 .palette-meta {

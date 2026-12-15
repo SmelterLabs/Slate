@@ -208,7 +208,7 @@
     border-color: var(--accent);
   }
   .upd-trigger-icon {
-    color: var(--accent);
+    color: var(--accent-ink);
   }
   .upd-modal-backdrop {
     position: fixed;
