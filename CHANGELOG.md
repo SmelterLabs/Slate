@@ -6,6 +6,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.5] - 2026-12-15
+
+### Added
+- **Live SSE update detection & pre-update confirmation**: Open admin boards now detect new releases and `main` commits automatically over SSE, surface a clearer **Update** pill in the banner, show exact release distance (`vX.Y.Z+N · <sha>`) and commits behind, and present a pre-update confirmation dialog (also supported on mobile) listing release notes and active task work before restarting.
+- **Generic `on_close` runner hook & configurable session links**: Runners can now trigger a clean `on_close` hook when a task closes, and the Hermes adapter supports configurable session link URLs.
+- **Atomic guest setup & single-section project selector**: Streamlined guest onboarding and single-card sign-in with safe guest controls.
+- **Standardized keyboard navigation & contrast checks**: Shared focus trapping, arrow-key navigation, and LIFO Escape handling across dialogs and popovers, paired with automated stylesheet and Vitest contrast-token guards.
+
+### Changed
+- **Compact board toolbar & promoted task description**: Streamlined board chrome into one compact toolbar, promoted task descriptions above a compact property strip with collapsible Details, cleaned up agent cards with Chat readiness indicators, and added inline copy feedback on the task ID button.
+- **Desktop & mobile touch ergonomics**: Explicit 24px desktop / 44px touch target sizing, dedicated touch action bars, and improved mobile table column widths, row heights, and wrapping composers.
+- **Faster startup & backend queries**: Parallelized frontend startup with progressive account loading, pushed task search ranking and `LIMIT` into SQL, cached `ItemCache` projections and `read_criteria` options, and optimized stalled-task checks.
+- **Runner & MCP reliability**: Decoupled runner stdout reading into an async update emitter, added async local dispatch for long-polling MCP actions, fenced runner heartbeats and live activity by `run_id`, and improved control delivery and `slate-connect` transient heartbeat retries.
+- **Unified hash routing**: Reconciled deep-linked task state across navigation with contextual browser tab titles.
+
+### Fixed
+- **Optimistic UI & reconnect stability**: Failed optimistic writes and agent-flag clears now roll back cleanly, search shows status feedback, live activity resyncs cleanly on SSE reconnect without load races, and inline approval cards isolate submitting state per card.
+- **Runner edge cases**: Runner now reads the current due time before downgrading `later`, latches disable flags only on missing routes, clears stale reconcile cursors, and returns expired state for unexchanged pairings.
+- **Board & workflow polish**: Fixed update channel command formatting, undo targeting, destructive MCP hints, recurrence error handling, and stale keyboard focus.
+
+### Security
+- **Strict guest & workspace isolation**: Enforced guest workspace-agent isolation across reads, turns, and supervision events; required edit access on both source and destination sections for list moves; enforced token limits in effective permissions, agent export deny-lists in audit CSV exports, and caller/scope checks on manual automation runs.
+- **Hardened auth & outbound boundaries**: Required admin person accounts for `set_hold_done`, verified credentials before lifting the 64 KiB body limit or returning 304/cursor headers, bound ChatGPT OAuth and CLI bridge credentials to trusted origins, and validated/pinned outbound AI provider URLs.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added
