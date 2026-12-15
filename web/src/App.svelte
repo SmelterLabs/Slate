@@ -2,14 +2,17 @@
   import { workspaceFormatter } from './lib/timezone';
   import { flushSync, untrack } from 'svelte';
   import {
+    consumeTaskHistoryBack,
     docOf,
     isKiosk,
+    markTaskHistoryState,
     PAGE_LABELS,
     pageOf,
     parseRoute,
     routeTitle,
     settingsCategoryOf,
     taskOf,
+    withTaskHash,
     type Page,
   } from './lib/route';
   import { docs } from './lib/docs.svelte';
@@ -21,6 +24,7 @@
   import AiReceipt from './components/AiReceipt.svelte';
   import ChatPanel from './components/chat/ChatPanel.svelte';
   import { board, scopeKey } from './lib/store.svelte';
+  import { taskWindow } from './lib/taskwindow.svelte';
   import { checkForNewBuild } from './lib/freshness';
   import { updates } from './lib/updates.svelte';
   import UpdateButton from './components/UpdateButton.svelte';
@@ -64,6 +68,7 @@
   let chatThread = $state<string | null>(threadOf(location.hash));
   /** A list or section on its Channel tab (`#/list/<id>/chat`). */
   let scopeChat = $state(parseRoute(location.hash).chat ?? false);
+  let lastRouteWithoutTask = '';
 
   // The URL names the scope and view: it survives a reload, and the back button works.
   function readHash() {
@@ -95,12 +100,25 @@
       }
     }
     // `?task=<id>` reconciles on every route (primary, secondary, docs, chat, and scope pages):
-    // opening a link reopens the task, and leaving `?task=` via Back, `g` chords or nav closes it.
+    // opening a link reopens the task, Back closes it, and leaving `?task=` via `g` chords or nav
+    // closes a centered modal while letting a docked task window stay open beside the board.
+    const routeWithoutTask = withTaskHash(location.hash, null) || '#/everything';
+    const routeChanged = lastRouteWithoutTask !== '' && routeWithoutTask !== lastRouteWithoutTask;
+    lastRouteWithoutTask = routeWithoutTask;
+    const backPending = consumeTaskHistoryBack();
     const taskId = taskOf(location.hash);
     if (taskId) {
       if (board.openId !== taskId) void board.open(taskId);
     } else if (board.openId) {
-      board.close();
+      if (backPending) {
+        // Another task opened before the previous modal's `history.back()` landed: keep it open
+        // and push its `?task=` onto the now-settled history entry.
+        history.pushState(markTaskHistoryState(history.state), '', withTaskHash(location.hash, board.openId));
+      } else if (routeChanged && taskWindow.docked && window.innerWidth > 760) {
+        history.replaceState(history.state, '', withTaskHash(location.hash, board.openId));
+      } else {
+        board.close();
+      }
     }
     // These pages leave the scope alone.
     if (
@@ -126,13 +144,11 @@
   $effect(() => {
     untrack(readHash);
     window.addEventListener('hashchange', readHash);
-    window.addEventListener('popstate', readHash);
     // A view change still waiting to be saved goes out as the page closes or reloads.
     const flush = () => board.flushDrafts();
     window.addEventListener('pagehide', flush);
     return () => {
       window.removeEventListener('hashchange', readHash);
-      window.removeEventListener('popstate', readHash);
       window.removeEventListener('pagehide', flush);
     };
   });

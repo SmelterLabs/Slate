@@ -18,7 +18,14 @@
   import { copyText } from '../../lib/clipboard';
   import { docs } from '../../lib/docs.svelte';
   import type { DocSummary } from '../../lib/docs';
-  import { isTaskHistoryState, markTaskHistoryState, taskOf, withTaskHash } from '../../lib/route';
+  import {
+    beginTaskHistoryBack,
+    isTaskHistoryBackPending,
+    isTaskHistoryState,
+    markTaskHistoryState,
+    taskOf,
+    withTaskHash,
+  } from '../../lib/route';
   import { saveControl } from '../../lib/control';
   import type { Reminder } from '../../lib/reminders';
   import { board } from '../../lib/store.svelte';
@@ -245,6 +252,7 @@
   $effect(() => {
     const id = board.openId;
     if (!id) return;
+    if (isTaskHistoryBackPending()) return;
     const current = taskOf(location.hash);
     if (current === id) return;
     const next = withTaskHash(location.hash, id);
@@ -262,8 +270,10 @@
       const t = title.replace(/\s+/g, ' ').trim();
       if (t && t !== titleFor.was) void board.update(titleFor.id, { title: t });
     }
-    if (taskOf(location.hash)) {
+    const hashTask = taskOf(location.hash);
+    if (hashTask) {
       if (isTaskHistoryState(history.state)) {
+        beginTaskHistoryBack(hashTask);
         history.back();
       } else {
         history.replaceState(history.state, '', withTaskHash(location.hash, null));

@@ -2,6 +2,7 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { LIST, ev, item } from '../../lib/fixtures';
+import { consumeTaskHistoryBack, isTaskHistoryBackPending } from '../../lib/route';
 import type { Comment, ItemDetail } from '../../lib/types';
 
 const { getMock, postMock, copyTextMock } = vi.hoisted(() => ({
@@ -783,7 +784,43 @@ describe('TaskModal history synchronization', () => {
       target.remove();
     }
     expect(backSpy).toHaveBeenCalledTimes(1);
+    expect(isTaskHistoryBackPending()).toBe(true);
+    expect(consumeTaskHistoryBack()).toBe(true);
     history.replaceState(null, '', '#/everything');
+  });
+
+  it('defers URL sync when a new task opens before a prior history.back() settles', async () => {
+    history.replaceState(null, '', '#/list/L1');
+    const backSpy = vi.spyOn(history, 'back').mockImplementation(() => {});
+    const replaceSpy = vi.spyOn(history, 'replaceState');
+
+    const first = makeDetail({ id: 'firsttask123', waiting_on_account_id: null, agent: null });
+    const second = makeDetail({ id: 'secondtask12', waiting_on_account_id: null, agent: null });
+    board.items = { [first.id]: first, [second.id]: second };
+    board.detail = first;
+    board.openId = first.id;
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app1 = mount(TaskModal, { target });
+    flushSync();
+    await unmount(app1);
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    expect(isTaskHistoryBackPending()).toBe(true);
+
+    replaceSpy.mockClear();
+    board.detail = second;
+    board.openId = second.id;
+    const app2 = mount(TaskModal, { target });
+    flushSync();
+    try {
+      expect(replaceSpy).not.toHaveBeenCalled();
+    } finally {
+      consumeTaskHistoryBack();
+      await unmount(app2);
+      target.remove();
+      consumeTaskHistoryBack();
+      history.replaceState(null, '', '#/everything');
+    }
   });
 
   it('strips ?task= in place without calling history.back() for a direct deep link', async () => {

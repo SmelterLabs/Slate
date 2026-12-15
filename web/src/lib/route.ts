@@ -168,6 +168,25 @@ export function isTaskHistoryState(state: unknown): boolean {
   return !!state && typeof state === 'object' && (state as Record<string, unknown>)[TASK_HISTORY_FLAG] === true;
 }
 
+let pendingTaskBackId: string | null = null;
+
+/** Record that `TaskModal` just called `history.back()` to pop its in-app history entry. */
+export function beginTaskHistoryBack(taskId: string): void {
+  pendingTaskBackId = taskId;
+}
+
+/** True while a `TaskModal` `history.back()` navigation for the current `?task=` is still in flight. */
+export function isTaskHistoryBackPending(hash: string = typeof location !== 'undefined' ? location.hash : ''): boolean {
+  return pendingTaskBackId !== null && taskOf(hash) === pendingTaskBackId;
+}
+
+/** Consume and return whether a `TaskModal` `history.back()` navigation was pending. */
+export function consumeTaskHistoryBack(): boolean {
+  const was = pendingTaskBackId !== null;
+  pendingTaskBackId = null;
+  return was;
+}
+
 export interface RouteTitleContext {
   page: Page | null;
   taskTitle?: string | null;
