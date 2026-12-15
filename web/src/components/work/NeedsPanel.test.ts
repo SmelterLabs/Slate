@@ -45,7 +45,7 @@ const { answer, askItem, boardState } = vi.hoisted(() => {
       lists: { L1: { name: 'Home' } },
       accountName: (id: string) => (id === 'sc' ? 'My Agent' : undefined),
       open: vi.fn(),
-      canRun: () => true,
+      canRun: (): boolean => true,
       runLabel: () => 'Run now',
       runAction: vi.fn(),
     },
@@ -181,5 +181,45 @@ describe('NeedsPanel questions and reviews', () => {
     expect(meta.textContent).toContain('Check the totals in the March column');
     expect(meta.textContent).not.toContain('weekly report');
     await unmount(app);
+  });
+
+  it('renders Reply, Answer, Unblock, Open, and project Open as interactive controls that open their targets', async () => {
+    boardState.open.mockClear();
+    const prevCanRun = boardState.canRun;
+    boardState.canRun = () => false;
+    (boardState as Record<string, unknown>).projectNeeds = [
+      { section: { id: 'S1', name: 'Launch' }, reason: 'no_next_step' },
+    ];
+    boardState.needsMe = [
+      { item: { ...askItem, id: 'I_ASK', ask: null, waiting_on_account_id: null }, need: 'asked' },
+      { item: { ...askItem, id: 'I_WAIT', ask: null }, need: 'waiting' },
+      { item: { ...askItem, id: 'I_BLK', ask: null, waiting_on_account_id: null }, need: 'blocked' },
+      { item: { ...askItem, id: 'I_STL', ask: null, waiting_on_account_id: null, stalled: true }, need: 'stalled' },
+    ];
+    const target = document.createElement('div');
+    const app = mount(NeedsPanel, { target, props: { layout: 'groups' } });
+    try {
+      const cases: [string, string][] = [
+        ['I_ASK', 'Reply →'],
+        ['I_WAIT', 'Answer →'],
+        ['I_BLK', 'Unblock →'],
+        ['I_STL', 'Open →'],
+      ];
+      for (const [id, label] of cases) {
+        const btn = target.querySelector<HTMLButtonElement>(`[data-item="${id}"] [data-open-item]`);
+        expect(btn?.tagName).toBe('BUTTON');
+        expect(btn?.textContent?.trim()).toBe(label);
+        btn!.click();
+        expect(boardState.open).toHaveBeenCalledWith(id);
+      }
+      const projLink = target.querySelector<HTMLAnchorElement>('[data-project-need="S1"] [data-open-project]');
+      expect(projLink?.tagName).toBe('A');
+      expect(projLink?.getAttribute('href')).toBe('#/section/S1');
+      expect(projLink?.textContent?.trim()).toBe('Open →');
+    } finally {
+      boardState.canRun = prevCanRun;
+      delete (boardState as Record<string, unknown>).projectNeeds;
+      await unmount(app);
+    }
   });
 });

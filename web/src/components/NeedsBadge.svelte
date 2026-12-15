@@ -50,7 +50,7 @@
           aria-label="Needs you"
           use:trapFocus={{ onescape: () => (open = false) }}
           onclick={(e) => {
-            if ((e.target as HTMLElement).closest('.nd-main')) open = false;
+            if ((e.target as HTMLElement).closest('.nd-main, [data-open-item], [data-open-project]')) open = false;
           }}
         >
           <NeedsPanel layout="groups" />

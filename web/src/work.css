@@ -399,16 +399,32 @@
 .work-tile {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
+  width: 100%;
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--panel);
+  text-align: left;
+  cursor: pointer;
+}
+.work-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 6px;
 }
 .work-tile .n {
-  font-size: 1.6rem;
+  font-size: 1.5rem;
   font-weight: 700;
+  line-height: 1.1;
   font-variant-numeric: tabular-nums;
+}
+.work-tile .tile-arrow {
+  font-size: 0.8rem;
+  color: var(--faint);
+  transition: color var(--dur-1, 120ms) var(--ease, ease);
 }
 .work-tile .l {
   color: var(--muted);
@@ -417,8 +433,13 @@
 .work-tile.hot .n {
   color: var(--danger-ink);
 }
-a.work-tile:hover {
+.work-tile:hover,
+.work-tile:focus-visible {
   border-color: var(--accent);
+}
+.work-tile:hover .tile-arrow,
+.work-tile:focus-visible .tile-arrow {
+  color: var(--accent);
 }
 .work-cols {
   display: grid;
@@ -574,6 +595,21 @@ a.work-tile:hover {
   background: var(--card-hover);
 }
 
+.inbox-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.inbox-confirm-danger {
+  border-color: color-mix(in srgb, var(--danger-ink) 55%, var(--line));
+  background: color-mix(in srgb, var(--danger-ink) 12%, var(--card));
+  color: var(--danger-ink);
+  font-weight: 600;
+}
+.inbox-confirm-danger:hover {
+  background: color-mix(in srgb, var(--danger-ink) 20%, var(--card));
+}
+
 .inbox-tabs {
   display: flex;
   gap: 4px;
@@ -688,9 +724,24 @@ a.work-tile:hover {
 @media (max-width: 860px) {
   .work-page {
     padding: 14px 12px 40px;
+    gap: 14px;
   }
   .work-tiles {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .work-tile {
+    padding: 8px 10px;
+    gap: 2px;
+  }
+  .work-tile .n {
+    font-size: 1.2rem;
+  }
+  .work-tile .tile-arrow {
+    font-size: 0.72rem;
+  }
+  .work-tile .l {
+    font-size: 0.72rem;
   }
   .work-tags,
   .work-list {

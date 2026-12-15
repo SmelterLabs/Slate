@@ -65,7 +65,7 @@
         {@const late = daysLate(item, board.now)}
         {@const list = board.lists[item.list_id]}
         <div class="dc-row" role="listitem" data-decide-item={item.id}>
-          <button class="dc-main" onclick={() => board.open(item.id)}>
+          <button type="button" class="dc-main" onclick={() => board.open(item.id)}>
             <span class="dc-title">{item.title}</span>
             <span class="dc-meta muted small">
               {#if late > 0}<span class="dc-late">{late}d overdue</span>{/if}
@@ -130,7 +130,15 @@
     background: var(--card-hover);
   }
   .dc-main {
-    all: unset;
+    appearance: none;
+    background: none;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    border-radius: 6px;
     cursor: pointer;
     display: flex;
     flex-direction: column;

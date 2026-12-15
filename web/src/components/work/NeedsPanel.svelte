@@ -41,24 +41,24 @@
 
 {#snippet action(a: Attention)}
   {#if a.need === 'finished'}
-    <button class="nd-act" data-ok-close onclick={(e) => {
+    <button type="button" class="nd-act" data-ok-close onclick={(e) => {
       e.stopPropagation();
       void board.toggleComplete(a.item.id);
     }}>{OK_CLOSE}</button>
   {:else if a.need === 'review'}
-    <button class="nd-act" data-mark-reviewed onclick={(e) => reviewed(e, a)}>✓ Mark reviewed</button>
+    <button type="button" class="nd-act" data-mark-reviewed onclick={(e) => reviewed(e, a)}>✓ Mark reviewed</button>
   {:else if a.need === 'asked'}
-    <span class="nd-act ghost">Reply →</span>
+    <button type="button" class="nd-act ghost" data-open-item onclick={() => board.open(a.item.id)}>Reply →</button>
   {:else if a.need === 'waiting'}
-    <span class="nd-act ghost">Answer →</span>
+    <button type="button" class="nd-act ghost" data-open-item onclick={() => board.open(a.item.id)}>Answer →</button>
   {:else if a.need === 'stalled'}
     {#if board.canRun(a.item)}
-      <button class="nd-act" data-stalled-run onclick={(e) => runStalled(e, a)}>{board.runLabel(a.item)}</button>
+      <button type="button" class="nd-act" data-stalled-run onclick={(e) => runStalled(e, a)}>{board.runLabel(a.item)}</button>
     {:else}
-      <span class="nd-act ghost">Open →</span>
+      <button type="button" class="nd-act ghost" data-open-item onclick={() => board.open(a.item.id)}>Open →</button>
     {/if}
   {:else}
-    <span class="nd-act ghost">Unblock →</span>
+    <button type="button" class="nd-act ghost" data-open-item onclick={() => board.open(a.item.id)}>Unblock →</button>
   {/if}
 {/snippet}
 
@@ -79,7 +79,7 @@
     data-item={a.item.id}
     data-need={a.need}
   >
-    <button class="nd-main" onclick={() => board.open(a.item.id)}>
+    <button type="button" class="nd-main" onclick={() => board.open(a.item.id)}>
       <span class="nd-top">
         <span class="nd-chip"><Icon name={ICON[a.need]} size={11} />{LABEL[a.need]}</span>
         {#if ask}
@@ -140,7 +140,7 @@
                 <a class="nd-main" href="#/section/{p.section.id}">
                   <span class="nd-top"><span class="nd-title">No next step: {p.section.name}</span></span>
                 </a>
-                <span class="nd-act ghost">Open →</span>
+                <a class="nd-act ghost" data-open-project href="#/section/{p.section.id}">Open →</a>
               </div>
             {/each}
           </div>
@@ -157,7 +157,7 @@
                 <span class="nd-title">No next step: {p.section.name}</span>
               </span>
             </a>
-            <span class="nd-act ghost">Open →</span>
+            <a class="nd-act ghost" data-open-project href="#/section/{p.section.id}">Open →</a>
           </div>
         {/each}
       </div>
@@ -271,7 +271,16 @@
     background: var(--card-hover);
   }
   .nd-main {
-    all: unset;
+    appearance: none;
+    background: none;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    text-decoration: none;
+    border-radius: 6px;
     cursor: pointer;
     display: flex;
     flex-direction: column;
@@ -376,11 +385,18 @@
     }
   }
   .nd-act.ghost {
-    border-color: transparent;
-    background: none;
-    color: var(--ink);
-    cursor: inherit;
-    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-color: var(--line);
+    background: var(--card);
+    color: var(--text);
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .nd-act.ghost:hover {
+    border-color: color-mix(in srgb, var(--tone) 55%, var(--line));
+    background: color-mix(in srgb, var(--tone) 12%, var(--card));
   }
   /* groups */
   /* the group's heading already says why */
