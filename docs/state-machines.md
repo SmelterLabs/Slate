@@ -27,7 +27,7 @@ Read: `reports.flag_of(item)`. Shown: the card's badge, `agent` on the item view
 | an agent's `done`, the workspace holding completions | sets `review` marked `finished` (`items.agent_finished`) and leaves the card open: the person's close is the OK |
 
 `reports.holds_done(session)` reads the one setting (`agents.hold_done`, `PUT
-/settings/agent-done`, off unless an admin turns it on). A held finish is for the person a
+/settings/agent-done`, off unless an admin person turns it on). A held finish is for the person a
 review would be for. An agent's later `idle` (an `answered` finish) leaves it on; a person's
 close, move or Clear, or the agent's next `working`, `review` or `blocked` report, takes it
 off. A status an agent sets directly is not held.

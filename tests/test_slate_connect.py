@@ -339,6 +339,308 @@ def test_heartbeat_failure_stops_resident_without_secret_logs(connect, tmp_path,
         assert len(beats) == 2
 
 
+def test_request_classifies_transient_and_permanent_errors(connect):
+    def make_client(handler):
+        return httpx.Client(transport=httpx.MockTransport(handler))
+
+    for exc in (httpx.ReadTimeout("LOCAL-TEST-SECRET"), httpx.ConnectError("LOCAL-TEST-SECRET")):
+        with make_client(lambda r, exc=exc: (_ for _ in ()).throw(exc)) as client:
+            with pytest.raises(connect.SetupError) as error:
+                connect._request(client, "POST", "http://127.0.0.1:8765/heartbeat")
+            assert error.value.transient is True
+            assert error.value.status_code is None
+            assert "SECRET" not in str(error.value)
+
+    for status in (429, 500, 502, 503):
+        with make_client(
+            lambda r, status=status: httpx.Response(status, json={"detail": "LOCAL-TEST-SECRET"})
+        ) as client:
+            with pytest.raises(connect.SetupError) as error:
+                connect._request(client, "POST", "http://127.0.0.1:8765/heartbeat")
+            assert error.value.transient is True
+            assert error.value.status_code == status
+            assert "SECRET" not in str(error.value)
+
+    for status in (302, 400, 401, 403, 404, 410, 422, 426):
+        with make_client(
+            lambda r, status=status: httpx.Response(status, json={"detail": "LOCAL-TEST-SECRET"})
+        ) as client:
+            with pytest.raises(connect.SetupError) as error:
+                connect._request(client, "POST", "http://127.0.0.1:8765/heartbeat")
+            assert error.value.transient is False
+            assert error.value.status_code == status
+            assert "SECRET" not in str(error.value)
+
+    with make_client(lambda r: httpx.Response(200, content=b"not-json")) as client:
+        with pytest.raises(connect.SetupError) as error:
+            connect._request(client, "POST", "http://127.0.0.1:8765/heartbeat")
+        assert error.value.transient is False
+        assert error.value.status_code is None
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.ReadTimeout("LOCAL-TEST-SECRET"),
+        httpx.ConnectError("LOCAL-TEST-SECRET"),
+        429,
+        500,
+        502,
+        503,
+    ],
+)
+def test_heartbeat_retries_transient_errors_and_recovers(
+    connect, tmp_path, monkeypatch, capsys, failure
+):
+    import threading
+
+    stopped = threading.Event()
+    recovered = threading.Event()
+    beats = []
+
+    class DummyRunner:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def forever(self):
+            assert recovered.wait(2)
+            assert not stopped.is_set()
+
+        def stop(self):
+            stopped.set()
+
+    module = SimpleNamespace(Runner=DummyRunner, RUNNER_PROTOCOL=2, SlateHTTPError=RuntimeError)
+    monkeypatch.setattr(connect, "_runner_module", lambda: module)
+    monkeypatch.setattr(connect, "HEARTBEAT_SECONDS", 0.01)
+
+    def server(r):
+        if r.url.path.endswith("/heartbeat"):
+            beats.append(r)
+            if len(beats) in (2, 3):
+                if isinstance(failure, Exception):
+                    raise failure
+                return httpx.Response(failure, json={"detail": "LOCAL-TEST-SECRET"})
+            if len(beats) == 4:
+                recovered.set()
+            return httpx.Response(200, json={"state": "connected"})
+        return fake_server(r)
+
+    with httpx.Client(transport=httpx.MockTransport(server)) as client:
+        connect.connect_local(client=client, **options(tmp_path))
+        assert connect.run_local(tmp_path / "connections/robot", client=client) == 0
+    captured = capsys.readouterr()
+    assert "SECRET" not in captured.out
+    assert "SECRET" not in captured.err
+    assert len(beats) >= 4
+
+
+def test_heartbeat_backoff_doubles_caps_and_resets(connect, tmp_path, monkeypatch):
+    import threading
+
+    real_event = threading.Event
+    waits = []
+    done = real_event()
+    beats = []
+
+    class RecordingEvent:
+        def __init__(self):
+            self._event = real_event()
+
+        def set(self):
+            self._event.set()
+
+        def is_set(self):
+            return self._event.is_set()
+
+        def wait(self, timeout=None):
+            if timeout is None:
+                return self._event.wait()
+            waits.append(timeout)
+            return self._event.is_set()
+
+    class DummyRunner:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def forever(self):
+            assert done.wait(2)
+
+        def stop(self):
+            pass
+
+    module = SimpleNamespace(Runner=DummyRunner, RUNNER_PROTOCOL=2, SlateHTTPError=RuntimeError)
+    monkeypatch.setattr(connect, "_runner_module", lambda: module)
+    monkeypatch.setattr(connect, "_make_event", RecordingEvent)
+
+    def server(r):
+        if r.url.path.endswith("/heartbeat"):
+            beats.append(r)
+            idx = len(beats)
+            if idx in (2, 3, 4, 5, 6):
+                return httpx.Response(503)
+            if idx == 8:
+                return httpx.Response(429)
+            if idx == 9:
+                done.set()
+            return httpx.Response(200, json={"state": "connected"})
+        return fake_server(r)
+
+    with httpx.Client(transport=httpx.MockTransport(server)) as client:
+        connect.connect_local(client=client, **options(tmp_path))
+        assert connect.run_local(tmp_path / "connections/robot", client=client) == 0
+    assert waits[:8] == [30, 5.0, 10.0, 20.0, 30, 30, 30, 5.0]
+
+
+@pytest.mark.parametrize("status_code", [401, 403, 404, 410, 426])
+def test_heartbeat_non_transient_stops_immediately_after_transient_errors(
+    connect, tmp_path, monkeypatch, capsys, status_code
+):
+    import threading
+
+    stopped = threading.Event()
+    beats = []
+
+    class DummyRunner:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def forever(self):
+            assert stopped.wait(2)
+
+        def stop(self):
+            stopped.set()
+
+    module = SimpleNamespace(Runner=DummyRunner, RUNNER_PROTOCOL=2, SlateHTTPError=RuntimeError)
+    monkeypatch.setattr(connect, "_runner_module", lambda: module)
+    monkeypatch.setattr(connect, "HEARTBEAT_SECONDS", 0.01)
+
+    def server(r):
+        if r.url.path.endswith("/heartbeat"):
+            beats.append(r)
+            if len(beats) == 2:
+                return httpx.Response(503, json={"detail": "LOCAL-TEST-SECRET"})
+            if len(beats) == 3:
+                raise httpx.ReadTimeout("LOCAL-TEST-SECRET")
+            if len(beats) == 4:
+                return httpx.Response(status_code, json={"detail": "LOCAL-TEST-SECRET"})
+            return httpx.Response(200, json={"state": "connected"})
+        return fake_server(r)
+
+    with httpx.Client(transport=httpx.MockTransport(server)) as client:
+        connect.connect_local(client=client, **options(tmp_path))
+        with pytest.raises(connect.SetupError, match="heartbeat failed") as error:
+            connect.run_local(tmp_path / "connections/robot", client=client)
+        assert "SECRET" not in str(error.value)
+    captured = capsys.readouterr()
+    assert "SECRET" not in captured.out
+    assert "SECRET" not in captured.err
+    assert len(beats) == 4
+
+
+@pytest.mark.parametrize("mode", ["once", "signal"])
+def test_monitor_exits_promptly_during_backoff(connect, tmp_path, monkeypatch, mode):
+    import signal
+    import threading
+    import time
+
+    real_event = threading.Event
+    in_backoff = real_event()
+    stopped = real_event()
+    beats = []
+
+    class BackoffEvent:
+        def __init__(self):
+            self._event = real_event()
+            self._waits = 0
+
+        def set(self):
+            self._event.set()
+
+        def is_set(self):
+            return self._event.is_set()
+
+        def wait(self, timeout=None):
+            if timeout is not None:
+                self._waits += 1
+                if self._waits == 1:
+                    return self._event.is_set()
+                in_backoff.set()
+            return self._event.wait(timeout)
+
+    class DummyRunner:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def once(self, item=None):
+            assert in_backoff.wait(2)
+            return 0
+
+        def forever(self):
+            assert in_backoff.wait(2)
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            assert stopped.wait(2)
+
+        def stop(self):
+            stopped.set()
+
+    module = SimpleNamespace(Runner=DummyRunner, RUNNER_PROTOCOL=2, SlateHTTPError=RuntimeError)
+    monkeypatch.setattr(connect, "_runner_module", lambda: module)
+    monkeypatch.setattr(connect, "_make_event", BackoffEvent)
+
+    def server(r):
+        if r.url.path.endswith("/heartbeat"):
+            beats.append(r)
+            if len(beats) >= 2:
+                return httpx.Response(503)
+            return httpx.Response(200, json={"state": "connected"})
+        return fake_server(r)
+
+    with httpx.Client(transport=httpx.MockTransport(server)) as client:
+        connect.connect_local(client=client, **options(tmp_path))
+        started = time.monotonic()
+        assert (
+            connect.run_local(tmp_path / "connections/robot", client=client, once=(mode == "once"))
+            == 0
+        )
+        elapsed = time.monotonic() - started
+    assert elapsed < 3.0
+    assert len(beats) == 2
+
+
+def test_initial_startup_heartbeat_still_fails_fast_on_transient_error(
+    connect, tmp_path, monkeypatch
+):
+    started = False
+
+    class DummyRunner:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def forever(self):
+            nonlocal started
+            started = True
+
+        def stop(self):
+            pass
+
+    module = SimpleNamespace(Runner=DummyRunner, RUNNER_PROTOCOL=2, SlateHTTPError=RuntimeError)
+    monkeypatch.setattr(connect, "_runner_module", lambda: module)
+
+    def server(r):
+        if r.url.path.endswith("/heartbeat"):
+            return httpx.Response(503, json={"detail": "LOCAL-TEST-SECRET"})
+        return fake_server(r)
+
+    with httpx.Client(transport=httpx.MockTransport(server)) as client:
+        connect.connect_local(client=client, **options(tmp_path))
+        with pytest.raises(connect.SetupError) as error:
+            connect.run_local(tmp_path / "connections/robot", client=client)
+        assert error.value.transient is True
+        assert error.value.status_code == 503
+        assert "SECRET" not in str(error.value)
+    assert not started
+
+
 def test_doctor_wrong_identity_and_protocol_fail_before_mutations(connect, tmp_path):
     with httpx.Client(transport=httpx.MockTransport(fake_server)) as client:
         connect.connect_local(client=client, **options(tmp_path))

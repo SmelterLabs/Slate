@@ -302,3 +302,77 @@ def test_watch_control_wakes_immediately_and_exits_before_run_returns(
     assert elapsed < 3.0, (
         f"watch_control waited for CONTROL_POLL instead of waking ({elapsed:.2f}s)"
     )
+
+
+def test_finish_seen_settles_steered_ask_atomically_in_one_transaction(
+    client, alex, todo, make_account
+):
+    """POST /work/{item_id}/finish with `seen` records comment.seen and settles the steered Ask
+    in the same transaction, leaving zero pending Asks for a duplicate turn, and replays cleanly."""
+    _, h = make_account("agent")
+    item = _assign(client, alex, todo, title="Atomic finish seen", who=("agent", "alex"))
+    taken = client.post(
+        f"{API}/work/next", json={"item_id": item["id"], "lease_seconds": 300}, headers=h
+    ).json()
+    run_id = taken["lease"]["run_id"]
+
+    steered = client.post(
+        f"{API}/items/{item['id']}/comments",
+        json={"body_md": "Also include summary", "assignee": "agent"},
+        headers=alex,
+    ).json()
+
+    finish_body = {
+        "run_id": run_id,
+        "outcome": "done",
+        "reply": "Done including summary",
+        "seen": [steered["id"]],
+    }
+    res = client.post(f"{API}/work/{item['id']}/finish", json=finish_body, headers=h)
+    assert res.status_code == 200
+    assert len(_events(client, alex, item["id"], "comment.seen")) == 1
+    rows = client.get(f"{API}/items/{item['id']}/comments", headers=alex).json()
+    by_id = {c["id"]: c for c in rows}
+    assert by_id[steered["id"]]["seen_at"] is not None
+    assert by_id[steered["id"]]["resolved_at"] is not None
+    # Replaying the identical finish body is idempotent.
+    replay = client.post(f"{API}/work/{item['id']}/finish", json=finish_body, headers=h)
+    assert replay.status_code == 200
+    assert len(_events(client, alex, item["id"], "comment.seen")) == 1
+    # No duplicate turn is available.
+    next_turn = client.post(f"{API}/work/next", json={"lease_seconds": 300}, headers=h)
+    assert next_turn.status_code == 200
+    assert next_turn.json()["item"] is None
+
+
+def test_finish_failed_with_seen_leaves_ask_pending_for_retry(client, alex, todo, make_account):
+    """A failed finish carrying `seen` never marks Asks as seen or resolves them."""
+    _, h = make_account("agent")
+    item = _assign(client, alex, todo, title="Failed finish seen", who=("agent", "alex"))
+    taken = client.post(
+        f"{API}/work/next", json={"item_id": item["id"], "lease_seconds": 300}, headers=h
+    ).json()
+    run_id = taken["lease"]["run_id"]
+
+    steered = client.post(
+        f"{API}/items/{item['id']}/comments",
+        json={"body_md": "Check edge case", "assignee": "agent"},
+        headers=alex,
+    ).json()
+
+    res = client.post(
+        f"{API}/work/{item['id']}/finish",
+        json={
+            "run_id": run_id,
+            "outcome": "failed",
+            "note": "child exited 1",
+            "seen": [steered["id"]],
+        },
+        headers=h,
+    )
+    assert res.status_code == 200
+    assert _events(client, alex, item["id"], "comment.seen") == []
+    rows = client.get(f"{API}/items/{item['id']}/comments", headers=alex).json()
+    by_id = {c["id"]: c for c in rows}
+    assert by_id[steered["id"]]["seen_at"] is None
+    assert by_id[steered["id"]]["resolved_at"] is None

@@ -5,7 +5,7 @@
 import { isOnline } from './agents.svelte';
 import { turnLine, type AgentTurn, type TurnLine } from './chat';
 import type { ConnectionData } from './connection-data.svelte';
-import { connectionStatus, type AgentConnection } from './connections';
+import { connectionExpired, connectionStatus, type AgentConnection } from './connections';
 import type { AgentEntry } from './types';
 
 export type ReadinessTone = 'ready' | 'warn' | 'danger' | 'muted';
@@ -25,8 +25,8 @@ function hasEverBeenSeen(entry: AgentEntry): boolean {
   return !!(entry.last_seen_at || entry.last_event_at || entry.live_streams > 0 || entry.online);
 }
 
-function latestConnection(rows: AgentConnection[]): AgentConnection | undefined {
-  return rows.filter((c) => c.state !== 'revoked').at(-1) ?? rows.at(-1);
+function latestConnection(rows: AgentConnection[], now: Date): AgentConnection | undefined {
+  return rows.filter((c) => c.state !== 'revoked' && !connectionExpired(c, now)).at(-1) ?? rows.at(-1);
 }
 
 /** Combine an agent's roster entry and connection store record into one card status. */
@@ -68,7 +68,7 @@ export function agentReadiness(
     };
   }
 
-  const latest = latestConnection(data.rows);
+  const latest = latestConnection(data.rows, now);
   if (latest) {
     const status = connectionStatus(latest, now);
     if (status.label === 'Ready') {
@@ -156,7 +156,7 @@ export function chatTurnReadiness(
   if (turn.state !== 'waiting' || !entry) return base;
 
   const connLoaded = !!data?.loaded && !data.error;
-  const latest = connLoaded ? latestConnection(data.rows) : undefined;
+  const latest = connLoaded ? latestConnection(data.rows, now) : undefined;
   const latestStatus = latest ? connectionStatus(latest, now) : null;
   if (latestStatus?.label === 'Ready') return base;
 

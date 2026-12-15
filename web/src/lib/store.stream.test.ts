@@ -152,6 +152,9 @@ describe('applying events', () => {
   });
 
   it('a Later card is asked about when its start time comes, not only at midnight', async () => {
+    // Pin away from Chicago midnight so the first 30 s tick cannot cross a day rollover.
+    vi.setSystemTime(new Date('2026-10-23T18:00:00Z'));
+    board.now = new Date('2026-10-23T18:00:00Z');
     const start = new Date(Date.now() + 45_000).toISOString();
     board.items.I1.later = true;
     board.items.I1.start_at = start;
