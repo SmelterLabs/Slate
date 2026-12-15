@@ -1425,14 +1425,17 @@ def check_object(
             raise Forbidden("guests and list-limited tokens cannot create sections")
         return
     if isinstance(obj, List):
-        if field_name is None or field_name == "section_id":
-            sid = value if field_name == "section_id" else obj.section_id
-            if access.section_level(sid) < EDIT and access.list_level(obj.id) < EDIT:
+        if field_name is None:
+            if access.section_level(obj.section_id) < EDIT and access.list_level(obj.id) < EDIT:
                 raise _deny(EDIT, "add lists to this section")
-            if field_name is None:
-                return
+            return
         if access.list_level(obj.id) < EDIT:
             raise _deny(EDIT, "change this list")
+        if field_name == "section_id":
+            if access.section_level(obj.section_id) < EDIT:
+                raise _deny(EDIT, "move lists out of this section")
+            if access.section_level(value) < EDIT:
+                raise _deny(EDIT, "move lists into that section")
         return
     if isinstance(obj, Message | MessageFile | ChannelRead | ChatWake):
         if access.channel_level(obj.channel) < need:
