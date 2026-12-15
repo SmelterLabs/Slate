@@ -15,8 +15,8 @@ from datetime import timedelta
 import pytest
 
 from conftest import API
-from slate.models import ChatWake, DocWake, Item, Source, utcnow
-from slate.service import access, attention, due, turns
+from slate.models import ChatWake, DocWake, Event, Item, Source, WorkLease, utcnow
+from slate.service import access, attention, due, turns, work
 from slate.service.core import Actor, apply_change, event_payload
 from test_mcp import call, http_mcp, ok
 
@@ -942,3 +942,456 @@ def test_guest_cannot_clear_workspace_agent_turn_but_can_clear_project_agent_tur
         )
     )
     assert cleared_ws == {"cleared": True, "pending": False}
+
+
+def test_supervision_events_for_workspace_agent_are_hidden_from_guests(client, alex, db, world):
+    (list_id,) = world["ids"]["list_id"]
+    agent = world["agent"]
+    ah = world["agent_headers"]
+    gh = world["guests"]["guest"]
+    hh = world["guests"]["other-agent"]
+    guest_id = world["ids"]["account_id"][0]
+    alex_id = _ok(client.get(f"{API}/me", headers=alex))["account"]["id"]
+    alex_actor = Actor(account_id=alex_id, source=Source.api)
+
+    _ok(client.patch(f"{API}/accounts/{agent['id']}", json={"wake": "push"}, headers=alex))
+    now = utcnow()
+    card = _ok(
+        client.post(
+            f"{API}/items",
+            json={
+                "list_id": list_id,
+                "title": "Workspace supervised card",
+                "assignees": ["my-agent"],
+                "due_at": (now + timedelta(hours=1)).isoformat(),
+            },
+            headers=alex,
+        )
+    )
+    card_id = card["id"]
+
+    # 1. request_run (reason="now") and emit_due_events (reason="due")
+    run_now = work.request_run(db, alex_actor, card_id, reason="now", now=now)
+    due.emit_due_events(db, now=now + timedelta(hours=2))
+    due_runs = list(
+        db.query(Event).filter(Event.item_id == card_id, Event.type == "item.run_requested").all()
+    )
+    assert any((e.after_json or {}).get("reason") == "due" for e in due_runs)
+
+    # 2. Take work -> decide_approval -> request_stop -> expire_leases -> _person_clears_expired
+    taken1 = _ok(client.post(f"{API}/work/next", json={"item_id": card_id}, headers=ah))
+    assert taken1["item"]["id"] == card_id
+    approval = work.decide_approval(
+        db, alex_actor, card_id, request_id="req-ws-1", choice="once", now=now
+    )
+    stopped = work.request_stop(db, alex_actor, card_id, now=now)
+    lease = db.get(WorkLease, card_id)
+    assert lease is not None
+    lease.until = now - timedelta(minutes=5)
+    db.commit()
+    assert work.expire_leases(db, now=now) == 1
+    _ok(client.post(f"{API}/items/{card_id}/report", json={"state": "idle"}, headers=alex))
+    db.expire_all()
+
+    # 3. Second run -> reconcile by owner/admin
+    work.request_run(db, alex_actor, card_id, reason="now", now=now)
+    taken2 = _ok(client.post(f"{API}/work/next", json={"item_id": card_id}, headers=ah))
+    assert taken2["item"]["id"] == card_id
+    work.reconcile(
+        db,
+        alex_actor,
+        card_id,
+        run_id=taken2["lease"]["run_id"],
+        state="stopped",
+        evidence="runtime process confirmed stopped",
+    )
+
+    # 4. Third run -> unassign + expire_leases -> _settle_ended
+    work.request_run(db, alex_actor, card_id, reason="now", now=now)
+    taken3 = _ok(client.post(f"{API}/work/next", json={"item_id": card_id}, headers=ah))
+    assert taken3["item"]["id"] == card_id
+    _ok(client.patch(f"{API}/items/{card_id}", json={"assignees": []}, headers=alex))
+    lease3 = db.get(WorkLease, card_id)
+    assert lease3 is not None
+    lease3.until = now - timedelta(minutes=5)
+    db.commit()
+    assert work.expire_leases(db, now=now) == 1
+    db.expire_all()
+
+    supervision_types = {
+        "item.run_requested",
+        "item.approval_decided",
+        "item.stop_requested",
+        "item.reported",
+        "item.work_finished",
+    }
+    all_supervision = [
+        ev
+        for ev in db.query(Event).filter(Event.item_id == card_id).all()
+        if ev.type in supervision_types
+    ]
+    assert {run_now.id, approval.id, stopped.id}.issubset({e.id for e in all_supervision})
+    finished_events = [e for e in all_supervision if e.type == "item.work_finished"]
+    assert len(finished_events) == 3
+    assert all((e.after_json or {}).get("for") == [agent["id"]] for e in finished_events)
+    assert any(
+        e.type == "item.reported" and (e.after_json or {}).get("reason") == "lease_expired"
+        for e in all_supervision
+    )
+
+    # Guests (person and project agent) see zero of these supervision events in REST.
+    for headers in (gh, hh):
+        global_events = _ok(
+            client.get(f"{API}/events?item_id={card_id}&limit=200", headers=headers)
+        )
+        item_events = _ok(client.get(f"{API}/items/{card_id}/events", headers=headers))
+        for rows in (global_events["events"], item_events):
+            assert not any(e["type"] in supervision_types for e in rows), rows
+            assert _leaks(str(rows), agent) == []
+
+    # Live EventGate drops every one of these supervision events for a guest.
+    gate = access.EventGate(guest_id)
+    gate.load(db)
+    for ev in all_supervision:
+        assert gate.project(db, event_payload(ev)) is None, (ev.type, ev.after_json)
+
+    # Workspace members still see all supervision events.
+    alex_events = _ok(client.get(f"{API}/items/{card_id}/events", headers=alex))
+    alex_types = {e["type"] for e in alex_events}
+    assert supervision_types.issubset(alex_types)
+
+
+def test_historical_work_finished_fallback_hides_workspace_agent_and_fails_closed(
+    client, alex, db, world
+):
+    card_id = world["ids"]["item_id"][0]
+    agent_id = world["agent"]["id"]
+    guest_id, helper_id = world["ids"]["account_id"]
+    gh = world["guests"]["guest"]
+    sys_actor = due.system_actor(db)
+
+    with apply_change(db, Actor(account_id=agent_id, source=Source.api)) as cx:
+        ws_start = cx.record("item.work_started", item_id=card_id, after={"run_id": "ws-old"})
+    with apply_change(db, Actor(account_id=helper_id, source=Source.api)) as cx:
+        guest_start = cx.record("item.work_started", item_id=card_id, after={"run_id": "guest-old"})
+    with apply_change(db, sys_actor) as cx:
+        ws_finished = cx.record(
+            "item.work_finished",
+            item_id=card_id,
+            after={"through": ws_start.id, "outcome": "release", "reconciled": True},
+        )
+        ambiguous_finished = cx.record(
+            "item.work_finished",
+            item_id=card_id,
+            after={"through": None, "outcome": "release", "reconciled": True},
+        )
+        guest_finished = cx.record(
+            "item.work_finished",
+            item_id=card_id,
+            after={"through": guest_start.id, "outcome": "release", "reconciled": True},
+        )
+
+    global_ids = {
+        e["id"]
+        for e in _ok(client.get(f"{API}/events?item_id={card_id}&limit=200", headers=gh))["events"]
+    }
+    item_ids = {e["id"] for e in _ok(client.get(f"{API}/items/{card_id}/events", headers=gh))}
+    for visible_ids in (global_ids, item_ids):
+        assert ws_finished.id not in visible_ids
+        assert ambiguous_finished.id not in visible_ids
+        assert guest_finished.id in visible_ids
+
+    gate = access.EventGate(guest_id)
+    gate.load(db)
+    assert gate.project(db, event_payload(ws_finished)) is None
+    assert gate.project(db, event_payload(ambiguous_finished)) is None
+    assert gate.project(db, event_payload(guest_finished)) is not None
+
+
+def test_project_agent_supervision_and_mixed_target_run_requested(client, alex, db, world):
+    (list_id,) = world["ids"]["list_id"]
+    agent = world["agent"]
+    guest_id, helper_id = world["ids"]["account_id"]
+    gh = world["guests"]["guest"]
+    hh = world["guests"]["other-agent"]
+    alex_id = _ok(client.get(f"{API}/me", headers=alex))["account"]["id"]
+    alex_actor = Actor(account_id=alex_id, source=Source.api)
+
+    _ok(client.patch(f"{API}/accounts/{helper_id}", json={"wake": "push"}, headers=alex))
+    now = utcnow()
+    project_card = _ok(
+        client.post(
+            f"{API}/items",
+            json={
+                "list_id": list_id,
+                "title": "Project agent supervised card",
+                "assignees": ["other-agent"],
+            },
+            headers=alex,
+        )
+    )
+    pcard_id = project_card["id"]
+
+    run_ev = work.request_run(db, alex_actor, pcard_id, reason="now", now=now)
+    taken = _ok(client.post(f"{API}/work/next", json={"item_id": pcard_id}, headers=hh))
+    assert taken["item"]["id"] == pcard_id
+    stop_ev = work.request_stop(db, alex_actor, pcard_id, now=now)
+    lease = db.get(WorkLease, pcard_id)
+    assert lease is not None
+    lease.until = now - timedelta(minutes=5)
+    db.commit()
+    assert work.expire_leases(db, now=now) == 1
+    _ok(client.post(f"{API}/items/{pcard_id}/report", json={"state": "idle"}, headers=alex))
+    db.expire_all()
+
+    guest_item_events = _ok(client.get(f"{API}/items/{pcard_id}/events", headers=gh))
+    guest_types = {e["type"] for e in guest_item_events}
+    assert {
+        "item.run_requested",
+        "item.stop_requested",
+        "item.reported",
+        "item.work_finished",
+    }.issubset(guest_types)
+    gate = access.EventGate(guest_id)
+    gate.load(db)
+    assert gate.project(db, event_payload(run_ev)) is not None
+    assert gate.project(db, event_payload(stop_ev)) is not None
+
+    # Mixed-target card assigned to both workspace agent and project guest agent.
+    _ok(client.patch(f"{API}/accounts/{agent['id']}", json={"wake": "pull"}, headers=alex))
+    _ok(client.patch(f"{API}/accounts/{helper_id}", json={"wake": "pull"}, headers=alex))
+    mixed_card = _ok(
+        client.post(
+            f"{API}/items",
+            json={
+                "list_id": list_id,
+                "title": "Mixed target card",
+                "assignees": ["my-agent", "other-agent"],
+            },
+            headers=alex,
+        )
+    )
+    mixed_run = work.request_run(db, alex_actor, mixed_card["id"], reason="now", now=now)
+
+    rest_runs = [
+        e
+        for e in _ok(client.get(f"{API}/items/{mixed_card['id']}/events", headers=gh))
+        if e["type"] == "item.run_requested"
+    ]
+    assert len(rest_runs) == 1
+    rest_after = rest_runs[0]["after"]
+    assert rest_after["for"] == [helper_id]
+    assert [n["id"] for n in rest_after["nudge"]] == [helper_id]
+    assert _leaks(str(rest_after), agent) == []
+
+    live_payload = event_payload(mixed_run)
+    live_payload["after"] = {
+        **live_payload["after"],
+        "notify": [*live_payload["after"].get("notify", []), agent["id"]],
+    }
+    projected = gate.project(db, live_payload)
+    assert projected is not None
+    assert projected["after"]["for"] == [helper_id]
+    assert [n["id"] for n in projected["after"]["nudge"]] == [helper_id]
+    assert agent["id"] not in projected["after"]["notify"]
+    assert _leaks(str(projected), agent) == []
+
+
+def test_event_gate_cache_reset_on_reload_and_immediate_comment_reassignment(
+    client, alex, db, world
+):
+    (list_id,) = world["ids"]["list_id"]
+    card_id = world["ids"]["item_id"][0]
+    agent = world["agent"]
+    guest_id = world["ids"]["account_id"][0]
+
+    gate = access.EventGate(guest_id)
+    gate.load(db)
+
+    # Warm EventGate caches (_agents, _agent_handles, _hidden_comment).
+    comment = _ok(
+        client.post(
+            f"{API}/items/{card_id}/comments",
+            json={"body_md": "Shared note before reassignment"},
+            headers=alex,
+        )
+    )
+    comment_ev = (
+        db.query(Event)
+        .filter(Event.type == "item.commented", Event.subject_id == comment["id"])
+        .one()
+    )
+    assert gate.project(db, event_payload(comment_ev)) is not None
+
+    # 1. Comment reassigned to a workspace agent hides immediately without reloading.
+    _ok(
+        client.patch(
+            f"{API}/comments/{comment['id']}",
+            json={"assignee": "my-agent"},
+            headers=alex,
+        )
+    )
+    assigned_ev = (
+        db.query(Event)
+        .filter(Event.type == "comment.assigned", Event.subject_id == comment["id"])
+        .order_by(Event.id.desc())
+        .first()
+    )
+    assert assigned_ev is not None
+    assert gate.project(db, event_payload(assigned_ev)) is None
+    assert (
+        gate.project(
+            db,
+            {
+                "id": "ev-after-reassign",
+                "type": "comment.edited",
+                "item_id": card_id,
+                "subject_id": comment["id"],
+                "actor_id": comment["author_id"],
+                "after": "edited body",
+            },
+        )
+        is None
+    )
+
+    # 2. Doc comment reassigned to workspace agent hides immediately; sibling threads stay visible.
+    page = _ok(
+        client.post(
+            f"{API}/docs",
+            json={"list_id": list_id, "title": "Reassign doc", "body_md": "Hello"},
+            headers=alex,
+        )
+    )
+    doc_c1 = _ok(
+        client.post(
+            f"{API}/docs/{page['id']}/comments",
+            json={"body_md": "First thread"},
+            headers=alex,
+        )
+    )
+    doc_c2 = _ok(
+        client.post(
+            f"{API}/docs/{page['id']}/comments",
+            json={"body_md": "Second thread"},
+            headers=alex,
+        )
+    )
+    doc_c1_ev = (
+        db.query(Event)
+        .filter(Event.type == "doc.commented", Event.subject_id == page["id"])
+        .order_by(Event.id.asc())
+        .first()
+    )
+    assert doc_c1_ev is not None
+    assert gate.project(db, event_payload(doc_c1_ev)) is not None
+    _ok(
+        client.post(
+            f"{API}/doc-comments/{doc_c1['id']}/assign",
+            json={"assignee": "my-agent"},
+            headers=alex,
+        )
+    )
+    doc_assign_ev = (
+        db.query(Event)
+        .filter(Event.type == "doc.comment_assigned", Event.subject_id == page["id"])
+        .order_by(Event.id.desc())
+        .first()
+    )
+    assert doc_assign_ev is not None
+    assert gate.project(db, event_payload(doc_assign_ev)) is None
+    assert (
+        gate.project(
+            db,
+            {
+                "id": "ev-doc-c1-resolved",
+                "type": "doc.comment_resolved",
+                "subject_id": page["id"],
+                "actor_id": doc_c1["author_id"],
+                "after": {"comment_id": doc_c1["id"], "reason": "resolved"},
+            },
+        )
+        is None
+    )
+    assert (
+        gate.project(
+            db,
+            {
+                "id": "ev-doc-c2-resolved",
+                "type": "doc.comment_resolved",
+                "subject_id": page["id"],
+                "actor_id": doc_c2["author_id"],
+                "after": {"comment_id": doc_c2["id"], "reason": "resolved"},
+            },
+        )
+        is not None
+    )
+
+    # 3. Newly created workspace agent mid-stream is hidden after EventGate.load().
+    late_agent, _ = _account(client, alex, "late-agent", "agent", "member")
+    assert gate.needs_reload({"type": "account.created"})
+    gate.load(db)
+    assert (
+        gate.project(
+            db,
+            {
+                "id": "ev-late-agent-run",
+                "type": "item.run_requested",
+                "item_id": card_id,
+                "actor_id": comment["author_id"],
+                "after": {"for": [late_agent["id"]], "reason": "now"},
+            },
+        )
+        is None
+    )
+    assert (
+        gate.project(
+            db,
+            {
+                "id": "ev-late-agent-comment",
+                "type": "item.commented",
+                "item_id": card_id,
+                "subject_id": "cmt-late",
+                "actor_id": late_agent["id"],
+                "after": {"body_md": "secret"},
+            },
+        )
+        is None
+    )
+
+    # 4. Guest agent promoted to workspace agent mid-stream is hidden after EventGate.load().
+    promo_agent, _ = _account(client, alex, "promo-agent", "agent", "guest")
+    gate.load(db)
+    assert (
+        gate.project(
+            db,
+            {
+                "id": "ev-promo-before",
+                "type": "item.stop_requested",
+                "item_id": card_id,
+                "actor_id": comment["author_id"],
+                "after": {"for": [promo_agent["id"]]},
+            },
+        )
+        is not None
+    )
+    _ok(
+        client.put(
+            f"{API}/accounts/{promo_agent['id']}/role", json={"role": "member"}, headers=alex
+        )
+    )
+    assert gate.needs_reload({"type": "account.role_changed"})
+    gate.load(db)
+    assert (
+        gate.project(
+            db,
+            {
+                "id": "ev-promo-after",
+                "type": "item.stop_requested",
+                "item_id": card_id,
+                "actor_id": comment["author_id"],
+                "after": {"for": [promo_agent["id"]]},
+            },
+        )
+        is None
+    )
+    assert _leaks(str(agent), agent)  # sanity check helper

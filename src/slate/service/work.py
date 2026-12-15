@@ -1836,6 +1836,7 @@ def _settle_ended(session: Session, cx: Any, item: Item, row: WorkLease, why: st
         "item.work_finished",
         item_id=item.id,
         after={
+            "for": [row.account_id],
             "through": start.id if start else None,
             "outcome": "release",
             "reconciled": True,
@@ -1889,6 +1890,7 @@ def reconcile(
             "item.work_finished",
             item_id=item_id,
             after={
+                "for": [row.account_id],
                 "through": start.id if start else None,
                 "outcome": "release",
                 "reconciled": True,
@@ -1928,6 +1930,7 @@ def _person_clears_expired(
         "item.work_finished",
         item_id=item.id,
         after={
+            "for": [row.account_id],
             "through": start.id if start else None,
             "outcome": "release",
             "reconciled": True,
