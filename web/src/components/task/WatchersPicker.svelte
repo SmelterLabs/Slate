@@ -4,6 +4,7 @@
   // searchable list of people and agents to add. Anyone can add or remove anyone; someone
   // added by hand is told (inbox `watching`). Watchers hear about every change to the task.
   // Same popover on phone and PC; it opens under the eye, right-aligned, within the screen.
+  import { AccountPickerPopover } from '../../lib/accountpicker.svelte';
   import { board } from '../../lib/store.svelte';
   import { task } from '../../lib/task.svelte';
   import type { Assignee } from '../../lib/types';
@@ -12,53 +13,16 @@
 
   let { itemId, watchers }: { itemId: string; watchers: Assignee[] } = $props();
 
-  let open = $state(false);
-  let q = $state('');
-  let root: HTMLDivElement | undefined = $state();
-  let trigger: HTMLButtonElement | undefined = $state();
-  let search: HTMLInputElement | undefined = $state();
+  const picker = new AccountPickerPopover(() =>
+    board.pickable.filter((a) => !watchers.some((w) => w.id === a.id)),
+  );
 
   const watching = $derived(watchers.some((w) => w.id === task.me));
   const faces = $derived(watchers.slice(0, 3));
 
-  function show() {
-    open = true;
-    if (matchMedia('(pointer: fine)').matches) queueMicrotask(() => search?.focus());
-  }
-
-  function hide() {
-    open = false;
-    q = '';
-  }
-
-  function outside(e: PointerEvent) {
-    if (open && root && !root.contains(e.target as Node)) hide();
-  }
-
-  function onkey(e: KeyboardEvent) {
-    if (!open || e.key !== 'Escape') return;
-    e.stopPropagation();
-    hide();
-    trigger?.focus();
-  }
-
-  const candidates = $derived(
-    board.pickable
-      .filter((a) => !watchers.some((w) => w.id === a.id))
-      .filter((a) => {
-        const s = q.trim().toLowerCase();
-        return !s || a.display_name.toLowerCase().includes(s) || a.handle.includes(s);
-      })
-      .sort(
-        (a, b) =>
-          Number(a.kind === 'agent') - Number(b.kind === 'agent') ||
-          a.display_name.localeCompare(b.display_name),
-      ),
-  );
-
   function add(handle: string) {
     void task.setWatchers(itemId, [...watchers.map((w) => w.handle), handle]);
-    q = '';
+    picker.q = '';
   }
 
   function remove(w: Assignee) {
@@ -67,24 +31,24 @@
   }
 </script>
 
-<svelte:document onpointerdown={outside} onkeydown={onkey} />
+<svelte:document onpointerdown={picker.outside} onkeydown={picker.onkey} />
 
-<div class="watchers" bind:this={root}>
+<div class="watchers" bind:this={picker.root}>
   <button
     class="watch"
     class:on={watching}
-    bind:this={trigger}
+    bind:this={picker.trigger}
     data-watchers
     title={watching ? 'You are watching: every change reaches you' : 'Watchers'}
     aria-label="Watchers: {watchers.length}{watching ? ', including you' : ''}"
-    aria-expanded={open}
-    onclick={() => (open ? hide() : show())}
+    aria-expanded={picker.open}
+    onclick={() => picker.toggle()}
   >
     <Icon name="eye" size={15} />
     {#if faces.length}<Avatars people={faces} />{/if}
     <span class="n">{watchers.length || ''}</span>
   </button>
-  {#if open}
+  {#if picker.open}
     <div class="watch-pop" role="group" aria-label="Watchers">
       <div class="wp-head">
         <strong>Watchers</strong>
@@ -110,9 +74,14 @@
       {:else}
         <p class="muted small">Nobody is watching yet.</p>
       {/if}
-      <input aria-label="Add a watcher" placeholder="Add a person or agent" bind:this={search} bind:value={q} />
+      <input
+        aria-label="Add a watcher"
+        placeholder="Add a person or agent"
+        bind:this={picker.search}
+        bind:value={picker.q}
+      />
       <ul class="wp-list wp-add" aria-label="People to add">
-        {#each candidates as a (a.id)}
+        {#each picker.candidates as a (a.id)}
           <li>
             <button class="wp-pick" onclick={() => add(a.handle)}>
               <Avatars people={[a]} />
@@ -121,7 +90,7 @@
             </button>
           </li>
         {:else}
-          <li class="muted small">{q ? 'Nobody matches.' : 'Everyone is watching.'}</li>
+          <li class="muted small">{picker.q ? 'Nobody matches.' : 'Everyone is watching.'}</li>
         {/each}
       </ul>
     </div>
