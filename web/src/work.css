@@ -31,22 +31,6 @@
 .topbar .top-search {
   margin-left: auto;
 }
-.topbar .top-inbox {
-  position: relative;
-}
-.topbar .badge {
-  position: absolute;
-  top: -2px;
-  right: -2px;
-  min-width: 16px;
-  padding: 0 4px;
-  border-radius: 8px;
-  background: var(--danger-fill);
-  color: #fff;
-  font-size: var(--fs-xs);
-  line-height: 16px;
-  text-align: center;
-}
 
 /* --- j / k cursor --- */
 [data-item].kb-focus {

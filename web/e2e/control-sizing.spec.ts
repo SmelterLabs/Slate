@@ -112,7 +112,7 @@ test.describe('Desktop (1280x800, fine pointer)', () => {
 
     // Task modal
     await page.locator(`.t-row[data-item="${itemId}"] .t-title-text`).click();
-    await expect(page.locator('.tw')).toBeVisible();
+    await expect(page.locator('.tw .prop-dates')).toBeVisible();
     expect.soft(await findSmallControls(page, 24, '.tw'), 'Task modal desktop controls').toEqual([]);
     await page.keyboard.press('Escape');
     await expect(page.locator('.tw')).toHaveCount(0);
@@ -216,19 +216,21 @@ test.describe('Touch / coarse pointer (390x844 phone)', () => {
       await page.screenshot({ path: '/tmp/slate-touch-board.png' });
     }
 
-    // List view
-    await page.getByRole('button', { name: 'List', exact: true }).tap();
+    // List view (on <= 760px phone, layout switches via the compact Layout dropdown)
+    await page.getByRole('button', { name: 'Layout' }).tap();
+    await page.getByRole('menuitemradio', { name: 'List' }).tap();
     await expect(page.locator(`.row[data-item="${itemId}"] button.card-more`)).toBeVisible();
     expect.soft(await findSmallControls(page, 44), 'List view touch controls').toEqual([]);
 
     // Table view
-    await page.getByRole('button', { name: 'Table', exact: true }).tap();
+    await page.getByRole('button', { name: 'Layout' }).tap();
+    await page.getByRole('menuitemradio', { name: 'Table' }).tap();
     await expect(page.locator(`.t-row[data-item="${itemId}"] button.card-more`)).toBeVisible();
     expect.soft(await findSmallControls(page, 44), 'Table view touch controls').toEqual([]);
 
     // Task modal
     await page.locator(`.t-row[data-item="${itemId}"] .t-title-text`).tap();
-    await expect(page.locator('.tw')).toBeVisible();
+    await expect(page.locator('.tw .prop-dates')).toBeVisible();
     expect.soft(await findSmallControls(page, 44, '.tw'), 'Task modal touch controls').toEqual([]);
     await page.keyboard.press('Escape');
 

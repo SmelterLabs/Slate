@@ -1335,15 +1335,20 @@
   text-decoration: underline;
 }
 .dd-btn.inbox-bell.top-inbox-bell {
+  min-width: 36px;
   min-height: 36px;
-  padding: 0 8px;
-  gap: 4px;
+  padding: 0;
+  gap: 0;
   border-radius: 10px;
 }
 .dd-btn.inbox-bell.top-inbox-bell .ib-badge {
-  min-width: 17px;
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 16px;
   padding: 0 4px;
-  line-height: 17px;
+  border-radius: 8px;
+  line-height: 16px;
 }
 .dd-btn.agent-chat {
   position: relative;
@@ -1421,8 +1426,9 @@
     padding: 0 10px;
   }
   .dd-btn.inbox-bell.top-inbox-bell {
+    min-width: 40px;
     min-height: 40px;
-    padding: 0 8px;
+    padding: 0;
   }
   .ib-menu {
     min-width: 0;
@@ -1434,6 +1440,9 @@
   .dd-btn.agent-chat,
   .dd-btn.inbox-bell.top-inbox-bell {
     min-height: 44px;
+  }
+  .dd-btn.inbox-bell.top-inbox-bell {
+    min-width: 44px;
   }
 }
 /* Keep the labelled agent control and all badges on one row on small phones. */
@@ -1448,10 +1457,12 @@
   .topbar .brand {
     font-size: 0; /* the Slate tile remains; give the named controls the room */
   }
-  .dd-btn.agent-chat,
-  .dd-btn.inbox-bell.top-inbox-bell {
+  .dd-btn.agent-chat {
     padding: 0 6px;
     gap: 4px;
+  }
+  .dd-btn.inbox-bell.top-inbox-bell {
+    padding: 0;
   }
 }
 /* An agent's chat wears the agent's colours in its head and at its start. */

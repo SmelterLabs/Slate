@@ -110,20 +110,25 @@ test('table layout caps the pinned title column and keeps scrolling columns visi
     assignees: ['alex'],
   });
   await signedIn(page, `/#/list/${seed().listId}`);
-  await page.getByRole('button', { name: 'Table', exact: true }).click();
-  const row = page.locator(`tr.t-row[data-item="${item.id}"]`);
-  await expect(row).toBeVisible();
+  try {
+    await page.getByRole('button', { name: 'Layout' }).click();
+    await page.getByRole('menuitemradio', { name: 'Table' }).click();
+    const row = page.locator(`tr.t-row[data-item="${item.id}"]`);
+    await expect(row).toBeVisible();
 
-  const titleBox = (await row.locator('td.t-title').boundingBox())!;
-  expect(titleBox.width).toBeGreaterThanOrEqual(150);
-  expect(titleBox.width).toBeLessThanOrEqual(Math.ceil(390 * 0.52) + 2);
+    const titleBox = (await row.locator('td.t-title').boundingBox())!;
+    expect(titleBox.width).toBeGreaterThanOrEqual(150);
+    expect(titleBox.width).toBeLessThanOrEqual(Math.ceil(390 * 0.52) + 2);
 
-  const statusBox = (await row.locator('td.t-status').boundingBox())!;
-  expect(statusBox.x).toBeLessThan(390);
-  expect(statusBox.x + statusBox.width).toBeLessThanOrEqual(390);
+    const statusBox = (await row.locator('td.t-status').boundingBox())!;
+    expect(statusBox.x).toBeLessThan(390);
+    expect(statusBox.x + statusBox.width).toBeLessThanOrEqual(390);
 
-  const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth);
-  expect(pageWidth).toBeLessThanOrEqual(390);
+    const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(pageWidth).toBeLessThanOrEqual(390);
+  } finally {
+    await api('PATCH', '/me/prefs', { last_view: null, view_drafts: null });
+  }
 });
 
 test('composer send button stays inside the composer at 375 px mobile width', async ({ page }) => {

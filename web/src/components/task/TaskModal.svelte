@@ -1195,6 +1195,7 @@
   .prop-dates :global(.datepick-value) {
     border: 0;
     background: transparent;
+    min-height: 24px;
     padding: 2px 4px;
     border-radius: 4px;
     font-size: 12.5px;
@@ -1243,11 +1244,18 @@
   }
   .prop-tags :global(.tag-editor .tiny) {
     width: 54px;
+    min-height: 24px;
     padding: 2px 6px;
     font-size: 12px;
   }
   .prop-tags :global(.tag-editor .tiny:focus) {
     width: 96px;
+  }
+  @media (pointer: coarse) {
+    .prop-dates :global(.datepick-value),
+    .prop-tags :global(.tag-editor .tiny) {
+      min-height: 44px;
+    }
   }
   .refs-toggle {
     margin-left: auto;
