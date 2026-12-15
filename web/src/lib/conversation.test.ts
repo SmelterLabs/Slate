@@ -269,6 +269,50 @@ describe('pendingAgent', () => {
       picked: false,
       since: '2026-10-26T20:03:00Z',
     });
+    // A third-party reconcile carrying agent_id also closes the earlier run.
+    const thirdPartyReconciled = [
+      { id: '01', type: 'item.work_started', actor_id: 'agent', after: {} },
+      {
+        id: '02',
+        type: 'item.work_finished',
+        actor_id: 'alex',
+        after: { reconciled: true, agent_id: 'agent', through: null },
+      },
+    ] as unknown as import('./types').SlateEvent[];
+    expect(pendingAgent({ agent: working }, asks, isAgent, thirdPartyReconciled)).toEqual({
+      id: 'agent2',
+      picked: false,
+      since: '2026-10-26T20:03:00Z',
+    });
+  });
+
+  it('ignores through on reconciled finishes so open Asks stay pending', () => {
+    const asks = [{ id: 'ask', assignee_id: 'agent', resolved_at: null, created_at: '2026-10-26T20:01:00Z' }];
+    const legacySelfReconciled = [
+      { id: '01', type: 'comment.assigned', subject_id: 'ask' },
+      { id: '02', type: 'item.work_started', actor_id: 'agent', after: {} },
+      { id: '03', type: 'item.work_finished', actor_id: 'agent', after: { reconciled: true, through: '02' } },
+    ] as unknown as import('./types').SlateEvent[];
+    expect(pendingAgent({}, asks, isAgent, legacySelfReconciled)).toEqual({
+      id: 'agent',
+      picked: false,
+      since: '2026-10-26T20:01:00Z',
+    });
+    const personCleared = [
+      { id: '01', type: 'comment.assigned', subject_id: 'ask' },
+      { id: '02', type: 'item.work_started', actor_id: 'agent', after: {} },
+      {
+        id: '03',
+        type: 'item.work_finished',
+        actor_id: 'alex',
+        after: { reconciled: true, agent_id: 'agent', through: '02' },
+      },
+    ] as unknown as import('./types').SlateEvent[];
+    expect(pendingAgent({}, asks, isAgent, personCleared)).toEqual({
+      id: 'agent',
+      picked: false,
+      since: '2026-10-26T20:01:00Z',
+    });
   });
 });
 

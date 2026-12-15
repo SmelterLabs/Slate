@@ -12,10 +12,11 @@ README). The internals:
 - **`src/slate/fastlane.py`**, inside the request body and runner-protocol middleware: `Timing` (pure ASGI;
   `Server-Timing: app;dur=` on `/api/v1` and `/mcp`, last 1,000 samples per route template in
   memory, read by `GET /api/v1/stats` in `api/stats.py`), Starlette's GZip at level 1 (min 1 KB; SSE
-  is excluded by Starlette), and `Conditional`: every API `GET` gets `X-Slate-Cursor` (max event id,
-  read on the event loop through `engine.connect()` before the route runs) and the reads matched by
-  `CACHEABLE` get a weak `ETag` = hash(cursor, path, query, Authorization). A matching
-  `If-None-Match` with an Authorization header is a `304` before the route runs. This is only
+  is excluded by Starlette), and `Conditional`: every authenticated successful API `GET` gets
+  `X-Slate-Cursor` (max event id, read on the event loop through `engine.connect()` before the
+  route runs) and the reads matched by `CACHEABLE` get a weak `ETag` = hash(cursor, path, query,
+  Authorization). A matching `If-None-Match` with a verified active bearer token is a `304` before
+  the route runs; expired, revoked or disabled tokens fall through to `api.auth.require` for `401`. This is only
   correct because every visible change is an event (rule 3): **a new GET route whose answer depends
   on the clock or on bookkeeping rows (token `last_used_at`, notification receipts) must stay out of
   `CACHEABLE`**; a new event-backed read can join it. Item lists, item detail and check-in

@@ -204,6 +204,24 @@
 .tree-tools .icon {
   padding: 2px 4px;
 }
+.docs-search-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 var(--sp-2) var(--sp-2);
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+.docs-search-status.is-error {
+  color: var(--muted);
+  background: var(--card-hover);
+  border: 1px solid var(--line);
+}
+.docs-search-status .link {
+  flex: none;
+  font-weight: 600;
+}
 .docs-hits {
   list-style: none;
   margin: 0;

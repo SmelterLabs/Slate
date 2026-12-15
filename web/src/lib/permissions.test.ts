@@ -8,8 +8,12 @@ import {
   auditTone,
   byDay,
   canCreateSections,
+  canDecideApproval,
+  canStopRun,
   changeLine,
   changesAgentRules,
+  hasWriteScope,
+  isWorkspaceAgent,
   listLevel,
   reachLabel,
   toggleDenied,
@@ -185,5 +189,89 @@ describe('agent rules', () => {
     expect(changesAgentRules({ type: 'settings.changed', field: 'agents.denied' })).toBe(true);
     expect(changesAgentRules({ type: 'settings.changed', field: 'other' })).toBe(false);
     expect(changesAgentRules({ type: 'share.granted', field: null })).toBe(false);
+  });
+});
+
+describe('supervision permissions', () => {
+  const workspaceAgent = { kind: 'agent' as const, role: 'member' as const, handle: 'my-agent' };
+  const projectAgent = { kind: 'agent' as const, role: 'guest' as const, handle: 'other-agent' };
+  const systemAgent = { kind: 'agent' as const, role: 'member' as const, handle: 'slate' };
+  const person = { kind: 'person' as const, role: 'member' as const, handle: 'alex' };
+
+  const editShare: MyAccess = { ...guestAccess, lists: { l1: 'edit', l2: 'comment', l3: 'view' } };
+  const fullAccess: MyAccess = { all: true, level: 'edit', manage: true, general: true, sections: {}, lists: {} };
+
+  function makeMe(over: {
+    kind?: 'person' | 'agent';
+    role?: 'owner' | 'admin' | 'member' | 'guest';
+    scopes?: string[];
+    access?: MyAccess;
+  } = {}): Me {
+    return {
+      account: {
+        id: 'me0000000001',
+        handle: 'alex',
+        display_name: 'Alex',
+        kind: over.kind ?? 'person',
+        role: over.role ?? 'member',
+      },
+      scopes: over.scopes ?? ['write'],
+      token_id: 't',
+      prefs: {},
+      access: over.access,
+    };
+  }
+
+  it('hasWriteScope requires write or admin scope and fails closed on null', () => {
+    expect(hasWriteScope(null)).toBe(false);
+    expect(hasWriteScope(makeMe({ scopes: [] }))).toBe(false);
+    expect(hasWriteScope(makeMe({ scopes: ['read'] }))).toBe(false);
+    expect(hasWriteScope(makeMe({ scopes: ['write'] }))).toBe(true);
+    expect(hasWriteScope(makeMe({ scopes: ['read', 'write'] }))).toBe(true);
+    expect(hasWriteScope(makeMe({ scopes: ['admin'] }))).toBe(true);
+  });
+
+  it('isWorkspaceAgent matches non-guest agents other than slate', () => {
+    expect(isWorkspaceAgent(workspaceAgent)).toBe(true);
+    expect(isWorkspaceAgent({ kind: 'agent', handle: 'my-agent' })).toBe(true);
+    expect(isWorkspaceAgent(projectAgent)).toBe(false);
+    expect(isWorkspaceAgent(systemAgent)).toBe(false);
+    expect(isWorkspaceAgent(person)).toBe(false);
+    expect(isWorkspaceAgent(null)).toBe(false);
+    expect(isWorkspaceAgent(undefined)).toBe(false);
+  });
+
+  it('canStopRun enforces write scope, edit list level, and guest workspace-agent isolation', () => {
+    expect(canStopRun(null, 'l1', workspaceAgent)).toBe(false);
+    expect(canStopRun(makeMe({ scopes: ['read'], access: fullAccess }), 'l1', workspaceAgent)).toBe(false);
+    expect(canStopRun(makeMe({ scopes: ['write'], access: { ...fullAccess, level: 'view' } }), 'l1', workspaceAgent)).toBe(false);
+    expect(canStopRun(makeMe({ scopes: ['write'], access: editShare }), 'l2', workspaceAgent)).toBe(false);
+    expect(canStopRun(makeMe({ scopes: ['write'], access: editShare }), 'l3', workspaceAgent)).toBe(false);
+    expect(canStopRun(makeMe({ scopes: ['write'], access: editShare }), 'missing', workspaceAgent)).toBe(false);
+    expect(canStopRun(makeMe({ scopes: ['write'], access: fullAccess }), null, workspaceAgent)).toBe(false);
+
+    // Workspace members and admins with write/admin scope and edit level can stop workspace or project agents.
+    expect(canStopRun(makeMe({ role: 'member', scopes: ['write'], access: fullAccess }), 'l1', workspaceAgent)).toBe(true);
+    expect(canStopRun(makeMe({ role: 'owner', scopes: ['admin'], access: fullAccess }), 'l1', workspaceAgent)).toBe(true);
+    expect(canStopRun(makeMe({ kind: 'agent', role: 'member', scopes: ['write'], access: fullAccess }), 'l1', workspaceAgent)).toBe(true);
+
+    // Guests can stop a project guest agent on an editable shared list, never a workspace agent or unknown agent.
+    expect(canStopRun(makeMe({ role: 'guest', scopes: ['write'], access: editShare }), 'l1', projectAgent)).toBe(true);
+    expect(canStopRun(makeMe({ role: 'guest', scopes: ['write'], access: editShare }), 'l1', workspaceAgent)).toBe(false);
+    expect(canStopRun(makeMe({ role: 'guest', scopes: ['write'], access: editShare }), 'l1', undefined)).toBe(false);
+    expect(canStopRun(makeMe({ role: 'guest', scopes: ['write'], access: editShare }), 'l2', projectAgent)).toBe(false);
+    expect(canStopRun(makeMe({ role: 'guest', scopes: ['read'], access: editShare }), 'l1', projectAgent)).toBe(false);
+  });
+
+  it('canDecideApproval requires write scope, edit list level, person kind, and non-guest role', () => {
+    expect(canDecideApproval(null, 'l1')).toBe(false);
+    expect(canDecideApproval(makeMe({ role: 'owner', scopes: ['admin'], access: fullAccess }), 'l1')).toBe(true);
+    expect(canDecideApproval(makeMe({ role: 'member', scopes: ['write'], access: editShare }), 'l1')).toBe(true);
+    expect(canDecideApproval(makeMe({ role: 'member', scopes: ['read'], access: fullAccess }), 'l1')).toBe(false);
+    expect(canDecideApproval(makeMe({ role: 'member', scopes: ['write'], access: editShare }), 'l2')).toBe(false);
+    expect(canDecideApproval(makeMe({ role: 'member', scopes: ['write'], access: editShare }), 'l3')).toBe(false);
+    expect(canDecideApproval(makeMe({ role: 'guest', scopes: ['write'], access: editShare }), 'l1')).toBe(false);
+    expect(canDecideApproval(makeMe({ kind: 'agent', role: 'member', scopes: ['write'], access: fullAccess }), 'l1')).toBe(false);
+    expect(canDecideApproval(makeMe({ role: 'owner', scopes: ['write'], access: fullAccess }), null)).toBe(false);
   });
 });

@@ -28,6 +28,8 @@ class TaskWindow {
   /** A request to the activity column: scroll to this comment, light it, and focus the reply box
    * (the "waiting on you" banner's Answer). `n` makes a repeat click a new request. */
   revealing = $state<{ commentId: string | null; n: number } | null>(null);
+  /** Comment IDs whose single-question Ask answer POST is currently in flight -> chosen option. */
+  answering = $state<Record<string, string>>({});
   #loading: string | null = null;
   #again = false;
 
@@ -99,14 +101,24 @@ class TaskWindow {
 
   /** Dismiss an agent's "Ready for review" or blocked flag: an `idle` report by you, no comment. */
   async clearAgentFlag(itemId: string): Promise<boolean> {
-    return (
-      (await this.#write(() => post(`/items/${itemId}/report`, { state: 'idle', comment: false }))) !== null
-    );
+    return board.clearAgentFlag(itemId);
+  }
+
+  /** Whether an answer POST is currently in flight for `id`. */
+  isAnswering(id: string | null | undefined): boolean {
+    return !!id && id in this.answering;
   }
 
   /** Answer a structured ask with one of its options: the server posts the option as my comment. */
   async answer(id: string, option: string): Promise<boolean> {
-    return (await this.#write(() => post<Comment>(`/comments/${id}/answer`, { option }))) !== null;
+    if (!id || id in this.answering) return false;
+    this.answering = { ...this.answering, [id]: option };
+    try {
+      return (await this.#write(() => post<Comment>(`/comments/${id}/answer`, { option }))) !== null;
+    } finally {
+      const { [id]: _, ...rest } = this.answering;
+      this.answering = rest;
+    }
   }
 
   /** Close an Ask (its assignee, its author or an admin). */
@@ -125,12 +137,14 @@ class TaskWindow {
 
   /** Optimistic: the chip changes at once; the server's answer replaces it. */
   async react(c: Comment, emoji: string) {
-    const mine = c.reactions?.find((r) => r.emoji === emoji)?.account_ids.includes(this.me);
-    c.reactions = toggleReaction(c.reactions ?? [], emoji, this.me);
+    const prev = c.reactions;
+    const mine = prev?.find((r) => r.emoji === emoji)?.account_ids.includes(this.me);
+    c.reactions = toggleReaction(prev ?? [], emoji, this.me);
     const path = `/comments/${c.id}/reactions`;
-    await this.#write(() =>
+    const res = await this.#write(() =>
       mine ? api<Comment>('DELETE', `${path}/${encodeURIComponent(emoji)}`) : post<Comment>(path, { emoji }),
     );
+    if (res === null) c.reactions = prev;
   }
 
   // --- checklists ---------------------------------------------------------------------------

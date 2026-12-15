@@ -3,10 +3,11 @@
   // paused for approval. Displays the tool, command, and description with Approve Once / Deny
   // buttons (plus Allow Session when included in the runtime's choices).
   import type { ApprovalChoice, LiveApproval } from '../../lib/liveactivity.svelte';
+  import { canDecideApproval } from '../../lib/permissions';
   import { board } from '../../lib/store.svelte';
   import Icon from '../Icon.svelte';
 
-  let { itemId, approval }: { itemId: string; approval: LiveApproval } = $props();
+  let { itemId, listId, approval }: { itemId: string; listId: string | null; approval: LiveApproval } = $props();
 
   let submission = $state<{ itemId: string; requestId: string; choice: ApprovalChoice } | null>(null);
   const submitting = $derived(
@@ -16,7 +17,7 @@
   );
   const decided = $derived(approval.decided ?? null);
   const busy = $derived(submitting !== null || decided !== null);
-  const canDecide = $derived(board.me?.account.role !== 'guest');
+  const canDecide = $derived(canDecideApproval(board.me, listId));
   const allowSession = $derived(approval.choices.includes('session'));
 
   async function pick(choice: ApprovalChoice) {
@@ -56,38 +57,42 @@
   {#if approval.command}
     <pre class="approval-cmd" data-approval-command><code>{approval.command}</code></pre>
   {/if}
-  {#if canDecide && !decided}
-    <div class="approval-actions">
-      <button
-        type="button"
-        class="primary"
-        data-approval-choice="once"
-        disabled={busy}
-        onclick={() => pick('once')}
-      >
-        {submitting === 'once' ? 'Approving…' : 'Approve Once'}
-      </button>
-      {#if allowSession}
+  {#if !decided}
+    {#if canDecide}
+      <div class="approval-actions">
         <button
           type="button"
-          class="secondary"
-          data-approval-choice="session"
+          class="primary"
+          data-approval-choice="once"
           disabled={busy}
-          onclick={() => pick('session')}
+          onclick={() => pick('once')}
         >
-          {submitting === 'session' ? 'Allowing…' : 'Allow Session'}
+          {submitting === 'once' ? 'Approving…' : 'Approve Once'}
         </button>
-      {/if}
-      <button
-        type="button"
-        class="danger"
-        data-approval-choice="deny"
-        disabled={busy}
-        onclick={() => pick('deny')}
-      >
-        {submitting === 'deny' ? 'Denying…' : 'Deny'}
-      </button>
-    </div>
+        {#if allowSession}
+          <button
+            type="button"
+            class="secondary"
+            data-approval-choice="session"
+            disabled={busy}
+            onclick={() => pick('session')}
+          >
+            {submitting === 'session' ? 'Allowing…' : 'Allow Session'}
+          </button>
+        {/if}
+        <button
+          type="button"
+          class="danger"
+          data-approval-choice="deny"
+          disabled={busy}
+          onclick={() => pick('deny')}
+        >
+          {submitting === 'deny' ? 'Denying…' : 'Deny'}
+        </button>
+      </div>
+    {:else}
+      <p class="approval-readonly" data-approval-readonly>Waiting for someone who can approve</p>
+    {/if}
   {/if}
 </div>
 
@@ -170,5 +175,11 @@
   }
   .approval-actions button.danger:hover:not(:disabled) {
     background: color-mix(in srgb, var(--danger) 18%, transparent);
+  }
+  .approval-readonly {
+    margin: 0;
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.4;
   }
 </style>

@@ -188,7 +188,8 @@ EVENT_DOCS: dict[str, str] = {
     "that agent; they remain visible until resolved. New/reassigned Asks remain pending. With "
     "`reconciled` when the attempt was settled without a finish: the agent's reconcile, a "
     "person's Clear, or (actor `system`, `runtime_state` `unknown`) a lease that ran out on a "
-    "closed card.",
+    "closed card (`through` is `null`, `agent_id` names the ended lease holder, and open Asks "
+    "stay pending).",
     "comment.assigned": "A comment was addressed to an account: an Ask, open until resolved "
     "(`after.assignee` handle, `assignee_id`, `comment_id`; `assignee` null when taken off; "
     "`reply` true when it is the waited-on person's answer to an agent that reported the item "

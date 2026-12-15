@@ -91,6 +91,7 @@ test('portaled Move, Dock, Reminders, and Task actions menus inside centered Tas
   await expect(actionsBtn).toBeFocused();
 
   // 4. Reminders portaled dropdown: focus moves into panel, Tab stays trapped, Escape restores trigger.
+  await win.locator('[data-refs-toggle]').click();
   const remBtn = win.getByRole('button', { name: 'Remind me' });
   await remBtn.focus();
   await page.keyboard.press('Enter');
@@ -205,8 +206,9 @@ test('inline pickers and reaction popover inside TaskModal: arrow navigation and
 
 test('CardMenu to MovePicker nested Escape closes MovePicker first, then CardMenu', async ({ page }) => {
   const tag = fresh();
-  await api<{ id: string }>('POST', '/items', { list_id: seed().listId, title: `Nested card ${tag}` });
-  await signedIn(page, `/#/list/${seed().listId}`, { ready: true });
+  const list = await api<{ id: string }>('POST', '/lists', { section_id: seed().sectionId, name: `PopMenu ${tag}` });
+  await api<{ id: string }>('POST', '/items', { list_id: list.id, title: `Nested card ${tag}` });
+  await signedIn(page, `/#/list/${list.id}`, { ready: true });
 
   const card = page.locator('.card', { hasText: `Nested card ${tag}` });
   await card.hover();

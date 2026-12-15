@@ -17,25 +17,22 @@
     Object.fromEntries(NEEDS.map((n) => [n.key, needLabel(n.key, board.me?.account.display_name)])) as Record<Need, string>,
   );
   const ICON: Record<Need, IconName> = { waiting: 'hourglass', blocked: 'alert', asked: 'at', review: 'eye', finished: 'check', stalled: 'clock' };
-  let cleared = $state<Set<string>>(new Set());
 
   function when(a: Attention): string {
     return ago(a.item.agent?.at ?? a.item.updated_at, board.now);
   }
   async function reviewed(e: MouseEvent, a: Attention) {
     e.stopPropagation();
-    cleared = new Set(cleared).add(a.item.id);
     await task.clearAgentFlag(a.item.id);
   }
   function runStalled(e: MouseEvent, a: Attention) {
     e.stopPropagation();
     void board.runAction(a.item);
   }
-  const shown = $derived(list.filter((a) => !cleared.has(a.item.id)));
   const projects = $derived(board.projectNeeds ?? []);
-  const total = $derived(shown.length + projects.length);
+  const total = $derived(list.length + projects.length);
   const groups = $derived(
-    NEEDS.map((n) => ({ ...n, label: LABEL[n.key], rows: shown.filter((a) => a.need === n.key) })).filter((g) => g.rows.length),
+    NEEDS.map((n) => ({ ...n, label: LABEL[n.key], rows: list.filter((a) => a.need === n.key) })).filter((g) => g.rows.length),
   );
 </script>
 
@@ -98,9 +95,10 @@
     </button>
     <span class="nd-when">{when(a)}</span>
     {#if ask && options.length}
+      {@const answering = !!task.answering?.[ask.comment_id]}
       <span class="nd-opts">
         {#each options as option}
-          <button class="nd-act" data-answer-option={option} onclick={(e) => {
+          <button class="nd-act" data-answer-option={option} disabled={answering} onclick={(e) => {
             e.stopPropagation();
             void task.answer(ask.comment_id, option);
           }}>{option}</button>
@@ -148,7 +146,7 @@
       {/if}
     {:else}
       <div role="list">
-        {#each shown as a (a.item.id)}{@render row(a)}{/each}
+        {#each list as a (a.item.id)}{@render row(a)}{/each}
         {#each projects as p (p.section.id)}
           <div class="nd-row need-blocked" role="listitem" data-project-need={p.section.id}>
             <a class="nd-main" href="#/section/{p.section.id}">
@@ -367,8 +365,12 @@
     color: var(--text);
     cursor: pointer;
   }
-  .nd-act:hover {
+  .nd-act:hover:not(:disabled) {
     background: color-mix(in srgb, var(--tone) 28%, transparent);
+  }
+  .nd-act:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
   @media (pointer: coarse) {
     .nd-row .nd-act {
