@@ -217,6 +217,29 @@ describe('writes', () => {
     expect(writes().at(-1)).toMatchObject({ method: 'DELETE', path: `/comments/C1/reactions/${encodeURIComponent('👍')}` });
     expect(c.reactions).toEqual([]);
   });
+
+  it('a refused reaction reverts the chip, flashes the reason, and reads nothing again', async () => {
+    const c = { id: 'C1', reactions: [] } as unknown as Comment;
+    const before = detailReads();
+    routes.set('POST /comments/C1/reactions', () => ({ status: 503, body: { detail: 'Reactions unavailable' } }));
+    await task.react(c, '👍');
+    expect(c.reactions).toEqual([]);
+    expect(board.toast).toBe('Reactions unavailable');
+    await settle();
+    expect(detailReads()).toBe(before);
+
+    const existing = [{ emoji: '👍', account_ids: ['A_alex'] }];
+    c.reactions = existing;
+    routes.set(`DELETE /comments/C1/reactions/${encodeURIComponent('👍')}`, () => ({
+      status: 503,
+      body: { detail: 'Could not remove reaction' },
+    }));
+    await task.react(c, '👍');
+    expect(c.reactions).toEqual(existing);
+    expect(board.toast).toBe('Could not remove reaction');
+    await settle();
+    expect(detailReads()).toBe(before);
+  });
 });
 
 describe('activity', () => {
