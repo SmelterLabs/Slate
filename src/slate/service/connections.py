@@ -119,7 +119,7 @@ def view(session: Session, row: AgentConnection) -> dict:
         state, detail = "problem", "Agent account is disabled."
     elif not row.exchanged_at:
         if row.expires_at <= now:
-            state, detail = "problem", "Pairing code expired. Create a new connection."
+            state, detail = "expired", "Pairing code expired. Create a new connection."
         else:
             state, detail = "waiting", "Run the connection command on your computer."
     elif not token or (token.expires_at and token.expires_at <= now):

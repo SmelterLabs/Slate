@@ -43,6 +43,9 @@ export function lineTime(at: string): string {
 class LiveActivity {
   lines = $state<Record<string, LiveLine[]>>({});
   approvals = $state<Record<string, LiveApproval | null>>({});
+  #scopeGen = 0;
+  #clearGen = new Map<string, number>();
+  #approvalGen = new Map<string, number>();
 
   /** An `item.activity` message from the stream. */
   take(ev: { item_id?: string | null; after?: unknown }) {
@@ -53,16 +56,46 @@ class LiveActivity {
       this.lines[ev.item_id] = mergeLines(this.lines[ev.item_id] ?? [], after.lines);
     }
     if ('approval' in after) {
+      this.#approvalGen.set(ev.item_id, (this.#approvalGen.get(ev.item_id) ?? 0) + 1);
       this.approvals[ev.item_id] = after.approval ?? null;
     }
   }
 
+  /** A durable `item.approval_decided` event from the stream (live or replayed). */
+  onApprovalDecided(
+    ev: { item_id?: string | null; after?: unknown; at?: string },
+    actorHandle?: string | null,
+  ) {
+    if (!ev.item_id) return;
+    const after = ev.after as { request_id?: unknown; choice?: unknown } | null;
+    if (!after || typeof after.request_id !== 'string') return;
+    const choice = after.choice;
+    if (choice !== 'once' && choice !== 'session' && choice !== 'deny') return;
+    const current = this.approvals[ev.item_id];
+    if (!current || current.request_id !== after.request_id) return;
+    this.#approvalGen.set(ev.item_id, (this.#approvalGen.get(ev.item_id) ?? 0) + 1);
+    this.approvals[ev.item_id] = {
+      ...current,
+      decided: {
+        choice,
+        by: actorHandle ?? current.decided?.by ?? null,
+        at: ev.at ?? current.decided?.at ?? '',
+      },
+    };
+  }
+
   /** The current run's lines and any pending approval so far, for a task opened mid-run. */
   async load(itemId: string) {
+    const scopeGen = this.#scopeGen;
+    const clearGen = this.#clearGen.get(itemId) ?? 0;
+    const approvalGen = this.#approvalGen.get(itemId) ?? 0;
     try {
       const got = await get<{ lines: LiveLine[]; approval?: LiveApproval | null }>(`/work/${itemId}/activity`);
+      if (scopeGen !== this.#scopeGen || clearGen !== (this.#clearGen.get(itemId) ?? 0)) return;
       this.lines[itemId] = mergeLines(this.lines[itemId] ?? [], got.lines ?? []);
-      this.approvals[itemId] = got.approval ?? null;
+      if (approvalGen === (this.#approvalGen.get(itemId) ?? 0)) {
+        this.approvals[itemId] = got.approval ?? null;
+      }
     } catch {
       // the box fills from the stream instead
     }
@@ -70,8 +103,19 @@ class LiveActivity {
 
   /** The run is over: the next one starts an empty box. */
   clear(itemId: string) {
+    this.#clearGen.set(itemId, (this.#clearGen.get(itemId) ?? 0) + 1);
+    this.#approvalGen.set(itemId, (this.#approvalGen.get(itemId) ?? 0) + 1);
     if (itemId in this.lines) delete this.lines[itemId];
     if (itemId in this.approvals) delete this.approvals[itemId];
+  }
+
+  /** Session ended: wipe cached lines and approvals and invalidate in-flight loads. */
+  reset() {
+    this.#scopeGen++;
+    this.#clearGen.clear();
+    this.#approvalGen.clear();
+    this.lines = {};
+    this.approvals = {};
   }
 }
 

@@ -229,3 +229,210 @@ def test_runner_keeps_an_undelivered_result_while_its_lease_is_live(
     runner.retry_due(now=0.0)  # schedules the first resend
     assert runner.retry_due(now=1e9) == [item["id"]]  # which delivers it
     assert runner._records[item["id"]]["state"] == "delivered"
+
+
+def _unassigned_item(client, alex, todo):
+    r = client.post(
+        f"{API}/items",
+        headers=alex,
+        json={"list_id": todo["id"], "title": "Ask-only task", "status": "To Do"},
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def _ask_comment(client, alex, item_id, text="What now?"):
+    r = client.post(
+        f"{API}/items/{item_id}/comments",
+        headers=alex,
+        json={"body_md": text, "assignee": "worker"},
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_pre_take_ask_stays_pending_after_unstarted_and_expired_self_reconcile(
+    client, alex, todo, make_account, db
+):
+    account, h = make_account("worker")
+    item = _unassigned_item(client, alex, todo)
+    ask = _ask_comment(client, alex, item["id"], "Please answer this")
+
+    # 1. Unstarted live grant give-back (e.g. runner drain or busy key)
+    first = _next(client, h)
+    assert first["item"]["id"] == item["id"]
+    assert [a["id"] for a in first["asks"]] == [ask["id"]]
+    r = client.post(
+        f"{API}/work/{item['id']}/reconcile",
+        headers=h,
+        json={
+            "run_id": first["lease"]["run_id"],
+            "state": "stopped",
+            "evidence": "runner gave back unstarted grant",
+        },
+    )
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    ev = (
+        db.query(Event)
+        .filter_by(item_id=item["id"], type="item.work_finished")
+        .order_by(Event.id.desc())
+        .first()
+    )
+    assert ev.after_json["through"] is None
+    assert ev.after_json["agent_id"] == account["id"]
+    assert ev.after_json["reconciled"] is True
+    assert ev.after_json["expired"] is False
+    assert [c.id for c in work.pending_asks(db, account["id"])] == [ask["id"]]
+    assert [i.id for i in db.scalars(work.eligible(db, account["id"])).all()] == [item["id"]]
+
+    # 2. Next take receives the same Ask; lease expires and agent self-reconciles
+    second = _next(client, h)
+    assert second["item"]["id"] == item["id"]
+    assert [a["id"] for a in second["asks"]] == [ask["id"]]
+    _expire(db, item["id"])
+    r = client.post(
+        f"{API}/work/{item['id']}/reconcile",
+        headers=h,
+        json={
+            "run_id": second["lease"]["run_id"],
+            "state": "stopped",
+            "evidence": "confirmed remote stop",
+        },
+    )
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    ev2 = (
+        db.query(Event)
+        .filter_by(item_id=item["id"], type="item.work_finished")
+        .order_by(Event.id.desc())
+        .first()
+    )
+    assert ev2.after_json["through"] is None
+    assert ev2.after_json["agent_id"] == account["id"]
+    assert ev2.after_json["reconciled"] is True
+    assert ev2.after_json["expired"] is True
+    assert [c.id for c in work.pending_asks(db, account["id"])] == [ask["id"]]
+    assert [i.id for i in db.scalars(work.eligible(db, account["id"])).all()] == [item["id"]]
+
+    third = _next(client, h)
+    assert third["item"]["id"] == item["id"]
+    assert [a["id"] for a in third["asks"]] == [ask["id"]]
+
+
+def test_person_clear_keeps_pre_take_ask_and_closes_turn_start(
+    client, alex, todo, make_account, db
+):
+    account, h = make_account("worker")
+    item = _unassigned_item(client, alex, todo)
+    ask = _ask_comment(client, alex, item["id"], "Pre-take question")
+    taken = _next(client, h)
+    assert taken["item"]["id"] == item["id"]
+    assert work._turn_start(db, account["id"], item["id"]) is not None
+
+    _expire(db, item["id"])
+    r = client.post(
+        f"{API}/items/{item['id']}/report", headers=alex, json={"state": "idle", "comment": False}
+    )
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    ev = db.query(Event).filter_by(item_id=item["id"], type="item.work_finished").one()
+    assert ev.after_json["through"] is None
+    assert ev.after_json["agent_id"] == account["id"]
+    assert work._turn_start(db, account["id"], item["id"]) is None
+    assert [c.id for c in work.pending_asks(db, account["id"])] == [ask["id"]]
+    assert [i.id for i in db.scalars(work.eligible(db, account["id"])).all()] == [item["id"]]
+    again = _next(client, h)
+    assert again["item"]["id"] == item["id"]
+    assert [a["id"] for a in again["asks"]] == [ask["id"]]
+
+
+def test_turn_start_closes_after_admin_reconcile_and_system_settle(
+    client, alex, todo, make_account, db
+):
+    account, h, item1 = setup_task(client, alex, todo, make_account)
+    taken1 = _next(client, h)
+    assert work._turn_start(db, account["id"], item1["id"]) is not None
+    r = client.post(
+        f"{API}/work/{item1['id']}/reconcile",
+        headers=alex,
+        json={
+            "run_id": taken1["lease"]["run_id"],
+            "state": "stopped",
+            "evidence": "admin confirmed stop",
+        },
+    )
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    ev1 = db.query(Event).filter_by(item_id=item1["id"], type="item.work_finished").one()
+    assert ev1.after_json["through"] is None
+    assert ev1.after_json["agent_id"] == account["id"]
+    assert work._turn_start(db, account["id"], item1["id"]) is None
+
+    # System settlement (_settle_ended): unassign the agent and expire the lease
+    item2 = _unassigned_item(client, alex, todo)
+    r = client.patch(f"{API}/items/{item2['id']}", headers=alex, json={"assignees": ["worker"]})
+    assert r.status_code == 200, r.text
+    r = client.post(f"{API}/work/next", headers=h, json={"item_id": item2["id"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["item"]["id"] == item2["id"]
+    assert work._turn_start(db, account["id"], item2["id"]) is not None
+    r = client.patch(f"{API}/items/{item2['id']}", headers=alex, json={"assignees": []})
+    assert r.status_code == 200, r.text
+    assert work.expire_leases(db, utcnow() + timedelta(hours=1)) == 1
+    db.expire_all()
+    ev2 = db.query(Event).filter_by(item_id=item2["id"], type="item.work_finished").one()
+    assert ev2.after_json["through"] is None
+    assert ev2.after_json["agent_id"] == account["id"]
+    assert ev2.after_json["runtime_state"] == "unknown"
+    assert work._turn_start(db, account["id"], item2["id"]) is None
+
+
+def test_legacy_reconciled_rows_rescue_asks_and_close_turn_start(
+    client, alex, todo, make_account, db
+):
+    from slate.service.core import Actor, apply_change
+
+    person, _ = make_account("person", kind="person")
+    account, h = make_account("worker")
+    item = _unassigned_item(client, alex, todo)
+    ask = _ask_comment(client, alex, item["id"], "Orphaned pre-upgrade question")
+    _next(client, h)
+    start_ev = db.query(Event).filter_by(item_id=item["id"], type="item.work_started").one()
+    # Simulate a pre-upgrade SQLite row with reconciled: true and a non-null through cursor
+    with apply_change(db, Actor(account_id=account["id"], source="api")) as cx:
+        cx.record(
+            "item.work_finished",
+            item_id=item["id"],
+            after={
+                "through": start_ev.id,
+                "outcome": "release",
+                "reconciled": True,
+                "expired": False,
+                "runtime_state": "stopped",
+                "evidence": "legacy reconcile",
+                "run_digest": start_ev.after_json["run_digest"],
+            },
+        )
+    assert [c.id for c in work.pending_asks(db, account["id"])] == [ask["id"]]
+
+    # Simulate a pre-upgrade third-party person clear without agent_id (matching only run_digest)
+    item2 = _unassigned_item(client, alex, todo)
+    _ask_comment(client, alex, item2["id"], "Legacy person clear")
+    _next(client, h)
+    start_ev2 = db.query(Event).filter_by(item_id=item2["id"], type="item.work_started").one()
+    with apply_change(db, Actor(account_id=person["id"], source="ui")) as cx:
+        cx.record(
+            "item.work_finished",
+            item_id=item2["id"],
+            after={
+                "through": start_ev2.id,
+                "outcome": "release",
+                "reconciled": True,
+                "expired": True,
+                "runtime_state": "stopped",
+                "evidence": "alex cleared the expired run's badge",
+                "run_digest": start_ev2.after_json["run_digest"],
+            },
+        )
+    assert work._turn_start(db, account["id"], item2["id"]) is None

@@ -183,7 +183,7 @@ button.ghost:hover {
 
 /* --- list page --- */
 .list-page {
-  padding: 10px 16px 16px;
+  padding: 6px 16px 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -234,7 +234,7 @@ button.ghost:hover {
   justify-content: center;
   align-items: center;
   gap: 12px;
-  padding: 8px 16px 0;
+  padding: 6px 16px 0;
 }
 .page-search-row > .universal-search {
   margin-inline: auto;
@@ -2163,7 +2163,9 @@ html {
   }
   .grid-table .t-cell select,
   .grid-table .t-cell .datepick-value,
-  .grid-table .t-cell .tag-editor input.tiny {
+  .grid-table .t-cell .tag-editor input.tiny,
+  .quick-add input,
+  .qa-row select {
     min-height: 44px;
   }
 }

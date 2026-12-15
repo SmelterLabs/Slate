@@ -99,9 +99,7 @@ class TaskWindow {
 
   /** Dismiss an agent's "Ready for review" or blocked flag: an `idle` report by you, no comment. */
   async clearAgentFlag(itemId: string): Promise<boolean> {
-    return (
-      (await this.#write(() => post(`/items/${itemId}/report`, { state: 'idle', comment: false }))) !== null
-    );
+    return board.clearAgentFlag(itemId);
   }
 
   /** Answer a structured ask with one of its options: the server posts the option as my comment. */
@@ -125,12 +123,14 @@ class TaskWindow {
 
   /** Optimistic: the chip changes at once; the server's answer replaces it. */
   async react(c: Comment, emoji: string) {
-    const mine = c.reactions?.find((r) => r.emoji === emoji)?.account_ids.includes(this.me);
-    c.reactions = toggleReaction(c.reactions ?? [], emoji, this.me);
+    const prev = c.reactions;
+    const mine = prev?.find((r) => r.emoji === emoji)?.account_ids.includes(this.me);
+    c.reactions = toggleReaction(prev ?? [], emoji, this.me);
     const path = `/comments/${c.id}/reactions`;
-    await this.#write(() =>
+    const res = await this.#write(() =>
       mine ? api<Comment>('DELETE', `${path}/${encodeURIComponent(emoji)}`) : post<Comment>(path, { emoji }),
     );
+    if (res === null) c.reactions = prev;
   }
 
   // --- checklists ---------------------------------------------------------------------------
