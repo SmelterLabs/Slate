@@ -2210,6 +2210,14 @@ def require_admin(session: Session, what: str = "do this") -> None:
         raise Forbidden(f"only an owner or admin can {what}")
 
 
+def require_admin_person(session: Session, actor: Any, what: str = "do this") -> None:
+    """Require an owner or admin *person* (not an agent, even on an admin token)."""
+    require_admin(session, what)
+    account = session.get(Account, actor.account_id)
+    if account is None or account.kind != AccountKind.person:
+        raise Forbidden(f"only an owner or admin person can {what}")
+
+
 __all__ = [
     "ACCESS_KEY",
     "CALLER_KEY",

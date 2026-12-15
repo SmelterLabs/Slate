@@ -90,7 +90,7 @@ from slate.models import (
 )
 from slate.service import comments
 from slate.service.core import Actor, apply_change, in_change
-from slate.service.errors import Conflict, Forbidden, Invalid, NotFound
+from slate.service.errors import Conflict, Invalid, NotFound
 from slate.service.items import get_item, resolve_account, update_item
 from slate.settings import safe_link_schemes, settings
 
@@ -142,10 +142,7 @@ def holds_done(session: Session) -> bool:
 def set_hold_done(session: Session, actor: Actor, hold: bool) -> None:
     from slate.service import access
 
-    access.require_admin(session, "change what an agent's done does")
-    account = session.get(Account, actor.account_id)
-    if account is None or account.kind != AccountKind.person:
-        raise Forbidden("only an owner or admin person can change what an agent's done does")
+    access.require_admin_person(session, actor, "change what an agent's done does")
     with apply_change(session, actor) as cx:
         row = session.get(WorkspaceSetting, HOLD_DONE_KEY)
         before = row is not None and row.value_json is True
