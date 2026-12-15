@@ -131,7 +131,7 @@
   }
   .ai-receipt-icon {
     display: inline-flex;
-    color: var(--accent);
+    color: var(--accent-ink);
     flex: none;
   }
   .ai-receipt-title {
@@ -179,7 +179,7 @@
   .ai-receipt-act {
     font-size: 12px;
     font-weight: 600;
-    color: var(--accent);
+    color: var(--accent-ink);
     background: transparent;
     border: none;
     padding: 2px 6px;

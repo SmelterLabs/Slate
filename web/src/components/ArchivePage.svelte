@@ -328,7 +328,7 @@
     text-decoration-color: var(--muted);
   }
   button.arch-title:hover .t {
-    color: var(--accent);
+    color: var(--accent-ink);
   }
   .arch-where {
     flex: none;

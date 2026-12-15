@@ -5,7 +5,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { statusInk } from '../lib/activity';
 import { TAG_PALETTE, textOn } from '../lib/cards';
+import { SWATCHES } from '../lib/structure';
 
 const SRC_DIR = fileURLToPath(new URL('..', import.meta.url));
 const read = (rel: string) => readFileSync(join(SRC_DIR, rel), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -129,13 +131,24 @@ describe('Audited badges, diff suggestions, update notices, and settings pills',
     const c = (tok: string) => parseColor(`var(${tok})`, t);
     const bg = c('--bg');
     const panel = over(c('--panel'), bg);
+    const card = over(c('--card'), bg);
     const raised = over(c('--raised'), bg);
     const chip = over(c('--chip'), panel);
+    const cardChip = over(c('--chip'), card);
     const tint = (hue: Rgba, alpha: number, base: Rgba) => over([hue[0], hue[1], hue[2], alpha], base);
 
     it(`${name}: all remediated components reach at least 4.5:1 contrast`, () => {
       const pairs: [string, Rgba, Rgba][] = [
         ['.audit-fresh', c('--on-accent-fill'), c('--accent-fill')],
+        ['.dd-badge.open', c('--on-accent-fill'), c('--accent-fill')],
+        ['.dd-count.open', c('--on-accent-fill'), c('--accent-fill')],
+        ['.file-pin', c('--on-accent-fill'), c('--accent-fill')],
+        ['.hub-need-kind.ask', c('--on-accent-fill'), c('--accent-fill')],
+        ['.swipe-under.tone-done', c('--on-bright'), c('--kind-done')],
+        ['.swipe-under.tone-snooze', c('--on-bright'), c('--warning')],
+        ['.card-ask', c('--on-bright'), c('--prio-high')],
+        ['.mention (--accent-ink on 14% accent tint)', c('--accent-ink'), tint(c('--accent'), 0.14, panel)],
+        ['.time-opt.selected (--accent-ink on 16% accent tint)', c('--accent-ink'), tint(c('--accent'), 0.16, raised)],
         ['.hit-closed', c('--done-ink'), tint(c('--success'), 0.16, raised)],
         ['.hit-archived', c('--review-ink'), tint(c('--warning'), 0.16, raised)],
         ['.dd-suggestion del', c('--danger-ink'), chip],
@@ -149,12 +162,197 @@ describe('Audited badges, diff suggestions, update notices, and settings pills',
         ['.ai-test.err', c('--danger-ink'), panel],
         ['.ai-receipt-meta.warn', c('--review-ink'), panel],
         ['.upd-err', c('--danger-ink'), panel],
+        [".health-badge[data-status='ok']", c('--done-ink'), cardChip],
+        [".health-badge[data-status='warn']", c('--review-ink'), cardChip],
+        [".health-badge[data-status='fail']", c('--danger-ink'), cardChip],
+        ['.health-error', c('--danger-ink'), card],
       ];
       for (const [label, fg, surface] of pairs) {
         expect(contrast(fg, surface), `${name} ${label}`).toBeGreaterThanOrEqual(4.5);
       }
     });
   }
+});
+
+describe('Light-mode priority pills and flag icons', () => {
+  for (const name of ['classic-light', 'glass-light'] as const) {
+    const t = themes[name];
+    const c = (tok: string) => parseColor(`var(${tok})`, t);
+    const bg = c('--bg');
+    const panel = over(c('--panel'), bg);
+    const modal = name === 'glass-light' ? over(c('--glass-window'), bg) : over(c('--raised'), bg);
+    const tint12 = (hue: Rgba, base: Rgba) => over([hue[0], hue[1], hue[2], 0.12], base);
+
+    it(`${name}: TaskModal priority pills reach at least 4.5:1 text contrast`, () => {
+      for (const level of ['urgent', 'high', 'normal'] as const) {
+        const fg = c(`--prio-${level}-ink`);
+        const surface = tint12(c(`--prio-${level}`), modal);
+        expect(contrast(fg, surface), `${name} --prio-${level}-ink pill`).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+
+    it(`${name}: PriorityPicker flag icons reach at least 3.0:1 contrast`, () => {
+      for (const level of ['urgent', 'high', 'normal', 'low'] as const) {
+        const fg = c(`--prio-${level}-ink`);
+        expect(contrast(fg, modal), `${name} --prio-${level}-ink flag on modal`).toBeGreaterThanOrEqual(3.0);
+        expect(contrast(fg, panel), `${name} --prio-${level}-ink flag on panel`).toBeGreaterThanOrEqual(3.0);
+      }
+    });
+  }
+});
+
+describe('Status pill contrast (default kinds and custom SWATCHES)', () => {
+  const KINDS = ['open', 'active', 'done', 'cancelled'] as const;
+
+  for (const [name, t] of Object.entries(themes)) {
+    it(`${name}: all default --kind-* status pills reach at least 4.5:1 with statusInk`, () => {
+      for (const kind of KINDS) {
+        const fg = parseColor(statusInk({ kind, color: null }), t);
+        const bg = parseColor(`var(--kind-${kind})`, t);
+        expect(contrast(fg, bg), `${name} --kind-${kind}`).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+  }
+
+  it('all 8 custom SWATCHES in structure.ts reach at least 4.5:1 with statusInk', () => {
+    expect(SWATCHES).toHaveLength(8);
+    for (const hex of SWATCHES) {
+      const fg = parseColor(statusInk({ kind: 'open', color: hex }), {});
+      const bg = parseColor(hex, {});
+      expect(contrast(fg, bg), `SWATCHES ${hex} with ${statusInk({ kind: 'open', color: hex })}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});
+
+interface ParsedRule {
+  selector: string;
+  decls: Map<string, string>;
+}
+
+/** Extract leaf CSS declaration blocks (recursing into @media/@supports, skipping @keyframes). */
+function parseCssRules(css: string): ParsedRule[] {
+  const out: ParsedRule[] = [];
+  let i = 0;
+  const n = css.length;
+
+  function readBlock(end: number) {
+    while (i < end) {
+      const open = css.indexOf('{', i);
+      if (open < 0 || open >= end) break;
+      const header = css.slice(i, open).trim();
+      let depth = 1;
+      let j = open + 1;
+      while (j < end && depth > 0) {
+        if (css[j] === '{') depth++;
+        else if (css[j] === '}') depth--;
+        j++;
+      }
+      const bodyStart = open + 1;
+      const bodyEnd = j - 1;
+      const body = css.slice(bodyStart, bodyEnd);
+      if (/^@(?:keyframes|-webkit-keyframes)\b/i.test(header)) {
+        i = j;
+        continue;
+      }
+      if (header.startsWith('@') && body.includes('{')) {
+        i = bodyStart;
+        readBlock(bodyEnd);
+        i = j;
+        continue;
+      }
+      const decls = new Map<string, string>();
+      for (const part of body.split(';')) {
+        const colon = part.indexOf(':');
+        if (colon < 0) continue;
+        const prop = part.slice(0, colon).trim().toLowerCase();
+        const val = part.slice(colon + 1).trim().replace(/\s+/g, ' ');
+        if (prop) decls.set(prop, val);
+      }
+      for (const sel of header.split(',')) {
+        const s = sel.trim();
+        if (s) out.push({ selector: s, decls });
+      }
+      i = j;
+    }
+  }
+
+  readBlock(n);
+  return out;
+}
+
+const WHITE_LITERAL = /^(?:#fff|#ffffff|white)(?:\s|!|$)/i;
+const EXACT_ACCENT = /^var\(\s*--accent(?:\s*,|\s*\))/i;
+const NON_INK_STATUS_COLOR = /^var\(\s*(--(?:accent|danger|overdue|success|warning|h-ok|h-warn|h-fail))(?:\s*,|\s*\))/i;
+const ACCENT_INK = /^var\(\s*--accent-ink(?:\s*,|\s*\))/i;
+const BRIGHT_STATUS_FILL = /^var\(\s*--(?:kind-open|kind-active|kind-done|warning|success|c)(?:\s*,|\s*\))/i;
+
+function scanCssForContrastViolations(rel: string, css: string): string[] {
+  const rules = parseCssRules(css);
+  const violations: string[] = [];
+  const whiteBaseSelectors = new Set<string>();
+
+  for (const { selector, decls } of rules) {
+    const color = decls.get('color') ?? '';
+    const bg = decls.get('background-color') ?? decls.get('background') ?? '';
+
+    if (EXACT_ACCENT.test(bg) && ACCENT_INK.test(color)) {
+      violations.push(`${rel} (${selector}): pairs --accent-ink with --accent background`);
+    }
+    const nonInk = color.match(NON_INK_STATUS_COLOR);
+    if (nonInk) {
+      violations.push(`${rel} (${selector}): sets color: var(${nonInk[1]}) instead of a -ink token`);
+    }
+    if (WHITE_LITERAL.test(color) && BRIGHT_STATUS_FILL.test(bg)) {
+      violations.push(`${rel} (${selector}): hardcodes white text on bright status fill (${bg})`);
+    }
+    if (WHITE_LITERAL.test(color) && /^\.[a-zA-Z0-9_-]+$/.test(selector)) {
+      whiteBaseSelectors.add(selector);
+    }
+  }
+
+  for (const { selector, decls } of rules) {
+    const bg = decls.get('background-color') ?? decls.get('background') ?? '';
+    if (!BRIGHT_STATUS_FILL.test(bg)) continue;
+    const color = decls.get('color') ?? '';
+    if (color && !WHITE_LITERAL.test(color)) continue;
+    for (const base of whiteBaseSelectors) {
+      if (selector.startsWith(`${base}.`)) {
+        violations.push(`${rel} (${selector}): inherits hardcoded white text from ${base} on bright status fill (${bg})`);
+      }
+    }
+  }
+
+  return violations;
+}
+
+describe('Static CSS contrast linter', () => {
+  it('detects forbidden --accent-ink on --accent, non--ink text tokens, and #fff on bright status fills', () => {
+    const bad = `
+      .bad-badge { background: var(--accent); color: var(--accent-ink, #fff); }
+      .bad-link { color: var(--accent); }
+      .bad-health { color: var(--h-fail); }
+      .bad-pill { background: var(--c); color: #fff; }
+      .bad-swipe { color: #fff; }
+      .bad-swipe.tone-done { background: var(--kind-done); }
+    `;
+    const hits = scanCssForContrastViolations('synthetic.css', bad);
+    expect(hits).toHaveLength(5);
+    expect(hits[0]).toContain('--accent-ink');
+    expect(hits[1]).toContain('color: var(--accent)');
+    expect(hits[2]).toContain('color: var(--h-fail)');
+    expect(hits[3]).toContain('bright status fill');
+    expect(hits[4]).toContain('.bad-swipe');
+  });
+
+  it('no stylesheet or Svelte <style> block has forbidden semantic contrast pairings', () => {
+    const violations: string[] = [];
+    for (const full of walkStyleFiles(SRC_DIR)) {
+      const rel = relative(SRC_DIR, full).replace(/\\/g, '/');
+      const css = extractCss(full, readFileSync(full, 'utf8'));
+      violations.push(...scanCssForContrastViolations(rel, css));
+    }
+    expect(violations).toEqual([]);
+  });
 });
 
 describe('CSS custom property integrity', () => {
@@ -228,15 +426,13 @@ describe('Raw hex literal guard', () => {
   // PDF viewer backdrop, and dynamic swatch darkening). Any new raw hex outside this exact
   // count per file fails the test.
   const ALLOWLISTED_COUNTS: Record<string, number> = {
-    'app.css': 19,
+    'app.css': 17,
     'board.css': 4,
     'chat.css': 4,
     'components/ArchivePage.svelte': 1,
     'components/agents/AgentManage.svelte': 1,
-    'components/docs/DocsHub.svelte': 1,
-    'components/task/ActivityPanel.svelte': 1,
     'components/task/StatusPicker.svelte': 1,
-    'docs.css': 8,
+    'docs.css': 5,
     'members.css': 1,
     'work.css': 1,
   };

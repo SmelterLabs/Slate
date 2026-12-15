@@ -607,7 +607,7 @@
   min-height: 24px;
   padding: 0;
   border-radius: 5px;
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .card-tools .card-run:hover {
   background: var(--card-hover);
@@ -1207,7 +1207,7 @@ input[type='checkbox'][role='switch']:checked::after {
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-ink);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .col-add-btn .draft-tag {
@@ -1216,7 +1216,7 @@ input[type='checkbox'][role='switch']:checked::after {
   border-radius: 999px;
   font-size: var(--fs-xs);
   font-weight: 600;
-  color: var(--accent);
+  color: var(--accent-ink);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 
