@@ -7,6 +7,7 @@
   import { get, post } from '../lib/api';
   import { download, exportPath, purgeLabel } from '../lib/archive';
   import { ago } from '../lib/format';
+  import { taskOf, withTaskHash } from '../lib/route';
   import { board } from '../lib/store.svelte';
   import type { Item } from '../lib/types';
   import EmptyState from './EmptyState.svelte';
@@ -147,7 +148,8 @@
 
   function pick(t: Tab) {
     tab = t;
-    history.replaceState(null, '', t === 'done' ? '#/archive' : `#/archive?tab=${t}`);
+    const base = t === 'done' ? '#/archive' : `#/archive?tab=${t}`;
+    history.replaceState(history.state, '', withTaskHash(base, taskOf(location.hash)));
   }
 </script>
 

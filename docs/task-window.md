@@ -179,8 +179,12 @@ Board side:
   checklists, uploads, image thumbnails as object URLs fetched with the token, watchers, `link()`).
   Writes call `board.refreshDetail()`; the activity reloads whenever the detail's last event
   changes.
-- The hash carries `?task=<id>` while a task is open (`history.replaceState`, so no `hashchange`);
-  `App.readHash` opens it on load or when a link changes the hash. `parseRoute` ignores the query.
+- The hash carries `?task=<id>` while a task is open: opening a task in-app pushes a tagged
+  history entry (`history.pushState` with `slateTaskModal: true`) so browser Back closes the window
+  without leaving the page, while switching tasks or closing a direct deep link uses
+  `history.replaceState`. `App.readHash` reconciles `?task=` on every route (opening links, closing
+  a centered modal when `?task=` disappears, and keeping a docked window open across route changes).
+  `parseRoute` ignores the query.
 - The "via API" chip shows only for agents: the board itself writes through the API, so it would
   otherwise sit on every line of a person's own history.
 - Reducer: `checklist.*` and `item.attachment_*` refetch the item (its counts);

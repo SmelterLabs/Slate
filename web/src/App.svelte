@@ -1,16 +1,30 @@
 <script lang="ts">
   import { workspaceFormatter } from './lib/timezone';
   import { flushSync, untrack } from 'svelte';
-  import { docOf, isKiosk, pageOf, parseRoute, settingsCategoryOf, type Page } from './lib/route';
+  import {
+    consumeTaskHistoryBack,
+    docOf,
+    isKiosk,
+    markTaskHistoryState,
+    PAGE_LABELS,
+    pageOf,
+    parseRoute,
+    routeTitle,
+    settingsCategoryOf,
+    taskOf,
+    withTaskHash,
+    type Page,
+  } from './lib/route';
   import { docs } from './lib/docs.svelte';
   import { inbox } from './lib/inbox.svelte';
   import { chat } from './lib/chat.svelte';
-  import { chatChannelOf, chatHref, threadOf } from './lib/chat';
+  import { chatChannelOf, chatHref, isAgentChat, threadOf } from './lib/chat';
   import { chatPanel } from './lib/chatpanel.svelte';
   import { chatPanelOf, FLASH_MS, flashTitle, windowBadge } from './lib/chatpanel';
   import AiReceipt from './components/AiReceipt.svelte';
   import ChatPanel from './components/chat/ChatPanel.svelte';
   import { board, scopeKey } from './lib/store.svelte';
+  import { taskWindow } from './lib/taskwindow.svelte';
   import { checkForNewBuild } from './lib/freshness';
   import { updates } from './lib/updates.svelte';
   import UpdateButton from './components/UpdateButton.svelte';
@@ -54,6 +68,7 @@
   let chatThread = $state<string | null>(threadOf(location.hash));
   /** A list or section on its Channel tab (`#/list/<id>/chat`). */
   let scopeChat = $state(parseRoute(location.hash).chat ?? false);
+  let lastRouteWithoutTask = '';
 
   // The URL names the scope and view: it survives a reload, and the back button works.
   function readHash() {
@@ -84,13 +99,31 @@
         return;
       }
     }
-    // These pages leave the scope alone. A doc or chat can still open a task (`?task=`).
-    if (page === 'docs' || page === 'chat') {
-      const taskId = new URLSearchParams(location.hash.split('?')[1] ?? '').get('task');
-      if (taskId && board.openId !== taskId) void board.open(taskId);
-      return;
+    // `?task=<id>` reconciles on every route (primary, secondary, docs, chat, and scope pages):
+    // opening a link reopens the task, Back closes it, and leaving `?task=` via `g` chords or nav
+    // closes a centered modal while letting a docked task window stay open beside the board.
+    const routeWithoutTask = withTaskHash(location.hash, null) || '#/everything';
+    const routeChanged = lastRouteWithoutTask !== '' && routeWithoutTask !== lastRouteWithoutTask;
+    lastRouteWithoutTask = routeWithoutTask;
+    const backPending = consumeTaskHistoryBack();
+    const taskId = taskOf(location.hash);
+    if (taskId) {
+      if (board.openId !== taskId) void board.open(taskId);
+    } else if (board.openId) {
+      if (backPending) {
+        // Another task opened before the previous modal's `history.back()` landed: keep it open
+        // and push its `?task=` onto the now-settled history entry.
+        history.pushState(markTaskHistoryState(history.state), '', withTaskHash(location.hash, board.openId));
+      } else if (routeChanged && taskWindow.docked && window.innerWidth > 760) {
+        history.replaceState(history.state, '', withTaskHash(location.hash, board.openId));
+      } else {
+        board.close();
+      }
     }
+    // These pages leave the scope alone.
     if (
+      page === 'docs' ||
+      page === 'chat' ||
       page === 'agents' ||
       page === 'archive' ||
       page === 'members' ||
@@ -106,9 +139,6 @@
     board.selection = r.scope;
     board.viewId = r.viewId;
     if (r.viewId) board.rememberView(r.scope, r.viewId);
-    // `?task=<id>` in the hash opens that task's window (copy link, reload).
-    const taskId = new URLSearchParams(location.hash.split('?')[1] ?? '').get('task');
-    if (taskId && board.openId !== taskId) void board.open(taskId);
   }
 
   $effect(() => {
@@ -210,8 +240,57 @@
       document.removeEventListener('visibilitychange', update);
     };
   });
+  const where = $derived.by(() => {
+    const s = board.selection;
+    if (s.kind === 'list') return board.lists[s.id]?.name ?? '';
+    if (s.kind === 'section') return board.sections.find((x) => x.id === s.id)?.name ?? '';
+    return 'Everything';
+  });
+  const openTaskTitle = $derived.by(() => {
+    const id = board.openId;
+    if (!id) return null;
+    if (board.detail?.id === id) return board.detail.title;
+    return board.items[id]?.title ?? null;
+  });
+  const openDocTitle = $derived.by(() => {
+    if (page !== 'docs' || !docId) return null;
+    if (docs.current?.id === docId) return docs.draft?.title ?? docs.current.title;
+    return docs.list.find((d) => d.id === docId)?.title ?? null;
+  });
+  const openChatChannel = $derived.by((): { name: string; kind: 'general' | 'list' | 'section' | 'agent' } | null => {
+    if (page !== 'chat' || !chatChannel) return null;
+    const ch = chat.channel(chatChannel);
+    if (ch) return { name: ch.name, kind: ch.kind };
+    if (chatChannel === 'general') return { name: 'General', kind: 'general' };
+    if (isAgentChat(chatChannel)) {
+      const name = board.accounts[chatChannel.slice(6)]?.display_name ?? '';
+      return name ? { name, kind: 'agent' } : null;
+    }
+    if (chatChannel.startsWith('list:')) {
+      const name = board.lists[chatChannel.slice(5)]?.name ?? '';
+      return name ? { name, kind: 'list' } : null;
+    }
+    if (chatChannel.startsWith('section:')) {
+      const name = board.sections.find((s) => `section:${s.id}` === chatChannel)?.name ?? '';
+      return name ? { name, kind: 'section' } : null;
+    }
+    return null;
+  });
+  const titleContext = $derived(
+    routeTitle({
+      page,
+      taskTitle: openTaskTitle,
+      scopeName: where,
+      scopeChat,
+      docTitle: openDocTitle,
+      chatChannelName: openChatChannel?.name ?? null,
+      chatChannelKind: openChatChannel?.kind ?? null,
+      settingsCategory,
+    }),
+  );
+
   $effect(() => {
-    const { title, count } = windowBadge(board.token ? board.needsTotal : 0);
+    const { title, count } = windowBadge(board.token ? board.needsTotal : 0, board.token ? titleContext : null);
     const flash = board.token && !inFront ? flashTitle(chat.channels) : null;
     document.title = title;
     const nav = navigator as Navigator & { setAppBadge?: (n?: number) => Promise<void>; clearAppBadge?: () => Promise<void> };
@@ -246,12 +325,6 @@
     if (s.kind === 'list') return !board.lists[s.id];
     if (s.kind === 'section') return !board.sections.some((x) => x.id === s.id);
     return false;
-  });
-  const where = $derived.by(() => {
-    const s = board.selection;
-    if (s.kind === 'list') return board.lists[s.id]?.name ?? '';
-    if (s.kind === 'section') return board.sections.find((x) => x.id === s.id)?.name ?? '';
-    return 'Everything';
   });
 
   // Monitor mode: a clock, and a cursor that hides when the mouse rests.
@@ -417,7 +490,7 @@
       <header class="topbar">
         <button class="icon menu" aria-label="Menu" onclick={() => (navOpen = !navOpen)}><Icon name="menu" size={18} /></button>
         <span class="brand">Slate</span>
-        <span class="where">{page === 'home' ? 'My Work' : page === 'inbox' ? 'Inbox' : page === 'agents' ? 'Agents' : page === 'docs' ? 'Docs' : page === 'archive' ? 'Archive' : page === 'chat' ? 'Chat' : page === 'members' ? 'Members' : page === 'audit' ? 'Audit log' : page === 'health' ? 'Health' : page === 'settings' ? 'Settings' : where}</span>
+        <span class="where">{page ? PAGE_LABELS[page] : where}</span>
         <button class="icon top-search" aria-label="Search" onclick={() => (palette = true)}><Icon name="search" size={18} /></button>
         <UpdateButton mode="mobile" />
         <NeedsBadge mode="top" />

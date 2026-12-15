@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { AGENDA_VIEW_ID, docOf, isKiosk, pageOf, parseRoute } from './route';
+import {
+  AGENDA_VIEW_ID,
+  docOf,
+  isKiosk,
+  isTaskHistoryState,
+  markTaskHistoryState,
+  PAGE_LABELS,
+  pageOf,
+  parseRoute,
+  routeTitle,
+  SETTINGS_CATEGORIES,
+  SETTINGS_CATEGORY_LABELS,
+  taskOf,
+  withTaskHash,
+  type Page,
+} from './route';
 
 describe('routes', () => {
   it('parses every scope with and without a view', () => {
@@ -46,5 +61,96 @@ describe('routes', () => {
   it('an old automations link lands on Everything', () => {
     expect(pageOf('#/automations?list=L1')).toBeNull();
     expect(parseRoute('#/automations')).toEqual({ scope: { kind: 'everything' }, viewId: null });
+  });
+});
+
+describe('task hash helpers', () => {
+  it('extracts ?task= from any route and returns null when absent or empty', () => {
+    expect(taskOf('')).toBeNull();
+    expect(taskOf('#/everything')).toBeNull();
+    expect(taskOf('#/archive?tab=trash')).toBeNull();
+    expect(taskOf('#/archive?task=')).toBeNull();
+    expect(taskOf('#/list/L1?task=I1')).toBe('I1');
+    expect(taskOf('#/archive?tab=trash&task=I2')).toBe('I2');
+    expect(taskOf('#/docs/D1?chat=general&thread=M1&task=I3')).toBe('I3');
+    expect(taskOf('#/agents?task=I4')).toBe('I4');
+    expect(taskOf('#/members?task=I5')).toBe('I5');
+    expect(taskOf('#/audit?task=I6')).toBe('I6');
+    expect(taskOf('#/health?task=I7')).toBe('I7');
+    expect(taskOf('#/settings/notifications?task=I8')).toBe('I8');
+  });
+
+  it('adds, replaces, and removes ?task= without losing unrelated query parameters', () => {
+    expect(withTaskHash('', 'I1')).toBe('#/everything?task=I1');
+    expect(withTaskHash('#', 'I1')).toBe('#/everything?task=I1');
+    expect(withTaskHash('#/list/L1', 'I1')).toBe('#/list/L1?task=I1');
+    expect(withTaskHash('#/archive?tab=trash', 'I1')).toBe('#/archive?tab=trash&task=I1');
+    expect(withTaskHash('#/docs/D1?chat=general&thread=M1&kiosk=1', 'I1')).toBe(
+      '#/docs/D1?chat=general&thread=M1&kiosk=1&task=I1',
+    );
+    expect(withTaskHash('#/archive?tab=trash&task=I1', 'I2')).toBe('#/archive?tab=trash&task=I2');
+    expect(withTaskHash('#/archive?tab=trash&task=I1', null)).toBe('#/archive?tab=trash');
+    expect(withTaskHash('#/list/L1?task=I1', null)).toBe('#/list/L1');
+    expect(withTaskHash('#/list/L1?chat=list:L1&task=I1&thread=M2', null)).toBe('#/list/L1?chat=list%3AL1&thread=M2');
+    expect(withTaskHash('#/list/L1', null)).toBe('#/list/L1');
+  });
+
+  it('tags and detects TaskModal history state while preserving existing fields', () => {
+    expect(isTaskHistoryState(null)).toBe(false);
+    expect(isTaskHistoryState(undefined)).toBe(false);
+    expect(isTaskHistoryState({})).toBe(false);
+    const tagged = markTaskHistoryState({ existing: 42 });
+    expect(tagged).toEqual({ existing: 42, slateTaskModal: true });
+    expect(isTaskHistoryState(tagged)).toBe(true);
+    expect(isTaskHistoryState(markTaskHistoryState(null))).toBe(true);
+  });
+});
+
+describe('routeTitle', () => {
+  it('formats all ten top-level Page routes', () => {
+    const pages: Page[] = [
+      'home',
+      'inbox',
+      'agents',
+      'archive',
+      'docs',
+      'chat',
+      'members',
+      'audit',
+      'health',
+      'settings',
+    ];
+    for (const page of pages) {
+      expect(routeTitle({ page })).toBe(PAGE_LABELS[page]);
+    }
+  });
+
+  it('formats scopes and scope chat tabs', () => {
+    expect(routeTitle({ page: null, scopeName: 'Everything' })).toBe('Everything');
+    expect(routeTitle({ page: null, scopeName: 'Work' })).toBe('Work');
+    expect(routeTitle({ page: null, scopeName: 'Home' })).toBe('Home');
+    expect(routeTitle({ page: null, scopeName: 'Home', scopeChat: true })).toBe('#Home');
+    expect(routeTitle({ page: null, scopeName: '' })).toBeNull();
+  });
+
+  it('formats docs, chat channels, and every settings category', () => {
+    expect(routeTitle({ page: 'docs', docTitle: 'Architecture' })).toBe('Architecture');
+    expect(routeTitle({ page: 'docs', docTitle: '   ' })).toBe('Docs');
+    expect(routeTitle({ page: 'chat', chatChannelName: 'General', chatChannelKind: 'general' })).toBe('#General');
+    expect(routeTitle({ page: 'chat', chatChannelName: 'Todo', chatChannelKind: 'list' })).toBe('#Todo');
+    expect(routeTitle({ page: 'chat', chatChannelName: 'My Agent', chatChannelKind: 'agent' })).toBe('My Agent · Chat');
+    expect(routeTitle({ page: 'chat', chatChannelName: null })).toBe('Chat');
+    for (const cat of SETTINGS_CATEGORIES) {
+      expect(routeTitle({ page: 'settings', settingsCategory: cat })).toBe(
+        `${SETTINGS_CATEGORY_LABELS[cat]} · Settings`,
+      );
+    }
+  });
+
+  it('prefers the open task title and falls back to the active page or scope while loading', () => {
+    expect(routeTitle({ page: 'inbox', taskTitle: 'Replace garage door opener' })).toBe('Replace garage door opener');
+    expect(routeTitle({ page: 'inbox', taskTitle: null })).toBe('Inbox');
+    expect(routeTitle({ page: null, scopeName: 'Garage', taskTitle: '' })).toBe('Garage');
+    expect(routeTitle({ page: 'docs', docTitle: 'Runbook', taskTitle: 'Audit backups' })).toBe('Audit backups');
   });
 });
