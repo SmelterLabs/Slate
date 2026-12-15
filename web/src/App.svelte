@@ -14,6 +14,7 @@
   import { checkForNewBuild } from './lib/freshness';
   import { updates } from './lib/updates.svelte';
   import UpdateButton from './components/UpdateButton.svelte';
+  import UpdateDialog from './components/UpdateDialog.svelte';
   import { takeInvitation } from './lib/collaboration';
   import { takeShare } from './lib/share';
   import { share } from './lib/share.svelte';
@@ -510,6 +511,9 @@
     {/if}
     {#if board.shareTarget}
       <ShareDialog kind={board.shareTarget.kind} id={board.shareTarget.id} />
+    {/if}
+    {#if !kiosk && updates.dialogOpen && board.canManage}
+      <UpdateDialog />
     {/if}
     {#if !kiosk}<AiReceipt />{/if}
     {#if board.toast}
