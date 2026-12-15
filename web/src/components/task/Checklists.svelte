@@ -107,9 +107,7 @@
     for (const w of writes) {
       const res = await task.updateEntry(w.id, { position: w.position });
       if (res === null) {
-        if (succeeded > 0) {
-          void board.refreshDetail();
-        } else {
+        if (succeeded === 0) {
           for (const entry of cl.items) {
             const pos = prevPositions.get(entry.id);
             if (pos !== undefined) entry.position = pos;

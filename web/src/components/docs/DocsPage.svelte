@@ -87,7 +87,6 @@
       searchState = 'idle';
       return;
     }
-    hits = null;
     searchState = 'loading';
     searchTimer = setTimeout(() => {
       runDocSearch(q);
