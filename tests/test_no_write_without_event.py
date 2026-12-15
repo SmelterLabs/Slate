@@ -483,6 +483,7 @@ INFRASTRUCTURE = {
         "level_rank",
         "read_criteria",
         "require_admin",
+        "require_admin_person",
         "require_list_level",
         "check_scope",
         "unrestricted",

@@ -29,10 +29,10 @@ import httpx
 from sqlalchemy.orm import Session
 
 from slate import crypto, outbound
-from slate.models import AccountKind, WorkspaceSetting
+from slate.models import WorkspaceSetting
 from slate.service import access
 from slate.service.core import Actor, apply_change
-from slate.service.errors import Forbidden, Invalid
+from slate.service.errors import Invalid
 from slate.settings import settings
 
 KEY = "ai.config"
@@ -453,12 +453,7 @@ def view(session: Session) -> dict[str, Any]:
 
 
 def require_admin_person(session: Session, actor: Actor) -> None:
-    access.require_admin(session, "change AI settings")
-    from slate.models import Account  # noqa: PLC0415
-
-    acct = session.get(Account, actor.account_id)
-    if acct is not None and acct.kind == AccountKind.agent:
-        raise Forbidden("only a person with admin access may change AI settings")
+    access.require_admin_person(session, actor, "change AI settings")
 
 
 def _load_raw(session: Session) -> dict[str, Any]:

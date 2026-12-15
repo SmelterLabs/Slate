@@ -58,7 +58,7 @@ clients, the skill), `docs/chat.md` (chat), `docs/notifications.md` (push).
   is never cleared by a status change, and an agent's own move that does not close the card leaves
   the flag to its next report.
 - **Held completions** (`reports.holds_done`, workspace setting `agents.hold_done`, `GET`/`PUT
-  /settings/agent-done`, admin, off by default): with it on, an agent's `done` that would close
+  /settings/agent-done`, admin person, off by default): with it on, an agent's `done` that would close
   the card leaves it open under a `review` flag marked `finished` (`items.agent_finished`; the
   item view's `agent.finished`), for the person a review would be for. That person's close is
   the OK. An `answered` finish leaves the hold in place; a person's close, move or Clear, or the
