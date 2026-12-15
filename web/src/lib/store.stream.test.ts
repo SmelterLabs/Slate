@@ -113,6 +113,131 @@ describe('resume', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(FakeEventSource.all).toHaveLength(1);
   });
+
+  it('reconnecting while a task is open reloads live activity once and populates missed lines and approvals', async () => {
+    const { liveActivity } = await import('./liveactivity.svelte');
+    routes.set('/items/I1', () => ({ ...item(), subtasks: [], comments: [], events: [], checklists: [], attachments: [], watchers: [] }));
+    await board.open('I1');
+    await emit(ev({ field: 'title', after: 'Cursor' }));
+
+    const activityCalls = () => calls.filter((p) => p === '/work/I1/activity').length;
+    const before = activityCalls();
+    routes.set('/work/I1/activity', () => ({
+      lines: [{ at: '2026-01-01T00:00:01.000Z', text: 'terminal: pytest' }],
+      approval: {
+        request_id: 'ap-reconnect',
+        tool: 'terminal',
+        command: 'pytest -q',
+        description: 'Run tests',
+        choices: ['once', 'session', 'deny'],
+        at: '2026-01-01T00:00:02.000Z',
+        decided: null,
+      },
+    }));
+
+    FakeEventSource.last.fail();
+    await vi.advanceTimersByTimeAsync(1000);
+    await settle();
+    FakeEventSource.last.open();
+    await settle();
+
+    expect(activityCalls()).toBe(before + 1);
+    expect(liveActivity.lines.I1).toEqual([{ at: '2026-01-01T00:00:01.000Z', text: 'terminal: pytest' }]);
+    expect(liveActivity.approvals.I1?.request_id).toBe('ap-reconnect');
+  });
+
+  it('reconnecting with no open task does not request live activity', async () => {
+    await emit(ev({ field: 'title', after: 'Cursor' }));
+    const before = calls.filter((p) => p.startsWith('/work/')).length;
+
+    FakeEventSource.last.fail();
+    await vi.advanceTimersByTimeAsync(1000);
+    await settle();
+    FakeEventSource.last.open();
+    await settle();
+
+    expect(calls.filter((p) => p.startsWith('/work/')).length).toBe(before);
+  });
+
+  it('replayed item.approval_decided updates liveActivity.approvals immediately', async () => {
+    const { liveActivity } = await import('./liveactivity.svelte');
+    liveActivity.take({
+      item_id: 'I1',
+      after: {
+        approval: {
+          request_id: 'ap-replay',
+          tool: 'terminal',
+          command: 'ls',
+          description: 'List files',
+          choices: ['once', 'deny'],
+          at: '2026-01-01T00:00:01.000Z',
+          decided: null,
+        },
+      },
+    });
+    await emit(ev({ field: 'title', after: 'Cursor' }));
+
+    FakeEventSource.last.fail();
+    await vi.advanceTimersByTimeAsync(1000);
+    await settle();
+    FakeEventSource.last.open();
+
+    await emit(
+      ev({
+        type: 'item.approval_decided',
+        item_id: 'I1',
+        actor_id: ME.account.id,
+        at: '2026-01-01T00:00:05.000Z',
+        after: { for: ['A_agent'], request_id: 'ap-replay', choice: 'once' },
+      }),
+    );
+
+    expect(liveActivity.approvals.I1?.decided).toEqual({
+      choice: 'once',
+      by: ME.account.handle,
+      at: '2026-01-01T00:00:05.000Z',
+    });
+  });
+
+  it('signing out clears liveActivity synchronously and discards in-flight loads', async () => {
+    const { liveActivity } = await import('./liveactivity.svelte');
+    liveActivity.take({
+      item_id: 'I1',
+      after: {
+        lines: [{ at: '2026-01-01T00:00:01.000Z', text: 'working' }],
+        approval: {
+          request_id: 'ap-signout',
+          tool: 'terminal',
+          command: 'echo hi',
+          choices: ['once', 'deny'],
+          at: '2026-01-01T00:00:02.000Z',
+          decided: null,
+        },
+      },
+    });
+    const pending = deferred<unknown>();
+    routes.set('/work/I1/activity', () => pending.promise);
+    const loading = liveActivity.load('I1');
+
+    board.signOut();
+    expect(liveActivity.lines).toEqual({});
+    expect(liveActivity.approvals).toEqual({});
+
+    pending.resolve({
+      lines: [{ at: '2026-01-01T00:00:03.000Z', text: 'stale' }],
+      approval: {
+        request_id: 'ap-stale',
+        tool: 'terminal',
+        command: 'echo stale',
+        choices: ['once', 'deny'],
+        at: '2026-01-01T00:00:03.000Z',
+        decided: null,
+      },
+    });
+    await loading;
+    expect(liveActivity.lines).toEqual({});
+    expect(liveActivity.approvals).toEqual({});
+  });
 });
 
 describe('applying events', () => {
