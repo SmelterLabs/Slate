@@ -403,7 +403,7 @@
 <svelte:window onkeydown={onKey} onmousemove={wake} />
 
 {#if invitation !== null || !board.token}
-  <TokenScreen {invitation} />
+  <TokenScreen {invitation} oncancel={() => (invitation = null)} />
 {:else}
   <div class="shell" class:nav-open={navOpen} class:selecting={board.selected.size > 0} class:kiosk class:no-cursor={kiosk && !cursor}>
     {#if kiosk}
