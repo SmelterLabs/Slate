@@ -7,6 +7,7 @@
   import { onDestroy } from 'svelte';
   import { ApiError, get } from '../../lib/api';
   import { download } from '../../lib/archive';
+  import { confirmAction } from '../../lib/confirm.svelte';
   import { canRevert, revertEvent, revertQuestion } from '../../lib/revert';
   import { NO_FILTERS, activeFilters, auditQuery, auditTone, byDay, changeLine, type AuditFilters } from '../../lib/permissions';
   import { board } from '../../lib/store.svelte';
@@ -147,7 +148,13 @@
   let reverting = $state<string | null>(null);
   let revertBlocked = $state<Record<string, string>>({});
   async function revert(e: AuditEntry) {
-    if (!window.confirm(revertQuestion(revertable(e), e.actor.display_name ?? 'someone'))) return;
+    const ok = await confirmAction({
+      title: 'Revert change?',
+      message: revertQuestion(revertable(e), e.actor.display_name ?? 'someone'),
+      confirmLabel: 'Revert',
+      danger: true,
+    });
+    if (!ok) return;
     reverting = e.id;
     try {
       await revertEvent(e.id);

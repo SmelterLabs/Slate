@@ -115,16 +115,20 @@ test('revert from the history: an agent rename goes back as my change; a stale r
   await expect(row).toBeVisible();
   // My own creation row offers nothing; the agent's rename does.
   await expect(tw.locator('.activity .ev', { hasText: 'You created this' }).locator('.revert')).toHaveCount(0);
-  page.once('dialog', (d) => void d.accept());
   await row.locator('.revert').click();
+  const confirmRevert = page.getByRole('alertdialog', { name: 'Revert change?' });
+  await expect(confirmRevert).toBeVisible();
+  await confirmRevert.getByRole('button', { name: 'Revert', exact: true }).click();
   await expect(page.locator('.toast')).toContainText('Put back');
   await expect(tw.locator('.activity .ev', { hasText: 'You renamed this to “Paint the gate”' })).toBeVisible();
   await expect.poll(async () => (await api<{ title: string }>('GET', `/items/${item.id}`)).title).toBe('Paint the gate');
 
   // Reverting the same old row again: the field has moved on, so the server refuses (409)
   // and the row stays disabled with the reason.
-  page.once('dialog', (d) => void d.accept());
   await row.locator('.revert').click();
+  const confirmStale = page.getByRole('alertdialog', { name: 'Revert change?' });
+  await expect(confirmStale).toBeVisible();
+  await confirmStale.getByRole('button', { name: 'Revert', exact: true }).click();
   const stale = row.locator('.revert');
   await expect(stale).toBeDisabled();
   await expect(stale).toHaveText('Changed since');

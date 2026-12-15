@@ -16,6 +16,7 @@
   import { stamp } from '../../lib/activity';
   import { purgeLabel } from '../../lib/archive';
   import { copyText } from '../../lib/clipboard';
+  import { confirmAction } from '../../lib/confirm.svelte';
   import { docs } from '../../lib/docs.svelte';
   import type { DocSummary } from '../../lib/docs';
   import { saveControl } from '../../lib/control';
@@ -331,7 +332,14 @@
   }
 
   async function remove() {
-    if (!d || !confirm(`Delete “${d.title}”? This is the undo for a task you just made.`)) return;
+    if (!d) return;
+    const ok = await confirmAction({
+      title: 'Delete task?',
+      message: `Delete “${d.title}”? This is the undo for a task you just made.`,
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await api('DELETE', `/items/${d.id}`);
       board.close();

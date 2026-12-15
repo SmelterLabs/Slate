@@ -18,6 +18,7 @@
     timeline,
   } from '../../lib/activity';
   import { automationNames, automationOf } from '../../lib/automationref.svelte';
+  import { confirmAction } from '../../lib/confirm.svelte';
   import { agentAskStatus, collapsedChat, defaultAsk, isChat, pendingAgent, runNow, shortAge, shownProgress, unpickedAsk, unreadMidRun, updatedAgo } from '../../lib/conversation';
   import { draftKey, readDraft } from '../../lib/drafts';
   import { hasDraft, saveDraft } from '../../lib/drafts.svelte';
@@ -291,7 +292,13 @@
   }
 
   async function removeComment(c: Comment) {
-    if (!window.confirm(deleteCommentQuestion(c, task.me, authorName(c)))) return;
+    const ok = await confirmAction({
+      title: 'Delete comment?',
+      message: deleteCommentQuestion(c, task.me, authorName(c)),
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!ok) return;
     if (await task.deleteComment(c.id)) saveDraft(draftKey.editComment(c.id), '');
   }
 
@@ -308,7 +315,13 @@
   let revertBlocked = $state<Record<string, string>>({});
   async function revert(ev: SlateEvent) {
     const who = board.accountName(ev.actor_id) ?? 'someone';
-    if (!window.confirm(revertQuestion(ev, who))) return;
+    const ok = await confirmAction({
+      title: 'Revert change?',
+      message: revertQuestion(ev, who),
+      confirmLabel: 'Revert',
+      danger: true,
+    });
+    if (!ok) return;
     reverting = ev.id;
     try {
       await revertEvent(ev.id);

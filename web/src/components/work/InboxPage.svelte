@@ -6,6 +6,7 @@
   import Icon, { type IconName } from '../Icon.svelte';
   import NeedsPanel from './NeedsPanel.svelte';
   import { waitingOn } from '../../lib/words';
+  import { confirmAction } from '../../lib/confirm.svelte';
 
   // The inbox: one row per item, newest first, with what happened in plain English. Opening a
   // row opens the task and marks its entries read; Clear takes it out of the inbox.
@@ -66,6 +67,18 @@
     moved: 'list',
     watching: 'eye',
   };
+
+  async function clearAll() {
+    const n = inbox.entries.length;
+    if (!n) return;
+    const ok = await confirmAction({
+      title: 'Clear all inbox entries?',
+      message: `This removes ${n === 1 ? '1 entry' : `all ${n} entries`} from your inbox. Your tasks stay untouched.`,
+      confirmLabel: 'Clear all',
+      danger: true,
+    });
+    if (ok) await inbox.clearAll();
+  }
 </script>
 
 <section class="work-page inbox-page" aria-label="Inbox">
@@ -76,7 +89,7 @@
     </div>
     <div class="inline">
       <button class="secondary" disabled={!inbox.unread} onclick={() => void inbox.readAll()}>Mark all read</button>
-      <button class="secondary" disabled={!inbox.entries.length} onclick={() => void inbox.clearAll()}>Clear all</button>
+      <button class="secondary clear-all" disabled={!inbox.entries.length} onclick={() => void clearAll()}>Clear all</button>
     </div>
   </header>
 
@@ -126,3 +139,15 @@
     </div>
   {/if}
 </section>
+
+<style>
+  .clear-all:not(:disabled) {
+    color: var(--danger-ink);
+    border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
+  }
+
+  .clear-all:not(:disabled):hover {
+    background: color-mix(in srgb, var(--danger) 10%, var(--card));
+    border-color: color-mix(in srgb, var(--danger) 55%, var(--line));
+  }
+</style>

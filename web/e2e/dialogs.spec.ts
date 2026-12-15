@@ -176,3 +176,66 @@ test('docs: a new page, an upload and the move picker', async ({ page }) => {
     actions,
   );
 });
+
+test('confirm dialog: stacks over TaskModal, confirms 1-item checklist & Inbox Clear all, and CardMenu Put away runs in one click', async ({
+  page,
+}) => {
+  const title = `Confirm flow ${fresh()}`;
+  const item = await api<{ id: string }>('POST', '/items', { list_id: seed().listId, title });
+  const cl = await api<{ id: string }>('POST', `/items/${item.id}/checklists`, { name: 'Quick list' });
+  await api('POST', `/checklists/${cl.id}/items`, { title: 'Only item' });
+  // Create an inbox entry for Alex by having the agent mention Alex on the task.
+  await api('POST', `/items/${item.id}/comments`, { body_md: '@alex please review this' }, seed().agent);
+
+  // 1. ConfirmDialog over TaskModal: 1-item checklist delete confirms with Cancel focused; Escape closes only ConfirmDialog.
+  await signedIn(page, `/#/list/${seed().listId}?task=${item.id}`);
+  const win = page.getByRole('dialog', { name: `Task: ${title}` });
+  await expect(win).toBeVisible();
+  const clMenu = win.getByRole('button', { name: 'Checklist actions' });
+  await clMenu.click();
+  await page.getByRole('menuitem', { name: 'Delete checklist' }).click();
+  const clDlg = page.getByRole('alertdialog', { name: 'Delete checklist?' });
+  await expect(clDlg).toBeVisible();
+  await expect(clDlg).toContainText('1 item');
+  await expect(clDlg.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(clDlg).toHaveCount(0);
+  await expect(win).toBeVisible();
+  await expect(clMenu).toBeFocused();
+
+  // Delete (undo create) also opens ConfirmDialog with Cancel focused; Escape keeps TaskModal open.
+  const taskMenu = win.getByRole('button', { name: 'Task actions' });
+  await taskMenu.click();
+  await page.getByRole('menuitem', { name: 'Delete (undo create)' }).click();
+  const delDlg = page.getByRole('alertdialog', { name: 'Delete task?' });
+  await expect(delDlg).toBeVisible();
+  await expect(delDlg.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(delDlg).toHaveCount(0);
+  await expect(win).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(win).toHaveCount(0);
+
+  // 2. CardMenu Put away runs in one click with Undo toast.
+  const card = page.locator('.card', { hasText: title });
+  await card.hover();
+  await card.getByRole('button', { name: 'Task actions' }).click();
+  await page.getByRole('menuitem', { name: 'Put away' }).click();
+  const toast = page.getByRole('alert');
+  await expect(toast).toContainText(`Put away “${title}”`);
+  await toast.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(async () => (await api<{ archived_at: string | null }>('GET', `/items/${item.id}`)).archived_at).toBeNull();
+
+  // 3. Inbox Clear all opens ConfirmDialog with entry count; Cancel leaves entries intact.
+  await page.goto('/#/inbox');
+  const clearAll = page.getByRole('button', { name: 'Clear all', exact: true });
+  await expect(clearAll).toBeEnabled();
+  await clearAll.click();
+  const inboxDlg = page.getByRole('alertdialog', { name: 'Clear all inbox entries?' });
+  await expect(inboxDlg).toBeVisible();
+  await expect(inboxDlg).toContainText(/\b(1 entry|all \d+ entries)\b/);
+  await expect(inboxDlg.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await inboxDlg.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(inboxDlg).toHaveCount(0);
+  await expect(clearAll).toBeEnabled();
+});

@@ -27,6 +27,8 @@
   import WaitingBell from './components/WaitingBell.svelte';
   import ScopePage from './components/ScopePage.svelte';
   import ShareDialog from './components/ShareDialog.svelte';
+  import ConfirmDialog from './components/ConfirmDialog.svelte';
+  import { confirmDialog } from './lib/confirm.svelte';
   import TaskModal from './components/task/TaskModal.svelte';
   import MediaViewer from './components/task/MediaViewer.svelte';
   import { task } from './lib/task.svelte';
@@ -302,6 +304,7 @@
   let chord = 0;
 
   function onKey(e: KeyboardEvent) {
+    if (confirmDialog.current) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k' && !kiosk) {
       e.preventDefault();
       palette = !palette;
@@ -511,6 +514,7 @@
     {#if board.shareTarget}
       <ShareDialog kind={board.shareTarget.kind} id={board.shareTarget.id} />
     {/if}
+    <ConfirmDialog />
     {#if !kiosk}<AiReceipt />{/if}
     {#if board.toast}
       <div class="toast" class:soft={!!board.toastAction} role="alert">

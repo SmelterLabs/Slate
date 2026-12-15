@@ -3,6 +3,7 @@
   // subtasks. Each has a progress bar; entries tick, rename in place, delete, and drag into
   // order (a finger holds an entry a moment to lift it).
   import { draftKey, readDraft } from '../../lib/drafts';
+  import { confirmAction } from '../../lib/confirm.svelte';
   import { saveDraft } from '../../lib/drafts.svelte';
   import { beforeAt, slotFor } from '../../lib/slots';
   import { board } from '../../lib/store.svelte';
@@ -22,6 +23,20 @@
   let hideDone = $state<Record<string, boolean>>({});
 
   // The "Add an item" boxes keep what was typed if the card closes before Enter.
+  async function removeChecklist(cl: Checklist) {
+    if (cl.items.length > 0) {
+      const count = cl.items.length === 1 ? '1 item' : `${cl.items.length} items`;
+      const ok = await confirmAction({
+        title: 'Delete checklist?',
+        message: `Delete the checklist “${cl.name}” and its ${count}?`,
+        confirmLabel: 'Delete',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    await task.deleteChecklist(cl.id);
+  }
+
   function addText(id: string): string {
     return drafts[id] ?? readDraft(draftKey.checklist(id));
   }
@@ -151,9 +166,7 @@
           {
             label: 'Delete checklist',
             danger: true,
-            onselect: () => {
-              if (cl.items.length < 3 || confirm(`Delete the checklist “${cl.name}” and its ${cl.items.length} items?`)) void task.deleteChecklist(cl.id);
-            },
+            onselect: () => void removeChecklist(cl),
           },
         ]}
       />

@@ -29,12 +29,12 @@ test('a member deletes only their own comment; the owner deletes anyone’s', as
   const ownNote = btw.locator('article.comment', { hasText: 'Member second note' });
   await expect(alexs).toBeVisible();
   await expect(alexs.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0);
-  asMember.once('dialog', (d) => {
-    expect(d.message()).toMatch(/^Delete your comment\?/);
-    void d.accept();
-  });
   await ownNote.hover();
   await ownNote.getByRole('button', { name: 'Delete', exact: true }).click();
+  const ownConfirm = asMember.getByRole('alertdialog', { name: 'Delete comment?' });
+  await expect(ownConfirm).toContainText('Delete your comment?');
+  await expect(ownConfirm.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await ownConfirm.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(ownNote).toHaveCount(0);
   await expect(btw.locator('.ev', { hasText: 'You deleted a comment' })).toBeVisible();
 
@@ -47,15 +47,17 @@ test('a member deletes only their own comment; the owner deletes anyone’s', as
   await expect(theirs).toBeVisible();
   // The names load just after the task: until then the author reads "Someone".
   await expect(theirs.locator('.who strong')).toHaveText('Member');
-  asAlex.once('dialog', (d) => void d.dismiss());
   await theirs.hover();
   await theirs.getByRole('button', { name: 'Delete', exact: true }).click();
+  const cancelDlg = asAlex.getByRole('alertdialog', { name: 'Delete comment?' });
+  await expect(cancelDlg).toBeVisible();
+  await cancelDlg.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(cancelDlg).toHaveCount(0);
   await expect(theirs).toBeVisible();
-  asAlex.once('dialog', (d) => {
-    expect(d.message()).toMatch(/^Delete Member’s comment\?/);
-    void d.accept();
-  });
   await theirs.getByRole('button', { name: 'Delete', exact: true }).click();
+  const deleteDlg = asAlex.getByRole('alertdialog', { name: 'Delete comment?' });
+  await expect(deleteDlg).toContainText('Delete Member’s comment?');
+  await deleteDlg.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(theirs).toHaveCount(0);
   await expect(atw.locator('.ev', { hasText: 'You deleted Member’s comment' })).toBeVisible();
   // The member's open window follows live.

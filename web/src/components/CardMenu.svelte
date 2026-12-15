@@ -15,7 +15,6 @@
 
   let { item, open = $bindable(false) }: { item: Item; open?: boolean } = $props();
 
-  let confirmArchive = $state(false);
   // The menu swaps its actions for the list picker; closing the menu swaps them back.
   let moving = $state(false);
   let menuEl: HTMLElement | undefined = $state();
@@ -53,7 +52,6 @@
 
   function run(fn: () => unknown) {
     open = false;
-    confirmArchive = false;
     void fn();
   }
 </script>
@@ -140,37 +138,12 @@
       ><Icon name="link" /> Copy ID</button
     >
     <!-- Each way off the board says what it does (lib/words.ts LEAVES); the toast repeats it. -->
-    {#if confirmArchive}
-      <button role="menuitem" class="danger leave-confirm" onclick={() => run(() => board.archive(item.id))}
-        ><Icon name="archive" /><span>Put away? <small>{LEAVES.putAway}</small></span></button
-      >
-    {:else}
-      <button
-        role="menuitem"
-        class="danger"
-        title={LEAVES.putAway}
-        onclick={(e) => {
-          e.stopPropagation();
-          confirmArchive = true;
-        }}><Icon name="archive" /> Put away</button
-      >
-    {/if}
+    <button role="menuitem" class="danger" title={LEAVES.putAway} onclick={() => run(() => board.archive(item.id))}
+      ><Icon name="archive" /> Put away</button
+    >
     <button role="menuitem" class="danger" title={LEAVES.trash} onclick={() => run(() => board.trash(item.id))}
       ><Icon name="trash" /> Move to trash</button
     >
     {/if}
   </div>
 </Dropdown>
-
-<style>
-  .leave-confirm {
-    align-items: flex-start;
-    white-space: normal;
-    max-width: 260px;
-  }
-  .leave-confirm small {
-    display: block;
-    font-weight: 400;
-    opacity: 0.85;
-  }
-</style>

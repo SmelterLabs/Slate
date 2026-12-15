@@ -6,6 +6,7 @@
   // default list and its agent deny-list ("Agents may not…") are their own Settings categories.
   import { onDestroy } from 'svelte';
   import { get, patch, post, put } from '../../lib/api';
+  import { confirmAction } from '../../lib/confirm.svelte';
   import { ago } from '../../lib/format';
   import { LEVEL_LABEL, LEVELS, ROLE_HINT, ROLE_LABEL, ROLES } from '../../lib/permissions';
   import { saveControl } from '../../lib/control';
@@ -105,8 +106,14 @@
 
   async function changeRole(m: Member, next: Role) {
     if (next === m.role) return;
-    if (next === 'owner' && !confirm(`Hand ownership to ${m.account.display_name}? You become an admin.`)) {
-      return;
+    if (next === 'owner') {
+      const ok = await confirmAction({
+        title: 'Transfer ownership?',
+        message: `Hand ownership to ${m.account.display_name}? You become an admin.`,
+        confirmLabel: 'Transfer',
+        danger: true,
+      });
+      if (!ok) return;
     }
     await run(() => put(`/accounts/${m.account.id}/role`, { role: next }), `${m.account.display_name} is now ${ROLE_LABEL[next].toLowerCase()}`);
   }

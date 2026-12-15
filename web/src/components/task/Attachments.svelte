@@ -3,10 +3,11 @@
   // thumbnail; click opens images, videos and PDFs in the full-screen viewer and downloads
   // anything else.
   import { ago } from '../../lib/format';
+  import { confirmAction } from '../../lib/confirm.svelte';
   import { fileSize } from '../../lib/activity';
   import { board } from '../../lib/store.svelte';
   import { task } from '../../lib/task.svelte';
-  import type { ItemDetail } from '../../lib/types';
+  import type { Attachment, ItemDetail } from '../../lib/types';
   import Icon from '../Icon.svelte';
 
   let { item, picker = $bindable() }: { item: ItemDetail; picker?: HTMLInputElement } = $props();
@@ -20,6 +21,16 @@
   function ext(name: string): string {
     const m = /\.([a-z0-9]{1,5})$/i.exec(name);
     return m ? m[1].toUpperCase() : 'FILE';
+  }
+
+  async function removeAttachment(a: Attachment) {
+    const ok = await confirmAction({
+      title: 'Remove attachment?',
+      message: `Remove ${a.filename}? This cannot be undone.`,
+      confirmLabel: 'Remove',
+      danger: true,
+    });
+    if (ok) await task.removeAttachment(a.id);
   }
 </script>
 
@@ -59,7 +70,7 @@
             class="icon del"
             aria-label="Remove {a.filename}"
             title="Remove"
-            onclick={() => confirm(`Remove ${a.filename}?`) && void task.removeAttachment(a.id)}
+            onclick={() => void removeAttachment(a)}
             ><Icon name="trash" size={13} /></button
           >
           <button

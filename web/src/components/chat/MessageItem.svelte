@@ -8,6 +8,7 @@
   import { QUICK_REACTIONS, fileSize, stamp } from '../../lib/activity';
   import { chatHref, renderBody, type ChatMessage, type LinkedItem } from '../../lib/chat';
   import { chat } from '../../lib/chat.svelte';
+  import { confirmAction } from '../../lib/confirm.svelte';
   import { exposure } from '../../lib/exposure';
   import { draftKey, readDraft } from '../../lib/drafts';
   import { saveDraft } from '../../lib/drafts.svelte';
@@ -142,17 +143,23 @@
     if (!mine) out.push({ label: 'Mark this message read', onselect: () => void chat.markMessageRead(m) });
     if (mine) {
       out.push({ label: 'Edit', onselect: startEdit });
-      out.push({ label: 'Delete', danger: true, onselect: () => void chat.remove(m) });
+      out.push({ label: 'Delete', danger: true, onselect: () => void removeMessage() });
     } else if (admin && !m.deleted_at) {
-      out.push({ label: `Delete ${name}’s message`, danger: true, onselect: removeOthers });
+      out.push({ label: `Delete ${name}’s message`, danger: true, onselect: () => void removeMessage() });
     }
     return out;
   });
 
-  function removeOthers() {
-    if (confirm(`Delete ${name}’s message? It goes for good; the history keeps a record that it was deleted.`)) {
-      void chat.remove(m);
-    }
+  async function removeMessage() {
+    const ok = await confirmAction({
+      title: 'Delete message?',
+      message: mine
+        ? 'Delete your message? It goes for good; the history keeps a record that it was deleted.'
+        : `Delete ${name}’s message? It goes for good; the history keeps a record that it was deleted.`,
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (ok) await chat.remove(m);
   }
 
   function focusInput(el: HTMLTextAreaElement) {
