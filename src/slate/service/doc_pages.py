@@ -1326,27 +1326,7 @@ def _with_counts(session: Session, rows: list[dict[str, Any]]) -> list[dict[str,
 
 def _set_tags(cx: Change, doc: Doc, names: Sequence[str]) -> None:
     """Replace the doc's tags; unknown names are created. One `doc.updated` (field `tags`)."""
-    session = cx.session
-    wanted = {t.id: t.name for t in tags_svc.ensure_tags(session, cx.actor, names)}
-    rows = list(session.scalars(select(DocTag).where(DocTag.doc_id == doc.id)))
-    current = {r.tag_id for r in rows}
-    if current == set(wanted):
-        return
-    current_names = dict(session.execute(select(Tag.id, Tag.name).where(Tag.id.in_(current))).all())
-    removed = [r for r in rows if r.tag_id not in wanted]
-    added = [DocTag(doc_id=doc.id, tag_id=t) for t in wanted if t not in current]
-    for r in removed:
-        session.delete(r)
-    for r in added:
-        session.add(r)
-    cx.record(
-        "doc.updated",
-        subject_id=doc.id,
-        field="tags",
-        before=sorted(current_names.values()),
-        after=sorted(wanted.values()),
-        covers=[*removed, *added],
-    )
+    tags_svc.set_tags(cx, tags_svc.DOC_TAGS, doc.id, names)
 
 
 def summaries(session: Session, docs: Sequence[Doc], q: str | None = None) -> list[dict[str, Any]]:

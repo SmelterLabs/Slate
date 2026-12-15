@@ -494,6 +494,7 @@ INFRASTRUCTURE = {
     },
     # Take an open Change (`cx`); they only run inside another mutation's apply_change().
     "slate.service.lists": {"move_item_to_status"},
+    "slate.service.tags": {"set_tags"},
     # Runs inside the change that marks an instance done (move_item_to_status).
     "slate.service.recurrences": {"on_item_done"},
     # Runs inside a person's status change (move_item_to_status), recording item.reported.

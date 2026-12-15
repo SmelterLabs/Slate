@@ -9,6 +9,8 @@ putting it on an item stay open to anyone who can edit the item."""
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -135,94 +137,100 @@ def _rename_in_rules(cx: Change, old: str, new: str | None) -> None:
         cx.set(rule, "tags_json", after, "recurrence.updated")
 
 
+@dataclass(frozen=True)
+class TagTarget:
+    """Join table and change-event wiring for one taggable entity kind."""
+
+    model: type[ItemTag] | type[DocTag]
+    id_column: Any
+    event_type: str
+    record_id_key: Literal["item_id", "subject_id"]
+
+
+ITEM_TAGS = TagTarget(
+    model=ItemTag,
+    id_column=ItemTag.item_id,
+    event_type="item.updated",
+    record_id_key="item_id",
+)
+DOC_TAGS = TagTarget(
+    model=DocTag,
+    id_column=DocTag.doc_id,
+    event_type="doc.updated",
+    record_id_key="subject_id",
+)
+
+
+def set_tags(cx: Change, target: TagTarget, entity_id: str, names: Iterable[str]) -> None:
+    """Replace an item's or doc's tags inside an open change; unknown names are created.
+    Records one `item.updated` or `doc.updated` (field `tags`) when the tag set changes."""
+    session = cx.session
+    model = target.model
+    id_col = target.id_column
+    id_attr = id_col.key
+    wanted = {t.id: t.name for t in ensure_tags(session, cx.actor, names)}
+    rows = list(session.scalars(select(model).where(id_col == entity_id)))
+    current = {r.tag_id for r in rows}
+    if current == set(wanted):
+        return
+    current_names = dict(session.execute(select(Tag.id, Tag.name).where(Tag.id.in_(current))).all())
+    removed = [r for r in rows if r.tag_id not in wanted]
+    added = [model(**{id_attr: entity_id, "tag_id": t}) for t in wanted if t not in current]
+    for r in removed:
+        session.delete(r)
+    for r in added:
+        session.add(r)
+    cx.record(
+        target.event_type,
+        **{target.record_id_key: entity_id},
+        field="tags",
+        before=sorted(current_names.values()),
+        after=sorted(wanted.values()),
+        covers=[*removed, *added],
+    )
+
+
 def _retag(cx: Change, source: Tag, into: Tag | None) -> None:
     """Move every item and doc from `source` to `into` (or just drop `source`), one event per
     item (`item.updated`) and per doc (`doc.updated`), field `tags`."""
-    _retag_items(cx, source, into)
-    _retag_docs(cx, source, into)
+    _retag_target(cx, ITEM_TAGS, source, into)
+    _retag_target(cx, DOC_TAGS, source, into)
 
 
-def _retag_docs(cx: Change, source: Tag, into: Tag | None) -> None:
+def _retag_target(cx: Change, target: TagTarget, source: Tag, into: Tag | None) -> None:
     session = cx.session
-    rows = list(session.scalars(select(DocTag).where(DocTag.tag_id == source.id)))
+    model = target.model
+    id_col = target.id_column
+    id_attr = id_col.key
+    rows = list(session.scalars(select(model).where(model.tag_id == source.id)))
     if not rows:
         return
-    doc_ids = [r.doc_id for r in rows]
-    names: dict[str, list[str]] = {d: [] for d in doc_ids}
-    for doc_id, name in session.execute(
-        select(DocTag.doc_id, Tag.name)
-        .join(Tag, Tag.id == DocTag.tag_id)
-        .where(DocTag.doc_id.in_(doc_ids))
+    entity_ids = [getattr(r, id_attr) for r in rows]
+    names: dict[str, list[str]] = {eid: [] for eid in entity_ids}
+    for entity_id, name in session.execute(
+        select(id_col, Tag.name).join(Tag, Tag.id == model.tag_id).where(id_col.in_(entity_ids))
     ):
-        names[doc_id].append(name)
+        names[entity_id].append(name)
     have_into = (
-        set(
-            session.scalars(
-                select(DocTag.doc_id).where(DocTag.tag_id == into.id, DocTag.doc_id.in_(doc_ids))
-            )
-        )
+        set(session.scalars(select(id_col).where(model.tag_id == into.id, id_col.in_(entity_ids))))
         if into
         else set()
     )
     for row in rows:
-        before = sorted(names[row.doc_id])
+        entity_id = getattr(row, id_attr)
+        before = sorted(names[entity_id])
         after = {n for n in before if n != source.name}
-        covers: list = [row]
+        covers: list[Any] = [row]
         session.delete(row)
         if into is not None:
             after.add(into.name)
-            if row.doc_id not in have_into:
-                added = DocTag(doc_id=row.doc_id, tag_id=into.id)
+            if entity_id not in have_into:
+                added = model(**{id_attr: entity_id, "tag_id": into.id})
                 session.add(added)
                 covers.append(added)
         cx.record(
-            "doc.updated",
-            subject_id=row.doc_id,
-            field="tags",
-            before=before,
-            after=sorted(after),
-            covers=covers,
-        )
-
-
-def _retag_items(cx: Change, source: Tag, into: Tag | None) -> None:
-    session = cx.session
-    rows = list(session.scalars(select(ItemTag).where(ItemTag.tag_id == source.id)))
-    if not rows:
-        return
-    item_ids = [r.item_id for r in rows]
-    names: dict[str, list[str]] = {i: [] for i in item_ids}
-    for item_id, name in session.execute(
-        select(ItemTag.item_id, Tag.name)
-        .join(Tag, Tag.id == ItemTag.tag_id)
-        .where(ItemTag.item_id.in_(item_ids))
-    ):
-        names[item_id].append(name)
-    have_into = (
-        set(
-            session.scalars(
-                select(ItemTag.item_id).where(
-                    ItemTag.tag_id == into.id, ItemTag.item_id.in_(item_ids)
-                )
-            )
-        )
-        if into
-        else set()
-    )
-    for row in rows:
-        before = sorted(names[row.item_id])
-        after = {n for n in before if n != source.name}
-        covers: list = [row]
-        session.delete(row)
-        if into is not None:
-            after.add(into.name)
-            if row.item_id not in have_into:
-                added = ItemTag(item_id=row.item_id, tag_id=into.id)
-                session.add(added)
-                covers.append(added)
-        cx.record(
-            "item.updated",
-            item_id=row.item_id,
+            target.event_type,
+            **{target.record_id_key: entity_id},
             field="tags",
             before=before,
             after=sorted(after),

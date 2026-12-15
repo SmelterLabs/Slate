@@ -771,27 +771,7 @@ def _set_assignees(
 
 
 def _set_tags(cx: Change, item: Item, names: Iterable[str]) -> None:
-    session = cx.session
-    wanted = {t.id: t.name for t in tags_svc.ensure_tags(session, cx.actor, names)}
-    rows = list(session.scalars(select(ItemTag).where(ItemTag.item_id == item.id)))
-    current = {r.tag_id for r in rows}
-    if current == set(wanted):
-        return
-    current_names = dict(session.execute(select(Tag.id, Tag.name).where(Tag.id.in_(current))).all())
-    removed = [r for r in rows if r.tag_id not in wanted]
-    added = [ItemTag(item_id=item.id, tag_id=t) for t in wanted if t not in current]
-    for r in removed:
-        session.delete(r)
-    for r in added:
-        session.add(r)
-    cx.record(
-        "item.updated",
-        item_id=item.id,
-        field="tags",
-        before=sorted(current_names.values()),
-        after=sorted(wanted.values()),
-        covers=[*removed, *added],
-    )
+    tags_svc.set_tags(cx, tags_svc.ITEM_TAGS, item.id, names)
 
 
 def _new_item(
