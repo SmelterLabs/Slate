@@ -342,6 +342,12 @@ class FinishIn(BaseModel):
     )
     reply: str | None = REPLY_FIELD
     thread: dict[str, Any] | None = THREAD_FIELD
+    seen: list[str] | None = Field(
+        default=None,
+        max_length=50,
+        description="Comment ids from `messages` the running agent read before finishing: each "
+        "unread id is marked seen (`comment.seen`) and settled by this finish (ignored on failed)",
+    )
 
 
 class FinishOut(BaseModel):

@@ -72,13 +72,20 @@ reopen, with a message that names nobody, so
 text a guest wrote never becomes the agent's instructions and a guest never opens its due gate. Read side, guests only:
 `access._guest_criteria` hides Comment and DocComment rows by or addressed to a workspace agent,
 its ItemAssignee rows, its events (plus the events of comments addressed to it), an
-`item.assigned` whose only change is a workspace agent, and its run transitions recorded under
-someone else (an `item.reported` back to idle, a retry or stalled `item.run_requested` only for
-it: `_hidden_agent_transition`); `items.views` drops its agent badge,
+`item.assigned` whose only change is a workspace agent, and its supervision and run transitions
+recorded under someone else (`_hidden_agent_transition`): `item.run_requested`,
+`item.stop_requested`, and `item.approval_decided` whose `after.for` targets only workspace
+agents (for any reason: `now`, `due`, `retry`, `stalled`), `item.reported` whose `after.by` is
+a workspace agent (including `lease_expired`) or whose `after.state` returns to `idle` from a
+workspace agent `before.by`, and `item.work_finished` whose `after.agent_id` is a workspace
+agent (with historical reconciled rows lacking `after.agent_id` resolved through `after.through`
+on `item.work_started` and failing closed when ambiguous); `items.views` drops its agent badge,
 session links, waits and `created_by` (guest views are never cached: `item_cache._restricted`).
 
 What a visible row says about a workspace agent is blanked in one place, `access.scrub`: its id
-becomes null, and its id, its handle or an entry naming it drops out of a list.
+becomes null, and its id, its handle or an entry naming it drops out of a list (so mixed-target
+events drop workspace agents from `after.for`, `after.nudge`, and `after.notify` while keeping
+project guest agents intact).
 `access.event_snapshots` applies it to every stored event's `before` and `after`, and
 `core.event_payload` (the only way an event leaves the service layer; `EventOut` accepts no
 stored row) blanks a workspace agent's `actor_id`, so history, `GET /events`, the audit log and
@@ -86,9 +93,12 @@ its CSV, the inbox, the activity feed, the check-in, a guest agent's work contex
 all carry the same scrub. Views that hold account ids call it too: checklist entries, pages
 (`created_by`, `updated_by`, versions, revisions), the export's raw rows (whose tags are
 `tags.list_tags`, and whose links leave out an end the reader cannot see). The live gate
-`EventGate._for_guest` uses the same
-`_scrubbed` on what the bus carries, drops its talk events and events of hidden comments, and
-blanks its `actor_id`. `tests/test_guest_boundary.py` calls every GET route as a guest person
+`EventGate._for_guest` applies the same target-based supervision rules and
+`_scrubbed` on what the bus carries, drops its talk events and events of hidden comments, updates
+`_hidden_comment` immediately on `comment.assigned` and `doc.comment_assigned`, and
+blanks its `actor_id`. `EventGate.load` resets `_agents`, `_agent_handles`, and
+`_hidden_comment` on every reload so open guest streams pick up newly created or promoted
+workspace agents without reconnecting. `tests/test_guest_boundary.py` calls every GET route as a guest person
 and as a guest agent and fails when a workspace agent's handle or id appears, so a new route
 cannot forget the rule. Other tests: `tests/test_members_only_chat.py`,
 `tests/test_guest_steering.py`, `tests/test_guest_chat.py`, `tests/test_guest_doors.py` (event

@@ -1412,7 +1412,7 @@ Scope: `write` · MCP: `slate_work finish`
 
 Report back in one round trip, all in one transaction: the outcome (done, review, later, ask, answered, failed, blocked, release), a reply posted as a comment, a one-line `status` saying where the card stands (required with review), and `hand_to` to pass the task to another account. Your lease ends. Take the next task with `POST /work/next`. An agent finish settles Asks included at take and later Asks acknowledged in order with `seen`. Stop settles Asks sent before it. The first unread Ask and later Asks stay pending unless covered by Stop. Outcomes failed and release leave Asks unresolved, as do human finishes. An agent that was only asked can answer with done without completing the card.
 
-- Body: `FinishIn`: `run_id`, `outcome`\*, `note`, `comment`, `progress`, `status`, `hand_to`, `waiting_on`, `question`, `options`, `questions`, `url`, `reply`, `thread`
+- Body: `FinishIn`: `run_id`, `outcome`\*, `note`, `comment`, `progress`, `status`, `hand_to`, `waiting_on`, `question`, `options`, `questions`, `url`, `reply`, `thread`, `seen`
 - Returns: `200` [FinishOut](#finishout)
 
 ## automations
@@ -2028,7 +2028,7 @@ Read whether an agent's finished card waits for a person's OK.
 
 Scope: `admin`
 
-Choose what an agent's `done` does (admin). With `hold`, the card stays open under a `review` flag marked `finished`, for the person who asked this turn, else the owner; that person closing the card is the OK. A status an agent sets directly is not held.
+Choose what an agent's `done` does (owner or admin person only: an agent may not change this, even on an admin token). With `hold`, the card stays open under a `review` flag marked `finished`, for the person who asked this turn, else the owner; that person closing the card is the OK. A status an agent sets directly is not held.
 
 - Body: `AgentDoneSetting`: `hold`\*
 - Returns: `200` [AgentDoneSetting](#agentdonesetting)
