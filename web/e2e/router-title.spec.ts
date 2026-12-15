@@ -141,12 +141,12 @@ test('g chords close centered TaskModal cleanly, save title edits, and keep dock
   await expect.poll(() => page.evaluate(() => location.hash)).toBe('#/inbox');
   await expectTitle(page, 'Inbox · Slate');
 
-  // Reopen, edit the title without blurring, and close via Escape -> title edit saves on destroy.
+  // Reopen, edit the title without blurring, and close via browser Back -> title edit saves on destroy.
   await page.goto(`/#/list/${list.id}`);
   await page.locator('.card', { hasText: 'Original chord title' }).click();
   await expect(tw).toBeVisible();
   await tw.getByLabel('Title').fill('Saved on close');
-  await page.keyboard.press('Escape');
+  await page.goBack();
   await expect(tw).toHaveCount(0);
   await expect
     .poll(async () => (await api<{ title: string }>('GET', `/items/${item.id}`)).title)
