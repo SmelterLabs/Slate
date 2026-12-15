@@ -40,8 +40,8 @@ test('token screen signs in and shows the board columns', async ({ page }) => {
   await expect(page.locator('.card', { hasText: 'Pay the water bill' }).locator('.due')).toHaveClass(
     /overdue/,
   );
-  // The title counts unread chat, not overdue tasks (lib/chatpanel windowBadge).
-  await expect(page).toHaveTitle('Slate');
+  // The title names the active list and counts Needs you, not overdue tasks (lib/chatpanel windowBadge).
+  await expect(page).toHaveTitle('Home · Slate');
   await shot(page, 'board');
 
   // Signing out (Settings, Account) clears the token and returns to the token screen.

@@ -755,3 +755,88 @@ describe('TaskModal ID copy feedback', () => {
     }
   });
 });
+
+describe('TaskModal history synchronization', () => {
+  it('pushes a tagged history entry preserving unrelated query params and pops on close', async () => {
+    history.replaceState(null, '', '#/archive?tab=trash');
+    const pushSpy = vi.spyOn(history, 'pushState');
+    const backSpy = vi.spyOn(history, 'back').mockImplementation(() => {});
+
+    const detail = makeDetail({ id: 'taskpush1234', waiting_on_account_id: null, agent: null });
+    board.items = { [detail.id]: detail };
+    board.detail = detail;
+    board.openId = detail.id;
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(TaskModal, { target });
+    flushSync();
+
+    try {
+      expect(pushSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ slateTaskModal: true }),
+        '',
+        '#/archive?tab=trash&task=taskpush1234',
+      );
+      expect(location.hash).toBe('#/archive?tab=trash&task=taskpush1234');
+    } finally {
+      await unmount(app);
+      target.remove();
+    }
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    history.replaceState(null, '', '#/everything');
+  });
+
+  it('strips ?task= in place without calling history.back() for a direct deep link', async () => {
+    history.replaceState(null, '', '#/archive?tab=trash&task=deep12345678');
+    const pushSpy = vi.spyOn(history, 'pushState');
+    const replaceSpy = vi.spyOn(history, 'replaceState');
+    const backSpy = vi.spyOn(history, 'back').mockImplementation(() => {});
+
+    const detail = makeDetail({ id: 'deep12345678', waiting_on_account_id: null, agent: null });
+    board.items = { [detail.id]: detail };
+    board.detail = detail;
+    board.openId = detail.id;
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(TaskModal, { target });
+    flushSync();
+
+    try {
+      expect(pushSpy).not.toHaveBeenCalled();
+    } finally {
+      await unmount(app);
+      target.remove();
+    }
+    expect(backSpy).not.toHaveBeenCalled();
+    expect(replaceSpy).toHaveBeenCalledWith(null, '', '#/archive?tab=trash');
+    expect(location.hash).toBe('#/archive?tab=trash');
+    history.replaceState(null, '', '#/everything');
+  });
+
+  it('does not touch history on destroy when navigation already removed ?task=', async () => {
+    history.replaceState(null, '', '#/list/L1');
+    const backSpy = vi.spyOn(history, 'back').mockImplementation(() => {});
+    const replaceSpy = vi.spyOn(history, 'replaceState');
+
+    const detail = makeDetail({ id: 'navaway12345', waiting_on_account_id: null, agent: null });
+    board.items = { [detail.id]: detail };
+    board.detail = detail;
+    board.openId = detail.id;
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(TaskModal, { target });
+    flushSync();
+
+    // Simulate navigating away (e.g. via g chord or sidebar link) before unmount.
+    replaceSpy.mockClear();
+    history.replaceState(null, '', '#/inbox');
+    replaceSpy.mockClear();
+
+    await unmount(app);
+    target.remove();
+
+    expect(backSpy).not.toHaveBeenCalled();
+    expect(replaceSpy).not.toHaveBeenCalled();
+    expect(location.hash).toBe('#/inbox');
+  });
+});
