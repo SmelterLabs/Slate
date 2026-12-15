@@ -9,7 +9,7 @@ import type { AgentConnection } from '../src/lib/connections';
 test.afterEach(async ({ request }) => {
   const headers = { Authorization: `Bearer ${seed().alex}` };
   const response = await request.get('/api/v1/accounts', { headers });
-  const ours = new Set(['local-test-agent', 'retry-test-agent', 'manual-test-agent', 'existing-test-agent', 'readback-test-agent', 'mobile-pairing-agent', 'multi-project-agent']);
+  const ours = new Set(['local-test-agent', 'retry-test-agent', 'manual-test-agent', 'existing-test-agent', 'readback-test-agent', 'mobile-pairing-agent', 'multi-project-agent', 'expired-card-agent']);
   const accounts = await response.json() as { id: string; handle: string; disabled_at: string | null }[];
   const enabled = accounts.filter((a) => ours.has(a.handle) && !a.disabled_at);
   for (const account of enabled) {
@@ -133,9 +133,58 @@ test('mocked expired code has a new-code remedy; pairing failure retries the sam
   await dialog.getByRole('button', { name: 'Create connection code' }).click();
   await expect(dialog).toContainText('Code expired');
   await expect(dialog.getByLabel('Connection code')).toHaveCount(0);
+  await expect(dialog).not.toContainText('Continue on the agent’s computer');
+  await expect(dialog.getByRole('button', { name: 'Switch to local connection' })).toHaveCount(0);
+  const expiredRow = state.rows.at(-1)!;
+  expiredRow.state = 'expired';
+  await emit(page, expiredRow.account_id);
+  await expect(dialog).toContainText('Code expired');
+  await expect(dialog).not.toContainText('Continue on the agent’s computer');
+  await expect(dialog.getByRole('button', { name: 'Switch to local connection' })).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Create a new code' }).click();
   expect(accounts).toBe(1);
   expect(state.creates).toBe(3);
+});
+
+test('expired pairing code hides post-exchange copy and preserves Ready card summary', async ({ page }, info) => {
+  const state = await fixture(page);
+  const dialog = await start(page, 'Expired Card Agent');
+  await dialog.getByRole('button', { name: 'Create connection code' }).click();
+  await expect(dialog.getByText('Waiting for your computer', { exact: true })).toBeVisible();
+  const active = state.rows.at(-1)!;
+  active.label = 'Work laptop';
+  active.state = 'ready';
+  active.last_seen_at = active.verified_at = new Date().toISOString();
+  await emit(page, active.account_id);
+  await expect(dialog.getByText('Ready', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+
+  const card = page.locator('article.agent', { hasText: 'Expired Card Agent' });
+  await expect(card.locator('.status-pill')).toHaveText('Ready');
+  await card.getByRole('button', { name: 'Connections', exact: true }).click();
+
+  await card.getByRole('button', { name: 'Set up connection', exact: true }).click();
+  await dialog.getByRole('checkbox', { name: /Home/ }).check();
+  await dialog.getByRole('button', { name: 'Create connection code' }).click();
+  await expect(dialog.getByText('Waiting for your computer', { exact: true })).toBeVisible();
+  const expired = state.rows.at(-1)!;
+  expired.label = 'Backup laptop';
+  expired.state = 'expired';
+  expired.expires_at = new Date(Date.now() - 60_000).toISOString();
+  await emit(page, expired.account_id);
+
+  await expect(dialog).toContainText('Code expired');
+  await expect(dialog.getByRole('button', { name: 'Create a new code', exact: true })).toBeVisible();
+  await expect(dialog).not.toContainText('Continue on the agent’s computer');
+  await expect(dialog.getByRole('button', { name: 'Switch to local connection' })).toHaveCount(0);
+  await expect(card.locator('.status-pill')).toHaveText('Ready');
+  await page.screenshot({ path: info.outputPath('expired-connection-desktop.png'), fullPage: true });
+
+  await dialog.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(card.locator('.status-pill')).toHaveText('Ready');
+  await expect(card).toContainText('Work laptop');
+  await expect(card).toContainText('Backup laptop');
+  await expect(card).toContainText('Code expired');
 });
 
 test('manual creates no token or connection, and mobile flow stays within the viewport', async ({ page }, info) => {

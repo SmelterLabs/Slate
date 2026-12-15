@@ -3,7 +3,7 @@
   import { fullStamp } from '../../lib/format';
   import { onMount, untrack } from 'svelte';
   import { connections } from '../../lib/connection-data.svelte';
-  import { connectionCommand, connectionStatus, pairingExpired, type Pairing } from '../../lib/connections';
+  import { connectionCommand, connectionExpired, connectionStatus, type Pairing } from '../../lib/connections';
   import { board } from '../../lib/store.svelte';
 
   let { initial, onnew, onswitched }: { initial: Pairing; onnew: () => Promise<Pairing>; onswitched?: () => void } = $props();
@@ -16,8 +16,9 @@
   let error = $state<string | null>(null);
   const data = $derived(connections.byAccount[initial.connection.account_id]);
   const row = $derived(data?.rows.find((c) => c.id === initial.connection.id) ?? initial.connection);
-  const status = $derived(connectionStatus({ ...row, expires_at: initial.expires_at }, now));
-  const expired = $derived(pairingExpired(initial.expires_at, now));
+  const current = $derived({ ...row, expires_at: row.expires_at ?? initial.expires_at });
+  const status = $derived(connectionStatus(current, now));
+  const expired = $derived(connectionExpired(current, now));
   const waiting = $derived(row.state === 'waiting' && !expired);
   const isLocalWake = $derived(switched || board.accounts[initial.connection.account_id]?.wake === 'push');
   const command = connectionCommand(location.origin);
@@ -87,7 +88,7 @@
       </li>
       <li><b>Finish the terminal setup and run its agent test</b><p>Choose your runtime, profile and project folder there. A token alone is not a successful agent test. Keep the connection running to receive tasks.</p></li>
     </ol>
-  {:else if row.state !== 'waiting' && row.state !== 'revoked'}
+  {:else if row.state !== 'waiting' && row.state !== 'revoked' && !expired}
     <p>Continue on the agent’s computer. Run its connection test and keep the connection running so Slate can send tasks.</p>
     {#if isLocalWake}
       <p role="status">Delivery mode is set to local connection. Slate can send tasks to this computer.</p>
