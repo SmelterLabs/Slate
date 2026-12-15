@@ -61,6 +61,44 @@ describe('writes', () => {
     expect(writes().at(-1)).toEqual({ method: 'POST', path: '/items/I1/report', body: { state: 'idle', comment: false } });
   });
 
+  it('deduplicates concurrent answer calls for the same comment and clears in-flight state on completion', async () => {
+    const first = deferred<unknown>();
+    let posts = 0;
+    routes.set('POST /comments/C1/answer', () => {
+      posts += 1;
+      return first.promise;
+    });
+    const p1 = task.answer('C1', 'Staging');
+    expect(task.isAnswering('C1')).toBe(true);
+    expect(task.answering.C1).toBe('Staging');
+
+    // Second concurrent call (same or different option) is ignored without a second POST.
+    const p2 = task.answer('C1', 'Production');
+    expect(await p2).toBe(false);
+    expect(posts).toBe(1);
+
+    first.resolve({ id: 'C2' });
+    expect(await p1).toBe(true);
+    expect(task.isAnswering('C1')).toBe(false);
+    expect(task.answering.C1).toBeUndefined();
+    expect(board.toast).toBeNull();
+  });
+
+  it('re-enables answering for a comment after a failed answer POST so the user can retry', async () => {
+    let posts = 0;
+    routes.set('POST /comments/C1/answer', () => {
+      posts += 1;
+      return posts === 1 ? { status: 500, body: { detail: 'Temporary error' } } : { id: 'C2' };
+    });
+    expect(await task.answer('C1', 'Staging')).toBe(false);
+    expect(task.isAnswering('C1')).toBe(false);
+    expect(board.toast).toBe('Temporary error');
+
+    expect(await task.answer('C1', 'Staging')).toBe(true);
+    expect(posts).toBe(2);
+    expect(task.isAnswering('C1')).toBe(false);
+  });
+
   const seedItem = async (over: Parameters<typeof item>[0]) => {
     const it = item(over);
     routes.set('/items', () => [it]);

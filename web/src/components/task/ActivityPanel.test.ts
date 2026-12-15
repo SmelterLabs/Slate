@@ -1,27 +1,55 @@
 // @vitest-environment happy-dom
 import { flushSync, mount, unmount } from 'svelte';
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { item } from '../../lib/fixtures';
-import type { Comment } from '../../lib/types';
+import type { Account, Comment, Me } from '../../lib/types';
 import ActivityPanel from './ActivityPanel.svelte';
 
-vi.mock('../../lib/store.svelte', () => {
-  const accounts = {
-    'my-agent': { id: 'my-agent', handle: 'my-agent', display_name: 'My Agent', kind: 'agent' },
-    alex: { id: 'alex', handle: 'alex', display_name: 'Alex', kind: 'person' },
+const state = vi.hoisted(() => {
+  const accounts: Record<string, Account> = {
+    'my-agent': { id: 'my-agent', handle: 'my-agent', display_name: 'My Agent', kind: 'agent', role: 'member' },
+    'other-agent': { id: 'other-agent', handle: 'other-agent', display_name: 'Project Agent', kind: 'agent', role: 'guest' },
+    alex: { id: 'alex', handle: 'alex', display_name: 'Alex', kind: 'person', role: 'owner' },
   };
   return {
-    board: {
-      accounts,
-      accountName: (id: keyof typeof accounts) => accounts[id]?.display_name,
-      now: new Date('2026-10-20T12:00:00Z'),
-      pickable: Object.values(accounts),
-      projectAgents: () => [],
-      onSignOut: vi.fn(),
-    },
+    accounts,
+    me: {
+      account: accounts.alex,
+      scopes: ['write'],
+      token_id: 't1',
+      prefs: {},
+      access: { all: true, level: 'edit', manage: true, general: true, sections: {}, lists: {} },
+    } as Me | null,
+    stopRun: vi.fn(async () => true),
   };
 });
-vi.mock('../../lib/task.svelte', () => ({ task: { me: 'alex', filter: 'all', loadActivity: vi.fn() } }));
+
+vi.mock('../../lib/store.svelte', () => ({
+  board: {
+    get me() {
+      return state.me;
+    },
+    accounts: state.accounts,
+    accountName: (id: string) => state.accounts[id]?.display_name,
+    now: new Date('2026-10-20T12:00:00Z'),
+    pickable: Object.values(state.accounts),
+    projectAgents: () => [],
+    onSignOut: vi.fn(),
+    stopRun: state.stopRun,
+  },
+}));
+vi.mock('../../lib/task.svelte', () => ({ task: { me: 'alex', filter: 'all', loadActivity: vi.fn(), answering: {} } }));
+
+beforeEach(() => {
+  state.me = {
+    account: state.accounts.alex,
+    scopes: ['write'],
+    token_id: 't1',
+    prefs: {},
+    access: { all: true, level: 'edit', manage: true, general: true, sections: {}, lists: {} },
+  };
+  state.stopRun.mockClear();
+});
 
 const created = '2026-10-20T11:00:00Z';
 const comments: Comment[] = [
@@ -106,4 +134,76 @@ it('marks an open agent Ask as working while the agent is handling it, and keeps
   } finally {
     await unmount(app);
   }
+});
+
+function activeRunItem(agentId: string, listId = 'L1') {
+  const activeComments: Comment[] = [
+    { id: 'c1', item_id: 'I1', author_id: 'alex', body_md: 'Run checks', created_at: '2026-10-20T10:00:00Z', edited_at: null, assignee_id: agentId },
+  ];
+  const events = [
+    { id: '01', item_id: 'I1', subject_id: 'c1', type: 'comment.assigned', actor_id: 'alex', source: 'ui', at: '2026-10-20T10:00:00Z', field: null, before: null, after: null },
+    { id: '02', item_id: 'I1', subject_id: 'I1', type: 'item.work_started', actor_id: agentId, source: 'api', at: '2026-10-20T10:00:05Z', field: null, before: null, after: {} },
+  ] as import('../../lib/types').SlateEvent[];
+  return {
+    ...item({ list_id: listId }),
+    agent: { state: 'working' as const, by: agentId, at: '2026-10-20T10:00:05Z', note: null, progress: null, url: null, finished: false },
+    subtasks: [],
+    comments: activeComments,
+    events,
+  };
+}
+
+it('shows Stop for an authorized workspace member and hides it for read-only, view/comment shares, or guests on workspace agents', async () => {
+  async function hasStop(agentId: string): Promise<boolean> {
+    const target = document.createElement('div');
+    const app = mount(ActivityPanel, {
+      target,
+      props: { item: activeRunItem(agentId, 'L1'), onattach: vi.fn() },
+    });
+    try {
+      return target.querySelector('[data-stop-run]') !== null;
+    } finally {
+      await unmount(app);
+    }
+  }
+
+  // Owner with write scope and edit access sees Stop.
+  expect(await hasStop('my-agent')).toBe(true);
+
+  // Null me fails closed.
+  state.me = null;
+  expect(await hasStop('my-agent')).toBe(false);
+
+  // Read-only token hides Stop.
+  state.me = {
+    account: state.accounts.alex,
+    scopes: ['read'],
+    token_id: 't1',
+    prefs: {},
+    access: { all: true, level: 'edit', manage: true, general: true, sections: {}, lists: {} },
+  };
+  expect(await hasStop('my-agent')).toBe(false);
+
+  // Comment-only list share hides Stop.
+  state.me = {
+    account: { id: 'member1', handle: 'member1', display_name: 'Member', kind: 'person', role: 'member' },
+    scopes: ['write'],
+    token_id: 't1',
+    prefs: {},
+    access: { all: false, level: 'edit', manage: false, general: true, sections: {}, lists: { L1: 'comment' } },
+  };
+  expect(await hasStop('my-agent')).toBe(false);
+
+  // Guest on a workspace agent run hides Stop even with edit access on the list.
+  state.me = {
+    account: { id: 'guest1', handle: 'guest1', display_name: 'Guest', kind: 'person', role: 'guest' },
+    scopes: ['write'],
+    token_id: 't1',
+    prefs: {},
+    access: { all: false, level: 'edit', manage: false, general: false, sections: {}, lists: { L1: 'edit' } },
+  };
+  expect(await hasStop('my-agent')).toBe(false);
+
+  // Guest with write token and edit access still sees Stop for a project guest agent.
+  expect(await hasStop('other-agent')).toBe(true);
 });
