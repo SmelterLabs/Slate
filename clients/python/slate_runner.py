@@ -152,6 +152,9 @@ CONTROL_POLL = 0.5
 DRAIN_GRACE = 1.0
 EMIT_FLUSH_GRACE = 1.0
 BEST_EFFORT_TIMEOUT = 5.0
+APPROVAL_RETRY_FIRST = 0.25
+APPROVAL_RETRY_MAX = 8.0
+SEEN_MAX = 50
 ACTIVITY_QUEUE_MAX = 8
 PROGRESS_QUEUE_MAX = 16
 REPLY_MAX = 19000
@@ -234,6 +237,17 @@ class SlateHTTPError(Exception):
         self.status = status
         self.detail = detail
         super().__init__(f"{status}: {detail}")
+
+
+def _is_unsupported_endpoint(err: SlateHTTPError) -> bool:
+    """True when the server response indicates the route itself does not exist."""
+    if err.status == 405:
+        return True
+    return (
+        err.status == 404
+        and isinstance(err.detail, str)
+        and err.detail.strip().lower() == "not found"
+    )
 
 
 def _tail(text: str, n: int = TAIL) -> str:
@@ -386,6 +400,28 @@ def _merge_progress(older: dict[str, Any], newer: dict[str, Any]) -> dict[str, A
     return merged
 
 
+def _is_seen_field_422(detail: Any) -> bool:
+    return isinstance(detail, list) and any(
+        isinstance(err, dict) and "seen" in (err.get("loc") or ()) for err in detail
+    )
+
+
+def _seen_ids(value: Any) -> list[str]:
+    if isinstance(value, list):
+        out: list[str] = []
+        for sid in value:
+            if sid is not None:
+                s = str(sid)
+                if s and s not in out:
+                    out.append(s)
+        return out
+    if value is not None:
+        s = str(value)
+        if s:
+            return [s]
+    return []
+
+
 class _UpdateEmitter:
     """Per-run asynchronous emitter for stdout `activity`, `approval`, and `progress` events.
 
@@ -398,11 +434,18 @@ class _UpdateEmitter:
         self._item_id = item_id
         self._cond = threading.Condition()
         self._activities: deque[Any] = deque()
-        self._approvals: deque[Any] = deque()
+        self._approvals: deque[tuple[int, Any]] = deque()
         self._progress: deque[dict[str, Any]] = deque()
+        self._approval_gen = 0
+        self._active_approval: Any = None
+        self._approval_retry_at: float | None = None
+        self._approval_retry_delay = APPROVAL_RETRY_FIRST
+        self._unconfirmed_seen: list[str] = []
+        self._confirmed_seen: set[str] = set()
         self._flushing = False
         self._flush_deadline: float | None = None
         self._busy = False
+        self._activity_cancel = threading.Event()
         self._fenced = threading.Event()
         self._thread = threading.Thread(target=self._loop, daemon=True)
 
@@ -423,14 +466,26 @@ class _UpdateEmitter:
                     self._activities.popleft()
                 self._activities.append(activity)
             if has_approval:
-                self._approvals.append(obj["approval"])
+                self._approval_gen += 1
+                prompt = obj["approval"]
+                self._active_approval = prompt if isinstance(prompt, dict) else None
+                self._approval_retry_at = None
+                self._approval_retry_delay = APPROVAL_RETRY_FIRST
+                self._approvals.append((self._approval_gen, prompt))
             if has_progress:
+                for sid in _seen_ids(obj.get("seen")):
+                    if sid not in self._confirmed_seen and sid not in self._unconfirmed_seen:
+                        self._unconfirmed_seen.append(sid)
                 entry = {k: obj.get(k) for k in PROGRESS_KEYS}
                 if len(self._progress) >= PROGRESS_QUEUE_MAX:
                     oldest = self._progress.popleft()
                     self._progress[0] = _merge_progress(oldest, self._progress[0])
                 self._progress.append(entry)
             self._cond.notify_all()
+
+    def unconfirmed_seen(self) -> list[str]:
+        with self._cond:
+            return list(self._unconfirmed_seen)
 
     def flush(self, timeout: float) -> None:
         """Flush pending progress/seen updates (and activity while budget remains) within
@@ -443,6 +498,11 @@ class _UpdateEmitter:
                 self._flushing = True
                 self._flush_deadline = deadline
                 self._approvals.clear()
+                self._active_approval = None
+                self._approval_retry_at = None
+                if self._progress or self._unconfirmed_seen:
+                    self._activity_cancel.set()
+                    self._activities.clear()
                 while len(self._progress) > 1:
                     first = self._progress.popleft()
                     self._progress[0] = _merge_progress(first, self._progress[0])
@@ -458,9 +518,12 @@ class _UpdateEmitter:
     def fence(self) -> None:
         """Stop the emitter from sending any further updates (non-blocking)."""
         with self._cond:
+            self._activity_cancel.set()
             self._fenced.set()
             self._activities.clear()
             self._approvals.clear()
+            self._active_approval = None
+            self._approval_retry_at = None
             self._progress.clear()
             self._cond.notify_all()
 
@@ -470,17 +533,41 @@ class _UpdateEmitter:
         if self._flushing:
             return bool(
                 self._activities
+                and not self._activity_cancel.is_set()
                 and self._flush_deadline is not None
                 and time.monotonic() < self._flush_deadline
             )
-        return bool(self._approvals or self._activities)
+        if self._approvals:
+            return True
+        if (
+            self._approval_retry_at is not None
+            and self._active_approval is not None
+            and time.monotonic() >= self._approval_retry_at
+        ):
+            return True
+        return bool(self._activities and not self._activity_cancel.is_set())
 
     def _next_locked(self) -> tuple[str, Any] | None:
         if self._progress:
-            return ("progress", self._progress.popleft())
-        if not self._flushing and self._approvals:
-            return ("approval", self._approvals.popleft())
-        if self._activities:
+            payload = self._progress.popleft()
+            if self._unconfirmed_seen:
+                merged_seen = list(self._unconfirmed_seen)
+                for sid in _seen_ids(payload.get("seen")):
+                    if sid not in merged_seen:
+                        merged_seen.append(sid)
+                payload = {**payload, "seen": merged_seen[:SEEN_MAX]}
+            return ("progress", payload)
+        if not self._flushing:
+            if self._approvals:
+                return ("approval", self._approvals.popleft())
+            if (
+                self._approval_retry_at is not None
+                and self._active_approval is not None
+                and time.monotonic() >= self._approval_retry_at
+            ):
+                self._approval_retry_at = None
+                return ("approval", (self._approval_gen, self._active_approval))
+        if self._activities and not self._activity_cancel.is_set():
             if not self._flushing or (
                 self._flush_deadline is not None and time.monotonic() < self._flush_deadline
             ):
@@ -494,7 +581,14 @@ class _UpdateEmitter:
                 while not self._fenced.is_set() and not self._has_work_locked():
                     if self._flushing:
                         self._cond.notify_all()
-                    self._cond.wait()
+                        self._cond.wait()
+                    elif self._approval_retry_at is not None and self._active_approval is not None:
+                        wait_for = self._approval_retry_at - time.monotonic()
+                        if wait_for <= 0:
+                            break
+                        self._cond.wait(timeout=wait_for)
+                    else:
+                        self._cond.wait()
                 if self._fenced.is_set():
                     return
                 item = self._next_locked()
@@ -509,15 +603,36 @@ class _UpdateEmitter:
                 if kind == "progress":
                     timeout = None if payload.get("seen") else BEST_EFFORT_TIMEOUT
                     with self._runner._call_options(timeout=timeout, cancel=self._fenced):
-                        self._runner.heartbeat(self._item_id, **payload)
+                        ok = self._runner.heartbeat(self._item_id, **payload)
+                    if ok is not False and payload.get("seen"):
+                        confirmed = set(_seen_ids(payload.get("seen")))
+                        with self._cond:
+                            self._confirmed_seen.update(confirmed)
+                            self._unconfirmed_seen = [
+                                sid
+                                for sid in self._unconfirmed_seen
+                                if sid not in self._confirmed_seen
+                            ]
                 elif kind == "approval":
+                    gen, prompt = payload
                     with self._runner._call_options(
                         timeout=BEST_EFFORT_TIMEOUT, cancel=self._fenced
                     ):
-                        self._runner.approval(self._item_id, payload)
+                        status = self._runner.approval(self._item_id, prompt)
+                    if status == "retry" and prompt is not None:
+                        with self._cond:
+                            if (
+                                not self._fenced.is_set()
+                                and not self._flushing
+                                and gen == self._approval_gen
+                                and self._active_approval is not None
+                            ):
+                                delay = self._approval_retry_delay
+                                self._approval_retry_at = time.monotonic() + delay
+                                self._approval_retry_delay = min(delay * 2, APPROVAL_RETRY_MAX)
                 elif kind == "activity":
                     with self._runner._call_options(
-                        timeout=BEST_EFFORT_TIMEOUT, cancel=self._fenced
+                        timeout=BEST_EFFORT_TIMEOUT, cancel=self._activity_cancel
                     ):
                         self._runner.activity(self._item_id, payload)
             finally:
@@ -810,7 +925,10 @@ class Runner:
             + (f"?thread={thread}" if thread else ""),
         }
 
-    def heartbeat(self, item_id: str, **body: Any) -> None:
+    def heartbeat(self, item_id: str, **body: Any) -> bool:
+        cancel = getattr(self._call_opts, "cancel", None)
+        if cancel is not None and cancel.is_set():
+            return False
         try:
             ref = turn_ref(item_id)
             if ref is not None:
@@ -824,7 +942,7 @@ class Runner:
                         "run_id": self._records.get(item_id, {}).get("run_id"),
                     },
                 )
-                return
+                return not (cancel is not None and cancel.is_set())
             got = self.call(
                 "POST",
                 f"/work/{item_id}/heartbeat",
@@ -834,12 +952,16 @@ class Runner:
                     "run_id": self._records.get(item_id, {}).get("run_id"),
                 },
             )
+            if cancel is not None and cancel.is_set() and got is None:
+                return False
             if isinstance(got, dict):
                 self._tell(item_id, got)
+            return True
         except (SlateHTTPError, httpx.HTTPError) as e:
             self.log(f"heartbeat for {item_id} failed: {e}")
             if isinstance(e, SlateHTTPError) and e.status in (401, 403, 404, 409, 410, 426):
                 self._lost_execution(item_id)
+            return False
 
     def activity(self, item_id: str, lines: Any) -> None:
         """What the agent is doing now, for the task window's live box. Best effort: never
@@ -860,33 +982,46 @@ class Runner:
                     {"run_id": self._records.get(item_id, {}).get("run_id"), "lines": said[-20:]},
                 )
         except SlateHTTPError as e:
-            if e.status in (404, 405):  # a server from before live activity
+            if _is_unsupported_endpoint(e):  # a server from before live activity
                 self._no_activity = True
         except httpx.HTTPError:
             pass
 
-    def approval(self, item_id: str, prompt: Any) -> None:
-        """Publish or clear a pending runtime approval prompt for the task window. Best effort;
-        chat and doc turns have no inline approval card."""
+    def approval(self, item_id: str, prompt: Any) -> str:
+        """Publish or clear a pending runtime approval prompt for the task window. Chat and doc
+        turns have no inline approval card. Returns 'ok', 'retry', 'permanent', 'cancelled', or
+        'skipped'."""
         if self._no_approval or turn_ref(item_id) is not None:
-            return
+            return "skipped"
         if prompt is not None and not isinstance(prompt, dict):
-            return
+            return "skipped"
+        cancel = getattr(self._call_opts, "cancel", None)
+        if cancel is not None and cancel.is_set():
+            return "cancelled"
         try:
             with self._call_options(
                 timeout=getattr(self._call_opts, "timeout", None) or BEST_EFFORT_TIMEOUT,
-                cancel=getattr(self._call_opts, "cancel", None),
+                cancel=cancel,
             ):
                 self.call(
                     "POST",
                     f"/work/{item_id}/approval",
                     {"run_id": self._records.get(item_id, {}).get("run_id"), "approval": prompt},
                 )
+            if cancel is not None and cancel.is_set():
+                return "cancelled"
+            return "ok"
         except SlateHTTPError as e:
-            if e.status in (404, 405):
+            if _is_unsupported_endpoint(e):
                 self._no_approval = True
-        except httpx.HTTPError:
-            pass
+                return "permanent"
+            self.log(f"approval for {item_id} failed: {e}")
+            if e.status == 429 or e.status >= 500:
+                return "retry"
+            return "permanent"
+        except httpx.HTTPError as e:
+            self.log(f"approval for {item_id} failed: {e}")
+            return "retry"
 
     def _open_control(self, item_id: str) -> None:
         """The running command's control file (`SLATE_CONTROL`), empty until there is news."""
@@ -1160,6 +1295,10 @@ class Runner:
         if ref is not None:
             path = f"/work/{ref[0]}/finish"
             body.update(ref[1])
+        else:
+            seen = emitter.unconfirmed_seen()
+            if seen and body.get("outcome") != "failed":
+                body["seen"] = seen[:SEEN_MAX]
         body, refused = self._later_plan(task, body)
         return self._deliver(item_id, path, body, refused=refused)
 
@@ -1252,6 +1391,19 @@ class Runner:
             except (SlateHTTPError, httpx.HTTPError) as exc:
                 self.log(f"finish failed: {exc}")
                 if isinstance(exc, SlateHTTPError) and exc.status == 422:
+                    if (
+                        body.get("seen")
+                        and turn_ref(key) is None
+                        and _is_seen_field_422(exc.detail)
+                    ):
+                        self.heartbeat(key, seen=body["seen"])
+                        without_seen = {k: v for k, v in body.items() if k != "seen"}
+                        refused_without_seen = (
+                            {k: v for k, v in refused.items() if k != "seen"}
+                            if refused is not None
+                            else None
+                        )
+                        return self._deliver(key, path, without_seen, refused=refused_without_seen)
                     refused = refused or self._refused_as_failed(key, body, exc.detail)
                     if refused is not None:
                         return self._deliver(key, path, refused)
