@@ -45,7 +45,10 @@ sides of the query.
 subscribers that asked for them (`bus.subscribe(live=True)`, which only `/events/stream` does).
 `payloads(..., live=True)` sends one through the same gate and filters as an event but never
 compares or advances the cursor, and `_sse` leaves its `id:` off, so the client's
-`Last-Event-ID` stays on the last real event and a reconnect replays nothing for it. The only
+`Last-Event-ID` stays on the last real event and a reconnect replays nothing for it. Because
+`item.activity` is never replayed, the board's SSE `onopen` handler reloads `liveActivity` on
+every reconnect (and clears it on sign-out) with per-item generation counters so a late snapshot
+never overwrites newer live updates. The only
 such message is `item.activity` (`docs/agents-work-loop.md`, "Live activity"). A guest's gate
 drops it with the rest of a workspace agent's talk (`EventGate._AGENT_TALK`). `publish_live`
 does not bump `bus.seq`, so no engine or long-poll wakes for it.
