@@ -98,9 +98,10 @@
     </button>
     <span class="nd-when">{when(a)}</span>
     {#if ask && options.length}
+      {@const answering = !!task.answering?.[ask.comment_id]}
       <span class="nd-opts">
         {#each options as option}
-          <button class="nd-act" data-answer-option={option} onclick={(e) => {
+          <button class="nd-act" data-answer-option={option} disabled={answering} onclick={(e) => {
             e.stopPropagation();
             void task.answer(ask.comment_id, option);
           }}>{option}</button>
@@ -367,8 +368,12 @@
     color: var(--text);
     cursor: pointer;
   }
-  .nd-act:hover {
+  .nd-act:hover:not(:disabled) {
     background: color-mix(in srgb, var(--tone) 28%, transparent);
+  }
+  .nd-act:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
   @media (pointer: coarse) {
     .nd-row .nd-act {

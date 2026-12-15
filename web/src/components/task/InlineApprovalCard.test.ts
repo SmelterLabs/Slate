@@ -4,16 +4,26 @@ import { SvelteMap } from 'svelte/reactivity';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LiveApproval } from '../../lib/liveactivity.svelte';
 
+import type { Me } from '../../lib/types';
+
 const state = vi.hoisted(() => ({
-  role: 'owner' as string,
+  me: {
+    account: { id: 'me', handle: 'alex', display_name: 'Alex', kind: 'person', role: 'owner' },
+    scopes: ['write'],
+    token_id: 't1',
+    prefs: {},
+    access: { all: true, level: 'edit', manage: true, general: true, sections: {}, lists: {} },
+  } as Me | null,
   decideApproval: vi.fn<(itemId: string, requestId: string, choice: string) => Promise<boolean>>(async () => true),
 }));
 
 vi.mock('../../lib/store.svelte', () => ({
   board: {
     get me() {
-      return { account: { id: 'me', handle: 'alex', role: state.role } };
+      return state.me;
     },
+    detail: { id: 'I1', list_id: 'L1' },
+    items: { I1: { id: 'I1', list_id: 'L1' } },
     decideApproval: state.decideApproval,
   },
 }));
@@ -61,18 +71,25 @@ function mountReactive(itemId: string, approval: LiveApproval) {
 
 describe('InlineApprovalCard', () => {
   beforeEach(() => {
-    state.role = 'owner';
+    state.me = {
+      account: { id: 'me', handle: 'alex', display_name: 'Alex', kind: 'person', role: 'owner' },
+      scopes: ['write'],
+      token_id: 't1',
+      prefs: {},
+      access: { all: true, level: 'edit', manage: true, general: true, sections: {}, lists: {} },
+    };
     state.decideApproval.mockReset();
     state.decideApproval.mockResolvedValue(true);
   });
 
   it('renders tool, command, description, and Approve Once / Deny buttons', async () => {
     const target = document.createElement('div');
-    const app = mount(InlineApprovalCard, { target, props: { itemId: 'I1', approval: baseApproval } });
+    const app = mount(InlineApprovalCard, { target, props: { itemId: 'I1', listId: 'L1', approval: baseApproval } });
     expect(target.textContent).toContain('terminal');
     expect(target.querySelector('[data-approval-command]')?.textContent).toBe('rm -rf /tmp/demo');
     expect(target.querySelector('[data-approval-description]')?.textContent).toBe('Remove temporary test directory');
     expect(target.querySelector('[data-approval-choice="session"]')).toBeNull();
+    expect(target.querySelector('[data-approval-readonly]')).toBeNull();
 
     target.querySelector<HTMLButtonElement>('[data-approval-choice="once"]')!.click();
     expect(state.decideApproval).toHaveBeenCalledWith('I1', 'prm_1', 'once');
@@ -83,26 +100,70 @@ describe('InlineApprovalCard', () => {
     const target = document.createElement('div');
     const app = mount(InlineApprovalCard, {
       target,
-      props: { itemId: 'I1', approval: { ...baseApproval, choices: ['once', 'session', 'deny'] } },
+      props: { itemId: 'I1', listId: 'L1', approval: { ...baseApproval, choices: ['once', 'session', 'deny'] } },
     });
     target.querySelector<HTMLButtonElement>('[data-approval-choice="session"]')!.click();
     expect(state.decideApproval).toHaveBeenCalledWith('I1', 'prm_1', 'session');
     await unmount(app);
   });
 
-  it('hides action buttons for guests and when already decided', async () => {
-    state.role = 'guest';
-    const target = document.createElement('div');
-    const guestApp = mount(InlineApprovalCard, { target, props: { itemId: 'I1', approval: baseApproval } });
-    expect(target.querySelector('button')).toBeNull();
-    await unmount(guestApp);
+  it('hides action buttons and shows read-only status for guests, read-only tokens, non-edit lists, agents, and null me', async () => {
+    const cases: (Me | null)[] = [
+      // Guest with edit share
+      {
+        account: { id: 'g', handle: 'guest', display_name: 'Guest', kind: 'person' as const, role: 'guest' as const },
+        scopes: ['write'],
+        token_id: 't1',
+        prefs: {},
+        access: { all: false, level: 'edit' as const, manage: false, general: false, sections: {}, lists: { L1: 'edit' as const } },
+      },
+      // Read-only token
+      {
+        account: { id: 'me', handle: 'alex', display_name: 'Alex', kind: 'person' as const, role: 'owner' as const },
+        scopes: ['read'],
+        token_id: 't1',
+        prefs: {},
+        access: { all: true, level: 'edit' as const, manage: true, general: true, sections: {}, lists: {} },
+      },
+      // Comment-only list share
+      {
+        account: { id: 'm', handle: 'member', display_name: 'Member', kind: 'person' as const, role: 'member' as const },
+        scopes: ['write'],
+        token_id: 't1',
+        prefs: {},
+        access: { all: false, level: 'edit' as const, manage: false, general: true, sections: {}, lists: { L1: 'comment' as const } },
+      },
+      // Agent account
+      {
+        account: { id: 'ag', handle: 'my-agent', display_name: 'My Agent', kind: 'agent' as const, role: 'member' as const },
+        scopes: ['write'],
+        token_id: 't1',
+        prefs: {},
+        access: { all: true, level: 'edit' as const, manage: false, general: true, sections: {}, lists: {} },
+      },
+      // Null me
+      null,
+    ];
 
-    state.role = 'owner';
+    for (const meCase of cases) {
+      state.me = meCase;
+      const target = document.createElement('div');
+      const app = mount(InlineApprovalCard, { target, props: { itemId: 'I1', listId: 'L1', approval: baseApproval } });
+      expect(target.querySelector('button')).toBeNull();
+      expect(target.querySelector('[data-approval-readonly]')?.textContent?.trim()).toBe(
+        'Waiting for a workspace member to approve',
+      );
+      await unmount(app);
+    }
+
+    // Once decided, neither buttons nor the read-only waiting line render.
+    state.me = cases[0];
     const target2 = document.createElement('div');
     const decidedApp = mount(InlineApprovalCard, {
       target: target2,
       props: {
         itemId: 'I1',
+        listId: 'L1',
         approval: {
           ...baseApproval,
           decided: { choice: 'deny', by: 'alex', at: '2026-12-09T20:01:00.000Z' },
@@ -110,6 +171,7 @@ describe('InlineApprovalCard', () => {
       },
     });
     expect(target2.querySelector('button')).toBeNull();
+    expect(target2.querySelector('[data-approval-readonly]')).toBeNull();
     expect(target2.querySelector('[data-approval-decided="deny"]')?.textContent?.trim()).toBe('Denied by @alex');
     await unmount(decidedApp);
   });

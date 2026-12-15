@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
-import { mount, unmount } from 'svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { flushSync, mount, unmount } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Attention } from '../../lib/attention';
 import type { Item } from '../../lib/types';
 
-const { answer, askItem, boardState } = vi.hoisted(() => {
+const { answer, answeringMap, askItem, boardState } = vi.hoisted(() => {
+  const answeringMap = { current: null as SvelteMap<string, string> | null };
   const askItem: Item = {
     id: 'I1',
     list_id: 'L1',
@@ -36,7 +38,8 @@ const { answer, askItem, boardState } = vi.hoisted(() => {
       questions: [{ question: 'Start the import now?', options: ['Yes', 'No'] }], by_id: 'sc', at: '2026-10-29T10:00:00Z' },
   };
   return {
-    answer: vi.fn(async () => true),
+    answer: vi.fn(async (_id: string, _option: string) => true),
+    answeringMap,
     askItem,
     boardState: {
       needsMe: [{ item: askItem, need: 'waiting' }] as Attention[],
@@ -53,9 +56,23 @@ const { answer, askItem, boardState } = vi.hoisted(() => {
 });
 
 vi.mock('../../lib/store.svelte', () => ({ board: boardState }));
-vi.mock('../../lib/task.svelte', () => ({ task: { clearAgentFlag: vi.fn(), answer } }));
+vi.mock('../../lib/task.svelte', () => ({
+  task: {
+    clearAgentFlag: vi.fn(),
+    answer,
+    get answering(): Record<string, string> {
+      return answeringMap.current ? Object.fromEntries(answeringMap.current.entries()) : {};
+    },
+  },
+}));
 
 import NeedsPanel from './NeedsPanel.svelte';
+
+beforeEach(() => {
+  answeringMap.current = new SvelteMap();
+  answer.mockReset();
+  answer.mockResolvedValue(true);
+});
 
 describe('NeedsPanel ask row', () => {
   it('shows the question as headline, agent and title second, and tap answers call the answer endpoint', async () => {
@@ -181,5 +198,34 @@ describe('NeedsPanel questions and reviews', () => {
     expect(meta.textContent).toContain('Check the totals in the March column');
     expect(meta.textContent).not.toContain('weekly report');
     await unmount(app);
+  });
+
+  it('disables all option buttons for a question while an answer is in flight', async () => {
+    boardState.needsMe = [{ item: askItem, need: 'waiting' }];
+    answer.mockImplementation(async (id: string, option: string) => {
+      answeringMap.current!.set(id, option);
+      return true;
+    });
+    const target = document.createElement('div');
+    const app = mount(NeedsPanel, { target });
+    try {
+      const buttons = [...target.querySelectorAll<HTMLButtonElement>('[data-answer-option]')];
+      expect(buttons.map((b) => b.disabled)).toEqual([false, false]);
+
+      flushSync(() => buttons[0].click());
+      expect(answer).toHaveBeenCalledTimes(1);
+      expect(answer).toHaveBeenCalledWith('C1', 'Yes');
+      expect(buttons.map((b) => b.disabled)).toEqual([true, true]);
+
+      // Rapid second click on sibling button while disabled does not fire a second request.
+      flushSync(() => buttons[1].click());
+      expect(answer).toHaveBeenCalledTimes(1);
+
+      // Re-enables once in-flight state clears (e.g. after error).
+      flushSync(() => answeringMap.current!.delete('C1'));
+      expect(buttons.map((b) => b.disabled)).toEqual([false, false]);
+    } finally {
+      await unmount(app);
+    }
   });
 });
