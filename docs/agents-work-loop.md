@@ -181,6 +181,10 @@ direct reads. Work offers, queue counts and the daily digest omit them.
   comment of its own during this turn (`work._already_answered`; the turn starts at its report
   moving into `working`), so a tool-side report followed by the runner's finish leaves one answer.
   An interim comment without a matching report does not suppress the finish's comment.
+  `POST /work/{id}/finish` also accepts optional `seen` comment ids so mid-run Asks read by the
+  agent settle atomically in the same transaction as the finish (even if an earlier heartbeat
+  failed); on an older server that rejects `seen` with 422, the runner falls back to
+  `heartbeat(seen=...)` and resends the finish without `seen`.
 - **Expiry (protocol 3):** renewal and expiry re-read under the same write lock. Expired task/chat
   attempts remain quarantined as unknown remote state, not freed for replay. Explicit work/chat
   reconcile requires verified native stopped/completed evidence and a reason. Chat reconcile uses

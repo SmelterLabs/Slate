@@ -400,6 +400,12 @@ def _merge_progress(older: dict[str, Any], newer: dict[str, Any]) -> dict[str, A
     return merged
 
 
+def _is_seen_field_422(detail: Any) -> bool:
+    return isinstance(detail, list) and any(
+        isinstance(err, dict) and "seen" in (err.get("loc") or ()) for err in detail
+    )
+
+
 def _seen_ids(value: Any) -> list[str]:
     if isinstance(value, list):
         out: list[str] = []
@@ -439,7 +445,6 @@ class _UpdateEmitter:
         self._flushing = False
         self._flush_deadline: float | None = None
         self._busy = False
-        self._busy_kind: str | None = None
         self._activity_cancel = threading.Event()
         self._fenced = threading.Event()
         self._thread = threading.Thread(target=self._loop, daemon=True)
@@ -591,7 +596,6 @@ class _UpdateEmitter:
                     self._cond.notify_all()
                     continue
                 self._busy = True
-                self._busy_kind = item[0]
             kind, payload = item
             try:
                 if self._fenced.is_set():
@@ -634,7 +638,6 @@ class _UpdateEmitter:
             finally:
                 with self._cond:
                     self._busy = False
-                    self._busy_kind = None
                     self._cond.notify_all()
 
 
@@ -1388,7 +1391,11 @@ class Runner:
             except (SlateHTTPError, httpx.HTTPError) as exc:
                 self.log(f"finish failed: {exc}")
                 if isinstance(exc, SlateHTTPError) and exc.status == 422:
-                    if body.get("seen") and turn_ref(key) is None:
+                    if (
+                        body.get("seen")
+                        and turn_ref(key) is None
+                        and _is_seen_field_422(exc.detail)
+                    ):
                         self.heartbeat(key, seen=body["seen"])
                         without_seen = {k: v for k, v in body.items() if k != "seen"}
                         refused_without_seen = (
