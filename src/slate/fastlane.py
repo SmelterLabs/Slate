@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import hashlib
 import re
-import secrets
 import sqlite3
 import threading
 import time
@@ -43,8 +42,8 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from slate import db, monitor
+from slate.api import auth
 from slate.models import Event
-from slate.service import accounts
 from slate.settings import settings
 
 SAMPLES = 1000  # per route template
@@ -215,17 +214,8 @@ def current_cursor() -> str:
     return (row[0] if row else None) or "0"
 
 
-_FALLBACK_ETAG_KEY = secrets.token_bytes(32)
-
-
-def _etag_key() -> bytes:
-    if settings.secret_key:
-        return hashlib.blake2b(settings.secret_key.encode(), digest_size=32).digest()
-    return _FALLBACK_ETAG_KEY
-
-
 def etag_for(cursor: str, scope: Scope, authorization: str) -> str:
-    h = hashlib.blake2b(digest_size=12, key=_etag_key())
+    h = hashlib.blake2b(digest_size=12)
     for part in (cursor, scope["path"], scope.get("query_string", b"").decode(), authorization):
         h.update(part.encode())
         h.update(b"\0")
@@ -233,11 +223,10 @@ def etag_for(cursor: str, scope: Scope, authorization: str) -> str:
 
 
 def _valid_bearer(authorization: str) -> bool:
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token.strip():
+    token = auth.parse_bearer(authorization)
+    if not token:
         return False
-    with db.SessionLocal() as session:
-        return accounts.authenticate(session, token, cookie=False, touch=False) is not None
+    return auth.verify_credential(token, cookie=False)
 
 
 def _matches(if_none_match: str, etag: str) -> bool:

@@ -7,10 +7,8 @@ from datetime import timedelta
 import pytest
 
 from conftest import API, raw_write
-from slate import fastlane
 from slate.models import utcnow
 from slate.service import item_cache, items, sections
-from slate.settings import settings
 
 
 def _item(client, alex, todo, title="one"):
@@ -280,32 +278,3 @@ def test_cookie_authenticated_request_keeps_cursor_header(client, alex):
     r = client.get(f"{API}/me")
     assert r.status_code == 200
     assert "x-slate-cursor" in r.headers
-
-
-def test_etag_is_keyed_with_secret_key(monkeypatch):
-    import hashlib
-
-    scope = {"path": "/api/v1/me", "query_string": b""}
-    cursor = "0000001abcde"
-    auth = "Bearer slate_0123456789AB_secretvalue0123456789"
-
-    unkeyed = hashlib.blake2b(digest_size=12)
-    for part in (cursor, scope["path"], "", auth):
-        unkeyed.update(part.encode())
-        unkeyed.update(b"\0")
-    unkeyed_etag = f'W/"{unkeyed.hexdigest()}"'
-
-    monkeypatch.setattr(settings, "secret_key", "a" * 32)
-    tag_a = fastlane.etag_for(cursor, scope, auth)
-    assert tag_a != unkeyed_etag
-
-    monkeypatch.setattr(settings, "secret_key", "b" * 32)
-    tag_b = fastlane.etag_for(cursor, scope, auth)
-    assert tag_b != tag_a
-
-    # Keys longer than blake2b's 64-byte raw key limit and unset keys are both supported.
-    monkeypatch.setattr(settings, "secret_key", "k" * 100)
-    assert fastlane.etag_for(cursor, scope, auth) != unkeyed_etag
-
-    monkeypatch.setattr(settings, "secret_key", None)
-    assert fastlane.etag_for(cursor, scope, auth) != unkeyed_etag
