@@ -118,7 +118,7 @@ describe('message lists', () => {
       ],
       now,
     );
-    expect(r.map((x) => (x.kind === 'day' ? x.label : `${x.message.id}${x.head ? '*' : ''}`))).toEqual([
+    expect(r.map((x) => (x.kind === 'day' ? x.label : x.kind === 'unread' ? `>${x.label}` : `${x.message.id}${x.head ? '*' : ''}`))).toEqual([
       'Yesterday',
       '1*',
       'Today',
@@ -128,6 +128,22 @@ describe('message lists', () => {
       '5*',
     ]);
     expect(chatDay('2026-10-20T15:00:00Z', now)).toBe('Tuesday, October 20');
+  });
+
+  it('emits an inline New divider before the first unread message and resets author folding', () => {
+    const now = new Date('2026-10-23T18:00:00Z');
+    const r = rows(
+      [
+        msg('1', { created_at: '2026-10-23T15:00:00Z', author_id: 'A' }),
+        msg('2', { created_at: '2026-10-23T15:01:00Z', author_id: 'A' }),
+        msg('3', { created_at: '2026-10-23T15:02:00Z', author_id: 'A' }),
+      ],
+      now,
+      '2',
+    );
+    expect(
+      r.map((x) => (x.kind === 'day' ? x.label : x.kind === 'unread' ? `unread:${x.label}` : `${x.message.id}${x.head ? '*' : ''}`)),
+    ).toEqual(['Today', '1*', 'unread:New', '2*', '3']);
   });
 });
 

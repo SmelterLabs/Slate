@@ -3,13 +3,27 @@
 // helpers live here so they can be tested without Svelte; the reactive layer is drafts.svelte.ts.
 
 export const DRAFT_PREFIX = 'slate.draft.';
+export const DRAFT_FILES_PREFIX = 'slate.draft-files.';
 /** A draft nobody came back to in this long is dropped. */
 export const DRAFT_TTL_MS = 30 * 24 * 3600 * 1000;
+/** Matches the server's 24-hour UNSENT_KEEP window for unsent chat uploads. */
+export const DRAFT_FILES_TTL_MS = 24 * 3600 * 1000;
 /** A runaway paste is not worth filling the browser's storage with. */
 export const DRAFT_MAX_CHARS = 20_000;
 
 export interface StoredDraft {
   t: string;
+  at: number;
+}
+
+export interface DraftFile {
+  id: string;
+  filename: string;
+  content_type: string;
+  size: number;
+}
+
+export interface StoredDraftFile extends DraftFile {
   at: number;
 }
 
@@ -98,6 +112,101 @@ export function itemDraftKeys(itemId: string): string[] {
   return [draftKey.comment(itemId), draftKey.subtask(itemId), draftKey.handoff(itemId)];
 }
 
+function parseDraftFiles(raw: string | null, now = Date.now()): { files: StoredDraftFile[]; pruned: boolean } {
+  if (!raw) return { files: [], pruned: false };
+  try {
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return { files: [], pruned: true };
+    const out: StoredDraftFile[] = [];
+    let pruned = false;
+    for (const item of arr) {
+      if (
+        !item ||
+        typeof item.id !== 'string' ||
+        typeof item.filename !== 'string' ||
+        typeof item.content_type !== 'string' ||
+        typeof item.size !== 'number' ||
+        typeof item.at !== 'number'
+      ) {
+        pruned = true;
+        continue;
+      }
+      if (now - item.at > DRAFT_FILES_TTL_MS) {
+        pruned = true;
+        continue;
+      }
+      out.push({
+        id: item.id,
+        filename: item.filename,
+        content_type: item.content_type,
+        size: item.size,
+        at: item.at,
+      });
+    }
+    return { files: out, pruned };
+  } catch {
+    return { files: [], pruned: true };
+  }
+}
+
+export function readDraftFiles(boxKey: string, store = storage(), now = Date.now()): DraftFile[] {
+  if (!store) return [];
+  try {
+    const { files, pruned } = parseDraftFiles(store.getItem(DRAFT_FILES_PREFIX + boxKey), now);
+    if (pruned) {
+      if (files.length) store.setItem(DRAFT_FILES_PREFIX + boxKey, JSON.stringify(files));
+      else store.removeItem(DRAFT_FILES_PREFIX + boxKey);
+    }
+    return files.map(({ id, filename, content_type, size }) => ({ id, filename, content_type, size }));
+  } catch {
+    return [];
+  }
+}
+
+/** Persist staged chat attachments for a composer boxKey, preserving original upload timestamps. */
+export function writeDraftFiles(boxKey: string, files: DraftFile[], store = storage(), now = Date.now()): boolean {
+  if (!store) return false;
+  try {
+    if (!files.length) {
+      store.removeItem(DRAFT_FILES_PREFIX + boxKey);
+      return false;
+    }
+    const existing = parseDraftFiles(store.getItem(DRAFT_FILES_PREFIX + boxKey), now).files;
+    const prevAt = new Map(existing.map((f) => [f.id, f.at]));
+    const next: StoredDraftFile[] = files.map((f) => ({
+      id: f.id,
+      filename: f.filename,
+      content_type: f.content_type,
+      size: f.size,
+      at: prevAt.get(f.id) ?? now,
+    }));
+    store.setItem(DRAFT_FILES_PREFIX + boxKey, JSON.stringify(next));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Load all live staged chat attachments from storage, pruning expired entries on the way. */
+export function readAllDraftFiles(store = storage(), now = Date.now()): Record<string, DraftFile[]> {
+  if (!store) return {};
+  const out: Record<string, DraftFile[]> = {};
+  const keys: string[] = [];
+  try {
+    for (let i = 0; i < store.length; i++) {
+      const k = store.key(i);
+      if (k?.startsWith(DRAFT_FILES_PREFIX)) keys.push(k.slice(DRAFT_FILES_PREFIX.length));
+    }
+    for (const boxKey of keys) {
+      const files = readDraftFiles(boxKey, store, now);
+      if (files.length) out[boxKey] = files;
+    }
+  } catch {
+    // unreadable storage: no draft files
+  }
+  return out;
+}
+
 /** Forget every draft (sign-out): they belong to the account that wrote them, and the next
  *  person in this browser must not open them. */
 export function clearDrafts(store = storage()): void {
@@ -106,7 +215,7 @@ export function clearDrafts(store = storage()): void {
     const keys: string[] = [];
     for (let i = 0; i < store.length; i++) {
       const k = store.key(i);
-      if (k?.startsWith(DRAFT_PREFIX)) keys.push(k);
+      if (k?.startsWith(DRAFT_PREFIX) || k?.startsWith(DRAFT_FILES_PREFIX)) keys.push(k);
     }
     for (const k of keys) store.removeItem(k);
   } catch {

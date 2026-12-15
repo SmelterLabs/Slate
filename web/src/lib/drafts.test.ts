@@ -1,14 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
   clearDrafts,
+  DRAFT_FILES_PREFIX,
+  DRAFT_FILES_TTL_MS,
   DRAFT_MAX_CHARS,
   DRAFT_PREFIX,
   DRAFT_TTL_MS,
   draftKey,
   itemDraftKeys,
   liveDraftKeys,
+  readAllDraftFiles,
   readDraft,
+  readDraftFiles,
   writeDraft,
+  writeDraftFiles,
+  type DraftFile,
   type DraftStore,
 } from './drafts';
 
@@ -87,9 +93,34 @@ describe('drafts', () => {
     const store = memory();
     writeDraft('a', 'one', store);
     writeDraft('b', 'two', store);
+    writeDraftFiles('general|', [{ id: 'f1', filename: 'notes.pdf', content_type: 'application/pdf', size: 120 }], store);
     store.setItem('slate.theme', 'dark');
     clearDrafts(store);
     expect(liveDraftKeys(store)).toEqual([]);
+    expect(readAllDraftFiles(store)).toEqual({});
     expect(store.getItem('slate.theme')).toBe('dark');
+  });
+
+  it('persists staged draft files per boxKey and prunes entries past the 24-hour UNSENT_KEEP window', () => {
+    const store = memory();
+    const f1: DraftFile = { id: 'f1', filename: 'release-notes.pdf', content_type: 'application/pdf', size: 420 };
+    const f2: DraftFile = { id: 'f2', filename: 'metrics-chart.png', content_type: 'image/png', size: 1200 };
+
+    expect(writeDraftFiles('general|', [f1], store, 1000)).toBe(true);
+    // Adding f2 later preserves f1's original upload timestamp.
+    expect(writeDraftFiles('general|', [f1, f2], store, 1000 + 12 * 3600 * 1000)).toBe(true);
+    expect(readDraftFiles('general|', store, 1000 + 12 * 3600 * 1000)).toEqual([f1, f2]);
+    // Text liveDraftKeys ignores draft-files entries.
+    expect(liveDraftKeys(store, 1000 + 12 * 3600 * 1000)).toEqual([]);
+
+    // Past 24h from f1's upload, f1 is pruned while f2 remains.
+    const afterF1Expiry = 1000 + DRAFT_FILES_TTL_MS + 1;
+    expect(readDraftFiles('general|', store, afterF1Expiry)).toEqual([f2]);
+    expect(readAllDraftFiles(store, afterF1Expiry)).toEqual({ 'general|': [f2] });
+
+    // Past 24h from f2's upload, the key is removed completely.
+    const afterF2Expiry = 1000 + 12 * 3600 * 1000 + DRAFT_FILES_TTL_MS + 1;
+    expect(readDraftFiles('general|', store, afterF2Expiry)).toEqual([]);
+    expect(store.map.has(DRAFT_FILES_PREFIX + 'general|')).toBe(false);
   });
 });

@@ -4,6 +4,7 @@
 // loaded, and the counts refresh; this account's channel.read refreshes them at once, so phone
 // and PC always show the same unread badges.
 
+import { SvelteSet } from 'svelte/reactivity';
 import { ApiError, api, authHeaders, get, patch, post } from './api';
 import { toggleReaction } from './activity';
 import {
@@ -19,6 +20,7 @@ import {
   type ChatMessage,
   pastedName,
 } from './chat';
+import { readAllDraftFiles, writeDraftFiles } from './drafts';
 import { board } from './store.svelte';
 import { task } from './task.svelte';
 import type { Item, SlateEvent } from './types';
@@ -40,12 +42,15 @@ class Chat {
   /** Bumped by every turn event, so a channel list fetched before one cannot undo it. */
   #turnSeq = 0;
   #off: (() => void) | null = null;
+  #offSignOut: (() => void) | null = null;
   #countTimer: ReturnType<typeof setTimeout> | undefined;
   /** Exact exposures this session, also used for matching Inbox entries. */
-  exposed = new Set<string>();
+  exposed = new SvelteSet<string>();
   /** Exposures not yet sent, by channel: sent together, once a second (`EXPOSE_BATCH_MS`). */
   #pending = new Map<string, Set<string>>();
   #exposeTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Staged unsent files keyed by composer boxKey (`${channel}|${parentId ?? ''}`), persisted in localStorage. */
+  stagedFiles = $state<Record<string, ChatFile[]>>(readAllDraftFiles());
 
   get me(): string {
     return board.me?.account.id ?? '';
@@ -53,13 +58,18 @@ class Chat {
 
   start() {
     this.#off?.();
+    this.#offSignOut?.();
     this.#off = board.onEvent((ev) => this.#heard(ev));
+    this.#offSignOut = board.onSignOut(() => this.discardAllStaged());
+    this.stagedFiles = readAllDraftFiles();
     void this.refreshChannels();
   }
 
   stop() {
     this.#off?.();
     this.#off = null;
+    this.#offSignOut?.();
+    this.#offSignOut = null;
     clearTimeout(this.#countTimer);
     clearTimeout(this.#exposeTimer);
     this.#exposeTimer = undefined;
@@ -236,11 +246,15 @@ class Chat {
     if (c) {
       c.unread = 0;
       c.mentions = 0;
+      c.first_unread_id = null;
+      c.first_unread_thread_id = null;
+      c.unread_threads = {};
     }
     try {
       await post(`/channels/${encodeURIComponent(key)}/read`, {});
     } catch (e) {
       board.loadFailed('mark the channel as read', e);
+      void this.refreshChannels();
     }
   }
 
@@ -304,6 +318,49 @@ class Chat {
     }
   }
 
+  /** Staged files for a composer boxKey (`${channel}|${parentId ?? ''}`). */
+  filesFor(boxKey: string): ChatFile[] {
+    return this.stagedFiles[boxKey] ?? [];
+  }
+
+  stageFile(boxKey: string, file: ChatFile) {
+    const cur = this.stagedFiles[boxKey] ?? [];
+    if (cur.some((f) => f.id === file.id)) return;
+    this.setStagedFiles(boxKey, [...cur, file]);
+  }
+
+  setStagedFiles(boxKey: string, files: ChatFile[]) {
+    if (files.length) {
+      this.stagedFiles[boxKey] = files;
+    } else {
+      delete this.stagedFiles[boxKey];
+    }
+    writeDraftFiles(boxKey, files);
+  }
+
+  /** Explicitly remove a staged file from a draft and delete its unsent upload on the server. */
+  unstageFile(boxKey: string, file: ChatFile) {
+    const cur = this.stagedFiles[boxKey] ?? [];
+    this.setStagedFiles(boxKey, cur.filter((f) => f.id !== file.id));
+    void this.discard(file);
+  }
+
+  /** Prune a stale staged file reference (e.g. swept by the server after UNSENT_KEEP). */
+  pruneStagedFileById(fileId: string) {
+    for (const [boxKey, list] of Object.entries(this.stagedFiles)) {
+      if (list.some((f) => f.id === fileId)) {
+        this.setStagedFiles(boxKey, list.filter((f) => f.id !== fileId));
+      }
+    }
+  }
+
+  /** Discard all staged unsent files on sign-out. */
+  discardAllStaged() {
+    const all = Object.values(this.stagedFiles).flat();
+    this.stagedFiles = {};
+    for (const f of all) void this.discard(f);
+  }
+
   /** Take back an upload that was not sent. */
   async discard(f: ChatFile) {
     try {
@@ -318,6 +375,7 @@ class Chat {
     try {
       const res = await fetch(`/api/v1/message-files/${f.id}`, { headers: authHeaders(board.token) });
       if (res.ok) this.rememberThumb(f, await res.blob());
+      else if (res.status === 404) this.pruneStagedFileById(f.id);
     } catch {
       // leave the file chip
     }
@@ -329,7 +387,12 @@ class Chat {
   }
 
   /** Post (or reply). Shows at once; the server's copy replaces the placeholder. */
-  async send(key: string, body: string, parentId: string | null = null, files: ChatFile[] = []): Promise<boolean> {
+  async send(
+    key: string,
+    body: string,
+    parentId: string | null = null,
+    files: ChatFile[] = [],
+  ): Promise<{ ok: boolean; missingFileId?: string }> {
     const temp: ChatMessage = {
       id: `~${Date.now()}`,
       channel: key,
@@ -368,11 +431,13 @@ class Chat {
       drop();
       this.#place(msg);
       if (parentId) void this.#refetch(parentId, key);
-      return true;
+      return { ok: true };
     } catch (e) {
       drop();
-      board.flash(e instanceof Error ? e.message : String(e));
-      return false;
+      const message = e instanceof Error ? e.message : String(e);
+      board.flash(message);
+      const missingFileId = /file ([0-9A-Za-z]+) is not an unsent upload/.exec(message)?.[1];
+      return { ok: false, missingFileId };
     }
   }
 

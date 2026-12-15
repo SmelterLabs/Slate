@@ -234,19 +234,31 @@ export const FOLD_MS = 5 * 60_000;
 
 export type ChatRow =
   | { kind: 'day'; key: string; label: string }
+  | { kind: 'unread'; key: string; label: string }
   | { kind: 'message'; key: string; message: ChatMessage; head: boolean };
 
-/** Messages as screen rows: a divider at each new day, and a name/avatar only where the
- * author changes, a day starts, or five minutes pass. */
-export function rows(messages: ChatMessage[], now: Date = new Date()): ChatRow[] {
+/** Messages as screen rows: a divider at each new day, an optional "New" divider before the
+ * first unread message, and a name/avatar only where the author changes, a divider starts,
+ * or five minutes pass. */
+export function rows(
+  messages: ChatMessage[],
+  now: Date = new Date(),
+  firstUnreadId?: string | null,
+): ChatRow[] {
   const out: ChatRow[] = [];
   let lastDay = '';
   let prev: ChatMessage | null = null;
+  let unreadPlaced = false;
   for (const m of messages) {
     const day = dayKeyFmt.format(new Date(m.created_at));
     if (day !== lastDay) {
       out.push({ kind: 'day', key: `day-${day}`, label: chatDay(m.created_at, now) });
       lastDay = day;
+      prev = null;
+    }
+    if (!unreadPlaced && firstUnreadId && m.id >= firstUnreadId) {
+      out.push({ kind: 'unread', key: `unread-${m.id}`, label: 'New' });
+      unreadPlaced = true;
       prev = null;
     }
     const head =

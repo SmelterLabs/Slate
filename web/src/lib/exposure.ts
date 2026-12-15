@@ -1,6 +1,6 @@
-/** Conservative exposure: the whole message must be visible for 500ms in a focused tab.
- * Intersection alone is insufficient (a drawer or another pane can cover a message).
- * Oversized messages stay unread until explicitly marked read; no inferred seen receipts.
+/** Conservative exposure: a message must remain visible and unoccluded for 500ms in a focused tab.
+ * Short messages require >= 99% intersection; messages taller than their scroll container mark read
+ * only after their bottom edge enters the viewport and stays visible and unoccluded for 500ms.
  */
 
 // IntersectionObserver does not report a scrim disappearing at unchanged geometry.
@@ -39,13 +39,52 @@ function watchOcclusion(check: () => void) {
   };
 }
 
+function findScrollContainer(node: HTMLElement): HTMLElement | null {
+  if (typeof getComputedStyle !== 'function') return null;
+  let el = node.parentElement;
+  while (el) {
+    const oy = getComputedStyle(el).overflowY;
+    if (oy === 'auto' || oy === 'scroll' || oy === 'overlay') return el;
+    el = el.parentElement;
+  }
+  return null;
+}
+
 export function exposure(node: HTMLElement, read: () => void) {
   let intersecting = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const scrollRoot = findScrollContainer(node);
+
+  function containerBounds(): { top: number; bottom: number; height: number } {
+    const vh = typeof window !== 'undefined' && typeof window.innerHeight === 'number' && window.innerHeight > 0
+      ? window.innerHeight
+      : 0;
+    if (scrollRoot) {
+      const cr = scrollRoot.getBoundingClientRect();
+      const top = Math.max(0, cr.top);
+      const bottom = vh > 0 ? Math.min(vh, cr.bottom) : cr.bottom;
+      return { top, bottom, height: cr.height };
+    }
+    return { top: 0, bottom: vh, height: vh };
+  }
+
   function eligible() {
-    if (!intersecting || !node.isConnected || document.visibilityState !== 'visible' || !document.hasFocus()) return false;
+    if (!node.isConnected || document.visibilityState !== 'visible' || !document.hasFocus()) return false;
     const r = node.getBoundingClientRect();
     if (!r.width || !r.height) return false;
+    const bounds = containerBounds();
+    const tall = bounds.height > 0 && r.height > bounds.height;
+    if (tall) {
+      // Tall message: require the bottom edge to be inside the visible scroll viewport
+      // and unoccluded near the bottom edge.
+      if (r.top >= bounds.bottom || r.bottom < bounds.top || r.bottom > bounds.bottom + 1) return false;
+      const minY = Math.max(r.top + 1, bounds.top + 1);
+      const maxY = Math.min(r.bottom - 1, bounds.bottom - 1);
+      if (minY > maxY) return false;
+      const sampleY = Math.max(minY, Math.min(maxY, r.bottom - 12));
+      return node.contains(document.elementFromPoint(r.left + r.width / 2, sampleY));
+    }
+    if (!intersecting) return false;
     return [0.2, 0.8].every(y => node.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height * y)));
   }
   function check() {
@@ -66,11 +105,16 @@ export function exposure(node: HTMLElement, read: () => void) {
   }, { threshold: [0, 0.99, 1] });
   observer.observe(node);
   const unwatchOcclusion = watchOcclusion(check);
+  const scrollTarget: EventTarget = scrollRoot ?? window;
+  scrollTarget.addEventListener('scroll', check, { passive: true });
+  window.addEventListener('resize', check);
   window.addEventListener('focus', check);
   window.addEventListener('blur', check);
   document.addEventListener('visibilitychange', check);
   return { destroy() {
     clearTimeout(timer); observer.disconnect(); unwatchOcclusion();
+    scrollTarget.removeEventListener('scroll', check);
+    window.removeEventListener('resize', check);
     window.removeEventListener('focus', check); window.removeEventListener('blur', check);
     document.removeEventListener('visibilitychange', check);
   } };

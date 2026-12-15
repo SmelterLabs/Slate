@@ -93,3 +93,58 @@ it('rechecks focus, visibility and attachment at write time', () => {
   connected = false; vi.advanceTimersByTime(500);
   expect(read).not.toHaveBeenCalled();
 });
+
+it('tall messages stay unread while only top is visible and mark read after 500ms unoccluded bottom-edge dwell', () => {
+  const scrollContainer = Object.assign(new EventTarget(), {
+    parentElement: null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 500, bottom: 500 }),
+  }) as unknown as HTMLElement;
+  let rect = { left: 0, top: 0, width: 400, height: 1200, bottom: 1200 };
+  const tallNode = {
+    parentElement: scrollContainer,
+    get isConnected() { return connected; },
+    getBoundingClientRect: () => rect,
+    contains: (hit: unknown) => hit === tallNode,
+  } as unknown as HTMLElement;
+  vi.stubGlobal('getComputedStyle', (el: unknown) => ({
+    overflowY: el === scrollContainer ? 'auto' : 'visible',
+  }));
+  (document as unknown as { elementFromPoint: () => unknown }).elementFromPoint = () => (covered ? null : tallNode);
+
+  const read = vi.fn();
+  actions.push(exposure(tallNode, read));
+  covered = false;
+
+  // Only top portion is visible (bottom is at 1200 > container bottom 500): must not mark read.
+  intersections.at(-1)!([{ intersectionRatio: 0.4 }]);
+  scrollContainer.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(1000);
+  expect(read).not.toHaveBeenCalled();
+
+  // Scroll down so bottom edge enters the viewport (bottom = 480 <= 500).
+  rect = { left: 0, top: -720, width: 400, height: 1200, bottom: 480 };
+  scrollContainer.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(300);
+  expect(read).not.toHaveBeenCalled();
+
+  // Scrolling back up before 500ms cancels the dwell.
+  rect = { left: 0, top: -400, width: 400, height: 1200, bottom: 800 };
+  scrollContainer.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(500);
+  expect(read).not.toHaveBeenCalled();
+
+  // Scroll to bottom again; occlusion blocks it until uncovered, then 500ms dwell marks read.
+  covered = true;
+  rect = { left: 0, top: -720, width: 400, height: 1200, bottom: 480 };
+  scrollContainer.dispatchEvent(new Event('scroll'));
+  vi.advanceTimersByTime(600);
+  expect(read).not.toHaveBeenCalled();
+
+  covered = false;
+  mutations();
+  vi.advanceTimersByTime(16);
+  vi.advanceTimersByTime(499);
+  expect(read).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1);
+  expect(read).toHaveBeenCalledTimes(1);
+});

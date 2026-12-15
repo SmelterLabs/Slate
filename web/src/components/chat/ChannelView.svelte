@@ -43,17 +43,29 @@
         : (board.lists[channelKey.slice(5)]?.name ?? board.sections.find((s) => `section:${s.id}` === channelKey)?.name ?? '')),
   );
   const messages = $derived(chat.pages[channelKey]);
-  const shown = $derived(rows(messages ?? [], board.now));
+  const firstUnreadId = $derived(channel?.first_unread_thread_id ? null : (channel?.first_unread_id ?? null));
+  const shown = $derived(rows(messages ?? [], board.now, firstUnreadId));
   let rootId = $state<string | null>(null);
   const thread = $derived(rootId ? chat.threads[rootId] : undefined);
+  const threadFirstUnreadId = $derived(
+    channel?.first_unread_thread_id && channel.first_unread_thread_id === rootId
+      ? (channel.first_unread_id ?? null)
+      : null,
+  );
+  const threadRows = $derived(thread ? rows(thread.slice(1), board.now, threadFirstUnreadId) : []);
   // An agent's answer still to come: the channel's own under its messages, a thread's in it.
   const working = $derived(turnsIn(chat.turns[channelKey], null));
   const threadWorking = $derived(rootId ? turnsIn(chat.turns[channelKey], rootId) : []);
   let making = $state<ChatMessage | null>(null);
   let scroller = $state<HTMLElement>();
   let threadScroller = $state<HTMLElement>();
-  let nearBottom = true;
-  let threadNearBottom = true;
+  let nearBottom = $state(true);
+  let threadNearBottom = $state(true);
+  let newCount = $state(0);
+  let threadNewCount = $state(0);
+  let loadingUnread = $state(false);
+  let lastMsgId: string | null = null;
+  let lastThreadMsgId: string | null = null;
   let threadJump: string | null = null;
 
   const boardHref = $derived(
@@ -85,6 +97,9 @@
     // Loading is not reading; each message separately observes actual viewport exposure.
     return untrack(() => {
       nearBottom = true;
+      newCount = 0;
+      loadingUnread = false;
+      lastMsgId = null;
       void chat.load(key).then(() => toBottom(true));
     });
   });
@@ -92,6 +107,8 @@
   $effect(() => {
     const id = threadId;
     rootId = null;
+    threadNewCount = 0;
+    lastThreadMsgId = null;
     if (!id) return;
     const jump = threadJump;
     threadJump = null;
@@ -108,16 +125,44 @@
 
   // New messages keep the view at the bottom, unless you scrolled up to read.
   $effect(() => {
-    void messages?.length;
+    const list = messages;
     void working.length;
-    if (nearBottom) void toBottom();
+    if (!list) return;
+    const real = list.filter((m) => !m.id.startsWith('~'));
+    const latest = real.at(-1)?.id ?? null;
+    const atBottom = untrack(() => nearBottom);
+    if (lastMsgId === null) {
+      lastMsgId = latest;
+    } else if (latest && latest > lastMsgId) {
+      const arrived = real.filter((m) => m.id > lastMsgId! && m.author_id !== chat.me).length;
+      lastMsgId = latest;
+      if (!atBottom && arrived > 0) newCount += arrived;
+    }
+    if (atBottom) {
+      newCount = 0;
+      void toBottom();
+    }
   });
   $effect(() => {
-    void thread?.length;
+    const list = thread;
     void threadWorking.length;
-    void tick().then(() => {
-      if (threadScroller && threadNearBottom) threadScroller.scrollTop = threadScroller.scrollHeight;
-    });
+    if (!list) return;
+    const real = list.filter((m) => !m.id.startsWith('~'));
+    const latest = real.at(-1)?.id ?? null;
+    const atBottom = untrack(() => threadNearBottom);
+    if (lastThreadMsgId === null) {
+      lastThreadMsgId = latest;
+    } else if (latest && latest > lastThreadMsgId) {
+      const arrived = real.filter((m) => m.id > lastThreadMsgId! && m.author_id !== chat.me).length;
+      lastThreadMsgId = latest;
+      if (!atBottom && arrived > 0) threadNewCount += arrived;
+    }
+    if (atBottom) {
+      threadNewCount = 0;
+      void tick().then(() => {
+        if (threadScroller && untrack(() => threadNearBottom)) threadScroller.scrollTop = threadScroller.scrollHeight;
+      });
+    }
   });
 
   async function toBottom(force = false) {
@@ -128,6 +173,29 @@
   function onScroll() {
     if (!scroller) return;
     nearBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+    if (nearBottom) newCount = 0;
+  }
+
+  function onThreadScroll() {
+    if (!threadScroller) return;
+    threadNearBottom = threadScroller.scrollHeight - threadScroller.scrollTop - threadScroller.clientHeight < 80;
+    if (threadNearBottom) threadNewCount = 0;
+  }
+
+  function jumpToLatest() {
+    nearBottom = true;
+    newCount = 0;
+    if (!scroller) return;
+    if (typeof scroller.scrollTo === 'function') scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
+    else scroller.scrollTop = scroller.scrollHeight;
+  }
+
+  function jumpToThreadLatest() {
+    threadNearBottom = true;
+    threadNewCount = 0;
+    if (!threadScroller) return;
+    if (typeof threadScroller.scrollTo === 'function') threadScroller.scrollTo({ top: threadScroller.scrollHeight, behavior: 'smooth' });
+    else threadScroller.scrollTop = threadScroller.scrollHeight;
   }
 
   async function older() {
@@ -140,7 +208,8 @@
 
   async function firstUnread() {
     const id = channel?.first_unread_id;
-    if (!id) return;
+    if (!id || loadingUnread) return;
+    const targetChannel = channelKey;
     nearBottom = false;
     if (channel?.first_unread_thread_id) {
       threadJump = id;
@@ -153,13 +222,19 @@
       setThread(channel.first_unread_thread_id);
       return;
     }
-    while (!chat.pages[channelKey]?.some(m => m.id === id) && chat.older[channelKey]) {
-      const length = chat.pages[channelKey]?.length;
-      await chat.loadOlder(channelKey);
-      if (chat.pages[channelKey]?.length === length) break;
+    loadingUnread = true;
+    try {
+      while (channelKey === targetChannel && !chat.pages[targetChannel]?.some((m) => m.id === id) && chat.older[targetChannel]) {
+        const length = chat.pages[targetChannel]?.length;
+        await chat.loadOlder(targetChannel);
+        if (chat.pages[targetChannel]?.length === length) break;
+      }
+      if (channelKey !== targetChannel) return;
+      await tick();
+      scroller?.querySelector(`[data-message="${id}"]`)?.scrollIntoView({ block: 'center' });
+    } finally {
+      if (channelKey === targetChannel) loadingUnread = false;
     }
-    await tick();
-    scroller?.querySelector(`[data-message="${id}"]`)?.scrollIntoView({ block: 'center' });
   }
 
   /** Open or close a thread through the URL, so a reload or a shared link keeps it (the side
@@ -189,6 +264,9 @@
         <h2>{name}</h2>
         <p class="muted small">{about}</p>
       </div>
+      {#if (channel?.unread ?? 0) > 0}
+        <button class="chip-btn" type="button" onclick={() => void chat.markRead(channelKey)}>Mark read</button>
+      {/if}
       {#if boardHref && !embedded && !compact}
         <a class="chip-btn" href={boardHref} title="Open the board"><Icon name="board" size={14} />Board</a>
       {/if}
@@ -204,36 +282,56 @@
     </header>
 
     {#if channel?.first_unread_id}
-      <button class="link small" onclick={firstUnread}>First unread · {channel.unread} unread</button>
-    {/if}
-    <div class="chat-scroll" bind:this={scroller} onscroll={onScroll}>
-      {#if messages === undefined}
-        <p class="muted pad-row">Loading…</p>
-      {:else}
-        {#if chat.older[channelKey]}
-          <button class="link small chat-older" onclick={older}>Load earlier messages</button>
+      <button class="link small chat-unread-banner" type="button" disabled={loadingUnread} aria-busy={loadingUnread} onclick={firstUnread}>
+        {#if loadingUnread}
+          Loading older messages…
         {:else}
-          <div class="chat-start">
-            <span class="chat-start-mark" class:agent={agentChat}><Icon name={icon} size={22} /></span>
-            <h3>{agentChat ? `This is the start of your chat with ${name}` : `This is the start of #${name}`}</h3>
-            <p class="muted">{about}</p>
-          </div>
+          First unread · {channel.unread} unread
         {/if}
-        {#if !messages.length}
-          <EmptyState
-            icon="chat"
-            title="No messages yet"
-            hint={agentChat && !channel?.mention_required ? `Ask ${name} anything. No @mention needed.` : 'Say hello, or @mention an agent to hand it something.'}
-          />
-        {/if}
-        {#each shown as r (r.key)}
-          {#if r.kind === 'day'}
-            <div class="chat-day" role="separator"><span>{r.label}</span></div>
+      </button>
+    {/if}
+    <div class="chat-scroll-wrap">
+      <div class="chat-scroll" bind:this={scroller} onscroll={onScroll}>
+        {#if messages === undefined}
+          <p class="muted pad-row">Loading…</p>
+        {:else}
+          {#if chat.older[channelKey]}
+            <button class="link small chat-older" onclick={older}>Load earlier messages</button>
           {:else}
-            <MessageItem m={r.message} head={r.head} onthread={setThread} ontask={(m) => (making = m)} />
+            <div class="chat-start">
+              <span class="chat-start-mark" class:agent={agentChat}><Icon name={icon} size={22} /></span>
+              <h3>{agentChat ? `This is the start of your chat with ${name}` : `This is the start of #${name}`}</h3>
+              <p class="muted">{about}</p>
+            </div>
           {/if}
-        {/each}
-        <AgentWorking turns={working} channel={channelKey} />
+          {#if !messages.length}
+            <EmptyState
+              icon="chat"
+              title="No messages yet"
+              hint={agentChat && !channel?.mention_required ? `Ask ${name} anything. No @mention needed.` : 'Say hello, or @mention an agent to hand it something.'}
+            />
+          {/if}
+          {#each shown as r (r.key)}
+            {#if r.kind === 'day'}
+              <div class="chat-day" role="separator"><span>{r.label}</span></div>
+            {:else if r.kind === 'unread'}
+              <div class="chat-unread-divider" role="separator" aria-label="New messages"><span>{r.label}</span></div>
+            {:else}
+              <MessageItem m={r.message} head={r.head} onthread={setThread} ontask={(m) => (making = m)} />
+            {/if}
+          {/each}
+          <AgentWorking turns={working} channel={channelKey} />
+        {/if}
+      </div>
+      {#if !nearBottom && (messages?.length ?? 0) > 0}
+        <button class="chat-jump-pill" type="button" onclick={jumpToLatest}>
+          {#if newCount > 0}
+            {newCount === 1 ? '1 new message' : `${newCount} new messages`}
+          {:else}
+            Jump to latest
+          {/if}
+          <Icon name="down" size={13} />
+        </button>
       {/if}
     </div>
 
@@ -249,22 +347,34 @@
         </div>
         <button class="icon" aria-label="Close thread" onclick={() => setThread(null)}><Icon name="x" size={18} /></button>
       </header>
-      <div class="chat-thread-scroll" bind:this={threadScroller} onscroll={() => {
-        if (threadScroller) threadNearBottom = threadScroller.scrollHeight - threadScroller.scrollTop - threadScroller.clientHeight < 80;
-      }}>
-        {#if !thread}
-          <p class="muted pad-row">Loading…</p>
-        {:else}
-          <MessageItem m={thread[0]} inThread ontask={(m) => (making = m)} />
-          <div class="chat-thread-count muted small">
-            {thread.length - 1 ? `${thread.length - 1} ${thread.length === 2 ? 'reply' : 'replies'}` : 'No replies yet'}
-          </div>
-          {#each rows(thread.slice(1), board.now) as r (r.key)}
-            {#if r.kind === 'message'}
-              <MessageItem m={r.message} head={r.head} inThread ontask={(m) => (making = m)} />
+      <div class="chat-scroll-wrap">
+        <div class="chat-thread-scroll" bind:this={threadScroller} onscroll={onThreadScroll}>
+          {#if !thread}
+            <p class="muted pad-row">Loading…</p>
+          {:else}
+            <MessageItem m={thread[0]} inThread ontask={(m) => (making = m)} />
+            <div class="chat-thread-count muted small">
+              {thread.length - 1 ? `${thread.length - 1} ${thread.length === 2 ? 'reply' : 'replies'}` : 'No replies yet'}
+            </div>
+            {#each threadRows as r (r.key)}
+              {#if r.kind === 'unread'}
+                <div class="chat-unread-divider" role="separator" aria-label="New messages"><span>{r.label}</span></div>
+              {:else if r.kind === 'message'}
+                <MessageItem m={r.message} head={r.head} inThread ontask={(m) => (making = m)} />
+              {/if}
+            {/each}
+            <AgentWorking turns={threadWorking} channel={channelKey} />
+          {/if}
+        </div>
+        {#if !threadNearBottom && (thread?.length ?? 0) > 1}
+          <button class="chat-jump-pill" type="button" onclick={jumpToThreadLatest}>
+            {#if threadNewCount > 0}
+              {threadNewCount === 1 ? '1 new message' : `${threadNewCount} new messages`}
+            {:else}
+              Jump to latest
             {/if}
-          {/each}
-          <AgentWorking turns={threadWorking} channel={channelKey} />
+            <Icon name="down" size={13} />
+          </button>
         {/if}
       </div>
       {#if rootId}

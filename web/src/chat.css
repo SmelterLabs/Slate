@@ -165,10 +165,22 @@
 .chat-back {
   display: none;
 }
-.chat-main > .link.small {
+.chat-main > .link.small,
+.chat-unread-banner {
   flex: none;
   padding: 6px;
   border-bottom: 1px solid var(--line);
+}
+.chat-unread-banner:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
+.chat-scroll-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 .chat-scroll,
 .chat-thread-scroll {
@@ -177,6 +189,32 @@
   overflow: auto;
   padding: var(--sp-2) 0 var(--sp-3);
   overscroll-behavior: contain;
+}
+.chat-jump-pill {
+  position: absolute;
+  bottom: var(--sp-3);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent) 14%, var(--raised));
+  color: var(--accent-ink);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  box-shadow: var(--shadow-md);
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-1) var(--ease),
+    border-color var(--dur-1) var(--ease);
+}
+.chat-jump-pill:hover {
+  background: color-mix(in srgb, var(--accent) 22%, var(--raised));
+  border-color: var(--accent);
 }
 .chat-older {
   display: block;
@@ -212,6 +250,27 @@
   flex: 1;
   border-top: 1px solid var(--line);
 }
+.chat-unread-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin: var(--sp-3) var(--sp-4) var(--sp-1);
+}
+.chat-unread-divider::before,
+.chat-unread-divider::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
+}
+.chat-unread-divider span {
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
 
 /* --- one message --- */
 .chat-msg {
@@ -230,9 +289,28 @@
 .chat-msg.menu-open {
   background: color-mix(in srgb, var(--card-hover) 55%, transparent);
 }
+.chat-msg.unread:not(.mentions-me) {
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 55%, transparent);
+}
 .chat-msg.mentions-me {
   background: color-mix(in srgb, var(--warning) 9%, transparent);
   box-shadow: inset 2px 0 0 var(--warning);
+}
+.chat-msg-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--sp-2);
+}
+.chat-msg-mark-read {
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--accent-ink);
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+}
+.chat-msg-mark-read:hover {
+  background: var(--accent-soft);
+  text-decoration: underline;
 }
 .chat-msg.pending {
   opacity: 0.55;

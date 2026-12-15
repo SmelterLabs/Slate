@@ -57,6 +57,32 @@
     if (!m.deleted_at) for (const f of files) void chat.thumb(f);
   });
   const mentionsMe = $derived(!!handle && m.mentions.includes(handle) && !mine);
+  const channel = $derived(chat.channel(m.channel));
+  const unread = $derived(
+    !mine &&
+      !m.deleted_at &&
+      !pending &&
+      !chat.exposed.has(m.id) &&
+      (channel?.unread ?? 0) > 0 &&
+      !!channel?.first_unread_id &&
+      m.id >= channel.first_unread_id &&
+      (!inThread || !channel.first_unread_thread_id || channel.first_unread_thread_id === m.parent_id),
+  );
+  let articleEl = $state<HTMLElement>();
+  let tall = $state(false);
+  $effect(() => {
+    const el = articleEl;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const measure = () => {
+      const scroller = el.closest<HTMLElement>('.chat-scroll, .chat-thread-scroll');
+      const limit = scroller && scroller.clientHeight > 0 ? Math.min(scroller.clientHeight, 260) : 260;
+      tall = el.offsetHeight >= limit;
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
 
   // An edit left open (card closed, page reloaded) comes back open with what was typed.
   const editKey = draftKey.editMessage(untrack(() => m.id));
@@ -164,10 +190,12 @@
 <svelte:document onmousedown={(e) => picking && !(e.target as HTMLElement).closest('.chat-react-pop, .chat-react-add') && (picking = false)} />
 
 <article
+  bind:this={articleEl}
   class="chat-msg"
   use:exposure={() => void chat.expose(m)}
   class:head
   class:pending
+  class:unread={unread && tall}
   class:mentions-me={mentionsMe}
   class:menu-open={menuOpen || picking}
   data-message={m.id}
@@ -272,6 +300,12 @@
         {/if}
         {#if m.last_reply_at}<span class="muted small">Last reply {ago(m.last_reply_at, board.now)}</span>{/if}
       </button>
+    {/if}
+
+    {#if unread && tall && !editing}
+      <div class="chat-msg-foot">
+        <button class="chat-msg-mark-read" type="button" onclick={() => void chat.markMessageRead(m)}>Mark read</button>
+      </div>
     {/if}
   </div>
 

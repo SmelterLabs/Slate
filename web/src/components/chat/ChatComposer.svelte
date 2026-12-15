@@ -8,9 +8,8 @@
   // message can be files alone.
   import { fileSize, insertMention, mentionAt } from '../../lib/activity';
   import { hashPicks, insertHashPick, taskRefAt, type ChatFile, type HashPick } from '../../lib/chat';
-  import { untrack } from 'svelte';
-  import { draftKey } from '../../lib/drafts';
-  import { persisted } from '../../lib/drafts.svelte';
+  import { draftKey, readDraft } from '../../lib/drafts';
+  import { persisted, saveDraft } from '../../lib/drafts.svelte';
   import { isSendKey, mentionCandidates, pickerKey } from '../../lib/mentions.svelte';
   import { chat } from '../../lib/chat.svelte';
   import { docs } from '../../lib/docs.svelte';
@@ -32,43 +31,40 @@
   let taskRef = $state<{ start: number; query: string } | null>(null);
   let active = $state(0);
 
-  // Files waiting to go with the next message, and how many are still uploading. They belong
-  // to this box's channel: moving to another channel takes back what was not sent.
-  let files = $state<ChatFile[]>([]);
+  // Files waiting to go with the next message, and how many are still uploading. Stored in
+  // `chat.stagedFiles` keyed by `boxKey` and persisted in localStorage so switching channels,
+  // toggling threads or reloading never loses them.
   let uploading = $state(0);
   let dragging = $state(false);
   let picker = $state<HTMLInputElement>();
   const MAX_FILES = 10;
   let boxKey = $derived(`${channel}|${parentId ?? ''}`);
+  const files = $derived(chat.filesFor(boxKey));
   $effect(() => {
-    void boxKey;
-    return () => {
-      for (const f of untrack(() => files)) void chat.discard(f);
-      files = [];
-    };
+    for (const f of files) {
+      if (f.content_type.startsWith('image/') && !chat.thumbs[f.id]) void chat.thumb(f);
+    }
   });
 
   async function attach(list: Iterable<File>) {
+    const originBoxKey = boxKey;
+    const originChannel = channel;
     for (const file of list) {
-      if (files.length + uploading >= MAX_FILES) {
+      if (chat.filesFor(originBoxKey).length + uploading >= MAX_FILES) {
         board.flash(`A message carries at most ${MAX_FILES} files.`);
         break;
       }
-      const at = boxKey;
       uploading += 1;
-      const f = await chat.upload(channel, file);
+      const f = await chat.upload(originChannel, file);
       uploading -= 1;
       if (!f) continue;
-      // The box moved to another channel while this uploaded: it is not that channel's file.
-      if (at !== boxKey) void chat.discard(f);
-      else files = [...files, f];
+      chat.stageFile(originBoxKey, f);
     }
     area?.focus();
   }
 
   function unattach(f: ChatFile) {
-    files = files.filter((x) => x.id !== f.id);
-    void chat.discard(f);
+    chat.unstageFile(boxKey, f);
   }
 
   // A screenshot on the clipboard arrives as a file with no text; text pastes as ever.
@@ -161,14 +157,37 @@
 
   async function send() {
     const body = draft.value.trim();
-    if (uploading || (!body && !files.length)) return;
-    const sending = files;
+    const sending = [...files];
+    if (uploading || (!body && !sending.length)) return;
+    const originChannel = channel;
+    const originParentId = parentId;
+    const originBoxKey = boxKey;
+    const originDraftKey = draftKey.chat(originChannel, originParentId);
     draft.value = '';
-    files = [];
+    chat.setStagedFiles(originBoxKey, []);
     queueMicrotask(autosize);
-    if (!(await chat.send(channel, body, parentId, sending))) {
-      draft.value = body;
-      files = sending;
+    const result = await chat.send(originChannel, body, originParentId, sending);
+    if (!result.ok) {
+      const remaining = result.missingFileId
+        ? sending.filter((f) => f.id !== result.missingFileId)
+        : sending;
+      if (remaining.length) {
+        const currentFiles = chat.filesFor(originBoxKey);
+        const merged = [
+          ...remaining,
+          ...currentFiles.filter((cf) => !remaining.some((rf) => rf.id === cf.id)),
+        ];
+        chat.setStagedFiles(originBoxKey, merged);
+      }
+      if (body) {
+        if (boxKey === originBoxKey) {
+          const current = draft.value;
+          draft.value = current.trim() ? `${body}\n${current}` : body;
+        } else {
+          const existing = readDraft(originDraftKey);
+          saveDraft(originDraftKey, existing.trim() ? `${body}\n${existing}` : body);
+        }
+      }
     }
   }
 
