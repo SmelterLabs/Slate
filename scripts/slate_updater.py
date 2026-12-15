@@ -152,7 +152,7 @@ class UpdaterHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         if not _check_auth(self.headers.get("Authorization")):
             self._send_json(401, {"detail": "unauthorized"})
             return
@@ -161,7 +161,7 @@ class UpdaterHandler(BaseHTTPRequestHandler):
             return
         self._send_json(404, {"detail": "not found"})
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         if not _check_auth(self.headers.get("Authorization")):
             self._send_json(401, {"detail": "unauthorized"})
             return

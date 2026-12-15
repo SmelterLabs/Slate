@@ -213,6 +213,6 @@ def purge_expired(session: Session, now: datetime) -> int:
                 item = session.get(Item, item_id)
                 if item is not None and item.trashed_at is not None:
                     count += _purge(cx, item)
-        except Exception:  # noqa: BLE001  # logged; the next tick tries it again
+        except Exception:  # logged; the next tick tries it again
             log.exception("purging trashed item %s failed", item_id)
     return count

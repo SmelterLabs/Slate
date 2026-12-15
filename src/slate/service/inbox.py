@@ -181,7 +181,7 @@ def follows(session: Session, account_id: str) -> Follows:
 def person_recipients(session: Session, item_id: str) -> set[str]:
     """People to notify about a card: enabled assignees and watchers who can see it
     now (a revoked share counts for nothing), else the enabled workspace owners."""
-    from slate.service import access  # noqa: PLC0415 (access imports this module's peers)
+    from slate.service import access  # access imports this module's peers
 
     with access.unrestricted(session):
         item = session.get(Item, item_id)
@@ -487,7 +487,7 @@ def entries(
                 # A chat mention or reply is read when its message is: the channel's read
                 # state is the one record, whichever device or path read it.
                 if chat_read is None:
-                    from slate.service.chat import read_check  # noqa: PLC0415
+                    from slate.service.chat import read_check
 
                     chat_read = read_check(session, account)
                 read = chat_read((ev.after_json or {}).get("channel"), ev.subject_id)
@@ -603,7 +603,7 @@ def _candidates(
     if f.watched:
         conds.append(Event.item_id.in_(f.watched) & Event.type.in_(WATCH_TYPES))
         conds.append((Event.type == "item.created") & after("$.parent_id").in_(f.watched))
-    from slate.service.comments import not_about_deleted_comment  # noqa: PLC0415
+    from slate.service.comments import not_about_deleted_comment
 
     # A day's slack on the id bound: `at` stays the exact test.
     floor = event_id_floor(since - timedelta(days=1))
@@ -655,7 +655,7 @@ def _attach_items(session: Session, out: list[dict[str, Any]]) -> None:
             # A chat message: the entry is about its channel, not an item.
             after = display.after_json or {}
             e["channel"] = after.get("channel")
-            from slate.service.chat import place  # noqa: PLC0415 (chat imports this module's peers)
+            from slate.service.chat import place  # chat imports this module's peers
 
             e["item_title"] = place(after.get("channel"), after.get("channel_name"))
         if e["event"]["type"] == "inbox.escalated":

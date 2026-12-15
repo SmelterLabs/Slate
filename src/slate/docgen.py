@@ -598,7 +598,7 @@ def rest_call(action: Any) -> tuple[str, str] | None:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # sample params are not real values
             r = action.rest(_sample_params(action.params))
-    except Exception:  # noqa: BLE001 - a binding that needs real params; reported as unknown
+    except Exception:  # a binding that needs real params; reported as unknown
         return None
     return r.method, API + r.path.split("?")[0]
 

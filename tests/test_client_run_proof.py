@@ -7,7 +7,7 @@ from conftest import API
 from test_clients import _assign, _token
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "clients" / "python"))
-from slate_client import Slate, SlateError  # noqa: E402
+from slate_client import Slate, SlateError
 
 
 def test_python_loop_propagates_proof_and_completes(client, alex, todo, make_account):

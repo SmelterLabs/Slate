@@ -256,7 +256,7 @@ def render(
     return _finalize(session, entries, wanted)
 
 
-def _build(session, ids, found, missing, views, adapter, token) -> list[_Entry]:  # noqa: ANN001
+def _build(session, ids, found, missing, views, adapter, token) -> list[_Entry]:
     if missing:
         built: dict[str, _Entry] = {}
         for k in range(0, len(missing), CHUNK):
@@ -383,7 +383,7 @@ def trim(parts: Sequence[bytes], wanted: set[str] | None) -> list[bytes]:
     return out
 
 
-def warm(session: Session, query: Callable[..., Sequence[str]], views, adapter) -> int:  # noqa: ANN001
+def warm(session: Session, query: Callable[..., Sequence[str]], views, adapter) -> int:
     """Build the board's first load (`query` returns its ids) into the cache; for startup."""
     token = cache.begin(session)
     return len(render(session, query(session), views, adapter, token))
@@ -393,7 +393,7 @@ class StaleView(AssertionError):
     pass
 
 
-def _verify(session, ids, found, views, adapter) -> None:  # noqa: ANN001
+def _verify(session, ids, found, views, adapter) -> None:
     cached = {i: e.raw for i, e in zip(ids, found, strict=True) if e is not None}
     if not cached:
         return

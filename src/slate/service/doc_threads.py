@@ -281,7 +281,7 @@ def _record_mentions(
         },
     )
     # A push agent mentioned (or asked) here gets a turn to answer in this thread.
-    from slate.service import turns  # noqa: PLC0415 (turns reads this module)
+    from slate.service import turns  # turns reads this module
 
     turns.on_doc_mentioned(cx, session, doc, list(handles), comment=comment, excerpt=excerpt)
 

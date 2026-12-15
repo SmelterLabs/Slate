@@ -6,7 +6,7 @@ from pathlib import Path
 from slate import runner_compat
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "clients" / "python"))
-import slate_runner  # noqa: E402
+import slate_runner
 
 API = "/api/v1"
 

@@ -73,7 +73,7 @@ def viewer_is_guest(session: Session) -> bool:
 
 
 def workspace_agent_ids(session: Session) -> set[str]:
-    from slate.service import access  # noqa: PLC0415
+    from slate.service import access
 
     with access.unrestricted(session):
         return set(session.scalars(workspace_agents()))

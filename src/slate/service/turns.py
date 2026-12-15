@@ -563,7 +563,7 @@ def expire(kind: str, session: Session, now: datetime) -> int:
     `reconciliation_required`; the row stays claimed), then drop the turns nobody can take any
     more. Returns how many turns it ended or dropped."""
     k = _KINDS[kind]
-    from slate.service.due import system_actor  # noqa: PLC0415
+    from slate.service.due import system_actor
 
     rows = session.scalars(
         select(k.model).where(k.model.claimed_at.is_not(None), k.model.until < now)
@@ -591,7 +591,7 @@ def expire(kind: str, session: Session, now: datetime) -> int:
 def _sweep(k: _Kind, session: Session, now: datetime) -> int:
     """Drop the pending and expired turns whose agent can no longer answer there (its share was
     lowered or removed, the place is gone). Unseen by the agent, they would wait forever."""
-    from slate.service.due import system_actor  # noqa: PLC0415
+    from slate.service.due import system_actor
 
     rows = session.scalars(
         select(k.model).where(or_(k.model.claimed_at.is_(None), k.model.until.is_(None)))
@@ -793,7 +793,7 @@ def _path(session: Session, doc: Doc) -> list[dict[str, Any]]:
 def _doc_view(session: Session, row: DocWake) -> dict[str, Any]:
     """What the runner hands the agent: the page, where on it, which mention, the thread's
     comments (oldest first) and what the agent may do there."""
-    from slate.service import doc_threads  # noqa: PLC0415 (doc_threads calls this module)
+    from slate.service import doc_threads  # doc_threads calls this module
 
     doc = session.get(Doc, row.doc_id)
     agent = session.get(Account, row.account_id)
@@ -846,7 +846,7 @@ def _title(session: Session, doc_id: str) -> str | None:
 
 
 def _require_doc_comment(session: Session, doc_id: str) -> None:
-    from slate.service import doc_pages  # noqa: PLC0415
+    from slate.service import doc_pages
 
     doc = doc_pages.get_doc(session, doc_id)
     a = access.current(session)
@@ -861,7 +861,7 @@ def _doc_where(doc_id: str, thread_id: str | None) -> str:
 def _post_doc(
     session: Session, actor: Actor, row: DocWake, doc_id: str, thread_id: str | None, text: str
 ) -> tuple[DocComment, dict[str, Any]]:
-    from slate.service import doc_threads  # noqa: PLC0415
+    from slate.service import doc_threads
 
     posted = doc_threads.add_comment(
         session, actor, doc_id, body_md=text, parent_id=row.thread_id or None

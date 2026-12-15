@@ -1681,7 +1681,7 @@ class Runner:
                 try:
                     if self.retry_due() and not self._closed():
                         self.dispatch(None)  # a delivered result may free the next task
-                except Exception as e:  # noqa: BLE001 - a retry must never stop the loop
+                except Exception as e:  # a retry must never stop the loop
                     self.log(f"delivery retry failed: {e}")
 
         threading.Thread(target=monitor_drain, daemon=True).start()
@@ -1917,7 +1917,7 @@ def serve(agents: list[dict[str, Any]], stop: threading.Event | None = None) -> 
         while not r.stopping.is_set():
             try:
                 r.forever()
-            except Exception as e:  # noqa: BLE001 - one agent's trouble must not stop the rest
+            except Exception as e:  # one agent's trouble must not stop the rest
                 r.log(f"stopped: {e}; trying again in 5 minutes")
                 if r.stopping.wait(300):
                     return

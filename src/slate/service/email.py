@@ -214,7 +214,7 @@ def _drain(session: Session, send: Sender, now: datetime) -> int:
         subject, text, body = compose(notes)
         try:
             error = send(to, subject, text, body)
-        except Exception as exc:  # noqa: BLE001  # one account's failure is that account's only
+        except Exception as exc:  # one account's failure is that account's only
             error = f"{type(exc).__name__}: {exc}"[:300]
         for row in sending:
             row.attempts += 1

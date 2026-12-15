@@ -21,13 +21,13 @@ os.environ.setdefault("SLATE_SECRET_KEY", "00" * 16 + "11" * 16)
 # off (the default) so tests/test_security_regressions.py can check the refusal.
 os.environ.setdefault("SLATE_PUSH_ENDPOINT_HOSTS", '["push.example.com"]')
 
-import pytest  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
+import pytest
+from fastapi.testclient import TestClient
 
-from slate import models  # noqa: E402, F401
-from slate.app import create_app  # noqa: E402
-from slate.db import Base, SessionLocal, engine  # noqa: E402
-from slate.service import item_cache, updates  # noqa: E402
+from slate import models  # noqa: F401
+from slate.app import create_app
+from slate.db import Base, SessionLocal, engine
+from slate.service import item_cache, updates
 
 item_cache.VERIFY = True  # every cached GET /items is checked against a fresh build
 
@@ -72,7 +72,7 @@ def no_dns(monkeypatch):
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def raw_write(sql, params: dict | None = None) -> None:  # noqa: ANN001
+def raw_write(sql, params: dict | None = None) -> None:
     """Write a row behind the service layer, as an older version or another process left it.
     `sql` is a string or a Core statement.
 

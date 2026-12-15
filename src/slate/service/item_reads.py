@@ -40,7 +40,7 @@ Dot = Literal["agent", "human", "mention"]
 RANK: dict[str, int] = {"agent": 0, "human": 1, "mention": 2}
 
 
-def _new_comments(session: Session, account: Account, item_ids: list[str] | None = None):  # noqa: ANN202
+def _new_comments(session: Session, account: Account, item_ids: list[str] | None = None):
     """(item_id, assignee_id, body_md, author kind) of each comment new to `account`."""
     q = (
         select(Comment.item_id, Comment.assignee_id, Comment.body_md, Account.kind)

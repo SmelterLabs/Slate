@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from bridge import DEFAULT_REASONS, Bridge, http  # noqa: E402
+from bridge import DEFAULT_REASONS, Bridge, http
 
 
 def alert(cursor: str, loudness: int = 2, reason: str = "assigned", **fields) -> dict:

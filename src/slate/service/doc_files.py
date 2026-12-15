@@ -869,7 +869,7 @@ def _pdf_text(data: bytes) -> str:
             text = page.extract_text(visitor_text=on_time) or ""
         except _OverBudget:
             break
-        except Exception:  # noqa: BLE001 - a broken page must not sink the upload
+        except Exception:  # a broken page must not sink the upload
             text = ""
         pages.append(f"--- page {n} ---\n{text.strip()}")
         chars += len(pages[-1])
@@ -904,7 +904,7 @@ def extract(filename: str, content_type: str, data: bytes) -> tuple[str | None, 
             text = _pdf_text(data)
         else:
             return None, None
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         log.info("no text from %s (%s): %s", filename, content_type, e)
         return None, None
     text = text.replace("\x00", "")

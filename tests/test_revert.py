@@ -217,7 +217,7 @@ def test_a_change_that_lands_during_a_revert_is_never_overwritten(tmp_path, monk
 
     real = revert._current
 
-    def current_then_race(session, it, e):  # noqa: ANN001
+    def current_then_race(session, it, e):
         value = real(session, it, e)
         racer = threading.Thread(target=other_writer)
         racer.start()

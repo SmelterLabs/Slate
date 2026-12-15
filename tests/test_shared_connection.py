@@ -69,7 +69,7 @@ def test_many_threads_read_and_write_one_shared_connection():
                             text("INSERT INTO t (id, v) VALUES (:id, 'w')"),
                             {"id": ROWS + n * ROUNDS + r},
                         )
-        except BaseException as exc:  # noqa: BLE001 - reported below
+        except BaseException as exc:  # reported below
             errors.append(exc)
 
     threads = [threading.Thread(target=work, args=(n,)) for n in range(THREADS)]

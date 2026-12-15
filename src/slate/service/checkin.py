@@ -166,7 +166,7 @@ def checkin(
         .where(ItemAssignee.account_id == account.id)
         .union(select(Watcher.item_id).where(Watcher.account_id == account.id))
     )
-    from slate.service.comments import not_about_deleted_comment  # noqa: PLC0415
+    from slate.service.comments import not_about_deleted_comment
 
     base = select(Event).where(
         Event.actor_id != account.id,

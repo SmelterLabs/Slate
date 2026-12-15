@@ -705,7 +705,7 @@ def post(
             for f in files:
                 f.message_id = msg.id
         # A person's mention of a push agent wakes its runner; an agent's post answers its turn.
-        from slate.service import chatwake  # noqa: PLC0415 (chatwake reads this module)
+        from slate.service import chatwake  # chatwake reads this module
 
         chatwake.on_posted(cx, session, actor, msg, mentions, ch)
     return msg
@@ -742,7 +742,7 @@ def edit(session: Session, actor: Actor, message_id: str, *, body_md: str) -> Me
             covers=[msg],
         )
         if added:
-            from slate.service import chatwake  # noqa: PLC0415
+            from slate.service import chatwake
 
             chatwake.on_mentioned(
                 cx, session, actor, msg, added, parse_channel(session, msg.channel)

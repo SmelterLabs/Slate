@@ -219,7 +219,7 @@ SETTLE_TYPES = frozenset(
 _GONE = frozenset({"item.deleted", "item.purged"})
 
 
-def _open_expr():  # noqa: ANN202 - a SQL boolean over _BLOCKER / _BLOCKER_STATUS
+def _open_expr():  # a SQL boolean over _BLOCKER / _BLOCKER_STATUS
     blocker, st = _BLOCKER, _BLOCKER_STATUS
     return and_(
         blocker.archived_at.is_(None),

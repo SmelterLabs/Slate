@@ -353,7 +353,7 @@ def _messages(
         if m.channel not in names:
             try:
                 names[m.channel] = chat.parse_channel(session, m.channel).name
-            except Exception:  # noqa: BLE001 - a channel whose list is gone: show the key
+            except Exception:  # a channel whose list is gone: show the key
                 names[m.channel] = None
     return [
         {

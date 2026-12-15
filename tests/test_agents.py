@@ -225,7 +225,7 @@ def counted_binds(monkeypatch):
     binds = {"n": 0}
     real = access.bind
 
-    def counted(*a, **k):  # noqa: ANN002, ANN003
+    def counted(*a, **k):
         binds["n"] += 1
         return real(*a, **k)
 

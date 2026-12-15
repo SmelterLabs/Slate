@@ -111,7 +111,7 @@ def test_trashed_items_have_no_dot(client, alex, todo, make_account):
 
 # --- guests ----------------------------------------------------------------------------------
 
-from test_guest_scope import BROWSER, fresh_attempts, world  # noqa: E402, F401, F811
+from test_guest_scope import BROWSER, fresh_attempts, world  # noqa: E402, F401
 
 
 def test_a_guest_sees_only_its_projects_dots_and_never_a_workspace_agent(client, alex, world):  # noqa: F811

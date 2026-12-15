@@ -1755,7 +1755,7 @@ def expire_leases(session: Session, now: datetime) -> int:
     for row in expired:
         try:
             released += _expire_lease(session, actor, row, now)
-        except Exception:  # noqa: BLE001  # one lease must not keep the others held
+        except Exception:  # one lease must not keep the others held
             log.exception("expiring lease on %s failed", row.item_id)
             session.rollback()
     return released

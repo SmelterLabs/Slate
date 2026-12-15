@@ -13,10 +13,10 @@ from conftest import item_events as _events
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "clients" / "python"))
 
-from slate_client import Conflict, NotFound, RateLimited, Slate  # noqa: E402
+from slate_client import Conflict, NotFound, RateLimited, Slate
 
-from slate.ratelimit import limiter  # noqa: E402
-from slate.settings import settings  # noqa: E402
+from slate.ratelimit import limiter
+from slate.settings import settings
 
 
 @pytest.fixture(autouse=True)

@@ -408,7 +408,7 @@ def _record_mentions(session: Session, cx: Change, doc: Doc, before: str, after:
             "excerpt": excerpt,
         },
     )
-    from slate.service import turns  # noqa: PLC0415 (turns reads this module)
+    from slate.service import turns  # turns reads this module
 
     turns.on_doc_mentioned(cx, session, doc, added, excerpt=excerpt)
 

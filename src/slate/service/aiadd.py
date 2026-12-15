@@ -393,7 +393,7 @@ def _default_list(session: Session, available: list[ListOption], list_id: str | 
             raise Invalid(f"list '{lst.name}' is archived")
         caller = access.current(session)
         if caller is not None and min(caller.cap, caller.list_level(lst.id)) < access.EDIT:
-            from slate.service.errors import Forbidden  # noqa: PLC0415
+            from slate.service.errors import Forbidden
 
             raise Forbidden("you cannot file items in this list")
         return lst.id
@@ -934,7 +934,7 @@ def test_connection(
             "latency_ms": ms,
             "detail": "Could not reach the AI provider.",
         }
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         ms = int((time.monotonic() - t0) * 1000)
         return {
             "ok": False,
@@ -1386,7 +1386,7 @@ def queued() -> int:
 
 
 def _worker() -> anyio.CapacityLimiter:
-    import asyncio  # noqa: PLC0415
+    import asyncio
 
     loop = asyncio.get_running_loop()
     if loop not in _workers:
@@ -1406,7 +1406,7 @@ def _run_model(a: Ask) -> tuple[dict[str, Any], bool]:
             if parsed.get("title"):
                 return parsed, False
             log.warning("ai add: model returned no title, falling back to local parser")
-        except Exception:  # noqa: BLE001
+        except Exception:
             log.warning("ai add: model parse failed, falling back to local parser", exc_info=True)
         return fallback_parse(a), True
 
@@ -1418,7 +1418,7 @@ def _run_model(a: Ask) -> tuple[dict[str, Any], bool]:
             if parsed.get("title"):
                 return parsed, False
             log.warning("ai add: %s model returned no title", "primary" if idx == 0 else "backup")
-        except Exception:  # noqa: BLE001
+        except Exception:
             log.warning(
                 "ai add: %s provider (%s) failed%s",
                 "primary" if idx == 0 else "backup",
@@ -1504,7 +1504,7 @@ def commit(session: Session, actor: Actor, a: Ask, parsed: dict[str, Any]) -> It
         try:
             recurrences.create_recurrence(session, actor, **rule_fields)
             session.refresh(item)
-        except Exception:  # noqa: BLE001 (keep the created item if rule creation fails)
+        except Exception:  # keep the created item if rule creation fails
             log.warning(
                 "ai add: created %s but could not attach recurrence %r",
                 item.id,

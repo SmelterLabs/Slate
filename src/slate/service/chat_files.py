@@ -117,7 +117,7 @@ def upload(
     content_type: str | None = None,
 ) -> MessageFile:
     """Upload a file to a channel, to send with a message (`chat.post(file_ids=[...])`)."""
-    from slate.service import chat  # noqa: PLC0415 (chat reads this module)
+    from slate.service import chat  # chat reads this module
 
     ch = chat.writable(session, key)
     name, ctype = attachments.clean(filename, data, content_type)
@@ -181,7 +181,7 @@ def sweep_unsent(session: Session, now: datetime) -> int:
     )
     if not stale:
         return 0
-    from slate.service.due import system_actor  # noqa: PLC0415
+    from slate.service.due import system_actor
 
     with apply_change(session, system_actor(session)) as cx:
         for f in stale:

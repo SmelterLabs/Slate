@@ -380,7 +380,7 @@ def _ended_under_change(session: Session, how: str) -> None:
 
 
 @event.listens_for(Session, "after_soft_rollback")
-def _rolled_back(session: Session, _previous: Any) -> None:  # noqa: ANN401
+def _rolled_back(session: Session, _previous: Any) -> None:
     _ended_under_change(session, "rolled back")
 
 
@@ -472,12 +472,12 @@ _FLUSH_KEY = "slate.flush_checked"
 
 
 @event.listens_for(Session, "after_flush_postexec")
-def _flush_done(session: Session, _flush_context: Any) -> None:  # noqa: ANN401
+def _flush_done(session: Session, _flush_context: Any) -> None:
     session.info.pop(_FLUSH_KEY, None)
 
 
 @event.listens_for(Session, "after_soft_rollback")
-def _flush_aborted(session: Session, _previous: Any) -> None:  # noqa: ANN401
+def _flush_aborted(session: Session, _previous: Any) -> None:
     session.info.pop(_FLUSH_KEY, None)
 
 

@@ -51,6 +51,6 @@ def send(to: str, subject: str, text: str, html: str | None = None) -> str | Non
             if settings.smtp_user:
                 conn.login(settings.smtp_user, settings.smtp_password)
             conn.send_message(msg)
-    except Exception as exc:  # noqa: BLE001  # SMTP and socket errors, and bad header values
+    except Exception as exc:  # SMTP and socket errors, and bad header values
         return f"{type(exc).__name__}: {exc}"[:300]
     return None

@@ -10,7 +10,7 @@ from __future__ import annotations
 import base64
 
 import test_permissions
-from test_permissions import share  # noqa: F401
+from test_permissions import share
 
 world = test_permissions.world
 

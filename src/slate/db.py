@@ -44,14 +44,14 @@ class SerialCursor(sqlite3.Cursor):
     _rows: list | None = None
     _pos = 0
 
-    def execute(self, sql, parameters=(), /):  # noqa: ANN001, ANN201
+    def execute(self, sql, parameters=(), /):
         turn = getattr(self.connection, "turn", None)
         if turn is None:
             return self._execute(sql, parameters)
         with turn:
             return self._execute(sql, parameters)
 
-    def _execute(self, sql, parameters):  # noqa: ANN001, ANN202
+    def _execute(self, sql, parameters):
         # The statement runs (up to its first row) without the lock: a long aggregate or sort
         # steps once, without the GIL, and must not hold up anyone else. Only the row-by-row
         # fetch, where the convoy happens, takes turns.
@@ -67,7 +67,7 @@ class SerialCursor(sqlite3.Cursor):
         self._rows, self._pos = rows, 0
         return self
 
-    def executemany(self, sql, seq_of_parameters, /):  # noqa: ANN001, ANN201
+    def executemany(self, sql, seq_of_parameters, /):
         turn = getattr(self.connection, "turn", None)
         with turn if turn is not None else contextlib.nullcontext():
             super().executemany(sql, seq_of_parameters)
@@ -79,7 +79,7 @@ class SerialCursor(sqlite3.Cursor):
         with turn if turn is not None else contextlib.nullcontext():
             super().close()
 
-    def fetchone(self):  # noqa: ANN201
+    def fetchone(self):
         if self._rows is None:
             return super().fetchone()
         if self._pos >= len(self._rows):
@@ -87,24 +87,24 @@ class SerialCursor(sqlite3.Cursor):
         self._pos += 1
         return self._rows[self._pos - 1]
 
-    def fetchmany(self, size=None):  # noqa: ANN001, ANN201
+    def fetchmany(self, size=None):
         if self._rows is None:
             return super().fetchmany(size or self.arraysize)
         start = self._pos
         self._pos = min(len(self._rows), start + (size or self.arraysize))
         return self._rows[start : self._pos]
 
-    def fetchall(self):  # noqa: ANN201
+    def fetchall(self):
         if self._rows is None:
             return super().fetchall()
         rest = self._rows[self._pos :] if self._pos else self._rows
         self._pos = len(self._rows)
         return rest
 
-    def __iter__(self):  # noqa: ANN204
+    def __iter__(self):
         return self
 
-    def __next__(self):  # noqa: ANN204
+    def __next__(self):
         row = self.fetchone()
         if row is None:
             raise StopIteration
@@ -112,7 +112,7 @@ class SerialCursor(sqlite3.Cursor):
 
 
 class SerialConnection(sqlite3.Connection):
-    def cursor(self, factory=SerialCursor):  # noqa: ANN001, ANN201
+    def cursor(self, factory=SerialCursor):
         return super().cursor(factory)
 
 
@@ -126,7 +126,7 @@ class SharedConnection(SerialConnection):
     A file database never needs this: its pool hands each connection to one holder at a time
     (docs/PERFORMANCE.md)."""
 
-    def __init__(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+    def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.turn = threading.RLock()
 
@@ -148,7 +148,7 @@ def _ulower(value: str | None) -> str | None:
     return value.lower() if isinstance(value, str) else value
 
 
-def _configure_sqlite(dbapi_connection, _record) -> None:  # noqa: ANN001
+def _configure_sqlite(dbapi_connection, _record) -> None:
     # SQLite's own lower() changes only A-Z; text search compares with Python's lower().
     dbapi_connection.create_function("ulower", 1, _ulower, deterministic=True)
     cursor = dbapi_connection.cursor()
@@ -191,11 +191,11 @@ _session_of: weakref.WeakKeyDictionary[Connection, weakref.ref[Session]] = (
 
 
 @event.listens_for(Session, "after_begin")
-def _remember_session(session, _transaction, connection) -> None:  # noqa: ANN001
+def _remember_session(session, _transaction, connection) -> None:
     _session_of[connection] = weakref.ref(session)
 
 
-def _guard_cursor(conn, _cursor, statement, *_rest) -> None:  # noqa: ANN001, ANN002
+def _guard_cursor(conn, _cursor, statement, *_rest) -> None:
     ref = _session_of.get(conn)
     session = ref() if ref is not None else None
     if session is not None:
@@ -204,7 +204,7 @@ def _guard_cursor(conn, _cursor, statement, *_rest) -> None:  # noqa: ANN001, AN
         guard_cursor(session, statement)
 
 
-def _seed_event_clock(dbapi_connection, _record) -> None:  # noqa: ANN001
+def _seed_event_clock(dbapi_connection, _record) -> None:
     """Event ids continue after the newest stored one (slate.ids.seed_event_clock)."""
     from slate.ids import seed_event_clock
 
@@ -243,7 +243,7 @@ def contains(column: ColumnElement, q: str) -> ColumnElement[bool]:
 
 
 @event.listens_for(Session, "before_flush")
-def _guard_flush(session, flush_context, instances) -> None:  # noqa: ANN001
+def _guard_flush(session, flush_context, instances) -> None:
     # Imported lazily: slate.service imports the models, which import this module.
     from slate.service.core import guard_flush
 
@@ -251,7 +251,7 @@ def _guard_flush(session, flush_context, instances) -> None:  # noqa: ANN001
 
 
 @event.listens_for(Session, "do_orm_execute")
-def _guard_bulk(state) -> None:  # noqa: ANN001
+def _guard_bulk(state) -> None:
     from slate.service.access import read_criteria
     from slate.service.core import guard_bulk
 

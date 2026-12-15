@@ -122,7 +122,7 @@ def test_updates_stable_release_check_and_cache(
     transport = httpx.MockTransport(handler)
     orig_client = httpx.Client
 
-    def patched_client(*args, **kwargs):  # noqa: ANN002, ANN003
+    def patched_client(*args, **kwargs):
         kwargs["transport"] = transport
         return orig_client(*args, **kwargs)
 

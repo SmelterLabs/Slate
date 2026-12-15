@@ -138,7 +138,7 @@ def _probe_bridge(token: str) -> dict[str, Any]:
                         "codex": bool(data.get("codex")),
                     }
                     break
-        except Exception:  # noqa: BLE001
+        except Exception:
             continue
     with _BRIDGE_LOCK:
         _BRIDGE_CACHE[token] = (now, found)
@@ -454,7 +454,7 @@ def view(session: Session) -> dict[str, Any]:
 
 def require_admin_person(session: Session, actor: Actor) -> None:
     access.require_admin(session, "change AI settings")
-    from slate.models import Account  # noqa: PLC0415
+    from slate.models import Account
 
     acct = session.get(Account, actor.account_id)
     if acct is not None and acct.kind == AccountKind.agent:
@@ -592,7 +592,7 @@ def _jwt_email(id_token: str | None) -> str | None:
         payload = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
         email = payload.get("email")
         return str(email) if isinstance(email, str) and email else None
-    except Exception:  # noqa: BLE001
+    except Exception:
         return None
 
 
@@ -694,7 +694,7 @@ def oauth_complete(
             r = client.post(OPENAI_TOKEN_URL, data=form)
             r.raise_for_status()
             tok = r.json()
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise Invalid(f"could not complete ChatGPT sign-in: {exc}") from exc
 
     access_token = str(tok.get("access_token") or "").strip()
@@ -867,7 +867,7 @@ def _read_codex_cli_models() -> list[dict[str, str]]:
             seen.add(slug)
             out.append({"id": slug, "label": str(m.get("display_name") or slug).strip()})
         return out
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
 
 
@@ -1084,6 +1084,6 @@ def discover_models(
         return {"models": [], "error": f"Provider returned HTTP {exc.response.status_code}."}
     except (outbound.LookupFailed, httpx.HTTPError):
         return {"models": [], "error": "Could not reach the AI provider."}
-    except Exception:  # noqa: BLE001
+    except Exception:
         return {"models": [], "error": "Could not load models from the AI provider."}
     return {"models": []}

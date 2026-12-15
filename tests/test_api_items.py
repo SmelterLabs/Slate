@@ -686,7 +686,7 @@ def test_bulk_tag_changes_read_every_item_tags_in_one_query(client, alex, todo):
     ids = [_item(client, alex, todo["id"], f"t{n}", tags=["old"])["id"] for n in range(30)]
     count = {"n": 0}
 
-    def on_exec(*_a, **_k):  # noqa: ANN002, ANN003
+    def on_exec(*_a, **_k):
         count["n"] += 1
 
     def statements(changes: dict) -> int:

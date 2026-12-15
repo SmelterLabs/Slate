@@ -1015,7 +1015,7 @@ def send(url: str, payload: dict[str, Any], secret: str) -> tuple[bool, str]:
         status = outbound.post(
             url, body, headers, timeout=TIMEOUT_SECONDS, transport=transport
         ).status
-    except Exception as exc:  # noqa: BLE001  # httpx errors and e.g. IDNA errors
+    except Exception as exc:  # httpx errors and e.g. IDNA errors
         return False, f"{type(exc).__name__}: {exc}"[:300]
     return 200 <= status < 300, f"HTTP {status}"
 

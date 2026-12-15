@@ -174,7 +174,7 @@ def _codex_models() -> list[dict[str, str]]:
             seen.add(slug)
             out.append({"id": slug, "label": str(m.get("display_name") or slug).strip()})
         return out
-    except Exception:  # noqa: BLE001
+    except Exception:
         return []
 
 
@@ -204,7 +204,7 @@ def _run_cli(cli: str, model: str, system: str, prompt: str, timeout: float) -> 
 
 
 class Handler(BaseHTTPRequestHandler):
-    def log_message(self, fmt: str, *args: object) -> None:  # noqa: A002
+    def log_message(self, fmt: str, *args: object) -> None:
         return
 
     def _send(self, code: int, body: dict) -> None:
@@ -219,7 +219,7 @@ class Handler(BaseHTTPRequestHandler):
         auth = self.headers.get("Authorization", "").encode()
         return hmac.compare_digest(auth, f"Bearer {TOKEN}".encode())
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         if not self._authorized():
             return self._send(401, {"error": "unauthorized"})
         parsed = urllib.parse.urlparse(self.path)
@@ -238,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"models": models})
         return self._send(404, {"error": "not found"})
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         if not self._authorized():
             return self._send(401, {"error": "unauthorized"})
         if self.path != "/complete":
@@ -262,7 +262,7 @@ class Handler(BaseHTTPRequestHandler):
                 min(float(req.get("timeout") or 60.0), MAX_TIMEOUT),
             )
             return self._send(200, {"text": text})
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             return self._send(500, {"error": str(exc)})
         finally:
             RUNNING.release()

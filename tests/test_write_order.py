@@ -49,7 +49,7 @@ async def test_concurrent_writers_publish_in_id_order(tmp_path):
     Base.metadata.create_all(engine)
 
     @event.listens_for(engine, "before_cursor_execute")
-    def widen_the_race(_conn, _cursor, statement, *_args) -> None:  # noqa: ANN001
+    def widen_the_race(_conn, _cursor, statement, *_args) -> None:
         # The event id is already chosen here; stall before it reaches SQLite's write lock.
         if statement.startswith("INSERT INTO events"):
             time.sleep(random.random() * 0.003)

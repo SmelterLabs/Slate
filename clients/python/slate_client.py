@@ -451,7 +451,7 @@ class Slate:
             outcome, result = "done", None
             try:
                 result = handle(task)
-            except Exception as exc:  # noqa: BLE001 - report only with current execution proof
+            except Exception as exc:  # report only with current execution proof
                 outcome, result = "failed", f"Failed: {exc}"[:4000]
             finally:
                 stop.set()
