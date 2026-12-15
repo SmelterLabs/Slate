@@ -28,10 +28,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from slate import __version__, build
-from slate.models import Account, AccountKind, WorkLease, WorkspaceSetting, utcnow
+from slate.models import WorkLease, WorkspaceSetting, utcnow
 from slate.service import access
 from slate.service.core import Actor, apply_change
-from slate.service.errors import Forbidden, Invalid, Unavailable
+from slate.service.errors import Invalid, Unavailable
 from slate.settings import settings
 
 CHANNEL_KEY = "updates.channel"
@@ -74,10 +74,7 @@ def format_version(version: str, commits_ahead: int | None, commit: str | None) 
 
 def require_admin_person(session: Session, actor: Actor) -> None:
     """Only an owner or admin *person* may change update settings or trigger an update."""
-    access.require_admin(session, "manage Slate updates")
-    account = session.get(Account, actor.account_id)
-    if account is None or account.kind != AccountKind.person:
-        raise Forbidden("only an owner or admin person can manage Slate updates")
+    access.require_admin_person(session, actor, "manage Slate updates")
 
 
 def channel(session: Session) -> Literal["stable", "main"]:

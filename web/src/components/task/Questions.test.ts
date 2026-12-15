@@ -3,25 +3,34 @@
 // block at the top, and the task window's banner asks for every answer at once. A review for the
 // viewer is a banner of the same family that says what to check.
 import { flushSync, mount, unmount, type Component } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderMarkdown } from '../../lib/markdown';
 import type { AgentFlag, Comment, CommentAsk } from '../../lib/types';
 
-const { board, task } = vi.hoisted(() => ({
-  board: {
-    me: { account: { id: 'me', handle: 'alex', display_name: 'Alex' }, link_schemes: ['https'] },
-    now: new Date('2026-10-29T12:00:00Z'),
-    accountName: (id: string) => ({ me: 'Alex', sc: 'My Agent', other: 'Sam' })[id],
-    update: vi.fn(async () => true),
-  },
-  task: {
+const { board, task, answeringMap } = vi.hoisted(() => {
+  const answeringMap = { current: null as SvelteMap<string, string> | null };
+  const taskObj = {
     me: 'me',
-    answer: vi.fn(async () => true),
+    get answering(): Record<string, string> {
+      return answeringMap.current ? Object.fromEntries(answeringMap.current.entries()) : {};
+    },
+    answer: vi.fn(async (_id: string, _option: string) => true),
     comment: vi.fn(async (_itemId: string, _body: string) => true),
     reveal: vi.fn(),
     clearAgentFlag: vi.fn(async () => true),
-  },
-}));
+  };
+  return {
+    answeringMap,
+    board: {
+      me: { account: { id: 'me', handle: 'alex', display_name: 'Alex' }, link_schemes: ['https'] },
+      now: new Date('2026-10-29T12:00:00Z'),
+      accountName: (id: string) => ({ me: 'Alex', sc: 'My Agent', other: 'Sam' })[id],
+      update: vi.fn(async () => true),
+    },
+    task: taskObj,
+  };
+});
 vi.mock('../../lib/store.svelte', () => ({ board }));
 vi.mock('../../lib/task.svelte', () => ({ task }));
 
@@ -67,7 +76,11 @@ function show<P extends Record<string, unknown>>(component: Component<P>, props:
 }
 const text = (el: Element | null | undefined) => el?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  answeringMap.current = new SvelteMap();
+  task.answer.mockResolvedValue(true);
+});
 afterEach(() => {
   close?.();
   close = null;
@@ -117,6 +130,27 @@ describe('the question block on a comment', () => {
     expect(text(el.querySelector('.aq-head'))).toBe('Question for you Closed');
     expect(el.querySelectorAll('button')).toHaveLength(0);
     expect([...el.querySelectorAll('[data-ask-option]')].map(text)).toEqual(['Yes', 'No']);
+  });
+
+  it('disables all option buttons on the comment while an answer is in flight', () => {
+    task.answer.mockImplementation(async (id: string, option: string) => {
+      answeringMap.current!.set(id, option);
+      return true;
+    });
+    const el = show(AskQuestions, { comment: askComment() });
+    const buttons = [...el.querySelectorAll<HTMLButtonElement>('button[data-answer-option]')];
+    expect(buttons.map((b) => b.disabled)).toEqual([false, false]);
+
+    flushSync(() => buttons[0].click());
+    expect(task.answer).toHaveBeenCalledTimes(1);
+    expect(task.answer).toHaveBeenCalledWith('C1', 'Yes');
+    expect(buttons.map((b) => b.disabled)).toEqual([true, true]);
+
+    flushSync(() => buttons[1].click());
+    expect(task.answer).toHaveBeenCalledTimes(1);
+
+    flushSync(() => answeringMap.current!.delete('C1'));
+    expect(buttons.map((b) => b.disabled)).toEqual([false, false]);
   });
 
 });
@@ -218,6 +252,32 @@ describe('the waiting banner with several questions', () => {
     expect(el.querySelector('[data-send-answers]')).toBeNull();
     el.querySelector<HTMLButtonElement>('[data-answer-option="Yes"]')!.click();
     expect(task.answer).toHaveBeenCalledWith('C1', 'Yes');
+  });
+
+  it('disables all single-question option buttons in TurnBanner while an answer is in flight', () => {
+    task.answer.mockImplementation(async (id: string, option: string) => {
+      answeringMap.current!.set(id, option);
+      return true;
+    });
+    const one = { structured: true, by: 'sc', commentId: 'C1', question: ONE.question, questions: ONE.questions };
+    const el = show(TurnBanner, { itemId: 'I1', wait: one, review: null, flag });
+    const buttons = [...el.querySelectorAll<HTMLButtonElement>('[data-answer-option]')];
+    expect(buttons.map((b) => b.disabled)).toEqual([false, false]);
+
+    flushSync(() => buttons[0].click());
+    expect(task.answer).toHaveBeenCalledTimes(1);
+    expect(task.answer).toHaveBeenCalledWith('C1', 'Yes');
+    expect(buttons.map((b) => b.disabled)).toEqual([true, true]);
+    expect(buttons[0].querySelector('.ans-spin')).not.toBeNull();
+    expect(buttons[1].querySelector('.ans-spin')).toBeNull();
+
+    // Rapid second click on sibling button while disabled does not re-trigger answer.
+    flushSync(() => buttons[1].click());
+    expect(task.answer).toHaveBeenCalledTimes(1);
+
+    // Clears after failure or completion so user can retry.
+    flushSync(() => answeringMap.current!.delete('C1'));
+    expect(buttons.map((b) => b.disabled)).toEqual([false, false]);
   });
 });
 

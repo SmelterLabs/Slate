@@ -20,7 +20,9 @@ from typing import Annotated
 from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import cookie_parser
 
+from slate import db
 from slate.db import get_session, release
 from slate.models import Account, Source
 from slate.presence import presence
@@ -56,6 +58,49 @@ def check_browser_write(request: Request) -> None:
         raise HTTPException(403, "Same-origin browser request required")
     if request.headers.get("sec-fetch-site") == "cross-site":
         raise HTTPException(403, "Same-origin browser request required")
+
+
+def parse_bearer(authorization: str | None) -> str | None:
+    """Extract the token from an `Authorization: Bearer ...` header, or `None`."""
+    if not authorization:
+        return None
+    scheme, _, token = authorization.strip().partition(" ")
+    if scheme.lower() != "bearer":
+        return None
+    token = token.strip()
+    return token or None
+
+
+def extract_credential(headers: list[tuple[bytes, bytes]]) -> tuple[str, bool] | None:
+    """Return `(token, cookie_auth)` when ASGI headers carry a syntactically valid credential."""
+    has_auth = False
+    authorization = ""
+    cookies: list[str] = []
+    for name, value in headers:
+        if name == b"authorization" and not has_auth:
+            has_auth = True
+            authorization = value.decode("latin-1")
+        elif name == b"cookie":
+            cookies.append(value.decode("latin-1"))
+    if has_auth:
+        token = parse_bearer(authorization) or ""
+        cookie_auth = False
+    else:
+        if not cookies:
+            return None
+        token = cookie_parser("; ".join(cookies)).get("slate_session", "").strip()
+        cookie_auth = True
+    if not accounts.TOKEN_RE.match(token):
+        return None
+    return token, cookie_auth
+
+
+def verify_credential(token: str, *, cookie: bool = False) -> bool:
+    """Check a syntactically valid token without updating `last_used_at`."""
+    if not accounts.TOKEN_RE.match(token):
+        return False
+    with db.SessionLocal() as session:
+        return accounts.authenticate(session, token, cookie=cookie, touch=False) is not None
 
 
 def request_source(request: Request, claimed: str | None) -> Source:

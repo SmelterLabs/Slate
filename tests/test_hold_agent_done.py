@@ -43,6 +43,51 @@ def test_the_setting_is_off_until_an_admin_turns_it_on(client, alex, make_accoun
     assert len(workspace_events(client, alex, "settings.changed")) == 1
 
 
+def test_an_admin_agent_cannot_change_hold_done_but_an_admin_person_can(client, alex):
+    assert _hold(client, alex, True) == {"hold": True}
+
+    admin_agent = client.post(
+        f"{API}/accounts",
+        json={"handle": "my-agent", "display_name": "My Agent", "kind": "agent", "role": "admin"},
+        headers=alex,
+    )
+    assert admin_agent.status_code == 201, admin_agent.text
+    agent_tok = client.post(
+        f"{API}/accounts/{admin_agent.json()['id']}/tokens",
+        json={"scopes": ["admin"]},
+        headers=alex,
+    )
+    assert agent_tok.status_code == 201, agent_tok.text
+    agent_headers = {"Authorization": f"Bearer {agent_tok.json()['token']}"}
+
+    r = client.put(f"{API}/settings/agent-done", json={"hold": False}, headers=agent_headers)
+    assert r.status_code == 403, r.text
+    assert client.get(f"{API}/settings/agent-done", headers=alex).json() == {"hold": True}
+
+    admin_person = client.post(
+        f"{API}/accounts",
+        json={
+            "handle": "other-admin",
+            "display_name": "Other Admin",
+            "kind": "person",
+            "role": "admin",
+        },
+        headers=alex,
+    )
+    assert admin_person.status_code == 201, admin_person.text
+    person_tok = client.post(
+        f"{API}/accounts/{admin_person.json()['id']}/tokens",
+        json={"scopes": ["admin"]},
+        headers=alex,
+    )
+    assert person_tok.status_code == 201, person_tok.text
+    person_headers = {"Authorization": f"Bearer {person_tok.json()['token']}"}
+
+    r = client.put(f"{API}/settings/agent-done", json={"hold": False}, headers=person_headers)
+    assert r.status_code == 200, r.text
+    assert client.get(f"{API}/settings/agent-done", headers=alex).json() == {"hold": False}
+
+
 def test_with_the_setting_off_an_agents_done_closes_the_card(client, alex, todo, make_account):
     _, agent = make_account("my-agent")
     item = _item(client, alex, todo["id"], assignees=["my-agent"])

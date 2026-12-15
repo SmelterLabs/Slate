@@ -26,6 +26,7 @@
   import { isSendKey } from '../../lib/mentions.svelte';
   import { liveActivity, type LiveLine } from '../../lib/liveactivity.svelte';
   import { renderMarkdown } from '../../lib/markdown';
+  import { canStopRun } from '../../lib/permissions';
   import { popover } from '../../lib/popover';
   import { liveRefs } from '../../lib/refs.svelte';
   import { ApiError, get } from '../../lib/api';
@@ -112,9 +113,13 @@
   // The run going on now: where it began (a message sent after that is "not read yet" until the
   // agent reads it) and whether someone pressed Stop.
   const run = $derived(pending?.picked ? runNow(allEvents, pending.id) : { start: null, stopping: false });
+  const canStop = $derived(
+    !!pending?.picked && !!run.start && canStopRun(board.me, item.list_id, board.accounts[pending.id]),
+  );
   let stopSent = $state<string | null>(null); // the run a Stop of ours is on its way to
   const stopping = $derived(run.stopping || (!!run.start && stopSent === run.start));
   async function stop() {
+    if (!canStop || stopping) return;
     stopSent = run.start;
     if (!(await board.stopRun(item.id))) stopSent = null;
   }
@@ -567,7 +572,7 @@
             <strong>{board.accountName(pending.id) ?? 'The agent'}</strong>
             {stopping ? 'is stopping…' : liveApproval && !liveApproval.decided ? 'is waiting for approval…' : 'is typing…'}
           </span>
-          {#if pending.picked && run.start}
+          {#if canStop}
             <button class="stop" data-stop-run disabled={stopping}
               title={stopping ? 'Stop was sent; waiting for the agent to end its run' : 'Stop what the agent is doing on this task'}
               onclick={stop}>
@@ -577,7 +582,7 @@
         </div>
         {#if liveApproval}
           {#key `${item.id}:${liveApproval.request_id}`}
-            <InlineApprovalCard itemId={item.id} approval={liveApproval} />
+            <InlineApprovalCard itemId={item.id} listId={item.list_id} approval={liveApproval} />
           {/key}
         {/if}
         {#if liveLines.length}<LiveActivity lines={liveLines} />{/if}

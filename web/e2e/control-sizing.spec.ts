@@ -217,12 +217,14 @@ test.describe('Touch / coarse pointer (390x844 phone)', () => {
     }
 
     // List view
-    await page.getByRole('button', { name: 'List', exact: true }).tap();
+    await page.getByRole('button', { name: 'Layout' }).tap();
+    await page.getByRole('menuitemradio', { name: 'List' }).tap();
     await expect(page.locator(`.row[data-item="${itemId}"] button.card-more`)).toBeVisible();
     expect.soft(await findSmallControls(page, 44), 'List view touch controls').toEqual([]);
 
     // Table view
-    await page.getByRole('button', { name: 'Table', exact: true }).tap();
+    await page.getByRole('button', { name: 'Layout' }).tap();
+    await page.getByRole('menuitemradio', { name: 'Table' }).tap();
     await expect(page.locator(`.t-row[data-item="${itemId}"] button.card-more`)).toBeVisible();
     expect.soft(await findSmallControls(page, 44), 'Table view touch controls').toEqual([]);
 

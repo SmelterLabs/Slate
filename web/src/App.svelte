@@ -24,6 +24,7 @@
   import { checkForNewBuild } from './lib/freshness';
   import { updates } from './lib/updates.svelte';
   import UpdateButton from './components/UpdateButton.svelte';
+  import UpdateDialog from './components/UpdateDialog.svelte';
   import { takeInvitation } from './lib/collaboration';
   import { takeShare } from './lib/share';
   import { share } from './lib/share.svelte';
@@ -460,7 +461,7 @@
 <svelte:window onkeydown={onKey} onmousemove={wake} />
 
 {#if invitation !== null || !board.token}
-  <TokenScreen {invitation} />
+  <TokenScreen {invitation} oncancel={() => (invitation = null)} />
 {:else}
   <div class="shell" class:nav-open={navOpen} class:selecting={board.selected.size > 0} class:kiosk class:no-cursor={kiosk && !cursor}>
     {#if kiosk}
@@ -567,6 +568,9 @@
     {/if}
     {#if board.shareTarget}
       <ShareDialog kind={board.shareTarget.kind} id={board.shareTarget.id} />
+    {/if}
+    {#if !kiosk && updates.dialogOpen && board.canManage}
+      <UpdateDialog />
     {/if}
     {#if !kiosk}<AiReceipt />{/if}
     {#if board.toast}

@@ -48,19 +48,50 @@
 
   // --- the tree -------------------------------------------------------------------------------
 
+  type SearchState = 'idle' | 'loading' | 'ready' | 'error';
   let filter = $state('');
   let hits = $state<DocSummary[] | null>(null);
+  let searchState = $state<SearchState>('idle');
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function runDocSearch(q: string) {
+    searchState = 'loading';
+    void docs.search(q, 30).then(
+      (r) => {
+        if (filter.trim() === q) {
+          hits = r;
+          searchState = 'ready';
+        }
+      },
+      () => {
+        if (filter.trim() === q) {
+          hits = null;
+          searchState = 'error';
+        }
+      },
+    );
+  }
+
+  function retryDocSearch() {
+    const q = filter.trim();
+    if (q.length < 2) return;
+    clearTimeout(searchTimer);
+    runDocSearch(q);
+  }
+
   $effect(() => {
     const q = filter.trim();
     clearTimeout(searchTimer);
     if (q.length < 2) {
       hits = null;
+      searchState = 'idle';
       return;
     }
+    searchState = 'loading';
     searchTimer = setTimeout(() => {
-      void docs.search(q, 30).then((r) => (filter.trim() === q ? (hits = r) : null), () => {});
+      runDocSearch(q);
     }, 180);
+    return () => clearTimeout(searchTimer);
   });
 
   // --- filters and sort (kept per device) --------------------------------------------------
@@ -306,6 +337,16 @@
     {/if}
 
     {#if filter.trim()}
+      {#if searchState === 'loading'}
+        <div class="docs-search-status muted small" role="status" aria-live="polite" data-docs-search-status="loading">
+          Searching pages and files...
+        </div>
+      {:else if searchState === 'error'}
+        <div class="docs-search-status is-error small" role="alert" data-docs-search-status="error">
+          <span>Full-text search unavailable. Showing title matches.</span>
+          <button type="button" class="link small" onclick={retryDocSearch}>Retry</button>
+        </div>
+      {/if}
       <ul class="docs-hits">
         {#each hits ?? docs.list.filter((d) => d.title.toLowerCase().includes(filter.trim().toLowerCase())) as h (h.id)}
           <li>
@@ -315,7 +356,9 @@
             </a>
           </li>
         {:else}
-          <li class="muted pad">No page or file matches.</li>
+          {#if searchState !== 'loading'}
+            <li class="muted pad">No page or file matches.</li>
+          {/if}
         {/each}
       </ul>
     {:else}

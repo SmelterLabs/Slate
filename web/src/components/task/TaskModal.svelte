@@ -1200,6 +1200,9 @@
     position: relative;
   }
   .prop-dates :global(.datepick-value) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
     border: 0;
     background: transparent;
     padding: 2px 4px;
@@ -1250,11 +1253,18 @@
   }
   .prop-tags :global(.tag-editor .tiny) {
     width: 54px;
+    min-height: 24px;
     padding: 2px 6px;
     font-size: 12px;
   }
   .prop-tags :global(.tag-editor .tiny:focus) {
     width: 96px;
+  }
+  @media (pointer: coarse) {
+    .prop-dates :global(.datepick-value),
+    .prop-tags :global(.tag-editor .tiny) {
+      min-height: 44px;
+    }
   }
   .refs-toggle {
     margin-left: auto;

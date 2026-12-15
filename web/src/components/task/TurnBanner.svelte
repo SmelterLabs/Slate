@@ -125,11 +125,13 @@
       {#if several}
         <button class="primary" data-send-answers disabled={!ready || sending} onclick={sendAnswers}>Send answers</button>
       {:else if wait.structured}
+        {@const answeringOption = wait.commentId ? task.answering?.[wait.commentId] : undefined}
         {#each wait.questions[0]?.options ?? [] as option}
           <button
             class="primary"
             data-answer-option={option}
-            onclick={() => wait.commentId && void task.answer(wait.commentId, option)}>{option}</button
+            disabled={!!answeringOption}
+            onclick={() => wait.commentId && void task.answer(wait.commentId, option)}>{#if answeringOption === option}<span class="ans-spin" aria-hidden="true"></span>{/if}{option}</button
           >
         {/each}
       {/if}
@@ -275,5 +277,23 @@
   }
   .wq-actions button {
     min-height: 28px;
+  }
+  .wq-actions button[data-answer-option] {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .ans-spin {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 2px solid currentColor;
+    border-top-color: transparent;
+    animation: ans-spin 0.7s linear infinite;
+  }
+  @keyframes ans-spin {
+    to {
+      transform: rotate(360deg);
+    }
   }
 </style>

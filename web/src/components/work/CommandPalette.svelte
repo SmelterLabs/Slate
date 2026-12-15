@@ -316,24 +316,52 @@
 
   // One search: once two or more plain characters (or a #ID) are typed, the server searches
   // task IDs, titles, descriptions, comments, closed/archived cards, docs & files, and chat.
-  let remote = $state<{ key: string; hits: SearchHit[] }>({ key: '', hits: [] });
+  type RemoteStatus = 'idle' | 'loading' | 'ready' | 'error';
+  let remote = $state<{ key: string; hits: SearchHit[]; status: RemoteStatus; error: string | null }>({
+    key: '',
+    hits: [],
+    status: 'idle',
+    error: null,
+  });
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   const remoteKey = $derived(`${query.trim()}|${JSON.stringify(activeFilters)}`);
+
+  function runRemoteSearch(q: string, filters: SearchFilters, key: string) {
+    remote = { key, hits: [], status: 'loading', error: null };
+    void searchAll(q, filters, 30).then(
+      (hits) => {
+        if (remoteKey === key) remote = { key, hits, status: 'ready', error: null };
+      },
+      (e: unknown) => {
+        if (remoteKey === key) {
+          const msg = e instanceof Error && e.message && e.message !== 'Failed to fetch' ? e.message : 'Could not reach the workspace search service.';
+          remote = { key, hits: [], status: 'error', error: msg };
+        }
+      },
+    );
+  }
+
+  function retryRemoteSearch() {
+    const q = query.trim();
+    if (!shouldSearch(q)) return;
+    clearTimeout(searchTimer);
+    runRemoteSearch(q, activeFilters, remoteKey);
+  }
+
   $effect(() => {
     const q = query.trim();
     const filters = activeFilters;
     const key = remoteKey;
     clearTimeout(searchTimer);
     if (!shouldSearch(q)) {
-      remote = { key: '', hits: [] };
+      remote = { key: '', hits: [], status: 'idle', error: null };
       return;
     }
+    remote = { key, hits: [], status: 'loading', error: null };
     searchTimer = setTimeout(() => {
-      void searchAll(q, filters, 30).then(
-        (hits) => (remoteKey === key ? (remote = { key, hits }) : null),
-        () => {},
-      );
+      runRemoteSearch(q, filters, key);
     }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(searchTimer);
   });
 
   const byId = $derived(new Map([...commands, ...places, ...pages, ...tasks].map((c) => [`${c.kind}:${c.id}`, c])));
@@ -406,16 +434,17 @@
 
   $effect(() => {
     void remoteKey;
-    cursor = 0;
+    cursor = hits.length === 0 && (remote.status === 'loading' || remote.status === 'error') ? -1 : 0;
   });
   $effect(() => {
     input?.focus();
   });
   $effect(() => {
-    listEl?.querySelector(`[data-index="${cursor}"]`)?.scrollIntoView({ block: 'nearest' });
+    if (cursor >= 0) listEl?.querySelector(`[data-index="${cursor}"]`)?.scrollIntoView({ block: 'nearest' });
   });
 
   function run(i: number) {
+    if (i < 0) return;
     if (i === createAt && create) {
       const q = query.trim();
       onclose();
@@ -444,13 +473,15 @@
   function onkey(e: KeyboardEvent) {
     if (e.key === 'ArrowDown' || (e.key === 'n' && e.ctrlKey)) {
       e.preventDefault();
-      cursor = (cursor + 1) % Math.max(1, total);
+      if (!total) return;
+      cursor = cursor < 0 ? 0 : (cursor + 1) % total;
     } else if (e.key === 'ArrowUp' || (e.key === 'p' && e.ctrlKey)) {
       e.preventDefault();
-      cursor = (cursor - 1 + total) % Math.max(1, total);
+      if (!total) return;
+      cursor = cursor < 0 ? total - 1 : (cursor - 1 + total) % total;
     } else if (e.key === 'Enter') {
       e.preventDefault();
-      run(cursor);
+      if (cursor >= 0) run(cursor);
     }
   }
 
@@ -479,7 +510,7 @@
       role="combobox"
       aria-expanded="true"
       aria-controls="palette-results"
-      aria-activedescendant="palette-{cursor}"
+      aria-activedescendant={cursor >= 0 ? `palette-${cursor}` : undefined}
       aria-label="Search tasks, docs, chat, lists and commands"
       placeholder="Search tasks, comments, docs, chat, or #ID…   > commands"
       autocomplete="off"
@@ -661,6 +692,16 @@
         </button>
       {/each}
     {/each}
+    {#if remote.key === remoteKey && remote.status === 'loading'}
+      <div class="palette-status muted small" role="status" aria-live="polite" data-search-status="loading">
+        Searching workspace...
+      </div>
+    {:else if remote.key === remoteKey && remote.status === 'error'}
+      <div class="palette-status is-error small" role="alert" data-search-status="error">
+        <span>Search unavailable. {remote.error}</span>
+        <button type="button" class="link small" onclick={retryRemoteSearch}>Retry</button>
+      </div>
+    {/if}
     {#if create}
       <button
         class="palette-row create"
@@ -685,7 +726,7 @@
         </span>
       </button>
     {/if}
-    {#if !total}
+    {#if !total && remote.status !== 'loading' && remote.status !== 'error'}
       <p class="muted small pad-row">No matches.</p>
     {/if}
   </div>

@@ -107,6 +107,7 @@ export class BoardStream extends BoardLoad {
     this.#stop();
     this.runRequested = {};
     agents.resetRoster();
+    liveActivity.reset();
   }
 
   // --- lifecycle ----------------------------------------------------------------------------
@@ -259,6 +260,7 @@ export class BoardStream extends BoardLoad {
         if (this.ready) {
           this.#backoff = 1000;
           void agents.refreshRoster((what, e) => this.loadFailed(what, e));
+          if (this.openId) void liveActivity.load(this.openId);
         }
         resolve(true);
       };
@@ -423,6 +425,12 @@ export class BoardStream extends BoardLoad {
     if (ev.item_id && ev.type === 'item.reported' && ev.item_id in this.runRequested) {
       const state = (ev.after as { state?: string } | null)?.state;
       if (state && state !== 'idle') delete this.runRequested[ev.item_id];
+    }
+    if (ev.type === 'item.approval_decided') {
+      const actorHandle =
+        this.accounts[ev.actor_id]?.handle ??
+        (ev.actor_id === this.me?.account.id ? this.me.account.handle : null);
+      liveActivity.onApprovalDecided(ev, actorHandle);
     }
     const before = ev.item_id ? this.items[ev.item_id] : undefined;
     const parentBefore = before?.parent_id;

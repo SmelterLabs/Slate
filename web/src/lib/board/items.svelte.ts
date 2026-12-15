@@ -47,6 +47,34 @@ export class BoardItems extends BoardStream {
     }
   }
 
+  /** Dismiss an agent's "Ready for review" or blocked flag at once; put it back if Slate refuses. */
+  async clearAgentFlag(id: string): Promise<boolean> {
+    const item = this.items[id];
+    const before = item?.agent ? ($state.snapshot(item.agent) as Item['agent']) : null;
+    const token = before ? Symbol() : null;
+    if (item && token) {
+      this.#clearingAgent.set(id, token);
+      item.agent = null;
+      this.sync(id);
+    }
+    try {
+      await post(`/items/${id}/report`, { state: 'idle', comment: false });
+      if (token && this.#clearingAgent.get(id) === token) this.#clearingAgent.delete(id);
+      void this.refreshDetail();
+      return true;
+    } catch (e) {
+      if (token && this.#clearingAgent.get(id) === token) {
+        this.#clearingAgent.delete(id);
+        if (this.items[id] === item && this.items[id].agent === null) {
+          this.items[id].agent = before;
+          this.sync(id);
+        }
+      }
+      this.flash(e instanceof Error ? e.message : String(e));
+      return false;
+    }
+  }
+
   /**
    * Quick add: exactly one POST /items; the card itself arrives via the stream. `extra` carries
    * what the column it was typed into implies (its due day, status, priority…); what the text
@@ -251,6 +279,8 @@ export class BoardItems extends BoardStream {
   #aiReceiptUndo: { itemId: string; entry: { label: string; run: () => Promise<unknown> } } | null = null;
   /** The item as it was before an optimistic local edit, so the revert sees the old values. */
   #pre = new Map<string, Item>();
+  /** In-flight optimistic agent-flag clears, keyed by item id so stale failures cannot clobber newer state. */
+  #clearingAgent = new Map<string, symbol>();
   /** How many changes can be undone (shown in the shortcuts sheet and the palette). */
   undoDepth = $state(0);
 
@@ -322,6 +352,7 @@ export class BoardItems extends BoardStream {
     this.#undo = [];
     this.#aiReceiptUndo = null;
     this.#pre.clear();
+    this.#clearingAgent.clear();
     this.undoDepth = 0;
     super.signOut();
   }

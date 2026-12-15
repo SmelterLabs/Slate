@@ -4,9 +4,9 @@
 // detail is read again; a refused one shows Slate's reason. Only `fetch` and `EventSource` are
 // faked (board/testkit.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { item } from './fixtures';
+import { ev, item } from './fixtures';
 import type { Attachment, Comment } from './types';
-import { calls, deferred, freshBoard, requests, routes, settle, startLive, tearDown, writes, type Board } from './board/testkit';
+import { FakeEventSource, calls, deferred, freshBoard, requests, routes, settle, startLive, tearDown, writes, type Board } from './board/testkit';
 
 let board: Board;
 let task: (typeof import('./task.svelte'))['task'];
@@ -61,6 +61,159 @@ describe('writes', () => {
     expect(writes().at(-1)).toEqual({ method: 'POST', path: '/items/I1/report', body: { state: 'idle', comment: false } });
   });
 
+  it('deduplicates concurrent answer calls for the same comment and clears in-flight state on completion', async () => {
+    const first = deferred<unknown>();
+    let posts = 0;
+    routes.set('POST /comments/C1/answer', () => {
+      posts += 1;
+      return first.promise;
+    });
+    const p1 = task.answer('C1', 'Staging');
+    expect(task.isAnswering('C1')).toBe(true);
+    expect(task.answering.C1).toBe('Staging');
+
+    // Second concurrent call (same or different option) is ignored without a second POST.
+    const p2 = task.answer('C1', 'Production');
+    expect(await p2).toBe(false);
+    expect(posts).toBe(1);
+
+    first.resolve({ id: 'C2' });
+    expect(await p1).toBe(true);
+    expect(task.isAnswering('C1')).toBe(false);
+    expect(task.answering.C1).toBeUndefined();
+    expect(board.toast).toBeNull();
+  });
+
+  it('re-enables answering for a comment after a failed answer POST so the user can retry', async () => {
+    let posts = 0;
+    routes.set('POST /comments/C1/answer', () => {
+      posts += 1;
+      return posts === 1 ? { status: 500, body: { detail: 'Temporary error' } } : { id: 'C2' };
+    });
+    expect(await task.answer('C1', 'Staging')).toBe(false);
+    expect(task.isAnswering('C1')).toBe(false);
+    expect(board.toast).toBe('Temporary error');
+
+    expect(await task.answer('C1', 'Staging')).toBe(true);
+    expect(posts).toBe(2);
+    expect(task.isAnswering('C1')).toBe(false);
+  });
+
+  const seedItem = async (over: Parameters<typeof item>[0]) => {
+    const it = item(over);
+    routes.set('/items', () => [it]);
+    await board.refetchItems([it.id]);
+  };
+
+  it('clearing an agent flag optimistically clears agent and updates needs counts in one tick without touching other attention fields', async () => {
+    await seedItem({
+      agent: { state: 'review', by: 'A_agent', at: '2026-10-29T10:00:00Z', note: 'Ready' },
+      stalled: true,
+    });
+    expect(board.needsMe).toHaveLength(1);
+    expect(board.needsMe[0].need).toBe('review');
+    expect(board.needsTotal).toBe(1);
+    expect(board.needsIn('L1')).toEqual({ n: 1, top: 'review' });
+
+    const answer = deferred<unknown>();
+    routes.set('POST /items/I1/report', () => answer.promise);
+    const revBefore = board.rev;
+    const beforeReads = detailReads();
+
+    const pending = task.clearAgentFlag('I1');
+    expect(board.items.I1.agent).toBeNull();
+    expect(board.items.I1.stalled).toBe(true);
+    expect(board.rev).toBeGreaterThan(revBefore);
+    expect(board.needsMe[0]?.need).toBe('stalled');
+    expect(board.needsIn('L1')).toEqual({ n: 1, top: 'stalled' });
+
+    answer.resolve({});
+    expect(await pending).toBe(true);
+    expect(writes().at(-1)).toEqual({ method: 'POST', path: '/items/I1/report', body: { state: 'idle', comment: false } });
+    await settle();
+    expect(detailReads()).toBe(beforeReads + 1);
+  });
+
+  it('clearing an agent flag rolls back and flashes on failure without refreshing detail', async () => {
+    const flag = { state: 'review' as const, by: 'A_agent', at: '2026-10-29T10:00:00Z', note: 'Check this' };
+    await seedItem({ agent: flag });
+    expect(board.needsMe).toHaveLength(1);
+    expect(board.needsTotal).toBe(1);
+    expect(board.needsIn('L1')).toEqual({ n: 1, top: 'review' });
+
+    const answer = deferred<unknown>();
+    routes.set('POST /items/I1/report', () => answer.promise);
+    const beforeReads = detailReads();
+
+    const pending = task.clearAgentFlag('I1');
+    expect(board.items.I1.agent).toBeNull();
+    expect(board.needsMe).toHaveLength(0);
+    expect(board.needsTotal).toBe(0);
+    expect(board.needsIn('L1')).toBeUndefined();
+
+    answer.resolve({ status: 500, body: { detail: 'Report failed' } });
+    expect(await pending).toBe(false);
+    expect(board.toast).toBe('Report failed');
+    expect(board.items.I1.agent).toEqual(flag);
+    expect(board.needsMe).toHaveLength(1);
+    expect(board.needsTotal).toBe(1);
+    expect(board.needsIn('L1')).toEqual({ n: 1, top: 'review' });
+    await settle();
+    expect(detailReads()).toBe(beforeReads);
+  });
+
+  it('does not overwrite a newer server agent update when an in-flight clearAgentFlag fails', async () => {
+    const oldFlag = { state: 'review' as const, by: 'A_agent', at: '2026-10-29T10:00:00Z', note: 'Old review' };
+    await seedItem({ agent: oldFlag });
+
+    const answer = deferred<unknown>();
+    routes.set('POST /items/I1/report', () => answer.promise);
+    const pending = task.clearAgentFlag('I1');
+    expect(board.items.I1.agent).toBeNull();
+
+    // A newer agent turn arrives via SSE while the clear request is in-flight.
+    FakeEventSource.last.emit(
+      ev({
+        type: 'item.reported',
+        item_id: 'I1',
+        actor_id: 'A_agent',
+        at: '2026-10-29T10:05:00Z',
+        after: { state: 'blocked', note: 'Need credentials' },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(1);
+    expect(board.items.I1.agent?.state).toBe('blocked');
+    expect(board.needsMe[0]?.need).toBe('blocked');
+
+    answer.resolve({ status: 500, body: { detail: 'Network error' } });
+    expect(await pending).toBe(false);
+    expect(board.toast).toBe('Network error');
+    expect(board.items.I1.agent).toMatchObject({ state: 'blocked', note: 'Need credentials' });
+    expect(board.needsMe[0]?.need).toBe('blocked');
+  });
+
+  it('re-enters needsMe when a new agent turn reports after a successful clearAgentFlag', async () => {
+    await seedItem({ agent: { state: 'review', by: 'A_agent', at: '2026-10-29T10:00:00Z', note: 'First pass' } });
+    routes.set('POST /items/I1/report', () => ({}));
+    expect(await task.clearAgentFlag('I1')).toBe(true);
+    expect(board.needsMe).toHaveLength(0);
+    expect(board.needsTotal).toBe(0);
+
+    FakeEventSource.last.emit(
+      ev({
+        type: 'item.reported',
+        item_id: 'I1',
+        actor_id: 'A_agent',
+        at: '2026-10-29T10:10:00Z',
+        after: { state: 'review', note: 'Second pass' },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(1);
+    expect(board.items.I1.agent).toMatchObject({ state: 'review', note: 'Second pass' });
+    expect(board.needsMe).toHaveLength(1);
+    expect(board.needsTotal).toBe(1);
+  });
+
   it('each checklist and watcher write goes to its own route', async () => {
     const from = writes().length; // opening the task marked it read
     await task.addChecklist('I1', 'Before leaving', ['Lock door']);
@@ -101,6 +254,29 @@ describe('writes', () => {
     await task.react(c, '👍');
     expect(writes().at(-1)).toMatchObject({ method: 'DELETE', path: `/comments/C1/reactions/${encodeURIComponent('👍')}` });
     expect(c.reactions).toEqual([]);
+  });
+
+  it('a refused reaction reverts the chip, flashes the reason, and reads nothing again', async () => {
+    const c = { id: 'C1', reactions: [] } as unknown as Comment;
+    const before = detailReads();
+    routes.set('POST /comments/C1/reactions', () => ({ status: 503, body: { detail: 'Reactions unavailable' } }));
+    await task.react(c, '👍');
+    expect(c.reactions).toEqual([]);
+    expect(board.toast).toBe('Reactions unavailable');
+    await settle();
+    expect(detailReads()).toBe(before);
+
+    const existing = [{ emoji: '👍', account_ids: ['A_alex'] }];
+    c.reactions = existing;
+    routes.set(`DELETE /comments/C1/reactions/${encodeURIComponent('👍')}`, () => ({
+      status: 503,
+      body: { detail: 'Could not remove reaction' },
+    }));
+    await task.react(c, '👍');
+    expect(c.reactions).toEqual(existing);
+    expect(board.toast).toBe('Could not remove reaction');
+    await settle();
+    expect(detailReads()).toBe(before);
   });
 });
 

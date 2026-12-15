@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import { api, get, post } from '../lib/api';
   import { shortDate } from '../lib/format';
   import { board } from '../lib/store.svelte';
@@ -20,26 +20,30 @@
   let link = $state('');
   /** Who the shown link is for: the new guest, or an existing row's guest (another device). */
   let linkFor = $state('');
+  let linkInput = $state<HTMLInputElement | null>(null);
   let busy = $state(false);
   let error = $state('');
   let copied = $state(false);
+  let copyHint = $state('');
+  let confirmingRevokeId = $state<string | null>(null);
   let generation = 0;
   async function load() {
     const gen = ++generation;
     try { const rows = await get<Invite[]>(`/invitations?section_id=${sectionId}`); if (gen === generation) invitations = rows; }
     catch (e) { if (gen === generation) error = String(e); }
   }
-  $effect(() => { void sectionId; link = ''; void load(); });
+  $effect(() => { void sectionId; link = ''; copyHint = ''; confirmingRevokeId = null; void load(); });
   const off = board.onEvent(ev => { if (ev.type.startsWith('invitation.') || ev.type === 'session.extended' || ev.type === 'token.revoked') void load(); });
   onDestroy(() => { generation++; off(); });
   function show(secret: string, who: string) {
     link = `${location.origin}${location.pathname}#/invite?secret=${encodeURIComponent(secret)}`;
     linkFor = who;
     copied = false;
+    copyHint = '';
   }
   async function issue() {
     if (busy) return;
-    busy = true; error = ''; link = '';
+    busy = true; error = ''; link = ''; copyHint = '';
     try {
       const result = await post<{ secret: string }>('/invitations', { section_id: sectionId, handle, display_name: name, role: 'guest', level: 'edit' });
       show(result.secret, name);
@@ -49,8 +53,8 @@
   }
   async function revoke(id: string) {
     if (busy) return;
-    busy = true;
-    try { await api('DELETE', `/invitations/${id}`); link = ''; await load(); }
+    busy = true; error = '';
+    try { await api('DELETE', `/invitations/${id}`); link = ''; confirmingRevokeId = null; await load(); }
     catch (e) { error = String(e); }
     finally { busy = false; }
   }
@@ -66,17 +70,35 @@
   }
   async function reissue(invitation: Invite) {
     if (busy) return;
-    busy = true; error = ''; link = '';
+    busy = true; error = ''; link = ''; copyHint = ''; confirmingRevokeId = null;
     try {
       const result = await post<{ secret: string }>(`/invitations/${invitation.id}/reissue`);
       show(result.secret, guestName(invitation));
+      await tick();
+      linkInput?.focus();
+      linkInput?.select();
+      try {
+        if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+        await navigator.clipboard.writeText(link);
+        copied = true;
+      } catch {
+        copied = false;
+        copyHint = 'Could not copy automatically. Select and copy the link above.';
+      }
       await load();
     } catch (e) { error = String(e); }
     finally { busy = false; }
   }
   async function copy() {
-    try { await navigator.clipboard.writeText(link); copied = true; }
-    catch { error = 'Clipboard unavailable. Select and copy the link below.'; }
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+      await navigator.clipboard.writeText(link);
+      copied = true;
+      copyHint = '';
+    } catch {
+      copied = false;
+      copyHint = 'Clipboard unavailable. Select and copy the link above.';
+    }
   }
   const guestName = (invitation: Invite) => board.accounts[invitation.account_id]?.display_name ?? invitation.account_id;
   function status(invitation: Invite): string {
@@ -97,14 +119,29 @@
   {#if !isPrivate}<p>Make this section private above before inviting.</p>{/if}
   <form onsubmit={(e) => { e.preventDefault(); void issue(); }}>
     <label>Guest name<input aria-label="Guest name" bind:value={name} required maxlength="100" /></label>
-    <label>Guest handle<input aria-label="Guest handle" bind:value={handle} required pattern="[a-z][a-z0-9_-]*" maxlength="40" placeholder="guest" /></label>
+    <label>
+      Guest handle
+      <input
+        aria-label="Guest handle"
+        aria-describedby="guest-handle-hint"
+        bind:value={handle}
+        required
+        pattern="[a-z][a-z0-9_-]+"
+        title="2 to 32 characters: start with a lowercase letter, then use lowercase letters, numbers, hyphens, or underscores."
+        minlength="2"
+        maxlength="32"
+        placeholder="guest"
+      />
+      <span id="guest-handle-hint" class="muted small">2–32 characters: lowercase letters, numbers, hyphens, or underscores (start with a letter).</span>
+    </label>
     <button class="primary" disabled={busy || !isPrivate}>Create invitation link</button>
   </form>
   {#if error}<p role="alert" class="error">{error}</p>{/if}
   {#if link}
     <p class="small">Link for {linkFor}: single use · expires in 7 days · shown only here. Copy and send it privately yourself.</p>
-    <input aria-label="Invitation link" readonly value={link} onclick={(e) => e.currentTarget.select()} />
-    <button class="chip-btn" onclick={copy}>{copied ? 'Copied' : 'Copy invitation link'}</button>
+    <input bind:this={linkInput} aria-label="Invitation link" readonly value={link} onclick={(e) => e.currentTarget.select()} />
+    <button type="button" class="chip-btn" onclick={copy}>{copied ? 'Copied' : 'Copy invitation link'}</button>
+    {#if copyHint}<p class="muted small">{copyHint}</p>{/if}
     <p class="muted small">Tell them to open it in Safari or Chrome, not inside the messaging app, and that each device (phone, laptop, installed app) needs its own link: use <b>Copy a link for another device</b> below.</p>
   {/if}
   <p class="muted small">Accepted links sign in that browser for 30 days; <b>Extend 30 days</b> pushes the end out from today, and both of you are told three days before it ends. A signed-out guest needs a fresh link. Cancel revokes that link and its session. To end all project access, also remove the person's share above.</p>
@@ -112,9 +149,18 @@
     <div class="invite-row" data-testid="invite-row">
       <span class="small">{guestName(invitation)} · {status(invitation)}</span>
       <span class="invite-actions">
-        {#if live(invitation)}<button class="chip-btn" disabled={busy} onclick={() => extend(invitation.id)}>Extend 30 days</button>{/if}
-        {#if !invitation.revoked_at}<button class="chip-btn" disabled={busy} onclick={() => reissue(invitation)}>Copy a link for another device</button>{/if}
-        {#if !invitation.revoked_at}<button class="chip-btn" disabled={busy} onclick={() => revoke(invitation.id)}>Cancel invitation / session</button>{/if}
+        {#if live(invitation)}<button type="button" class="chip-btn" disabled={busy} onclick={() => extend(invitation.id)}>Extend 30 days</button>{/if}
+        {#if !invitation.revoked_at}<button type="button" class="chip-btn" disabled={busy} onclick={() => reissue(invitation)}>Copy a link for another device</button>{/if}
+        {#if !invitation.revoked_at}
+          {#if confirmingRevokeId === invitation.id}
+            <span class="invite-confirm">
+              <button type="button" class="chip-btn danger" disabled={busy} onclick={() => revoke(invitation.id)}>Confirm cancel</button>
+              <button type="button" class="chip-btn" disabled={busy} onclick={() => (confirmingRevokeId = null)}>Keep</button>
+            </span>
+          {:else}
+            <button type="button" class="chip-btn" disabled={busy} onclick={() => (confirmingRevokeId = invitation.id)}>Cancel invitation / session</button>
+          {/if}
+        {/if}
       </span>
     </div>
   {/each}
@@ -126,4 +172,6 @@
   input { width: 100%; box-sizing: border-box; }
   .invite-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 0; }
   .invite-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+  .invite-confirm { display: inline-flex; gap: 6px; }
+  .chip-btn.danger { color: var(--danger-ink); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
 </style>
