@@ -44,7 +44,7 @@
 </script>
 
 <div class="picker-scrim clear" role="presentation" onclick={onclose}></div>
-<form class="doc-newtask" style="left:{x}px;top:{y}px" onsubmit={submit}>
+<form class="doc-newtask" data-surface="float" style="left:{x}px;top:{y}px" onsubmit={submit}>
   <label>
     <span>New task</span>
     <input

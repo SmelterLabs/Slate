@@ -36,7 +36,7 @@
     }}>⋯</button
   >
   {#if open}
-    <div class="menu-pop" role="menu" use:popover={{ close: () => (open = false), trigger, root, outside: 'click' }}>
+    <div class="menu-pop" data-surface="float" role="menu" use:popover={{ close: () => (open = false), trigger, root, outside: 'click' }}>
       {#each entries as entry (entry.label)}
         <button
           role="menuitem"

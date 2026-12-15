@@ -110,7 +110,7 @@
 </script>
 
 <button class="drawer-scrim" aria-label="Close" tabindex="-1" onclick={close}></button>
-<div class="settings share-dialog" role="dialog" aria-label="Share {target?.name ?? kind}" aria-modal="true" use:trapFocus={{ onescape: close }}>
+<div class="settings share-dialog" data-surface="modal" role="dialog" aria-label="Share {target?.name ?? kind}" aria-modal="true" use:trapFocus={{ onescape: close }}>
   <div class="drawer-top">
     <h2><Icon name="share" size={16} /> Share {target?.name ?? ''}</h2>
     <button class="icon" aria-label="Close" onclick={close}>✕</button>

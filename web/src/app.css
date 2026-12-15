@@ -1018,7 +1018,7 @@ a.nav-heading.active {
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
-  background: var(--panel);
+  background: var(--raised);
   border: 1px solid var(--accent);
   border-radius: var(--radius);
   box-shadow: var(--shadow-pop);
@@ -1314,7 +1314,7 @@ a.nav-heading.active {
 .nav-heading .nav-actions {
   position: absolute;
   right: 4px;
-  background: var(--panel);
+  background: var(--raised);
   border-radius: 4px;
 }
 /* A section's pages sit under its lists, slightly quieter; the emoji icon matches the icon width. */
@@ -1451,7 +1451,7 @@ a.nav-heading.active {
   width: min(560px, calc(100vw - 16px));
   max-height: 84vh;
   overflow-y: auto;
-  background: var(--panel);
+  background: var(--raised);
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 14px 18px 18px;
@@ -1547,7 +1547,15 @@ a.nav-heading.active {
   color: var(--muted);
 }
 .datepick-pop,
-.picker-pop,
+.picker-pop {
+  margin-top: 6px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--raised);
+  display: grid;
+  gap: 8px;
+}
 .rule-editor {
   margin-top: 6px;
   padding: 8px;
@@ -1586,7 +1594,7 @@ a.nav-heading.active {
   margin: 2px 0 0;
   padding: 4px;
   list-style: none;
-  background: var(--panel);
+  background: var(--raised);
   border: 1px solid var(--line);
   border-radius: 8px;
   box-shadow: var(--shadow-pop);

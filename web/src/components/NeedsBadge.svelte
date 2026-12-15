@@ -45,6 +45,7 @@
         <!-- svelte-ignore a11y_click_events_have_key_events -->
         <div
           class="nb-pop"
+          data-surface="float"
           role="dialog"
           tabindex="-1"
           aria-label="Needs you"

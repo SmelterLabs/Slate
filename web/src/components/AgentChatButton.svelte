@@ -33,7 +33,7 @@
       <span>Agents</span>
       {#if agents.unread}<span class="agent-chat-badge" aria-hidden="true">{badge(agents.unread)}</span>{/if}
     {/snippet}
-    <nav class="menu agent-chat-menu" aria-label="Agents to chat with">
+    <nav class="menu agent-chat-menu" data-surface="float" aria-label="Agents to chat with">
       <p class="agent-chat-hint muted small">Ask a question or ask for something in Slate. No card needed.</p>
       {#each agents.chats as c (c.key)}
         <a

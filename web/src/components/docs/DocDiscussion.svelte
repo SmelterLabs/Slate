@@ -215,7 +215,7 @@
     </div>
     <div class="dd-compose">
       {#if picker.open}
-        <ul class="dd-people" role="listbox">
+        <ul class="dd-people" data-surface="float" role="listbox">
           {#each picker.people as a, i (a.id)}
             <li><button role="option" aria-selected={i === picker.active} class:active={i === picker.active} onmousedown={(e) => e.preventDefault()} onclick={() => pickPerson(a)}>@{a.handle} <span class="muted">{a.display_name}</span></button></li>
           {/each}

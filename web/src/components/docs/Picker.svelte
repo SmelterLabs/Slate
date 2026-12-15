@@ -82,7 +82,7 @@
 </script>
 
 <div class="picker-scrim" role="presentation" onclick={onclose}></div>
-<div class="picker" role="dialog" aria-modal="true" aria-label={title} use:trapFocus={{ onescape: onclose }}>
+<div class="picker" data-surface="modal" role="dialog" aria-modal="true" aria-label={title} use:trapFocus={{ onescape: onclose }}>
   <header>{title}</header>
   <input bind:this={input} bind:value={query} {placeholder} aria-label={placeholder} onkeydown={keys} />
   <div class="doc-picker-list" role="listbox">

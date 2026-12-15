@@ -85,7 +85,7 @@
     <span class="n">{watchers.length || ''}</span>
   </button>
   {#if open}
-    <div class="watch-pop" role="group" aria-label="Watchers">
+    <div class="watch-pop" data-surface="float" role="group" aria-label="Watchers">
       <div class="wp-head">
         <strong>Watchers</strong>
         <button class={watching ? 'secondary' : 'primary'} data-watch-me onclick={() => void task.watch(itemId, !watching)}>
@@ -161,7 +161,7 @@
     padding: 10px;
     border: 1px solid var(--line);
     border-radius: 8px;
-    background: var(--panel);
+    background: var(--raised);
     box-shadow: var(--shadow-pop);
     display: grid;
     gap: 8px;

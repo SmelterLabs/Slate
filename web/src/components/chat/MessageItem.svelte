@@ -276,7 +276,7 @@
   </div>
 
   {#if !pending && !m.deleted_at && !editing}
-    <div class="chat-tools" role="toolbar" aria-label="Message actions">
+    <div class="chat-tools" data-surface="float" role="toolbar" aria-label="Message actions">
       {#each QUICK_REACTIONS.slice(0, 3) as e (e)}
         <button class="chat-tool" title="React {e}" aria-label="React {e}" onclick={() => chat.react(m, e)}>{e}</button>
       {/each}
@@ -285,7 +285,7 @@
           ><Icon name="smile" size={15} /></button
         >
         {#if picking}
-          <span class="chat-react-pop" role="menu">
+          <span class="chat-react-pop" data-surface="float" role="menu">
             {#each QUICK_REACTIONS as e (e)}
               <button
                 role="menuitem"

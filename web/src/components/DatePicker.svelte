@@ -58,6 +58,7 @@
          a control below it out from under the pointer mid-click. -->
     <div
       class="datepick-pop"
+      data-surface="float"
       role="group"
       aria-label="{label} picker"
       use:popover={{ close: () => (open = false), trigger, root, outside: 'click', nav: false }}

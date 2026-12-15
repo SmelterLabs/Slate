@@ -15,7 +15,7 @@
 </script>
 
 {#if page.failed}
-  <div class="page-load" class:dialog role="alert">
+  <div class="page-load" class:dialog data-surface={dialog ? 'modal' : undefined} role="alert">
     <p>This page didn't load. {navigator.onLine ? 'The board may have been updated.' : "You're offline."}</p>
     <div class="page-load-actions">
       <button class="primary" onclick={() => void page.load()}>Try again</button>
@@ -41,7 +41,7 @@
     transform: translateX(-50%);
     z-index: 60;
     padding: 16px 20px;
-    background: var(--panel);
+    background: var(--raised);
     border: 1px solid var(--line);
     border-radius: var(--radius);
     box-shadow: var(--shadow-pop);

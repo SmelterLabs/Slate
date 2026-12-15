@@ -72,6 +72,7 @@
   {#if open}
     <div
       class="dd-panel"
+      data-surface="float"
       class:right={align === 'right'}
       class:floating={float}
       tabindex="-1"

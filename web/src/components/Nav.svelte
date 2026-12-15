@@ -460,7 +460,7 @@
               >{/if}</a
           >
           {@render sectionChat(section.id, section.name)}
-          <span class="nav-actions">
+          <span class="nav-actions" data-surface="float">
             {@render star('section', section.id, section.name)}
             {#if canEditSection(section.id)}
               <button

@@ -205,7 +205,7 @@
   </div>
 
   {#if listOpen}
-    <div bind:this={listEl} id={listId} class="time-list" role="listbox" aria-label="Time options">
+    <div bind:this={listEl} id={listId} class="time-list" data-surface="float" role="listbox" aria-label="Time options">
       {#each slots as s, i (s.hhmm)}
         <button
           type="button"
@@ -306,7 +306,7 @@
     overflow-y: auto;
     border: 1px solid var(--line);
     border-radius: 6px;
-    background: var(--panel);
+    background: var(--raised);
     padding: 3px;
     display: grid;
     gap: 1px;

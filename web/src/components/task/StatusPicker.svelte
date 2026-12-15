@@ -57,7 +57,7 @@
     >
   {/if}
   {#if open}
-    <ul class="menu" role="listbox" aria-label="Statuses" use:popover={{ close: () => (open = false), trigger, root }}>
+    <ul class="menu" data-surface="float" role="listbox" aria-label="Statuses" use:popover={{ close: () => (open = false), trigger, root }}>
       {#each statuses as s (s.id)}
         <li role="option" aria-selected={s.id === current?.id}>
           <!-- Each option is a whole pill in its status colour, like the button it lands on. -->
@@ -133,7 +133,7 @@
     margin: 0;
     padding: 4px;
     list-style: none;
-    background: var(--panel);
+    background: var(--raised);
     border: 1px solid var(--line);
     border-radius: 8px;
     box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);

@@ -71,3 +71,30 @@
   --shadow-modal: 0 28px 70px -20px var(--glass-shadow);
   --scrim: rgb(9 8 14 / 0.5);
 }
+
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-style='glass'][data-scheme='dark'] {
+    --glass-panel: #1b1a26;
+    --glass-card: #201f2d;
+    --glass-card-hover: #272536;
+    --glass-bar: #1f1e2b;
+    --glass-bar-hover: #262535;
+    --glass-float: #242235;
+    --glass-window: #1d1c29;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root[data-style='glass'][data-scheme='dark'] {
+    --glass-panel: #1b1a26;
+    --glass-card: #201f2d;
+    --glass-card-hover: #272536;
+    --glass-bar: #1f1e2b;
+    --glass-bar-hover: #262535;
+    --glass-float: #242235;
+    --glass-window: #1d1c29;
+    --glass-edge: rgb(255 255 255 / 0.22);
+    --glass-hairline: rgb(255 255 255 / 0.22);
+    --glass-hairline-strong: rgb(255 255 255 / 0.3);
+  }
+}

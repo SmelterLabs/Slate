@@ -121,7 +121,7 @@
       onkeydown={onKey}
     />
     {#if focused && (suggestions.length || typed)}
-      <ul class="suggest" role="listbox" aria-label="Tag suggestions">
+      <ul class="suggest" data-surface="float" role="listbox" aria-label="Tag suggestions">
         {#each suggestions as s, i (s)}
           <li role="option" aria-selected={picked && i === active}>
             <button tabindex="-1" onmousedown={(e) => e.preventDefault()} onclick={() => add(s)}>#{s}</button>

@@ -46,7 +46,7 @@
       {current ?? emptyLabel}
     </button>
     {#if open}
-      <ul class="menu prio-list" role="listbox" aria-label="Priorities" use:popover={{ close: () => (open = false), trigger, root }}>
+      <ul class="menu prio-list" data-surface="float" role="listbox" aria-label="Priorities" use:popover={{ close: () => (open = false), trigger, root }}>
         {#each PRIORITIES as p (p)}
           <li role="option" aria-selected={p === value}>
             <button onclick={() => pick(p)}>
@@ -66,6 +66,7 @@
 <style>
   .prio {
     position: relative;
+    opacity: 1;
   }
   .value {
     display: inline-flex;
@@ -95,7 +96,7 @@
     margin: 0;
     padding: 4px;
     list-style: none;
-    background: var(--panel);
+    background: var(--raised);
     border: 1px solid var(--line);
     border-radius: 8px;
     box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
@@ -104,6 +105,7 @@
     width: 100%;
     display: flex;
     align-items: center;
+    justify-content: flex-start;
     gap: 8px;
     padding: 6px 8px;
     border: 0;

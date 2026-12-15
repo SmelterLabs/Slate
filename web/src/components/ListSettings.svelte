@@ -145,7 +145,7 @@
 
 <button class="drawer-scrim" aria-label="Close" tabindex="-1" onclick={() => board.closeListSettings()}
 ></button>
-<div class="settings" role="dialog" aria-label="List settings" aria-modal="true" use:trapFocus={{ onescape: () => board.closeListSettings() }}>
+<div class="settings" data-surface="modal" role="dialog" aria-label="List settings" aria-modal="true" use:trapFocus={{ onescape: () => board.closeListSettings() }}>
   <div class="drawer-top">
     <h2>List settings</h2>
     <button class="icon" aria-label="Close" onclick={() => board.closeListSettings()}>✕</button>

@@ -68,7 +68,7 @@
   onclick={(e) => e.target === e.currentTarget && onclose()}
   use:trapFocus={{ onescape: onclose }}
 >
-  <form class="chat-dialog" aria-label="Turn into task" onsubmit={save}>
+  <form class="chat-dialog" data-surface="modal" aria-label="Turn into task" onsubmit={save}>
     <h3>Turn into task</h3>
     <blockquote class="chat-quote">{m.body_md.length > 280 ? `${m.body_md.slice(0, 279)}…` : m.body_md}</blockquote>
     <label>

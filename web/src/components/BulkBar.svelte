@@ -69,7 +69,7 @@
 </script>
 
 {#if ids.length}
-  <div class="bulk-bar" role="region" aria-label="Bulk edit">
+  <div class="bulk-bar" data-surface="float" role="region" aria-label="Bulk edit">
     <span class="bb-count">
       <strong>{ids.length} selected</strong>
       <button class="bb-x" title="Clear selection (Esc)" aria-label="Clear selection" onclick={() => board.clearSelection()}

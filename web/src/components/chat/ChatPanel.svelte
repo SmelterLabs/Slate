@@ -55,7 +55,7 @@
   }
 </script>
 
-<aside class="chat-panel" class:dragging class:fullscreen={chatPanel.fullscreen} aria-label="Chat panel" data-chat-panel={chatPanel.channel} style="--chat-panel-w: {chatPanel.width}px">
+<aside class="chat-panel" data-surface="float" class:dragging class:fullscreen={chatPanel.fullscreen} aria-label="Chat panel" data-chat-panel={chatPanel.channel} style="--chat-panel-w: {chatPanel.width}px">
   {#if !chatPanel.fullscreen}
     <button
       type="button"

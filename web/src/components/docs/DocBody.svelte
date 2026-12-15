@@ -874,7 +874,7 @@
   ></div>
 
   {#if slash && slashHits.length}
-    <div class="slash-menu" role="listbox" aria-label="Insert" style="left:{slash.x}px;top:{slash.y}px">
+    <div class="slash-menu" data-surface="float" role="listbox" aria-label="Insert" style="left:{slash.x}px;top:{slash.y}px">
       {#each slashHits as c, n (c.id)}
         <button
           role="option"
@@ -894,7 +894,7 @@
   {/if}
 
   {#if bubble && !taskForm && !linkForm}
-    <div class="doc-bubble" style="left:{bubble.x}px;top:{bubble.y}px">
+    <div class="doc-bubble" data-surface="float" style="left:{bubble.x}px;top:{bubble.y}px">
       <button title="Bold" onmousedown={mouse} onclick={() => run(() => exec('bold'))}><b>B</b></button>
       <button title="Italic" onmousedown={mouse} onclick={() => run(() => exec('italic'))}><i>I</i></button>
       <button title="Link" onmousedown={mouse} onclick={openLinkForm}><Icon name="link" size={13} /></button>
@@ -916,6 +916,7 @@
   {#if linkForm}
     <form
       class="doc-linkform"
+      data-surface="float"
       style="left:{linkForm.x}px;top:{linkForm.y}px"
       onsubmit={(e) => {
         e.preventDefault();

@@ -441,7 +441,7 @@
 
 {#if creating}
   <div class="picker-scrim" role="presentation" onclick={() => (creating = false)}></div>
-  <div class="picker new-doc" role="dialog" aria-modal="true" aria-label="New page" use:trapFocus={{ onescape: () => (creating = false) }}>
+  <div class="picker new-doc" data-surface="modal" role="dialog" aria-modal="true" aria-label="New page" use:trapFocus={{ onescape: () => (creating = false) }}>
     <header>New page</header>
     <label class="nd-where">
       <span>Where</span>

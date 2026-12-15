@@ -130,7 +130,7 @@
   {...rowHandlers(item.id, { arm: () => (armed = true), menu: () => (menuOpen = true), drag: (on) => (dragging = on) })}
 >
   <!-- Multi-select sits on the top-left corner, clear of the title and the subtask line. -->
-  <span class="card-select">
+  <span class="card-select" data-surface="float">
     <input
       class="select"
       type="checkbox"
@@ -295,7 +295,7 @@
        .card-copy (bottom-right) in their corner overlays; on touch (hover: none), it becomes a
        static footer strip so buttons never overlap the card title. -->
   <div class="card-actions">
-    <span class="card-tools">
+    <span class="card-tools" data-surface="float">
       <button
         class="check"
         class:done={closed}

@@ -34,7 +34,7 @@
 </script>
 
 <div class="picker-scrim" role="presentation" onclick={onclose}></div>
-<div class="picker upload-sheet" role="dialog" aria-modal="true" aria-label={title} use:trapFocus={{ onescape: onclose }}>
+<div class="picker upload-sheet" data-surface="modal" role="dialog" aria-modal="true" aria-label={title} use:trapFocus={{ onescape: onclose }}>
   <header>{title}</header>
   <form
     class="upload-form"

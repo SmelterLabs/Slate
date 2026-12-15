@@ -62,7 +62,7 @@
     {#if counts.tags}<span class="wb-chip wb-tags" data-waiting-tags={counts.tags}>@{badge(counts.tags)}</span>{/if}
     {#if counts.messages}<span class="wb-chip wb-msgs" data-waiting-messages={counts.messages}>{badge(counts.messages)}</span>{/if}
   {/snippet}
-  <div class="menu wb-menu" role="dialog" aria-label="Messages and @mentions" use:trapFocus={{ onescape: () => (open = false) }}>
+  <div class="menu wb-menu" data-surface="float" role="dialog" aria-label="Messages and @mentions" use:trapFocus={{ onescape: () => (open = false) }}>
     {#if !chats.length && !groups.length}
       <p class="muted small wb-empty">No unread chats or @mentions.</p>
     {/if}

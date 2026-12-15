@@ -495,7 +495,7 @@
                 ><Icon name="smile" size={14} /></button
               >
               {#if picking === c.id}
-                <span class="react-pop" role="menu" use:popover={{ close: () => (picking = null), trigger: reactTrigger }}>
+                <span class="react-pop" data-surface="float" role="menu" use:popover={{ close: () => (picking = null), trigger: reactTrigger }}>
                   {#each QUICK_REACTIONS as e (e)}
                     <button role="menuitem" aria-label="React {e}" onclick={() => {
                       picking = null;
@@ -1058,7 +1058,7 @@
     display: flex;
     gap: 2px;
     padding: 4px;
-    background: var(--panel);
+    background: var(--raised);
     border: 1px solid var(--line);
     border-radius: 999px;
     box-shadow: 0 6px 20px rgb(0 0 0 / 0.25);

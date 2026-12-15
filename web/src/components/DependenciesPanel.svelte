@@ -86,7 +86,7 @@
       <input aria-label="Find item" placeholder="Search items…" autofocus bind:value={q} />
       <button class="link small" onclick={() => ((adding = null), (q = ''))}>Cancel</button>
       {#if matches.length}
-        <ul class="suggest" role="listbox" aria-label="Items">
+        <ul class="suggest" data-surface="float" role="listbox" aria-label="Items">
           {#each matches as m (m.id)}
             <li role="option" aria-selected={false}>
               <button onclick={() => pick(m)}

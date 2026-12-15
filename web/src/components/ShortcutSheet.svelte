@@ -5,7 +5,7 @@
 </script>
 
 <button class="drawer-scrim" aria-label="Close shortcuts" onclick={onclose}></button>
-<div class="sheet" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" use:trapFocus={{ onescape: onclose }}>
+<div class="sheet" data-surface="modal" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" use:trapFocus={{ onescape: onclose }}>
   <h3>Keyboard shortcuts</h3>
   <Shortcuts />
 </div>

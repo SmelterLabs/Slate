@@ -233,7 +233,7 @@
   />
   {#if mention}<p class="muted small" role="note">Directory suggestions do not confirm access to this channel. Check sharing before relying on a mention; mentioning someone does not grant access.</p>{/if}
   {#if picking === 'people'}
-    <ul class="chat-pick" role="listbox" aria-label="Mention someone">
+    <ul class="chat-pick" data-surface="float" role="listbox" aria-label="Mention someone">
       {#each people as a, i (a.id)}
         <li role="option" aria-selected={i === active}>
           <button onmousedown={(e) => e.preventDefault()} onclick={() => pickPerson(a)}>
@@ -245,7 +245,7 @@
       {/each}
     </ul>
   {:else if picking === 'refs'}
-    <ul class="chat-pick" role="listbox" aria-label="Link a task, page or list">
+    <ul class="chat-pick" data-surface="float" role="listbox" aria-label="Link a task, page or list">
       {#each groups as g (g.kind)}
         <li class="chat-pick-group" role="presentation" aria-hidden="true">{g.label}</li>
         {#each g.picks as p (p.id)}

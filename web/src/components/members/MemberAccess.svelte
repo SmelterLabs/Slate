@@ -75,7 +75,7 @@
 </script>
 
 <button class="drawer-scrim" aria-label="Close" tabindex="-1" onclick={onclose}></button>
-<div class="settings member-access" role="dialog" aria-label="Access for {member.account.display_name}" aria-modal="true" use:trapFocus={{ onescape: onclose }}>
+<div class="settings member-access" data-surface="modal" role="dialog" aria-label="Access for {member.account.display_name}" aria-modal="true" use:trapFocus={{ onescape: onclose }}>
   <div class="drawer-top">
     <h2>{member.account.display_name}<span class="muted"> · {ROLE_LABEL[member.role]}</span></h2>
     <button class="icon" aria-label="Close" onclick={onclose}>✕</button>

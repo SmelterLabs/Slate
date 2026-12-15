@@ -469,7 +469,7 @@
 </script>
 
 <button class="palette-scrim" aria-label="Close search" tabindex="-1" onclick={onclose}></button>
-<div class="palette" role="dialog" aria-modal="true" aria-label="Search and commands" use:trapFocus={{ onescape: onclose }}>
+<div class="palette" data-surface="modal" role="dialog" aria-modal="true" aria-label="Search and commands" use:trapFocus={{ onescape: onclose }}>
   <div class="palette-input">
     <span class="palette-icon" aria-hidden="true"><Icon name="search" size={17} /></span>
     <input

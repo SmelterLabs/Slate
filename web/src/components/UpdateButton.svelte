@@ -78,6 +78,7 @@
   >
     <div
       class="upd-modal"
+      data-surface="modal"
       role="dialog"
       aria-modal="true"
       aria-label="Update Slate"
@@ -225,7 +226,7 @@
     width: min(480px, 100%);
     padding: 18px 20px;
     border-radius: 14px;
-    background: var(--panel);
+    background: var(--raised);
     border: 1px solid var(--line);
     box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
     display: flex;
@@ -307,5 +308,10 @@
     font-size: 11.5px;
     overflow-x: auto;
     white-space: nowrap;
+  }
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    .upd-modal-backdrop {
+      backdrop-filter: none;
+    }
   }
 </style>

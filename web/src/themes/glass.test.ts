@@ -1,6 +1,8 @@
 // Quiet glass: the shape sheet holds no colour, every palette fills every colour role, nothing
 // reaches the Classic style, and text stays readable on every surface it can sit on.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { TAG_PALETTE } from '../lib/cards';
 
@@ -17,6 +19,35 @@ function block(css: string, selector: string): Record<string, string> {
   const body = css.slice(css.indexOf('{', at) + 1, css.indexOf('\n}', at));
   const out: Record<string, string> = {};
   for (const m of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) out[m[1]] = m[2].trim().replace(/\s+/g, ' ');
+  return out;
+}
+
+/** The custom properties declared inside `@media (<query>) { ... }`. */
+function mediaBlock(css: string, query: string): Record<string, string> {
+  const header = `@media (${query})`;
+  const at = css.indexOf(header);
+  if (at < 0) throw new Error(`no media block for ${header}`);
+  const open = css.indexOf('{', at);
+  let depth = 1;
+  let i = open + 1;
+  while (i < css.length && depth > 0) {
+    if (css[i] === '{') depth++;
+    else if (css[i] === '}') depth--;
+    i++;
+  }
+  const body = css.slice(open + 1, i - 1);
+  const out: Record<string, string> = {};
+  for (const m of body.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) out[m[1]] = m[2].trim().replace(/\s+/g, ' ');
+  return out;
+}
+
+function walkSvelte(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walkSvelte(full));
+    else if (entry.name.endsWith('.svelte')) out.push(full);
+  }
   return out;
 }
 
@@ -88,8 +119,86 @@ describe('Quiet glass shape sheet', () => {
     expect(selectors.length).toBeGreaterThan(20);
     for (const sel of selectors) expect(sel.trim()).toMatch(/^:root\[data-style='glass'\]/);
     for (const css of Object.values(palettes)) {
-      for (const m of css.matchAll(/(?:^|})\s*([^{}@]+)\{/g))
+      for (const m of css.matchAll(/(?:^|[{}])\s*([^{}@]+)\{/g))
         expect(m[1].trim()).toMatch(/^:root\[data-style='glass'\]\[data-scheme='(dark|light)'\]$/);
+    }
+  });
+
+  it('restores an accessible --focus-ring and never suppresses :focus-visible on form controls', () => {
+    const rootTokens = block(shape, ":root[data-style='glass']");
+    expect(rootTokens['--focus-ring']).toBeDefined();
+    expect(rootTokens['--focus-ring']).not.toBe('none');
+    expect(rootTokens['--focus-ring']).toContain('var(--accent)');
+
+    // Form controls must get a visible 2px accent outline on :focus-visible (not outline: none).
+    expect(shape).toMatch(
+      /:is\(input,\s*select,\s*textarea,\s*\[contenteditable='true'\]\):focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\)/,
+    );
+    expect(shape).not.toMatch(
+      /:is\(input,\s*select,\s*textarea,\s*\[contenteditable='true'\]\):focus,\s*:root\[data-style='glass'\]\s*:is\(input,\s*select,\s*textarea,\s*\[contenteditable='true'\]\):focus-visible\s*\{[^}]*outline:\s*none/,
+    );
+    // Composite wrappers must surface keyboard focus via :has(...:focus-visible).
+    expect(shape).toMatch(
+      /:is\(\.composer,\s*\.chat-composer,\s*\.search-box,\s*\.tb-view-search,\s*\.time-input-wrap,\s*\.docs-search\):has\([^{]*:focus-visible\)\s*\{[^}]*outline:\s*2px solid var\(--accent\)/,
+    );
+  });
+
+  it('styles floating overlays via the semantic data-surface contract', () => {
+    expect(shape).toMatch(
+      /:is\(\[data-surface='float'\],\s*\[data-surface='modal'\]\)\[data-surface\]\s*\{[^}]*background:\s*var\(--glass-float\)[^}]*backdrop-filter:\s*var\(--g-blur\)[^}]*box-shadow:\s*var\(--g-pane\),\s*var\(--shadow-pop\)/,
+    );
+    expect(shape).toMatch(
+      /\[data-surface='modal'\]\[data-surface\]\s*\{[^}]*box-shadow:\s*var\(--g-pane\),\s*var\(--shadow-modal\)/,
+    );
+  });
+
+  it('disables blur under prefers-reduced-transparency and prefers-contrast', () => {
+    for (const query of ['prefers-reduced-transparency: reduce', 'prefers-contrast: more']) {
+      const vars = mediaBlock(shape, query);
+      expect(vars['--g-blur'], query).toBe('none');
+      expect(vars['--g-window-blur'], query).toBe('none');
+      expect(vars['--g-frost'], query).toBe('none');
+    }
+  });
+});
+
+describe('Floating overlay surface contract', () => {
+  const componentsDir = fileURLToPath(new URL('../components', import.meta.url));
+
+  it('requires every component using use:popover to declare data-surface', () => {
+    const missing: string[] = [];
+    for (const file of walkSvelte(componentsDir)) {
+      const src = readFileSync(file, 'utf8');
+      if (src.includes('use:popover') && !/data-surface=['"](?:float|modal)['"]/.test(src)) {
+        missing.push(file);
+      }
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it('routes key floating overlays through var(--raised) and data-surface', () => {
+    const overlaySources: [string, string, RegExp][] = [
+      ['../components/PriorityPicker.svelte', 'PriorityPicker .prio-list', /\.prio-list\s*\{[^}]*background:\s*var\(--raised\)/],
+      ['../components/task/StatusPicker.svelte', 'StatusPicker .menu', /\.menu\s*\{[^}]*background:\s*var\(--raised\)/],
+      ['../components/task/TaskModal.svelte', 'TaskModal .datepick-pop', /\.datepick-pop\)\s*\{[^}]*background:\s*var\(--raised\)/],
+      ['../components/UpdateButton.svelte', 'UpdateButton .upd-modal', /\.upd-modal\s*\{[^}]*background:\s*var\(--raised\)/],
+      ['../board.css', 'board.css .card-tools', /\.card-tools\s*\{[^}]*background:\s*var\(--raised\)/],
+      ['../board.css', 'board.css .card-select', /\.card-select\s*\{[^}]*background:\s*var\(--raised\)/],
+      ['../app.css', 'app.css .nav-heading .nav-actions', /\.nav-heading \.nav-actions\s*\{[^}]*background:\s*var\(--raised\)/],
+    ];
+    for (const [rel, label, pattern] of overlaySources) {
+      expect(read(rel), label).toMatch(pattern);
+    }
+
+    for (const rel of [
+      '../components/PriorityPicker.svelte',
+      '../components/task/StatusPicker.svelte',
+      '../components/DatePicker.svelte',
+      '../components/UpdateButton.svelte',
+      '../components/Card.svelte',
+      '../components/Nav.svelte',
+    ]) {
+      expect(read(rel), rel).toMatch(/data-surface=['"](?:float|modal)['"]/);
     }
   });
 });
@@ -207,5 +316,34 @@ describe('Quiet glass palettes', () => {
       // Unused variable guard: verify against plain card as well.
       expect(contrast(c('--text'), over(win, card))).toBeGreaterThanOrEqual(4.5);
     });
+
+    it(`${scheme}: focus accent meets 3:1 non-text contrast on page and surfaces`, () => {
+      const accent = c('--accent');
+      for (const [where, surface] of [
+        ['page', bg],
+        ['card', over(c('--glass-card'), bg)],
+        ['float', over(c('--glass-float'), bg)],
+        ['window', over(c('--glass-window'), bg)],
+      ] as const) {
+        expect(contrast(accent, surface), `--accent on ${where}`).toBeGreaterThanOrEqual(3);
+      }
+    });
+
+    for (const query of ['prefers-reduced-transparency: reduce', 'prefers-contrast: more'] as const) {
+      it(`${scheme}: ${query} uses opaque surfaces and keeps 4.5:1 text contrast`, () => {
+        const overridden = { ...t, ...mediaBlock(palettes[scheme], query) };
+        const oc = (name: string) => parse(`var(${name})`, overridden);
+        for (const role of ['--glass-panel', '--glass-card', '--glass-float', '--glass-window']) {
+          expect(oc(role)[3], `${scheme} ${query} ${role} alpha`).toBeGreaterThanOrEqual(0.95);
+        }
+        const obg = oc('--bg');
+        for (const [name, layers] of stacks) {
+          const surface = layers.reduce((under, l) => over(oc(l), under), obg);
+          for (const ink of ['--text', '--muted', '--accent-ink']) {
+            expect(contrast(oc(ink), surface), `${scheme} ${query} ${ink} on ${name}`).toBeGreaterThanOrEqual(4.5);
+          }
+        }
+      });
+    }
   }
 });

@@ -87,7 +87,7 @@
   max-height: 78vh;
   display: flex;
   flex-direction: column;
-  background: var(--panel);
+  background: var(--raised);
   border: 1px solid var(--line);
   border-radius: 14px;
   box-shadow: 0 24px 64px rgb(0 0 0 / 0.35);

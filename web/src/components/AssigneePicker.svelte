@@ -75,7 +75,7 @@
     >
   </div>
   {#if open}
-    <div class="picker-pop" role="group" aria-label="Assign">
+    <div class="picker-pop" data-surface="float" role="group" aria-label="Assign">
       <input aria-label="Find someone" placeholder="Find a person or agent" bind:this={search} bind:value={q} />
       <ul class="picker-list">
         {#each candidates as a (a.id)}

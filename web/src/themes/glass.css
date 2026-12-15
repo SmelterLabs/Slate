@@ -14,7 +14,7 @@
      side of a card or row.
    - Toolbar buttons are ghosts; rows are rounded pills inset from the edges; the selected row is
      a soft tint of the accent. One filled colour for the primary action.
-   - Text inputs show only their cursor on focus; buttons keep a visible focus ring.
+   - Buttons and form controls keep a visible keyboard focus ring (:focus-visible); mouse clicks stay quiet.
    - Status and tag colours are a soft tint behind matching text, never a solid chip.
 
    No colour is written in this file: only the palette's roles (--glass-*) and the board's
@@ -48,7 +48,7 @@
   --shadow-sm: var(--g-pane);
   --card-shadow: var(--g-pane);
   --card-shadow-hover: var(--g-pane);
-  --focus-ring: none;
+  --focus-ring: 0 0 0 2px var(--accent);
   /* Inter, bundled (main.ts imports it), so Quiet glass looks the same on every machine. */
   font-family: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   background: var(--glass-ambient), var(--bg);
@@ -93,15 +93,19 @@
   scale: 0.98;
 }
 
-/* ---------- Focus: buttons keep a ring, text inputs show only the cursor ---------- */
+/* ---------- Focus: keyboard focus keeps a crisp accent ring, mouse clicks stay quiet ---------- */
 
 :root[data-style='glass'] :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-:root[data-style='glass'] :is(input, select, textarea, [contenteditable='true']):focus,
-:root[data-style='glass'] :is(input, select, textarea, [contenteditable='true']):focus-visible {
+:root[data-style='glass'] :is(input, select, textarea, [contenteditable='true']):focus:not(:focus-visible) {
   outline: none;
+  box-shadow: none;
+}
+:root[data-style='glass'] :is(input, select, textarea, [contenteditable='true']):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
   box-shadow: none;
 }
 
@@ -118,11 +122,25 @@
   background: var(--glass-wash-hover);
   border-color: transparent;
 }
-/* Boxes that wrap a text field show nothing on focus either: the cursor is the cue. */
-:root[data-style='glass'] :is(.composer, .chat-composer, .search-box, .tb-view-search, .time-input-wrap, .docs-search):focus-within {
+/* Composite wrappers stay quiet on mouse click and display the accent focus ring on keyboard focus. */
+:root[data-style='glass']
+  :is(.composer, .chat-composer, .search-box, .tb-view-search, .time-input-wrap, .docs-search):focus-within:not(:has(:focus-visible)) {
   border-color: transparent;
   box-shadow: none;
   outline: none;
+}
+:root[data-style='glass']
+  :is(.composer, .chat-composer, .search-box, .tb-view-search, .time-input-wrap, .docs-search):has(:is(input, select, textarea, [contenteditable='true']):focus-visible) {
+  border-color: transparent;
+  box-shadow: none;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+:root[data-style='glass']
+  :is(.composer, .chat-composer, .search-box, .tb-view-search, .time-input-wrap, .docs-search)
+  :is(input, select, textarea, [contenteditable='true']):focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 :root[data-style='glass'] .universal-search {
   border: 0;
@@ -381,13 +399,6 @@
 :root[data-style='glass'] .chat-head {
   border-bottom: 0;
 }
-:root[data-style='glass'] .chat-tools {
-  border-color: transparent;
-  background: var(--glass-float);
-  -webkit-backdrop-filter: var(--g-blur);
-  backdrop-filter: var(--g-blur);
-  box-shadow: var(--g-pane), var(--shadow-pop);
-}
 
 /* Settings: its category list is rows like the sidebar's; its cards are panes. */
 :root[data-style='glass'] .set-nav-item {
@@ -423,8 +434,7 @@
 
 /* ---------- Floating things: the only frosted glass ---------- */
 
-:root[data-style='glass']
-  :is(.menu-pop, .dd-panel, .sheet, .settings, .picker, .suggest, .picker-pop, .time-list, .mentions, .react-pop, .dd-people, .palette, .chat-dialog, .chat-pick, .chat-react-pop, .nb-pop, .watch-pop, .slash-menu, .doc-linkform, .doc-newtask, .icon-grid, .doc-bubble, .bulk-bar, .wb-menu, .agent-chat-menu, .page-load.dialog, .chat-panel) {
+:root[data-style='glass'] :is([data-surface='float'], [data-surface='modal'])[data-surface] {
   background: var(--glass-float);
   -webkit-backdrop-filter: var(--g-blur);
   backdrop-filter: var(--g-blur);
@@ -432,12 +442,20 @@
   border-radius: var(--g-float-radius);
   box-shadow: var(--g-pane), var(--shadow-pop);
 }
-:root[data-style='glass'] :is(.sheet, .settings, .picker, .palette, .chat-dialog, .page-load.dialog) {
+:root[data-style='glass'] [data-surface='modal'][data-surface] {
   box-shadow: var(--g-pane), var(--shadow-modal);
+}
+/* Compact hover toolbars keep a tighter radius and stay frosted even on section-tinted cards. */
+:root[data-style='glass'] :is(.card-tools, .card-select, .nav-heading .nav-actions, .chat-tools)[data-surface='float'] {
+  border-radius: var(--g-row-radius);
+}
+:root[data-style='glass'] .card.cu.section-tint:not(.closed) .card-tools[data-surface='float'] {
+  background: var(--glass-float);
 }
 /* The task window is a reading surface: a shade less transparent and more frosted than a menu so
    coloured cards behind it stay soft instead of bleeding through the text, while .activity keeps
    its subtle tonal step (--glass-wash) on top. */
+:root[data-style='glass'] .tw[data-surface='modal'],
 :root[data-style='glass'] .tw {
   background: var(--glass-window);
   -webkit-backdrop-filter: var(--g-window-blur);
@@ -446,10 +464,10 @@
   border-radius: var(--g-float-radius);
   box-shadow: var(--g-pane), var(--shadow-modal);
 }
-:root[data-style='glass'] :is(.menu-pop, .dd-panel, .suggest, .picker-pop, .slash-menu) :is(button, [role='menuitem'], [role='option'], li > a) {
+:root[data-style='glass'] :is(.menu-pop, .dd-panel, .suggest, .picker-pop, .slash-menu, .prio-list) :is(button, [role='menuitem'], [role='option'], li > a) {
   border-radius: 7px;
 }
-:root[data-style='glass'] :is(.menu-pop, .dd-panel, .suggest, .picker-pop, .slash-menu) :is(button, [role='menuitem'], [role='option']):hover:not(:disabled) {
+:root[data-style='glass'] :is(.menu-pop, .dd-panel, .suggest, .picker-pop, .slash-menu, .prio-list) :is(button, [role='menuitem'], [role='option']):hover:not(:disabled) {
   background: var(--glass-wash-hover);
 }
 :root[data-style='glass'] .toast.soft {
@@ -513,4 +531,50 @@
 
 :root[data-style='glass'] :is(.tw-scrim, .palette-scrim) {
   background: var(--scrim);
+}
+
+/* ---------- Touch layouts: static footer and row controls do not float ---------- */
+
+@media (hover: none) {
+  :root[data-style='glass'] :is(.card-tools, .nav-heading .nav-actions)[data-surface='float'],
+  :root[data-style='glass'] .card.cu.section-tint:not(.closed) .card-tools[data-surface='float'] {
+    background: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+}
+@media (pointer: coarse) {
+  :root[data-style='glass'] .card-select[data-surface='float'] {
+    background: transparent;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+}
+
+/* ---------- Reduced transparency and high contrast: disable blur, keep palette identity ---------- */
+
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-style='glass'] {
+    --g-blur: none;
+    --g-window-blur: none;
+    --g-frost: none;
+    --g-sticky: var(--bg);
+  }
+  :root[data-style='glass'] :is(.nav-brand, .nav-foot, .cu-board .column-head) {
+    background: var(--glass-panel);
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root[data-style='glass'] {
+    --g-blur: none;
+    --g-window-blur: none;
+    --g-frost: none;
+    --g-sticky: var(--bg);
+  }
+  :root[data-style='glass'] :is(.nav-brand, .nav-foot, .cu-board .column-head) {
+    background: var(--glass-panel);
+  }
 }

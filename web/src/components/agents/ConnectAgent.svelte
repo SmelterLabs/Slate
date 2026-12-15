@@ -178,7 +178,7 @@
 </script>
 
 <button class="drawer-scrim" aria-label="Close" tabindex="-1" onclick={onclose}></button>
-<div bind:this={dialog} class="settings connect-agent" role="dialog" aria-label="Add my agent" aria-modal="true" use:trapFocus={{ onescape: onclose }}>
+<div bind:this={dialog} class="settings connect-agent" data-surface="modal" role="dialog" aria-label="Add my agent" aria-modal="true" use:trapFocus={{ onescape: onclose }}>
   <div class="drawer-top">
     <h2 tabindex="-1">{made ? `Connect @${made.handle}` : 'Add my agent'}</h2>
     <button class="icon" aria-label="Close" onclick={onclose}><Icon name="x" size={16} /></button>

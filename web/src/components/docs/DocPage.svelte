@@ -255,7 +255,7 @@
           </button>
           {#if iconOpen}
             <div class="picker-scrim clear" role="presentation" onclick={() => (iconOpen = false)}></div>
-            <div class="icon-grid" role="listbox" tabindex="-1" aria-label="Choose an icon" bind:this={iconGrid} onkeydown={onIconKey}>
+            <div class="icon-grid" data-surface="float" role="listbox" tabindex="-1" aria-label="Choose an icon" bind:this={iconGrid} onkeydown={onIconKey}>
               {#each ICON_CHOICES as ic (ic)}
                 <button
                   role="option"

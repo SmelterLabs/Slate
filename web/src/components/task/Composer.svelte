@@ -171,7 +171,7 @@
 
 <div class="composer">
   {#if picker.open}
-    <ul class="mentions" role="listbox" aria-label="Mention someone">
+    <ul class="mentions" data-surface="float" role="listbox" aria-label="Mention someone">
       {#each picker.people as a, i (a.id)}
         <li role="option" aria-selected={i === picker.active}>
           <!-- Arrow keys or the mouse, not Tab: the list closes a moment after the box loses focus. -->
@@ -346,7 +346,7 @@
     margin: 0;
     padding: 4px;
     list-style: none;
-    background: var(--panel);
+    background: var(--raised);
     border: 1px solid var(--line);
     border-radius: 8px;
     box-shadow: 0 8px 24px rgb(0 0 0 / 0.25);
