@@ -142,7 +142,7 @@ def holds_done(session: Session) -> bool:
 def set_hold_done(session: Session, actor: Actor, hold: bool) -> None:
     from slate.service import access
 
-    access.require_admin(session, "change what an agent's done does")
+    access.require_admin_person(session, actor, "change what an agent's done does")
     with apply_change(session, actor) as cx:
         row = session.get(WorkspaceSetting, HOLD_DONE_KEY)
         before = row is not None and row.value_json is True

@@ -27,6 +27,10 @@ export function pairingExpired(expiresAt: string, now: Date): boolean {
   return !Number.isFinite(expires) || expires <= now.getTime();
 }
 
+export function connectionExpired(c: AgentConnection, now: Date): boolean {
+  return c.state === 'expired' || (c.state === 'waiting' && !!c.expires_at && pairingExpired(c.expires_at, now));
+}
+
 export function connectionCommand(origin: string): string {
   const url = new URL(origin);
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || url.pathname !== '/') {
@@ -37,7 +41,7 @@ export function connectionCommand(origin: string): string {
 
 export function connectionStatus(c: AgentConnection, now: Date): { label: string; detail: string } {
   if (c.state === 'revoked') return { label: 'Disconnected', detail: 'Slate access was revoked. This does not stop a process on the other computer.' };
-  if (c.state === 'expired' || (c.state === 'waiting' && c.expires_at && pairingExpired(c.expires_at, now))) {
+  if (connectionExpired(c, now)) {
     return { label: 'Code expired', detail: 'Create a new code and enter it in the terminal on the agent’s computer.' };
   }
   if (c.state === 'waiting') return { label: 'Waiting for your computer', detail: 'Run the connection command on the agent’s computer. Creating a code does not set up an executor.' };
