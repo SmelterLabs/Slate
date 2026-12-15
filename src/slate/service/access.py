@@ -1215,6 +1215,10 @@ def _guest_criteria() -> list[Any]:
             lambda c: and_(
                 c.actor_id.not_in(guests.workspace_agents()),
                 c.subject_id.not_in(_hidden_comments()),
+                or_(
+                    func.json_extract(c.after_json, "$.comment_id").is_(None),
+                    func.json_extract(c.after_json, "$.comment_id").not_in(_hidden_comments()),
+                ),
                 ~_assigns_only_agents(c),
                 ~_hidden_agent_transition(c),
             ),
@@ -1227,19 +1231,44 @@ def _hidden_agent_transition(c: Any) -> Any:
     """Guest-invisible agent activity recorded with someone else as the event actor."""
     hidden = guests.workspace_agents()
     targets = func.json_each(c.after_json, "$.for").table_valued("value").alias("run_targets")
+    targets_only_hidden = and_(
+        exists(select(targets.c.value).where(targets.c.value.in_(hidden))),
+        ~exists(select(targets.c.value).where(targets.c.value.not_in(hidden))),
+    )
+    work_starts = _events.alias("work_starts")
+    work_agent = func.json_extract(c.after_json, "$.agent_id")
     return or_(
         and_(
             c.type == "item.reported",
-            func.coalesce(func.json_extract(c.after_json, "$.state"), "") == "idle",
-            func.coalesce(func.json_extract(c.before_json, "$.by"), "").in_(hidden),
+            or_(
+                func.coalesce(func.json_extract(c.after_json, "$.by"), "").in_(hidden),
+                and_(
+                    func.coalesce(func.json_extract(c.after_json, "$.state"), "") == "idle",
+                    func.coalesce(func.json_extract(c.before_json, "$.by"), "").in_(hidden),
+                ),
+            ),
         ),
         and_(
-            c.type == "item.run_requested",
-            func.coalesce(func.json_extract(c.after_json, "$.reason"), "").in_(
-                ("retry", "stalled")
+            c.type.in_(("item.run_requested", "item.stop_requested", "item.approval_decided")),
+            targets_only_hidden,
+        ),
+        and_(
+            c.type == "item.work_finished",
+            or_(
+                func.coalesce(work_agent, "").in_(hidden),
+                and_(
+                    work_agent.is_(None),
+                    func.coalesce(func.json_extract(c.after_json, "$.reconciled"), 0) != 0,
+                    ~exists(
+                        select(work_starts.c.id).where(
+                            work_starts.c.id == func.json_extract(c.after_json, "$.through"),
+                            work_starts.c.type == "item.work_started",
+                            work_starts.c.actor_id.is_not(None),
+                            work_starts.c.actor_id.not_in(hidden),
+                        )
+                    ),
+                ),
             ),
-            exists(select(targets.c.value).where(targets.c.value.in_(hidden))),
-            ~exists(select(targets.c.value).where(targets.c.value.not_in(hidden))),
         ),
     )
 
@@ -1760,7 +1789,7 @@ def event_snapshots(session: Session | None, ev: Event) -> tuple[Any, Any]:
 # --- Live events ---------------------------------------------------------------------------
 
 # Event types after which an open stream recomputes its caller's access.
-_REACH_TYPES = ("share.", "account.role_changed", "list.", "section.")
+_REACH_TYPES = ("share.", "account.created", "account.role_changed", "list.", "section.")
 
 
 class EventGate:
@@ -1789,6 +1818,9 @@ class EventGate:
 
     def load(self, session: Session) -> Access | None:
         previous = self.access
+        self._agents = None
+        self._agent_handles = set()
+        self._hidden_comment.clear()
         account = session.get(Account, self.account_id)
         token = session.get(Token, self.token_id) if self.token_id else None
         self.denied = bool(
@@ -1946,45 +1978,72 @@ class EventGate:
         by_agent = payload.get("actor_id") in self._agents
         if by_agent and type_.startswith(self._AGENT_TALK):
             return None
-        subject = payload.get("subject_id")
-        if subject and type_.startswith(
-            ("item.commented", "comment.", "doc.commented", "doc.comment_")
-        ):
-            if subject not in self._hidden_comment:
-                with unrestricted(session):
-                    self._hidden_comment[subject] = bool(
-                        session.scalar(
-                            select(_comments.c.id).where(
-                                _comments.c.id == subject,
-                                _comments.c.assignee_id.in_(self._agents),
-                            )
-                        )
-                        or session.scalar(
-                            select(_doc_comments.c.id).where(
-                                _doc_comments.c.id == subject,
-                                _doc_comments.c.assignee_id.in_(self._agents),
-                            )
-                        )
-                    )
-            if self._hidden_comment[subject]:
-                return None
         before, after = payload.get("before"), payload.get("after")
-        if (
-            type_ == "item.reported"
-            and isinstance(before, dict)
-            and before.get("by") in self._agents
-        ):
-            if isinstance(after, dict) and after.get("state") == "idle":
+        subject = payload.get("subject_id")
+        if type_.startswith(("item.commented", "comment.", "doc.commented", "doc.comment_")):
+            comment_key = (
+                after.get("comment_id")
+                if type_.startswith("doc.")
+                and isinstance(after, dict)
+                and isinstance(after.get("comment_id"), str)
+                else subject
+            )
+            if comment_key:
+                if type_ in ("comment.assigned", "doc.comment_assigned") and isinstance(
+                    after, dict
+                ):
+                    self._hidden_comment[comment_key] = after.get("assignee_id") in self._agents
+                elif comment_key not in self._hidden_comment:
+                    with unrestricted(session):
+                        self._hidden_comment[comment_key] = bool(
+                            session.scalar(
+                                select(_comments.c.id).where(
+                                    _comments.c.id == comment_key,
+                                    _comments.c.assignee_id.in_(self._agents),
+                                )
+                            )
+                            or session.scalar(
+                                select(_doc_comments.c.id).where(
+                                    _doc_comments.c.id == comment_key,
+                                    _doc_comments.c.assignee_id.in_(self._agents),
+                                )
+                            )
+                        )
+                if self._hidden_comment[comment_key]:
+                    return None
+        if type_ == "item.reported":
+            if isinstance(after, dict) and after.get("by") in self._agents:
                 return None
-            payload = {**payload, "before": None}
-        if (
-            type_ == "item.run_requested"
-            and isinstance(after, dict)
-            and after.get("reason") in ("retry", "stalled")
-        ):
+            if isinstance(before, dict) and before.get("by") in self._agents:
+                if isinstance(after, dict) and after.get("state") == "idle":
+                    return None
+                payload = {**payload, "before": None}
+        if type_ in (
+            "item.run_requested",
+            "item.stop_requested",
+            "item.approval_decided",
+        ) and isinstance(after, dict):
             targets = after.get("for")
             if isinstance(targets, list) and targets and all(t in self._agents for t in targets):
                 return None
+        if type_ == "item.work_finished":
+            agent_id = after.get("agent_id") if isinstance(after, dict) else None
+            if isinstance(agent_id, str) and agent_id:
+                if agent_id in self._agents:
+                    return None
+            elif isinstance(after, dict) and after.get("reconciled"):
+                through = after.get("through")
+                start_actor = None
+                if isinstance(through, str) and through:
+                    with unrestricted(session):
+                        start_actor = session.scalar(
+                            select(_events.c.actor_id).where(
+                                _events.c.id == through,
+                                _events.c.type == "item.work_started",
+                            )
+                        )
+                if start_actor is None or start_actor in self._agents:
+                    return None
         if (
             type_ == "comment.deleted"
             and isinstance(before, dict)
