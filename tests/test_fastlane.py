@@ -6,7 +6,7 @@ from datetime import timedelta
 
 import pytest
 
-from conftest import API
+from conftest import API, raw_write
 from slate.models import utcnow
 from slate.service import item_cache, items, sections
 
@@ -216,3 +216,65 @@ def test_changed_since_returns_exactly_the_items_touched_after_the_cursor(client
         headers=alex,
     ).json()
     assert [i["id"] for i in gone] == [d["id"]] and gone[0]["archived_at"]
+
+
+def test_unauthenticated_and_error_responses_omit_cursor_header(client, alex, make_account):
+    unauth_me = client.get(f"{API}/me")
+    assert unauth_me.status_code == 401
+    assert "x-slate-cursor" not in unauth_me.headers
+    assert "etag" not in unauth_me.headers
+
+    unauth_items = client.get(f"{API}/items")
+    assert unauth_items.status_code == 401
+    assert "x-slate-cursor" not in unauth_items.headers
+
+    alex_id = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
+    _, reader = make_account("reader", ("read",))
+    forbidden = client.get(f"{API}/accounts/{alex_id}/tokens", headers=reader)
+    assert forbidden.status_code == 403
+    assert "x-slate-cursor" not in forbidden.headers
+
+
+def test_expired_revoked_and_disabled_tokens_never_get_304(client, alex, make_account):
+    acct, agent = make_account("agent", ("read",))
+    token_id = agent["Authorization"].split("_")[1]
+    first = client.get(f"{API}/me", headers=agent)
+    assert first.status_code == 200
+    etag = first.headers["etag"]
+
+    hit = client.get(f"{API}/me", headers={**agent, "If-None-Match": etag})
+    assert hit.status_code == 304
+    assert hit.headers["etag"] == etag
+    assert "x-slate-cursor" in hit.headers
+
+    past = (utcnow() - timedelta(minutes=5)).isoformat()
+    raw_write("UPDATE tokens SET expires_at = :at WHERE id = :id", {"at": past, "id": token_id})
+    expired = client.get(f"{API}/me", headers={**agent, "If-None-Match": etag})
+    assert expired.status_code == 401
+    assert "x-slate-cursor" not in expired.headers
+
+    raw_write(
+        "UPDATE tokens SET expires_at = NULL, revoked_at = :at WHERE id = :id",
+        {"at": past, "id": token_id},
+    )
+    revoked = client.get(f"{API}/me", headers={**agent, "If-None-Match": etag})
+    assert revoked.status_code == 401
+    assert "x-slate-cursor" not in revoked.headers
+
+    raw_write("UPDATE tokens SET revoked_at = NULL WHERE id = :id", {"id": token_id})
+    raw_write(
+        "UPDATE accounts SET disabled_at = :at WHERE id = :id", {"at": past, "id": acct["id"]}
+    )
+    disabled = client.get(f"{API}/me", headers={**agent, "If-None-Match": etag})
+    assert disabled.status_code == 401
+    assert "x-slate-cursor" not in disabled.headers
+
+
+def test_cookie_authenticated_request_keeps_cursor_header(client, alex):
+    plain = alex["Authorization"].split(" ", 1)[1]
+    token_id = plain.split("_")[1]
+    raw_write("UPDATE tokens SET browser_session = 1 WHERE id = :id", {"id": token_id})
+    client.cookies.set("slate_session", plain)
+    r = client.get(f"{API}/me")
+    assert r.status_code == 200
+    assert "x-slate-cursor" in r.headers
