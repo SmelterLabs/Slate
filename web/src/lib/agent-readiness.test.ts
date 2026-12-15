@@ -64,6 +64,39 @@ describe('agentReadiness', () => {
     expect(r.notConnected).toBe(true);
   });
 
+  it('keeps an older Ready connection when a newer pairing code expires', () => {
+    const expiredServer: AgentConnection = {
+      ...readyConn,
+      id: 'C2',
+      label: 'Backup laptop',
+      state: 'expired',
+      last_seen_at: null,
+      verified_at: null,
+      detail: 'Pairing code expired. Create a new connection.',
+      expires_at: '2026-11-02T19:50:00Z',
+    };
+    const expiredWaiting: AgentConnection = {
+      ...expiredServer,
+      id: 'C3',
+      state: 'waiting',
+      expires_at: now.toISOString(),
+    };
+    const r1 = agentReadiness(baseEntry, loaded([readyConn, expiredServer]), now);
+    expect(r1.badge).toBe('Ready');
+    expect(r1.ready).toBe(true);
+    expect(r1.latest?.id).toBe('C1');
+
+    const r2 = agentReadiness(baseEntry, loaded([readyConn, expiredWaiting]), now);
+    expect(r2.badge).toBe('Ready');
+    expect(r2.ready).toBe(true);
+    expect(r2.latest?.id).toBe('C1');
+
+    const onlyExpired = agentReadiness(baseEntry, loaded([{ ...readyConn, state: 'revoked' }, expiredServer]), now);
+    expect(onlyExpired.badge).toBe('Code expired');
+    expect(onlyExpired.tone).toBe('warn');
+    expect(onlyExpired.notConnected).toBe(true);
+  });
+
   it('shows Needs attention with danger tone for problem connections', () => {
     const r = agentReadiness(baseEntry, loaded([{ ...readyConn, state: 'problem', detail: 'Runtime missing' }]), now);
     expect(r.badge).toBe('Needs attention');
@@ -100,7 +133,17 @@ describe('chatTurnReadiness', () => {
   });
 
   it('allows waiting when the agent has a ready connection or was recently seen', () => {
+    const expiredConn: AgentConnection = {
+      ...readyConn,
+      id: 'C2',
+      state: 'expired',
+      last_seen_at: null,
+      verified_at: null,
+      expires_at: '2026-11-02T19:50:00Z',
+    };
     expect(chatTurnReadiness(waiting, baseEntry, loaded([readyConn]), now)).toBe('waiting');
+    expect(chatTurnReadiness(waiting, baseEntry, loaded([readyConn, expiredConn]), now)).toBe('waiting');
+    expect(chatTurnReadiness(waiting, { ...baseEntry, last_seen_at: '2026-11-02T18:00:00Z', online: false }, loaded([expiredConn]), now)).toBe('not-connected');
     expect(chatTurnReadiness(waiting, { ...baseEntry, last_seen_at: now.toISOString(), online: true }, loaded([]), now)).toBe('waiting');
     expect(chatTurnReadiness(waiting, { ...baseEntry, last_seen_at: now.toISOString(), online: true }, undefined, now)).toBe('waiting');
   });

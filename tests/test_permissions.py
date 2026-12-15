@@ -506,3 +506,90 @@ def test_account_access_enforces_token_limits(client, alex, world):
         world["todo"]["id"]: "edit",
         world["clients"]["id"]: "view",
     }
+
+
+def test_moving_list_requires_section_edit_access(client, alex, world):
+    """Moving a list across sections requires edit access on the list, source section, and
+    destination section across REST, batch, and MCP paths."""
+    from slate.mcp_server import LocalBackend
+    from slate.mcp_tools import TOOLS
+    from slate.service.errors import Forbidden
+
+    s1 = world["personal"]
+    s2 = world["work"]
+    l1 = world["todo"]
+    l2 = world["clients"]
+
+    # Make S1 private (containing L1); S2 stays public (containing L2).
+    r = client.patch(f"{API}/sections/{s1['id']}", json={"private": True}, headers=alex)
+    assert r.status_code == 200, r.text
+
+    # 1. Guest with edit on L1 and view on S2 cannot move L1 into S2.
+    guest, gh = world["account"]("guest", "guest")
+    share(client, alex, guest["id"], "list", l1["id"], "edit")
+    share(client, alex, guest["id"], "section", s2["id"], "view")
+    r = client.patch(f"{API}/lists/{l1['id']}", json={"section_id": s2["id"]}, headers=gh)
+    assert r.status_code == 403, r.text
+    assert client.get(f"{API}/lists/{l1['id']}", headers=alex).json()["section_id"] == s1["id"]
+
+    # Same attempt via batch and MCP is also refused.
+    r = client.post(
+        f"{API}/batch",
+        json={
+            "ops": [
+                {
+                    "tool": "slate_list",
+                    "action": "update",
+                    "params": {"id": l1["id"], "section_id": s2["id"]},
+                }
+            ]
+        },
+        headers=gh,
+    )
+    assert r.status_code == 403, r.text
+
+    spec = TOOLS["slate_list"]
+    action = spec.actions["update"]
+    params = action.params.model_validate({"id": l1["id"], "section_id": s2["id"]})
+    with pytest.raises(Forbidden):
+        LocalBackend(gh["Authorization"].split()[1])._run(spec, "update", params, None)
+
+    # 2. Guest with edit on S1 (and thus L1) and view on S2 still cannot move L1 into S2.
+    share(client, alex, guest["id"], "section", s1["id"], "edit")
+    r = client.patch(f"{API}/lists/{l1['id']}", json={"section_id": s2["id"]}, headers=gh)
+    assert r.status_code == 403, r.text
+    assert client.get(f"{API}/lists/{l1['id']}", headers=alex).json()["section_id"] == s1["id"]
+
+    # 3. Guest with edit on L1 (in private S1, section_level == 0) and edit on S2 cannot
+    # relocate L1 out of private S1 into S2.
+    guest2, gh2 = world["account"]("guest2", "guest")
+    share(client, alex, guest2["id"], "list", l1["id"], "edit")
+    share(client, alex, guest2["id"], "section", s2["id"], "edit")
+    r = client.patch(f"{API}/lists/{l1['id']}", json={"section_id": s2["id"]}, headers=gh2)
+    assert r.status_code == 403, r.text
+    assert client.get(f"{API}/lists/{l1['id']}", headers=alex).json()["section_id"] == s1["id"]
+
+    # 4. Member with direct edit on L1 in private S1 cannot move L1 into public S2.
+    member, mh = world["account"]("member2", "member")
+    share(client, alex, member["id"], "list", l1["id"], "edit")
+    r = client.patch(f"{API}/lists/{l1['id']}", json={"section_id": s2["id"]}, headers=mh)
+    assert r.status_code == 403, r.text
+    assert client.get(f"{API}/lists/{l1['id']}", headers=alex).json()["section_id"] == s1["id"]
+
+    # 5. Limited token with edit on S1 and indirect 0 visibility on S2 (via L2) cannot move L1.
+    owner_id = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
+    limited_tok = world["post"](
+        f"/accounts/{owner_id}/tokens",
+        {"scopes": ["write"], "limit": {"section_ids": [s1["id"]], "list_ids": [l2["id"]]}},
+    )
+    lh = {"Authorization": f"Bearer {limited_tok['token']}"}
+    r = client.patch(f"{API}/lists/{l1['id']}", json={"section_id": s2["id"]}, headers=lh)
+    assert r.status_code == 403, r.text
+    assert client.get(f"{API}/lists/{l1['id']}", headers=alex).json()["section_id"] == s1["id"]
+
+    # 6. Caller with edit on S1, L1, and S2 succeeds.
+    share(client, alex, guest["id"], "section", s2["id"], "edit")
+    r = client.patch(f"{API}/lists/{l1['id']}", json={"section_id": s2["id"]}, headers=gh)
+    assert r.status_code == 200, r.text
+    assert r.json()["section_id"] == s2["id"]
+    assert client.get(f"{API}/lists/{l1['id']}", headers=alex).json()["section_id"] == s2["id"]

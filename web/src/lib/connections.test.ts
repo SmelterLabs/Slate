@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { connectionStatus, canManageConnections, connectionCommand, pairingExpired } from './connections';
+import { connectionStatus, connectionExpired, canManageConnections, connectionCommand, pairingExpired } from './connections';
 import type { AgentConnection } from './connections';
 import type { Me } from './types';
 
@@ -24,6 +24,11 @@ describe('truthful connection status', () => {
     expect(pairingExpired(now.toISOString(), now)).toBe(true);
     expect(pairingExpired('invalid', now)).toBe(true);
     expect(connectionStatus({ ...row, state: 'waiting', expires_at: now.toISOString() }, now).label).toBe('Code expired');
+    expect(connectionStatus({ ...row, state: 'expired', last_seen_at: null, verified_at: null }, now).label).toBe('Code expired');
+    expect(connectionExpired({ ...row, state: 'expired', last_seen_at: null, verified_at: null }, now)).toBe(true);
+    expect(connectionExpired({ ...row, state: 'waiting', expires_at: now.toISOString() }, now)).toBe(true);
+    expect(connectionExpired({ ...row, state: 'waiting', expires_at: '2026-11-02T20:10:00Z' }, now)).toBe(false);
+    expect(connectionExpired({ ...row, state: 'ready', expires_at: now.toISOString() }, now)).toBe(false);
   });
   it('shows management only for an unrestricted account manager with admin scope', () => {
     const me = { account: { role: 'owner' }, scopes: ['admin'], access: { manage: true, limited: false } } as Me;
