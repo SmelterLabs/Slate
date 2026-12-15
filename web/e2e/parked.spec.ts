@@ -6,9 +6,10 @@ import { today } from './seed';
 import { api, calendarTest as test, seed, signIn } from './support';
 
 test('parked: parking a card removes it from My Work and shows the line in its list', async ({ page }) => {
-  const { listId } = seed();
+  const { sectionId } = seed();
+  const list = await api<{ id: string }>('POST', '/lists', { section_id: sectionId, name: 'Parked card test' });
   const created = await api<{ id: string }>('POST', '/items', {
-    list_id: listId,
+    list_id: list.id,
     title: 'Disputed charge',
     assignees: ['alex'],
     due_at: today(),
@@ -32,15 +33,17 @@ test('parked: parking a card removes it from My Work and shows the line in its l
   await expect(page.locator(`[data-item="${created.id}"]`)).toHaveCount(0);
 
   // Shows "Waiting on <note> until <date>" in its list.
-  await page.goto(`/#/list/${listId}`);
+  await page.goto(`/#/list/${list.id}`);
   const card = page.locator(`[data-item="${created.id}"]`);
   await expect(card.locator('[data-parked]')).toContainText('Waiting on Bank dispute desk until');
+  await api('PATCH', `/lists/${list.id}`, { archived: true });
 });
 
 test('Run now unparks a card and makes it available for pickup', async ({ page }) => {
-  const { listId, agent } = seed();
+  const { sectionId, agent } = seed();
+  const list = await api<{ id: string }>('POST', '/lists', { section_id: sectionId, name: 'Run now unpark test' });
   const { id } = await api<{ id: string }>('POST', '/items', {
-    list_id: listId,
+    list_id: list.id,
     title: 'Review the draft',
     assignees: ['agent'],
   });
@@ -50,7 +53,7 @@ test('Run now unparks a card and makes it available for pickup', async ({ page }
   expect((await take()).item).toBeNull();
 
   await signIn(page);
-  await page.goto(`/#/list/${listId}`);
+  await page.goto(`/#/list/${list.id}`);
   const card = page.locator(`[data-item="${id}"]`);
   await expect(card.locator('[data-parked]')).toBeVisible();
   await card.click();
@@ -60,4 +63,5 @@ test('Run now unparks a card and makes it available for pickup', async ({ page }
   await page.keyboard.press('Escape');
   await expect(card.locator('[data-parked]')).toHaveCount(0);
   expect((await take()).item?.id).toBe(id);
+  await api('PATCH', `/lists/${list.id}`, { archived: true });
 });
