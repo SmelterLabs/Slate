@@ -23,7 +23,8 @@ import json
 import os
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
@@ -72,6 +73,31 @@ class Backend(Protocol):
     async def run(
         self, spec: ToolSpec, name: str, params: BaseModel, session_ref: str | None
     ) -> Any: ...
+
+
+@contextmanager
+def _record_call(lc: Local, route: str) -> Iterator[None]:
+    start = time.perf_counter()
+    status, error = 200, None
+    try:
+        yield
+    except (ToolError, ServiceError) as exc:
+        status, error = 400, str(exc)
+        raise
+    except Exception as exc:
+        status, error = 500, f"{type(exc).__name__}: {exc}"
+        raise
+    finally:
+        # The Health page: per-token calls, errors and slow calls (slate.monitor).
+        monitor.calls.record(
+            lc.principal.token_id,
+            lc.principal.account.id,
+            route,
+            (time.perf_counter() - start) * 1000,
+            status=status,
+            door="mcp",
+            error=error,
+        )
 
 
 class LocalBackend:
@@ -143,27 +169,8 @@ class LocalBackend:
             lc, route = await anyio.to_thread.run_sync(
                 lambda: self._setup(session, spec, name, session_ref, release=True)
             )
-            start = time.perf_counter()
-            status, error = 200, None
-            try:
+            with _record_call(lc, route):
                 return await action.local_async(lc, params)
-            except (ToolError, ServiceError) as exc:
-                status, error = 400, str(exc)
-                raise
-            except Exception as exc:
-                status, error = 500, f"{type(exc).__name__}: {exc}"
-                raise
-            finally:
-                # The Health page: per-token calls, errors and slow calls (slate.monitor).
-                monitor.calls.record(
-                    lc.principal.token_id,
-                    lc.principal.account.id,
-                    route,
-                    (time.perf_counter() - start) * 1000,
-                    status=status,
-                    door="mcp",
-                    error=error,
-                )
         finally:
             session.close()
 
@@ -172,27 +179,8 @@ class LocalBackend:
         assert action.local is not None
         with db.SessionLocal() as session:
             lc, route = self._setup(session, spec, name, session_ref)
-            start = time.perf_counter()
-            status, error = 200, None
-            try:
+            with _record_call(lc, route):
                 return action.local(lc, params)
-            except (ToolError, ServiceError) as exc:
-                status, error = 400, str(exc)
-                raise
-            except Exception as exc:
-                status, error = 500, f"{type(exc).__name__}: {exc}"
-                raise
-            finally:
-                # The Health page: per-token calls, errors and slow calls (slate.monitor).
-                monitor.calls.record(
-                    lc.principal.token_id,
-                    lc.principal.account.id,
-                    route,
-                    (time.perf_counter() - start) * 1000,
-                    status=status,
-                    door="mcp",
-                    error=error,
-                )
 
 
 def _error_detail(resp: httpx.Response) -> str:

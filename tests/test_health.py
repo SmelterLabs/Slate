@@ -280,3 +280,94 @@ async def test_slate_health_over_mcp_counts_the_call(alex):
     (row,) = [r for r in rows if r["client_errors"]]
     assert row["last_error"]["door"] == "mcp"
     assert row["last_error"]["route"] == "slate_item get"
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+async def test_local_backend_records_sync_and_async_outcomes(alex, mode):
+    from pydantic import BaseModel
+
+    from slate.mcp_server import LocalBackend
+    from slate.mcp_tools import Action, Rest, ToolError, ToolSpec
+    from slate.service.errors import ServiceError
+
+    class Empty(BaseModel):
+        pass
+
+    token = alex["Authorization"].split()[1]
+    backend = LocalBackend(token)
+
+    def make_spec(outcome):
+        def run_sync(_lc, _params):
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        async def run_async(_lc, _params):
+            if isinstance(outcome, BaseException):
+                raise outcome
+            return outcome
+
+        action = Action(
+            doc="probe",
+            scope="read",
+            params=Empty,
+            rest=lambda _p: Rest("GET", "/probe"),
+            local=run_sync if mode == "sync" else None,
+            local_async=run_async if mode == "async" else None,
+        )
+        return ToolSpec(
+            name="slate_probe",
+            title="Probe",
+            about="Probe tool.",
+            example={},
+            actions={"run": action},
+        )
+
+    # 200 OK
+    result = await backend.run(make_spec({"ok": True}), "run", Empty(), None)
+    assert result == {"ok": True}
+    (row,) = monitor.calls.snapshot()
+    assert row["calls"] == 1
+    assert row["client_errors"] == 0
+    assert row["server_errors"] == 0
+    assert list(monitor.calls.errors) == []
+
+    # 400 ToolError
+    tool_err = ToolError("bad input")
+    with pytest.raises(ToolError) as exc_info:
+        await backend.run(make_spec(tool_err), "run", Empty(), None)
+    assert exc_info.value is tool_err
+    (row,) = monitor.calls.snapshot()
+    assert row["calls"] == 2
+    assert row["client_errors"] == 1
+    assert row["server_errors"] == 0
+    assert row["last_error"]["door"] == "mcp"
+    assert row["last_error"]["route"] == "slate_probe run"
+    assert row["last_error"]["status"] == 400
+    assert row["last_error"]["error"] == "bad input"
+
+    # 400 ServiceError
+    svc_err = ServiceError("service rejected")
+    with pytest.raises(ServiceError) as exc_info:
+        await backend.run(make_spec(svc_err), "run", Empty(), None)
+    assert exc_info.value is svc_err
+    (row,) = monitor.calls.snapshot()
+    assert row["calls"] == 3
+    assert row["client_errors"] == 2
+    assert row["server_errors"] == 0
+    assert row["last_error"]["status"] == 400
+    assert row["last_error"]["error"] == "service rejected"
+
+    # 500 unexpected Exception
+    boom = RuntimeError("unexpected failure")
+    with pytest.raises(RuntimeError) as exc_info:
+        await backend.run(make_spec(boom), "run", Empty(), None)
+    assert exc_info.value is boom
+    (row,) = monitor.calls.snapshot()
+    assert row["calls"] == 4
+    assert row["client_errors"] == 2
+    assert row["server_errors"] == 1
+    assert row["last_error"]["door"] == "mcp"
+    assert row["last_error"]["route"] == "slate_probe run"
+    assert row["last_error"]["status"] == 500
+    assert row["last_error"]["error"] == "RuntimeError: unexpected failure"
