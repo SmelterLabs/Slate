@@ -131,8 +131,10 @@ describe('Audited badges, diff suggestions, update notices, and settings pills',
     const c = (tok: string) => parseColor(`var(${tok})`, t);
     const bg = c('--bg');
     const panel = over(c('--panel'), bg);
+    const card = over(c('--card'), bg);
     const raised = over(c('--raised'), bg);
     const chip = over(c('--chip'), panel);
+    const cardChip = over(c('--chip'), card);
     const tint = (hue: Rgba, alpha: number, base: Rgba) => over([hue[0], hue[1], hue[2], alpha], base);
 
     it(`${name}: all remediated components reach at least 4.5:1 contrast`, () => {
@@ -144,7 +146,7 @@ describe('Audited badges, diff suggestions, update notices, and settings pills',
         ['.hub-need-kind.ask', c('--on-accent-fill'), c('--accent-fill')],
         ['.swipe-under.tone-done', c('--on-bright'), c('--kind-done')],
         ['.swipe-under.tone-snooze', c('--on-bright'), c('--warning')],
-        ['.card-ask', c('--on-bright'), c('--warning')],
+        ['.card-ask', c('--on-bright'), c('--prio-high')],
         ['.mention (--accent-ink on 14% accent tint)', c('--accent-ink'), tint(c('--accent'), 0.14, panel)],
         ['.time-opt.selected (--accent-ink on 16% accent tint)', c('--accent-ink'), tint(c('--accent'), 0.16, raised)],
         ['.hit-closed', c('--done-ink'), tint(c('--success'), 0.16, raised)],
@@ -160,6 +162,10 @@ describe('Audited badges, diff suggestions, update notices, and settings pills',
         ['.ai-test.err', c('--danger-ink'), panel],
         ['.ai-receipt-meta.warn', c('--review-ink'), panel],
         ['.upd-err', c('--danger-ink'), panel],
+        [".health-badge[data-status='ok']", c('--done-ink'), cardChip],
+        [".health-badge[data-status='warn']", c('--review-ink'), cardChip],
+        [".health-badge[data-status='fail']", c('--danger-ink'), cardChip],
+        ['.health-error', c('--danger-ink'), card],
       ];
       for (const [label, fg, surface] of pairs) {
         expect(contrast(fg, surface), `${name} ${label}`).toBeGreaterThanOrEqual(4.5);
@@ -179,17 +185,17 @@ describe('Light-mode priority pills and flag icons', () => {
 
     it(`${name}: TaskModal priority pills reach at least 4.5:1 text contrast`, () => {
       for (const level of ['urgent', 'high', 'normal'] as const) {
-        const fg = c(`--prio-${level}`);
-        const surface = tint12(fg, modal);
-        expect(contrast(fg, surface), `${name} --prio-${level} pill`).toBeGreaterThanOrEqual(4.5);
+        const fg = c(`--prio-${level}-ink`);
+        const surface = tint12(c(`--prio-${level}`), modal);
+        expect(contrast(fg, surface), `${name} --prio-${level}-ink pill`).toBeGreaterThanOrEqual(4.5);
       }
     });
 
     it(`${name}: PriorityPicker flag icons reach at least 3.0:1 contrast`, () => {
       for (const level of ['urgent', 'high', 'normal', 'low'] as const) {
-        const fg = c(`--prio-${level}`);
-        expect(contrast(fg, modal), `${name} --prio-${level} flag on modal`).toBeGreaterThanOrEqual(3.0);
-        expect(contrast(fg, panel), `${name} --prio-${level} flag on panel`).toBeGreaterThanOrEqual(3.0);
+        const fg = c(`--prio-${level}-ink`);
+        expect(contrast(fg, modal), `${name} --prio-${level}-ink flag on modal`).toBeGreaterThanOrEqual(3.0);
+        expect(contrast(fg, panel), `${name} --prio-${level}-ink flag on panel`).toBeGreaterThanOrEqual(3.0);
       }
     });
   }
@@ -276,6 +282,7 @@ function parseCssRules(css: string): ParsedRule[] {
 
 const WHITE_LITERAL = /^(?:#fff|#ffffff|white)(?:\s|!|$)/i;
 const EXACT_ACCENT = /^var\(\s*--accent(?:\s*,|\s*\))/i;
+const NON_INK_STATUS_COLOR = /^var\(\s*(--(?:accent|danger|overdue|success|warning|h-ok|h-warn|h-fail))(?:\s*,|\s*\))/i;
 const ACCENT_INK = /^var\(\s*--accent-ink(?:\s*,|\s*\))/i;
 const BRIGHT_STATUS_FILL = /^var\(\s*--(?:kind-open|kind-active|kind-done|warning|success|c)(?:\s*,|\s*\))/i;
 
@@ -291,8 +298,9 @@ function scanCssForContrastViolations(rel: string, css: string): string[] {
     if (EXACT_ACCENT.test(bg) && ACCENT_INK.test(color)) {
       violations.push(`${rel} (${selector}): pairs --accent-ink with --accent background`);
     }
-    if (EXACT_ACCENT.test(color)) {
-      violations.push(`${rel} (${selector}): sets color: var(--accent) instead of var(--accent-ink)`);
+    const nonInk = color.match(NON_INK_STATUS_COLOR);
+    if (nonInk) {
+      violations.push(`${rel} (${selector}): sets color: var(${nonInk[1]}) instead of a -ink token`);
     }
     if (WHITE_LITERAL.test(color) && BRIGHT_STATUS_FILL.test(bg)) {
       violations.push(`${rel} (${selector}): hardcodes white text on bright status fill (${bg})`);
@@ -318,20 +326,22 @@ function scanCssForContrastViolations(rel: string, css: string): string[] {
 }
 
 describe('Static CSS contrast linter', () => {
-  it('detects forbidden --accent-ink on --accent, color: var(--accent), and #fff on bright status fills', () => {
+  it('detects forbidden --accent-ink on --accent, non--ink text tokens, and #fff on bright status fills', () => {
     const bad = `
       .bad-badge { background: var(--accent); color: var(--accent-ink, #fff); }
       .bad-link { color: var(--accent); }
+      .bad-health { color: var(--h-fail); }
       .bad-pill { background: var(--c); color: #fff; }
       .bad-swipe { color: #fff; }
       .bad-swipe.tone-done { background: var(--kind-done); }
     `;
     const hits = scanCssForContrastViolations('synthetic.css', bad);
-    expect(hits).toHaveLength(4);
+    expect(hits).toHaveLength(5);
     expect(hits[0]).toContain('--accent-ink');
     expect(hits[1]).toContain('color: var(--accent)');
-    expect(hits[2]).toContain('bright status fill');
-    expect(hits[3]).toContain('.bad-swipe');
+    expect(hits[2]).toContain('color: var(--h-fail)');
+    expect(hits[3]).toContain('bright status fill');
+    expect(hits[4]).toContain('.bad-swipe');
   });
 
   it('no stylesheet or Svelte <style> block has forbidden semantic contrast pairings', () => {

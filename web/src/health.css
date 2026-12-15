@@ -133,13 +133,13 @@
   white-space: nowrap;
 }
 .health-badge[data-status='ok'] {
-  color: var(--h-ok);
+  color: var(--done-ink);
 }
 .health-badge[data-status='warn'] {
-  color: var(--h-warn);
+  color: var(--review-ink);
 }
 .health-badge[data-status='fail'] {
-  color: var(--h-fail);
+  color: var(--danger-ink);
 }
 .health-card dl {
   display: grid;
@@ -155,7 +155,7 @@
   margin: 0;
 }
 .health-error {
-  color: var(--h-fail);
+  color: var(--danger-ink);
   font-size: var(--fs-sm);
   overflow-wrap: anywhere;
 }

@@ -1225,17 +1225,17 @@
   .prop-priority :global(.prio[data-priority='urgent'] .value) {
     background: color-mix(in srgb, var(--prio-urgent) 12%, transparent);
     border-color: color-mix(in srgb, var(--prio-urgent) 35%, transparent);
-    color: var(--prio-urgent);
+    color: var(--prio-urgent-ink);
   }
   .prop-priority :global(.prio[data-priority='high'] .value) {
     background: color-mix(in srgb, var(--prio-high) 12%, transparent);
     border-color: color-mix(in srgb, var(--prio-high) 35%, transparent);
-    color: var(--prio-high);
+    color: var(--prio-high-ink);
   }
   .prop-priority :global(.prio[data-priority='normal'] .value) {
     background: color-mix(in srgb, var(--prio-normal) 12%, transparent);
     border-color: color-mix(in srgb, var(--prio-normal) 35%, transparent);
-    color: var(--prio-normal);
+    color: var(--prio-normal-ink);
   }
   .prop-priority :global(.prio[data-priority='low'] .value) {
     background: color-mix(in srgb, var(--prio-low) 12%, transparent);

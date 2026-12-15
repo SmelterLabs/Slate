@@ -402,11 +402,15 @@
 :root[data-style='glass'] .foot-btn.on {
   background: var(--glass-wash-active);
 }
-:root[data-style='glass'] :is(.agent-rules, .ai-settings, .style-pick) {
+:root[data-style='glass'] :is(.agent-rules, .ai-settings, .style-pick, .upd-card) {
   border-color: transparent;
   background: var(--glass-card);
   box-shadow: var(--g-pane);
   border-radius: var(--g-card-radius);
+}
+:root[data-style='glass'] :is(.upd-notes, .upd-cmd-box) {
+  border-color: transparent;
+  background: var(--glass-wash);
 }
 :root[data-style='glass'] .style-pick.on {
   box-shadow:
@@ -424,7 +428,7 @@
 /* ---------- Floating things: the only frosted glass ---------- */
 
 :root[data-style='glass']
-  :is(.menu-pop, .dd-panel, .sheet, .settings, .picker, .suggest, .picker-pop, .time-list, .mentions, .react-pop, .dd-people, .palette, .chat-dialog, .chat-pick, .chat-react-pop, .nb-pop, .watch-pop, .slash-menu, .doc-linkform, .doc-newtask, .icon-grid, .doc-bubble, .bulk-bar, .wb-menu, .agent-chat-menu, .page-load.dialog, .chat-panel) {
+  :is(.menu-pop, .dd-panel, .sheet, .settings, .picker, .suggest, .picker-pop, .time-list, .mentions, .react-pop, .dd-people, .palette, .chat-dialog, .chat-pick, .chat-react-pop, .nb-pop, .watch-pop, .slash-menu, .doc-linkform, .doc-newtask, .icon-grid, .doc-bubble, .bulk-bar, .wb-menu, .agent-chat-menu, .page-load.dialog, .chat-panel, .upd-modal) {
   background: var(--glass-float);
   -webkit-backdrop-filter: var(--g-blur);
   backdrop-filter: var(--g-blur);
@@ -432,7 +436,7 @@
   border-radius: var(--g-float-radius);
   box-shadow: var(--g-pane), var(--shadow-pop);
 }
-:root[data-style='glass'] :is(.sheet, .settings, .picker, .palette, .chat-dialog, .page-load.dialog) {
+:root[data-style='glass'] :is(.sheet, .settings, .picker, .palette, .chat-dialog, .page-load.dialog, .upd-modal) {
   box-shadow: var(--g-pane), var(--shadow-modal);
 }
 /* The task window is a reading surface: a shade less transparent and more frosted than a menu so
