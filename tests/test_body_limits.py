@@ -246,14 +246,16 @@ def test_revoked_token_cannot_lift_body_limit(client, alex, make_account):
 
 
 def test_small_requests_and_malformed_tokens_skip_bodylimit_db_lookups(client, monkeypatch):
-    calls: list[tuple[str, bool]] = []
-    real_verify = uploads._verify_credential
+    from slate.api import auth
 
-    def spy(token: str, *, cookie: bool) -> bool:
+    calls: list[tuple[str, bool]] = []
+    real_verify = auth.verify_credential
+
+    def spy(token: str, *, cookie: bool = False) -> bool:
         calls.append((token, cookie))
         return real_verify(token, cookie=cookie)
 
-    monkeypatch.setattr(uploads, "_verify_credential", spy)
+    monkeypatch.setattr(auth, "verify_credential", spy)
 
     # Small request (<= 64 KiB) with invalid credential still gets 401 and skips BodyLimit DB.
     r = client.post(
@@ -297,15 +299,15 @@ def test_valid_browser_session_cookie_lifts_body_limit_without_touching_token(
     cookie = client.cookies.get("slate_session")
     assert cookie
 
-    # Verify BodyLimit itself never calls touch_token.
-    real_touch = accounts_svc.touch_token
-    touched_in_middleware: list[str] = []
+    # Verify BodyLimit authenticates with touch=False and never calls touch_token.
+    real_auth = accounts_svc.authenticate
+    auth_calls: list[tuple[bool, bool]] = []
 
-    def spy_touch(session, token_id):
-        touched_in_middleware.append(token_id)
-        return real_touch(session, token_id)
+    def spy_auth(session, token, *, cookie=False, touch=True):
+        auth_calls.append((cookie, touch))
+        return real_auth(session, token, cookie=cookie, touch=touch)
 
-    monkeypatch.setattr(accounts_svc, "touch_token", spy_touch)
+    monkeypatch.setattr(accounts_svc, "authenticate", spy_auth)
 
     # A > 64 KiB upload authenticated via browser session cookie succeeds (201).
     r = client.post(
@@ -319,8 +321,9 @@ def test_valid_browser_session_cookie_lifts_body_limit_without_touching_token(
         },
     )
     assert r.status_code == 201, r.text
-    # Even if auth.require touches the token at most once, BodyLimit did not touch it separately.
-    assert len(touched_in_middleware) <= 1
+    # BodyLimit checked the cookie with touch=False before auth.require ran.
+    assert len(auth_calls) == 2
+    assert auth_calls[0] == (True, False)
 
 
 def test_storage_per_account_is_limited_for_members(client, alex, todo, make_account, monkeypatch):

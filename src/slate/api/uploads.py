@@ -22,11 +22,10 @@ from urllib.parse import quote
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
-from starlette.requests import cookie_parser
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from slate import db
-from slate.service import accounts, attachments
+from slate.api import auth
+from slate.service import attachments
 from slate.service.errors import Invalid
 
 # A 25 MB file as base64 (the JSON upload routes), and the whole request with room to spare.
@@ -44,42 +43,12 @@ def _over(limit: int) -> str:
     return f"request body is larger than {limit // (1024 * 1024)} MB"
 
 
-def _extract_credential(headers: list[tuple[bytes, bytes]]) -> tuple[str, bool] | None:
-    """Return `(token, cookie_auth)` when headers carry a syntactically valid credential."""
-    authorization = ""
-    cookies: list[str] = []
-    for name, value in headers:
-        if name == b"authorization" and not authorization:
-            authorization = value.decode("latin-1").strip()
-        elif name == b"cookie":
-            cookies.append(value.decode("latin-1"))
-    if authorization:
-        scheme, _, token = authorization.partition(" ")
-        if scheme.lower() != "bearer":
-            return None
-        token = token.strip()
-        cookie_auth = False
-    else:
-        if not cookies:
-            return None
-        token = cookie_parser("; ".join(cookies)).get("slate_session", "").strip()
-        cookie_auth = True
-    if not accounts.TOKEN_RE.match(token):
-        return None
-    return token, cookie_auth
-
-
-def _verify_credential(token: str, *, cookie: bool) -> bool:
-    with db.SessionLocal() as session:
-        return accounts.authenticate(session, token, cookie=cookie, touch=False) is not None
-
-
 async def _authenticated(headers: list[tuple[bytes, bytes]]) -> bool:
-    cred = _extract_credential(headers)
+    cred = auth.extract_credential(headers)
     if cred is None:
         return False
     token, cookie_auth = cred
-    return await run_in_threadpool(_verify_credential, token, cookie=cookie_auth)
+    return await run_in_threadpool(auth.verify_credential, token, cookie=cookie_auth)
 
 
 class BodyTooLarge(HTTPException):
@@ -104,7 +73,7 @@ class BodyLimit:
             await self.app(scope, receive, send)
             return
         headers = scope.get("headers") or []
-        limit = min(MAX_ANONYMOUS_BYTES, MAX_REQUEST_BYTES)
+        limit = MAX_ANONYMOUS_BYTES
         checked = False
 
         async def lift_if_authenticated() -> None:
