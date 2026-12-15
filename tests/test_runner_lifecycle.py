@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import io
+import json
+import os
 import subprocess
 import sys
 import threading
+import time
 from datetime import timedelta
 
 import httpx
@@ -783,3 +786,307 @@ def test_stop_does_not_block_on_stalled_best_effort_update(
         worker.join(5)
         if stopper:
             stopper.join(5)
+
+
+@pytest.mark.parametrize(
+    "first_error",
+    [
+        lambda: __import__("slate_runner").SlateHTTPError(503, "service unavailable"),
+        lambda: httpx.TimeoutException("timed out"),
+    ],
+)
+def test_approval_retries_transient_error_logs_and_populates_liveactivity(
+    client, alex, todo, make_account, tmp_path, monkeypatch, first_error
+):
+    """A transient 503 or httpx.TimeoutException on POST /work/{item_id}/approval logs the failure
+    and retries with backoff until Slate accepts it and populates liveactivity.live."""
+    monkeypatch.setattr("slate_runner.APPROVAL_RETRY_FIRST", 0.02)
+    monkeypatch.setattr("slate_runner.APPROVAL_RETRY_MAX", 0.08)
+    _, headers = make_account("agent")
+    item = _assign(client, alex, todo, title="Approval retry")
+    logs: list[str] = []
+    runner = _runner(client, headers, tmp_path)
+    runner.log = logs.append
+    task = runner.take(item["id"])
+    child = Child()
+    child.stdout = io.StringIO(
+        '{"approval": {"request_id": "ap-retry", "tool": "terminal", "command": "rm -rf /tmp/x"}}\n'
+        '{"outcome": "done", "reply": "Approved and completed"}\n'
+    )
+    monkeypatch.setattr("slate_runner.subprocess.Popen", lambda *a, **kw: child)
+
+    attempts = 0
+    delivered = threading.Event()
+    real_call = runner.call
+
+    def flaky_approval(method, path, body=None):
+        nonlocal attempts
+        if path.endswith("/approval"):
+            attempts += 1
+            if attempts == 1:
+                raise first_error()
+            out = real_call(method, path, body)
+            delivered.set()
+            return out
+        return real_call(method, path, body)
+
+    monkeypatch.setattr(runner, "call", flaky_approval)
+    outcomes: list[str] = []
+    worker, _, errors = _thread(lambda: outcomes.append(runner.run(task)))
+    try:
+        assert child.waiting.wait(2)
+        assert delivered.wait(3), "approval retry did not succeed"
+        live = client.get(f"/api/v1/work/{item['id']}/activity", headers=alex).json()
+        assert live["approval"] is not None
+        assert live["approval"]["request_id"] == "ap-retry"
+        child.finish(0)
+        worker.join(5)
+        assert not worker.is_alive() and not errors
+    finally:
+        child.finish(0)
+        worker.join(5)
+
+    assert outcomes == ["done"]
+    assert attempts == 2
+    assert any("approval" in m and "failed" in m for m in logs)
+
+
+def test_approval_does_not_retry_non_retryable_4xx(
+    client, alex, todo, make_account, tmp_path, monkeypatch
+):
+    """Non-retryable 4xx on approval is logged once and not retried."""
+    import slate_runner
+
+    monkeypatch.setattr("slate_runner.APPROVAL_RETRY_FIRST", 0.02)
+    _, headers = make_account("agent")
+    item = _assign(client, alex, todo, title="Approval 4xx")
+    logs: list[str] = []
+    runner = _runner(client, headers, tmp_path)
+    runner.log = logs.append
+    task = runner.take(item["id"])
+    child = Child()
+    child.stdout = io.StringIO(
+        '{"approval": {"request_id": "ap-409", "tool": "terminal"}}\n'
+        '{"outcome": "done", "reply": "Done"}\n'
+    )
+    monkeypatch.setattr("slate_runner.subprocess.Popen", lambda *a, **kw: child)
+
+    attempts = 0
+    first_seen = threading.Event()
+    real_call = runner.call
+
+    def conflict_approval(method, path, body=None):
+        nonlocal attempts
+        if path.endswith("/approval"):
+            attempts += 1
+            first_seen.set()
+            raise slate_runner.SlateHTTPError(409, "stale lease")
+        return real_call(method, path, body)
+
+    monkeypatch.setattr(runner, "call", conflict_approval)
+    worker, _, errors = _thread(lambda: runner.run(task))
+    try:
+        assert child.waiting.wait(2)
+        assert first_seen.wait(2)
+        time.sleep(0.08)
+        assert attempts == 1
+        child.finish(0)
+        worker.join(5)
+        assert not worker.is_alive() and not errors
+    finally:
+        child.finish(0)
+        worker.join(5)
+
+    assert any("409" in m for m in logs)
+
+
+def test_approval_retry_stops_when_cleared_by_child(
+    client, alex, todo, make_account, tmp_path, monkeypatch
+):
+    """Emitting `{"approval": null}` stops retrying a failed earlier approval."""
+    import slate_runner
+
+    monkeypatch.setattr("slate_runner.APPROVAL_RETRY_FIRST", 0.1)
+    _, headers = make_account("agent")
+    item = _assign(client, alex, todo, title="Approval clear stops retry")
+    runner = _runner(client, headers, tmp_path)
+    task = runner.take(item["id"])
+
+    r_fd, w_fd = os.pipe()
+    child = Child()
+    child.stdout = os.fdopen(r_fd, "r", encoding="utf-8")
+    monkeypatch.setattr("slate_runner.subprocess.Popen", lambda *a, **kw: child)
+
+    sent: list[str | None] = []
+    first_failed = threading.Event()
+    cleared = threading.Event()
+    real_call = runner.call
+
+    def spy_call(method, path, body=None):
+        if path.endswith("/approval"):
+            ap = (body or {}).get("approval")
+            req_id = ap["request_id"] if isinstance(ap, dict) else None
+            sent.append(req_id)
+            if req_id == "ap-old":
+                first_failed.set()
+                raise slate_runner.SlateHTTPError(503, "transient")
+            out = real_call(method, path, body)
+            cleared.set()
+            return out
+        return real_call(method, path, body)
+
+    monkeypatch.setattr(runner, "call", spy_call)
+    worker, _, errors = _thread(lambda: runner.run(task))
+    try:
+        with os.fdopen(w_fd, "w", encoding="utf-8") as w:
+            w.write('{"approval": {"request_id": "ap-old", "tool": "terminal"}}\n')
+            w.flush()
+            assert first_failed.wait(2)
+            w.write('{"approval": null}\n')
+            w.flush()
+            assert cleared.wait(2)
+            time.sleep(0.15)
+            w.write('{"outcome": "done", "reply": "Done"}\n')
+            w.flush()
+        assert child.waiting.wait(2)
+        child.finish(0)
+        worker.join(5)
+        assert not worker.is_alive() and not errors
+    finally:
+        child.finish(0)
+        worker.join(5)
+
+    assert sent == ["ap-old", None]
+
+
+def test_late_seen_during_slow_activity_settles_ask_on_finish(
+    client, alex, todo, make_account, tmp_path, monkeypatch
+):
+    """A late `{"seen": ["c1"]}` emitted while a slow activity call is in flight still settles
+    Ask c1 via FinishIn.seen on POST /work/{item_id}/finish, leaving zero pending Asks."""
+    monkeypatch.setattr("slate_runner.EMIT_FLUSH_GRACE", 0.15)
+    _, headers = make_account("agent")
+    item = _assign(client, alex, todo, title="Slow activity seen", who=("agent", "alex"))
+    runner = _runner(client, headers, tmp_path)
+    task = runner.take(item["id"])
+    ask = client.post(
+        f"/api/v1/items/{item['id']}/comments",
+        json={"body_md": "Steer mid-run", "assignee": "agent"},
+        headers=alex,
+    ).json()
+
+    r_fd, w_fd = os.pipe()
+    child = Child()
+    child.stdout = os.fdopen(r_fd, "r", encoding="utf-8")
+    monkeypatch.setattr("slate_runner.subprocess.Popen", lambda *a, **kw: child)
+
+    activity_entered = threading.Event()
+    release_activity = threading.Event()
+    finish_bodies: list[dict] = []
+    real_call = runner.call
+
+    def slow_activity(method, path, body=None):
+        if path.endswith("/activity"):
+            activity_entered.set()
+            release_activity.wait(5)
+            return None
+        if path.endswith("/finish"):
+            finish_bodies.append(dict(body or {}))
+        return real_call(method, path, body)
+
+    monkeypatch.setattr(runner, "call", slow_activity)
+    outcomes: list[str] = []
+    worker, _, errors = _thread(lambda: outcomes.append(runner.run(task)))
+    try:
+        with os.fdopen(w_fd, "w", encoding="utf-8") as w:
+            w.write('{"activity": ["long step"]}\n')
+            w.flush()
+            assert activity_entered.wait(2)
+            assert child.waiting.wait(2)
+            # Emit seen and terminal outcome while activity is stalled, then exit immediately.
+            w.write(json.dumps({"seen": [ask["id"]]}) + "\n")
+            w.write('{"outcome": "done", "reply": "Handled steered ask"}\n')
+            w.flush()
+        child.finish(0)
+        worker.join(5)
+        assert not worker.is_alive() and not errors
+    finally:
+        release_activity.set()
+        child.finish(0)
+        worker.join(5)
+
+    assert outcomes == ["done"]
+    assert finish_bodies and finish_bodies[0].get("seen") == [ask["id"]]
+    rows = client.get(f"/api/v1/items/{item['id']}/comments", headers=alex).json()
+    by_id = {c["id"]: c for c in rows}
+    assert by_id[ask["id"]]["seen_at"] is not None
+    assert by_id[ask["id"]]["resolved_at"] is not None
+    # Zero pending Asks remain for a duplicate turn.
+    assert runner.take(item["id"]) is None
+
+
+def test_failed_heartbeat_seen_still_settles_via_finish_and_falls_back_on_422(
+    client, alex, todo, make_account, tmp_path, monkeypatch
+):
+    """When heartbeat(seen=...) fails transiently, finish delivers seen atomically. If an older
+    server rejects FinishIn.seen with 422, the runner falls back to heartbeat(seen=...) plus
+    finish without seen."""
+    import slate_runner
+
+    _, headers = make_account("agent")
+    item = _assign(client, alex, todo, title="Failed heartbeat seen", who=("agent", "alex"))
+    runner = _runner(client, headers, tmp_path)
+    task = runner.take(item["id"])
+    ask = client.post(
+        f"/api/v1/items/{item['id']}/comments",
+        json={"body_md": "Mid-run steer", "assignee": "agent"},
+        headers=alex,
+    ).json()
+
+    child = Child()
+    child.stdout = io.StringIO(
+        json.dumps({"seen": [ask["id"]], "note": "Read it"})
+        + "\n"
+        + '{"outcome": "done", "reply": "Done"}\n'
+    )
+    monkeypatch.setattr("slate_runner.subprocess.Popen", lambda *a, **kw: child)
+
+    hb_calls: list[dict] = []
+    finish_calls: list[dict] = []
+    real_call = runner.call
+
+    def old_server_call(method, path, body=None):
+        if path.endswith("/heartbeat"):
+            hb_calls.append(dict(body or {}))
+            if len(hb_calls) == 1:
+                raise slate_runner.SlateHTTPError(503, "transient")
+        elif path.endswith("/finish"):
+            finish_calls.append(dict(body or {}))
+            if "seen" in (body or {}):
+                raise slate_runner.SlateHTTPError(
+                    422, [{"loc": ["body", "seen"], "msg": "Extra inputs are not permitted"}]
+                )
+        return real_call(method, path, body)
+
+    monkeypatch.setattr(runner, "call", old_server_call)
+    outcomes: list[str] = []
+    worker, _, errors = _thread(lambda: outcomes.append(runner.run(task)))
+    try:
+        assert child.waiting.wait(2)
+        child.finish(0)
+        worker.join(5)
+        assert not worker.is_alive() and not errors
+    finally:
+        child.finish(0)
+        worker.join(5)
+
+    assert outcomes == ["done"]
+    assert len(finish_calls) == 2
+    assert finish_calls[0].get("seen") == [ask["id"]]
+    assert "seen" not in finish_calls[1]
+    assert len(hb_calls) >= 2 and hb_calls[-1].get("seen") == [ask["id"]]
+    rows = client.get(f"/api/v1/items/{item['id']}/comments", headers=alex).json()
+    by_id = {c["id"]: c for c in rows}
+    assert by_id[ask["id"]]["seen_at"] is not None
+    assert by_id[ask["id"]]["resolved_at"] is not None
+    assert runner.take(item["id"]) is None
