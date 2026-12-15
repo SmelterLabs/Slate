@@ -110,7 +110,8 @@ test('table layout caps the pinned title column and keeps scrolling columns visi
     assignees: ['alex'],
   });
   await signedIn(page, `/#/list/${seed().listId}`);
-  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  await page.getByRole('button', { name: 'Layout' }).click();
+  await page.getByRole('menuitemradio', { name: 'Table' }).click();
   const row = page.locator(`tr.t-row[data-item="${item.id}"]`);
   await expect(row).toBeVisible();
 
