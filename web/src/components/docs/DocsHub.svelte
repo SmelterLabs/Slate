@@ -117,7 +117,7 @@
     gap: 6px;
   }
   .hub-need-count {
-    color: var(--accent);
+    color: var(--accent-ink);
     font-weight: 600;
   }
   .hub-add {

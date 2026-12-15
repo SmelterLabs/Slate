@@ -208,12 +208,12 @@
     border-color: var(--accent);
   }
   .upd-trigger-icon {
-    color: var(--accent);
+    color: var(--accent-ink);
   }
   .upd-modal-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.45);
+    background: var(--scrim);
     backdrop-filter: blur(4px);
     z-index: 90;
     display: flex;
@@ -227,7 +227,7 @@
     border-radius: 14px;
     background: var(--panel);
     border: 1px solid var(--line);
-    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+    box-shadow: var(--shadow-modal);
     display: flex;
     flex-direction: column;
     gap: 12px;

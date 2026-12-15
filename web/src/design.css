@@ -412,7 +412,7 @@ kbd {
   height: 56px;
   margin-bottom: 6px;
   border-radius: 16px;
-  color: var(--accent);
+  color: var(--accent-ink);
   background: var(--accent-soft);
 }
 .empty-state h3 {

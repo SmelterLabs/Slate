@@ -984,7 +984,7 @@
   }
   .tw-dock-menu button > :global(svg:last-child) {
     margin-left: auto;
-    color: var(--accent);
+    color: var(--accent-ink);
   }
   .tw-top {
     display: flex;
@@ -1503,7 +1503,7 @@
     gap: 8px;
     font-size: 16px;
     font-weight: 600;
-    color: var(--accent);
+    color: var(--accent-ink);
     pointer-events: none;
     z-index: 50;
   }

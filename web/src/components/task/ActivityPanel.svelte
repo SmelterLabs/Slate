@@ -699,7 +699,7 @@
     border-radius: 999px;
     border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
     background: color-mix(in srgb, var(--accent) 12%, transparent);
-    color: var(--accent);
+    color: var(--accent-ink);
   }
   .seen.waiting {
     border-color: var(--line);
@@ -960,7 +960,7 @@
   }
   .text :global(.mention),
   .activity :global(.mention) {
-    color: var(--accent);
+    color: var(--accent-ink);
     background: color-mix(in srgb, var(--accent) 14%, transparent);
     border-radius: 4px;
     padding: 0 3px;

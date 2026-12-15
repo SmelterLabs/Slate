@@ -174,7 +174,7 @@
     white-space: nowrap;
   }
   .title:hover {
-    color: var(--accent);
+    color: var(--accent-ink);
   }
   .meta {
     display: inline-flex;

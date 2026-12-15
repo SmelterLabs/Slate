@@ -129,8 +129,10 @@ describe('Audited badges, diff suggestions, update notices, and settings pills',
     const c = (tok: string) => parseColor(`var(${tok})`, t);
     const bg = c('--bg');
     const panel = over(c('--panel'), bg);
+    const card = over(c('--card'), bg);
     const raised = over(c('--raised'), bg);
     const chip = over(c('--chip'), panel);
+    const cardChip = over(c('--chip'), card);
     const tint = (hue: Rgba, alpha: number, base: Rgba) => over([hue[0], hue[1], hue[2], alpha], base);
 
     it(`${name}: all remediated components reach at least 4.5:1 contrast`, () => {
@@ -149,6 +151,10 @@ describe('Audited badges, diff suggestions, update notices, and settings pills',
         ['.ai-test.err', c('--danger-ink'), panel],
         ['.ai-receipt-meta.warn', c('--review-ink'), panel],
         ['.upd-err', c('--danger-ink'), panel],
+        [".health-badge[data-status='ok']", c('--done-ink'), cardChip],
+        [".health-badge[data-status='warn']", c('--review-ink'), cardChip],
+        [".health-badge[data-status='fail']", c('--danger-ink'), cardChip],
+        ['.health-error', c('--danger-ink'), card],
       ];
       for (const [label, fg, surface] of pairs) {
         expect(contrast(fg, surface), `${name} ${label}`).toBeGreaterThanOrEqual(4.5);
@@ -214,12 +220,22 @@ describe('CSS custom property integrity', () => {
     }
     expect(hits).toEqual([]);
   });
+
+  it('no text color rule uses non--ink accent or status tokens', () => {
+    const forbidden = /(?<![\w-])color\s*:\s*var\(\s*(--(?:accent|danger|overdue|success|warning|h-ok|h-warn|h-fail))(?![\w-])/g;
+    const hits: string[] = [];
+    for (const full of walkStyleFiles(SRC_DIR)) {
+      const rel = relative(SRC_DIR, full).replace(/\\/g, '/');
+      const css = extractCss(full, readFileSync(full, 'utf8'));
+      for (const m of css.matchAll(forbidden)) hits.push(`${rel}: color: var(${m[1]})`);
+    }
+    expect(hits).toEqual([]);
+  });
 });
 
 describe('Raw hex literal guard', () => {
   // Files whose purpose is inherently fixed-colour previews or dark media chrome.
   const ALLOWLISTED_FILES = new Set([
-    'components/files/DocumentPreview.svelte', // paper/spreadsheet document preview surface
     'components/settings/Appearance.svelte', // theme miniature preview swatches
     'components/task/MediaViewer.svelte', // dark media viewer overlay
   ]);

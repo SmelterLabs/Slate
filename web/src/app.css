@@ -150,7 +150,7 @@ button.ghost:hover {
   font-size: 0.8rem;
 }
 .fav-chip[data-fav='view'] .fav-icon {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .fav-label {
   overflow: hidden;
@@ -438,7 +438,7 @@ button.ghost:hover {
   border-radius: 4px;
 }
 .md a {
-  color: var(--accent);
+  color: var(--accent-ink);
   text-decoration: underline;
 }
 /* The richer blocks a description, comment or message can carry (lib/markdown.ts): the same
@@ -1997,7 +1997,7 @@ a.nav-heading.active {
   flex: 1;
 }
 .t-title-text:hover {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .t-rename {
   display: inline-grid;
@@ -2558,7 +2558,7 @@ html.touch-dragging .kanban {
   background: color-mix(in srgb, currentColor 14%, transparent);
 }
 .toast.soft .toast-action {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .toast-action:hover {
   background: color-mix(in srgb, currentColor 24%, transparent);
@@ -2936,7 +2936,7 @@ a.nav-heading,
 .universal-search-icon {
   display: inline-flex;
   align-items: center;
-  color: var(--accent);
+  color: var(--accent-ink);
   flex: none;
 }
 .universal-search:hover,

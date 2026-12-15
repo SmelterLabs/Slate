@@ -2,7 +2,7 @@
   // A document drawn by the board itself, from its bytes: a Word file as a page (lib/office
   // renderDocx), a workbook as sheets with tabs (readWorkbook), a CSV as a table, text with
   // line numbers. Used full-screen by the task viewer (MediaViewer) and in place by Docs &
-  // Files (FileView). Light on any background, like paper; scrolls inside itself.
+  // Files (FileView). Follows the active theme tokens; scrolls inside itself.
   import { fileSize } from '../../lib/activity';
   import { parseTable } from '../../lib/docs';
   import { columnLetter, OFFICE_LIMIT, readWorkbook, renderDocx, TooLargeToPreview, type Sheet } from '../../lib/office';
@@ -148,8 +148,8 @@
     display: flex;
     flex-direction: column;
     overflow: auto;
-    background: #e9e9ec;
-    color: #1a1a1f;
+    background: var(--bg);
+    color: var(--text);
     border-radius: 6px;
   }
   .docprev-card,
@@ -159,7 +159,8 @@
     align-items: center;
     gap: 12px;
     padding: 20px 24px;
-    background: #fff;
+    background: var(--raised);
+    border: 1px solid var(--line);
     border-radius: 10px;
     max-width: 520px;
   }
@@ -170,15 +171,17 @@
   }
   /* A Word page: US Letter width at 96 dpi, an inch of margin, like the printed thing.
      flex-shrink: 0 lets the page grow with its text; as a shrinkable flex item it stopped at the
-     viewer's height and every line after the first screen spilled onto the grey. */
+     viewer's height and every line after the first screen spilled onto the backdrop. */
   .docprev-page {
     flex-shrink: 0;
     width: min(100%, 816px);
     min-height: 100%;
     margin: 24px auto;
     padding: 72px 72px 96px;
-    background: #fff;
-    box-shadow: 0 8px 30px rgba(0, 0, 0, 0.18);
+    background: var(--card);
+    color: var(--text);
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow-md);
     font: 11pt/1.5 Calibri, Carlito, 'Segoe UI', system-ui, sans-serif;
     box-sizing: border-box;
   }
@@ -204,7 +207,7 @@
   }
   .docprev-page :global(td),
   .docprev-page :global(th) {
-    border: 1px solid #bbb;
+    border: 1px solid var(--line);
     padding: 4px 8px;
     vertical-align: top;
   }
@@ -213,7 +216,7 @@
     height: auto;
   }
   .docprev-page :global(a) {
-    color: #1a5fb4;
+    color: var(--accent-ink);
   }
   @media (max-width: 900px) {
     .docprev-page {
@@ -227,17 +230,17 @@
     display: flex;
     gap: 2px;
     padding: 6px 8px;
-    background: #f3f3f5;
-    border-top: 1px solid #cfcfd4;
+    background: var(--panel);
+    border-top: 1px solid var(--line);
     overflow-x: auto;
     position: sticky;
     bottom: 0;
   }
   .docprev-tabs button {
-    border: 1px solid #cfcfd4;
+    border: 1px solid var(--line);
     border-bottom: 0;
-    background: #e3e3e7;
-    color: inherit;
+    background: var(--bg);
+    color: var(--muted);
     padding: 4px 14px;
     border-radius: 4px 4px 0 0;
     font-size: 13px;
@@ -245,15 +248,16 @@
     white-space: nowrap;
   }
   .docprev-tabs button.active {
-    background: #fff;
+    background: var(--card);
+    color: var(--text);
     font-weight: 600;
-    border-bottom: 2px solid #217346;
+    border-bottom: 2px solid var(--done-ink);
   }
   .docprev-sheet {
     flex: 1;
     min-height: 0;
     overflow: auto;
-    background: #fff;
+    background: var(--card);
   }
   .docprev-grid {
     border-collapse: collapse;
@@ -263,7 +267,7 @@
   }
   .docprev-grid th,
   .docprev-grid td {
-    border: 1px solid #d8d8dc;
+    border: 1px solid var(--line);
     padding: 2px 6px;
     white-space: nowrap;
     overflow: hidden;
@@ -274,17 +278,17 @@
   .docprev-grid thead th {
     position: sticky;
     top: 0;
-    background: #f3f3f5;
+    background: var(--panel);
     text-align: center;
-    color: #555;
+    color: var(--muted);
     z-index: 1;
   }
   .docprev-grid tbody th {
     position: sticky;
     left: 0;
-    background: #f3f3f5;
+    background: var(--panel);
     text-align: center;
-    color: #555;
+    color: var(--muted);
   }
   .docprev-grid .corner {
     left: 0;
@@ -304,7 +308,7 @@
     flex-shrink: 0;
     margin: 0;
     padding: 16px 20px;
-    background: #fff;
+    background: var(--card);
     min-height: 100%;
     font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     white-space: pre-wrap;
@@ -316,7 +320,7 @@
   .docprev-ln {
     display: inline-block;
     width: 3.5em;
-    color: #999;
+    color: var(--faint);
     user-select: none;
   }
 </style>
