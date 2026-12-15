@@ -129,7 +129,7 @@ def _claude_models() -> list[dict[str, str]]:
     found: dict[str, tuple[int, int, int, str]] = {}
     fam_rank = {"sonnet": 0, "opus": 1, "haiku": 2, "fable": 3}
     for m in re.finditer(
-        r"\b(claude-(sonnet|opus|haiku|fable)-(\d+)(?:-(\d+))?(?:-\d{8})?)\b", raw, re.I
+        r"\b(claude-(sonnet|opus|haiku|fable)-(\d+)(?:-(\d+))?(?:-\d{8})?)\b", raw, re.IGNORECASE
     ):
         mid = m.group(1).lower()
         if re.search(r"-\d{8}$", mid):

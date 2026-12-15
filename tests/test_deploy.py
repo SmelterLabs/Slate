@@ -92,7 +92,7 @@ def test_dockerfile_runs_as_a_user_without_uv():
     runtime = text.rsplit("\nFROM ", 1)[1]  # the last stage is what runs
     body = re.sub(r"UV_\w+|\.venv|uvicorn", "", runtime.split("\n", 1)[1])
     assert "uv" not in body  # no uv or uvx in the image that runs
-    users = re.findall(r"^USER (\S+)", runtime, re.M)
+    users = re.findall(r"^USER (\S+)", runtime, re.MULTILINE)
     assert users and users[-1].split(":")[0] not in ("0", "root")
     assert "-o 10001 -g 10001 -m 0700 /data" in runtime
 

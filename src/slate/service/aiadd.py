@@ -131,8 +131,10 @@ CLI_ENV = frozenset(
 PRIORITIES = ("urgent", "high", "normal", "low")
 TRIGGERS = ("schedule", "on_done")
 WHEN = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2})(?::\d{2})?)?$")
-EXPLICIT_5PM = re.compile(r"\b(?:17:00|5(?::00)?\s*(?:pm|p\.m\.)|at\s+5\b)", re.I)
-TODAY_WORD = re.compile(r"\b(?:today|tonight|this\s+(?:morning|afternoon|evening))\b", re.I)
+EXPLICIT_5PM = re.compile(r"\b(?:17:00|5(?::00)?\s*(?:pm|p\.m\.)|at\s+5\b)", re.IGNORECASE)
+TODAY_WORD = re.compile(
+    r"\b(?:today|tonight|this\s+(?:morning|afternoon|evening))\b", re.IGNORECASE
+)
 
 TASK_PROPERTIES: dict[str, Any] = {
     "title": {
@@ -575,7 +577,7 @@ def _read_bounded(r: httpx.Response) -> bytes:
 
 
 def _extract_json(raw: str) -> dict[str, Any]:
-    cleaned = re.sub(r"<think>[\s\S]*?</think>", "", raw, flags=re.I).strip()
+    cleaned = re.sub(r"<think>[\s\S]*?</think>", "", raw, flags=re.IGNORECASE).strip()
     try:
         parsed = json.loads(cleaned)
         if isinstance(parsed, dict):
@@ -973,9 +975,11 @@ _FILLER_RE = re.compile(
     r"(?:(?:create|add|make|do|set up|schedule)\s+(?:a\s+)?(?:(?:new|recurring|repeating)\s+)*"
     r"(?:task|reminder|item|card)\s*(?:for\s+me\s+)?(?:for|to)?\s*|"
     r"remind\s+me\s+(?:to\s+)?)",
-    re.I,
+    re.IGNORECASE,
 )
-_ME_PHRASE = re.compile(r"\b(?:for\s+me|remind\s+me|i\s+need\s+to|my\s+self|myself)\b", re.I)
+_ME_PHRASE = re.compile(
+    r"\b(?:for\s+me|remind\s+me|i\s+need\s+to|my\s+self|myself)\b", re.IGNORECASE
+)
 _PRIO_MAP = {
     "urgent": "urgent",
     "high": "high",
@@ -999,7 +1003,9 @@ def _extract_rrule(text: str) -> tuple[str | None, str | None, str]:
     low = text
     trigger: str | None = None
     m_done = re.search(
-        r"\b(?:after\s+(?:i\s+)?(?:finish|complete|do)\s+it|from\s+completion)\b", low, re.I
+        r"\b(?:after\s+(?:i\s+)?(?:finish|complete|do)\s+it|from\s+completion)\b",
+        low,
+        re.IGNORECASE,
     )
     if m_done:
         trigger = "on_done"
@@ -1016,11 +1022,13 @@ def _extract_rrule(text: str) -> tuple[str | None, str | None, str]:
 
     patterns: list[tuple[re.Pattern[str], Any]] = [
         (
-            re.compile(r"\bevery\s+weekday(?:s)?\b", re.I),
+            re.compile(r"\bevery\s+weekday(?:s)?\b", re.IGNORECASE),
             lambda m: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR",
         ),
         (
-            re.compile(r"\bevery\s+(?:(?:(other)|(\d{1,2}))\s*)?(day|week|month|year)s?\b", re.I),
+            re.compile(
+                r"\bevery\s+(?:(?:(other)|(\d{1,2}))\s*)?(day|week|month|year)s?\b", re.IGNORECASE
+            ),
             _unit_rule,
         ),
         (
@@ -1031,7 +1039,7 @@ def _extract_rrule(text: str) -> tuple[str | None, str | None, str]:
                 r"((?>mon|tues|tue|wed|thurs|thur|thu|fri|sat|sun)(?:day)?s?"
                 r"(?:\s*(?:,|and|&)\s*"
                 r"(?>mon|tues|tue|wed|thurs|thur|thu|fri|sat|sun)(?:day)?s?)*)\b",
-                re.I,
+                re.IGNORECASE,
             ),
             lambda m: _weekday_rrule(m.group(1), m.group(2), m.group(3)),
         ),
@@ -1039,11 +1047,11 @@ def _extract_rrule(text: str) -> tuple[str | None, str | None, str]:
             re.compile(
                 r"\b(?:on\s+the\s+)?(\d{1,2})(?:st|nd|rd|th)\s+of\s+every\s+month\b|"
                 r"\bevery\s+(\d{1,2})(?:st|nd|rd|th)(?:\s+of\s+the\s+month)?\b",
-                re.I,
+                re.IGNORECASE,
             ),
             lambda m: _monthday_rrule(int(m.group(1) or m.group(2))),
         ),
-        (re.compile(r"\b(daily|weekly|monthly|yearly|annually)\b", re.I), _word_rule),
+        (re.compile(r"\b(daily|weekly|monthly|yearly|annually)\b", re.IGNORECASE), _word_rule),
     ]
     for pat, build in patterns:
         m = pat.search(low)
@@ -1057,7 +1065,7 @@ def _extract_rrule(text: str) -> tuple[str | None, str | None, str]:
 
 def _weekday_rrule(other: str | None, count: str | None, raw_days: str) -> str | None:
     codes: list[str] = []
-    for tok in re.split(r"[\s,&]+|\band\b", raw_days, flags=re.I):
+    for tok in re.split(r"[\s,&]+|\band\b", raw_days, flags=re.IGNORECASE):
         key = tok.strip().lower().rstrip("s")
         code = _DAY_CODES.get(key)
         if code and code not in codes:
@@ -1110,7 +1118,7 @@ def _extract_time(text: str) -> tuple[str | None, str]:
     m = re.search(
         r"\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b|\bat\s+(\d{1,2}):(\d{2})\b",
         text,
-        re.I,
+        re.IGNORECASE,
     )
     if not m:
         return None, text
@@ -1134,7 +1142,7 @@ def _extract_time(text: str) -> tuple[str | None, str]:
 
 def _extract_date(text: str, today: date) -> tuple[str | None, str]:
     # ISO date
-    m = re.search(r"\b(?:due\s+|by\s+|on\s+)?(\d{4}-\d{2}-\d{2})\b", text, re.I)
+    m = re.search(r"\b(?:due\s+|by\s+|on\s+)?(\d{4}-\d{2}-\d{2})\b", text, re.IGNORECASE)
     if m:
         try:
             date.fromisoformat(m.group(1))
@@ -1142,7 +1150,7 @@ def _extract_date(text: str, today: date) -> tuple[str | None, str]:
         except ValueError:
             pass
     # today / tomorrow / tonight
-    m = re.search(r"\b(?:due\s+|by\s+|on\s+)?(today|tonight|tomorrow|tmrw)\b", text, re.I)
+    m = re.search(r"\b(?:due\s+|by\s+|on\s+)?(today|tonight|tomorrow|tmrw)\b", text, re.IGNORECASE)
     if m:
         w = m.group(1).lower()
         d = today + timedelta(days=1) if w in ("tomorrow", "tmrw") else today
@@ -1152,7 +1160,7 @@ def _extract_date(text: str, today: date) -> tuple[str | None, str]:
         r"\b(?:(next|this)\s+|(?:due|by|on)\s+)?"
         r"(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b",
         text,
-        re.I,
+        re.IGNORECASE,
     )
     if m:
         qual = (m.group(1) or "").lower()
@@ -1203,7 +1211,7 @@ def fallback_parse(a: Ask) -> dict[str, Any]:
 
     if not assignees and _ME_PHRASE.search(a.text):
         assignees.append(a.me)
-    if "priority" not in out and re.search(r"\burgent\b", work, re.I):
+    if "priority" not in out and re.search(r"\burgent\b", work, re.IGNORECASE):
         out["priority"] = "urgent"
 
     rrule, trigger, work = _extract_rrule(work)
@@ -1223,7 +1231,7 @@ def fallback_parse(a: Ask) -> dict[str, Any]:
 
     # Strip leading dictation filler and dangling prepositions.
     title_src = _FILLER_RE.sub("", work).strip()
-    title_src = re.sub(r"\b(?:for\s+me|to\s+me)\b", "", title_src, flags=re.I)
+    title_src = re.sub(r"\b(?:for\s+me|to\s+me)\b", "", title_src, flags=re.IGNORECASE)
     # Spaces and , . : ; - trimmed off both ends (a scan, not `[...]+$`: that regex retried
     # from every position of a long run that did not reach the end).
     i, j = 0, len(title_src)
@@ -1232,7 +1240,7 @@ def fallback_parse(a: Ask) -> dict[str, Any]:
     while j > i and (title_src[j - 1].isspace() or title_src[j - 1] in ",.:;-"):
         j -= 1
     title_src = title_src[i:j]
-    title_src = re.sub(r"^(?:for|to|on)\s+", "", title_src, flags=re.I)
+    title_src = re.sub(r"^(?:for|to|on)\s+", "", title_src, flags=re.IGNORECASE)
     title_src = " ".join(title_src.split())
     if title_src:
         title = title_src[0].upper() + title_src[1:] if title_src[0].islower() else title_src

@@ -28,7 +28,7 @@ def test_remote_files_go_into_a_private_folder_made_on_the_host():
 
 def test_the_stage_folder_is_removed_even_when_a_step_fails():
     code = _code(SCRIPT)
-    assert re.search(r"\}\s*finally\s*\{[^}]*Delete\(\$stage", code, re.S)
+    assert re.search(r"\}\s*finally\s*\{[^}]*Delete\(\$stage", code, re.DOTALL)
 
 
 def test_whatif_does_not_fetch():

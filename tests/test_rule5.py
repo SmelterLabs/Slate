@@ -15,10 +15,10 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 # Agent runtimes and agent apps Slate must never know by name.
-RUNTIMES = re.compile(r"\b(hermes|claude|codex|openclaw|gemini|langchain|crewai)\b", re.I)
+RUNTIMES = re.compile(r"\b(hermes|claude|codex|openclaw|gemini|langchain|crewai)\b", re.IGNORECASE)
 # Never allowed anywhere in src/, even inside built-in AI add provider code.
 STRICT_RUNTIMES = re.compile(
-    r"\b(hermes|openclaw|langchain|crewai|claude\s+code|codex\s+cli)\b", re.I
+    r"\b(hermes|openclaw|langchain|crewai|claude\s+code|codex\s+cli)\b", re.IGNORECASE
 )
 # Built-in AI add may name model providers (Anthropic Claude, OpenAI, Gemini, Ollama).
 AI_ADD_FILES = frozenset(

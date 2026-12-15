@@ -103,7 +103,7 @@ def test_gitleaks_download_is_verified_and_semgrep_is_pinned():
 
 def test_docker_base_images_are_pinned_by_digest():
     text = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-    images = re.findall(r"^(?:FROM|COPY --from=)\s*(\S+)", text, re.M)
+    images = re.findall(r"^(?:FROM|COPY --from=)\s*(\S+)", text, re.MULTILINE)
     external = [i for i in images if ":" in i]
     assert external and all(re.search(r"@sha256:[0-9a-f]{64}$", i) for i in external), external
 

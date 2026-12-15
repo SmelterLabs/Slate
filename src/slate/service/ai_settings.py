@@ -429,7 +429,7 @@ def _clean_url(url: Any, what: str = "url") -> str:
     url = str(url).strip()[:500]
     if not url:
         return ""
-    if not re.match(r"^https?://", url, re.I):
+    if not re.match(r"^https?://", url, re.IGNORECASE):
         raise Invalid(f"{what} must start with http:// or https://")
     if "@" in urllib.parse.urlsplit(url).netloc:
         raise Invalid(
@@ -816,7 +816,7 @@ def _read_claude_cli_models() -> list[dict[str, str]]:
     found: dict[str, tuple[int, int, int, str]] = {}
     fam_rank = {"sonnet": 0, "opus": 1, "haiku": 2, "fable": 3}
     for m in re.finditer(
-        r"\b(claude-(sonnet|opus|haiku|fable)-(\d+)(?:-(\d+))?(?:-\d{8})?)\b", raw, re.I
+        r"\b(claude-(sonnet|opus|haiku|fable)-(\d+)(?:-(\d+))?(?:-\d{8})?)\b", raw, re.IGNORECASE
     ):
         mid = m.group(1).lower()
         # Skip dated snapshots when the clean alias exists; keep clean versioned IDs first.
@@ -1015,9 +1015,9 @@ def discover_models(
                 for m in items
                 if isinstance(m, dict)
                 and isinstance(m.get("id"), str)
-                and re.match(r"^(gpt-|o[1-9]|codex-|chatgpt-)", m["id"], re.I)
+                and re.match(r"^(gpt-|o[1-9]|codex-|chatgpt-)", m["id"], re.IGNORECASE)
                 and not re.search(
-                    r"audio|realtime|transcribe|tts|image|search|embed", m["id"], re.I
+                    r"audio|realtime|transcribe|tts|image|search|embed", m["id"], re.IGNORECASE
                 )
             ]
             filtered.sort(key=lambda m: int(m.get("created") or 0), reverse=True)

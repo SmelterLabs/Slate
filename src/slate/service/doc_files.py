@@ -187,10 +187,15 @@ _DATE_PATTERNS = [
     (re.compile(r"(?<!\d)(\d{1,2})[-_./](\d{1,2})[-_./](20\d\d|\d\d)(?!\d)"), ("m", "d", "y")),
     # Oct 30 2026, October 30, 2026, 30 Oct 2026
     (
-        re.compile(r"(?<![a-z])([a-z]{3,9})\.? (\d{1,2})(?:st|nd|rd|th)?,? (20\d\d)(?!\d)", re.I),
+        re.compile(
+            r"(?<![a-z])([a-z]{3,9})\.? (\d{1,2})(?:st|nd|rd|th)?,? (20\d\d)(?!\d)", re.IGNORECASE
+        ),
         ("mn", "d", "y"),
     ),
-    (re.compile(r"(?<!\d)(\d{1,2}) ([a-z]{3,9})\.?,? (20\d\d)(?!\d)", re.I), ("d", "mn", "y")),
+    (
+        re.compile(r"(?<!\d)(\d{1,2}) ([a-z]{3,9})\.?,? (20\d\d)(?!\d)", re.IGNORECASE),
+        ("d", "mn", "y"),
+    ),
 ]
 
 

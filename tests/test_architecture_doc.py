@@ -14,7 +14,7 @@ SRC = ROOT / "src" / "slate"
 
 def _section(title: str) -> str:
     start = DOC.index(f"\n{title}\n")
-    end = re.compile(r"^## ", re.M).search(DOC, start + len(title) + 2)
+    end = re.compile(r"^## ", re.MULTILINE).search(DOC, start + len(title) + 2)
     return DOC[start : end.start() if end else len(DOC)]
 
 
