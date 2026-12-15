@@ -595,8 +595,7 @@ class Runner:
         self.drain_path = self.state_path.with_suffix(".drain") if self.state_path else None
         self.status_path = self.state_path.with_suffix(".status.json") if self.state_path else None
         self._admission_closed = False
-        self._no_activity = False  # set once a server answers that it has no live activity
-        self._no_approval = False  # set once a server answers that it has no live approval endpoint
+        self._unsupported_endpoints: set[str] = set()  # best-effort endpoints answered 404/405
         self._on_close: bool | None = None
         self._caps_lock = threading.Lock()
 
@@ -841,13 +840,8 @@ class Runner:
             if isinstance(e, SlateHTTPError) and e.status in (401, 403, 404, 409, 410, 426):
                 self._lost_execution(item_id)
 
-    def activity(self, item_id: str, lines: Any) -> None:
-        """What the agent is doing now, for the task window's live box. Best effort: never
-        history, never a reason to stop a run. Chat and doc turns have no box."""
-        if self._no_activity or turn_ref(item_id) is not None:
-            return
-        said = [str(x) for x in (lines if isinstance(lines, list) else [lines]) if x]
-        if not said:
+    def _post_work_best_effort(self, item_id: str, endpoint: str, payload: dict[str, Any]) -> None:
+        if endpoint in self._unsupported_endpoints or turn_ref(item_id) is not None:
             return
         try:
             with self._call_options(
@@ -856,37 +850,29 @@ class Runner:
             ):
                 self.call(
                     "POST",
-                    f"/work/{item_id}/activity",
-                    {"run_id": self._records.get(item_id, {}).get("run_id"), "lines": said[-20:]},
+                    f"/work/{item_id}/{endpoint}",
+                    {"run_id": self._records.get(item_id, {}).get("run_id"), **payload},
                 )
         except SlateHTTPError as e:
-            if e.status in (404, 405):  # a server from before live activity
-                self._no_activity = True
+            if e.status in (404, 405):
+                self._unsupported_endpoints.add(endpoint)
         except httpx.HTTPError:
             pass
+
+    def activity(self, item_id: str, lines: Any) -> None:
+        """What the agent is doing now, for the task window's live box. Best effort: never
+        history, never a reason to stop a run. Chat and doc turns have no box."""
+        said = [str(x) for x in (lines if isinstance(lines, list) else [lines]) if x]
+        if not said:
+            return
+        self._post_work_best_effort(item_id, "activity", {"lines": said[-20:]})
 
     def approval(self, item_id: str, prompt: Any) -> None:
         """Publish or clear a pending runtime approval prompt for the task window. Best effort;
         chat and doc turns have no inline approval card."""
-        if self._no_approval or turn_ref(item_id) is not None:
-            return
         if prompt is not None and not isinstance(prompt, dict):
             return
-        try:
-            with self._call_options(
-                timeout=getattr(self._call_opts, "timeout", None) or BEST_EFFORT_TIMEOUT,
-                cancel=getattr(self._call_opts, "cancel", None),
-            ):
-                self.call(
-                    "POST",
-                    f"/work/{item_id}/approval",
-                    {"run_id": self._records.get(item_id, {}).get("run_id"), "approval": prompt},
-                )
-        except SlateHTTPError as e:
-            if e.status in (404, 405):
-                self._no_approval = True
-        except httpx.HTTPError:
-            pass
+        self._post_work_best_effort(item_id, "approval", {"approval": prompt})
 
     def _open_control(self, item_id: str) -> None:
         """The running command's control file (`SLATE_CONTROL`), empty until there is news."""

@@ -859,3 +859,95 @@ def test_runner_stops_asking_a_server_that_has_no_live_activity(client, make_acc
     runner.activity("item1", ["two"])
     runner.activity("chat:general", ["never for a chat turn"])
     assert calls == ["/work/item1/activity"]
+
+
+@pytest.mark.parametrize("status", [404, 405])
+def test_runner_stops_asking_a_server_that_has_no_approval_endpoint(
+    client, make_account, tmp_path, status
+):
+    from slate_runner import SlateHTTPError
+
+    _, h = make_account("agent")
+    runner = _runner(client, h, tmp_path)
+    calls: list[tuple[str, object]] = []
+
+    def call(method, path, body=None):
+        calls.append((path, body))
+        raise SlateHTTPError(status, "Unsupported")
+
+    runner.call = call
+    runner.approval("item1", {"request_id": "ap-1", "tool": "terminal"})
+    runner.approval("item1", None)
+    assert calls == [
+        (
+            "/work/item1/approval",
+            {"run_id": None, "approval": {"request_id": "ap-1", "tool": "terminal"}},
+        )
+    ]
+
+
+def test_runner_best_effort_endpoint_latches_are_independent_and_skip_turns(
+    client, make_account, tmp_path
+):
+    from slate_runner import SlateHTTPError
+
+    _, h = make_account("agent")
+    runner = _runner(client, h, tmp_path)
+    runner._records["item1"] = {"run_id": "run-1"}
+    calls: list[tuple[str, object]] = []
+
+    def call(method, path, body=None):
+        calls.append((path, body))
+        if path.endswith("/activity"):
+            raise SlateHTTPError(404, "Not Found")
+        return {}
+
+    runner.call = call
+    runner.activity("item1", ["one"])
+    runner.activity("item1", ["two"])  # latched
+    runner.approval("chat:general", {"request_id": "ap-chat"})  # chat turn skipped
+    runner.approval("doc:doc1:thread1", {"request_id": "ap-doc"})  # doc turn skipped
+    runner.approval("item1", {"request_id": "ap-1"})  # still active despite activity 404
+    runner.approval("item1", None)  # clearing an active approval card still sends approval=None
+
+    assert calls == [
+        ("/work/item1/activity", {"run_id": "run-1", "lines": ["one"]}),
+        ("/work/item1/approval", {"run_id": "run-1", "approval": {"request_id": "ap-1"}}),
+        ("/work/item1/approval", {"run_id": "run-1", "approval": None}),
+    ]
+
+
+def test_runner_best_effort_suppresses_transient_http_errors_without_latching(
+    client, make_account, tmp_path
+):
+    import httpx
+    from slate_runner import SlateHTTPError
+
+    _, h = make_account("agent")
+    runner = _runner(client, h, tmp_path)
+    calls: list[str] = []
+    errors = iter(
+        [
+            SlateHTTPError(500, "Server Error"),
+            httpx.ConnectError("connection reset"),
+            SlateHTTPError(503, "Unavailable"),
+            httpx.ReadTimeout("timed out"),
+        ]
+    )
+
+    def call(method, path, body=None):
+        calls.append(path)
+        raise next(errors)
+
+    runner.call = call
+    runner.activity("item1", ["first"])
+    runner.activity("item1", ["second"])
+    runner.approval("item1", {"request_id": "ap-1"})
+    runner.approval("item1", None)
+
+    assert calls == [
+        "/work/item1/activity",
+        "/work/item1/activity",
+        "/work/item1/approval",
+        "/work/item1/approval",
+    ]
