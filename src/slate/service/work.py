@@ -1148,6 +1148,26 @@ def _closed_it(session: Session, item: Item, row: WorkLease) -> bool:
     return by == row.account_id
 
 
+def _record_seen(
+    session: Session, cx: Any, account_id: str, item_id: str, seen: list[str] | None
+) -> None:
+    if not seen:
+        return
+    unread = {c.id for c in turn_messages(session, account_id, item_id)}
+    recorded = False
+    for comment_id in dict.fromkeys(seen):
+        if comment_id in unread:
+            cx.record(
+                SEEN_TYPE,
+                item_id=item_id,
+                subject_id=comment_id,
+                after={"comment_id": comment_id, "by": account_id},
+            )
+            recorded = True
+    if recorded:
+        session.flush()
+
+
 def heartbeat(
     session: Session,
     actor: Actor,
@@ -1176,16 +1196,7 @@ def heartbeat(
         item = get_item(session, item_id)
         session.refresh(item)
         row = _holding(session, actor, item, run_id, now)
-        if seen:
-            unread = {c.id for c in turn_messages(session, actor.account_id, item.id)}
-            for comment_id in dict.fromkeys(seen):
-                if comment_id in unread:
-                    cx.record(
-                        SEEN_TYPE,
-                        item_id=item.id,
-                        subject_id=comment_id,
-                        after={"comment_id": comment_id, "by": actor.account_id},
-                    )
+        _record_seen(session, cx, actor.account_id, item.id, seen)
         url = reports.check_url(url)
         news = url is not None and url != item.agent_url
         if thread is not None and thread != reports.thread_of(session, item.id, actor.account_id):
@@ -1236,6 +1247,7 @@ def finish(
     question: str | None = None,
     options: list[str] | None = None,
     questions: list[dict[str, Any]] | None = None,
+    seen: list[str] | None = None,
 ) -> Item:
     """Report back on a task in one transaction and give up the lease.
 
@@ -1307,6 +1319,7 @@ def finish(
         # Only an ask carries them, so a retried finish of any other outcome digests the same.
         **({"question": question, "options": options} if outcome == "ask" else {}),
         **({"questions": questions} if questions is not None else {}),
+        **({"seen": seen} if seen else {}),
     )
     actor = reports.with_thread_ref(session, actor, reports.check_thread(thread))
     with apply_change(session, actor) as cx:
@@ -1325,6 +1338,8 @@ def finish(
         if comment and _already_answered(session, item.id, actor.account_id, state):
             comment = False  # posted already; the reply still says where the card stands
         start = _turn_start(session, actor.account_id, item.id)
+        if outcome != "failed" and seen:
+            _record_seen(session, cx, actor.account_id, item.id, seen)
         asks = turn_asks(session, actor.account_id, item.id) if start is not None else []
         through = (
             _turn_through(session, actor.account_id, item.id, start)
