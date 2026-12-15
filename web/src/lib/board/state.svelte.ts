@@ -11,7 +11,7 @@ import { ApiError } from '../api';
 import { withStorage } from '../storage';
 import { workspaceTimezone } from '../timezone';
 import { SvelteSet } from 'svelte/reactivity';
-import { hiddenAsFinished, isOpen, isParked } from '../format';
+import { isOpen, isParked } from '../format';
 import { attention, byList, projectAttention, type Attention, type Need, type ProjectNeed } from '../attention';
 import { workspaceDay } from '../quickadd';
 import { workingItems } from '../pickup';
@@ -168,16 +168,6 @@ export class BoardState {
     this.rev++;
   }
 
-  /** Top-level items on a list's board: not archived, not finished before today. */
-  boardItems(listId: string): Item[] {
-    return this.plainItems
-      .filter(
-        (i) =>
-          i.list_id === listId && !i.parent_id && !i.archived_at && !hiddenAsFinished(i, this.now),
-      )
-      .sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at));
-  }
-
   // The sidebar's counts, from one pass over the items per change (not one per list per
   // render: 50 lists x 20,000 items on every live event).
   #tallyKey = '';
@@ -299,12 +289,6 @@ export class BoardState {
   /** This token's level on a list (null: cannot see it). The server enforces it regardless. */
   levelOn(listId: string | null | undefined): Level | null {
     return listLevel(this.me?.access, listId);
-  }
-
-  /** Integrations are for the whole workspace: guests and list-limited tokens
-   * have none of them (the server's `Access.general`). */
-  get canWorkspace(): boolean {
-    return this.me?.access?.general ?? true;
   }
 
   /** Owner or admin with an unlimited token: Members page, sharing, private lists. */

@@ -106,11 +106,6 @@ export const FIELDS: FieldDef[] = [
   { field: 'blocked', label: 'Depends on an open task', cmps: [{ cmp: 'is', label: 'is' }], value: () => 'bool' },
 ];
 
-const SET = [
-  { cmp: 'empty', label: 'is not set' },
-  { cmp: 'not_empty', label: 'is set' },
-];
-
 export function fieldDef(field: string): FieldDef | undefined {
   return FIELDS.find((f) => f.field === field);
 }
