@@ -2,6 +2,8 @@
 // actions, visible keyboard focus rings, two-step Clear all confirmation, ARIA tablist
 // navigation, interactive My Work tiles, and c-shortcut Quick Add on My Work.
 import { expect, test } from '@playwright/test';
+import { addDays } from '../src/lib/when';
+import { today } from './seed';
 import { api, seed, signedIn } from './support';
 
 async function scratch(name: string) {
@@ -152,10 +154,11 @@ test('Inbox requires Clear all confirmation with Escape cancel and supports keyb
 
 test('My Work tiles are interactive jump controls and pressing c focuses Quick Add', async ({ page }) => {
   const listId = await scratch('TriageHome');
-  const backlog = await api<{ id: string }>('POST', '/items', {
+  const overdue = await api<{ id: string }>('POST', '/items', {
     list_id: listId,
-    title: 'Backlog jump target',
+    title: 'Overdue jump target',
     assignees: ['alex'],
+    due_at: addDays(today(), -2),
   });
 
   try {
@@ -172,17 +175,27 @@ test('My Work tiles are interactive jump controls and pressing c focuses Quick A
     await expect(region.locator('#quick-add')).toBeFocused();
     await page.keyboard.press('Escape');
 
-    // Clicking Open unfolds the folded No due date bucket.
-    const noneHead = region.locator('[data-bucket="none"] .work-group-head');
-    await expect(noneHead).toHaveAttribute('aria-expanded', 'false');
+    // Fold the Overdue bucket, then verify the Overdue and Open tiles unfold it.
+    // Overdue is the first bucket in BUCKETS, so Open always targets it even when
+    // earlier specs in the shared E2E database leave items in later buckets.
+    const overdueHead = region.locator('[data-bucket="overdue"] .work-group-head');
+    await expect(overdueHead).toHaveAttribute('aria-expanded', 'true');
+    await overdueHead.click();
+    await expect(overdueHead).toHaveAttribute('aria-expanded', 'false');
+
+    await region.locator('[data-tile="overdue"]').click();
+    await expect(overdueHead).toHaveAttribute('aria-expanded', 'true');
+    await expect(region.locator('[data-bucket="overdue"]')).toContainText('Overdue jump target');
+
+    await overdueHead.click();
+    await expect(overdueHead).toHaveAttribute('aria-expanded', 'false');
     await region.locator('[data-tile="open"]').click();
-    await expect(noneHead).toHaveAttribute('aria-expanded', 'true');
-    await expect(region.locator('[data-bucket="none"]')).toContainText('Backlog jump target');
+    await expect(overdueHead).toHaveAttribute('aria-expanded', 'true');
 
     // Clicking Unread navigates to #/inbox.
     await region.locator('[data-tile="unread"]').click();
     await expect(page).toHaveURL(/#\/inbox/);
   } finally {
-    await api('DELETE', `/items/${backlog.id}`);
+    await api('DELETE', `/items/${overdue.id}`);
   }
 });
