@@ -1,0 +1,2 @@
+# False positive: synthetic invite secret test string in commit 0fc0af7 (replaced with low-entropy value)
+0fc0af7295705ff7c8f8eb451f315718457f3986:web/src/components/TokenScreen.test.ts:generic-api-key:130

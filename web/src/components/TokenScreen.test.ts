@@ -127,7 +127,8 @@ describe('TokenScreen', () => {
       expect(input.type).toBe('text');
       expect(toggle.getAttribute('aria-label')).toBe('Hide value');
 
-      input.value = 'https://example.com/#/invite?secret=invite_123456789012_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG';
+      const secret = `invite_Ab12Cd34Ef56_${'x'.repeat(43)}`;
+      input.value = `https://example.com/#/invite?secret=${secret}`;
       input.dispatchEvent(new Event('input', { bubbles: true }));
       flushSync();
       expect(target.querySelector('.invite-detected')?.textContent).toContain('Invitation link detected');
