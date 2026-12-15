@@ -25,8 +25,56 @@ function hasEverBeenSeen(entry: AgentEntry): boolean {
   return !!(entry.last_seen_at || entry.last_event_at || entry.live_streams > 0 || entry.online);
 }
 
-function latestConnection(rows: AgentConnection[]): AgentConnection | undefined {
-  return rows.filter((c) => c.state !== 'revoked').at(-1) ?? rows.at(-1);
+const STATUS_RANK: Record<string, number> = {
+  Ready: 7,
+  'Connected; test not run': 6,
+  'Waiting for your computer': 5,
+  Offline: 4,
+  'Needs attention': 3,
+  'Code expired': 2,
+  'Status unknown': 1,
+};
+
+interface SelectedConnection {
+  row: AgentConnection;
+  status: ReturnType<typeof connectionStatus>;
+}
+
+function isLocalWake(wake: AgentEntry['wake']): boolean {
+  return !wake || wake === 'push';
+}
+
+function selectConnection(
+  rows: AgentConnection[],
+  now: Date,
+  wake: AgentEntry['wake'],
+): SelectedConnection | undefined {
+  let best: SelectedConnection | undefined;
+  let bestRank = -1;
+  let bestSeen = Number.NEGATIVE_INFINITY;
+  let newestRevoked: AgentConnection | undefined;
+
+  for (const row of rows) {
+    if (row.state === 'revoked') {
+      newestRevoked = row;
+      continue;
+    }
+    const status = connectionStatus(row, now);
+    const rank = STATUS_RANK[status.label] ?? 0;
+    const parsed = row.last_seen_at ? Date.parse(row.last_seen_at) : Number.NEGATIVE_INFINITY;
+    const seen = Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
+    if (rank > bestRank || (rank === bestRank && seen >= bestSeen)) {
+      best = { row, status };
+      bestRank = rank;
+      bestSeen = seen;
+    }
+  }
+
+  if (best) return best;
+  if (isLocalWake(wake) && newestRevoked) {
+    return { row: newestRevoked, status: connectionStatus(newestRevoked, now) };
+  }
+  return undefined;
 }
 
 /** Combine an agent's roster entry and connection store record into one card status. */
@@ -68,9 +116,9 @@ export function agentReadiness(
     };
   }
 
-  const latest = latestConnection(data.rows);
-  if (latest) {
-    const status = connectionStatus(latest, now);
+  const selected = selectConnection(data.rows, now, entry.wake);
+  if (selected && (isLocalWake(entry.wake) || selected.status.label === 'Ready')) {
+    const { row: latest, status } = selected;
     if (status.label === 'Ready') {
       return { badge: status.label, detail: status.detail, tone: 'ready', ready: true, notConnected: false, latest };
     }
@@ -156,17 +204,17 @@ export function chatTurnReadiness(
   if (turn.state !== 'waiting' || !entry) return base;
 
   const connLoaded = !!data?.loaded && !data.error;
-  const latest = connLoaded ? latestConnection(data.rows) : undefined;
-  const latestStatus = latest ? connectionStatus(latest, now) : null;
-  if (latestStatus?.label === 'Ready') return base;
+  const selected = connLoaded ? selectConnection(data.rows, now, entry.wake) : undefined;
+  if (selected?.status.label === 'Ready') return base;
 
   const everSeen = hasEverBeenSeen(entry);
-  const onlineNow = entry.online || isOnline(entry, now);
-
   if (!everSeen) return 'not-connected';
-  if (connLoaded && latestStatus && !onlineNow) {
-    if (latestStatus.label === 'Offline' || latestStatus.label === 'Needs attention') return 'offline';
-    if (latestStatus.label === 'Disconnected' || latestStatus.label === 'Code expired') return 'not-connected';
+  if (!isLocalWake(entry.wake)) return base;
+
+  const onlineNow = entry.online || isOnline(entry, now);
+  if (connLoaded && selected && !onlineNow) {
+    if (selected.status.label === 'Offline' || selected.status.label === 'Needs attention') return 'offline';
+    if (selected.status.label === 'Disconnected' || selected.status.label === 'Code expired') return 'not-connected';
   }
   return base;
 }
