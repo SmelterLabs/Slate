@@ -63,7 +63,7 @@ test('desktop Everything board (1280x800): hides empty favorites bar, keeps Mess
 
   await expect(page.getByRole('toolbar', { name: 'Favorites' })).toHaveCount(0);
   const right = page.locator('.page-search-row-right');
-  await expect(right.locator('.waiting-bell')).toBeVisible();
+  await expect(right.locator('.inbox-bell')).toBeVisible();
   await expect(right.getByRole('button', { name: /^Chat with an agent/ })).toBeVisible();
 
   const firstCard = page.locator('.column[data-group="overdue"] .card').first();

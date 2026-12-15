@@ -214,6 +214,7 @@ test('phone: My Work, the inbox bell and search are in the top bar', async ({ pa
   await expect(palette(page)).toBeVisible();
   await shot(page, 'mobile-palette');
   await page.keyboard.press('Escape');
-  await page.locator('.topbar .top-inbox').click();
+  await page.locator('.topbar .top-inbox-bell').click();
+  await page.locator('.ib-menu').getByRole('link', { name: 'Open Inbox' }).click();
   await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
 });

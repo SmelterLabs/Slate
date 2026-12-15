@@ -89,10 +89,9 @@ for (const view of [
     if (view.name === 'mobile') {
       await page.getByRole('link', { name: /^Needs you:/ }).click();
     } else {
-      await page.locator('.nb-pill').click();
+      await page.locator('.nav a[href="#/home"]').click();
     }
-    const panel = view.name === 'mobile' ? 'section.needs' : '.nb-pop';
-    const row = page.locator(`${panel} [data-item="${item.id}"]`);
+    const row = page.locator(`section.needs [data-item="${item.id}"]`);
     await expect(row).toContainText(headline);
     await expect(row).toContainText('Answer');
     await expect(row.locator('[data-answer-option]')).toHaveCount(0);

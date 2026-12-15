@@ -30,7 +30,7 @@ test('opening a channel Inbox group acknowledges only the exposed thread, not an
   ]);
   // Intentional bulk acknowledgement remains available, independent of chat navigation.
   await page.goto('/#/inbox');
-  await page.getByRole('button', { name: 'Mark all read', exact: true }).click();
+  await page.getByRole('button', { name: 'Mark inbox read', exact: true }).click();
   await expect.poll(async () => (await entries()).every((e: { read: boolean }) => e.read)).toBe(true);
 });
 

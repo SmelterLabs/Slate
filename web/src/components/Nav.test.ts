@@ -93,7 +93,8 @@ it('a live reference change updates the sidebar, project attention, Inbox and Ag
   const agentsPage = target.querySelector('[aria-label="Agents"]')!;
   const assigned = () => agentsPage.querySelector('[title="Open items assigned"]')?.textContent;
   expect(readingRow.querySelector('.count')?.textContent).toBe('1');
-  expect(everything.querySelector('.count.hot')?.textContent).toBe('1');
+  expect(everything.querySelector('.count')).toBeNull();
+  expect(board.todayCount).toBe(1);
   expect(attention.textContent).toContain('1 owned tasks');
   expect(attention.textContent).toContain(card.title);
   expect(inbox.unread).toBe(1);
@@ -110,6 +111,7 @@ it('a live reference change updates the sidebar, project attention, Inbox and Ag
   expect(readingRow.querySelector('.count')).toBeNull();
   expect(workRow.querySelector('.count')?.textContent).toBe('1');
   expect(everything.querySelector('.count')).toBeNull();
+  expect(board.todayCount).toBe(0);
   expect.soft(attention.textContent).toContain('0 owned tasks');
   expect.soft(attention.textContent).not.toContain(card.title);
   expect.soft(target.querySelector('[aria-label="Project work and ideas"]')?.querySelector('[data-reference]')?.textContent).toBe('Reference');

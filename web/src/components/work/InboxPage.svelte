@@ -4,7 +4,6 @@
   import { ago } from '../../lib/format';
   import { board } from '../../lib/store.svelte';
   import Icon, { type IconName } from '../Icon.svelte';
-  import NeedsPanel from './NeedsPanel.svelte';
   import { waitingOn } from '../../lib/words';
 
   // The inbox: one row per item, newest first, with what happened in plain English. Opening a
@@ -72,15 +71,23 @@
   <header class="work-head">
     <div>
       <h1>Inbox</h1>
-      <p class="muted">What happened on tasks you follow. What you have to act on is under Needs you, the same list as My Work.</p>
+      <p class="muted">What happened on tasks you follow.</p>
     </div>
     <div class="inline">
-      <button class="secondary" disabled={!inbox.unread} onclick={() => void inbox.readAll()}>Mark all read</button>
+      <button class="secondary" disabled={!inbox.unread} onclick={() => void inbox.readAll()}>Mark inbox read</button>
       <button class="secondary" disabled={!inbox.entries.length} onclick={() => void inbox.clearAll()}>Clear all</button>
     </div>
   </header>
 
-  <NeedsPanel layout="groups" />
+  {#if board.needsTotal > 0}
+    <a class="inbox-needs-banner" href="#/home" data-inbox-needs={board.needsTotal}>
+      <span class="inbox-needs-dot" aria-hidden="true"></span>
+      <span class="inbox-needs-text">
+        <strong>{board.needsTotal}</strong> {board.needsTotal === 1 ? 'item needs' : 'items need'} you in My Work
+      </span>
+      <span class="inbox-needs-go">Open My Work <Icon name="chevronRight" size={13} /></span>
+    </a>
+  {/if}
 
   <div class="inbox-tabs" role="tablist">
     {#each TABS as t (t.key)}
@@ -96,7 +103,7 @@
   {:else if !groups.length}
     <div class="inbox-empty">
       <div class="big">✓</div>
-      <p>{tab === 'all' ? (board.needsMe.length ? 'Inbox zero. Needs you above is what is left to act on.' : 'Inbox zero, and nothing needs you.') : 'Nothing here.'}</p>
+      <p>{tab === 'all' ? (board.needsTotal ? 'Inbox zero. Items needing you are in My Work.' : 'Inbox zero, and nothing needs you.') : 'Nothing here.'}</p>
     </div>
   {:else}
     <div class="inbox-list" role="list">

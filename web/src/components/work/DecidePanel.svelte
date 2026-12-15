@@ -4,7 +4,7 @@
   import { get } from '../../lib/api';
   import { isOpen, isParked } from '../../lib/format';
   import { board } from '../../lib/store.svelte';
-  import { dropStatus, nextSweepDay } from '../../lib/sweep';
+  import { dropStatus, isSweepDay, nextSweepDay } from '../../lib/sweep';
   import type { Item } from '../../lib/types';
   import { daysLate } from '../../lib/views';
   import DatePicker from '../DatePicker.svelte';
@@ -33,6 +33,7 @@
   });
 
   const sweepWeekday = $derived(board.prefs.sweep_weekday ?? 4);
+  const sweepToday = $derived(isSweepDay(board.now, sweepWeekday));
   const items = $derived(
     fetched
       .map((f) => board.items[f.id] ?? f)
@@ -57,7 +58,10 @@
 {#if items.length}
   <section class="decide" aria-label="Decide" data-decide={items.length}>
     <header class="dc-head">
-      <h2>Decide <span class="dc-n">{items.length}</span></h2>
+      <h2>
+        Decide <span class="dc-n">{items.length}</span>
+        {#if sweepToday}<span class="dc-sweep-tag" data-sweep-day>Sweep day</span>{/if}
+      </h2>
       <span class="muted small">Old overdue cards. Pick a date or drop them.</span>
     </header>
     <div role="list">
@@ -117,6 +121,15 @@
     border-radius: 999px;
     background: color-mix(in srgb, var(--overdue) 20%, transparent);
     color: var(--text);
+  }
+  .dc-sweep-tag {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: var(--card-hover);
+    border: 1px solid var(--line);
+    color: var(--muted);
   }
   .dc-row {
     display: flex;

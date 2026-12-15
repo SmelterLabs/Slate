@@ -28,7 +28,7 @@
   <aside class="chat-channels" aria-label="Chats">
     <header class="chat-channels-head">
       <h1>Chat</h1>
-      <button class="link small" disabled={!chat.unread} onclick={() => void chat.readAll()}>Mark all read</button>
+      <button class="link small" disabled={!chat.unread} onclick={() => void chat.readAll()}>Mark chats read</button>
     </header>
     <input class="chat-filter" type="search" placeholder="Find a chat" aria-label="Find a chat" bind:value={q} />
     <nav class="chat-channel-list">

@@ -1109,7 +1109,7 @@
 
 /* --- the agents' chat button (AgentChatButton.svelte): top right of the favorites bar on a
    desktop, in the top bar on a phone. Same colours as an agent's avatar (design.css). --- */
-/* The Messages pill (WaitingBell.svelte), left of Agents: unread chats and @mentions. */
+/* The shared notification bell (InboxBell.svelte): desktop top-right pill and mobile topbar control. */
 .favbar-end {
   margin-left: auto;
   padding-left: 8px;
@@ -1121,13 +1121,14 @@
   gap: 8px;
   align-items: center;
 }
-.dd-btn.waiting-bell {
+.dd-btn.inbox-bell {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
   min-height: 38px;
-  padding: 0 14px;
+  padding: 0 12px;
   border: 1px solid var(--line-strong, var(--line));
   border-radius: 19px;
   font-size: 0.92rem;
@@ -1141,61 +1142,84 @@
     border-color var(--dur-1) var(--ease),
     box-shadow var(--dur-1) var(--ease);
 }
-.dd-btn.waiting-bell:hover,
-.dd-btn.waiting-bell.on {
+.dd-btn.inbox-bell:hover,
+.dd-btn.inbox-bell.on {
   background: var(--card-hover);
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
-.dd-btn.waiting-bell.has {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
-  background: color-mix(in srgb, var(--accent) 10%, var(--panel));
+.dd-btn.inbox-bell.has {
+  border-color: color-mix(in srgb, var(--danger-fill) 45%, var(--line));
 }
-.wb-mark {
+.ib-mark {
   display: inline-flex;
   color: var(--muted);
 }
-.dd-btn.waiting-bell.has .wb-mark {
-  color: var(--accent);
+.dd-btn.inbox-bell.has .ib-mark,
+.dd-btn.inbox-bell:hover .ib-mark,
+.dd-btn.inbox-bell.on .ib-mark {
+  color: var(--text);
 }
-.wb-chip {
+.ib-badge {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  padding: 0 7px;
+  justify-content: center;
+  min-width: 20px;
+  padding: 0 6px;
   border-radius: 10px;
   font-size: var(--fs-xs);
   font-weight: 700;
   line-height: 20px;
   font-variant-numeric: tabular-nums;
-  background: var(--card-hover);
-  color: var(--text);
-}
-.wb-chip.wb-tags {
-  background: var(--accent-fill);
+  background: var(--danger-fill);
   color: var(--on-accent-fill);
 }
-.wb-chip.wb-msgs {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: var(--accent-ink);
-}
-.wb-menu {
+.ib-menu {
   min-width: 340px;
-  max-width: 420px;
+  max-width: 400px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 6px;
+  padding: 0;
+  overflow: hidden;
 }
-.wb-empty {
-  margin: 8px 10px;
-}
-.wb-menu .wb-row {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
+.ib-head {
+  display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
-  padding: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.ib-head-title {
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.ib-head-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.ib-list {
+  display: flex;
+  flex-direction: column;
+  max-height: min(420px, 60vh);
+  overflow-y: auto;
+  padding: 4px 6px;
+  gap: 2px;
+}
+.ib-empty {
+  margin: 14px 10px;
+  text-align: center;
+}
+.ib-menu .ib-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 8px 8px;
   border: 0;
   border-radius: 8px;
   background: none;
@@ -1204,56 +1228,77 @@
   text-decoration: none;
   font: inherit;
   cursor: pointer;
+  width: 100%;
 }
-.wb-menu .wb-row:hover {
+.ib-menu .ib-row:hover {
   background: var(--card-hover);
 }
-.wb-icon {
+.ib-dot {
+  width: 8px;
+  height: 8px;
+  margin: 6px auto 0;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.ib-dot.mention {
+  background: var(--danger-fill);
+}
+.ib-icon {
   display: inline-grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
   background: var(--card-hover);
   color: var(--muted);
-  font-size: var(--fs-sm);
+  font-size: var(--fs-xs);
   font-weight: 700;
 }
-.wb-icon.agent {
+.ib-icon.agent {
   background: var(--agent-fill);
   color: #fff;
 }
-.wb-icon.mention {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
-.wb-body {
+.ib-body {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
   min-width: 0;
 }
-.wb-title {
+.ib-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.ib-title {
   font-weight: 600;
+  font-size: 0.88rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.wb-sub {
+.ib-time {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.ib-sub {
   font-size: var(--fs-xs);
   color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.wb-badges {
+.ib-badges {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   flex: none;
 }
-.wb-pill {
-  padding: 1px 7px;
+.ib-pill {
+  padding: 1px 6px;
   border-radius: 999px;
   font-size: var(--fs-xs);
   font-weight: 600;
@@ -1262,25 +1307,43 @@
   background: var(--card-hover);
   color: var(--muted);
 }
-.wb-pill.hot {
+.ib-pill.hot {
   background: var(--accent-soft);
   color: var(--accent-ink);
 }
-.wb-foot {
+.ib-foot {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px 12px;
   align-items: center;
-  padding: 8px 8px 2px;
-  margin-top: 4px;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
   border-top: 1px solid var(--line);
-  font-size: 0.85rem;
+  background: color-mix(in srgb, var(--panel) 60%, transparent);
+  font-size: 0.84rem;
 }
-.wb-foot a.link {
+.ib-foot-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ib-foot a.link {
   text-decoration: none;
 }
-.wb-foot a.link:hover {
+.ib-foot a.link:hover {
   text-decoration: underline;
+}
+.dd-btn.inbox-bell.top-inbox-bell {
+  min-height: 36px;
+  padding: 0 8px;
+  gap: 4px;
+  border-radius: 10px;
+}
+.dd-btn.inbox-bell.top-inbox-bell .ib-badge {
+  min-width: 17px;
+  padding: 0 4px;
+  line-height: 17px;
 }
 .dd-btn.agent-chat {
   position: relative;
@@ -1357,9 +1420,19 @@
     min-height: 40px;
     padding: 0 10px;
   }
+  .dd-btn.inbox-bell.top-inbox-bell {
+    min-height: 40px;
+    padding: 0 8px;
+  }
+  .ib-menu {
+    min-width: 0;
+    max-width: none;
+    width: 100%;
+  }
 }
 @media (pointer: coarse) {
-  .dd-btn.agent-chat {
+  .dd-btn.agent-chat,
+  .dd-btn.inbox-bell.top-inbox-bell {
     min-height: 44px;
   }
 }
@@ -1375,8 +1448,9 @@
   .topbar .brand {
     font-size: 0; /* the Slate tile remains; give the named controls the room */
   }
-  .dd-btn.agent-chat {
-    padding: 0 8px;
+  .dd-btn.agent-chat,
+  .dd-btn.inbox-bell.top-inbox-bell {
+    padding: 0 6px;
     gap: 4px;
   }
 }

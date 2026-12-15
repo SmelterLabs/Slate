@@ -291,7 +291,7 @@
 }
 /* Panels that hold a page's content: a pane with no drawn border. */
 :root[data-style='glass']
-  :is(.work-tile, .work-card, .work-side, .work-group, .inbox-list, .inbox-side, .member-row, .members-page .member-list, .token-card, .health-card, .settings-card) {
+  :is(.work-tile, .work-card, .work-side, .work-group, .inbox-list, .inbox-side, .inbox-needs-banner, .member-row, .members-page .member-list, .token-card, .health-card, .settings-card) {
   border-color: transparent;
   background: var(--glass-card);
   box-shadow: var(--g-pane);
@@ -424,7 +424,7 @@
 /* ---------- Floating things: the only frosted glass ---------- */
 
 :root[data-style='glass']
-  :is(.menu-pop, .dd-panel, .sheet, .settings, .picker, .suggest, .picker-pop, .time-list, .mentions, .react-pop, .dd-people, .palette, .chat-dialog, .chat-pick, .chat-react-pop, .nb-pop, .watch-pop, .slash-menu, .doc-linkform, .doc-newtask, .icon-grid, .doc-bubble, .bulk-bar, .wb-menu, .agent-chat-menu, .page-load.dialog, .chat-panel) {
+  :is(.menu-pop, .dd-panel, .sheet, .settings, .picker, .suggest, .picker-pop, .time-list, .mentions, .react-pop, .dd-people, .palette, .chat-dialog, .chat-pick, .chat-react-pop, .nb-pop, .watch-pop, .slash-menu, .doc-linkform, .doc-newtask, .icon-grid, .doc-bubble, .bulk-bar, .ib-menu, .agent-chat-menu, .page-load.dialog, .chat-panel) {
   background: var(--glass-float);
   -webkit-backdrop-filter: var(--g-blur);
   backdrop-filter: var(--g-blur);

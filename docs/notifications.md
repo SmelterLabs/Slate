@@ -158,20 +158,17 @@ and `tests/test_push_retry.py`.
   (`item.stalled`) reads "<Agent> stopped without finishing: <title>". A badge Slate clears as
   stale pushes nothing.
 
-## Email notifications and the Messages pill
+## Email notifications and the header notification bell
 
-- **Delivery choices**: the top-right **Messages** pill links to unread chats and `@mentions`, and
-  notification settings choose which reasons can reach each channel.
-- **Messages pill** (`web/src/components/WaitingBell.svelte`, `lib/waiting.ts`): a full-sized pill
-  at the top right of the favorites bar on a desktop, beside **Agents** (phones keep the top bar's
-  controls). Chips: `@N` for unread explicit `@mentions` across chat, task comments and docs (card
-  Asks and waits live in **Needs you**, not here), and a count for unread chat messages (agent DMs
-  and channels; a chat mention counts once, as `@N`). Routine card comments and general watching
-  activity stay in the Inbox. Its menu lists unread chat channels (`@mentions` and agent DMs first,
-  opening in the slide-over `ChatPanel` on desktop) and unread card/doc `@mentions` with a snippet
-  preview, plus **Open Chat**, **Open Inbox**, **Mark all read** (marks unread chats and `@mentions`
-  read) and **Notification settings**. No new endpoint: it reads `inbox` and `chat` state, already
-  live.
+- **Delivery choices**: the shared top-right notification bell links to unread Inbox updates and
+  chats, and notification settings choose which reasons can reach each channel.
+- **Notification bell** (`web/src/components/InboxBell.svelte`, `lib/waiting.ts`): one shared bell
+  control in the desktop header (beside **Agents**) and the mobile top bar. Its badge shows the
+  combined unread count (`inbox.unread + chat.unread`). Its menu shows unread Inbox and Chat counts,
+  lists unread Inbox entries and unread chat channels (opening in the slide-over `ChatPanel` on
+  desktop), and offers **Open Inbox**, **Open Chat**, **Notification settings**, and **Mark all
+  read** (runs `inbox.readAll()` and `chat.readAll()` in parallel). No new endpoint: it reads
+  `inbox` and `chat` state, already live.
 - **Tell me when** (`NotificationSettings.svelte`): nine rows (`lib/push.ts NOTIFY_GROUPS`)
   against Toast / push and Email, rather than one checkbox per reason: mentioned or asked
   (`mention`); replies, comments and chat (`reply`, `comment`, `chat`); assigned (`assigned`,

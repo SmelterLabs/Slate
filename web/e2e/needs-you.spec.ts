@@ -1,9 +1,9 @@
-// "Needs you": the bottom-right pill on every page, its pop-up list, the grouped panel on My
-// Work, and the card on its own list still showing the agent's badge.
+// "Needs you": the My Work sidebar badge on desktop, the grouped panel on My Work, and the card
+// on its own list still showing the agent's badge.
 import { expect, test } from '@playwright/test';
 import { api, seed, signIn } from './support';
 
-test('needs you: pill on any page, grouped on My Work, cleared by Mark reviewed', async ({ page }) => {
+test('needs you: My Work sidebar badge on any page, grouped on My Work, cleared by Mark reviewed', async ({ page }) => {
   const { agent, listId } = seed();
   const review = await api<{ id: string }>('POST', '/items', {
     list_id: listId,
@@ -20,13 +20,11 @@ test('needs you: pill on any page, grouped on My Work, cleared by Mark reviewed'
   await page.goto(`/#/list/${listId}`);
   await expect(page.locator('.card', { hasText: 'Needs-you review card' })).toBeVisible();
 
-  // Live: reports arrive over the stream and the pill follows.
+  // Live: reports arrive over the stream and the My Work badge follows; no floating desktop pill.
   await api('POST', `/items/${review.id}/report`, { state: 'review', status: 'Check the draft', note: 'Draft is ready' }, agent);
   await api('POST', `/items/${stuck.id}/report`, { state: 'blocked', waiting_on: 'alex', question: 'What is the VIN?' }, agent);
-  const pill = page.locator('.nb-pill');
-  await expect(pill).toBeVisible();
-  // Red: something is blocked on Alex.
-  await expect(pill).toHaveClass(/tone-hot/);
+  await expect(page.locator('.nb-pill')).toHaveCount(0);
+  await expect(page.locator('a[href="#/home"] [data-needs-nav]')).toBeVisible();
   // The card on its list keeps its own agent badge.
   await expect(page.locator('.card', { hasText: 'Needs-you review card' }).locator('.agent-badge')).toHaveAttribute(
     'data-agent-state',
@@ -50,21 +48,15 @@ test('needs you: pill on any page, grouped on My Work, cleared by Mark reviewed'
     }),
   ).toBe(true);
 
-  await pill.click();
-  const pop = page.locator('.nb-pop');
-  await expect(pop.locator(`[data-item="${stuck.id}"]`)).toHaveAttribute('data-need', 'waiting');
-  const row = pop.locator(`[data-item="${review.id}"]`);
-  await expect(row).toHaveAttribute('data-need', 'review');
-  await expect(row).toContainText('Check the draft');
-  await expect(row).not.toContainText('Draft is ready');
-  await page.keyboard.press('Escape');
-  await expect(pop).toHaveCount(0);
-
-  // My Work: grouped by reason, and no pill (the panel is right there).
-  await page.goto('/#/home');
+  // My Work: grouped by reason, and no floating pill.
+  await page.locator('.nav a[href="#/home"]').click();
   const panel = page.locator('section.needs');
   await expect(panel.locator('.nd-group.need-waiting')).toContainText('Needs-you waiting card');
   await expect(panel.locator('.nd-group.need-review')).toContainText('Needs-you review card');
+  const row = panel.locator(`[data-item="${review.id}"]`);
+  await expect(row).toHaveAttribute('data-need', 'review');
+  await expect(row).toContainText('Check the draft');
+  await expect(row).not.toContainText('Draft is ready');
   await expect(page.locator('.nb-pill')).toHaveCount(0);
 
   // Mark reviewed clears the flag for good.
@@ -100,8 +92,8 @@ test('waiting on you: the card shows the question at the top, and Answer goes to
   await expect(onBoard).toHaveAttribute('data-need', 'waiting');
   await expect(onBoard.locator('[data-waits-on-me]')).toHaveText('Waiting on Alex');
   await expect(onBoard.locator('[data-waiting]')).toHaveCount(0); // not said twice
-  await page.locator('.nb-pill').click();
-  await page.locator(`.nb-pop [data-item="${card.id}"] .nd-main`).click();
+  await page.locator('.nav a[href="#/home"]').click();
+  await page.locator(`section.needs [data-item="${card.id}"] .nd-main`).click();
 
   const banner = page.locator('[data-banner="waiting"]');
   await expect(banner).toContainText('Agent asks');

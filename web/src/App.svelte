@@ -24,7 +24,7 @@
   import FavoritesBar from './components/FavoritesBar.svelte';
   import SearchBar from './components/SearchBar.svelte';
   import AgentChatButton from './components/AgentChatButton.svelte';
-  import WaitingBell from './components/WaitingBell.svelte';
+  import InboxBell from './components/InboxBell.svelte';
   import ScopePage from './components/ScopePage.svelte';
   import ShareDialog from './components/ShareDialog.svelte';
   import TaskModal from './components/task/TaskModal.svelte';
@@ -421,9 +421,7 @@
         <UpdateButton mode="mobile" />
         <NeedsBadge mode="top" />
         <AgentChatButton cls="top-agent" />
-        <a class="icon top-inbox" href="#/inbox" aria-label="Inbox{inbox.unread ? `, ${inbox.unread} unread` : ''}"
-          ><Icon name="bell" size={18} />{#if inbox.unread}<span class="badge">{inbox.unread > 99 ? '99+' : inbox.unread}</span>{/if}</a
-        >
+        <InboxBell cls="top-inbox-bell" />
       </header>
       <FavoritesBar />
       <Nav onpick={() => (navOpen = false)} {page} {docId} />
@@ -431,8 +429,6 @@
       ></button>
     {/if}
     {#if !kiosk}<PullToRefresh />{/if}
-    <!-- My Work and the Inbox show the full Needs you panel, so the pill stays off them. -->
-    {#if board.ready && !kiosk && page !== 'home' && page !== 'inbox'}<NeedsBadge mode="float" />{/if}
     <main class="main">
       {#if !board.online}
         <div class="banner offline" role="status">
@@ -448,7 +444,7 @@
           <SearchBar onsearch={() => (palette = true)} />
           <div class="page-search-row-right">
             <UpdateButton mode="desktop" />
-            <WaitingBell />
+            <InboxBell />
             <AgentChatButton />
           </div>
         </div>

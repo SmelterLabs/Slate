@@ -3208,7 +3208,7 @@ button.x {
 @media (pointer: coarse) {
   .topbar .menu,
   .topbar .top-search,
-  .topbar .top-inbox {
+  .topbar .top-inbox-bell {
     display: inline-flex;
     min-width: 44px;
     min-height: 44px;

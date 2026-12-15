@@ -51,7 +51,6 @@
   const settingsPage = $derived(page === 'settings' || page === 'members' || page === 'audit' || page === 'health');
   const secondary = $derived(moreDestination(page) && !settingsPage);
   $effect(() => { if (secondary) moreOpen = true; });
-  const todayCount = $derived(board.todayCount);
   const canReorder = $derived(canCreateSections(board.me));
   let draggingSection = $state<string | null>(null);
   let sectionDrop = $state<{ id: string; after: boolean } | null>(null);
@@ -367,7 +366,7 @@
   </div>
   <a class="nav-item" href="#/home" onclick={onpick} class:active={page === 'home'}>
     <span class="nav-label"><Icon name="target" size={15} /><span>My Work</span></span>
-    <!-- Needs you: the same number as the pill, the window title and the app icon. -->
+    <!-- Needs you: the same number as the window title and the app icon. -->
     {#if board.needsTotal}<span
         class="count hot"
         data-needs-nav={board.needsTotal}
@@ -391,11 +390,6 @@
     class:active={!page && board.selection.kind === 'everything'}
   >
     <span class="nav-label"><Icon name="home" size={15} /><span>Everything</span></span>
-    {#if todayCount}<span
-        class="count"
-        class:hot={board.overdueCount > 0}
-        title="Overdue and due today">{todayCount}</span
-      >{/if}
   </a>
   <button class="nav-item" aria-expanded={moreOpen} aria-controls="nav-more" onclick={() => { moreOpen = !moreOpen; withStorage((storage) => storage.setItem(moreKey, String(moreOpen)), undefined); }}>
     <span class="nav-label"><Icon name="chevron" size={15} />{secondary ? `More · ${page}` : 'More'}</span>

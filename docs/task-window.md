@@ -283,24 +283,24 @@ selection").
   the Archive page's tab is "Put away". API, MCP, events and automations keep `archive`. Bulk
   "Delete" is "Trash".
 - **The number means Needs you.** `windowBadge(board.needsTotal)` sets the title
-  `(n) Slate` and `setAppBadge`, the same count as the pill and the count on **My Work** in the
-  sidebar (`data-needs-nav`). `needsTotal` is the cards in `board.needsMe` plus
-  `board.projectNeeds`: each project section (`project` set, not archived) with no computed next
-  step that the viewer can edit (`attention.projectAttention`); NeedsPanel lists those as their own
-  rows. The app icon does not count unread chat: the icon must match the
-  pill, the count that means stop and act; Chat keeps its own badge and the flashing title.
-  Everything's sidebar badge (`board.todayCount`) is overdue plus due today only (waiting on me
-  is Needs you's). My Work has no "Asked of you" or "Waiting on me" side cards (they are Needs
-  you groups) and has a Needs you tile; its dependency card is "Depends on". The Inbox's empty
-  state does not claim nothing needs you while Needs you lists something.
+  `(n) Slate` and `setAppBadge`, the same count as the count on **My Work** in the
+  sidebar (`data-needs-nav`) and the mobile top-bar pill. `needsTotal` is the cards in
+  `board.needsMe` plus `board.projectNeeds`: each project section (`project` set, not archived)
+  with no computed next step that the viewer can edit (`attention.projectAttention`); NeedsPanel
+  lists those as their own rows. The app icon does not count unread chat: the icon must match
+  Needs you, the count that means stop and act; Chat keeps its own badge and the flashing title.
+  Sidebar badges appear only on **My Work**, **Inbox**, and **Chat** (**Everything** has no
+  badge). My Work shows four interactive jump buttons (`Needs you`, `Overdue`, `Due today`,
+  `Done this week`), keeps **Needs you** permanently above **Decide** (with a `Sweep day` tag on
+  sweep days), and has no repeated Inbox preview card. The Inbox shows a compact one-line banner
+  linking to My Work whenever `board.needsTotal > 0` rather than repeating `NeedsPanel`.
 - **Needs you** (`lib/attention.ts`, client side only): the open cards that wait on the viewer, one
   reason each, most urgent first: `waiting` (`waiting_on_account_id` is me), `blocked` (agent flag
   blocked with nobody named, on my card), `asked` (an open Ask to me), `review` (agent flag review
   on my card). "My card" = I filed it, I'm assigned, or a non-person filed it; another person's card
   is theirs. Deliberately left out: working flags, dependency blocks, overdue. `board.needsMe`
-  caches it per `rev`. Shown by `NeedsBadge.svelte` (desktop: a pill docked bottom-right on every
-  page except My Work and Inbox, opening the list; phone: a pill in the top bar linking to My Work)
-  and `work/NeedsPanel.svelte` (grouped by reason at the top of My Work and the Inbox, with Mark
+  caches it per `rev`. Shown by `NeedsBadge.svelte` (phone: a pill in the top bar linking to My
+  Work) and `work/NeedsPanel.svelte` (grouped by reason at the top of My Work, with Mark
   reviewed). A row waiting on the viewer through an ask has the ask's headline as its title (the question, or
   "3 questions: <first>"), with one button per option when the ask has one question and
   **Answer →** (opens the card) when it has several; a review row's second line is the standing

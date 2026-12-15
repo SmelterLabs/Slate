@@ -22,7 +22,7 @@ test('phone top bar fits when Needs you, agent replies and Inbox are all populat
     const bar = page.locator('.topbar');
     await expect(bar.getByRole('link', { name: /^Needs you:/ })).toBeVisible();
     await expect(bar.getByRole('button', { name: `Chat with an agent, ${unread} unread` })).toBeVisible();
-    await expect(bar.getByRole('link', { name: /^Inbox,/ })).toBeVisible();
+    await expect(bar.getByRole('button', { name: /^Notifications,/ })).toBeVisible();
     for (const width of [390, 360, 320]) {
       await page.setViewportSize({ width, height: 844 });
       const geometry = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, viewport: document.documentElement.clientWidth, bar: [...document.querySelector('.topbar')!.children].map(n => ({ cls: n.className, width: n.getBoundingClientRect().width, right: n.getBoundingClientRect().right })) }));

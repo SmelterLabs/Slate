@@ -122,4 +122,12 @@ describe('DecidePanel', () => {
     expect(board.toast).toBe('Could not load the weekly sweep: Temporarily unavailable');
     expect(target.querySelector('[data-decide-item="I_OLD"]')).not.toBeNull();
   });
+
+  it('shows a subtle Sweep day tag only on the configured sweep weekday', () => {
+    // 2026-10-22 is Thursday; default sweep_weekday is 4 (Friday).
+    expect(target.querySelector('[data-sweep-day]')).toBeNull();
+    board.now = new Date('2026-10-23T12:00:00Z');
+    svelte.flushSync();
+    expect(target.querySelector('[data-sweep-day]')?.textContent).toBe('Sweep day');
+  });
 });
