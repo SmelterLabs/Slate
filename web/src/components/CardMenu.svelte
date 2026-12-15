@@ -8,6 +8,7 @@
   import { copyText } from '../lib/clipboard';
   import { dateInput, shortDate } from '../lib/format';
   import { PRIORITIES, isClosed, quickDays } from '../lib/views';
+  import { changeItemStatus, moveItemInGroup, moveItemToGroup, reorderMeta } from '../lib/reorder';
   import Dropdown from './Dropdown.svelte';
   import Icon from './Icon.svelte';
   import MovePicker from './MovePicker.svelte';
@@ -39,6 +40,11 @@
   // The due day as YYYY-MM-DD in workspace time, so the row can show which choice is current.
   const dueDay = $derived(dateInput(item.due_at));
   const picked = $derived(!!dueDay && dueDay !== days.today && dueDay !== days.tomorrow);
+  const statuses = $derived(
+    [...(board.lists[item.list_id]?.statuses ?? [])].sort((a, b) => (a.position ?? 0) - (b.position ?? 0)),
+  );
+  const meta = $derived(reorderMeta(item.id, board.viewGroups, board.active.config, board.selection));
+  const showReorder = $derived(meta.manual || !!meta.prevGroup || !!meta.nextGroup);
   let dateEl: HTMLInputElement | undefined = $state();
 
   // Open the browser's calendar under the button; a browser without showPicker gets focus.
@@ -120,6 +126,78 @@
         >
       {/each}
     </div>
+    {#if statuses.length}
+      <div class="menu-label">Status</div>
+      <div class="menu-row chips status-row" role="group" aria-label="Status">
+        {#each statuses as s (s.id)}
+          <button
+            role="menuitemradio"
+            aria-checked={item.status?.id === s.id}
+            class:on={item.status?.id === s.id}
+            onclick={() => run(() => changeItemStatus(item.id, s))}
+            ><span class="status-dot" style:background={s.color ?? `var(--kind-${s.kind})`} aria-hidden="true"></span><span
+              class="status-name">{s.name}</span
+            ></button
+          >
+        {/each}
+      </div>
+    {/if}
+    {#if showReorder}
+      <div class="menu-label">Reorder</div>
+      <div class="reorder-section">
+        {#if meta.manual}
+          <div class="menu-row chips reorder-row">
+            <button
+              role="menuitem"
+              disabled={!meta.canMoveUp}
+              title="Move up (Alt+↑)"
+              onclick={() => run(() => moveItemInGroup(item.id, -1))}
+            >
+              <Icon name="up" size={12} />
+              <span>Move up</span>
+              {#if meta.canMoveUp}<kbd class="menu-kbd">Alt ↑</kbd>{/if}
+            </button>
+            <button
+              role="menuitem"
+              disabled={!meta.canMoveDown}
+              title="Move down (Alt+↓)"
+              onclick={() => run(() => moveItemInGroup(item.id, 1))}
+            >
+              <Icon name="down" size={12} />
+              <span>Move down</span>
+              {#if meta.canMoveDown}<kbd class="menu-kbd">Alt ↓</kbd>{/if}
+            </button>
+          </div>
+        {/if}
+        {#if meta.prevGroup}
+          {@const prev = meta.prevGroup}
+          <button
+            role="menuitem"
+            class="reorder-group-btn"
+            title="Move to {prev.title} (Alt+←)"
+            onclick={() => run(() => moveItemToGroup(item.id, prev, meta.group?.key))}
+          >
+            <Icon name="arrowLeft" size={13} />
+            <span class="reorder-group-label">Move to {prev.title}</span>
+            <kbd class="menu-kbd">Alt ←</kbd>
+          </button>
+        {/if}
+        {#if meta.nextGroup}
+          {@const next = meta.nextGroup}
+          <button
+            role="menuitem"
+            class="reorder-group-btn"
+            title="Move to {next.title} (Alt+→)"
+            onclick={() => run(() => moveItemToGroup(item.id, next, meta.group?.key))}
+          >
+            <Icon name="arrowRight" size={13} />
+            <span class="reorder-group-label">Move to {next.title}</span>
+            <kbd class="menu-kbd">Alt →</kbd>
+          </button>
+        {/if}
+      </div>
+      <div class="menu-sep" role="separator"></div>
+    {/if}
     {#if !item.parent_id}
       <button
         role="menuitem"

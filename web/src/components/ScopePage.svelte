@@ -47,9 +47,13 @@
   );
   const shown = $derived(new Set(groups.flatMap((g) => g.items.map((i) => i.id))).size);
 
-  // Screen order for shift-click ranges.
+  // Screen order for shift-click ranges, and active groups for CardMenu / Alt-arrow reordering.
   $effect(() => {
     board.order = groups.flatMap((g) => g.items.map((i) => i.id));
+    board.viewGroups = groups;
+    return () => {
+      board.viewGroups = [];
+    };
   });
 
   // What this token may do here (the server enforces it; this only explains a refusal early).

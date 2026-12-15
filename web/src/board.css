@@ -938,6 +938,91 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.menu .menu-row.status-row {
+  flex-wrap: wrap;
+}
+.menu .menu-row.status-row button {
+  flex: 0 1 auto;
+  padding: 0 8px;
+  font-size: 0.76rem;
+  gap: 5px;
+}
+.menu .menu-row.status-row .status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+.menu .menu-row.status-row .status-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reorder-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 2px 8px 6px;
+}
+.reorder-section .menu-row.reorder-row {
+  padding: 0;
+}
+.menu .menu-row.reorder-row button {
+  flex: 1;
+  height: 28px;
+  padding: 0 7px;
+  font-size: 0.76rem;
+  gap: 4px;
+  justify-content: center;
+}
+.menu .menu-row.reorder-row button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  background: transparent;
+}
+.menu .menu-row.reorder-row button:disabled:hover {
+  background: transparent;
+  border-color: var(--line);
+}
+.menu button.reorder-group-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font-size: 0.76rem;
+  font-weight: 500;
+  background: transparent;
+  color: var(--text);
+}
+.menu button.reorder-group-btn:hover {
+  background: var(--card-hover);
+  border-color: var(--line-strong);
+}
+.reorder-group-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+.menu-kbd {
+  margin-left: auto;
+  font-family: inherit;
+  font-size: 0.68rem;
+  font-weight: 400;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.menu-sep {
+  height: 1px;
+  background: var(--line);
+  margin: 4px 8px;
+}
 
 /* --- the view bar --- */
 .tb-spacer {

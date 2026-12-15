@@ -31,7 +31,7 @@ import type {
   Section,
   Tag,
 } from '../types';
-import { dayOf, type Scope, type ViewConfig } from '../views';
+import { dayOf, type Group, type Scope, type ViewConfig } from '../views';
 
 export const TOKEN_KEY = 'slate.token';
 
@@ -97,6 +97,10 @@ export class BoardState {
   /** Comment dots for this account: item id -> agent | human | mention (lib/commentdots.ts). */
   commentDots = $state<Record<string, CommentDot>>({});
   workingByAgent = $derived(workingItems(this.plainItems, this.now));
+  /** The groups currently rendered by the active ScopePage (used by CardMenu and Alt-arrow shortcuts). */
+  viewGroups = $state<Group[]>([]);
+  /** Polite screen-reader announcement for completed reorder and status/group moves. */
+  announcement = $state('');
   toast = $state<string | null>(null);
   toastAction = $state<{ label: string; run: () => void } | null>(null);
   aiReceipt = $state<AiReceipt | null>(null);
@@ -107,6 +111,7 @@ export class BoardState {
   // and the cards read these: reading 3,000 items through Svelte proxies costs ~10x more.
   #plain = new Map<string, Item>();
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
+  #announceTimer: ReturnType<typeof setTimeout> | undefined;
   #receiptTimer: ReturnType<typeof setTimeout> | undefined;
 
   showAiReceipt(receipt: AiReceipt, ms = 7500) {
@@ -320,6 +325,15 @@ export class BoardState {
   }
 
   // --- toast and refused writes ---------------------------------------------------------
+
+  announce(message: string) {
+    // Toggle a trailing zero-width space when repeating the exact same message so aria-live still fires.
+    this.announcement = this.announcement === message ? `${message}\u200b` : message;
+    clearTimeout(this.#announceTimer);
+    this.#announceTimer = setTimeout(() => {
+      this.announcement = '';
+    }, 5000);
+  }
 
   flash(message: string, action: { label: string; run: () => void } | null = null) {
     this.toast = message;

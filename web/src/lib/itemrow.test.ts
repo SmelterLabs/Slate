@@ -6,7 +6,12 @@ const board = vi.hoisted(() => ({
   open: vi.fn(),
   toggleSelect: vi.fn(),
 }));
+const reorder = vi.hoisted(() => ({
+  moveItemInGroup: vi.fn(async () => true),
+  moveItemAcrossGroups: vi.fn(async () => true),
+}));
 vi.mock('./store.svelte', () => ({ board }));
+vi.mock('./reorder', () => reorder);
 
 import { rowHandlers } from './itemrow';
 
@@ -18,6 +23,8 @@ beforeEach(() => {
   board.selected.clear();
   board.open.mockClear();
   board.toggleSelect.mockClear();
+  reorder.moveItemInGroup.mockClear();
+  reorder.moveItemAcrossGroups.mockClear();
 });
 
 describe('rowHandlers (a card and a list row)', () => {
@@ -40,6 +47,45 @@ describe('rowHandlers (a card and a list row)', () => {
     h.onkeydown({ key: 'Enter', target: {}, currentTarget: row } as unknown as KeyboardEvent);
     h.onkeydown({ key: ' ', target: row, currentTarget: row } as unknown as KeyboardEvent);
     expect(board.open).toHaveBeenCalledTimes(1);
+  });
+
+  it('Alt+Arrow keys reorder in-group or move across groups when the row itself has focus', () => {
+    const h = rowHandlers('I1', hooks());
+    const row = {};
+    const makeKey = (key: string, over: Partial<KeyboardEvent> = {}) =>
+      ({
+        key,
+        altKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        target: row,
+        currentTarget: row,
+        preventDefault: vi.fn(),
+        stopPropagation: vi.fn(),
+        ...over,
+      }) as unknown as KeyboardEvent;
+
+    const up = makeKey('ArrowUp');
+    h.onkeydown(up);
+    expect(reorder.moveItemInGroup).toHaveBeenLastCalledWith('I1', -1);
+    expect(up.preventDefault).toHaveBeenCalled();
+    expect(up.stopPropagation).toHaveBeenCalled();
+
+    h.onkeydown(makeKey('ArrowDown'));
+    expect(reorder.moveItemInGroup).toHaveBeenLastCalledWith('I1', 1);
+
+    h.onkeydown(makeKey('ArrowLeft'));
+    expect(reorder.moveItemAcrossGroups).toHaveBeenLastCalledWith('I1', -1);
+
+    h.onkeydown(makeKey('ArrowRight'));
+    expect(reorder.moveItemAcrossGroups).toHaveBeenLastCalledWith('I1', 1);
+
+    // Non-Alt arrow or event from a child button does nothing.
+    reorder.moveItemInGroup.mockClear();
+    h.onkeydown(makeKey('ArrowDown', { altKey: false }));
+    h.onkeydown(makeKey('ArrowDown', { target: {} as EventTarget }));
+    expect(reorder.moveItemInGroup).not.toHaveBeenCalled();
   });
 
   it('hover and focus make it the card the shortcuts act on, and arm its menus', () => {

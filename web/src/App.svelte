@@ -11,6 +11,7 @@
   import AiReceipt from './components/AiReceipt.svelte';
   import ChatPanel from './components/chat/ChatPanel.svelte';
   import { board, scopeKey } from './lib/store.svelte';
+  import { moveItemAcrossGroups, moveItemInGroup } from './lib/reorder';
   import { checkForNewBuild } from './lib/freshness';
   import { updates } from './lib/updates.svelte';
   import UpdateButton from './components/UpdateButton.svelte';
@@ -322,6 +323,31 @@
       if (typing(e.target)) (e.target as HTMLElement).blur();
       return;
     }
+    if (
+      e.altKey &&
+      !e.metaKey &&
+      !e.ctrlKey &&
+      !e.shiftKey &&
+      !e.defaultPrevented &&
+      !typing(e.target) &&
+      board.ready &&
+      !kiosk &&
+      !board.openId &&
+      !palette &&
+      !sheet
+    ) {
+      const id = focusedItemId();
+      if (id && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        e.preventDefault();
+        void moveItemInGroup(id, e.key === 'ArrowUp' ? -1 : 1);
+        return;
+      }
+      if (id && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault();
+        void moveItemAcrossGroups(id, e.key === 'ArrowLeft' ? -1 : 1);
+        return;
+      }
+    }
     if (typing(e.target) || e.metaKey || e.ctrlKey || e.altKey || !board.ready || kiosk) return;
     const focus = (id: string) => {
       e.preventDefault();
@@ -512,6 +538,7 @@
       <ShareDialog kind={board.shareTarget.kind} id={board.shareTarget.id} />
     {/if}
     {#if !kiosk}<AiReceipt />{/if}
+    <div class="sr-only" role="status" aria-live="polite" aria-atomic="true">{board.announcement}</div>
     {#if board.toast}
       <div class="toast" class:soft={!!board.toastAction} role="alert">
         <span class="toast-icon"><Icon name={board.toastAction ? 'info' : 'alert'} size={16} /></span>

@@ -5,6 +5,8 @@
     [`${mod} + K`, 'Search everything and run commands'],
     [`${mod} + Z`, 'Undo the last change'],
     ['j / k', 'Next / previous task on the page'],
+    ['Alt + ↑ / ↓', 'Reorder focused task (manual sort) or checklist item'],
+    ['Alt + ← / →', 'Move focused task to previous / next column, or reorder favorite'],
     ['Enter', 'Open the task under the cursor'],
     ['e', 'Complete the open task (or the one under the cursor)'],
     ['g h', 'Go to My Work'],

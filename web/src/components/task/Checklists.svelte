@@ -2,6 +2,7 @@
   // Checklists inside the task (ClickUp's checklists): small ticked to-dos that are not
   // subtasks. Each has a progress bar; entries tick, rename in place, delete, and drag into
   // order (a finger holds an entry a moment to lift it).
+  import { tick as svelteTick } from 'svelte';
   import { draftKey, readDraft } from '../../lib/drafts';
   import { saveDraft } from '../../lib/drafts.svelte';
   import { beforeAt, slotFor } from '../../lib/slots';
@@ -92,6 +93,63 @@
     for (const w of writes) await task.updateEntry(w.id, { position: w.position });
   }
 
+  async function moveEntry(
+    cl: Checklist,
+    entry: ChecklistEntry,
+    dir: -1 | 1,
+    source: 'up' | 'down' | 'row',
+    host?: HTMLElement | null,
+  ) {
+    if (entry.id.startsWith('tmp-')) return;
+    const visible = cl.items.filter((e) => !(hideDone[cl.id] && e.done));
+    const idx = visible.findIndex((e) => e.id === entry.id);
+    if (idx < 0) return;
+    const nextIdx = idx + dir;
+    if (nextIdx < 0 || nextIdx >= visible.length) return;
+
+    let beforeId: string | null;
+    if (dir === -1) {
+      beforeId = visible[idx - 1].id;
+    } else {
+      const afterEntry = visible[idx + 1];
+      const fullIdx = cl.items.findIndex((e) => e.id === afterEntry.id);
+      beforeId = fullIdx >= 0 ? (cl.items[fullIdx + 1]?.id ?? null) : null;
+    }
+
+    const writes = slotFor(cl.items, entry.id, beforeId);
+    if (!writes.length) return;
+    for (const w of writes) {
+      const itemEntry = cl.items.find((x) => x.id === w.id);
+      if (itemEntry) itemEntry.position = w.position;
+    }
+    cl.items.sort((a, b) => a.position - b.position);
+    for (const w of writes) await task.updateEntry(w.id, { position: w.position });
+
+    board.announce(`Moved ${entry.title} to position ${nextIdx + 1} of ${visible.length}`);
+    await svelteTick();
+    const listEl = host?.closest('ul.entries') ?? document;
+    const row = listEl.querySelector<HTMLElement>(`li[data-entry="${CSS.escape(entry.id)}"]`);
+    if (!row) return;
+    if (source === 'up' || source === 'down') {
+      const preferred = row.querySelector<HTMLButtonElement>(`button[data-move="${source}"]:not(:disabled)`);
+      const fallback =
+        row.querySelector<HTMLButtonElement>(`button[data-move="${source === 'up' ? 'down' : 'up'}"]:not(:disabled)`) ??
+        row.querySelector<HTMLElement>('button.text');
+      (preferred ?? fallback)?.focus({ preventScroll: true });
+    } else {
+      const target = row.querySelector<HTMLElement>('button.text, input[type="checkbox"]');
+      target?.focus({ preventScroll: true });
+    }
+  }
+
+  function onEntryKey(e: KeyboardEvent, cl: Checklist, entry: ChecklistEntry) {
+    if (editing === entry.id || !e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    e.stopPropagation();
+    void moveEntry(cl, entry, e.key === 'ArrowUp' ? -1 : 1, 'row', e.currentTarget as HTMLElement);
+  }
+
   function saveName(cl: Checklist) {
     const t = nameText.trim();
     renaming = null;
@@ -104,6 +162,7 @@
 
 {#each lists as cl (cl.id)}
   {@const n = done(cl)}
+  {@const visible = cl.items.filter((e) => !(hideDone[cl.id] && e.done))}
   <section class="block checklist" aria-label="Checklist {cl.name}">
     <header>
       {#if renaming === cl.id}
@@ -159,13 +218,16 @@
       />
     </header>
     <ul class="entries" ondragover={(e) => overEntries(e, cl)} ondrop={(e) => dropEntry(e, cl)}>
-      {#each cl.items.filter((e) => !(hideDone[cl.id] && e.done)) as entry (entry.id)}
+      {#each visible as entry, idx (entry.id)}
+        {@const pending = entry.id.startsWith('tmp-')}
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <li
           class:done={entry.done}
           class:lifted={dragEntry?.id === entry.id}
           class:slot-before={slot?.checklist === cl.id && slot.before === entry.id}
           data-entry={entry.id}
-          draggable={editing !== entry.id && !entry.id.startsWith('tmp-')}
+          draggable={editing !== entry.id && !pending}
+          onkeydown={(e) => onEntryKey(e, cl, entry)}
           ondragstart={(e) => {
             e.dataTransfer?.setData('text/x-slate-entry', entry.id);
             if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
@@ -205,6 +267,30 @@
           {/if}
           {#if entry.assignee_id}
             <span class="who muted small">{board.accountName(entry.assignee_id)}</span>
+          {/if}
+          {#if visible.length > 1 && !pending}
+            <span class="entry-moves">
+              <button
+                type="button"
+                class="icon move"
+                data-move="up"
+                aria-label="Move {entry.title} up"
+                title="Move up (Alt+↑)"
+                disabled={idx === 0}
+                onclick={(e) => void moveEntry(cl, entry, -1, 'up', e.currentTarget)}
+                ><Icon name="up" size={12} /></button
+              >
+              <button
+                type="button"
+                class="icon move"
+                data-move="down"
+                aria-label="Move {entry.title} down"
+                title="Move down (Alt+↓)"
+                disabled={idx === visible.length - 1}
+                onclick={(e) => void moveEntry(cl, entry, 1, 'down', e.currentTarget)}
+                ><Icon name="down" size={12} /></button
+              >
+            </span>
           {/if}
           <button class="icon del" aria-label="Delete {entry.title}" title="Delete" onclick={() => void task.removeEntry(entry.id)}
             ><Icon name="x" size={13} /></button
@@ -287,6 +373,31 @@
     flex: 1;
     padding: 2px 6px;
   }
+  .entry-moves {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    opacity: 0;
+  }
+  li:hover .entry-moves,
+  li:focus-within .entry-moves {
+    opacity: 1;
+  }
+  @media (hover: none) {
+    .entry-moves {
+      opacity: 1;
+    }
+  }
+  .move {
+    border: 0;
+    background: none;
+    color: var(--muted);
+    padding: 2px;
+  }
+  .move:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+  }
   .del {
     opacity: 0;
     border: 0;
@@ -295,6 +406,7 @@
     padding: 2px;
   }
   li:hover .del,
+  li:focus-within .del,
   .del:focus {
     opacity: 1;
   }

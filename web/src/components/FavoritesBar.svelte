@@ -2,6 +2,7 @@
   // The favorites bar (ClickUp-style): one-click chips for your pinned lists, sections, views and
   // tasks, across the top of the app. Drag a chip to reorder; drag a list in from the nav to pin
   // it; hover (or right-click, or long-press on a phone) for the × that unpins.
+  import { tick } from 'svelte';
   import { chipFor, type Chip } from '../lib/favorites';
   import { docs } from '../lib/docs.svelte';
   import { board } from '../lib/store.svelte';
@@ -67,6 +68,37 @@
     e.preventDefault();
     void board.open(chip.fav.target_id);
   }
+
+  async function moveChip(chip: Chip, dir: -1 | 1, source: 'left' | 'right' | 'link', host?: HTMLElement | null) {
+    const idx = chips.findIndex((c) => c.fav.id === chip.fav.id);
+    if (idx < 0) return;
+    const nextIdx = idx + dir;
+    if (nextIdx < 0 || nextIdx >= chips.length) return;
+    const beforeId = dir === -1 ? chips[idx - 1].fav.id : (chips[idx + 2]?.fav.id ?? null);
+    await board.moveFavorite(chip.fav.id, beforeId);
+    board.announce(`Moved ${chip.label} to position ${nextIdx + 1} of ${chips.length} in favorites`);
+    await tick();
+    const bar = host?.closest('.favbar') ?? document;
+    const el = bar.querySelector<HTMLElement>(`[data-fav-id="${CSS.escape(chip.fav.id)}"]`);
+    if (!el) return;
+    if (source === 'left' || source === 'right') {
+      const preferred = el.querySelector<HTMLButtonElement>(`button[data-fav-move="${source}"]:not(:disabled)`);
+      const fallback =
+        el.querySelector<HTMLButtonElement>(`button[data-fav-move="${source === 'left' ? 'right' : 'left'}"]:not(:disabled)`) ??
+        el.querySelector<HTMLElement>('a.fav-link');
+      (preferred ?? fallback)?.focus({ preventScroll: true });
+    } else {
+      el.querySelector<HTMLElement>('a.fav-link')?.focus({ preventScroll: true });
+    }
+  }
+
+  function onChipKey(e: KeyboardEvent, chip: Chip) {
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    e.stopPropagation();
+    void moveChip(chip, e.key === 'ArrowLeft' ? -1 : 1, 'link', e.currentTarget as HTMLElement);
+  }
 </script>
 
 <svelte:window onclick={() => (armed = null)} />
@@ -84,7 +116,8 @@
     ondrop={dropHere}
   >
     <span class="favbar-lead" aria-hidden="true" title="Favorites"><Icon name="star" fill size={13} /></span>
-    {#each chips as chip (chip.fav.id)}
+    {#each chips as chip, i (chip.fav.id)}
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <span
         class="fav-chip"
         class:active={chip.active}
@@ -92,8 +125,10 @@
         class:drop-before={dropBefore === chip.fav.id && dragging !== chip.fav.id}
         class:armed={armed === chip.fav.id}
         data-fav={chip.fav.kind}
+        data-fav-id={chip.fav.id}
         role="listitem"
         draggable="true"
+        onkeydown={(e) => onChipKey(e, chip)}
         ondragstart={(e) => {
           dragging = chip.fav.id;
           e.dataTransfer?.setData(FAV_DRAG, chip.fav.id);
@@ -106,9 +141,9 @@
         ondragover={(e) => {
           // Drop on a chip's right half to land after it.
           const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-          const i = chips.findIndex((c) => c.fav.id === chip.fav.id);
+          const idx = chips.findIndex((c) => c.fav.id === chip.fav.id);
           const after = e.clientX > r.left + r.width / 2;
-          over(e, after ? (chips[i + 1]?.fav.id ?? null) : chip.fav.id);
+          over(e, after ? (chips[idx + 1]?.fav.id ?? null) : chip.fav.id);
         }}
         ondrop={dropHere}
         oncontextmenu={(e) => {
@@ -117,6 +152,20 @@
           armed = armed === chip.fav.id ? null : chip.fav.id;
         }}
       >
+        {#if chips.length > 1}
+          <button
+            type="button"
+            class="fav-move"
+            data-fav-move="left"
+            aria-label="Move {chip.label} left"
+            title="Move left (Alt+←)"
+            disabled={i === 0}
+            onclick={(e) => {
+              e.stopPropagation();
+              void moveChip(chip, -1, 'left', e.currentTarget);
+            }}><Icon name="chevronLeft" size={12} /></button
+          >
+        {/if}
         <a
           class="fav-link"
           href={chip.href ?? '#'}
@@ -128,6 +177,20 @@
           <span class="fav-icon" aria-hidden="true">{chip.icon}</span>
           <span class="fav-label">{chip.label}</span>
         </a>
+        {#if chips.length > 1}
+          <button
+            type="button"
+            class="fav-move"
+            data-fav-move="right"
+            aria-label="Move {chip.label} right"
+            title="Move right (Alt+→)"
+            disabled={i === chips.length - 1}
+            onclick={(e) => {
+              e.stopPropagation();
+              void moveChip(chip, 1, 'right', e.currentTarget);
+            }}><Icon name="chevronRight" size={12} /></button
+          >
+        {/if}
         <button
           class="fav-remove"
           aria-label="Remove {chip.label} from favorites"

@@ -7,6 +7,7 @@
 // event attributes, not a `use:` action, on purpose: Svelte runs attribute handlers in the same
 // delegated pass as the buttons inside the row, so a button that stops its click (the circle,
 // the checkbox, a pill) keeps the row from opening. A native listener on the row would run first.
+import { moveItemAcrossGroups, moveItemInGroup } from './reorder';
 import { board } from './store.svelte';
 
 export interface RowHooks {
@@ -31,7 +32,23 @@ export function rowHandlers(id: string, hooks: RowHooks) {
     },
     ondragend: () => hooks.drag?.(false),
     onclick: (e: MouseEvent) => (e.shiftKey || board.selected.size ? board.toggleSelect(id, e.shiftKey) : board.open(id)),
-    onkeydown: (e: KeyboardEvent) => e.key === 'Enter' && e.target === e.currentTarget && board.open(id),
+    onkeydown: (e: KeyboardEvent) => {
+      if (e.target !== e.currentTarget) return;
+      if (e.key === 'Enter' && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        board.open(id);
+        return;
+      }
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        e.stopPropagation();
+        void moveItemInGroup(id, e.key === 'ArrowUp' ? -1 : 1);
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        e.stopPropagation();
+        void moveItemAcrossGroups(id, e.key === 'ArrowLeft' ? -1 : 1);
+      }
+    },
     oncontextmenu: (e: MouseEvent) => {
       e.preventDefault();
       arm();

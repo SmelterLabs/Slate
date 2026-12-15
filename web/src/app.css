@@ -3017,6 +3017,17 @@ a.nav-heading,
   cursor: pointer;
   padding: 5px 10px;
 }
+.fav-move {
+  display: none;
+  color: var(--muted);
+  padding: 0 3px;
+  line-height: 1;
+  align-items: center;
+}
+.fav-move:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
 .fav-remove {
   display: none;
   color: var(--muted);
@@ -3025,10 +3036,18 @@ a.nav-heading,
   line-height: 1;
   align-items: center;
 }
+.fav-chip:hover .fav-move,
+.fav-chip.armed .fav-move,
+.fav-chip:focus-within .fav-move,
 .fav-chip:hover .fav-remove,
 .fav-chip.armed .fav-remove,
 .fav-chip:focus-within .fav-remove {
   display: inline-flex;
+}
+@media (hover: none) {
+  .fav-chip .fav-move {
+    display: inline-flex;
+  }
 }
 .favbar-empty {
   color: var(--faint);
