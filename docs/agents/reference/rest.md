@@ -2,11 +2,11 @@
 
 # REST reference
 
-252 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+253 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `GET /bootstrap/status` and `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
-- [accounts](#accounts) (10)
+- [accounts](#accounts) (11)
 - [agent connections](#agent-connections) (5)
 - [collaboration](#collaboration) (8)
 - [permissions](#permissions) (11)
@@ -39,6 +39,14 @@
 - [recurrences](#recurrences) (10)
 
 ## accounts
+
+### `GET /bootstrap/status`
+
+Scope: `none`
+
+Whether an owner account has claimed this workspace. Unauthenticated.
+
+- Returns: `200` [BootstrapStatusOut](#bootstrapstatusout)
 
 ### `POST /bootstrap`
 
@@ -2263,6 +2271,10 @@ Make an existing item this rule's current occurrence. A dated item keeps its due
 ## Shapes
 
 The fields of each response above (see `/openapi.json` for types).
+
+### BootstrapStatusOut
+
+`bootstrapped`: boolean
 
 ### BootstrapOut
 

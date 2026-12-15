@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy } from 'svelte';
   import { api, get, post } from '../lib/api';
+  import { handleFrom, HANDLE_RE } from '../lib/agentkit';
   import { shortDate } from '../lib/format';
   import { board } from '../lib/store.svelte';
   let { sectionId, sectionName, isPrivate }: { sectionId: string; sectionName: string; isPrivate: boolean } = $props();
@@ -16,7 +17,10 @@
   };
   let invitations = $state<Invite[]>([]);
   let handle = $state('');
+  let handleEdited = $state(false);
   let name = $state('');
+  const suggestedHandle = $derived(handleEdited ? handle : handleFrom(name));
+  const handleValid = $derived(HANDLE_RE.test(suggestedHandle));
   let link = $state('');
   /** Who the shown link is for: the new guest, or an existing row's guest (another device). */
   let linkFor = $state('');
@@ -29,7 +33,7 @@
     try { const rows = await get<Invite[]>(`/invitations?section_id=${sectionId}`); if (gen === generation) invitations = rows; }
     catch (e) { if (gen === generation) error = String(e); }
   }
-  $effect(() => { void sectionId; link = ''; void load(); });
+  $effect(() => { void sectionId; link = ''; handleEdited = false; void load(); });
   const off = board.onEvent(ev => { if (ev.type.startsWith('invitation.') || ev.type === 'session.extended' || ev.type === 'token.revoked') void load(); });
   onDestroy(() => { generation++; off(); });
   function show(secret: string, who: string) {
@@ -38,11 +42,14 @@
     copied = false;
   }
   async function issue() {
-    if (busy) return;
+    if (busy || !name.trim() || !handleValid) return;
     busy = true; error = ''; link = '';
     try {
-      const result = await post<{ secret: string }>('/invitations', { section_id: sectionId, handle, display_name: name, role: 'guest', level: 'edit' });
-      show(result.secret, name);
+      const result = await post<{ secret: string }>('/invitations', { section_id: sectionId, handle: suggestedHandle, display_name: name.trim(), role: 'guest', level: 'edit' });
+      show(result.secret, name.trim());
+      name = '';
+      handle = '';
+      handleEdited = false;
       await load();
     } catch (e) { error = String(e); }
     finally { busy = false; }
@@ -97,8 +104,21 @@
   {#if !isPrivate}<p>Make this section private above before inviting.</p>{/if}
   <form onsubmit={(e) => { e.preventDefault(); void issue(); }}>
     <label>Guest name<input aria-label="Guest name" bind:value={name} required maxlength="100" /></label>
-    <label>Guest handle<input aria-label="Guest handle" bind:value={handle} required pattern="[a-z][a-z0-9_-]*" maxlength="40" placeholder="guest" /></label>
-    <button class="primary" disabled={busy || !isPrivate}>Create invitation link</button>
+    <label>
+      Guest handle
+      <input
+        aria-label="Guest handle"
+        value={suggestedHandle}
+        oninput={(e) => { handle = e.currentTarget.value; handleEdited = true; }}
+        required
+        pattern="[a-z][a-z0-9_-]+"
+        maxlength="32"
+        placeholder="guest"
+        aria-describedby="guest-handle-hint"
+      />
+      <span id="guest-handle-hint" class="muted small">Auto-filled from guest name. Lowercase letters, numbers, hyphens, or underscores.</span>
+    </label>
+    <button class="primary" disabled={busy || !isPrivate || !name.trim() || !handleValid}>Create invitation link</button>
   </form>
   {#if error}<p role="alert" class="error">{error}</p>{/if}
   {#if link}

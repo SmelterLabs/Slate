@@ -290,6 +290,10 @@ class BootstrapOut(BaseModel):
     token: str
 
 
+class BootstrapStatusOut(BaseModel):
+    bootstrapped: bool
+
+
 def _token_out(token: Token, plaintext: str) -> TokenCreatedOut:
     return TokenCreatedOut(
         id=token.id,
@@ -320,6 +324,12 @@ def usage_view(session, account_id: str, days: int) -> dict:
 
 def _ordered(scopes: frozenset[str]) -> list[str]:
     return sorted(scopes, key=accounts.SCOPE_RANK.__getitem__)
+
+
+@router.get("/bootstrap/status", response_model=BootstrapStatusOut)
+def bootstrap_status(session: DbSession) -> BootstrapStatusOut:
+    """Whether an owner account has claimed this workspace. Unauthenticated."""
+    return BootstrapStatusOut(bootstrapped=accounts._bootstrapped(session))
 
 
 @router.post("/bootstrap", status_code=status.HTTP_201_CREATED, response_model=BootstrapOut)

@@ -153,8 +153,6 @@
     <button class="primary" type="submit" disabled={!adding || busy}>Share</button>
   </form>
 
-  {#if kind === 'section'}<InvitationPanel sectionId={id} sectionName={target?.name ?? id} {isPrivate} />{/if}
-
   <div class="share-who" role="list" aria-label="Who has access">
     {#if rows === null}
       <p class="muted small">Loading…</p>
@@ -191,4 +189,6 @@
     Levels: view reads it; comment also comments and chats; edit changes tasks. Agents follow the same rules, and a
     token can be narrowed further from the Agents page.
   </p>
+
+  {#if kind === 'section'}<InvitationPanel sectionId={id} sectionName={target?.name ?? id} {isPrivate} />{/if}
 </div>

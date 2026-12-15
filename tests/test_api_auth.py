@@ -38,6 +38,27 @@ def _make_agent(client, admin_token, handle="agent", scopes=("write",)) -> tuple
 # --- bootstrap -----------------------------------------------------------------------------
 
 
+def test_bootstrap_status_reflects_owner_claim_without_metadata(client, db):
+    r = client.get(f"{API}/bootstrap/status")
+    assert r.status_code == 200
+    assert r.json() == {"bootstrapped": False}
+
+    # Even if the system account exists (e.g. from a scheduler alarm), workspace is still unclaimed.
+    from slate.service import due
+
+    due.system_actor(db)
+    r_sys = client.get(f"{API}/bootstrap/status")
+    assert r_sys.status_code == 200
+    assert r_sys.json() == {"bootstrapped": False}
+
+    boot = client.post(f"{API}/bootstrap", json={"handle": "alex", "display_name": "Alex"})
+    assert boot.status_code == 201
+
+    r_after = client.get(f"{API}/bootstrap/status")
+    assert r_after.status_code == 200
+    assert r_after.json() == {"bootstrapped": True}
+
+
 def test_bootstrap_returns_admin_token_once_then_410(client):
     r = client.post(f"{API}/bootstrap", json={"handle": "alex", "display_name": "Alex"})
     assert r.status_code == 201

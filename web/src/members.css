@@ -304,6 +304,7 @@ input.switch:checked::after {
 }
 .share-who {
   display: grid;
+  flex-shrink: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius);
   max-height: 46vh;

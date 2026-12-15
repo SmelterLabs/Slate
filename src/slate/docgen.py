@@ -487,10 +487,10 @@ def render_rest(app: Any) -> str:
         HEADER,
         "# REST reference\n\n",
         f"{len(ops)} routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` "
-        "on every call except `POST /bootstrap`. **Scope** is the least a token needs "
-        "(`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less "
-        "`304`. **MCP** names the tool action that makes the same call. `*` marks a required "
-        "body field. Conventions (errors, paging, cursors, rate limits) are in "
+        "on every call except `GET /bootstrap/status` and `POST /bootstrap`. **Scope** is the "
+        "least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` "
+        "with a body-less `304`. **MCP** names the tool action that makes the same call. `*` "
+        "marks a required body field. Conventions (errors, paging, cursors, rate limits) are in "
         "[../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a "
         "running Slate.\n\n",
         "## Contents\n\n",
