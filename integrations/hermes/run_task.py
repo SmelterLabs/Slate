@@ -2207,6 +2207,8 @@ def main() -> int:
     ):
         out = run(task, env, slate=slate, hermes=hermes)
     emit_stdout(out)
+    if task.get("kind") == "item_closed" and out.get("ok") is not True:
+        return 1
     return 0
 
 

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import sys
 from pathlib import Path
@@ -932,3 +933,48 @@ def test_reopened_card_unarchives_existing_session_when_opted_in(state_file):
     out, _, _ = go(gw, env=env_with(state_file, HERMES_ARCHIVE_ON_CLOSE="1"), task=task)
     assert out["outcome"] == "done"
     assert gw.patched == [("sess-old", {"archived": False})]
+
+
+@pytest.mark.parametrize(
+    ("archive_flag", "patch_status", "want_rc", "want_ok"),
+    [
+        ("0", 200, 0, True),
+        ("1", 200, 0, True),
+        ("1", 502, 1, False),
+    ],
+)
+def test_main_returns_nonzero_when_item_closed_archive_fails(
+    monkeypatch, capsys, archive_flag, patch_status, want_rc, want_ok
+):
+    closed_payload = {
+        "kind": "item_closed",
+        "item_id": "it1",
+        "type": "item.status_changed",
+        "thread": {"ref": "sess-old"},
+    }
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.method == "PATCH" and req.url.path == "/api/sessions/sess-old":
+            if patch_status >= 400:
+                return httpx.Response(patch_status, json={"detail": "bad gateway"})
+            return httpx.Response(200, json={"archived": True})
+        return httpx.Response(404)
+
+    real_client = httpx.Client
+
+    def fake_client(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_client(*args, **kwargs)
+
+    monkeypatch.setattr(run_task.httpx, "Client", fake_client)
+    monkeypatch.setattr(run_task.sys, "argv", ["run_task.py"])
+    monkeypatch.setattr(run_task.sys, "stdin", io.StringIO(json.dumps(closed_payload)))
+    monkeypatch.setenv("SLATE_URL", "http://slate.test")
+    monkeypatch.setenv("SLATE_TOKEN", "tok")
+    monkeypatch.setenv("HERMES_API_URL", "http://hermes.test")
+    monkeypatch.setenv("HERMES_ARCHIVE_ON_CLOSE", archive_flag)
+
+    rc = run_task.main()
+    out = json.loads(capsys.readouterr().out)
+    assert rc == want_rc
+    assert out["ok"] is want_ok

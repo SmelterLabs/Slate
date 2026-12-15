@@ -783,3 +783,239 @@ def test_stop_does_not_block_on_stalled_best_effort_update(
         worker.join(5)
         if stopper:
             stopper.join(5)
+
+
+def test_on_close_serializes_with_active_runs_and_blocks_drain(
+    client, make_account, tmp_path, monkeypatch
+):
+    """on_close skips items already claimed/running, defers dispatch while active, and holds
+    drain_status()['drained'] False until the hook exits."""
+    import json
+
+    _, headers = make_account("agent")
+    started = tmp_path / "hook.started"
+    release = tmp_path / "hook.release"
+    adapter = tmp_path / "slow_hook.py"
+    caps = json.dumps({"on_close": True})
+    adapter.write_text(
+        "import json, pathlib, sys, time\n"
+        "if '--capabilities' in sys.argv[1:]:\n"
+        f"    print({caps!r})\n"
+        "    raise SystemExit(0)\n"
+        "json.loads(sys.stdin.read())\n"
+        f"pathlib.Path({str(started)!r}).touch()\n"
+        f"while not pathlib.Path({str(release)!r}).exists():\n"
+        "    time.sleep(0.02)\n"
+        "print(json.dumps({'ok': True}))\n",
+        encoding="utf-8",
+    )
+    exe = sys.executable.replace("\\", "/")
+    runner = _runner(client, headers, tmp_path, command=f'"{exe}" "{adapter.as_posix()}"')
+
+    # 1. Active run / claimed item skips on_close completely.
+    runner._claimed.add("it-busy")
+    runner.on_message(
+        {
+            "event": "closed",
+            "id": "ev-1",
+            "data": {"item_id": "it-busy", "type": "item.status_changed", "thread": {"ref": "s1"}},
+        }
+    )
+    assert "it-busy" not in runner._closing
+    runner._claimed.discard("it-busy")
+
+    # 2. Active close hook defers dispatch for the same item_id and blocks drain_status.
+    dispatched: list[str | None] = []
+    monkeypatch.setattr(runner, "_start_worker", lambda item_id: dispatched.append(item_id))
+
+    runner.on_message(
+        {
+            "event": "closed",
+            "id": "ev-2",
+            "data": {"item_id": "it-hook", "type": "item.status_changed", "thread": {"ref": "s2"}},
+        }
+    )
+    assert "it-hook" in runner._closing
+    deadline = threading.Event()
+    for _ in range(100):
+        if started.exists():
+            break
+        deadline.wait(0.02)
+    assert started.exists()
+
+    # Dispatch for the same item_id must defer to pending rather than start a worker.
+    runner.dispatch("it-hook")
+    assert dispatched == []
+    assert "it-hook" in runner.pending
+
+    # Drain must report drained=False while the hook is still running.
+    assert runner.drain_path is not None
+    runner.drain_path.touch()
+    assert runner.drain_status() == {"admission_closed": True, "drained": False}
+
+    # Release the hook: pending work is handed off and drain becomes True.
+    release.touch()
+    with runner._state_lock:
+        assert runner._state_lock.wait_for(lambda: not runner._closing, timeout=5)
+    assert dispatched == ["it-hook"]
+    assert runner.drain_status() == {"admission_closed": True, "drained": True}
+
+
+def test_stop_terminates_active_on_close_hook_cleanly(client, make_account, tmp_path, monkeypatch):
+    """stop() waits up to STOP_GRACE, terminates remaining on_close subprocesses, and waits for
+    hook threads to settle without marking them as unfinished work leases."""
+    import json
+
+    _, headers = make_account("agent")
+    started = tmp_path / "hook.started"
+    adapter = tmp_path / "hanging_hook.py"
+    caps = json.dumps({"on_close": True})
+    adapter.write_text(
+        "import json, pathlib, sys, time\n"
+        "if '--capabilities' in sys.argv[1:]:\n"
+        f"    print({caps!r})\n"
+        "    raise SystemExit(0)\n"
+        "json.loads(sys.stdin.read())\n"
+        f"pathlib.Path({str(started)!r}).touch()\n"
+        "time.sleep(60)\n",
+        encoding="utf-8",
+    )
+    exe = sys.executable.replace("\\", "/")
+    runner = _runner(client, headers, tmp_path, command=f'"{exe}" "{adapter.as_posix()}"')
+    monkeypatch.setattr("slate_runner.STOP_GRACE", 0.1)
+
+    runner.on_message(
+        {
+            "event": "closed",
+            "id": "ev-stop",
+            "data": {"item_id": "it-stop", "type": "item.status_changed", "thread": {"ref": "s3"}},
+        }
+    )
+    waiter = threading.Event()
+    for _ in range(100):
+        if started.exists():
+            break
+        waiter.wait(0.02)
+    assert started.exists()
+    assert "it-stop" in runner._close_procs
+
+    stopper, done, errors = _thread(runner.stop)
+    assert done.wait(5), "Runner.stop() hung on an active on_close subprocess"
+    stopper.join(5)
+    assert not errors
+    assert not runner._closing
+    assert not runner._close_procs
+    assert "it-stop" not in runner._records
+
+
+def test_on_close_shell_syntax_exec_and_probe_failure_logging(client, make_account, tmp_path):
+    """Shell-syntax --exec commands pass --capabilities and run on_close, stripping foreign
+    SLATE_TOKEN* vars; failing probes log the reason before caching False."""
+    import json
+
+    _, headers = make_account("agent")
+    seen = tmp_path / "seen.json"
+    adapter = tmp_path / "shell_adapter.py"
+    caps = json.dumps({"on_close": True})
+    adapter.write_text(
+        "import json, os, pathlib, sys\n"
+        "if '--capabilities' in sys.argv[1:]:\n"
+        "    assert os.environ.get('ENV_VAR') == '1'\n"
+        "    assert 'SLATE_TOKEN_OTHER' not in os.environ\n"
+        f"    print({caps!r})\n"
+        "    raise SystemExit(0)\n"
+        "payload = json.loads(sys.stdin.read())\n"
+        f"pathlib.Path({str(seen)!r}).write_text(json.dumps({{\n"
+        "    'env_var': os.environ.get('ENV_VAR'),\n"
+        "    'has_other_token': 'SLATE_TOKEN_OTHER' in os.environ,\n"
+        "    'payload': payload,\n"
+        "}), encoding='utf-8')\n"
+        "print(json.dumps({'ok': True}))\n",
+        encoding="utf-8",
+    )
+    exe = sys.executable.replace("\\", "/")
+    logs: list[str] = []
+    runner = _runner(
+        client,
+        headers,
+        tmp_path,
+        command=f'ENV_VAR=1 "{exe}" "{adapter.as_posix()}"',
+        env={**dict(sys.modules["os"].environ), "SLATE_TOKEN_OTHER": "secret-other"},
+    )
+    runner.log = logs.append
+    runner._notify_closed("it-shell", {"type": "item.status_changed", "thread": {"ref": "s-shell"}})
+    assert runner._on_close is True
+    recorded = json.loads(seen.read_text(encoding="utf-8"))
+    assert recorded["env_var"] == "1"
+    assert recorded["has_other_token"] is False
+    assert recorded["payload"]["kind"] == "item_closed"
+    assert logs == []
+
+    # Failing capability probe logs the reason before caching False.
+    bad_logs: list[str] = []
+    bad_runner = _runner(
+        client,
+        headers,
+        tmp_path,
+        command=f'"{exe}" -c "import sys; sys.stderr.write(\'probe boom\\n\'); sys.exit(2)"',
+    )
+    bad_runner.log = bad_logs.append
+    assert bad_runner._supports_on_close() is False
+    assert bad_runner._on_close is False
+    assert any("exited 2" in m and "probe boom" in m for m in bad_logs), bad_logs
+
+    # Invalid JSON from capability probe also logs the reason before caching False.
+    json_logs: list[str] = []
+    json_runner = _runner(
+        client,
+        headers,
+        tmp_path,
+        command=f'"{exe}" -c "print(\'not-json\')"',
+    )
+    json_runner.log = json_logs.append
+    assert json_runner._supports_on_close() is False
+    assert json_runner._on_close is False
+    assert any("invalid JSON" in m for m in json_logs), json_logs
+
+
+def test_notify_closed_logs_nonzero_exit_and_ok_false(client, make_account, tmp_path):
+    """_notify_closed logs both non-zero exit codes and exit-0 JSON responses with ok: false."""
+    import json
+
+    _, headers = make_account("agent")
+    adapter = tmp_path / "fail_adapter.py"
+    caps = json.dumps({"on_close": True})
+    adapter.write_text(
+        "import json, os, sys\n"
+        "if '--capabilities' in sys.argv[1:]:\n"
+        f"    print({caps!r})\n"
+        "    raise SystemExit(0)\n"
+        "sys.stdin.read()\n"
+        "mode = os.environ.get('FAIL_MODE')\n"
+        "print(json.dumps({'ok': False, 'error': 'gateway 502'}))\n"
+        "raise SystemExit(1 if mode == 'nonzero' else 0)\n",
+        encoding="utf-8",
+    )
+    exe = sys.executable.replace("\\", "/")
+
+    logs_nonzero: list[str] = []
+    r1 = _runner(
+        client,
+        headers,
+        tmp_path,
+        command=f'FAIL_MODE=nonzero "{exe}" "{adapter.as_posix()}"',
+    )
+    r1.log = logs_nonzero.append
+    r1._notify_closed("it-nz", {"type": "item.archived", "thread": {"ref": "s-nz"}})
+    assert any("exited 1" in m and "gateway 502" in m for m in logs_nonzero), logs_nonzero
+
+    logs_ok_false: list[str] = []
+    r2 = _runner(
+        client,
+        headers,
+        tmp_path,
+        command=f'FAIL_MODE=zero "{exe}" "{adapter.as_posix()}"',
+    )
+    r2.log = logs_ok_false.append
+    r2._notify_closed("it-z", {"type": "item.archived", "thread": {"ref": "s-z"}})
+    assert any("ok=false" in m and "gateway 502" in m for m in logs_ok_false), logs_ok_false

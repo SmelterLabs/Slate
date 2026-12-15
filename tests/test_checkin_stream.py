@@ -551,3 +551,107 @@ async def test_closed_event_reaches_stream_and_runner_on_close_hook(live, tmp_pa
         finally:
             runner.stopping.set()
             await asyncio.to_thread(thread.join, 10)
+
+
+@pytest.mark.asyncio
+async def test_closed_replay_suppresses_reopened_card_and_deduplicates_closed_card(live):  # noqa: F811
+    """Replaying `/checkin/stream?since=...` emits no `closed` event for a card that closed and
+    reopened while offline, and emits at most one `closed` event for a card closed multiple ways."""
+    async with _client(live) as client, AsyncExitStack() as stack:
+        todo = await _setup(client, live.admin_token)
+        _, agent_token = await _agent(client, live.admin_token, "agent")
+        open_status = next(s for s in todo["statuses"] if s["kind"] == "open")
+        done_status = next(s for s in todo["statuses"] if s["kind"] == "done")
+
+        reopened = await _item(
+            client, live.admin_token, todo["id"], "Reopened offline", assignees=["agent"]
+        )
+        still_closed = await _item(
+            client, live.admin_token, todo["id"], "Closed twice", assignees=["agent"]
+        )
+
+        # Save agent threads on both cards.
+        for item, ref in ((reopened, "sess-reopened"), (still_closed, "sess-closed")):
+            take = await client.post(
+                f"{API}/work/next",
+                headers=_bearer(agent_token),
+                json={"item_id": item["id"]},
+            )
+            assert take.status_code == 200
+            fin = await client.post(
+                f"{API}/work/{item['id']}/finish",
+                headers=_bearer(agent_token),
+                json={
+                    "run_id": take.json()["lease"]["run_id"],
+                    "outcome": "answered",
+                    "reply": "Saved thread",
+                    "thread": {"ref": ref},
+                },
+            )
+            assert fin.status_code == 200
+
+        # Capture the cursor before the offline close/reopen sequence.
+        chk = await client.get(f"{API}/checkin", headers=_bearer(agent_token))
+        assert chk.status_code == 200
+        since = chk.json()["next_since"]
+        assert since
+
+        # Card 1: closes, then reopens before the runner reconnects.
+        r = await client.patch(
+            f"{API}/items/{reopened['id']}",
+            headers=_bearer(live.admin_token),
+            json={"status": done_status["id"]},
+        )
+        assert r.status_code == 200
+        r = await client.patch(
+            f"{API}/items/{reopened['id']}",
+            headers=_bearer(live.admin_token),
+            json={"status": open_status["id"]},
+        )
+        assert r.status_code == 200
+
+        # Card 2: closes by status change AND is then archived (two historical close events).
+        r = await client.patch(
+            f"{API}/items/{still_closed['id']}",
+            headers=_bearer(live.admin_token),
+            json={"status": done_status["id"]},
+        )
+        assert r.status_code == 200
+        r = await client.post(
+            f"{API}/items/{still_closed['id']}/archive",
+            headers=_bearer(live.admin_token),
+        )
+        assert r.status_code == 200
+
+        # Reconnect with `since` and read everything up to `: ready`.
+        stream = await _open(
+            client,
+            stack,
+            f"{API}/checkin/stream?since={since}",
+            headers=_bearer(agent_token),
+        )
+        replayed = []
+        while True:
+            msg = await stream.next(timeout=10)
+            if msg.comment == "ready":
+                break
+            replayed.append(msg)
+
+        closed_events = [m for m in replayed if m.event == "closed"]
+        assert [m.data["item_id"] for m in closed_events] == [still_closed["id"]]
+        assert closed_events[0].data["thread"]["ref"] == "sess-closed"
+
+        # After `: ready`, live close events still fire if a card closes later.
+        reader = Reader(stream)
+        stack.callback(reader.task.cancel)
+        r = await client.patch(
+            f"{API}/items/{reopened['id']}",
+            headers=_bearer(live.admin_token),
+            json={"status": done_status["id"]},
+        )
+        assert r.status_code == 200
+        live_msgs = await reader.drain(
+            until=lambda got: any(m.event == "closed" for m in got),
+        )
+        live_closed = [m for m in live_msgs if m.event == "closed"]
+        assert [m.data["item_id"] for m in live_closed] == [reopened["id"]]

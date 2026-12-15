@@ -182,8 +182,25 @@ def _is_closed_event(session: Any, payload: dict[str, Any]) -> bool:
     return False
 
 
+def _item_is_closed(session: Any, item_id: str) -> bool:
+    item = session.get(Item, item_id)
+    if item is None:
+        return False
+    if item.trashed_at is not None or item.archived_at is not None:
+        return True
+    if item.status_id is not None:
+        status = session.get(Status, item.status_id)
+        return status is not None and status.kind in lists.CLOSED_KINDS
+    return False
+
+
 def _judge(
-    gate: access.EventGate, me: Any, pool: bool, payload: dict[str, Any], hinted: set[str]
+    gate: access.EventGate,
+    me: Any,
+    pool: bool,
+    payload: dict[str, Any],
+    hinted: set[str],
+    closed_hinted: set[str] | None = None,
 ) -> list[ServerSentEvent]:
     """What one visible event means for this agent: a `news` message (it concerns you, with
     `why`), a `work` hint (a task you could take with /work/next is free now), a `control`
@@ -326,9 +343,17 @@ def _judge(
                 if after.get("reply"):
                     hint["reply"] = True
             out.append(_message("work", hint))
-        if item_id and close_candidate and _is_closed_event(session, payload):
+        if (
+            item_id
+            and close_candidate
+            and (closed_hinted is None or item_id not in closed_hinted)
+            and _is_closed_event(session, payload)
+            and _item_is_closed(session, item_id)
+        ):
             thread = reports.thread_of(session, item_id, me.id)
             if thread is not None:
+                if closed_hinted is not None:
+                    closed_hinted.add(item_id)
                 out.append(
                     _message(
                         "closed",
@@ -358,15 +383,19 @@ async def _agent_stream(
 ) -> AsyncIterator[ServerSentEvent]:
     me = await run_in_threadpool(_me, gate.account_id)
     hinted: set[str] = set()  # during the replay, one hint per task is enough
+    closed_hinted: set[str] | None = set()  # during replay, at most one closed event per item
     async with streaming(gate):
         async for payload in payloads(since, Filters(), gate):
             if payload is READY:
                 hinted = set()
+                closed_hinted = None
                 yield ServerSentEvent(comment="ready", retry=RETRY_MS)
                 continue
             if str(payload["type"]).startswith("account.") and payload["subject_id"] == me.id:
                 me = await run_in_threadpool(_me, me.id)  # a new handle changes mentions
-            for message in await run_in_threadpool(_judge, gate, me, pool, payload, hinted):
+            for message in await run_in_threadpool(
+                _judge, gate, me, pool, payload, hinted, closed_hinted
+            ):
                 yield message
             if len(hinted) > 1000:
                 hinted = set()

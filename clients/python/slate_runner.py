@@ -119,7 +119,6 @@ import errno
 import json
 import os
 import re
-import shlex
 import signal
 import subprocess
 import sys
@@ -599,6 +598,8 @@ class Runner:
         self._no_approval = False  # set once a server answers that it has no live approval endpoint
         self._on_close: bool | None = None
         self._caps_lock = threading.Lock()
+        self._closing: set[str] = set()
+        self._close_procs: dict[str, subprocess.Popen] = {}
 
     # --- HTTP -------------------------------------------------------------------------------
 
@@ -678,7 +679,8 @@ class Runner:
             unknown = any(r.get("state") != "delivered" for r in self._records.values())
             result = {
                 "admission_closed": closed,
-                "drained": closed and not (self._claimed or self.running or self._runs or unknown),
+                "drained": closed
+                and not (self._claimed or self.running or self._runs or self._closing or unknown),
             }
             if self.status_path:
                 self.status_path.parent.mkdir(parents=True, exist_ok=True)
@@ -720,7 +722,7 @@ class Runner:
                 # server keeps that attempt until it is settled, so a fresh grant for the key
                 # proves it was (by this agent's reconcile or finish, a person's Clear, or a
                 # person asking again). Only work this process holds right now is busy.
-                active = self._claimed | self.running.keys()
+                active = self._claimed | self.running.keys() | self._closing
                 if item_id in active:
                     return None
             try:
@@ -743,7 +745,9 @@ class Runner:
                 raise SlateHTTPError(
                     426, "server lacks execution fencing proof; upgrade before running"
                 )
-            if key in active:
+            with self._state_lock:
+                active_now = self._claimed | self.running.keys() | self._closing
+            if key in active_now:
                 # Never sit on a grant it will not run: an unworked lease expires into a
                 # quarantine that strands the card ("execution lease expired").
                 self._give_back(key, proof)
@@ -1484,13 +1488,23 @@ class Runner:
             else (3 if outcome in ("delivery_failed", "reconciliation_required") else 1)
         )
 
+    def _pop_pending(self) -> tuple[bool, str | None]:
+        # Caller holds _state_lock. Skip items whose close hook is still running.
+        for candidate in list(self.pending):
+            if candidate is None or candidate not in self._closing:
+                self.pending.remove(candidate)
+                return True, candidate
+        return False, None
+
     def _work(self, item_id: str | None) -> None:
         """Take and run tasks until none is free: the hinted one first, then any others."""
         try:
             while not self.stopping.is_set():
                 with self._state_lock:
                     if item_id is None and self.pending:
-                        item_id = self.pending.popleft()
+                        found, candidate = self._pop_pending()
+                        if found:
+                            item_id = candidate
                 task = self.take(item_id)
                 if task is None:
                     if item_id is None:
@@ -1507,7 +1521,9 @@ class Runner:
                 # A hint can arrive while an empty take is returning. Retire and hand it
                 # off atomically with dispatch, including when this worker hit an error.
                 if self.pending and not self.stopping.is_set():
-                    self._start_worker(self.pending.popleft())
+                    found, candidate = self._pop_pending()
+                    if found:
+                        self._start_worker(candidate)
                 self._state_lock.notify_all()
 
     def _start_worker(self, item_id: str | None) -> None:
@@ -1520,31 +1536,33 @@ class Runner:
         with self._state_lock:
             if self.stopping.is_set() or item_id in self._claimed or item_id in self.running:
                 return
+            if item_id is not None and item_id in self._closing:
+                if item_id not in self.pending:
+                    self.pending.append(item_id)
+                return
             if self._workers >= self.parallel:
                 if item_id not in self.pending:
                     self.pending.append(item_id)
                 return
             self._start_worker(item_id)
 
-    def _command_argv(self) -> list[str]:
-        parts = shlex.split(self.command, posix=os.name != "nt")
-        if os.name == "nt":
-            return [p[1:-1] if len(p) >= 2 and p[0] == p[-1] == '"' else p for p in parts]
-        return parts
-
     def _supports_on_close(self) -> bool:
         with self._caps_lock:
             if self._on_close is not None:
                 return self._on_close
+            if self.stopping.is_set():
+                return False
+            command = (self.command or "").strip()
+            if not command:
+                self.log("on_close capability probe skipped: empty command")
+                self._on_close = False
+                return False
             base = os.environ if self.env is None else self.env
             env = {k: v for k, v in base.items() if not k.upper().startswith("SLATE_TOKEN")}
             try:
-                argv = self._command_argv()
-                if not argv:
-                    self._on_close = False
-                    return False
                 proc = subprocess.run(
-                    [*argv, "--capabilities"],
+                    f"{command} --capabilities",
+                    shell=True,  # nosemgrep: python.lang.security.audit.subprocess-shell-true.subprocess-shell-true  # noqa: E501
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
@@ -1553,50 +1571,121 @@ class Runner:
                     env=env,
                     cwd=self.cwd,
                     timeout=15,
+                    start_new_session=os.name == "posix",
                 )
-                caps = json.loads(proc.stdout) if proc.returncode == 0 else None
-                self._on_close = isinstance(caps, dict) and caps.get("on_close") is True
-            except (OSError, ValueError, subprocess.SubprocessError):
+            except (OSError, subprocess.SubprocessError) as e:
+                self.log(f"on_close capability probe failed: {e}")
                 self._on_close = False
-            return self._on_close
-
-    def _notify_closed(self, item_id: str, data: dict[str, Any]) -> None:
-        if not _SAFE_ID.fullmatch(item_id) or not self._supports_on_close():
-            return
-        base = os.environ if self.env is None else self.env
-        env = {
-            **{k: v for k, v in base.items() if not k.upper().startswith("SLATE_TOKEN")},
-            "SLATE_URL": self.url,
-            "SLATE_TOKEN": self.token,
-            "SLATE_ITEM_ID": item_id,
-            "SLATE_EVENT": "closed",
-        }
-        payload = {
-            "kind": "item_closed",
-            "item_id": item_id,
-            "type": data.get("type"),
-            "thread": data.get("thread"),
-        }
-        try:
-            argv = self._command_argv()
-            if not argv:
-                return
-            proc = subprocess.run(
-                argv,
-                input=json.dumps(payload),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                env=env,
-                cwd=self.cwd,
-                timeout=30,
-            )
+                return False
             if proc.returncode != 0:
                 tail = _tail(proc.stderr or proc.stdout)
-                self.log(f"on_close for {item_id} exited {proc.returncode}: {tail}")
-        except (OSError, ValueError, subprocess.SubprocessError) as e:
-            self.log(f"on_close for {item_id} failed: {e}")
+                detail = f": {tail}" if tail else ""
+                self.log(f"on_close capability probe exited {proc.returncode}{detail}")
+                self._on_close = False
+                return False
+            try:
+                caps = json.loads(proc.stdout)
+            except ValueError as e:
+                self.log(f"on_close capability probe returned invalid JSON: {e}")
+                self._on_close = False
+                return False
+            if not isinstance(caps, dict):
+                self.log(
+                    f"on_close capability probe returned non-object JSON: {_tail(proc.stdout)}"
+                )
+                self._on_close = False
+                return False
+            self._on_close = caps.get("on_close") is True
+            return self._on_close
+
+    def _notify_closed(
+        self, item_id: str, data: dict[str, Any], *, registered: bool = False
+    ) -> None:
+        if not registered:
+            if not _SAFE_ID.fullmatch(item_id):
+                return
+            with self._state_lock:
+                if (
+                    self.stopping.is_set()
+                    or item_id in self._claimed
+                    or item_id in self.running
+                    or item_id in self._closing
+                ):
+                    return
+                self._closing.add(item_id)
+        try:
+            if not _SAFE_ID.fullmatch(item_id) or not self._supports_on_close():
+                return
+            command = (self.command or "").strip()
+            if not command:
+                return
+            base = os.environ if self.env is None else self.env
+            env = {
+                **{k: v for k, v in base.items() if not k.upper().startswith("SLATE_TOKEN")},
+                "SLATE_URL": self.url,
+                "SLATE_TOKEN": self.token,
+                "SLATE_ITEM_ID": item_id,
+                "SLATE_EVENT": "closed",
+            }
+            payload = {
+                "kind": "item_closed",
+                "item_id": item_id,
+                "type": data.get("type"),
+                "thread": data.get("thread"),
+            }
+            try:
+                with self._state_lock:
+                    if self.stopping.is_set():
+                        return
+                    proc = subprocess.Popen(  # nosemgrep: python.lang.compatibility.python36.python36-compatibility-Popen1, python.lang.compatibility.python36.python36-compatibility-Popen2  # noqa: E501
+                        command,
+                        shell=True,  # nosemgrep: python.lang.security.audit.subprocess-shell-true.subprocess-shell-true  # noqa: E501
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        env=env,
+                        cwd=self.cwd,
+                        start_new_session=os.name == "posix",
+                    )
+                    self._close_procs[item_id] = proc
+                try:
+                    stdout, stderr = proc.communicate(input=json.dumps(payload), timeout=30)
+                except subprocess.TimeoutExpired:
+                    self._stop_local(proc)
+                    with contextlib.suppress(OSError, ValueError, subprocess.SubprocessError):
+                        proc.communicate(timeout=5)
+                    self.log(f"on_close for {item_id} timed out")
+                    return
+                if proc.returncode != 0:
+                    tail = _tail(stderr or stdout)
+                    self.log(f"on_close for {item_id} exited {proc.returncode}: {tail}")
+                else:
+                    obj = _json_object(stdout)
+                    if obj is None:
+                        for line in reversed(stdout.splitlines()):
+                            obj = _json_object(line)
+                            if obj is not None:
+                                break
+                    if obj is not None and obj.get("ok") is False:
+                        detail = obj.get("error") or _tail(stderr or stdout)
+                        self.log(f"on_close for {item_id} returned ok=false: {detail}")
+            except (OSError, ValueError, subprocess.SubprocessError) as e:
+                self.log(f"on_close for {item_id} failed: {e}")
+        finally:
+            with self._state_lock:
+                self._close_procs.pop(item_id, None)
+                self._closing.discard(item_id)
+                if (
+                    item_id in self.pending
+                    and not self.stopping.is_set()
+                    and self._workers < self.parallel
+                ):
+                    self.pending.remove(item_id)
+                    self._start_worker(item_id)
+                self._state_lock.notify_all()
 
     def on_message(self, msg: dict[str, Any]) -> None:
         if msg.get("event") == "ready":
@@ -1629,11 +1718,31 @@ class Runner:
                 isinstance(item_id, str)
                 and isinstance(thread, dict)
                 and thread.get("ref")
-                and not self.stopping.is_set()
+                and _SAFE_ID.fullmatch(item_id)
             ):
-                threading.Thread(
-                    target=self._notify_closed, args=(item_id, data), daemon=True
-                ).start()
+                start_hook = False
+                with self._state_lock:
+                    if (
+                        not self.stopping.is_set()
+                        and item_id not in self._claimed
+                        and item_id not in self.running
+                        and item_id not in self._closing
+                    ):
+                        self._closing.add(item_id)
+                        start_hook = True
+                if start_hook:
+                    try:
+                        threading.Thread(
+                            target=self._notify_closed,
+                            args=(item_id, data),
+                            kwargs={"registered": True},
+                            daemon=True,
+                        ).start()
+                    except BaseException:
+                        with self._state_lock:
+                            self._closing.discard(item_id)
+                            self._state_lock.notify_all()
+                        raise
         self.save_cursor(msg.get("id"))
 
     def stream(self) -> Any:
@@ -1724,13 +1833,14 @@ class Runner:
             pass
         deadline = time.monotonic() + STOP_GRACE
         with self._state_lock:
-            while self.running and time.monotonic() < deadline:
+            while (self.running or self._closing) and time.monotonic() < deadline:
                 self._state_lock.wait(timeout=max(0, deadline - time.monotonic()))
             stopped = {
                 item_id: proc for item_id, proc in self.running.items() if proc.poll() is None
             }
+            stopped_hooks = [proc for proc in self._close_procs.values() if proc.poll() is None]
             self._interrupted.update(stopped)
-        for proc in stopped.values():
+        for proc in (*stopped.values(), *stopped_hooks):
             if os.name == "posix":
                 with contextlib.suppress(ProcessLookupError):
                     os.killpg(proc.pid, signal.SIGTERM)
@@ -1753,7 +1863,9 @@ class Runner:
                     proc.kill()
                 proc.wait()
         with self._state_lock:
-            self._state_lock.wait_for(lambda: self._workers == 0 and self._runs == 0)
+            self._state_lock.wait_for(
+                lambda: self._workers == 0 and self._runs == 0 and not self._closing
+            )
             unfinished = self._claimed | stopped.keys()
         # Workers have settled and output is fenced. Do not alter any server-side lease.
         for item_id in unfinished:
