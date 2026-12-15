@@ -51,13 +51,14 @@ These reads still carry the event cursor. The `stale=true` item filter finds car
 due date moved three times or which have stayed open and untouched for 30 days. The
 weekly sweep returns your eligible cards more than 14 days overdue.
 
-A `304` is answered before the token is even checked against the rate limiter, so polling
-with `If-None-Match` is close to free.
+A `304` verifies that the bearer token is still active (without touching `last_used_at` or
+the rate limiter), so polling with `If-None-Match` is close to free while revoked or expired
+tokens still get `401`.
 
 ## Snapshot, then follow
 
-1. **Snapshot.** `GET /items?assignee=<me>&fields=id,title,status,due_at`. Every `GET`
-   carries `X-Slate-Cursor`: the newest event id when the read began.
+1. **Snapshot.** `GET /items?assignee=<me>&fields=id,title,status,due_at`. Every authenticated
+   successful `GET` carries `X-Slate-Cursor`: the newest event id when the read began.
 2. **Follow** from that cursor: the SSE stream `GET /events/stream?since=<cursor>`, polling
    `GET /events?since=<cursor>` (keep `next_since`), or
    `GET /items?changed_since=<cursor>&include_archived=true`.

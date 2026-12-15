@@ -1215,6 +1215,10 @@ def _guest_criteria() -> list[Any]:
             lambda c: and_(
                 c.actor_id.not_in(guests.workspace_agents()),
                 c.subject_id.not_in(_hidden_comments()),
+                or_(
+                    func.json_extract(c.after_json, "$.comment_id").is_(None),
+                    func.json_extract(c.after_json, "$.comment_id").not_in(_hidden_comments()),
+                ),
                 ~_assigns_only_agents(c),
                 ~_hidden_agent_transition(c),
             ),
@@ -1232,9 +1236,7 @@ def _hidden_agent_transition(c: Any) -> Any:
         ~exists(select(targets.c.value).where(targets.c.value.not_in(hidden))),
     )
     work_starts = _events.alias("work_starts")
-    guest_agents = select(_accounts.c.id).where(
-        _accounts.c.kind == AccountKind.agent, _accounts.c.role == Role.guest
-    )
+    work_agent = func.json_extract(c.after_json, "$.agent_id")
     return or_(
         and_(
             c.type == "item.reported",
@@ -1253,9 +1255,10 @@ def _hidden_agent_transition(c: Any) -> Any:
         and_(
             c.type == "item.work_finished",
             or_(
-                targets_only_hidden,
+                func.coalesce(work_agent, "").in_(hidden),
                 and_(
-                    ~exists(select(targets.c.value)),
+                    work_agent.is_(None),
+                    func.coalesce(func.json_extract(c.after_json, "$.reconciled"), 0) != 0,
                     ~exists(
                         select(work_starts.c.id).where(
                             work_starts.c.id == func.json_extract(c.after_json, "$.through"),
@@ -1263,10 +1266,6 @@ def _hidden_agent_transition(c: Any) -> Any:
                             work_starts.c.actor_id.is_not(None),
                             work_starts.c.actor_id.not_in(hidden),
                         )
-                    ),
-                    ~and_(
-                        func.coalesce(func.json_extract(c.after_json, "$.reconciled"), 0) == 0,
-                        c.actor_id.in_(guest_agents),
                     ),
                 ),
             ),
@@ -1455,14 +1454,17 @@ def check_object(
             raise Forbidden("guests and list-limited tokens cannot create sections")
         return
     if isinstance(obj, List):
-        if field_name is None or field_name == "section_id":
-            sid = value if field_name == "section_id" else obj.section_id
-            if access.section_level(sid) < EDIT and access.list_level(obj.id) < EDIT:
+        if field_name is None:
+            if access.section_level(obj.section_id) < EDIT and access.list_level(obj.id) < EDIT:
                 raise _deny(EDIT, "add lists to this section")
-            if field_name is None:
-                return
+            return
         if access.list_level(obj.id) < EDIT:
             raise _deny(EDIT, "change this list")
+        if field_name == "section_id":
+            if access.section_level(obj.section_id) < EDIT:
+                raise _deny(EDIT, "move lists out of this section")
+            if access.section_level(value) < EDIT:
+                raise _deny(EDIT, "move lists into that section")
         return
     if isinstance(obj, Message | MessageFile | ChannelRead | ChatWake):
         if access.channel_level(obj.channel) < need:
@@ -2025,12 +2027,12 @@ class EventGate:
             if isinstance(targets, list) and targets and all(t in self._agents for t in targets):
                 return None
         if type_ == "item.work_finished":
-            targets = after.get("for") if isinstance(after, dict) else None
-            if isinstance(targets, list) and targets:
-                if all(t in self._agents for t in targets):
+            agent_id = after.get("agent_id") if isinstance(after, dict) else None
+            if isinstance(agent_id, str) and agent_id:
+                if agent_id in self._agents:
                     return None
-            else:
-                through = after.get("through") if isinstance(after, dict) else None
+            elif isinstance(after, dict) and after.get("reconciled"):
+                through = after.get("through")
                 start_actor = None
                 if isinstance(through, str) and through:
                     with unrestricted(session):
@@ -2040,25 +2042,8 @@ class EventGate:
                                 _events.c.type == "item.work_started",
                             )
                         )
-                if start_actor is not None:
-                    if start_actor in self._agents:
-                        return None
-                else:
-                    reconciled = bool(isinstance(after, dict) and after.get("reconciled"))
-                    actor_id = payload.get("actor_id")
-                    with unrestricted(session):
-                        is_guest_agent = bool(
-                            actor_id
-                            and session.scalar(
-                                select(_accounts.c.id).where(
-                                    _accounts.c.id == actor_id,
-                                    _accounts.c.kind == AccountKind.agent,
-                                    _accounts.c.role == Role.guest,
-                                )
-                            )
-                        )
-                    if reconciled or not is_guest_agent:
-                        return None
+                if start_actor is None or start_actor in self._agents:
+                    return None
         if (
             type_ == "comment.deleted"
             and isinstance(before, dict)
@@ -2285,6 +2270,14 @@ def require_list_level(session: Session, list_id: str | None, need: int, what: s
 def require_admin(session: Session, what: str = "do this") -> None:
     if not is_admin(session):
         raise Forbidden(f"only an owner or admin can {what}")
+
+
+def require_admin_person(session: Session, actor: Any, what: str = "do this") -> None:
+    """Require an owner or admin *person* (not an agent, even on an admin token)."""
+    require_admin(session, what)
+    account = session.get(Account, actor.account_id)
+    if account is None or account.kind != AccountKind.person:
+        raise Forbidden(f"only an owner or admin person can {what}")
 
 
 __all__ = [

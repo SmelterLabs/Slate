@@ -99,6 +99,9 @@ def test_expired_disabled_and_revoked_issuer(client, alex, setup_connection, db)
     agent, _, body = setup_connection
     paired = issue(client, alex, {**body, "ttl_seconds": 60})
     with freeze_time(utcnow() + timedelta(seconds=61)):
+        listed = client.get(API, params={"account_id": agent["id"]}, headers=alex)
+        assert listed.status_code == 200, listed.text
+        assert listed.json()["connections"][0]["state"] == "expired"
         assert exchange(client, paired["code"]).status_code == 410
     paired = issue(client, alex, body)
     owner = client.get("/api/v1/me", headers=alex).json()["account"]

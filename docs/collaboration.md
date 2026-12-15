@@ -77,9 +77,9 @@ recorded under someone else (`_hidden_agent_transition`): `item.run_requested`,
 `item.stop_requested`, and `item.approval_decided` whose `after.for` targets only workspace
 agents (for any reason: `now`, `due`, `retry`, `stalled`), `item.reported` whose `after.by` is
 a workspace agent (including `lease_expired`) or whose `after.state` returns to `idle` from a
-workspace agent `before.by`, and `item.work_finished` whose `after.for` targets only workspace
-agents (with historical rows lacking `after.for` resolved through `after.through` on
-`item.work_started` and failing closed when ambiguous); `items.views` drops its agent badge,
+workspace agent `before.by`, and `item.work_finished` whose `after.agent_id` is a workspace
+agent (with historical reconciled rows lacking `after.agent_id` resolved through `after.through`
+on `item.work_started` and failing closed when ambiguous); `items.views` drops its agent badge,
 session links, waits and `created_by` (guest views are never cached: `item_cache._restricted`).
 
 What a visible row says about a workspace agent is blanked in one place, `access.scrub`: its id

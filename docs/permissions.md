@@ -35,7 +35,7 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   needed level raises `Forbidden` (403). Unseen rows are absent (404), never "forbidden" (no
   existence leak). Needed level: `comment` for comments, reactions and chat; `view` for watching,
   reminders, read marks and favorites; `edit` otherwise; moving an item checks the destination list
-  too.
+  too, and moving a list checks edit on the list and on both the old and new sections.
 - **Zero cost for the owner.** An owner or admin with an unlimited write token gets no `Access` on the
   session: both hooks return at once. A member with nothing private anywhere is also unrestricted
   (one `EXISTS` query per request).

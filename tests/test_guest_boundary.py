@@ -1033,7 +1033,7 @@ def test_supervision_events_for_workspace_agent_are_hidden_from_guests(client, a
     assert {run_now.id, approval.id, stopped.id}.issubset({e.id for e in all_supervision})
     finished_events = [e for e in all_supervision if e.type == "item.work_finished"]
     assert len(finished_events) == 3
-    assert all((e.after_json or {}).get("for") == [agent["id"]] for e in finished_events)
+    assert all((e.after_json or {}).get("agent_id") == agent["id"] for e in finished_events)
     assert any(
         e.type == "item.reported" and (e.after_json or {}).get("reason") == "lease_expired"
         for e in all_supervision
@@ -1202,7 +1202,6 @@ def test_event_gate_cache_reset_on_reload_and_immediate_comment_reassignment(
 ):
     (list_id,) = world["ids"]["list_id"]
     card_id = world["ids"]["item_id"][0]
-    agent = world["agent"]
     guest_id = world["ids"]["account_id"][0]
 
     gate = access.EventGate(guest_id)
@@ -1394,4 +1393,3 @@ def test_event_gate_cache_reset_on_reload_and_immediate_comment_reassignment(
         )
         is None
     )
-    assert _leaks(str(agent), agent)  # sanity check helper

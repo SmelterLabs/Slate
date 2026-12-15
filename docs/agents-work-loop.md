@@ -58,7 +58,7 @@ clients, the skill), `docs/chat.md` (chat), `docs/notifications.md` (push).
   is never cleared by a status change, and an agent's own move that does not close the card leaves
   the flag to its next report.
 - **Held completions** (`reports.holds_done`, workspace setting `agents.hold_done`, `GET`/`PUT
-  /settings/agent-done`, admin, off by default): with it on, an agent's `done` that would close
+  /settings/agent-done`, admin person, off by default): with it on, an agent's `done` that would close
   the card leaves it open under a `review` flag marked `finished` (`items.agent_finished`; the
   item view's `agent.finished`), for the person a review would be for. That person's close is
   the OK. An `answered` finish leaves the hold in place; a person's close, move or Clear, or the
@@ -447,7 +447,11 @@ server records the settlement cursor in `item.work_finished.after.through`, adva
 described below.
 Every agent finish except `failed` and `release` resolves questions in that boundary with
 `reason: "answered"`. Those two outcomes leave the questions open. A failed finish leaves the
-original Asks and any messages seen mid-run pending for the next take. Human finishes also leave
+original Asks and any messages seen mid-run pending for the next take. Reconciled finishes
+(`reconcile`, a person's Clear of an expired lease, or system settlement of an ended lease)
+record `through: null`, `reconciled: true`, and `agent_id` (the ended lease holder) and never
+settle Asks; both `work._pending_asks` and the board also ignore `through` on reconciled events
+so historical rows do not hide open Asks. Human finishes also leave
 questions open. An agent taking an asked-only turn can finish `done` without completing the
 card. Questions outside the settlement boundary remain pending. The board uses the finish
 receipt to stop typing indicators and comment events to update question state.
