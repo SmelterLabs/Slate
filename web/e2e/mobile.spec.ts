@@ -150,3 +150,88 @@ test('composer send button stays inside the composer at 375 px mobile width', as
   expect(sendBox.x).toBeGreaterThanOrEqual(composerBox.x - 1);
   expect(sendBox.x + sendBox.width).toBeLessThanOrEqual(composerBox.x + composerBox.width + 1);
 });
+
+test('mobile topbar Update icon opens a visible Update Slate dialog at 390x844 and closes on Escape', async ({ page }) => {
+  let mockStatus = {
+    enabled: true,
+    channel: 'stable',
+    current_version: '0.2.0',
+    current_rev: 'abc1234',
+    current_commit: 'abc1234',
+    commits_ahead: 0,
+    commits_behind: 0,
+    display_version: 'v0.2.0',
+    active_runs: 0,
+    available: true,
+    latest_version: 'v0.2.1',
+    latest_title: 'v0.2.1',
+    notes_md: null as string | null,
+    release_url: 'https://example.com/releases/v0.2.1',
+    published_at: '2026-12-01T00:00:00Z',
+    checked_at: '2026-12-01T00:00:00Z',
+    error: null,
+    updater_configured: true,
+    updater_status: null,
+    target_ref: 'v0.2.1',
+    manual_command:
+      'docker compose -f /opt/slate/docker-compose.yml pull && docker compose -f /opt/slate/docker-compose.yml up -d --force-recreate --remove-orphans slate',
+  };
+
+  await page.route('**/api/v1/settings/updates', async (route) => {
+    await route.fulfill({ json: mockStatus });
+  });
+  await page.route('**/api/v1/settings/updates/check', async (route) => {
+    await route.fulfill({ json: mockStatus });
+  });
+
+  await signedIn(page, '/#/everything');
+  await expect(page.locator('.page-search-row')).toBeHidden();
+
+  const trigger = page.locator('.topbar .upd-trigger-icon');
+  await expect(trigger).toBeVisible();
+  await trigger.click();
+
+  const dialog = page.getByRole('dialog', { name: 'Update Slate' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('Slate v0.2.0');
+  await expect(dialog).toContainText('v0.2.1');
+
+  const box = (await dialog.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(844);
+
+  const updateNowBox = (await dialog.getByRole('button', { name: 'Update now' }).boundingBox())!;
+  const cancelBox = (await dialog.getByRole('button', { name: 'Cancel' }).boundingBox())!;
+  expect(updateNowBox.x + updateNowBox.width).toBeLessThanOrEqual(390);
+  expect(updateNowBox.y + updateNowBox.height).toBeLessThanOrEqual(844);
+  expect(cancelBox.x + cancelBox.width).toBeLessThanOrEqual(390);
+  expect(cancelBox.y + cancelBox.height).toBeLessThanOrEqual(844);
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+
+  // Long release notes and manual command must scroll without clipping Copy or Close on 390x844.
+  mockStatus = {
+    ...mockStatus,
+    updater_configured: false,
+    notes_md: Array.from({ length: 24 }, (_, i) => `- Release note line ${i + 1}: improved mobile layout and update reliability`).join('\n'),
+  };
+  await trigger.click();
+  await expect(dialog).toBeVisible();
+
+  const manualBox = (await dialog.boundingBox())!;
+  expect(manualBox.x).toBeGreaterThanOrEqual(0);
+  expect(manualBox.x + manualBox.width).toBeLessThanOrEqual(390);
+  expect(manualBox.y + manualBox.height).toBeLessThanOrEqual(844);
+
+  const copyBox = (await dialog.getByRole('button', { name: 'Copy' }).boundingBox())!;
+  const closeBox = (await dialog.getByRole('button', { name: 'Close', exact: true }).last().boundingBox())!;
+  expect(copyBox.x + copyBox.width).toBeLessThanOrEqual(390);
+  expect(closeBox.x + closeBox.width).toBeLessThanOrEqual(390);
+  expect(closeBox.y + closeBox.height).toBeLessThanOrEqual(844);
+
+  await dialog.getByRole('button', { name: 'Close', exact: true }).last().click();
+  await expect(dialog).toBeHidden();
+});
