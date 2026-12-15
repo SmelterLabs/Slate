@@ -53,9 +53,25 @@
   let chatThread = $state<string | null>(threadOf(location.hash));
   /** A list or section on its Channel tab (`#/list/<id>/chat`). */
   let scopeChat = $state(parseRoute(location.hash).chat ?? false);
+  let committedHash = location.hash;
 
   // The URL names the scope and view: it survives a reload, and the back button works.
   function readHash() {
+    const nextHash = location.hash;
+    if (docs.blocked && docs.current && nextHash !== committedHash) {
+      const nextPage = pageOf(nextHash);
+      const nextDocId = nextPage === 'docs'
+        ? docOf(nextHash)
+        : new URLSearchParams(nextHash.split('?')[1] ?? '').get('doc');
+      if (nextDocId !== docs.current.id && !docs.consumeBypass()) {
+        docs.pendingNavigation = nextHash || '#/home';
+        history.replaceState(null, '', committedHash);
+        return;
+      }
+    } else {
+      docs.consumeBypass();
+    }
+    committedHash = nextHash;
     board.focusId = null;
     if (location.hash.startsWith('#/invite?')) invitation = takeInvitation();
     // The phone's share sheet (`/?title=…&url=…`, manifest share_target) or `#/share?…`: read
@@ -113,12 +129,22 @@
   $effect(() => {
     untrack(readHash);
     window.addEventListener('hashchange', readHash);
-    // A view change still waiting to be saved goes out as the page closes or reloads.
-    const flush = () => board.flushDrafts();
+    // Unsaved view changes and document edits flush as the page closes or reloads.
+    const flush = () => {
+      board.flushDrafts();
+      docs.flushOnUnload();
+    };
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!docs.hasUnsaved) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
     window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
       window.removeEventListener('hashchange', readHash);
       window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', onBeforeUnload);
     };
   });
 
@@ -464,7 +490,7 @@
         {#if AgentsPage}<AgentsPage />{:else}<PageLoad page={pages.agents} />{/if}
       {:else if page === 'docs' && !kiosk}
         {@const DocsPage = pages.docs.component}
-        {#if DocsPage}<DocsPage id={docId} />{:else}<PageLoad page={pages.docs} />{/if}
+        {#if DocsPage}<DocsPage id={docId} onrevert={(keptId) => { docId = keptId; committedHash = `#/docs/${keptId}`; history.replaceState(null, '', committedHash); }} />{:else}<PageLoad page={pages.docs} />{/if}
       {:else if page === 'archive' && !kiosk}
         {@const ArchivePage = pages.archive.component}
         {#if ArchivePage}<ArchivePage />{:else}<PageLoad page={pages.archive} />{/if}

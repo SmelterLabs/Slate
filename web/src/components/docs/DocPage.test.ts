@@ -62,6 +62,8 @@ describe('DocPage', () => {
     };
     docs.current = sampleDoc;
     docs.draft = { title: sampleDoc.title, icon: sampleDoc.icon, body_md: sampleDoc.body_md };
+    docs.remote = null;
+    docs.pendingNavigation = null;
     docs.phase = 'idle';
     docs.saveFailed = false;
   });
@@ -163,6 +165,89 @@ describe('DocPage', () => {
       expect(windowEsc).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener('keydown', onWindowKey);
+      unmount(app);
+      target.remove();
+    }
+  });
+
+  it('expands inline conflict diff with Side by side and Unified tabs plus title diff', () => {
+    board.accounts.other = { id: 'other', handle: 'my-agent', display_name: 'Agent', kind: 'agent' };
+    docs.remote = {
+      ...sampleDoc,
+      revision: 2,
+      updated_by: 'other',
+      title: 'Remote title',
+      body_md: 'Shared line\nTheir line',
+    };
+    docs.draft = {
+      title: 'Local title',
+      icon: sampleDoc.icon,
+      body_md: 'Shared line\nMy local line\nExtra line',
+    };
+    docs.phase = 'conflict';
+
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(DocPage, { target, props: { doc: sampleDoc, onmove: vi.fn() } });
+    flushSync();
+
+    try {
+      const banner = target.querySelector('.doc-conflict')!;
+      expect(banner.textContent).toContain('Agent changed this page while you were typing.');
+      const toggle = [...banner.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Compare changes')!;
+      expect(toggle).toBeTruthy();
+      expect(target.querySelector('[data-testid="conflict-diff"]')).toBeNull();
+
+      toggle.click();
+      flushSync();
+      expect(toggle.textContent?.trim()).toBe('Hide diff');
+      expect(target.querySelector('[data-testid="conflict-diff-count"]')?.textContent).toMatch(/\+2\s*−1/);
+      expect(target.querySelector('[data-testid="conflict-title-diff"]')?.textContent).toContain('Remote title');
+      expect(target.querySelector('[data-testid="conflict-title-diff"]')?.textContent).toContain('Local title');
+      expect(target.querySelector('[data-testid="conflict-side-by-side"]')?.textContent).toContain('Their line');
+      expect(target.querySelector('[data-testid="conflict-side-by-side"]')?.textContent).toContain('My local line');
+
+      const unifiedTab = [...target.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+        (b) => b.textContent?.trim() === 'Unified',
+      )!;
+      unifiedTab.click();
+      flushSync();
+      expect(target.querySelector('[data-testid="conflict-unified"]')?.textContent).toContain('− Their line');
+      expect(target.querySelector('[data-testid="conflict-unified"]')?.textContent).toContain('+ My local line');
+    } finally {
+      unmount(app);
+      target.remove();
+    }
+  });
+
+  it('shows local recovery banner without collaborator blame and renders inline leave confirmation', () => {
+    docs.phase = 'recovered';
+    docs.draft = { title: sampleDoc.title, icon: sampleDoc.icon, body_md: 'Recovered local edit' };
+    docs.pendingNavigation = '#/docs/D2';
+
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(DocPage, { target, props: { doc: sampleDoc, onmove: vi.fn() } });
+    flushSync();
+
+    try {
+      const recovery = target.querySelector('[data-testid="doc-recovery"]')!;
+      expect(recovery).not.toBeNull();
+      expect(recovery.textContent).toContain('Unsaved local draft restored');
+      expect(recovery.textContent).not.toContain('changed this page while you were typing');
+      const recoveryButtons = [...recovery.querySelectorAll('button')].map((b) => b.textContent?.trim());
+      expect(recoveryButtons).toEqual(['Download my draft', 'Discard draft', 'Save draft']);
+
+      const leaveBar = target.querySelector('[data-testid="doc-leave-confirm"]')!;
+      expect(leaveBar).not.toBeNull();
+      const leaveButtons = [...leaveBar.querySelectorAll('button')].map((b) => b.textContent?.trim());
+      expect(leaveButtons).toEqual(['Stay and resolve', 'Download draft', 'Leave anyway']);
+
+      leaveBar.querySelector<HTMLButtonElement>('button')!.click();
+      flushSync();
+      expect(docs.pendingNavigation).toBeNull();
+      expect(target.querySelector('[data-testid="doc-leave-confirm"]')).toBeNull();
+    } finally {
       unmount(app);
       target.remove();
     }

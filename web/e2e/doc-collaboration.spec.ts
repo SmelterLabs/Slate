@@ -30,16 +30,38 @@ test('drawer name filter states its scope', async ({ page }) => {
   await expect(page.getByRole('textbox', { name: 'Filter this folder by name' })).toBeVisible();
 });
 
-test('a conflicted draft survives navigation and reload and keep mine remains guarded', async ({ page }) => {
-  const doc = await api('POST', '/docs', { title: 'Conflict plan', body_md: 'Original' });
+test('a conflicted draft pauses navigation, shows inline diff, survives reload, and keep mine remains guarded', async ({ page }) => {
+  const doc = await api('POST', '/docs', { title: 'Conflict plan', body_md: 'Shared line\nOriginal line' });
   const other = await api('POST', '/docs', { title: 'Other plan', body_md: 'Other' });
   await page.goto(`/#/docs/${doc.id}`);
   await page.locator('.doc-rendered').click();
-  await page.getByRole('textbox', { name: 'Page text', exact: true }).fill('My unsaved text');
-  await api('PATCH', `/docs/${doc.id}`, { body_md: 'Their saved text' }, seed().agent);
+  await page.getByRole('textbox', { name: 'Page text', exact: true }).fill('Shared line\nMy unsaved text');
+  await api('PATCH', `/docs/${doc.id}`, { body_md: 'Shared line\nTheir saved text' }, seed().agent);
   await expect(page.locator('.doc-conflict')).toBeVisible();
+
+  // Inspect inline conflict diff (Side by side and Unified).
+  await page.getByRole('button', { name: 'Compare changes', exact: true }).click();
+  await expect(page.getByTestId('conflict-diff')).toBeVisible();
+  await expect(page.getByTestId('conflict-side-by-side')).toContainText('Their saved text');
+  await expect(page.getByTestId('conflict-side-by-side')).toContainText('My unsaved text');
+  await page.getByRole('tab', { name: 'Unified', exact: true }).click();
+  await expect(page.getByTestId('conflict-unified')).toContainText('− Their saved text');
+  await expect(page.getByTestId('conflict-unified')).toContainText('+ My unsaved text');
+
+  // Navigating away pauses and shows the inline leave-confirmation bar.
   await page.evaluate(id => location.hash = `#/docs/${id}`, other.id);
+  const leaveBar = page.getByTestId('doc-leave-confirm');
+  await expect(leaveBar).toBeVisible();
+  await expect(page.locator('.doc-rendered')).toContainText('My unsaved text');
+  await leaveBar.getByRole('button', { name: 'Stay and resolve', exact: true }).click();
+  await expect(leaveBar).not.toBeVisible();
+
+  // Choosing Leave anyway proceeds while preserving the draft for when we return.
+  await page.evaluate(id => location.hash = `#/docs/${id}`, other.id);
+  await expect(leaveBar).toBeVisible();
+  await leaveBar.getByRole('button', { name: 'Leave anyway', exact: true }).click();
   await expect(page.locator('.doc-rendered')).toContainText('Other');
+
   await page.evaluate(id => location.hash = `#/docs/${id}`, doc.id);
   await expect(page.locator('.doc-rendered')).toContainText('My unsaved text');
   await page.reload();
@@ -51,8 +73,52 @@ test('a conflicted draft survives navigation and reload and keep mine remains gu
     await route.continue();
   });
   await page.getByRole('button', { name: 'Keep mine', exact: true }).click();
-  await expect.poll(async () => (await api('GET', `/docs/${doc.id}`)).body_md).toBe('My unsaved text');
+  await expect.poll(async () => (await api('GET', `/docs/${doc.id}`)).body_md).toContain('My unsaved text');
   expect(revision).toBe(2);
+});
+
+test('reloading an unsaved local draft with an unchanged server revision shows local recovery instead of a collaborator conflict', async ({ page }) => {
+  const doc = await api('POST', '/docs', { title: 'Recovery plan', body_md: 'Server baseline' });
+  const me = await api('GET', '/me');
+  const key = `slate.doc-draft:${me.account.id}:${doc.id}`;
+  await page.goto('/#/docs');
+  await page.evaluate(({ k, rev }) => {
+    localStorage.setItem(k, JSON.stringify({ title: 'Recovery plan', body_md: 'Local offline edit', icon: null, base_revision: rev }));
+  }, { k: key, rev: doc.revision });
+
+  await page.goto(`/#/docs/${doc.id}`);
+  const recovery = page.getByTestId('doc-recovery');
+  await expect(recovery).toBeVisible();
+  await expect(recovery).toContainText('Unsaved local draft restored');
+  await expect(page.locator('.doc-rendered')).toContainText('Local offline edit');
+
+  // Reloading again keeps the unconfirmed recovered draft without silently overwriting the server.
+  await page.reload();
+  await expect(recovery).toBeVisible();
+  expect((await api('GET', `/docs/${doc.id}`)).body_md).toBe('Server baseline');
+
+  await recovery.getByRole('button', { name: 'Save draft', exact: true }).click();
+  await expect(recovery).not.toBeVisible();
+  await expect.poll(async () => (await api('GET', `/docs/${doc.id}`)).body_md).toBe('Local offline edit');
+  await expect.poll(() => page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+});
+
+test('beforeunload warns when a document has unsaved edits', async ({ page }) => {
+  const doc = await api('POST', '/docs', { title: 'Unload guard', body_md: 'Baseline' });
+  await page.goto(`/#/docs/${doc.id}`);
+  await page.locator('.doc-rendered').click();
+  // Hold PATCH so the document stays dirty/pending while we dispatch beforeunload.
+  await page.route(`**/api/v1/docs/${doc.id}`, async route => {
+    if (route.request().method() === 'PATCH') await route.fulfill({ status: 503, contentType: 'application/json', body: '{"detail":"Offline"}' });
+    else await route.continue();
+  });
+  await page.getByRole('textbox', { name: 'Page text', exact: true }).fill('Unsaved edit');
+  const prevented = await page.evaluate(() => {
+    const ev = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  });
+  expect(prevented).toBe(true);
 });
 
 test('a failed page save offers an immediate draft download', async ({ page }) => {

@@ -630,6 +630,132 @@ export function sideBySide(diff: string): SideRow[] {
   return rows;
 }
 
+export interface UnifiedDiffResult {
+  diff: string;
+  added: number;
+  removed: number;
+}
+
+/** Client-side line diff producing standard unified diff hunks compatible with `diffLines` and
+ * `sideBySide`. Used to compare a remote revision against an unsaved local draft inline. */
+export function unifiedDiff(before: string, after: string, context = 3): UnifiedDiffResult {
+  if (before === after) return { diff: '', added: 0, removed: 0 };
+  const a = before === '' ? [] : before.replace(/\r\n/g, '\n').split('\n');
+  const b = after === '' ? [] : after.replace(/\r\n/g, '\n').split('\n');
+
+  // Trim identical prefix and suffix so LCS only runs on the changed middle region.
+  let start = 0;
+  while (start < a.length && start < b.length && a[start] === b[start]) start++;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a[endA - 1] === b[endB - 1]) {
+    endA--;
+    endB--;
+  }
+
+  type Op = { kind: 'ctx' | 'del' | 'add'; text: string; aNo: number; bNo: number };
+  const ops: Op[] = [];
+  for (let i = 0; i < start; i++) ops.push({ kind: 'ctx', text: a[i], aNo: i + 1, bNo: i + 1 });
+
+  const midA = a.slice(start, endA);
+  const midB = b.slice(start, endB);
+  const m = midA.length;
+  const n = midB.length;
+
+  let added = 0;
+  let removed = 0;
+
+  if (m === 0) {
+    for (let j = 0; j < n; j++) {
+      ops.push({ kind: 'add', text: midB[j], aNo: start, bNo: start + j + 1 });
+      added++;
+    }
+  } else if (n === 0) {
+    for (let i = 0; i < m; i++) {
+      ops.push({ kind: 'del', text: midA[i], aNo: start + i + 1, bNo: start });
+      removed++;
+    }
+  } else if (m * n > 2_000_000) {
+    // Fallback for very large diverging documents so the editor thread never stalls.
+    for (let i = 0; i < m; i++) {
+      ops.push({ kind: 'del', text: midA[i], aNo: start + i + 1, bNo: start });
+      removed++;
+    }
+    for (let j = 0; j < n; j++) {
+      ops.push({ kind: 'add', text: midB[j], aNo: endA, bNo: start + j + 1 });
+      added++;
+    }
+  } else {
+    const stride = n + 1;
+    const dp = new Uint32Array((m + 1) * stride);
+    for (let i = m - 1; i >= 0; i--) {
+      const row = i * stride;
+      const next = (i + 1) * stride;
+      for (let j = n - 1; j >= 0; j--) {
+        dp[row + j] = midA[i] === midB[j] ? dp[next + j + 1] + 1 : Math.max(dp[next + j], dp[row + j + 1]);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < m && j < n) {
+      if (midA[i] === midB[j]) {
+        ops.push({ kind: 'ctx', text: midA[i], aNo: start + i + 1, bNo: start + j + 1 });
+        i++;
+        j++;
+      } else if (dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)]) {
+        ops.push({ kind: 'del', text: midA[i], aNo: start + i + 1, bNo: start + j });
+        removed++;
+        i++;
+      } else {
+        ops.push({ kind: 'add', text: midB[j], aNo: start + i, bNo: start + j + 1 });
+        added++;
+        j++;
+      }
+    }
+    while (i < m) {
+      ops.push({ kind: 'del', text: midA[i], aNo: start + i + 1, bNo: start + j });
+      removed++;
+      i++;
+    }
+    while (j < n) {
+      ops.push({ kind: 'add', text: midB[j], aNo: start + i, bNo: start + j + 1 });
+      added++;
+      j++;
+    }
+  }
+
+  for (let i = endA, j = endB; i < a.length; i++, j++) {
+    ops.push({ kind: 'ctx', text: a[i], aNo: i + 1, bNo: j + 1 });
+  }
+
+  if (!added && !removed) return { diff: '', added: 0, removed: 0 };
+
+  // Group changed ops into unified hunks with `context` lines before and after.
+  const ranges: [number, number][] = [];
+  for (let idx = 0; idx < ops.length; idx++) {
+    if (ops[idx].kind === 'ctx') continue;
+    const lo = Math.max(0, idx - context);
+    const hi = Math.min(ops.length - 1, idx + context);
+    const prev = ranges[ranges.length - 1];
+    if (prev && lo <= prev[1] + 1) prev[1] = Math.max(prev[1], hi);
+    else ranges.push([lo, hi]);
+  }
+
+  const lines: string[] = [];
+  for (const [lo, hi] of ranges) {
+    const slice = ops.slice(lo, hi + 1);
+    const aCount = slice.filter((o) => o.kind !== 'add').length;
+    const bCount = slice.filter((o) => o.kind !== 'del').length;
+    const firstA = slice.find((o) => o.kind !== 'add')?.aNo ?? 0;
+    const firstB = slice.find((o) => o.kind !== 'del')?.bNo ?? 0;
+    lines.push(`@@ -${aCount ? firstA : 0},${aCount} +${bCount ? firstB : 0},${bCount} @@`);
+    for (const o of slice) {
+      lines.push(`${o.kind === 'add' ? '+' : o.kind === 'del' ? '-' : ' '}${o.text}`);
+    }
+  }
+  return { diff: lines.join('\n'), added, removed };
+}
+
 /** {row,col} -> change, for painting a sheet. */
 export function cellChanges(sheet: SheetDiff): Map<string, CellChange> {
   return new Map(sheet.changed.map((c) => [`${c.row}:${c.col}`, c]));

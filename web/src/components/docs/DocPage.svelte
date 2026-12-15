@@ -7,7 +7,7 @@
   // Notes under the file.
   import { fileSize } from '../../lib/activity';
   import { headings } from '../../lib/docmd';
-  import { asMarkdownFile, docGlyph, filenameFor, ICON_CHOICES, placeOf, type Doc } from '../../lib/docs';
+  import { asMarkdownFile, diffLines, docGlyph, filenameFor, ICON_CHOICES, placeOf, sideBySide, unifiedDiff, type Doc } from '../../lib/docs';
   import { docs } from '../../lib/docs.svelte';
   import { trapFocus } from '../../lib/focustrap';
   import { ago } from '../../lib/format';
@@ -31,6 +31,21 @@
   let iconTrigger = $state<HTMLButtonElement>();
   let iconGrid = $state<HTMLDivElement>();
   let history = $state(false);
+  let showConflictDiff = $state(false);
+  let conflictDiffMode = $state<'unified' | 'side'>('side');
+  const conflictDiff = $derived.by(() => {
+    if (docs.phase !== 'conflict' || !docs.remote || !draft) return null;
+    return unifiedDiff(docs.remote.body_md, draft.body_md);
+  });
+  const conflictUnifiedLines = $derived(conflictDiff?.diff ? diffLines(conflictDiff.diff) : []);
+  const conflictSideRows = $derived(conflictDiff?.diff ? sideBySide(conflictDiff.diff) : []);
+  const conflictTitleChanged = $derived(
+    docs.phase === 'conflict' && !!docs.remote && !!draft && docs.remote.title !== draft.title,
+  );
+  $effect(() => {
+    void doc.id;
+    if (docs.phase !== 'conflict') showConflictDiff = false;
+  });
 
   $effect(() => {
     if (!iconOpen || !iconGrid) return;
@@ -223,19 +238,117 @@
       {/each}
     </nav>
 
+    {#if docs.pendingNavigation}
+      <div class="doc-leave-confirm" role="alert" data-testid="doc-leave-confirm">
+        <Icon name="alert" size={16} />
+        <span>
+          {#if docs.phase === 'conflict'}
+            This page has an unresolved conflict. Leave without resolving it?
+          {:else}
+            This page has unsaved changes that could not be saved. Leave anyway?
+          {/if}
+        </span>
+        <div class="doc-conflict-actions">
+          <button class="primary" onclick={() => docs.cancelNavigation()}>Stay and resolve</button>
+          <button class="secondary" onclick={() => docs.downloadDraft()}>Download draft</button>
+          <button class="secondary" onclick={() => docs.leaveAnyway()}>Leave anyway</button>
+        </div>
+      </div>
+    {/if}
+
     {#if docs.phase === 'conflict'}
       <div class="doc-conflict" role="alert">
         <Icon name="alert" size={16} />
         <span><b>{board.accounts[docs.remote?.updated_by ?? '']?.display_name ?? 'Someone'}</b> changed this page while you were typing.</span>
-        <button class="secondary" onclick={() => docs.downloadDraft()}>Download my draft</button>
-        <button class="secondary" onclick={() => void docs.reload()}>Take theirs</button>
-        <button class="primary" onclick={() => void docs.keepMine()}>Keep mine</button>
+        <div class="doc-conflict-actions">
+          {#if docs.remote && draft}
+            <button
+              class="doc-conflict-toggle"
+              aria-expanded={showConflictDiff}
+              onclick={() => (showConflictDiff = !showConflictDiff)}
+            >
+              {showConflictDiff ? 'Hide diff' : 'Compare changes'}
+            </button>
+          {/if}
+          <button class="secondary" onclick={() => docs.downloadDraft()}>Download my draft</button>
+          <button class="secondary" onclick={() => void docs.reload()}>Take theirs</button>
+          <button class="primary" onclick={() => void docs.keepMine()}>Keep mine</button>
+        </div>
+      </div>
+      {#if showConflictDiff && docs.remote && draft && conflictDiff}
+        <section class="doc-conflict-diff" aria-label="Conflict diff" data-testid="conflict-diff">
+          <div class="doc-conflict-diff-head">
+            <div class="dh-tabs" role="tablist" aria-label="Diff view">
+              <button
+                role="tab"
+                aria-selected={conflictDiffMode === 'unified'}
+                class:active={conflictDiffMode === 'unified'}
+                onclick={() => (conflictDiffMode = 'unified')}
+              >Unified</button>
+              <button
+                role="tab"
+                aria-selected={conflictDiffMode === 'side'}
+                class:active={conflictDiffMode === 'side'}
+                onclick={() => (conflictDiffMode = 'side')}
+              >Side by side</button>
+            </div>
+            <span class="dh-count" data-testid="conflict-diff-count">
+              <span class="add">+{conflictDiff.added}</span>
+              <span class="del">−{conflictDiff.removed}</span>
+            </span>
+          </div>
+          {#if conflictTitleChanged}
+            <p class="dh-title doc-conflict-title" data-testid="conflict-title-diff">
+              Title: <del>{docs.remote.title}</del> → <ins>{draft.title}</ins>
+            </p>
+          {/if}
+          {#if conflictDiffMode === 'unified'}
+            {#if conflictDiff.diff}
+              <pre class="dh-diff doc-conflict-unified" data-testid="conflict-unified">{#each conflictUnifiedLines as l, k (k)}<span class="dl {l.kind}">{l.kind === 'add' ? '+ ' : l.kind === 'del' ? '− ' : l.kind === 'hunk' ? '' : '  '}{l.text}
+</span>{/each}</pre>
+            {:else}
+              <p class="muted doc-conflict-same">The body text is identical.</p>
+            {/if}
+          {:else if conflictDiff.diff}
+            <div class="doc-conflict-side-head" aria-hidden="true">
+              <span>Their saved version</span>
+              <span>Your local draft</span>
+            </div>
+            <div class="rc-side doc-conflict-side" role="table" data-testid="conflict-side-by-side">
+              {#each conflictSideRows as r, k (k)}
+                {#if r.kind === 'hunk'}
+                  <div class="rc-hunk" role="row"><span></span><span></span></div>
+                {:else}
+                  <div class="rc-row {r.kind}" role="row">
+                    <span class="rc-cell left" class:empty={!r.left}>{#if r.left}<i>{r.left.no}</i>{r.kind === 'del' || r.kind === 'change' ? '− ' : ''}{r.left.text}{/if}</span>
+                    <span class="rc-cell right" class:empty={!r.right}>{#if r.right}<i>{r.right.no}</i>{r.kind === 'add' || r.kind === 'change' ? '+ ' : ''}{r.right.text}{/if}</span>
+                  </div>
+                {/if}
+              {/each}
+            </div>
+          {:else}
+            <p class="muted doc-conflict-same">The body text is identical.</p>
+          {/if}
+        </section>
+      {/if}
+    {:else if docs.phase === 'recovered'}
+      <div class="doc-conflict doc-recovery" role="status" data-testid="doc-recovery">
+        <Icon name="info" size={16} />
+        <span>Unsaved local draft restored. Save it to update this page, or discard it.</span>
+        <div class="doc-conflict-actions">
+          <button class="secondary" onclick={() => docs.downloadDraft()}>Download my draft</button>
+          <button class="secondary" onclick={() => docs.discardDraft()}>Discard draft</button>
+          <button class="primary" onclick={() => void docs.flush()}>Save draft</button>
+        </div>
       </div>
     {:else if docs.saveFailed && docs.dirty}
       <div class="doc-conflict" role="alert">
+        <Icon name="alert" size={16} />
         <span>Could not save. Your draft is still here.</span>
-        <button class="secondary" onclick={() => docs.downloadDraft()}>Download my draft</button>
-        <button class="primary" onclick={() => void docs.flush()}>Retry save</button>
+        <div class="doc-conflict-actions">
+          <button class="secondary" onclick={() => docs.downloadDraft()}>Download my draft</button>
+          <button class="primary" onclick={() => void docs.flush()}>Retry save</button>
+        </div>
       </div>
     {/if}
 
@@ -274,6 +387,7 @@
           <span class="doc-save" aria-live="polite">
             {#if docs.phase === 'saving' || docs.phase === 'pending'}<span class="muted">Saving…</span>
             {:else if docs.phase === 'saved'}<span class="ok">✓ Saved</span>
+            {:else if docs.phase === 'recovered'}<span class="muted">Local draft</span>
             {:else if docs.phase === 'error'}<button class="retry" onclick={() => void docs.flush()}>Not saved · Retry</button>{/if}
           </span>
           {#if isFile}

@@ -141,4 +141,88 @@ describe('undo and recovery', () => {
     expect(mocks.patch.mock.calls[1][1]).toEqual({body_md: 'Original', base_revision: 2});
     expect(localStorage.getItem('slate.doc-draft:Alice:A')).toBeNull();
   });
+
+  it('stores base_revision and recovers into non-conflict recovered phase when server revision matches', async () => {
+    await docs.open('A');
+    docs.edit({ body_md: 'Offline edit' });
+    const stored = JSON.parse(localStorage.getItem('slate.doc-draft:Alice:A')!);
+    expect(stored.base_revision).toBe(1);
+    expect(docs.hasUnsaved).toBe(true);
+
+    docs.stop();
+    await docs.open('A');
+    expect(docs.phase).toBe('recovered');
+    expect(docs.remote).toBeNull();
+    expect(docs.draft?.body_md).toBe('Offline edit');
+
+    docs.discardDraft();
+    expect(docs.phase).toBe('idle');
+    expect(docs.draft?.body_md).toBe('Original');
+    expect(localStorage.getItem('slate.doc-draft:Alice:A')).toBeNull();
+    expect(docs.hasUnsaved).toBe(false);
+  });
+
+  it('enters conflict phase when stored base_revision diverges or is omitted (legacy draft)', async () => {
+    localStorage.setItem('slate.doc-draft:Alice:A', JSON.stringify({ title: 'Title', body_md: 'Stale draft', icon: null, base_revision: 1 }));
+    mocks.get.mockImplementation(async (p: string) =>
+      p.endsWith('/activity') ? { comments: [], events: [] } : { ...initial('A', 'Remote rev 2'), revision: 2 },
+    );
+    await docs.open('A');
+    expect(docs.phase).toBe('conflict');
+    expect(docs.remote?.body_md).toBe('Remote rev 2');
+    expect(docs.draft?.body_md).toBe('Stale draft');
+
+    docs.stop();
+    localStorage.setItem('slate.doc-draft:Alice:A', JSON.stringify({ title: 'Title', body_md: 'Legacy draft', icon: null }));
+    await docs.open('A');
+    expect(docs.phase).toBe('conflict');
+    expect(docs.remote?.revision).toBe(2);
+  });
+
+  it('returns typed flush results and blocks open() on conflict or error unless forced', async () => {
+    await docs.open('A');
+    expect(await docs.flush()).toBe('clean');
+
+    docs.edit({ body_md: 'Saved edit' });
+    expect(await docs.flush()).toBe('saved');
+
+    docs.edit({ body_md: 'Failing edit' });
+    mocks.patch.mockRejectedValueOnce(new ApiError(503, 'Offline'));
+    expect(await docs.flush()).toBe('error');
+    expect(docs.blocked).toBe(true);
+    expect(await docs.open('B')).toBe(false);
+    expect(docs.current?.id).toBe('A');
+    expect(docs.pendingNavigation).toBe('#/docs/B');
+
+    expect(await docs.open('B', { force: true })).toBe(true);
+    expect(docs.current?.id).toBe('B');
+
+    docs.edit({ body_md: 'Conflicting edit' });
+    mocks.patch.mockRejectedValueOnce(new ApiError(409, 'Conflict'));
+    expect(await docs.open('A')).toBe(false);
+    expect(docs.phase).toBe('conflict');
+    expect(docs.current?.id).toBe('B');
+    expect(docs.pendingNavigation).toBe('#/docs/A');
+  });
+
+  it('flushes dirty edits with a keepalive PATCH on unload and skips PATCH during conflict', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await docs.open('A');
+    docs.edit({ body_md: 'Typed before tab close' });
+
+    docs.flushOnUnload();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('/api/v1/docs/A');
+    expect(init.method).toBe('PATCH');
+    expect(init.keepalive).toBe(true);
+    expect(JSON.parse(init.body)).toEqual({ body_md: 'Typed before tab close', base_revision: 1 });
+    expect(JSON.parse(localStorage.getItem('slate.doc-draft:Alice:A')!).base_revision).toBe(1);
+
+    fetchMock.mockClear();
+    docs.phase = 'conflict';
+    docs.flushOnUnload();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

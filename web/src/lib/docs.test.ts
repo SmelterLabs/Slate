@@ -27,6 +27,7 @@ import {
   sideBySide,
   sortTree,
   tagCounts,
+  unifiedDiff,
   type DocComment,
   type DocEvent,
   type DocSummary,
@@ -235,6 +236,46 @@ describe('side-by-side diff', () => {
   it('indexes cell changes', () => {
     const m = cellChanges({ name: 's', changed: [{ row: 1, col: 2, before: 'a', after: 'b' }], added_rows: [], removed_rows: [], rows: [], before_rows: [] });
     expect(m.get('1:2')?.after).toBe('b');
+  });
+
+  it('produces unified diff hunks compatible with diffLines and sideBySide', () => {
+    expect(unifiedDiff('same\ntext', 'same\ntext')).toEqual({ diff: '', added: 0, removed: 0 });
+
+    const before = ['alpha', 'beta', 'gamma', 'delta'].join('\n');
+    const after = ['alpha', 'BETA', 'gamma', 'delta', 'epsilon'].join('\n');
+    const res = unifiedDiff(before, after, 1);
+    expect(res.added).toBe(2);
+    expect(res.removed).toBe(1);
+    expect(diffLines(res.diff).map((l) => l.kind)).toEqual(['hunk', 'ctx', 'del', 'add', 'ctx', 'ctx', 'add']);
+
+    const rows = sideBySide(res.diff);
+    expect(rows.filter((r) => r.kind === 'change')).toEqual([
+      { left: { no: 2, text: 'beta' }, right: { no: 2, text: 'BETA' }, kind: 'change' },
+    ]);
+    expect(rows.filter((r) => r.kind === 'add')).toEqual([
+      { left: null, right: { no: 5, text: 'epsilon' }, kind: 'add' },
+    ]);
+  });
+
+  it('splits distant changes into separate hunks and handles empty inputs', () => {
+    const base = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`);
+    const next = [...base];
+    next[0] = 'LINE 1';
+    next[11] = 'LINE 12';
+    const res = unifiedDiff(base.join('\n'), next.join('\n'), 1);
+    expect(res.added).toBe(2);
+    expect(res.removed).toBe(2);
+    expect(diffLines(res.diff).filter((l) => l.kind === 'hunk')).toHaveLength(2);
+
+    const fromEmpty = unifiedDiff('', 'one\ntwo');
+    expect(fromEmpty.added).toBe(2);
+    expect(fromEmpty.removed).toBe(0);
+    expect(sideBySide(fromEmpty.diff).filter((r) => r.kind === 'add')).toHaveLength(2);
+
+    const toEmpty = unifiedDiff('one\ntwo', '');
+    expect(toEmpty.added).toBe(0);
+    expect(toEmpty.removed).toBe(2);
+    expect(sideBySide(toEmpty.diff).filter((r) => r.kind === 'del')).toHaveLength(2);
   });
 });
 

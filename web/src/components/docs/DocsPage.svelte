@@ -3,7 +3,7 @@
   // where it lives (the workspace, a section, a list), with search over titles and text. On the
   // right, the open page (DocPage), or recent pages and templates. On a phone the tree is the
   // first screen and a page opens over it ("All pages" goes back): the same features, stacked.
-  import { onMount, untrack } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import {
     buildTree,
     descendants,
@@ -33,17 +33,25 @@
   import UploadRevision from './UploadRevision.svelte';
   import { trapFocus } from '../../lib/focustrap';
 
-  let { id = null }: { id?: string | null } = $props();
+  let { id = null, onrevert }: { id?: string | null; onrevert?: (keptId: string) => void } = $props();
 
   onMount(() => {
     docs.start();
     void docs.loadTemplates().catch((e) => board.loadFailed('load document templates', e));
   });
+  onDestroy(() => {
+    if (!docs.blocked) void docs.flush();
+  });
   $effect(() => {
-    void docs.open(id);
+    const targetId = id;
+    void docs.open(targetId).then((opened) => {
+      if (!opened && docs.current && docs.current.id !== targetId) {
+        if (onrevert) onrevert(docs.current.id);
+        else history.replaceState(null, '', `#/docs/${docs.current.id}`);
+      }
+    });
     // Opening a page reads its mentions in the inbox, as opening a task or a channel does.
-    const open = id;
-    if (open) untrack(() => inbox.readDoc(open));
+    if (targetId) untrack(() => inbox.readDoc(targetId));
   });
 
   // --- the tree -------------------------------------------------------------------------------

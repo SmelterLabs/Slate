@@ -505,20 +505,98 @@
   color: var(--text);
   text-decoration: underline;
 }
-.doc-conflict {
+.doc-conflict,
+.doc-leave-confirm {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
-  margin-bottom: 14px;
+  margin-bottom: 12px;
   border-radius: var(--radius);
   background: color-mix(in srgb, var(--warning) 14%, transparent);
   border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
 }
-.doc-conflict > span {
+.doc-leave-confirm {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 38%, transparent);
+}
+.doc-conflict.doc-recovery {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.doc-conflict > span,
+.doc-leave-confirm > span {
   flex: 1;
-  min-width: 200px;
+  min-width: 180px;
+}
+.doc-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.doc-conflict-actions button {
+  padding: 5px 10px;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.doc-conflict-toggle {
+  border-radius: var(--radius);
+  font-weight: 500;
+  color: var(--text);
+}
+.doc-conflict-toggle:hover {
+  background: color-mix(in srgb, var(--warning) 20%, transparent);
+}
+.doc-conflict-diff {
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  overflow: hidden;
+}
+.doc-conflict-diff-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.doc-conflict-title {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--card);
+}
+.doc-conflict-side-head {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--muted);
+}
+.doc-conflict-side-head > span {
+  padding: 6px 10px;
+}
+.doc-conflict-side-head > span:first-child {
+  border-right: 1px solid var(--line);
+}
+.doc-conflict-unified {
+  border: 0;
+  border-radius: 0;
+  max-height: 42vh;
+}
+.doc-conflict-side {
+  max-height: 42vh;
+}
+.doc-conflict-same {
+  margin: 0;
+  padding: 12px;
+  font-size: var(--fs-sm);
 }
 .doc-icon-row {
   display: flex;

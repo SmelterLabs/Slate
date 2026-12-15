@@ -18,6 +18,12 @@ export interface Text {
   icon: string | null;
 }
 
+export interface StoredDraft extends Text {
+  base_revision?: number;
+}
+
+export type FlushResult = 'clean' | 'saved' | 'conflict' | 'error';
+
 const SAVE_DELAY = 900;
 
 function textOf(d: Doc): Text {
@@ -42,11 +48,14 @@ class Docs {
   missing = $state(false);
   /** What the editor shows for the open page: the server's text plus unsaved edits. */
   draft = $state<Text | null>(null);
-  /** Autosave: pending (waiting for a pause), saving, saved, error, or conflict (someone else
-   * saved a newer revision while this one had unsaved edits). */
-  phase = $state<'idle' | 'pending' | 'saving' | 'saved' | 'error' | 'conflict'>('idle');
+  /** Autosave: pending (waiting for a pause), saving, saved, error, recovered (local draft
+   * matching server revision), or conflict (someone else saved a newer revision while this one
+   * had unsaved edits). */
+  phase = $state<'idle' | 'pending' | 'saving' | 'saved' | 'error' | 'conflict' | 'recovered'>('idle');
   /** The newer page from elsewhere while there are unsaved edits here. */
   remote = $state<Doc | null>(null);
+  /** In-app hash route paused while the active page has a conflict or failed save. */
+  pendingNavigation = $state<string | null>(null);
   /** The open doc's comments and the activity events the side panel folds in. */
   comments = $state<DocComment[]>([]);
   activity = $state<DocEvent[]>([]);
@@ -60,14 +69,17 @@ class Docs {
   #saved: Text | null = null;
   #saveTimer: ReturnType<typeof setTimeout> | undefined;
   #savedTimer: ReturnType<typeof setTimeout> | undefined;
-  #saving: Promise<void> | null = null;
+  #saving: Promise<FlushResult> | null = null;
   #off: (() => void) | null = null;
   #listTimer: ReturnType<typeof setTimeout> | undefined;
   #docTimer: ReturnType<typeof setTimeout> | undefined;
   #files = new Map<string, Promise<string>>();
   #openGeneration = 0;
   #openId: string | null = null;
-  #drafts = new Map<string, Text>();
+  #drafts = new Map<string, StoredDraft>();
+  #draftBaseRevision: number | null | undefined = undefined;
+  #bypassNav = false;
+  #forceNextOpen = false;
   #account: string | null = null;
   #epoch = 0;
 
@@ -92,10 +104,14 @@ class Docs {
     // An undo while a PATCH is in flight is still unsaved: that PATCH may change the server.
     if (!this.dirty && !this.#saving) return this.#forget(this.current.id);
     const key = this.#draftKey(this.current.id);
-    const text = { ...this.draft };
-    this.#drafts.set(key, text);
+    if (this.#draftBaseRevision === undefined) this.#draftBaseRevision = this.current.revision;
+    const stored: StoredDraft =
+      typeof this.#draftBaseRevision === 'number'
+        ? { ...this.draft, base_revision: this.#draftBaseRevision }
+        : { ...this.draft };
+    this.#drafts.set(key, stored);
     const persisted = withStorage((storage) => {
-      storage.setItem(key, JSON.stringify(text));
+      storage.setItem(key, JSON.stringify(stored));
       return true;
     }, false);
     if (!persisted) board.flash('Draft kept for this session only. Download it before reloading.');
@@ -104,6 +120,7 @@ class Docs {
   #forget(id: string) {
     const key = this.#draftKey(id);
     this.#drafts.delete(key);
+    if (this.current?.id === id) this.#draftBaseRevision = undefined;
     withStorage((storage) => storage.removeItem(key), undefined);
   }
 
@@ -113,10 +130,93 @@ class Docs {
       ?? withStorage((storage) => JSON.parse(storage.getItem(key) ?? 'null'), null);
     if (!saved || typeof saved.title !== 'string' || typeof saved.body_md !== 'string'
       || (saved.icon !== null && typeof saved.icon !== 'string')) return;
-    if (!Object.keys(changed(saved, textOf(d))).length) return this.#forget(d.id);
-    this.draft = { ...saved };
-    this.remote = d;
-    this.phase = 'conflict'; // recovery always asks; never silently overwrites a newer server page
+    const text: Text = { title: saved.title, body_md: saved.body_md, icon: saved.icon };
+    if (!Object.keys(changed(text, textOf(d))).length) return this.#forget(d.id);
+    this.draft = text;
+    if (typeof saved.base_revision === 'number' && saved.base_revision === d.revision) {
+      this.#draftBaseRevision = saved.base_revision;
+      this.remote = null;
+      this.phase = 'recovered';
+    } else {
+      // Diverged revision or legacy draft without base_revision: ask before overwriting.
+      this.#draftBaseRevision = typeof saved.base_revision === 'number' ? saved.base_revision : null;
+      this.remote = d;
+      this.phase = 'conflict';
+    }
+  }
+
+  /** Whether closing or reloading the tab would interrupt unsaved or unresolved edits. */
+  get hasUnsaved(): boolean {
+    return (
+      !!this.current &&
+      (this.dirty ||
+        this.#saving !== null ||
+        this.phase === 'pending' ||
+        this.phase === 'saving' ||
+        this.phase === 'error' ||
+        this.phase === 'conflict' ||
+        this.phase === 'recovered')
+    );
+  }
+
+  /** Whether in-app navigation should pause for confirmation because of a conflict or save error. */
+  get blocked(): boolean {
+    return (
+      !!this.current &&
+      (this.phase === 'conflict' || this.phase === 'error' || (this.saveFailed && this.dirty))
+    );
+  }
+
+  /** Persist the draft and send a best-effort keepalive PATCH when the tab hides or unloads. */
+  flushOnUnload() {
+    this.#remember();
+    if (!this.current || !this.draft || !board.token || this.phase === 'conflict' || this.phase === 'recovered') return;
+    const diff = changed(this.draft, this.#saved);
+    if (!Object.keys(diff).length) return;
+    clearTimeout(this.#saveTimer);
+    try {
+      void fetch(`/api/v1/docs/${encodeURIComponent(this.current.id)}`, {
+        method: 'PATCH',
+        keepalive: true,
+        headers: { 'Content-Type': 'application/json', ...authHeaders(board.token) },
+        body: JSON.stringify({ ...diff, base_revision: this.current.revision }),
+      });
+    } catch {
+      /* best effort: the page is going away and localStorage holds the draft */
+    }
+  }
+
+  cancelNavigation() {
+    this.pendingNavigation = null;
+  }
+
+  leaveAnyway() {
+    const target = this.pendingNavigation;
+    this.pendingNavigation = null;
+    this.#remember();
+    this.#bypassNav = true;
+    this.#forceNextOpen = true;
+    if (target) location.hash = target;
+  }
+
+  consumeBypass(): boolean {
+    if (!this.#bypassNav) return false;
+    this.#bypassNav = false;
+    return true;
+  }
+
+  /** Discard a recovered local draft and restore the current server text. */
+  discardDraft() {
+    const doc = this.current;
+    if (!doc) return;
+    clearTimeout(this.#saveTimer);
+    this.#show(doc, true);
+    this.saveFailed = false;
+    this.remote = null;
+    this.pendingNavigation = null;
+    this.#draftBaseRevision = undefined;
+    this.#forget(doc.id);
+    this.phase = 'idle';
   }
 
   downloadDraft() {
@@ -149,7 +249,11 @@ class Docs {
     this.current = null;
     this.draft = null;
     this.#saved = null;
+    this.#draftBaseRevision = undefined;
+    this.#bypassNav = false;
+    this.#forceNextOpen = false;
     this.remote = null;
+    this.pendingNavigation = null;
     this.list = [];
     this.templates = [];
     this.comments = [];
@@ -188,35 +292,55 @@ class Docs {
     }
   }
 
-  async open(id: string | null) {
+  async open(id: string | null, opts: { force?: boolean } = {}): Promise<boolean> {
     this.#identity();
-    if (!this.#account) return;
-    if (id && this.current?.id === id && this.#openId === id) return;
+    if (!this.#account) return false;
+    const force = opts.force || this.#forceNextOpen;
+    this.#forceNextOpen = false;
+    if (id && this.current?.id === id && this.#openId === id) return true;
+    if (!force && this.blocked && this.current && this.current.id !== id) {
+      this.pendingNavigation = id ? `#/docs/${id}` : '#/docs';
+      return false;
+    }
+    const prevId = this.#openId;
     this.#openId = id;
     const generation = ++this.#openGeneration;
     if (!id) {
-      await this.flush();
-      if (generation !== this.#openGeneration) return;
+      const result = await this.flush();
+      if (generation !== this.#openGeneration) return false;
+      if (!force && (result === 'conflict' || result === 'error') && this.current) {
+        this.#openId = this.current.id ?? prevId;
+        this.pendingNavigation = '#/docs';
+        return false;
+      }
       this.#remember();
       this.current = null;
       this.draft = null;
       this.missing = false;
       this.loading = false;
       this.remote = null;
+      this.pendingNavigation = null;
       this.#saved = null;
+      this.#draftBaseRevision = undefined;
       this.comments = [];
       this.activity = [];
       this.pendingAnchor = null;
       this.pendingRevision = null;
       this.phase = 'idle';
-      return;
+      return true;
     }
-    await this.flush();
-    if (generation !== this.#openGeneration) return;
+    const result = await this.flush();
+    if (generation !== this.#openGeneration) return false;
+    if (!force && (result === 'conflict' || result === 'error') && this.current && this.current.id !== id) {
+      this.#openId = this.current.id ?? prevId;
+      this.pendingNavigation = `#/docs/${id}`;
+      return false;
+    }
     this.#remember();
     this.loading = true;
     this.missing = false;
     this.remote = null;
+    this.pendingNavigation = null;
     this.phase = 'idle';
     this.comments = [];
     this.activity = [];
@@ -225,19 +349,22 @@ class Docs {
     this.current = null;
     this.draft = null;
     this.#saved = null;
+    this.#draftBaseRevision = undefined;
     try {
       const d = await get<Doc>(`/docs/${encodeURIComponent(id)}`);
-      if (generation !== this.#openGeneration) return;
+      if (generation !== this.#openGeneration) return false;
       this.#show(d, true);
       this.saveFailed = false;
       this.#recover(d);
       void this.loadActivity(id);
+      return true;
     } catch (e) {
-      if (generation !== this.#openGeneration) return;
+      if (generation !== this.#openGeneration) return false;
       if (e instanceof ApiError && e.status === 404) {
         this.current = null;
         this.missing = true;
       } else board.flash((e as Error).message);
+      return true;
     } finally {
       if (generation === this.#openGeneration) this.loading = false;
     }
@@ -254,6 +381,8 @@ class Docs {
     this.#show(d, true);
     this.saveFailed = false;
     this.remote = null;
+    this.pendingNavigation = null;
+    this.#draftBaseRevision = undefined;
     this.#forget(id);
     this.phase = 'idle';
   }
@@ -264,6 +393,8 @@ class Docs {
     // Keep mine is a guarded overwrite of the revision the user was shown, not a force write.
     this.current = this.remote;
     this.remote = null;
+    this.pendingNavigation = null;
+    this.#draftBaseRevision = this.current.revision;
     this.phase = 'pending';
     await this.flush();
   }
@@ -295,36 +426,40 @@ class Docs {
   }
 
   /** Save now what is unsaved (on blur, Ctrl+S, leaving the page). One PATCH at a time. */
-  async flush(): Promise<void> {
+  async flush(): Promise<FlushResult> {
     const epoch = this.#epoch;
     clearTimeout(this.#saveTimer);
+    let lastInFlight: FlushResult | null = null;
     while (this.#saving) {
-      await this.#saving;
-      if (epoch !== this.#epoch) return;
+      lastInFlight = await this.#saving;
+      if (epoch !== this.#epoch) return 'clean';
     }
     const doc = this.current;
     const draft = this.draft;
-    if (!doc || !draft || this.phase === 'conflict') return;
+    if (!doc || !draft) return 'clean';
+    if (this.phase === 'conflict') return 'conflict';
     const diff = changed(draft, this.#saved);
     if (!Object.keys(diff).length) {
       this.#forget(doc.id);
-      if (this.phase === 'pending') this.phase = 'idle';
-      return;
+      if (this.phase === 'pending' || this.phase === 'recovered') this.phase = 'idle';
+      return lastInFlight ?? 'clean';
     }
     const sent = { ...draft };
     this.phase = 'saving';
-    this.#saving = (async () => {
+    const run = (async (): Promise<FlushResult> => {
       try {
         const d = await patch<Doc>(`/docs/${encodeURIComponent(doc.id)}`, {
           ...diff,
           base_revision: doc.revision,
         });
-        if (epoch !== this.#epoch || this.current?.id !== d.id) return;
+        if (epoch !== this.#epoch || this.current?.id !== d.id) return 'clean';
         this.current = d;
         this.saveFailed = false;
+        this.pendingNavigation = null;
         this.#saved = sent;
         this.#touch(d);
         if (this.dirty) {
+          this.#draftBaseRevision = d.revision;
           this.#remember();
           this.phase = 'pending';
           this.#saveTimer = setTimeout(() => void this.flush(), SAVE_DELAY);
@@ -334,23 +469,27 @@ class Docs {
           clearTimeout(this.#savedTimer);
           this.#savedTimer = setTimeout(() => this.phase === 'saved' && (this.phase = 'idle'), 2500);
         }
+        return 'saved';
       } catch (e) {
-        if (epoch !== this.#epoch || this.current?.id !== doc.id) return;
+        if (epoch !== this.#epoch || this.current?.id !== doc.id) return 'clean';
         if (e instanceof ApiError && e.status === 409) {
           this.phase = 'conflict';
           const remote = await get<Doc>(`/docs/${encodeURIComponent(doc.id)}`).catch(() => null);
           if (epoch === this.#epoch && this.current?.id === doc.id) this.remote = remote;
+          return 'conflict';
         } else {
           this.phase = 'error';
           this.saveFailed = true;
           board.flash((e as Error).message);
+          return 'error';
         }
       }
     })();
+    this.#saving = run;
     try {
-      await this.#saving;
+      return await run;
     } finally {
-      if (epoch === this.#epoch) this.#saving = null;
+      if (epoch === this.#epoch && this.#saving === run) this.#saving = null;
     }
   }
 
