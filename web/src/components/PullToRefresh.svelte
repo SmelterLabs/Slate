@@ -129,7 +129,7 @@
   }
   .ptr.armed,
   .ptr.busy {
-    color: var(--accent);
+    color: var(--accent-ink);
   }
   .ptr-icon {
     display: grid;

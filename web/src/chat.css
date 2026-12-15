@@ -1156,7 +1156,7 @@
   color: var(--muted);
 }
 .dd-btn.waiting-bell.has .wb-mark {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .wb-chip {
   display: inline-flex;
@@ -1308,7 +1308,7 @@
 }
 .agent-chat-mark {
   display: inline-flex;
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .agent-chat-badge {
   position: absolute;

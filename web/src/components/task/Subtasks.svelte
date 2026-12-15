@@ -68,7 +68,7 @@
               <span class="due" class:overdue={isOverdue(sub, board.now)}>{dueLabel(sub.due_at, board.now, sub.due_date_only)}</span>
             {/if}
             {#if sub.priority}
-              <span class="flag" style="color: var(--prio-{sub.priority})" title="{priorityLong(sub.priority)}"
+              <span class="flag" style="color: var(--prio-{sub.priority}-ink)" title="{priorityLong(sub.priority)}"
                 ><Icon name="flag" size={13} /></span
               >
             {/if}
@@ -174,7 +174,7 @@
     white-space: nowrap;
   }
   .title:hover {
-    color: var(--accent);
+    color: var(--accent-ink);
   }
   .meta {
     display: inline-flex;

@@ -1845,8 +1845,8 @@ textarea.doc-title {
   text-align: center;
 }
 .dd-badge.open {
-  background: var(--accent);
-  color: var(--accent-ink, #fff);
+  background: var(--accent-fill);
+  color: var(--on-accent-fill);
 }
 .doc-discussion > header {
   padding: 8px 8px 0 10px;
@@ -1880,8 +1880,8 @@ textarea.doc-title {
   text-align: center;
 }
 .dd-count.open {
-  background: var(--accent);
-  color: var(--accent-ink, #fff);
+  background: var(--accent-fill);
+  color: var(--on-accent-fill);
 }
 .dd-feed {
   flex: 1;
@@ -2219,8 +2219,8 @@ textarea.doc-title {
   height: 22px;
   border-radius: 11px 11px 11px 2px;
   border: 2px solid #fff;
-  background: var(--accent);
-  color: var(--accent-ink, #fff);
+  background: var(--accent-fill);
+  color: var(--on-accent-fill);
   font-size: 11px;
   font-weight: 700;
   line-height: 18px;
@@ -2681,7 +2681,7 @@ textarea.doc-title {
   cursor: pointer;
 }
 .drawer-table .row-link:hover {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 .drawer-table .glyph {
   font-size: 15px;
@@ -2719,7 +2719,7 @@ textarea.doc-title {
   opacity: 1;
 }
 .drawer-table .c-tools .icon.lit {
-  color: var(--accent);
+  color: var(--accent-ink);
 }
 /* Pinned to the top of the listing (shared): a pin before the name, a faint accent wash. */
 .drawer-table tr.pinned td {

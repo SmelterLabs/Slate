@@ -991,7 +991,7 @@
   }
   .tw-dock-menu button > :global(svg:last-child) {
     margin-left: auto;
-    color: var(--accent);
+    color: var(--accent-ink);
   }
   .tw-top {
     display: flex;
@@ -1232,17 +1232,17 @@
   .prop-priority :global(.prio[data-priority='urgent'] .value) {
     background: color-mix(in srgb, var(--prio-urgent) 12%, transparent);
     border-color: color-mix(in srgb, var(--prio-urgent) 35%, transparent);
-    color: var(--prio-urgent);
+    color: var(--prio-urgent-ink);
   }
   .prop-priority :global(.prio[data-priority='high'] .value) {
     background: color-mix(in srgb, var(--prio-high) 12%, transparent);
     border-color: color-mix(in srgb, var(--prio-high) 35%, transparent);
-    color: var(--prio-high);
+    color: var(--prio-high-ink);
   }
   .prop-priority :global(.prio[data-priority='normal'] .value) {
     background: color-mix(in srgb, var(--prio-normal) 12%, transparent);
     border-color: color-mix(in srgb, var(--prio-normal) 35%, transparent);
-    color: var(--prio-normal);
+    color: var(--prio-normal-ink);
   }
   .prop-priority :global(.prio[data-priority='low'] .value) {
     background: color-mix(in srgb, var(--prio-low) 12%, transparent);
@@ -1520,7 +1520,7 @@
     gap: 8px;
     font-size: 16px;
     font-weight: 600;
-    color: var(--accent);
+    color: var(--accent-ink);
     pointer-events: none;
     z-index: 50;
   }

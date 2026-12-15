@@ -15,6 +15,7 @@
     highlightMentions,
     stamp,
     statusColor,
+    statusInk,
     timeline,
   } from '../../lib/activity';
   import { automationNames, automationOf } from '../../lib/automationref.svelte';
@@ -534,8 +535,8 @@
               {@const from = statusOf(r.event.before)}
               {@const to = statusOf(r.event.after)}
               {r.event.actor_id === task.me ? 'You' : (board.accountName(r.event.actor_id) ?? 'Someone')} changed status
-              {#if from}from <span class="st" style="--c: {statusColor(from)}">{from.name}</span>{/if}
-              to <span class="st" style="--c: {statusColor(to)}">{to?.name ?? '?'}</span>
+              {#if from}from <span class="st" style="--c: {statusColor(from)}; --ink: {statusInk(from)}">{from.name}</span>{/if}
+              to <span class="st" style="--c: {statusColor(to)}; --ink: {statusInk(to)}">{to?.name ?? '?'}</span>
             {:else}
               {eventText(r.event, r.times)}
             {/if}
@@ -704,7 +705,7 @@
     border-radius: 999px;
     border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
     background: color-mix(in srgb, var(--accent) 12%, transparent);
-    color: var(--accent);
+    color: var(--accent-ink);
   }
   .seen.waiting {
     border-color: var(--line);
@@ -875,7 +876,7 @@
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.02em;
-    color: #fff;
+    color: var(--ink);
     background: var(--c);
     border-radius: 4px;
     padding: 0 5px;
@@ -965,7 +966,7 @@
   }
   .text :global(.mention),
   .activity :global(.mention) {
-    color: var(--accent);
+    color: var(--accent-ink);
     background: color-mix(in srgb, var(--accent) 14%, transparent);
     border-radius: 4px;
     padding: 0 3px;

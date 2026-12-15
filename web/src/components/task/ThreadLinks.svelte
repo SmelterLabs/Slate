@@ -52,7 +52,7 @@
     gap: 5px;
     font-size: 12px;
     font-weight: 600;
-    color: var(--accent);
+    color: var(--accent-ink);
     text-decoration: none;
   }
   .thread-link:hover {
