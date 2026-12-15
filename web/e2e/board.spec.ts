@@ -17,11 +17,11 @@ test('token screen signs in and shows the board columns', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Slate' })).toBeVisible();
 
-  await page.getByLabel('Token').fill('slate_nope_nope');
+  await page.getByLabel('Token', { exact: true }).fill('slate_nope_nope');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByText('did not accept that token')).toBeVisible();
 
-  await page.getByLabel('Token').fill(seed().alex);
+  await page.getByLabel('Token', { exact: true }).fill(seed().alex);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('link', { name: /Everything/ })).toBeVisible();
   await expect(page.getByText('Personal', { exact: true })).toBeVisible();
@@ -48,7 +48,7 @@ test('token screen signs in and shows the board columns', async ({ page }) => {
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await page.getByRole('link', { name: 'Account', exact: true }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
-  await expect(page.getByLabel('Token')).toBeVisible();
+  await expect(page.getByLabel('Token', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem('slate.token'))).toBeNull();
 });
 
@@ -138,7 +138,7 @@ test('the old Today page opens the Agenda view, which lists overdue items', asyn
 test('a refused token anywhere returns to the token screen', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('slate.token', 'slate_revoked_x'));
   await page.goto('/');
-  await expect(page.getByLabel('Token')).toBeVisible();
+  await expect(page.getByLabel('Token', { exact: true })).toBeVisible();
 });
 
 test('usable at 390 px: nav drawer, horizontal board, full-screen task window', async ({ page }) => {

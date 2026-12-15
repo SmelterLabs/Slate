@@ -32,7 +32,7 @@ cancelled or signed out; a session that only ran out is extended too, and a brow
 holds its cookie is back in) and `POST /invitations/{id}/reissue` (a fresh single-use secret for the
 same guest and section, `after.reissued_from`; the old link stays valid) back the **Extend 30 days**
 and **Copy a link for another device** buttons in `InvitationPanel.svelte`, whose rows show the
-session's end. `lib/collaboration.ts:inviteSecretFrom` lets `board.signIn` accept a pasted
+session's end (cancelling an invitation or session asks for a second confirmation click). `lib/collaboration.ts:inviteSecretFrom` lets `board.signIn` accept a pasted
 invitation link (the installed app has no address bar) through `POST /invitations/accept` in cookie
 mode. Gotcha: `GET /invitations` rows and `/me` read the token row, so a sign-out shows as
 `session_revoked_at`; the panel reloads on `invitation.*`, `session.extended` and `token.revoked`.
