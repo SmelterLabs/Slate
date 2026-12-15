@@ -221,3 +221,49 @@ describe('touch (hover: none) immediate CardMenu arming', () => {
   });
 });
 
+describe('Card ARIA structure and interactive controls', () => {
+  it('renders root as role="listitem" with a native title button and zero interactive controls inside role="button"', async () => {
+    const openSpy = vi.spyOn(board, 'open').mockImplementation(async () => {});
+    const toggleCompleteSpy = vi.spyOn(board, 'toggleComplete').mockImplementation(async () => {});
+    const toggleSelectSpy = vi.spyOn(board, 'toggleSelect');
+    const config = defaultConfig({ kind: 'list', id: 'L1' });
+
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(Card, { target, props: { item: item({ id: 'I1', title: 'Ship ARIA fix' }), config } });
+
+    try {
+      const cardEl = target.querySelector<HTMLElement>('.card[data-item="I1"]')!;
+      expect(cardEl.getAttribute('role')).toBe('listitem');
+      expect(cardEl.getAttribute('tabindex')).toBeNull();
+      expect(target.querySelector('[role="button"] button, [role="button"] input, [role="button"] a')).toBeNull();
+
+      const titleBtn = cardEl.querySelector<HTMLButtonElement>('button.card-title')!;
+      expect(titleBtn).not.toBeNull();
+      expect(titleBtn.type).toBe('button');
+      expect(titleBtn.textContent).toBe('Ship ARIA fix');
+
+      titleBtn.click();
+      expect(openSpy).toHaveBeenCalledTimes(1);
+      expect(openSpy).toHaveBeenCalledWith('I1');
+
+      openSpy.mockClear();
+      cardEl.querySelector<HTMLInputElement>('input.select')!.click();
+      expect(toggleSelectSpy).toHaveBeenCalledWith('I1', false);
+      expect(openSpy).not.toHaveBeenCalled();
+
+      cardEl.querySelector<HTMLButtonElement>('button.check')!.click();
+      expect(toggleCompleteSpy).toHaveBeenCalledWith('I1');
+      expect(openSpy).not.toHaveBeenCalled();
+    } finally {
+      board.selected.clear();
+      openSpy.mockRestore();
+      toggleCompleteSpy.mockRestore();
+      toggleSelectSpy.mockRestore();
+      await unmount(app);
+      target.remove();
+    }
+  });
+});
+
+

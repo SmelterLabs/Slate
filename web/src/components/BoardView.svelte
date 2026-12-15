@@ -165,7 +165,7 @@
       class:nodrop={!g.drop}
       data-group={g.key}
       data-status={g.drop?.kind === 'status' ? g.title : undefined}
-      role="list"
+      role="region"
       aria-label={g.title}
       ondragover={(e) => overColumn(e, g)}
       ondragleave={(e) => {
@@ -234,30 +234,43 @@
             </span>
           {/if}
         </div>
-        <div class="cards">
+        <div class="cards" role="list" aria-label="{g.title} tasks">
           {#each g.items.slice(0, limit) as item (item.id)}
             <Card {item} {config} showList={wide} {tagMap} slotBefore={slot?.group === g.key && slot.before === item.id} />
           {/each}
           {#if slot?.group === g.key && slot.before === null}<div class="slot-end" aria-hidden="true"></div>{/if}
-          {#if g.items.length > limit}
-            <button class="link small more" onclick={() => (limits[g.key] = limit + 200)}
-              >Show {Math.min(200, g.items.length - limit)} more of {g.items.length - limit}</button
-            >
-          {/if}
-          {#if canAdd(g)}
-            <ColumnAdd
-              group={g}
-              {scope}
-              {viewKey}
-              open={adding === g.key}
-              onopen={() => (adding = g.key)}
-              onclose={() => adding === g.key && (adding = null)}
-            />
-          {/if}
         </div>
+        {#if g.items.length > limit || canAdd(g)}
+          <div class="column-foot">
+            {#if g.items.length > limit}
+              <button class="link small more" onclick={() => (limits[g.key] = limit + 200)}
+                >Show {Math.min(200, g.items.length - limit)} more of {g.items.length - limit}</button
+              >
+            {/if}
+            {#if canAdd(g)}
+              <ColumnAdd
+                group={g}
+                {scope}
+                {viewKey}
+                open={adding === g.key}
+                onopen={() => (adding = g.key)}
+                onclose={() => adding === g.key && (adding = null)}
+              />
+            {/if}
+          </div>
+        {/if}
       {/if}
     </div>
   {:else}
     <p class="muted pad">Nothing matches this view.</p>
   {/each}
 </div>
+
+<style>
+  .column-foot {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 0 8px 8px;
+  }
+</style>

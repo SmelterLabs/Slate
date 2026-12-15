@@ -55,6 +55,12 @@
     board.setConfig({ sort: [{ field, dir }, ...config.sort.filter((k) => k.field !== field)] });
   }
 
+  function ariaSort(field: SortField | null): 'ascending' | 'descending' | 'none' | undefined {
+    if (!field) return undefined;
+    if (config.sort[0]?.field !== field) return 'none';
+    return config.sort[0].dir === 'asc' ? 'ascending' : 'descending';
+  }
+
   function onDrop(e: DragEvent, g: Group) {
     e.preventDefault();
     dragOver = null;
@@ -70,13 +76,13 @@
   <table class="grid-table" aria-label="Items table" ondragstart={markSourceGroup}>
     <thead>
       <tr>
-        <th class="t-title">
+        <th class="t-title" aria-sort={ariaSort('title')}>
           <button class="plain" onclick={() => sortBy('title')}
             >Name{#if config.sort[0]?.field === 'title'}{config.sort[0].dir === 'asc' ? ' ↑' : ' ↓'}{/if}</button
           >
         </th>
         {#each columns as c (c.key)}
-          <th class="t-{c.kind}" data-col={c.key}>
+          <th class="t-{c.kind}" data-col={c.key} aria-sort={ariaSort(c.sort)}>
             {#if c.sort}
               {@const s = c.sort}
               <button class="plain" onclick={() => sortBy(s)}

@@ -34,6 +34,12 @@
     board.setConfig({ sort: [{ field, dir }, ...config.sort.filter((k) => k.field !== field)] });
   }
 
+  function ariaSort(field: SortField | null): 'ascending' | 'descending' | 'none' | undefined {
+    if (!field) return undefined;
+    if (config.sort[0]?.field !== field) return 'none';
+    return config.sort[0].dir === 'asc' ? 'ascending' : 'descending';
+  }
+
   function onDrop(e: DragEvent, g: Group) {
     e.preventDefault();
     dragOver = null;
@@ -95,7 +101,7 @@
 >
   <div class="row head" class:wide class:no-status={noStatus} role="row">
     {#each columns as c (c.label)}
-      <span class="cell {c.cls}" role="columnheader">
+      <span class="cell {c.cls}" role="columnheader" aria-sort={ariaSort(c.field)}>
         {#if c.field}
           {@const field = c.field}
           <button class="plain" onclick={() => sortBy(field)}
@@ -118,26 +124,30 @@
       ondrop={(e) => dropInRows(e, g)}
     >
       {#if config.group_by !== 'none' || g.key === 'later'}
-        <button
-          class="group-head"
-          class:over={dragOver === g.key}
-          class:hot={g.hot && g.items.length > 0}
-          aria-expanded={!isFolded(g.key)}
-          onclick={() => (collapsed[g.key] = !isFolded(g.key))}
-          ondragover={(e) => {
-            // A group that can't take it still accepts, so the drop can say why.
-            e.preventDefault();
-            dragOver = g.key;
-          }}
-          ondragleave={() => (dragOver = null)}
-          ondrop={(e) => onDrop(e, g)}
-        >
-          <span class="caret"><Icon name={isFolded(g.key) ? 'chevronRight' : 'down'} size={12} /></span>
-          {#if g.color}<span class="dot" style:background={g.color}></span>{/if}
-          <span>{g.key === 'later' ? `Later (${g.items.length})` : g.title}</span>
-          {#if g.hint && g.hint !== g.title}<span class="muted small">{g.hint}</span>{/if}
-          {#if g.key !== 'later'}<span class="count">{g.items.length}</span>{/if}
-        </button>
+        <div class="group-row" role="row">
+          <div class="group-cell" role="cell" aria-colspan={columns.length}>
+            <button
+              class="group-head"
+              class:over={dragOver === g.key}
+              class:hot={g.hot && g.items.length > 0}
+              aria-expanded={!isFolded(g.key)}
+              onclick={() => (collapsed[g.key] = !isFolded(g.key))}
+              ondragover={(e) => {
+                // A group that can't take it still accepts, so the drop can say why.
+                e.preventDefault();
+                dragOver = g.key;
+              }}
+              ondragleave={() => (dragOver = null)}
+              ondrop={(e) => onDrop(e, g)}
+            >
+              <span class="caret"><Icon name={isFolded(g.key) ? 'chevronRight' : 'down'} size={12} /></span>
+              {#if g.color}<span class="dot" style:background={g.color}></span>{/if}
+              <span>{g.key === 'later' ? `Later (${g.items.length})` : g.title}</span>
+              {#if g.hint && g.hint !== g.title}<span class="muted small">{g.hint}</span>{/if}
+              {#if g.key !== 'later'}<span class="count">{g.items.length}</span>{/if}
+            </button>
+          </div>
+        </div>
       {/if}
       {#if !isFolded(g.key)}
         {#each g.items.slice(0, limit) as item (item.id)}
@@ -145,9 +155,13 @@
         {/each}
         {#if slot?.group === g.key && slot.before === null}<div class="slot-end" aria-hidden="true"></div>{/if}
         {#if g.items.length > limit}
-          <button class="link small more" onclick={() => (limits[g.key] = limit + 300)}
-            >Show {Math.min(300, g.items.length - limit)} more of {g.items.length - limit}</button
-          >
+          <div class="group-row" role="row">
+            <div class="group-cell" role="cell" aria-colspan={columns.length}>
+              <button class="link small more" onclick={() => (limits[g.key] = limit + 300)}
+                >Show {Math.min(300, g.items.length - limit)} more of {g.items.length - limit}</button
+              >
+            </div>
+          </div>
         {/if}
       {/if}
     </div>
@@ -155,3 +169,14 @@
     <p class="muted pad">Nothing matches this view.</p>
   {/each}
 </div>
+
+<style>
+  .group-row,
+  .group-cell {
+    display: flex;
+    width: 100%;
+  }
+  .group-cell > .group-head {
+    flex: 1;
+  }
+</style>

@@ -119,14 +119,23 @@
 
 <div class="toolbar cu-bar" role="toolbar" aria-label="View options">
   <div class="seg" role="group" aria-label="Layout">
-    <button class:on={config.layout === 'board'} onclick={() => board.setConfig({ layout: 'board' })} title="Board (b)"
-      >Board</button
+    <button
+      class:on={config.layout === 'board'}
+      aria-pressed={config.layout === 'board'}
+      onclick={() => board.setConfig({ layout: 'board' })}
+      title="Board (b)">Board</button
     >
-    <button class:on={config.layout === 'list'} onclick={() => board.setConfig({ layout: 'list' })} title="List (b)"
-      >List</button
+    <button
+      class:on={config.layout === 'list'}
+      aria-pressed={config.layout === 'list'}
+      onclick={() => board.setConfig({ layout: 'list' })}
+      title="List (b)">List</button
     >
-    <button class:on={config.layout === 'table'} onclick={() => board.setConfig({ layout: 'table' })} title="Table"
-      >Table</button
+    <button
+      class:on={config.layout === 'table'}
+      aria-pressed={config.layout === 'table'}
+      onclick={() => board.setConfig({ layout: 'table' })}
+      title="Table">Table</button
     >
   </div>
   <div class="layout-dd">
@@ -259,7 +268,10 @@
         <span>Title</span>
         <div class="seg" role="group" aria-label="Title lines">
           {#each [1, 2, 3, 0] as n (n)}
-            <button class:on={config.title_lines === n} onclick={() => board.setConfig({ title_lines: n })}
+            <button
+              class:on={config.title_lines === n}
+              aria-pressed={config.title_lines === n}
+              onclick={() => board.setConfig({ title_lines: n })}
               >{n ? `${n} line${n > 1 ? 's' : ''}` : 'Full'}</button
             >
           {/each}
@@ -268,10 +280,16 @@
       <div class="cz-row">
         <span>Spacing</span>
         <div class="seg" role="group" aria-label="Density">
-          <button class:on={config.density === 'comfortable'} onclick={() => board.setConfig({ density: 'comfortable' })}
+          <button
+            class:on={config.density === 'comfortable'}
+            aria-pressed={config.density === 'comfortable'}
+            onclick={() => board.setConfig({ density: 'comfortable' })}
             >Comfortable</button
           >
-          <button class:on={config.density === 'compact'} onclick={() => board.setConfig({ density: 'compact' })}
+          <button
+            class:on={config.density === 'compact'}
+            aria-pressed={config.density === 'compact'}
+            onclick={() => board.setConfig({ density: 'compact' })}
             >Compact</button
           >
         </div>

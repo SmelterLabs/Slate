@@ -99,7 +99,7 @@ test('the view menu pins the current view', async ({ page }) => {
     config: { layout: 'board' },
   });
   await signedIn(page, `/#/list/${listId}/v/${view.id}`, { ready: true });
-  await page.locator('.view-tab.on').getByTitle('View menu').click();
+  await page.locator('.view-tabs').getByTitle('View menu').click();
   await page.getByRole('button', { name: 'Add to favorites' }).click();
   await expect(bar(page).getByRole('link', { name: 'Queue board' })).toBeVisible();
 });

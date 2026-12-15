@@ -107,7 +107,7 @@
   }
 </script>
 
-<!-- A div, not a button: the circle, checkbox, pills and menu are buttons inside it. -->
+<!-- A listitem, not a button: the title button, circle, checkbox, pills and menu are controls inside it. -->
 <div
   class="card cu prio-stripe-{item.priority ?? 'none'}"
   class:overdue={due?.tone === 'overdue'}
@@ -124,8 +124,7 @@
   style:--lines={config.title_lines || 'none'}
   style:--section-color={tint}
   draggable="true"
-  role="button"
-  tabindex="0"
+  role="listitem"
   data-item={item.id}
   {...rowHandlers(item.id, { arm: () => (armed = true), menu: () => (menuOpen = true), drag: (on) => (dragging = on) })}
 >
@@ -159,7 +158,16 @@
     >
   {/if}
 
-  <span class="card-title" class:clamped={config.title_lines > 0}>{item.title}</span>
+  <button
+    type="button"
+    class="card-title"
+    class:clamped={config.title_lines > 0}
+    onclick={(e) => {
+      e.stopPropagation();
+      if (e.shiftKey || board.selected.size) board.toggleSelect(item.id, e.shiftKey);
+      else board.open(item.id);
+    }}>{item.title}</button
+  >
 
   {#if standing}<span class="card-standing"><StandingLine {standing} /></span>{/if}
   {#if item.parked_until && item.parked_note}
@@ -347,6 +355,29 @@
 </div>
 
 <style>
+  .card-title {
+    display: block;
+    width: 100%;
+    min-height: 24px;
+    text-align: left;
+    background: none;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+  }
+  @media (pointer: coarse) {
+    .card-title {
+      min-height: 44px;
+    }
+  }
+  .card-title:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
   .pill-more {
     margin-left: 3px;
     color: var(--muted);

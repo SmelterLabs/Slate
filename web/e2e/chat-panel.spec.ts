@@ -20,7 +20,7 @@ test.describe('desktop', () => {
     const panel = page.getByRole('complementary', { name: 'Chat panel' });
     await expect(panel).toBeHidden();
 
-    await page.getByRole('tab').filter({ hasText: 'Chat' }).getByRole('link').click();
+    await page.getByRole('tab', { name: /Chat/ }).click();
     await expect(panel).toBeVisible();
     await expect(panel).toHaveAttribute('data-chat-panel', `list:${list.id}`);
     // The board stays: the URL is still the list, and the tab reads as on.
@@ -145,7 +145,7 @@ test.describe('phone', () => {
     const section = await api<{ id: string }>('POST', '/sections', { name: 'Phone panel space', audience: 'work' });
     const list = await api<{ id: string }>('POST', '/lists', { section_id: section.id, name: 'Phone panel list' });
     await signedIn(page, `/#/list/${list.id}`, { ready: true });
-    await page.getByRole('tab').filter({ hasText: 'Chat' }).getByRole('link').click();
+    await page.getByRole('tab', { name: /Chat/ }).click();
     await expect(page).toHaveURL(new RegExp(`#/list/${list.id}/chat`));
     await expect(page.getByRole('complementary', { name: 'Chat panel' })).toBeHidden();
 

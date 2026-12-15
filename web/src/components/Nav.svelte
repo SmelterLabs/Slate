@@ -413,6 +413,7 @@
   </div>
   {#each board.sections as section, si (section.id)}
     {@const lists = board.listsOf(section.id)}
+    {@const docsInSection = sectionDocs(section.id)}
     {@const colour = safeColor(section.color)}
     <div class="nav-section" data-section={section.name} data-section-id={section.id}>
       {#if editing === `section:${section.id}`}
@@ -507,82 +508,90 @@
           >
         {/if}
       {/if}
-      {#each lists as list, li (list.id)}
-        {#if editing === `list:${list.id}`}
-          <input
-            class="nav-input"
-            aria-label="List name"
-            bind:value={draft}
-            use:focus
-            onkeydown={inputKeys}
-            onblur={commit}
-          />
-        {:else}
-          <div
-            class="nav-row nav-list"
-            class:active={!page && board.selection.kind === 'list' && board.selection.id === list.id}
-            class:dragging={dragging === list.id}
-            class:drop-before={drop?.beforeId === list.id}
-            data-list={list.name}
-            role="listitem"
-            draggable="true"
-            ondragstart={(e) => {
-              dragging = list.id;
-              e.dataTransfer?.setData(LIST_DRAG, list.id);
-              if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
-            }}
-            ondragend={() => {
-              dragging = null;
-              drop = null;
-            }}
-            ondragover={(e) => over(e, section.id, list.id)}
-            ondrop={(e) => dropHere(e)}
-            oncontextmenu={(e) => {
-              e.preventDefault();
-              menuFor = `list:${list.id}`;
-            }}
-          >
-            <a class="nav-item" href="#/list/{list.id}" onclick={onpick} draggable="false">
-              <span class="nav-label"
-                ><Icon name={list.private ? 'lock' : list.kind === 'drawer' ? 'folder' : 'list'} size={14} /><span>{list.name}</span></span
+      {#if lists.length || docsInSection.length}
+        <div class="nav-items" role="list" aria-label={section.name}>
+          {#each lists as list, li (list.id)}
+            {#if editing === `list:${list.id}`}
+              <div class="nav-row" role="listitem">
+                <input
+                  class="nav-input"
+                  aria-label="List name"
+                  bind:value={draft}
+                  use:focus
+                  onkeydown={inputKeys}
+                  onblur={commit}
+                />
+              </div>
+            {:else}
+              <div
+                class="nav-row nav-list"
+                class:active={!page && board.selection.kind === 'list' && board.selection.id === list.id}
+                class:dragging={dragging === list.id}
+                class:drop-before={drop?.beforeId === list.id}
+                data-list={list.name}
+                role="listitem"
+                draggable="true"
+                ondragstart={(e) => {
+                  dragging = list.id;
+                  e.dataTransfer?.setData(LIST_DRAG, list.id);
+                  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+                }}
+                ondragend={() => {
+                  dragging = null;
+                  drop = null;
+                }}
+                ondragover={(e) => over(e, section.id, list.id)}
+                ondrop={(e) => dropHere(e)}
+                oncontextmenu={(e) => {
+                  e.preventDefault();
+                  menuFor = `list:${list.id}`;
+                }}
               >
-              {#if list.kind !== 'drawer' && list.reference}<span class="ref-mark" data-reference>Reference</span>{/if}
-              {@render needsMark(list.id)}
-              {#if list.kind === 'drawer'}
-                <span class="count">{drawerCount(list.id)}</span>
-              {:else if !list.reference}
-                <span class="count">{board.openCount(list.id)}</span>
-              {/if}
-            </a>
-            {@render chatBadge('list', list.id, list.name)}
-            <span class="nav-actions">
-              {@render star('list', list.id, list.name)}
-              <Menu
-                label="{list.name} options"
-                entries={listMenu(list, li, lists.length)}
-                bind:open={
-                  () => menuFor === `list:${list.id}`,
-                  (v) => (menuFor = v ? `list:${list.id}` : null)
-                }
-              />
-            </span>
-          </div>
-        {/if}
-        {#if confirming === `list:${list.id}`}
-          {@render confirmRow(`list:${list.id}`, list.name)}
-        {/if}
-      {/each}
-      {#each sectionDocs(section.id) as doc (doc.id)}
-        <div class="nav-row nav-doc" class:active={page === 'docs' && docId === doc.id} role="listitem">
-          <a class="nav-item" href="#/docs/{doc.id}" onclick={onpick} draggable="false" title="{doc.kind === 'file' ? 'File' : 'Page'}: {doc.title}">
-            <span class="nav-label"
-              >{#if doc.icon}<span class="nav-doc-icon" aria-hidden="true">{doc.icon}</span>{:else if doc.kind === 'file'}<span class="nav-doc-icon" aria-hidden="true">{docGlyph(doc)}</span>{:else}<Icon name="page" size={14} />{/if}<span
-                >{doc.title || 'Untitled'}</span
-              ></span
-            >
-          </a>
+                <a class="nav-item" href="#/list/{list.id}" onclick={onpick} draggable="false">
+                  <span class="nav-label"
+                    ><Icon name={list.private ? 'lock' : list.kind === 'drawer' ? 'folder' : 'list'} size={14} /><span>{list.name}</span></span
+                  >
+                  {#if list.kind !== 'drawer' && list.reference}<span class="ref-mark" data-reference>Reference</span>{/if}
+                  {@render needsMark(list.id)}
+                  {#if list.kind === 'drawer'}
+                    <span class="count">{drawerCount(list.id)}</span>
+                  {:else if !list.reference}
+                    <span class="count">{board.openCount(list.id)}</span>
+                  {/if}
+                </a>
+                {@render chatBadge('list', list.id, list.name)}
+                <span class="nav-actions">
+                  {@render star('list', list.id, list.name)}
+                  <Menu
+                    label="{list.name} options"
+                    entries={listMenu(list, li, lists.length)}
+                    bind:open={
+                      () => menuFor === `list:${list.id}`,
+                      (v) => (menuFor = v ? `list:${list.id}` : null)
+                    }
+                  />
+                </span>
+              </div>
+            {/if}
+            {#if confirming === `list:${list.id}`}
+              <div role="listitem">
+                {@render confirmRow(`list:${list.id}`, list.name)}
+              </div>
+            {/if}
+          {/each}
+          {#each docsInSection as doc (doc.id)}
+            <div class="nav-row nav-doc" class:active={page === 'docs' && docId === doc.id} role="listitem">
+              <a class="nav-item" href="#/docs/{doc.id}" onclick={onpick} draggable="false" title="{doc.kind === 'file' ? 'File' : 'Page'}: {doc.title}">
+                <span class="nav-label"
+                  >{#if doc.icon}<span class="nav-doc-icon" aria-hidden="true">{doc.icon}</span>{:else if doc.kind === 'file'}<span class="nav-doc-icon" aria-hidden="true">{docGlyph(doc)}</span>{:else}<Icon name="page" size={14} />{/if}<span
+                    >{doc.title || 'Untitled'}</span
+                  ></span
+                >
+              </a>
+            </div>
+          {/each}
         </div>
-      {/each}
+      {/if}
       {#if editing === `add:${section.id}`}
         <div class="nav-add-kind" role="radiogroup" aria-label="What to add">
           <button role="radio" aria-checked={addKind === 'tasks'} class:on={addKind === 'tasks'} onmousedown={(e) => e.preventDefault()} onclick={() => (addKind = 'tasks')}><Icon name="list" size={12} /> List</button>

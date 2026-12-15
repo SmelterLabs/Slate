@@ -225,3 +225,31 @@ it('archive alertdialog traps Tab, dismisses on Escape without leaking, and retu
     rects.mockRestore();
   }
 });
+
+it('wraps every list and doc role="listitem" directly inside a section role="list" container', async () => {
+  const [{ default: Nav }, { docs }, { mount, unmount }] = await Promise.all([
+    import('./Nav.svelte'),
+    import('../lib/docs.svelte'),
+    import('svelte'),
+  ]);
+  const at = '2026-10-20T00:00:00Z';
+  docs.list = [{
+    id: 'D1', kind: 'page', file: null, title: 'Section handbook', icon: null,
+    parent_id: null, section_id: section.id, list_id: null, position: 0,
+    revision: 1, version_no: 1, created_by: ME.account.id, updated_by: ME.account.id,
+    created_at: at, updated_at: at, archived_at: null,
+  }];
+  const nav = mount(Nav, { target });
+  mounted.push(() => unmount(nav));
+
+  const sectionEl = target.querySelector<HTMLElement>('.nav-section[data-section="Work"]')!;
+  const listEl = sectionEl.querySelector<HTMLElement>('[role="list"]')!;
+  expect(listEl).not.toBeNull();
+  expect(listEl.getAttribute('aria-label')).toBe('Work');
+
+  const items = [...target.querySelectorAll<HTMLElement>('[role="listitem"]')];
+  expect(items.length).toBe(3); // 2 lists + 1 section doc
+  for (const el of items) {
+    expect(el.parentElement).toBe(listEl);
+  }
+});

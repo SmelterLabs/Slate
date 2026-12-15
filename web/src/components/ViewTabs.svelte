@@ -59,72 +59,75 @@
   }
 </script>
 
-<div class="view-tabs" role="tablist" aria-label="Views">
-  {#if !views.length}
-    {#if chat}
-      <span class="view-tab" role="tab" aria-selected="false"><a href={board.href(scope)}>Default</a></span>
-    {:else}
-      <span class="view-tab on" role="tab" aria-selected="true">
-        Default{#if active.dirty}<span class="dirty" title="Unsaved changes"></span>{/if}
-      </span>
+<div class="view-tabs">
+  <div class="view-tablist" role="tablist" aria-label="Views">
+    {#if !views.length}
+      <a class="view-tab" class:on={!chat} role="tab" aria-selected={!chat} href={board.href(scope)}>
+        Default{#if !chat && active.dirty}<span class="dirty" title="Unsaved changes"></span>{/if}
+      </a>
     {/if}
-  {/if}
-  {#each views as v (v.id)}
-    {@const on = v.id === active.key && !chat}
-    {#if renaming === v.id}
-      <form class="view-tab on" onsubmit={finishRename}>
-        <input aria-label="View name" bind:value={name} use:nameInput onblur={() => (renaming = null)} maxlength="100" />
-      </form>
-    {:else}
-      <span class="view-tab" class:on role="tab" aria-selected={on}>
-        <a href={board.href(scope, v.id)} data-view={v.id}
-          >{v.name}{#if board.favoriteOf('view', v.id)}<span class="fav-mark" title="In favorites"><Icon name="star" fill size={10} /></span>{/if}</a
+    {#each views as v (v.id)}
+      {@const on = v.id === active.key && !chat}
+      {#if renaming !== v.id}
+        <a class="view-tab" class:on role="tab" aria-selected={on} href={board.href(scope, v.id)} data-view={v.id}
+          >{v.name}{#if board.favoriteOf('view', v.id)}<span class="fav-mark" title="In favorites"
+              ><Icon name="star" fill size={10} /></span
+            >{/if}{#if on && active.dirty}<span class="dirty" title="Unsaved changes"></span>{/if}</a
         >
-        {#if on && active.dirty}<span class="dirty" title="Unsaved changes"></span>{/if}
-        {#if on}
-          <Dropdown title="View menu" cls="icon small" bind:open={menuOpen}>
-            {#snippet label()}<Icon name="more" size={16} />{/snippet}
-            <div class="menu">
-              <button onclick={startRename}>Rename</button>
-              <button
-                onclick={() => {
-                  menuOpen = false;
-                  void board.toggleFavorite('view', v.id);
-                }}>{board.favoriteOf('view', v.id) ? 'Remove from favorites' : 'Add to favorites'}</button
-              >
-              <button
-                onclick={() => {
-                  menuOpen = false;
-                  void board.duplicateView(v.id);
-                }}>Duplicate</button
-              >
-              {#if confirmDelete}
-                <button
-                  class="danger"
-                  onclick={() => {
-                    confirmDelete = false;
-                    menuOpen = false;
-                    void board.deleteView(v.id);
-                  }}>Really delete “{v.name}”?</button
-                >
-              {:else}
-                <button class="danger" onclick={() => (confirmDelete = true)}>Delete view</button>
-              {/if}
-            </div>
-          </Dropdown>
-        {/if}
-      </span>
-    {/if}
-  {/each}
-
-  {#if scope.kind !== 'everything'}
-    <span class="view-tab channel-tab" class:on={chat || inPanel} role="tab" aria-selected={chat || inPanel}>
-      <a href="#/{scope.kind}/{scope.id}/chat" data-view="channel" onclick={openChat}
+      {/if}
+    {/each}
+    {#if scope.kind !== 'everything'}
+      <a
+        class="view-tab channel-tab"
+        class:on={chat || inPanel}
+        role="tab"
+        aria-selected={chat || inPanel}
+        href="#/{scope.kind}/{scope.id}/chat"
+        data-view="channel"
+        onclick={openChat}
         ><Icon name="hash" size={13} />Chat{#if channel?.mentions}<span class="count hot" title="Mentions you"
             >@{badge(channel.mentions)}</span
           >{:else if channel?.unread}<span class="count" title="Unread">{badge(channel.unread)}</span>{/if}</a
       >
-    </span>
+    {/if}
+  </div>
+
+  {#if !chat && active.saved && renaming === active.saved.id}
+    <form class="view-tab on" onsubmit={finishRename}>
+      <input aria-label="View name" bind:value={name} use:nameInput onblur={() => (renaming = null)} maxlength="100" />
+    </form>
+  {:else if !chat && active.saved}
+    {@const v = active.saved}
+    <Dropdown title="View menu" cls="icon small" bind:open={menuOpen}>
+      {#snippet label()}<Icon name="more" size={16} />{/snippet}
+      <div class="menu">
+        <button onclick={startRename}>Rename</button>
+        <button
+          onclick={() => {
+            menuOpen = false;
+            void board.toggleFavorite('view', v.id);
+          }}>{board.favoriteOf('view', v.id) ? 'Remove from favorites' : 'Add to favorites'}</button
+        >
+        <button
+          onclick={() => {
+            menuOpen = false;
+            void board.duplicateView(v.id);
+          }}>Duplicate</button
+        >
+        {#if confirmDelete}
+          <button
+            class="danger"
+            onclick={() => {
+              confirmDelete = false;
+              menuOpen = false;
+              void board.deleteView(v.id);
+            }}>Really delete “{v.name}”?</button
+          >
+        {:else}
+          <button class="danger" onclick={() => (confirmDelete = true)}>Delete view</button>
+        {/if}
+      </div>
+    </Dropdown>
   {/if}
 
   {#if chat}
@@ -149,3 +152,15 @@
     </span>
   {/if}
 </div>
+
+<style>
+  .view-tablist {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+  }
+  a.view-tab {
+    text-decoration: none;
+  }
+</style>

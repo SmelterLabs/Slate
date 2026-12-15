@@ -122,4 +122,55 @@ describe('Toolbar compact chrome and gating', () => {
     await unmount(app);
     target.remove();
   });
+
+  it('sets aria-pressed accurately on Layout, Title lines, and Density segmented groups', async () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(Toolbar, { target, props: { canAdd: true } });
+
+    try {
+      const layoutGroup = target.querySelector<HTMLElement>('[role="group"][aria-label="Layout"]')!;
+      const layoutBtns = [...layoutGroup.querySelectorAll<HTMLButtonElement>('button')];
+      expect(layoutBtns.map((b) => [b.textContent, b.getAttribute('aria-pressed')])).toEqual([
+        ['Board', 'true'],
+        ['List', 'false'],
+        ['Table', 'false'],
+      ]);
+
+      layoutBtns[1].click();
+      flushSync();
+      expect(layoutBtns.map((b) => [b.textContent, b.getAttribute('aria-pressed')])).toEqual([
+        ['Board', 'false'],
+        ['List', 'true'],
+        ['Table', 'false'],
+      ]);
+
+      target.querySelector<HTMLButtonElement>('button[title="Customize"]')!.click();
+      flushSync();
+      const panel = document.querySelector<HTMLElement>('[aria-label="Customize view"]')!;
+
+      const titleGroup = panel.querySelector<HTMLElement>('[role="group"][aria-label="Title lines"]')!;
+      const titleBtns = [...titleGroup.querySelectorAll<HTMLButtonElement>('button')];
+      expect(titleBtns.every((b) => b.getAttribute('aria-pressed') === 'true' || b.getAttribute('aria-pressed') === 'false')).toBe(true);
+      titleBtns[0].click();
+      flushSync();
+      expect(titleBtns.map((b) => b.getAttribute('aria-pressed'))).toEqual(['true', 'false', 'false', 'false']);
+
+      const densityGroup = panel.querySelector<HTMLElement>('[role="group"][aria-label="Density"]')!;
+      const densityBtns = [...densityGroup.querySelectorAll<HTMLButtonElement>('button')];
+      expect(densityBtns.map((b) => [b.textContent, b.getAttribute('aria-pressed')])).toEqual([
+        ['Comfortable', 'true'],
+        ['Compact', 'false'],
+      ]);
+      densityBtns[1].click();
+      flushSync();
+      expect(densityBtns.map((b) => [b.textContent, b.getAttribute('aria-pressed')])).toEqual([
+        ['Comfortable', 'false'],
+        ['Compact', 'true'],
+      ]);
+    } finally {
+      await unmount(app);
+      target.remove();
+    }
+  });
 });
