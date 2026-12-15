@@ -18,6 +18,7 @@ import { workingItems } from '../pickup';
 import { listLevel } from '../permissions';
 import { safeColor } from '../mdcore';
 import type { CommentDot } from '../commentdots';
+import type { LoadErrorInfo } from '../loadstate';
 import type {
   Level,
   Account,
@@ -72,6 +73,7 @@ export class BoardState {
   accounts = $state<Record<string, Account>>({});
   recurrences = $state<Record<string, Recurrence>>({});
   detail = $state<ItemDetail | null>(null);
+  detailError = $state<LoadErrorInfo | null>(null);
   openId = $state<string | null>(null);
   conn = $state<Conn>('connecting');
   /** The browser's own idea of the network (navigator.onLine), for the offline banner. */

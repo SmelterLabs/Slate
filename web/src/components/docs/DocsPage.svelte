@@ -26,6 +26,7 @@
   import { inbox } from '../../lib/inbox.svelte';
   import { board } from '../../lib/store.svelte';
   import EmptyState from '../EmptyState.svelte';
+  import LoadError from '../LoadError.svelte';
   import Icon from '../Icon.svelte';
   import DocPage from './DocPage.svelte';
   import Picker, { type PickerOption } from './Picker.svelte';
@@ -396,6 +397,13 @@
         <EmptyState icon="archive" title="That page is gone" hint="It was archived or deleted. Archived pages can be restored from the list on the left.">
           <a class="primary" href="#/docs">All pages</a>
         </EmptyState>
+      {:else if docs.loadError}
+        <LoadError
+          title="Could not load this page"
+          reason={docs.loadError.message}
+          offline={docs.loadError.kind === 'offline'}
+          onretry={() => void docs.open(id)}
+        />
       {:else}
         <div class="doc-loading" aria-busy="true"><div class="sk-line w60"></div><div class="sk-line"></div><div class="sk-line w80"></div></div>
       {/if}

@@ -7,6 +7,7 @@ import { authHeaders } from './api';
 // Pure helpers are in docs.ts.
 
 import { api, ApiError, get, patch, post } from './api';
+import { formatLoadError, type LoadErrorInfo } from './loadstate';
 import type { Anchor, Doc, DocComment, DocDiff, DocEvent, DocFile, DocRevision, DocSummary, DocTemplate, DocVersion, Drawer, Place, RevisionCompare, SectionDocuments } from './docs';
 import { withStorage } from './storage';
 import { board } from './store.svelte';
@@ -40,6 +41,7 @@ class Docs {
   current = $state<Doc | null>(null);
   loading = $state(false);
   missing = $state(false);
+  loadError = $state<LoadErrorInfo | null>(null);
   /** What the editor shows for the open page: the server's text plus unsaved edits. */
   draft = $state<Text | null>(null);
   /** Autosave: pending (waiting for a pause), saving, saved, error, or conflict (someone else
@@ -160,6 +162,7 @@ class Docs {
     this.loaded = false;
     this.loading = false;
     this.missing = false;
+    this.loadError = null;
     this.saveFailed = false;
     this.phase = 'idle';
     for (const url of this.#files.values()) void url.then(URL.revokeObjectURL, () => {});
@@ -201,6 +204,7 @@ class Docs {
       this.current = null;
       this.draft = null;
       this.missing = false;
+      this.loadError = null;
       this.loading = false;
       this.remote = null;
       this.#saved = null;
@@ -216,6 +220,7 @@ class Docs {
     this.#remember();
     this.loading = true;
     this.missing = false;
+    this.loadError = null;
     this.remote = null;
     this.phase = 'idle';
     this.comments = [];
@@ -237,7 +242,11 @@ class Docs {
       if (e instanceof ApiError && e.status === 404) {
         this.current = null;
         this.missing = true;
-      } else board.flash((e as Error).message);
+      } else if (e instanceof ApiError && e.status === 401) {
+        /* api.ts triggers sign-out */
+      } else {
+        this.loadError = formatLoadError(e);
+      }
     } finally {
       if (generation === this.#openGeneration) this.loading = false;
     }

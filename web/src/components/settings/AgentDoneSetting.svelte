@@ -1,19 +1,29 @@
 <script lang="ts">
   // What an agent's "done" does (GET/PUT /settings/agent-done), on the Settings page for admins.
   import { onDestroy } from 'svelte';
-  import { get, put } from '../../lib/api';
+  import { ApiError, get, put } from '../../lib/api';
   import { saveControl } from '../../lib/control';
+  import { formatLoadError, type LoadErrorInfo } from '../../lib/loadstate';
   import { board } from '../../lib/store.svelte';
+  import LoadError from '../LoadError.svelte';
 
   let hold = $state(false);
   let loaded = $state(false);
+  let loading = $state(true);
+  let loadError = $state<LoadErrorInfo | null>(null);
 
   async function load() {
+    if (!loaded) loading = true;
+    loadError = null;
     try {
       hold = (await get<{ hold: boolean }>('/settings/agent-done')).hold;
       loaded = true;
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      if (e instanceof ApiError && e.status === 401) return;
+      if (!loaded) loadError = formatLoadError(e);
+      else board.loadFailed('load agent settings', e);
+    } finally {
+      loading = false;
     }
   }
 
@@ -52,4 +62,14 @@
       Off: the agent's done closes the card.
     </span>
   </section>
+{:else if loadError}
+  <LoadError
+    compact
+    title="Could not load agent settings"
+    reason={loadError.message}
+    offline={loadError.kind === 'offline'}
+    onretry={() => void load()}
+  />
+{:else if loading}
+  <p class="muted pad-row">Loading…</p>
 {/if}

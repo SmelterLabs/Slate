@@ -5,6 +5,7 @@
 // and PC always show the same unread badges.
 
 import { ApiError, api, authHeaders, get, patch, post } from './api';
+import { formatLoadError, type LoadErrorInfo } from './loadstate';
 import { toggleReaction } from './activity';
 import {
   TURN_EVENTS,
@@ -30,10 +31,14 @@ class Chat {
   loaded = $state(false);
   /** Top-level messages of each loaded channel, oldest first. */
   pages = $state<Record<string, ChatMessage[]>>({});
+  /** Initial load errors by channel key (only when no cached messages exist). */
+  channelError = $state<Record<string, LoadErrorInfo>>({});
   /** Whether a channel has older messages to load. */
   older = $state<Record<string, boolean>>({});
   /** Each loaded thread: its first message, then the replies. */
   threads = $state<Record<string, ChatMessage[]>>({});
+  /** Initial load errors by thread message id (only when no cached thread exists). */
+  threadError = $state<Record<string, LoadErrorInfo>>({});
   /** Each channel's open agent turns ("My Agent is working…"): seeded from `GET /channels`, then
    * kept by the `message.mentioned_agent` / `message.agent_turn` events. */
   turns = $state<Record<string, AgentTurn[]>>({});
@@ -66,6 +71,8 @@ class Chat {
     this.#pending.clear();
     this.forgetThumbs();
     this.exposed.clear();
+    this.channelError = {};
+    this.threadError = {};
   }
 
   channel(key: string): Channel | undefined {
@@ -156,12 +163,16 @@ class Chat {
   }
 
   async load(key: string) {
+    delete this.channelError[key];
     try {
       const page = await get<ChatMessage[]>(`/channels/${encodeURIComponent(key)}/messages?limit=${PAGE}`);
       this.pages[key] = page;
       this.older[key] = page.length >= PAGE;
+      delete this.channelError[key];
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      if (e instanceof ApiError && e.status === 401) return;
+      if (this.pages[key] === undefined) this.channelError[key] = formatLoadError(e);
+      else board.loadFailed('load messages', e);
     }
   }
 
@@ -180,13 +191,17 @@ class Chat {
   }
 
   async loadThread(id: string): Promise<string | null> {
+    delete this.threadError[id];
     try {
       const msgs = await get<ChatMessage[]>(`/messages/${id}/thread`);
       if (!msgs.length) return null;
       this.threads[msgs[0].id] = msgs;
+      delete this.threadError[id];
       return msgs[0].id;
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      if (e instanceof ApiError && e.status === 401) return null;
+      if (!this.threads[id]) this.threadError[id] = formatLoadError(e);
+      else board.loadFailed('load thread', e);
       return null;
     }
   }

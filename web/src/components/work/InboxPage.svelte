@@ -4,6 +4,7 @@
   import { ago } from '../../lib/format';
   import { board } from '../../lib/store.svelte';
   import Icon, { type IconName } from '../Icon.svelte';
+  import LoadError from '../LoadError.svelte';
   import NeedsPanel from './NeedsPanel.svelte';
   import { waitingOn } from '../../lib/words';
 
@@ -91,7 +92,14 @@
     {/each}
   </div>
 
-  {#if !inbox.loaded}
+  {#if !inbox.loaded && inbox.loadError}
+    <LoadError
+      title="Could not load your inbox"
+      reason={inbox.loadError.message}
+      offline={inbox.loadError.kind === 'offline'}
+      onretry={() => void inbox.refresh()}
+    />
+  {:else if !inbox.loaded}
     <p class="muted pad-row">Loading…</p>
   {:else if !groups.length}
     <div class="inbox-empty">

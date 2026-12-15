@@ -4,6 +4,7 @@
 
 import { ApiError, get, post } from '../api';
 import { agents } from '../agents.svelte';
+import { formatLoadError } from '../loadstate';
 import type { CommentDot } from '../commentdots';
 import type {
   Account,
@@ -313,6 +314,7 @@ export class BoardLoad extends BoardViews {
   async open(id: string) {
     this.openId = id;
     this.detail = null;
+    this.detailError = null;
     this.#markRead(id);
     await this.refreshDetail();
   }
@@ -344,11 +346,13 @@ export class BoardLoad extends BoardViews {
   close() {
     this.openId = null;
     this.detail = null;
+    this.detailError = null;
   }
 
   async refreshDetail() {
     const id = this.openId;
     if (!id) return;
+    this.detailError = null;
     try {
       const d = await get<ItemDetail>(`/items/${id}`);
       if (this.openId !== id) return;
@@ -360,6 +364,8 @@ export class BoardLoad extends BoardViews {
     } catch (e) {
       if (this.openId !== id) return; // the request belonged to a task that was closed
       if (e instanceof ApiError && e.status === 404) this.close();
+      else if (e instanceof ApiError && e.status === 401) return;
+      else if (!this.detail) this.detailError = formatLoadError(e);
       else this.loadFailed('load task details', e);
     }
   }

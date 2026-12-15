@@ -26,6 +26,7 @@
   import { clampActivity, DOCK_LABELS, DOCKS, STACK_BELOW, windowWidth, type Dock } from '../../lib/taskwindow';
   import type { Item, LinkKind, Priority } from '../../lib/types';
   import AgentBadge from '../AgentBadge.svelte';
+  import LoadError from '../LoadError.svelte';
   import StalledBadge from '../StalledBadge.svelte';
   import StandingLine from '../StandingLine.svelte';
   import AssigneePicker from '../AssigneePicker.svelte';
@@ -551,7 +552,16 @@
     </div>
   </header>
 
-  {#if !d}
+  {#if !d && board.detailError}
+    <div class="tw-error">
+      <LoadError
+        title="Could not load this task"
+        reason={board.detailError.message}
+        offline={board.detailError.kind === 'offline'}
+        onretry={() => void board.refreshDetail()}
+      />
+    </div>
+  {:else if !d}
     <p class="muted loading">Loading…</p>
   {:else}
     <div class="tw-body" class:agent-first={agentOn}>
@@ -1129,6 +1139,13 @@
   }
   .loading {
     padding: 32px;
+  }
+  .tw-error {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 0;
   }
   .banner {
     background: color-mix(in srgb, var(--prio-high) 15%, transparent);

@@ -11,6 +11,7 @@
 
   import { board } from '../../lib/store.svelte';
   import EmptyState from '../EmptyState.svelte';
+  import LoadError from '../LoadError.svelte';
   import AgentWorking from './AgentWorking.svelte';
   import Icon from '../Icon.svelte';
   import ChatComposer from './ChatComposer.svelte';
@@ -43,9 +44,11 @@
         : (board.lists[channelKey.slice(5)]?.name ?? board.sections.find((s) => `section:${s.id}` === channelKey)?.name ?? '')),
   );
   const messages = $derived(chat.pages[channelKey]);
+  const channelErr = $derived(chat.channelError[channelKey] ?? null);
   const shown = $derived(rows(messages ?? [], board.now));
   let rootId = $state<string | null>(null);
   const thread = $derived(rootId ? chat.threads[rootId] : undefined);
+  const threadErr = $derived(threadId ? (chat.threadError[threadId] ?? null) : null);
   // An agent's answer still to come: the channel's own under its messages, a thread's in it.
   const working = $derived(turnsIn(chat.turns[channelKey], null));
   const threadWorking = $derived(rootId ? turnsIn(chat.turns[channelKey], rootId) : []);
@@ -89,12 +92,7 @@
     });
   });
 
-  $effect(() => {
-    const id = threadId;
-    rootId = null;
-    if (!id) return;
-    const jump = threadJump;
-    threadJump = null;
+  function openThread(id: string, jump: string | null = null) {
     threadNearBottom = !jump;
     void chat.loadThread(id).then(async (root) => {
       if (threadId !== id) return;
@@ -104,6 +102,15 @@
       if (target) target.scrollIntoView({ block: 'center' });
       else if (threadScroller) threadScroller.scrollTop = threadScroller.scrollHeight;
     });
+  }
+
+  $effect(() => {
+    const id = threadId;
+    rootId = null;
+    if (!id) return;
+    const jump = threadJump;
+    threadJump = null;
+    openThread(id, jump);
   });
 
   // New messages keep the view at the bottom, unless you scrolled up to read.
@@ -207,7 +214,14 @@
       <button class="link small" onclick={firstUnread}>First unread · {channel.unread} unread</button>
     {/if}
     <div class="chat-scroll" bind:this={scroller} onscroll={onScroll}>
-      {#if messages === undefined}
+      {#if messages === undefined && channelErr}
+        <LoadError
+          title="Could not load messages"
+          reason={channelErr.message}
+          offline={channelErr.kind === 'offline'}
+          onretry={() => void chat.load(channelKey).then(() => toBottom(true))}
+        />
+      {:else if messages === undefined}
         <p class="muted pad-row">Loading…</p>
       {:else}
         {#if chat.older[channelKey]}
@@ -252,7 +266,15 @@
       <div class="chat-thread-scroll" bind:this={threadScroller} onscroll={() => {
         if (threadScroller) threadNearBottom = threadScroller.scrollHeight - threadScroller.scrollTop - threadScroller.clientHeight < 80;
       }}>
-        {#if !thread}
+        {#if !thread && threadErr}
+          <LoadError
+            compact
+            title="Could not load this thread"
+            reason={threadErr.message}
+            offline={threadErr.kind === 'offline'}
+            onretry={() => threadId && openThread(threadId)}
+          />
+        {:else if !thread}
           <p class="muted pad-row">Loading…</p>
         {:else}
           <MessageItem m={thread[0]} inThread ontask={(m) => (making = m)} />

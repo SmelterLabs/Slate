@@ -3,7 +3,8 @@
 // (debounced) when one arrives; this account's own inbox.read / inbox.cleared (from another
 // device too) refetch at once, so phone and PC always agree.
 
-import { get, post } from './api';
+import { ApiError, get, post } from './api';
+import { formatLoadError, type LoadErrorInfo } from './loadstate';
 import { changesReference } from './board/events';
 import { chatHref } from './chat';
 import { describe, type HistoryContext } from './history';
@@ -152,6 +153,7 @@ class Inbox {
   entries = $state<InboxEntry[]>([]);
   unread = $state(0);
   loaded = $state(false);
+  loadError = $state<LoadErrorInfo | null>(null);
   #timer: ReturnType<typeof setTimeout> | undefined;
   #off: (() => void) | null = null;
 
@@ -166,6 +168,7 @@ class Inbox {
     this.#off?.();
     this.#off = null;
     clearTimeout(this.#timer);
+    this.loadError = null;
   }
 
   #heard(ev: SlateEvent) {
@@ -184,14 +187,18 @@ class Inbox {
   }
 
   async refresh() {
+    this.loadError = null;
     try {
       this.entries = linkEscalations(await get<InboxEntry[]>('/inbox?limit=200'));
       this.unread = this.entries.filter((e) => !e.read).length;
       this.loaded = true;
+      this.loadError = null;
       // Chat entries need no marking here: the server reads them with their message
       // (`channel.read` from any device brings a refresh).
     } catch (e) {
-      board.loadFailed('refresh inbox', e);
+      if (e instanceof ApiError && e.status === 401) return;
+      if (!this.loaded) this.loadError = formatLoadError(e);
+      else board.loadFailed('refresh inbox', e);
     }
   }
 

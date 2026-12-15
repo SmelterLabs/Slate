@@ -4,9 +4,11 @@
   // OAuth, Codex CLI), cloud API keys (Anthropic, OpenAI, Google Gemini), and local/custom servers
   // (Ollama, OpenAI-compatible).
   import { onDestroy } from 'svelte';
-  import { get, post, put } from '../../lib/api';
+  import { ApiError, get, post, put } from '../../lib/api';
+  import { formatLoadError, type LoadErrorInfo } from '../../lib/loadstate';
   import { board } from '../../lib/store.svelte';
   import Icon from '../Icon.svelte';
+  import LoadError from '../LoadError.svelte';
 
   type ProviderId =
     | 'claude-cli'
@@ -96,6 +98,8 @@
   }
 
   let view = $state<AiSettingsView | null>(null);
+  let loading = $state(true);
+  let loadError = $state<LoadErrorInfo | null>(null);
   let enabled = $state(false);
 
   // Primary slot state
@@ -165,6 +169,8 @@
   }
 
   async function load(fetchModels = false) {
+    if (!view) loading = true;
+    loadError = null;
     try {
       const v = await get<AiSettingsView>('/settings/ai');
       applyView(v);
@@ -173,7 +179,11 @@
         if (backupProvider) void refreshModels('backup');
       }
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      if (e instanceof ApiError && e.status === 401) return;
+      if (!view) loadError = formatLoadError(e);
+      else board.loadFailed('load AI settings', e);
+    } finally {
+      loading = false;
     }
   }
 
@@ -742,6 +752,16 @@
       </button>
     </div>
   </section>
+{:else if loadError}
+  <LoadError
+    compact
+    title="Could not load AI settings"
+    reason={loadError.message}
+    offline={loadError.kind === 'offline'}
+    onretry={() => void load(true)}
+  />
+{:else if loading}
+  <p class="muted pad-row">Loading…</p>
 {/if}
 
 <style>

@@ -3,19 +3,29 @@
   // page. Each box saves on change; a change by anyone reloads it live (`settings.changed`).
   // It limits agent accounts whatever their token; people, owners and admins included, never.
   import { onDestroy } from 'svelte';
-  import { get, put } from '../../lib/api';
+  import { ApiError, get, put } from '../../lib/api';
+  import { formatLoadError, type LoadErrorInfo } from '../../lib/loadstate';
   import { changesAgentRules, toggleDenied, type AgentRules } from '../../lib/permissions';
   import { saveControl } from '../../lib/control';
   import { board } from '../../lib/store.svelte';
+  import LoadError from '../LoadError.svelte';
 
   let rules = $state<AgentRules | null>(null);
+  let loading = $state(true);
+  let loadError = $state<LoadErrorInfo | null>(null);
   let busy = $state(false);
 
   async function load() {
+    if (!rules) loading = true;
+    loadError = null;
     try {
       rules = await get<AgentRules>('/settings/agents');
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      if (e instanceof ApiError && e.status === 401) return;
+      if (!rules) loadError = formatLoadError(e);
+      else board.loadFailed('load agent rules', e);
+    } finally {
+      loading = false;
     }
   }
   $effect(() => {
@@ -68,4 +78,14 @@
       {/each}
     </ul>
   </section>
+{:else if loadError}
+  <LoadError
+    compact
+    title="Could not load agent rules"
+    reason={loadError.message}
+    offline={loadError.kind === 'offline'}
+    onretry={() => void load()}
+  />
+{:else if loading}
+  <p class="muted pad-row">Loading…</p>
 {/if}

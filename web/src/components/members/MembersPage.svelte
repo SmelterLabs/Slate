@@ -5,7 +5,8 @@
   // Agents page (Add my agent); they appear here too, with the same roles. The workspace's
   // default list and its agent deny-list ("Agents may not…") are their own Settings categories.
   import { onDestroy } from 'svelte';
-  import { get, patch, post, put } from '../../lib/api';
+  import { ApiError, get, patch, post, put } from '../../lib/api';
+  import { formatLoadError, type LoadErrorInfo } from '../../lib/loadstate';
   import { ago } from '../../lib/format';
   import { LEVEL_LABEL, LEVELS, ROLE_HINT, ROLE_LABEL, ROLES } from '../../lib/permissions';
   import { saveControl } from '../../lib/control';
@@ -13,6 +14,7 @@
   import type { Account, Level, Member, Role } from '../../lib/types';
   import EmptyState from '../EmptyState.svelte';
   import Icon from '../Icon.svelte';
+  import LoadError from '../LoadError.svelte';
   import MemberAccess from './MemberAccess.svelte';
 
   const HANDLE_PATTERN = '[a-z][a-z0-9_\\-]{1,31}';
@@ -25,6 +27,7 @@
   ];
 
   let members = $state<Member[] | null>(null);
+  let loadError = $state<LoadErrorInfo | null>(null);
   let tab = $state<Tab>('all');
   let q = $state('');
   let accessFor = $state<string | null>(null);
@@ -60,11 +63,13 @@
   const allLists = $derived(board.sections.flatMap((s) => board.listsOf(s.id).map((l) => ({ ...l, section: s.name }))));
 
   async function load() {
+    loadError = null;
     try {
       members = await get<Member[]>('/members');
     } catch (e) {
-      members = [];
-      board.flash(e instanceof Error ? e.message : String(e));
+      if (e instanceof ApiError && e.status === 401) return;
+      if (members === null) loadError = formatLoadError(e);
+      else board.loadFailed('load members', e);
     }
   }
   $effect(() => {
@@ -257,7 +262,14 @@
     <input class="members-search" type="search" bind:value={q} placeholder="Find someone" aria-label="Find someone" />
   </div>
 
-  {#if members === null}
+  {#if members === null && loadError}
+    <LoadError
+      title="Could not load members"
+      reason={loadError.message}
+      offline={loadError.kind === 'offline'}
+      onretry={() => void load()}
+    />
+  {:else if members === null}
     <p class="muted pad-row">Loading…</p>
   {:else if !shown.length}
     <EmptyState icon="users" title={q ? 'Nobody matches' : 'Nobody here yet'} hint={q ? 'Try another name.' : 'Invite a person, or connect an agent from the Agents page.'} />
