@@ -55,6 +55,18 @@ export function stageLabel(stage?: string | null): string {
   return STAGE_LABELS[stage] ?? 'Updating…';
 }
 
+export function targetSummary(status: UpdateStatus | null): string {
+  if (!status) return '';
+  if (status.channel === 'main') {
+    const delta =
+      typeof status.commits_behind === 'number' && status.commits_behind > 0
+        ? ` (${status.commits_behind} commit${status.commits_behind === 1 ? '' : 's'} behind main)`
+        : '';
+    return `main · ${status.latest_version ?? 'latest'}${delta}`;
+  }
+  return status.latest_version ?? 'latest release';
+}
+
 class UpdatesStore {
   status = $state<UpdateStatus | null>(null);
   loading = $state(false);
