@@ -126,12 +126,13 @@
         aria-describedby="guest-handle-hint"
         bind:value={handle}
         required
-        pattern="[a-z][a-z0-9_-]*"
-        title="Start with a lowercase letter, then use lowercase letters, numbers, hyphens, or underscores."
-        maxlength="40"
+        pattern="[a-z][a-z0-9_-]+"
+        title="2 to 32 characters: start with a lowercase letter, then use lowercase letters, numbers, hyphens, or underscores."
+        minlength="2"
+        maxlength="32"
         placeholder="guest"
       />
-      <span id="guest-handle-hint" class="muted small">Lowercase letters, numbers, hyphens, or underscores (start with a letter).</span>
+      <span id="guest-handle-hint" class="muted small">2–32 characters: lowercase letters, numbers, hyphens, or underscores (start with a letter).</span>
     </label>
     <button class="primary" disabled={busy || !isPrivate}>Create invitation link</button>
   </form>

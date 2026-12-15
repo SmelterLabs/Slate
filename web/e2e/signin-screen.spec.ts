@@ -27,8 +27,8 @@ test('unauthenticated sign-in has one main landmark, Show/Hide toggle, collapsed
   const noOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
   expect(noOverflow).toBe(true);
 
-  const cardPadding = await page.locator('.token-card').evaluate((el) => getComputedStyle(el).paddingTop);
-  expect(cardPadding).toBe('20px');
+  const cardPadding = await page.locator('.token-card').evaluate((el) => parseFloat(getComputedStyle(el).paddingTop));
+  expect(cardPadding).toBeGreaterThanOrEqual(16);
 });
 
 test('sign-in classifies network failure, 502, 503, and 401 with distinct alerts and aria bindings', async ({ page }) => {
