@@ -595,7 +595,7 @@ input.switch:checked::after {
 }
 
 /* Narrow screens: same pieces, stacked. */
-@media (max-width: 760px) {
+@media (max-width: 700px) {
   .members-page .work-head .inline {
     flex-wrap: wrap;
   }

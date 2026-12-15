@@ -406,7 +406,7 @@
   .nd-group h3 span {
     color: var(--muted);
   }
-  @media (max-width: 760px) {
+  @media (max-width: 720px) {
     .nd-legend {
       display: none;
     }

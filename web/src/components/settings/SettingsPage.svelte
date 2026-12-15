@@ -220,7 +220,7 @@
   .set-page {
     max-width: 780px;
   }
-  @media (max-width: 1024px) {
+  @media (max-width: 860px) {
     .settings-shell {
       grid-template-columns: minmax(0, 1fr);
     }

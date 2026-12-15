@@ -123,5 +123,5 @@
   label { display: grid; flex: 1 1 150px; gap: 4px; font-size: 12px; min-width: 0; }
   input { width: 100%; box-sizing: border-box; }
   details { margin-top: 12px; }
-  @media (max-width: 760px) { .project-grid { grid-template-columns: 1fr; gap: 4px; } .project-home { margin: 0 8px 12px; } }
+  @media (max-width: 720px) { .project-grid { grid-template-columns: 1fr; gap: 4px; } .project-home { margin: 0 8px 12px; } }
 </style>

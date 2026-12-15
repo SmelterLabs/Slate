@@ -1,6 +1,7 @@
 <script lang="ts">
   // Pre-update confirmation and progress dialog (owners and admins only). Mounted once at the
   // App.svelte root so both the mobile topbar icon and desktop pill open the same visible dialog.
+  import { onDestroy } from 'svelte';
   import { copyText } from '../lib/clipboard';
   import { trapFocus } from '../lib/focustrap';
   import { board } from '../lib/store.svelte';
@@ -8,15 +9,24 @@
   import Icon from './Icon.svelte';
 
   let copied = $state(false);
+  let copiedTimer: ReturnType<typeof setTimeout> | null = null;
   const s = $derived(updates.status);
   const summary = $derived(targetSummary(s));
+
+  onDestroy(() => {
+    if (copiedTimer) clearTimeout(copiedTimer);
+  });
 
   async function copyCommand() {
     const cmd = s?.manual_command;
     if (!cmd) return;
     if (await copyText(cmd)) {
       copied = true;
-      setTimeout(() => (copied = false), 2000);
+      if (copiedTimer) clearTimeout(copiedTimer);
+      copiedTimer = setTimeout(() => {
+        copied = false;
+        copiedTimer = null;
+      }, 2000);
     } else {
       board.flash('Could not copy command.');
     }

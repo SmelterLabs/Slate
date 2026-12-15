@@ -182,7 +182,7 @@
   .nb-pop :global(.nd-row.has-opts .nd-title) {
     white-space: normal;
   }
-  @media (max-width: 760px) {
+  @media (max-width: 720px) {
     /* the phone has the top bar's pill */
     .nb-float {
       display: none;

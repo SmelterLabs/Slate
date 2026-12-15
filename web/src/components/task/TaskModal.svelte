@@ -1519,7 +1519,7 @@
   }
 
   /* Shared by the task window's sections (subtasks, checklists, attachments). */
-  @media (max-width: 1024px) {
+  @media (max-width: 1000px) {
     .fields {
       grid-template-columns: 1fr;
     }
