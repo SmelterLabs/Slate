@@ -101,9 +101,7 @@ class TaskWindow {
 
   /** Dismiss an agent's "Ready for review" or blocked flag: an `idle` report by you, no comment. */
   async clearAgentFlag(itemId: string): Promise<boolean> {
-    return (
-      (await this.#write(() => post(`/items/${itemId}/report`, { state: 'idle', comment: false }))) !== null
-    );
+    return board.clearAgentFlag(itemId);
   }
 
   /** Whether an answer POST is currently in flight for `id`. */

@@ -7,7 +7,7 @@
   import { board } from '../../lib/store.svelte';
   import Icon from '../Icon.svelte';
 
-  let { itemId, listId = null, approval }: { itemId: string; listId?: string | null; approval: LiveApproval } = $props();
+  let { itemId, listId, approval }: { itemId: string; listId: string | null; approval: LiveApproval } = $props();
 
   let submission = $state<{ itemId: string; requestId: string; choice: ApprovalChoice } | null>(null);
   const submitting = $derived(
@@ -17,10 +17,7 @@
   );
   const decided = $derived(approval.decided ?? null);
   const busy = $derived(submitting !== null || decided !== null);
-  const effectiveListId = $derived(
-    listId ?? (board.detail?.id === itemId ? board.detail.list_id : board.items?.[itemId]?.list_id) ?? null,
-  );
-  const canDecide = $derived(canDecideApproval(board.me, effectiveListId));
+  const canDecide = $derived(canDecideApproval(board.me, listId));
   const allowSession = $derived(approval.choices.includes('session'));
 
   async function pick(choice: ApprovalChoice) {
@@ -94,7 +91,7 @@
         </button>
       </div>
     {:else}
-      <p class="approval-readonly" data-approval-readonly>Waiting for a workspace member to approve</p>
+      <p class="approval-readonly" data-approval-readonly>Waiting for someone who can approve</p>
     {/if}
   {/if}
 </div>

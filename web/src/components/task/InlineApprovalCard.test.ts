@@ -52,6 +52,7 @@ function mountReactive(itemId: string, approval: LiveApproval) {
       get itemId() {
         return box.get('itemId') as string;
       },
+      listId: 'L1',
       get approval() {
         return box.get('approval') as LiveApproval;
       },
@@ -151,7 +152,7 @@ describe('InlineApprovalCard', () => {
       const app = mount(InlineApprovalCard, { target, props: { itemId: 'I1', listId: 'L1', approval: baseApproval } });
       expect(target.querySelector('button')).toBeNull();
       expect(target.querySelector('[data-approval-readonly]')?.textContent?.trim()).toBe(
-        'Waiting for a workspace member to approve',
+        'Waiting for someone who can approve',
       );
       await unmount(app);
     }

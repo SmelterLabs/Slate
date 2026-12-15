@@ -104,10 +104,14 @@ export class BoardLoad extends BoardViews {
     // in a brand-new project with no assigned tasks or previous messages.
     for (const { account } of agents.roster) known[account.id] ??= account;
     for (const participants of this.#projectParticipants.values()) {
-      for (const a of participants) known[a.id] = { ...known[a.id], ...a };
+      for (const a of participants) {
+        known[a.id] = known[a.id] ? { ...known[a.id], ...(a.role ? { role: a.role } : {}) } : { ...a };
+      }
     }
     for (const previous of Object.values(this.sectionAgents)) {
-      for (const a of previous) known[a.id] = { ...known[a.id], ...a };
+      for (const a of previous) {
+        known[a.id] = known[a.id] ? { ...known[a.id], ...(a.role ? { role: a.role } : {}) } : { ...a };
+      }
     }
     for (const i of Object.values(this.items)) for (const a of i.assignees) known[a.id] ??= a;
     this.accounts = known;
@@ -143,7 +147,11 @@ export class BoardLoad extends BoardViews {
           const p = await get<{ participants: Account[] }>(`/sections/${s.id}/project`);
           if (gen !== this.#accountsGen) return;
           this.#projectParticipants.set(s.id, p.participants);
-          for (const a of p.participants) this.accounts[a.id] = { ...this.accounts[a.id], ...a };
+          for (const a of p.participants) {
+            this.accounts[a.id] = this.accounts[a.id]
+              ? { ...this.accounts[a.id], ...(a.role ? { role: a.role } : {}) }
+              : { ...a };
+          }
           this.sectionAgents[s.id] = p.participants.filter((a) => a.kind === 'agent');
         } catch (e) {
           if (gen !== this.#accountsGen) return;
