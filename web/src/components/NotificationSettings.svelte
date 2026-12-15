@@ -22,7 +22,6 @@
     type PushState,
   } from '../lib/push';
   import { digestText, hourLabel, whenText, type DigestCounts, type Reminder } from '../lib/reminders';
-  import { WEEKDAYS } from '../lib/sweep';
   import { board } from '../lib/store.svelte';
   import { ago } from '../lib/format';
   import Icon from './Icon.svelte';
@@ -33,7 +32,8 @@
   let upcoming = $state<Reminder[]>([]);
   let digest = $state<{ counts: DigestCounts } | null>(null);
   let busy = $state(false);
-  let note = $state<string | null>(null);
+  let pushError = $state<string | null>(null);
+  let emailError = $state<string | null>(null);
   /** After a delivered test: where to look if nothing showed (the OS's own switch). */
   let sent = $state<string | null>(null);
 
@@ -45,8 +45,6 @@
   const digestHour = $derived(board.prefs.digest_hour ?? 7);
   const quietHours = $derived(board.prefs.quiet_hours ?? null);
   const escalateAfter = $derived(board.prefs.escalate_after_minutes ?? 120);
-  const leadDays = $derived(board.prefs.lead_days ?? 14);
-  const sweepWeekday = $derived(board.prefs.sweep_weekday ?? 4);
   const AUTO_WATCH: { key: 'created' | 'assigned' | 'commented'; label: string }[] = [
     { key: 'created', label: 'Tasks I create' },
     { key: 'assigned', label: 'Tasks I am assigned' },
@@ -87,12 +85,12 @@
 
   async function run(fn: () => Promise<unknown>, done?: string) {
     busy = true;
-    note = null;
+    pushError = null;
     try {
       await fn();
       if (done) board.flash(done);
     } catch (e) {
-      note = e instanceof Error ? e.message : String(e);
+      pushError = e instanceof Error ? e.message : String(e);
     } finally {
       busy = false;
       await refresh();
@@ -129,21 +127,31 @@
   }
 
   async function saveMailTo(value: string) {
-    note = null;
+    emailError = null;
     const v = value.trim();
     if (v && !/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(v)) {
-      note = 'That does not look like an email address';
+      emailError = 'That does not look like an email address.';
       return;
     }
-    await board.setPrefs({ email_to: v || null });
+    try {
+      await board.setPrefs({ email_to: v || null });
+    } catch (e) {
+      emailError = e instanceof Error ? e.message : String(e);
+    }
   }
 
   async function mailTest() {
-    await run(async () => {
+    busy = true;
+    emailError = null;
+    try {
       const out = await testEmail();
       if (!out.ok) throw new Error(out.error ?? 'The email could not be sent');
       board.flash(`Test email sent to ${mailTo}`);
-    });
+    } catch (e) {
+      emailError = e instanceof Error ? e.message : String(e);
+    } finally {
+      busy = false;
+    }
   }
 
   function saveQuietTime(key: 'from' | 'to', field: HTMLInputElement) {
@@ -178,7 +186,7 @@
         >
       {/if}
     </div>
-    {#if note}<p class="ns-error" role="alert">{note}</p>{/if}
+    {#if pushError}<p class="ns-error" role="alert">{pushError}</p>{/if}
     {#if sent}<p class="ns-sent muted small" data-sent>{sent}</p>{/if}
     {#if devices.length}
       <ul class="ns-devices" aria-label="Devices">
@@ -252,11 +260,16 @@
             type="email"
             placeholder="you@example.com"
             value={mailTo}
+            class:invalid={!!emailError}
+            aria-invalid={emailError ? 'true' : undefined}
+            aria-describedby={emailError ? 'ns-email-error' : undefined}
+            oninput={() => (emailError = null)}
             onchange={(e) => void saveMailTo(e.currentTarget.value)}
           />
         </label>
         <button class="secondary" disabled={busy || !mailTo} onclick={() => void mailTest()}>Send a test email</button>
       </div>
+      {#if emailError}<p id="ns-email-error" class="ns-error" role="alert">{emailError}</p>{/if}
     {/if}
   </section>
 
@@ -342,39 +355,6 @@
       </select>
     </div>
     {#if digest}<p class="muted small">Today it says: {digestText(digest.counts)}. Nothing is sent on an empty day.</p>{/if}
-  </section>
-
-  <section class="ns-block" aria-label="Planning and weekly sweep">
-    <h3><Icon name="calendar" size={15} /> Planning</h3>
-    <div class="inline ns-plan">
-      <label class="inline">
-        <span>Hide cards due more than</span>
-        <input
-          type="number"
-          aria-label="Hide cards due more than N days away"
-          min="0"
-          step="1"
-          required
-          value={leadDays}
-          onchange={(e) => {
-            const f = e.currentTarget;
-            if (f.checkValidity()) void board.setPrefs({ lead_days: f.valueAsNumber });
-            else f.value = String(leadDays);
-          }}
-        />
-        <span class="muted small">days away (0 turns off)</span>
-      </label>
-      <label class="inline">
-        <span>Weekly sweep day</span>
-        <select
-          aria-label="Weekly sweep day"
-          value={sweepWeekday}
-          onchange={(e) => void board.setPrefs({ sweep_weekday: Number(e.currentTarget.value) })}
-        >
-          {#each WEEKDAYS as day, i (day)}<option value={i}>{day}</option>{/each}
-        </select>
-      </label>
-    </div>
   </section>
 
   <section class="ns-block" aria-label="Upcoming reminders">
@@ -489,6 +469,9 @@
   }
   .ns-email input[type='email'] {
     min-width: 220px;
+  }
+  .ns-email input[type='email'].invalid {
+    border-color: var(--danger);
   }
   .ns-quiet {
     gap: 8px;

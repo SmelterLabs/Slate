@@ -66,27 +66,61 @@ export function pageOf(hash: string): Page | null {
 
 /** The categories of the Settings page, in the order its list shows them. */
 export const SETTINGS_CATEGORIES = [
-  'appearance',
+  'preferences',
   'notifications',
   'shortcuts',
   'account',
   'tags',
-  'workspace',
   'ai',
-  'agents',
   'members',
-  'health',
-  'updates',
+  'system',
   'audit',
 ] as const;
 export type SettingsCategory = (typeof SETTINGS_CATEGORIES)[number];
 
-/** The category `#/settings/<category>` names (Appearance when it names none or an unknown
- * one); `#/members`, `#/health` and `#/audit` are their own categories. */
+export type SettingsSubTab = 'creation' | 'rules' | 'health' | 'updates';
+
+const SETTINGS_CATEGORY_ALIASES: Record<string, SettingsCategory> = {
+  appearance: 'preferences',
+  workspace: 'ai',
+  agents: 'ai',
+  'ai-agents': 'ai',
+  health: 'system',
+  updates: 'system',
+  'audit-log': 'audit',
+};
+
+/** The category `#/settings/<category>` names (Preferences when it names none or an unknown
+ * one); `#/members`, `#/health`, `#/audit` and legacy category paths map to their consolidated
+ * category. */
 export function settingsCategoryOf(hash: string): SettingsCategory {
   const path = hash.replace(/^#/, '').split('?')[0];
   const named = (/^\/(members|health|audit)\/?$/.exec(path) ?? /^\/settings\/([^/]+)/.exec(path))?.[1];
-  return SETTINGS_CATEGORIES.find((c) => c === named) ?? 'appearance';
+  if (!named) return 'preferences';
+  const canonical = SETTINGS_CATEGORY_ALIASES[named] ?? named;
+  return SETTINGS_CATEGORIES.find((c) => c === canonical) ?? 'preferences';
+}
+
+/** The sub-tab for categories with sub-tabs (`ai`: creation|rules, `system`: health|updates),
+ * read from `?tab=` or inferred from legacy routes like `#/settings/agents` and `#/settings/updates`. */
+export function settingsTabOf(hash: string): SettingsSubTab | null {
+  const [rawPath, rawQuery = ''] = hash.replace(/^#/, '').split('?');
+  const category = settingsCategoryOf(hash);
+  const tab = new URLSearchParams(rawQuery).get('tab');
+  const named = (/^\/(members|health|audit)\/?$/.exec(rawPath) ?? /^\/settings\/([^/]+)/.exec(rawPath))?.[1];
+  if (category === 'ai') {
+    if (tab === 'rules' || tab === 'agents') return 'rules';
+    if (tab === 'creation' || tab === 'task-creation') return 'creation';
+    if (named === 'agents') return 'rules';
+    return 'creation';
+  }
+  if (category === 'system') {
+    if (tab === 'updates') return 'updates';
+    if (tab === 'health') return 'health';
+    if (named === 'updates') return 'updates';
+    return 'health';
+  }
+  return null;
 }
 
 /** The page id in `#/docs/<id>`, or null for `#/docs`. */

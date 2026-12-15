@@ -9,6 +9,11 @@
   --h-fail: var(--danger);
   --h-off: var(--faint);
 }
+.health-embedded {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
 .health-dot {
   flex: none;
   width: 9px;

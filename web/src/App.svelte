@@ -1,7 +1,7 @@
 <script lang="ts">
   import { workspaceFormatter } from './lib/timezone';
   import { flushSync, untrack } from 'svelte';
-  import { docOf, isKiosk, pageOf, parseRoute, settingsCategoryOf, type Page } from './lib/route';
+  import { docOf, isKiosk, pageOf, parseRoute, settingsCategoryOf, settingsTabOf, type Page } from './lib/route';
   import { docs } from './lib/docs.svelte';
   import { inbox } from './lib/inbox.svelte';
   import { chat } from './lib/chat.svelte';
@@ -49,6 +49,7 @@
   const kiosk = isKiosk(location.search, location.hash);
   let docId = $state<string | null>(docOf(location.hash));
   let settingsCategory = $state(settingsCategoryOf(location.hash));
+  let settingsTab = $state(settingsTabOf(location.hash));
   let chatChannel = $state<string | null>(chatChannelOf(location.hash));
   let chatThread = $state<string | null>(threadOf(location.hash));
   /** A list or section on its Channel tab (`#/list/<id>/chat`). */
@@ -70,6 +71,7 @@
     navOpen = false;
     docId = docOf(location.hash);
     settingsCategory = settingsCategoryOf(location.hash);
+    settingsTab = settingsTabOf(location.hash);
     chatChannel = chatChannelOf(location.hash);
     chatThread = threadOf(location.hash);
     scopeChat = r.chat ?? false;
@@ -470,7 +472,7 @@
         {#if ArchivePage}<ArchivePage />{:else}<PageLoad page={pages.archive} />{/if}
       {:else if (page === 'settings' || page === 'members' || page === 'audit' || page === 'health') && !kiosk}
         {@const SettingsPage = pages.settings.component}
-        {#if SettingsPage}<SettingsPage category={settingsCategory} />{:else}<PageLoad page={pages.settings} />{/if}
+        {#if SettingsPage}<SettingsPage category={settingsCategory} tab={settingsTab} />{:else}<PageLoad page={pages.settings} />{/if}
       {:else if page === 'chat' && !kiosk}
         {@const ChatPage = pages.chat.component}
         {#if ChatPage}<ChatPage channelKey={chatChannel} threadId={chatThread} />{:else}<PageLoad page={pages.chat} />{/if}

@@ -187,7 +187,6 @@
       <p class="muted">People and agents, what role they hold, and what they can reach.</p>
     </div>
     <div class="inline">
-      <a class="secondary btn-like" href="#/audit"><Icon name="history" size={14} /> Audit log</a>
       <a class="secondary btn-like" href="#/agents"><Icon name="robot" size={14} /> Add my agent</a>
       <button class="primary" onclick={() => (inviting = !inviting)} aria-expanded={inviting}
         ><Icon name="plus" size={14} /> Invite</button

@@ -1,11 +1,12 @@
 <script lang="ts">
   // Settings (`#/settings[/<category>]`, opened from the gear at the foot of the sidebar): one
   // page for everything that is a setting, with its categories listed on the left. "You" is the
-  // signed-in person's own (appearance, notifications, shortcuts, account); "Workspace" is
-  // shared (tags, the default filing list, AI task creation, agent rules, members, health, the
-  // audit log), and shows an owner or admin the parts only they may change. `#/members`,
-  // `#/health` and `#/audit` open here as their category.
-  import type { SettingsCategory } from '../../lib/route';
+  // signed-in person's own (preferences, notifications, shortcuts, account); "Workspace" is
+  // shared (tags, AI & agents, members, system, audit log), and shows an owner or admin the
+  // parts only they may change. Legacy routes (`#/settings/appearance`, `#/settings/workspace`,
+  // `#/settings/agents`, `#/settings/updates`, `#/members`, `#/health`, `#/audit`) open their
+  // matching category and sub-tab.
+  import type { SettingsCategory, SettingsSubTab } from '../../lib/route';
   import { pages, type LazyPage } from '../../lib/lazy.svelte';
   import { board } from '../../lib/store.svelte';
   import EmptyState from '../EmptyState.svelte';
@@ -20,7 +21,7 @@
   import Appearance from './Appearance.svelte';
   import UpdatesSettings from './UpdatesSettings.svelte';
 
-  let { category }: { category: SettingsCategory } = $props();
+  let { category, tab = null }: { category: SettingsCategory; tab?: SettingsSubTab | null } = $props();
 
   interface Entry {
     key: SettingsCategory;
@@ -33,7 +34,7 @@
     {
       label: 'You',
       entries: [
-        { key: 'appearance', name: 'Appearance', icon: 'sun' },
+        { key: 'preferences', name: 'Preferences', icon: 'sun' },
         { key: 'notifications', name: 'Notifications', icon: 'bell' },
         { key: 'shortcuts', name: 'Shortcuts', icon: 'keyboard' },
         { key: 'account', name: 'Account', icon: 'user' },
@@ -43,12 +44,9 @@
       label: 'Workspace',
       entries: [
         { key: 'tags', name: 'Tags', icon: 'tag' },
-        { key: 'workspace', name: 'General', icon: 'layers', admin: true },
-        { key: 'ai', name: 'AI task creation', icon: 'sparkle', admin: true },
-        { key: 'agents', name: 'Agent rules', icon: 'robot', admin: true },
+        { key: 'ai', name: 'AI & agents', icon: 'sparkle', admin: true },
         { key: 'members', name: 'Members', icon: 'users', admin: true },
-        { key: 'health', name: 'Health', icon: 'pulse', admin: true },
-        { key: 'updates', name: 'Updates', icon: 'download', admin: true },
+        { key: 'system', name: 'System', icon: 'pulse', admin: true },
         { key: 'audit', name: 'Audit log', icon: 'history' },
       ],
     },
@@ -62,10 +60,11 @@
     notifications: pages.notifications,
     tags: pages.tags,
     members: pages.members,
-    health: pages.health,
     audit: pages.audit,
   };
   const page = $derived(lazy[category]);
+  const aiTab = $derived<'creation' | 'rules'>(tab === 'rules' ? 'rules' : 'creation');
+  const systemTab = $derived<'health' | 'updates'>(tab === 'updates' ? 'updates' : 'health');
 </script>
 
 <div class="settings-shell">
@@ -99,7 +98,7 @@
   </nav>
 
   <div class="set-content">
-    {#if entry.admin && !board.canManage && category !== 'health'}
+    {#if entry.admin && !board.canManage}
       <EmptyState
         icon="lock"
         title="Owners and admins only"
@@ -110,7 +109,7 @@
     {:else if page}
       {@const Page = page.component}
       {#if Page}<Page />{:else}<PageLoad {page} />{/if}
-    {:else if category === 'appearance'}
+    {:else if category === 'preferences'}
       <Appearance />
     {:else if category === 'account'}
       <Account />
@@ -124,34 +123,75 @@
         </header>
         <Shortcuts />
       </section>
-    {:else}
-      <section class="work-page set-page" aria-label={entry.name}>
+    {:else if category === 'ai'}
+      <section class="work-page set-page" aria-label="AI & agents">
         <header class="work-head">
           <div>
-            <h1>{entry.name}</h1>
-            <p class="muted">
-              {#if category === 'workspace'}
-                Defaults for everyone in this workspace.
-                {#if board.me?.timezone}Workspace time is <code>{board.me.timezone}</code>, set on the server.{/if}
-              {:else if category === 'ai'}
-                The model that turns a sentence typed into quick add into a filed task.
-              {:else if category === 'updates'}
-                Choose whether Slate tracks stable releases or the main branch, and apply updates.
-              {:else}
-                What agents may do here, and when their finished work needs a person.
-              {/if}
-            </p>
+            <h1>AI &amp; agents</h1>
+            <p class="muted">Default filing list, AI task creation, and what agents may do in this workspace.</p>
           </div>
         </header>
-        {#if category === 'workspace'}
+        <div class="inbox-tabs" role="tablist" aria-label="AI & agents sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={aiTab === 'creation'}
+            class:active={aiTab === 'creation'}
+            onclick={() => (location.hash = '#/settings/ai')}
+          >
+            <Icon name="sparkle" size={14} /> Task creation
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={aiTab === 'rules'}
+            class:active={aiTab === 'rules'}
+            onclick={() => (location.hash = '#/settings/ai?tab=rules')}
+          >
+            <Icon name="robot" size={14} /> Agent rules
+          </button>
+        </div>
+        {#if aiTab === 'creation'}
           <InboxSetting />
-        {:else if category === 'ai'}
           <AiSettings />
-        {:else if category === 'updates'}
-          <UpdatesSettings />
         {:else}
           <AgentDoneSetting />
           <AgentRules />
+        {/if}
+      </section>
+    {:else if category === 'system'}
+      <section class="work-page" class:set-page={systemTab === 'updates'} aria-label="System">
+        <header class="work-head">
+          <div>
+            <h1>System</h1>
+            <p class="muted">Server health, background jobs, and Slate updates.</p>
+          </div>
+        </header>
+        <div class="inbox-tabs" role="tablist" aria-label="System sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={systemTab === 'health'}
+            class:active={systemTab === 'health'}
+            onclick={() => (location.hash = '#/settings/system')}
+          >
+            <Icon name="pulse" size={14} /> Health
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={systemTab === 'updates'}
+            class:active={systemTab === 'updates'}
+            onclick={() => (location.hash = '#/settings/system?tab=updates')}
+          >
+            <Icon name="download" size={14} /> Updates
+          </button>
+        </div>
+        {#if systemTab === 'health'}
+          {@const HealthPage = pages.health.component}
+          {#if HealthPage}<HealthPage embedded />{:else}<PageLoad page={pages.health} />{/if}
+        {:else}
+          <UpdatesSettings />
         {/if}
       </section>
     {/if}

@@ -76,9 +76,9 @@ test('folded columns and the theme follow the account to another device', async 
 test('the Quiet glass style is picked in Settings and follows the account to another device', async ({ page, browser }) => {
   await labBoard(page);
   await expect(page.locator('html')).not.toHaveAttribute('data-style', /.+/);
-  // From the board: the gear at the foot of the sidebar, then Appearance (where Settings opens).
+  // From the board: the gear at the foot of the sidebar, then Preferences (where Settings opens).
   await page.locator('.nav-foot').getByRole('link', { name: 'Settings' }).click();
-  await expect(page.getByRole('heading', { name: 'Appearance', level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Preferences', level: 1 })).toBeVisible();
   const style = page.getByRole('group', { name: 'Style' });
   await style.getByRole('button', { name: 'Quiet glass' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-style', 'glass');

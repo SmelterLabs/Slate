@@ -234,3 +234,48 @@ describe('this device', () => {
     }
   });
 });
+
+describe('email errors', () => {
+  it('renders invalid email and test-send errors inline below Email me at, not in Phone and desktop', async () => {
+    board.me = {
+      account: { id: 'P1', handle: 'alex', display_name: 'Alex', kind: 'person' },
+      token_id: 'T1',
+      scopes: ['write'],
+      email: true,
+      prefs: { email_to: 'alex@example.com' },
+    };
+    post.mockResolvedValue({ ok: false, error: 'SMTP server rejected the recipient' });
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(NotificationSettings, { target });
+
+    try {
+      const deviceSection = target.querySelector('section[aria-label="This device"]')!;
+      const tellSection = target.querySelector('section[aria-label="Tell me when"]')!;
+      const emailInput = tellSection.querySelector<HTMLInputElement>('input[type="email"]')!;
+      const testBtn = [...tellSection.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Send a test email')!;
+
+      // Invalid email shows inline alert below Email me at.
+      emailInput.value = 'alex@invalid';
+      emailInput.dispatchEvent(new Event('change', { bubbles: true }));
+      await Promise.resolve();
+      flushSync();
+
+      const invalidAlert = tellSection.querySelector('[role="alert"]');
+      expect(invalidAlert?.textContent).toBe('That does not look like an email address.');
+      expect(emailInput.getAttribute('aria-invalid')).toBe('true');
+      expect(deviceSection.querySelector('[role="alert"]')).toBeNull();
+      expect(patch).not.toHaveBeenCalled();
+
+      // Failing test email shows inline alert below Email me at, not in Phone and desktop.
+      testBtn.click();
+      await vi.waitFor(() =>
+        expect(tellSection.querySelector('[role="alert"]')?.textContent).toBe('SMTP server rejected the recipient'),
+      );
+      expect(deviceSection.querySelector('[role="alert"]')).toBeNull();
+    } finally {
+      await unmount(app);
+      target.remove();
+    }
+  });
+});

@@ -26,7 +26,7 @@ test('the owner reads Slate health; an agent call that failed is listed', async 
   await signIn(page);
   await page.goto('/#/health');
   const main = page.getByRole('region', { name: 'Health' });
-  await expect(main.getByRole('heading', { name: 'Health', level: 1 })).toBeVisible();
+  await expect(main.getByRole('heading', { name: 'Health', level: 2 })).toBeVisible();
   await expect(main.getByRole('status')).toContainText(/Everything is working|something to look at|broken/);
   await expect(main.locator('[data-key="agents:errors"]')).toBeVisible();
   // The scheduler is off in the e2e server: the jobs say so instead of failing.
@@ -43,8 +43,8 @@ test('the owner reads Slate health; an agent call that failed is listed', async 
   await main.getByRole('heading', { name: /^Agents and tokens/ }).scrollIntoViewIfNeeded();
   await shot(page, 'health-desktop-agents');
 
-  // Settings lists it for an owner.
-  await expect(page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'Health', exact: true })).toHaveAttribute('aria-current', 'page');
+  // Settings lists it under System for an owner.
+  await expect(page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'System', exact: true })).toHaveAttribute('aria-current', 'page');
 });
 
 test('the palette opens Health, and a phone shows the same sections', async ({ page }) => {

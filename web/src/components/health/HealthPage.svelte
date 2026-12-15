@@ -35,6 +35,8 @@
     email: 'Email notifications',
   };
 
+  let { embedded = false }: { embedded?: boolean } = $props();
+
   let report = $state<HealthReport | null>(null);
   let error = $state<string | null>(null);
   let loading = $state(false);
@@ -76,10 +78,14 @@
   const when = (iso: string | null) => (iso ? ago(iso, board.now) : 'never');
 </script>
 
-<section class="work-page health-page" aria-label="Health">
+<section class={embedded ? 'health-page health-embedded' : 'work-page health-page'} aria-label="Health">
   <header class="work-head">
     <div>
-      <h1>Health</h1>
+      {#if embedded}
+        <h2>Health</h2>
+      {:else}
+        <h1>Health</h1>
+      {/if}
       <p class="muted">Background jobs, agent errors and slow calls, failed automations and storage, so you notice breakage before an agent does.</p>
     </div>
     <div class="inline">

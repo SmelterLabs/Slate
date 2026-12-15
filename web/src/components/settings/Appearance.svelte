@@ -1,9 +1,11 @@
 <script lang="ts">
-  // Settings → Appearance: the theme (light, dark, or follow the system) and the style (Classic
-  // or Quiet glass). Both are saved on the account, so every device shows the same. Each style
-  // is picked from a small picture of itself, drawn here in fixed colours on purpose: the
-  // picture has to show a style the board is not wearing.
+  // Settings → Preferences: theme (light, dark, or follow the system), style (Classic or
+  // Quiet glass), and board planning (future card horizon and weekly sweep day). All are saved
+  // on the account, so every device shows the same. Each style is picked from a small picture of
+  // itself, drawn here in fixed colours on purpose: the picture has to show a style the board is
+  // not wearing.
   import { board } from '../../lib/store.svelte';
+  import { WEEKDAYS } from '../../lib/sweep';
   import type { Style, Theme } from '../../lib/theme';
 
   const THEMES: [Theme, string][] = [
@@ -15,13 +17,16 @@
     { key: 'classic', name: 'Classic', about: 'Solid panels, drawn borders and bold colour chips.' },
     { key: 'glass', name: 'Quiet glass', about: 'See-through rounded panes on a softly lit page, with frosted menus.' },
   ];
+
+  const leadDays = $derived(board.prefs.lead_days ?? 14);
+  const sweepWeekday = $derived(board.prefs.sweep_weekday ?? 4);
 </script>
 
-<section class="work-page appearance" aria-label="Appearance">
+<section class="work-page appearance" aria-label="Preferences">
   <header class="work-head">
     <div>
-      <h1>Appearance</h1>
-      <p class="muted">How Slate looks for you, on every device you sign in on.</p>
+      <h1>Preferences</h1>
+      <p class="muted">How Slate looks and plans your week, on every device you sign in on.</p>
     </div>
   </header>
 
@@ -59,6 +64,39 @@
       {/each}
     </div>
   </div>
+  <div class="set-group" role="region" aria-label="Planning">
+    <h2>Planning</h2>
+    <p class="muted small">Control how far ahead future cards appear and which day your weekly sweep runs.</p>
+    <div class="plan-card">
+      <label class="inline">
+        <span>Hide cards due more than</span>
+        <input
+          type="number"
+          aria-label="Hide cards due more than N days away"
+          min="0"
+          step="1"
+          required
+          value={leadDays}
+          onchange={(e) => {
+            const f = e.currentTarget;
+            if (f.checkValidity()) void board.setPrefs({ lead_days: f.valueAsNumber });
+            else f.value = String(leadDays);
+          }}
+        />
+        <span class="muted small">days away (0 turns off)</span>
+      </label>
+      <label class="inline">
+        <span>Weekly sweep day</span>
+        <select
+          aria-label="Weekly sweep day"
+          value={sweepWeekday}
+          onchange={(e) => void board.setPrefs({ sweep_weekday: Number(e.currentTarget.value) })}
+        >
+          {#each WEEKDAYS as day, i (day)}<option value={i}>{day}</option>{/each}
+        </select>
+      </label>
+    </div>
+  </div>
 </section>
 
 <style>
@@ -79,6 +117,23 @@
   }
   .set-group p {
     margin: 0;
+  }
+  .plan-card {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--panel);
+  }
+  .plan-card label.inline {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .plan-card input[type='number'] {
+    width: 6em;
   }
   .styles {
     display: grid;

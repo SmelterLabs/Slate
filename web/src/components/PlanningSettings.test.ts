@@ -10,10 +10,11 @@ it('loads the planning defaults and saves both settings through account prefs', 
   routes.set('/me', () => ({ ...ME, prefs: saved }));
   routes.set('PATCH /me/prefs', (body) => (saved = { ...saved, ...(body as Prefs) }));
   await startLive(board);
+  const { default: Preferences } = await import('./settings/Appearance.svelte');
   const { default: NotificationSettings } = await import('./NotificationSettings.svelte');
   const target = document.createElement('div');
   document.body.appendChild(target);
-  const app = mount(NotificationSettings, { target });
+  const app = mount(Preferences, { target });
   try {
     const lead = target.querySelector<HTMLInputElement>('[aria-label="Hide cards due more than N days away"]')!;
     const sweep = target.querySelector<HTMLSelectElement>('[aria-label="Weekly sweep day"]')!;
@@ -34,6 +35,18 @@ it('loads the planning defaults and saves both settings through account prefs', 
   } finally {
     await unmount(app);
     target.remove();
+  }
+
+  // Notifications no longer hosts board planning controls.
+  const notifyTarget = document.createElement('div');
+  document.body.appendChild(notifyTarget);
+  const notifyApp = mount(NotificationSettings, { target: notifyTarget });
+  try {
+    expect(notifyTarget.querySelector('[aria-label="Hide cards due more than N days away"]')).toBeNull();
+    expect(notifyTarget.querySelector('[aria-label="Weekly sweep day"]')).toBeNull();
+  } finally {
+    await unmount(notifyApp);
+    notifyTarget.remove();
     tearDown(board);
   }
 });

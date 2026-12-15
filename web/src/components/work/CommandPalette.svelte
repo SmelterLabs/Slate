@@ -140,8 +140,9 @@
       { kind: 'action', id: 'go-agents', label: 'Go to Agents', keywords: 'bots ai connect token presence activity', run: () => go('#/agents') },
       { kind: 'action', id: 'go-members', label: 'Go to Members', keywords: 'people roles guests admins invite share permissions', run: () => go('#/members') },
       { kind: 'action', id: 'go-audit', label: 'Go to Audit log', keywords: 'history who changed log events', run: () => go('#/audit') },
-      { kind: 'action', id: 'go-health', label: 'Go to Health', keywords: 'status errors slow broken pollers latency uptime disk monitor', run: () => go('#/health') },
-      { kind: 'action', id: 'go-settings', label: 'Go to Settings', keywords: 'settings general ai model provider claude openai chatgpt gemini ollama inbox default list', run: () => go('#/settings/workspace') },
+      { kind: 'action', id: 'go-health', label: 'System: Health and updates', keywords: 'health updates status errors slow broken pollers latency uptime disk monitor version', run: () => go('#/health') },
+      { kind: 'action', id: 'go-ai', label: 'AI & agents settings', keywords: 'ai model provider claude openai chatgpt gemini ollama inbox default list agent rules', run: () => go('#/settings/ai') },
+      { kind: 'action', id: 'go-settings', label: 'Go to Settings', keywords: 'settings preferences general', run: () => go('#/settings') },
       { kind: 'action', id: 'undo', label: 'Undo last change', hint: 'Ctrl Z', keywords: 'revert back', run: () => void board.undoLast() },
       { kind: 'action', id: 'tags', label: 'Manage tags', keywords: 'rename merge colour color settings', run: () => go('#/settings/tags') },
       {
@@ -153,7 +154,7 @@
       },
       { kind: 'action', id: 'inbox-read', label: 'Mark all notifications read', keywords: 'inbox clear', run: () => void inbox.readAll() },
       { kind: 'action', id: 'shortcuts', label: 'Keyboard shortcuts', hint: '?', keywords: 'help keys', run: () => onshortcuts() },
-      { kind: 'action', id: 'appearance', label: 'Appearance: theme and style', keywords: 'settings look glass classic dark light colours colors', run: () => go('#/settings/appearance') },
+      { kind: 'action', id: 'appearance', label: 'Preferences: theme, style, and planning', keywords: 'appearance settings look glass classic dark light colours colors planning lead days sweep', run: () => go('#/settings/preferences') },
       { kind: 'action', id: 'sign-out', label: 'Sign out', keywords: 'log out logout leave account', run: () => board.logout() },
       {
         kind: 'action',
@@ -171,7 +172,7 @@
       },
       { kind: 'action', id: 'monitor', label: 'Open monitor mode', keywords: 'kiosk tv wall', run: () => window.open(`${location.pathname}?kiosk=1${location.hash}`, '_blank') },
     ];
-    const hidden = new Set(board.canManage ? [] : ['go-members', 'go-health']);
+    const hidden = new Set(board.canManage ? [] : ['go-members', 'go-health', 'go-ai']);
     for (let i = out.length - 1; i >= 0; i--) if (hidden.has(out[i].id)) out.splice(i, 1);
     if (openId && board.items[openId]) {
       const it = board.items[openId];
