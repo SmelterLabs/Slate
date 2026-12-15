@@ -126,7 +126,7 @@ def _ago(then: datetime | None, now: datetime) -> str:
 # --- pollers and engines -----------------------------------------------------------------------
 
 
-def _configured(session: Session, key: str) -> str | None:
+def _configured(key: str) -> str | None:
     """Why a poller has nothing to do, or None when it is set up."""
     if not settings.scheduler_enabled:
         return "the scheduler is off (SLATE_SCHEDULER_ENABLED=false)"
@@ -135,14 +135,14 @@ def _configured(session: Session, key: str) -> str | None:
     return None
 
 
-def _pollers(session: Session, now: datetime, uptime: float) -> list[dict[str, Any]]:
+def _pollers(now: datetime, uptime: float) -> list[dict[str, Any]]:
     states = monitor.pollers.snapshot()
     keys = list(POLLERS) + [k for k in states if k not in POLLERS]
     out = []
     for key in keys:
         label, every = POLLERS.get(key, (key, timedelta(minutes=1)))
         s = states.get(key) or monitor.Poller(key).view()
-        off = _configured(session, key)
+        off = _configured(key)
         overdue = max(every * 3, timedelta(minutes=5))
         running = s["running_since"]
         if running is not None and now - running > STUCK_AFTER:
@@ -538,7 +538,7 @@ def report(
         "slow_ms": settings.health_slow_ms,
         "alert_after": settings.health_alert_after,
         "scheduler": _scheduler(now),
-        "pollers": _pollers(session, now, uptime),
+        "pollers": _pollers(now, uptime),
         "engines": _engines(),
         "agents": _agents(session),
         "latency": {
@@ -604,7 +604,6 @@ def record_change(
     key: str,
     change: str,
     error: str | None,
-    now: datetime,
     *,
     kind: str = "poller",
 ) -> None:

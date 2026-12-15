@@ -27,7 +27,6 @@ from typing import Any
 
 from slate import db as slate_db
 from slate import monitor
-from slate.models import utcnow
 from slate.service.bus import bus
 
 log = logging.getLogger(__name__)
@@ -46,7 +45,7 @@ def _alert(name: str, change: str, error: str | None) -> None:
 
     with slate_db.SessionLocal() as session:
         try:
-            health.record_change(session, name, change, error, utcnow(), kind="engine")
+            health.record_change(session, name, change, error, kind="engine")
         except Exception:
             log.exception("recording %s for engine %s failed", change, name)
 

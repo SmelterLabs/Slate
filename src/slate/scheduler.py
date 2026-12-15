@@ -116,7 +116,7 @@ def tick(now: datetime | None = None) -> datetime:
         if change:
             with db.SessionLocal() as session:
                 try:
-                    health.record_change(session, key, change, error, now)
+                    health.record_change(session, key, change, error)
                 except Exception:
                     log.exception("recording %s for %s failed", change, key)
     last_tick_at = now

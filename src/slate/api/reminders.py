@@ -234,7 +234,7 @@ def push_test(auth: WriteAuth, session: DbSession) -> list[dict]:
 
 
 @router.post("/email/test", response_model=EmailTestOut)
-def email_test(auth: WriteAuth, session: DbSession) -> EmailTestOut:
+def email_test(auth: WriteAuth) -> EmailTestOut:
     """Email yourself a test notification now, to the address in your prefs (`email_to`)."""
     if not mailer.enabled():
         raise Unavailable("email is off: the server has no SLATE_SMTP_HOST and SLATE_SMTP_FROM")

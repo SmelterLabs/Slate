@@ -43,7 +43,7 @@ class AuditFilter:
     q: str | None = None  # text in the item title or session_ref
 
 
-def _query(session: Session, f: AuditFilter) -> Any:
+def _query(f: AuditFilter) -> Any:
     q = select(Event)
     if f.actor:
         ref = f.actor.strip()
@@ -232,7 +232,7 @@ def page(
 ) -> dict[str, Any]:
     """One page, newest first. Pass `next_before` back as `before` for the next (older) page."""
     limit = max(1, min(limit, MAX_PAGE))
-    q = _query(session, f)
+    q = _query(f)
     if before:
         q = q.where(Event.id < before)
     events = list(session.scalars(q.order_by(Event.id.desc()).limit(limit + 1)))
