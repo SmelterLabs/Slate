@@ -42,7 +42,7 @@
   <!-- In the task window: a field that opens its own list. -->
   <div class="prio" data-priority={value ?? ''} bind:this={root}>
     <button class="value" bind:this={trigger} class:empty={!current} aria-label="Priority: {current ?? 'none'}" aria-expanded={open} onclick={() => (open = !open)}>
-      <span class="flag" style="color: var(--prio-{value ?? 'low'})"><Icon name="flag" size={15} fill={!!value} /></span>
+      <span class="flag" style="color: var(--prio-{value ?? 'low'}-ink)"><Icon name="flag" size={15} fill={!!value} /></span>
       {current ?? emptyLabel}
     </button>
     {#if open}
@@ -50,7 +50,7 @@
         {#each PRIORITIES as p (p)}
           <li role="option" aria-selected={p === value}>
             <button onclick={() => pick(p)}>
-              <span class="flag" style="color: var(--prio-{p})"><Icon name="flag" size={15} /></span>
+              <span class="flag" style="color: var(--prio-{p}-ink)"><Icon name="flag" size={15} /></span>
               {priorityLong(p)}
             </button>
           </li>

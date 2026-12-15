@@ -61,6 +61,10 @@
   --prio-high: #ff9f43;
   --prio-normal: #4c8dff;
   --prio-low: #6b7280;
+  --prio-urgent-ink: var(--prio-urgent);
+  --prio-high-ink: var(--prio-high);
+  --prio-normal-ink: var(--prio-normal);
+  --prio-low-ink: var(--muted);
   --kind-open: #8b929c;
   --kind-active: #6aa2ff;
   --kind-done: #3ecf8e;
@@ -141,6 +145,10 @@
     --success: #1f9d55;
     --warning: #c98a00;
     --chip: #f0f1f4;
+    --prio-urgent-ink: #b91c1c;
+    --prio-high-ink: #9a3412;
+    --prio-normal-ink: #1d4ed8;
+    --prio-low-ink: #525866;
     --fav-star: #e0a100;
     --inverse: #24262c;
     --inverse-text: #f4f5f7;
@@ -176,6 +184,10 @@
   --success: #1f9d55;
   --warning: #c98a00;
   --chip: #f0f1f4;
+  --prio-urgent-ink: #b91c1c;
+  --prio-high-ink: #9a3412;
+  --prio-normal-ink: #1d4ed8;
+  --prio-low-ink: #525866;
   --fav-star: #e0a100;
   --inverse: #24262c;
   --inverse-text: #f4f5f7;
@@ -412,7 +424,7 @@ kbd {
   height: 56px;
   margin-bottom: 6px;
   border-radius: 16px;
-  color: var(--accent);
+  color: var(--accent-ink);
   background: var(--accent-soft);
 }
 .empty-state h3 {

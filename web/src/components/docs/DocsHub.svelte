@@ -117,7 +117,7 @@
     gap: 6px;
   }
   .hub-need-count {
-    color: var(--accent);
+    color: var(--accent-ink);
     font-weight: 600;
   }
   .hub-add {
@@ -174,8 +174,8 @@
     align-self: center;
   }
   .hub-need-kind.ask {
-    background: var(--accent);
-    color: var(--accent-ink, #fff);
+    background: var(--accent-fill);
+    color: var(--on-accent-fill);
   }
   .hub-need-text {
     grid-column: 2;
