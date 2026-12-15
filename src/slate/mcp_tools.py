@@ -1712,7 +1712,18 @@ INBOX_ACTIONS = {
     "read": bind(
         inbox_api.mark_read, "mark entries read: event_ids, every entry for an item_id, or all"
     ),
+    "unread": bind(
+        inbox_api.mark_unread, "mark entries unread: event_ids or every active entry for an item_id"
+    ),
     "clear": bind(inbox_api.clear, "clear entries out of the inbox (same targets as read)"),
+    "restore": bind(
+        inbox_api.restore,
+        "restore cleared entries to the active inbox: event_ids, item_id, all, or cleared_through",
+    ),
+    "snooze": bind(
+        inbox_api.snooze,
+        "snooze entries until a future time (`until`), or pass `until: null` to unsnooze",
+    ),
 }
 
 SEARCH_ACTIONS = {

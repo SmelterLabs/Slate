@@ -120,6 +120,10 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 | `inbox.cleared` | Inbox entries were cleared. |
 | `inbox.escalated` | An open question or unseen person entry reached its escalation delay. |
 | `inbox.read` | Inbox entries were marked read. |
+| `inbox.restored` | Cleared inbox entries were restored to the active inbox. |
+| `inbox.snoozed` | Inbox entries were snoozed until a later time. |
+| `inbox.unread` | Inbox entries were marked unread. |
+| `inbox.unsnoozed` | Snoozed inbox entries were unsnoozed or woke when their snooze time arrived. |
 
 ## invitation
 

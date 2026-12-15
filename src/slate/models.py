@@ -702,13 +702,16 @@ class InboxState(Base):
 
 
 class InboxMark(Base):
-    """One inbox entry (an event) read or cleared by one account."""
+    """One inbox entry (an event) read, unread, snoozed, or cleared by one account."""
 
     __tablename__ = "inbox_marks"
+    __table_args__ = (Index("ix_inbox_marks_account_snoozed", "account_id", "snoozed_until"),)
 
     account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
     event_id: Mapped[str] = mapped_column(String(12), primary_key=True)
-    cleared: Mapped[bool] = mapped_column(Boolean, default=False)
+    read: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
+    cleared: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    snoozed_until: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
 
 class Automation(Base):

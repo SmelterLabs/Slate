@@ -36,6 +36,8 @@ export interface InboxEntry {
   event: SlateEvent;
   reason: Reason;
   read: boolean;
+  cleared?: boolean;
+  snoozed_until?: string | null;
   item_title: string | null;
   list_id: string | null;
   loudness?: number;
@@ -58,6 +60,39 @@ export interface InboxGroup {
   entries: InboxEntry[];
   unread: number;
   latest: string;
+  snoozedUntil?: string | null;
+}
+
+export interface SnoozePreset {
+  key: 'later' | 'tomorrow' | 'next_week';
+  label: string;
+  hint: string;
+  until: string;
+}
+
+function formatClock(d: Date): string {
+  return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+}
+
+/** One-click snooze presets relative to `now` (device local clock, sent as UTC ISO 8601). */
+export function snoozePresets(now: Date): SnoozePreset[] {
+  const later = new Date(now);
+  if (now.getHours() < 17) {
+    later.setHours(17, 0, 0, 0);
+  } else {
+    later.setTime(now.getTime() + 3 * 3_600_000);
+    later.setMinutes(0, 0, 0);
+  }
+  const tomorrow = new Date(now.getTime() + 86_400_000);
+  tomorrow.setHours(9, 0, 0, 0);
+  const monday = new Date(now);
+  monday.setDate(now.getDate() + ((8 - now.getDay()) % 7 || 7));
+  monday.setHours(9, 0, 0, 0);
+  return [
+    { key: 'later', label: 'Later today', hint: formatClock(later), until: later.toISOString() },
+    { key: 'tomorrow', label: 'Tomorrow morning', hint: '9:00 AM', until: tomorrow.toISOString() },
+    { key: 'next_week', label: 'Next week', hint: 'Mon 9:00 AM', until: monday.toISOString() },
+  ];
 }
 
 export const REASON_LABEL: Record<Reason, string> = {
@@ -139,17 +174,29 @@ export function groupEntries(entries: InboxEntry[]): InboxGroup[] {
         entries: [],
         unread: 0,
         latest: e.event.at,
+        snoozedUntil: e.snoozed_until ?? null,
       };
       groups.set(key, g);
     }
     g.entries.push(e);
     if (!e.read) g.unread++;
+    if (!g.snoozedUntil && e.snoozed_until) g.snoozedUntil = e.snoozed_until;
   }
   return [...groups.values()];
 }
 
+interface MarkResponse {
+  event_ids?: string[] | null;
+  through?: string | null;
+  previous_cleared_through?: string | null;
+  snoozed_until?: string | null;
+}
+
 class Inbox {
   entries = $state<InboxEntry[]>([]);
+  snoozed = $state<InboxEntry[]>([]);
+  cleared = $state<InboxEntry[]>([]);
+  clearedLoaded = $state(false);
   unread = $state(0);
   loaded = $state(false);
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -185,7 +232,14 @@ class Inbox {
 
   async refresh() {
     try {
-      this.entries = linkEscalations(await get<InboxEntry[]>('/inbox?limit=200'));
+      const [activeRaw, snoozedRaw, clearedRaw] = await Promise.all([
+        get<InboxEntry[]>('/inbox?limit=200'),
+        get<InboxEntry[]>('/inbox?limit=200&state=snoozed'),
+        this.clearedLoaded ? get<InboxEntry[]>('/inbox?limit=200&state=cleared') : Promise.resolve(null),
+      ]);
+      this.entries = linkEscalations(activeRaw ?? []);
+      this.snoozed = linkEscalations(snoozedRaw ?? []);
+      if (clearedRaw !== null) this.cleared = linkEscalations(clearedRaw ?? []);
       this.unread = this.entries.filter((e) => !e.read).length;
       this.loaded = true;
       // Chat entries need no marking here: the server reads them with their message
@@ -195,19 +249,41 @@ class Inbox {
     }
   }
 
-  async #mark(path: 'read' | 'clear', body: Record<string, unknown>) {
+  async loadCleared() {
+    try {
+      const rows = await get<InboxEntry[]>('/inbox?limit=200&state=cleared');
+      this.cleared = linkEscalations(rows ?? []);
+      this.clearedLoaded = true;
+    } catch (e) {
+      board.loadFailed('load cleared inbox', e);
+    }
+  }
+
+  async #mark(path: 'read' | 'clear', body: Record<string, unknown>): Promise<MarkResponse | null> {
     // Show it at once; the inbox.* event brings the server's answer.
     const ids = new Set(body.event_ids as string[] | undefined);
     const hit = (e: InboxEntry) =>
       body.all === true || ids.has(e.event.id) || (!!body.item_id && e.event.item_id === body.item_id);
-    if (path === 'clear') this.entries = this.entries.filter((e) => !hit(e));
-    else this.entries = this.entries.map((e) => (hit(e) ? { ...e, read: true } : e));
+    if (path === 'clear') {
+      const moved = this.entries.filter(hit).map((e) => ({ ...e, cleared: true, snoozed_until: null }));
+      this.entries = this.entries.filter((e) => !hit(e));
+      if (body.all !== true) {
+        this.snoozed = this.snoozed.filter((e) => !hit(e));
+      }
+      if (this.clearedLoaded && moved.length) {
+        const seen = new Set(moved.map((e) => e.event.id));
+        this.cleared = [...moved, ...this.cleared.filter((e) => !seen.has(e.event.id))];
+      }
+    } else {
+      this.entries = this.entries.map((e) => (hit(e) ? { ...e, read: true } : e));
+    }
     this.unread = this.entries.filter((e) => !e.read).length;
     try {
-      await post(`/inbox/${path}`, body);
+      return (await post<MarkResponse>(`/inbox/${path}`, body)) ?? {};
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.flash?.(e instanceof Error ? e.message : String(e));
       void this.refresh();
+      return null;
     }
   }
 
@@ -241,6 +317,17 @@ class Inbox {
     }
   }
 
+  #groupTarget(g: InboxGroup, source: InboxEntry[]) {
+    const matched = g.itemId ? source.filter((e) => cardId(e) === g.itemId) : g.entries;
+    const list = matched.length ? matched : g.entries;
+    const eventIds = list.map((e) => e.event.id);
+    const body =
+      g.itemId && !list.some((e) => e.event.item_id !== g.itemId)
+        ? { item_id: g.itemId }
+        : { event_ids: eventIds };
+    return { list, eventIds, body };
+  }
+
   #markItem(path: 'read' | 'clear', itemId: string) {
     const entries = this.entries.filter((e) => cardId(e) === itemId && (path === 'clear' || !e.read));
     if (!entries.length) return;
@@ -269,12 +356,145 @@ class Inbox {
     return this.#mark('read', { all: true });
   }
 
-  clearGroup(g: InboxGroup) {
-    return g.itemId ? this.#markItem('clear', g.itemId) : this.#mark('clear', { event_ids: g.entries.map((e) => e.event.id) });
+  async unreadGroup(g: InboxGroup) {
+    const { eventIds, body } = this.#groupTarget(g, this.entries);
+    if (!eventIds.length) return;
+    const ids = new Set(eventIds);
+    this.entries = this.entries.map((e) => (ids.has(e.event.id) ? { ...e, read: false } : e));
+    this.unread = this.entries.filter((e) => !e.read).length;
+    try {
+      await post<MarkResponse>('/inbox/unread', body);
+    } catch (e) {
+      board.flash?.(e instanceof Error ? e.message : String(e));
+      void this.refresh();
+    }
   }
 
-  clearAll() {
-    return this.#mark('clear', { all: true });
+  async snoozeGroup(g: InboxGroup, until: string, label: string) {
+    const { list, eventIds, body } = this.#groupTarget(g, this.entries);
+    if (!eventIds.length) return;
+    const ids = new Set(eventIds);
+    const moved = list.map((e) => ({ ...e, snoozed_until: until, cleared: false }));
+    this.entries = this.entries.filter((e) => !ids.has(e.event.id));
+    this.snoozed = [...moved, ...this.snoozed.filter((e) => !ids.has(e.event.id))];
+    this.unread = this.entries.filter((e) => !e.read).length;
+    try {
+      await post<MarkResponse>('/inbox/snooze', { ...body, until });
+      board.flash?.(`Snoozed '${g.title}' until ${label}`, {
+        label: 'Undo',
+        run: () => void this.unsnoozeEvents(eventIds),
+      });
+    } catch (e) {
+      board.flash?.(e instanceof Error ? e.message : String(e));
+      void this.refresh();
+    }
+  }
+
+  async unsnoozeGroup(g: InboxGroup) {
+    const { eventIds, body } = this.#groupTarget(g, this.snoozed);
+    if (!eventIds.length) return;
+    const ids = new Set(eventIds);
+    const restored = this.snoozed.filter((e) => ids.has(e.event.id)).map((e) => ({ ...e, snoozed_until: null }));
+    this.snoozed = this.snoozed.filter((e) => !ids.has(e.event.id));
+    if (restored.length) {
+      this.entries = [...restored, ...this.entries.filter((e) => !ids.has(e.event.id))];
+      this.unread = this.entries.filter((e) => !e.read).length;
+    }
+    try {
+      await post<MarkResponse>('/inbox/snooze', { ...body, until: null });
+    } catch (e) {
+      board.flash?.(e instanceof Error ? e.message : String(e));
+      void this.refresh();
+    }
+  }
+
+  async unsnoozeEvents(eventIds: string[]) {
+    if (!eventIds.length) return;
+    const ids = new Set(eventIds);
+    const restored = this.snoozed.filter((e) => ids.has(e.event.id)).map((e) => ({ ...e, snoozed_until: null }));
+    this.snoozed = this.snoozed.filter((e) => !ids.has(e.event.id));
+    if (restored.length) {
+      this.entries = [...restored, ...this.entries.filter((e) => !ids.has(e.event.id))];
+      this.unread = this.entries.filter((e) => !e.read).length;
+    }
+    try {
+      await post<MarkResponse>('/inbox/snooze', { event_ids: eventIds, until: null });
+      void this.refresh();
+    } catch (e) {
+      board.flash?.(e instanceof Error ? e.message : String(e));
+      void this.refresh();
+    }
+  }
+
+  async clearGroup(g: InboxGroup) {
+    const fromSnoozed = this.snoozed.some((e) => g.entries.some((ge) => ge.event.id === e.event.id));
+    const source = fromSnoozed ? this.snoozed : this.entries;
+    const { eventIds, body } = this.#groupTarget(g, source);
+    const res = fromSnoozed
+      ? await this.#mark('clear', { event_ids: eventIds })
+      : g.itemId
+        ? await this.#markItem('clear', g.itemId)
+        : await this.#mark('clear', body);
+    if (res !== null && eventIds.length) {
+      board.flash?.(`Cleared '${g.title}' from Inbox`, {
+        label: 'Undo',
+        run: () => void this.restoreEvents(eventIds),
+      });
+    }
+    return res;
+  }
+
+  async clearAll() {
+    const count = this.entries.length;
+    const res = await this.#mark('clear', { all: true });
+    if (res !== null) {
+      const prev = res.previous_cleared_through ?? null;
+      board.flash?.(`Cleared ${count} notification${count === 1 ? '' : 's'} from Inbox`, {
+        label: 'Undo',
+        run: () => void this.restoreCursor(prev),
+      });
+    }
+    return res;
+  }
+
+  async restoreGroup(g: InboxGroup) {
+    const { eventIds, body } = this.#groupTarget(g, this.cleared);
+    if (!eventIds.length) return;
+    const ids = new Set(eventIds);
+    const restored = this.cleared.filter((e) => ids.has(e.event.id)).map((e) => ({ ...e, cleared: false }));
+    this.cleared = this.cleared.filter((e) => !ids.has(e.event.id));
+    if (restored.length) {
+      this.entries = [...restored, ...this.entries.filter((e) => !ids.has(e.event.id))];
+      this.unread = this.entries.filter((e) => !e.read).length;
+    }
+    try {
+      await post<MarkResponse>('/inbox/restore', body);
+      void this.refresh();
+    } catch (e) {
+      board.flash?.(e instanceof Error ? e.message : String(e));
+      void this.refresh();
+    }
+  }
+
+  async restoreEvents(eventIds: string[]) {
+    if (!eventIds.length) return;
+    try {
+      await post<MarkResponse>('/inbox/restore', { event_ids: eventIds });
+      void this.refresh();
+    } catch (e) {
+      board.flash?.(e instanceof Error ? e.message : String(e));
+      void this.refresh();
+    }
+  }
+
+  async restoreCursor(clearedThrough: string | null) {
+    try {
+      await post<MarkResponse>('/inbox/restore', { cleared_through: clearedThrough });
+      void this.refresh();
+    } catch (e) {
+      board.flash?.(e instanceof Error ? e.message : String(e));
+      void this.refresh();
+    }
   }
 }
 

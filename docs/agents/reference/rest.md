@@ -2,7 +2,7 @@
 
 # REST reference
 
-252 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+255 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
@@ -20,7 +20,7 @@
 - [today](#today) (2)
 - [views](#views) (6)
 - [favorites](#favorites) (4)
-- [inbox](#inbox) (5)
+- [inbox](#inbox) (8)
 - [chat](#chat) (17)
 - [links](#links) (3)
 - [stats](#stats) (1)
@@ -995,9 +995,9 @@ Remove Favorite
 
 Scope: `read` · MCP: `slate_inbox list`
 
-Your notifications from the last 30 days, newest first; cleared ones are left out.
+Notifications from the last 30 days, newest first; filter by active, snoozed, or cleared.
 
-- Query: `limit`, `unread`, `reason`
+- Query: `limit`, `unread`, `reason`, `state`
 - Returns: `200` [list of InboxEntry](#inboxentry)
 
 ### `GET /inbox/alerts`
@@ -1033,6 +1033,33 @@ Scope: `write` · MCP: `slate_inbox clear`
 Clear entries out of the inbox (they also count as read).
 
 - Body: `InboxMarkIn`: `event_ids`, `item_id`, `all`
+- Returns: `200` [InboxMarkOut](#inboxmarkout)
+
+### `POST /inbox/unread`
+
+Scope: `write` · MCP: `slate_inbox unread`
+
+Mark entries unread: by event id or every active entry for an item.
+
+- Body: `InboxUnreadIn`: `event_ids`, `item_id`
+- Returns: `200` [InboxMarkOut](#inboxmarkout)
+
+### `POST /inbox/restore`
+
+Scope: `write` · MCP: `slate_inbox restore`
+
+Restore cleared entries to the active inbox, or revert `cleared_through`.
+
+- Body: `InboxRestoreIn`: `event_ids`, `item_id`, `all`, `cleared_through`
+- Returns: `200` [InboxMarkOut](#inboxmarkout)
+
+### `POST /inbox/snooze`
+
+Scope: `write` · MCP: `slate_inbox snooze`
+
+Snooze entries until a future time, or pass `until: null` to unsnooze immediately.
+
+- Body: `InboxSnoozeIn`: `event_ids`, `item_id`, `until`
 - Returns: `200` [InboxMarkOut](#inboxmarkout)
 
 ## chat
@@ -2386,7 +2413,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### InboxEntry
 
-`event`: InboxEvent, `reason`: `mention` \| `chat` \| `reply` \| `assigned` \| `waiting` \| `due` \| `unblocked` \| `nudge` \| `reminder` \| `digest` \| `health` \| `access` \| `failed` \| `stalled` \| `comment` \| `status` \| `update` \| `archived` \| `moved` \| `watching`, `read`: boolean, `loudness`: integer, `item_title`: string?, `list_id`: string?, `channel`: string?, `doc_id`: string?
+`event`: InboxEvent, `reason`: `mention` \| `chat` \| `reply` \| `assigned` \| `waiting` \| `due` \| `unblocked` \| `nudge` \| `reminder` \| `digest` \| `health` \| `access` \| `failed` \| `stalled` \| `comment` \| `status` \| `update` \| `archived` \| `moved` \| `watching`, `read`: boolean, `cleared`: boolean, `snoozed_until`: string?, `loudness`: integer, `item_title`: string?, `list_id`: string?, `channel`: string?, `doc_id`: string?
 
 ### ReleasedAlert
 
@@ -2398,7 +2425,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### InboxMarkOut
 
-`event_ids`: [string]?, `through`: string?
+`event_ids`: [string]?, `through`: string?, `previous_cleared_through`: string?, `snoozed_until`: string?
 
 ### ChannelOut
 

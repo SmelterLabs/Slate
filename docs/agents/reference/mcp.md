@@ -152,10 +152,13 @@ Your notifications: mentions, assignments and changes on tasks you follow.
 
 | Action | Scope | Params | REST | What |
 |---|---|---|---|---|
-| `list` | `read` | `limit`, `unread`, `reason` | `GET /inbox` | your notifications, newest first: mentions, assignments, due nudges and changes on items you are assigned to or watch |
+| `list` | `read` | `limit`, `unread`, `reason`, `state` | `GET /inbox` | your notifications, newest first: mentions, assignments, due nudges and changes on items you are assigned to or watch |
 | `count` | `read` | — | `GET /inbox/count` | how many are unread |
 | `read` | `write` | `event_ids`, `item_id`, `all` | `POST /inbox/read` | mark entries read: event_ids, every entry for an item_id, or all |
+| `unread` | `write` | `event_ids`, `item_id` | `POST /inbox/unread` | mark entries unread: event_ids or every active entry for an item_id |
 | `clear` | `write` | `event_ids`, `item_id`, `all` | `POST /inbox/clear` | clear entries out of the inbox (same targets as read) |
+| `restore` | `write` | `event_ids`, `item_id`, `all`, `cleared_through` | `POST /inbox/restore` | restore cleared entries to the active inbox: event_ids, item_id, all, or cleared_through |
+| `snooze` | `write` | `event_ids`, `item_id`, `until` | `POST /inbox/snooze` | snooze entries until a future time (`until`), or pass `until: null` to unsnooze |
 
 ## `slate_list`
 

@@ -64,6 +64,7 @@ from slate.settings import settings
 # key -> (label, how often it should run). Order is the page's order.
 POLLERS: dict[str, tuple[str, timedelta]] = {
     "reminders": ("Reminders", timedelta(minutes=1)),
+    "inbox_snooze": ("Snoozed inbox wakeups", timedelta(minutes=1)),
     "digest": ("Daily digest", timedelta(minutes=1)),
     "escalation": ("Notification escalation", timedelta(minutes=1)),
     "due": ("Due and overdue nudges", timedelta(minutes=1)),

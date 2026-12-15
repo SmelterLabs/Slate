@@ -663,6 +663,11 @@ def _linked(db, actor):
     return a, b
 
 
+def _event_id(db, actor):
+    _item(db, actor)
+    return db.scalar(select(Event.id).order_by(Event.id.desc()).limit(1))
+
+
 def _guest(db, actor):
     return accounts.create_account(
         db, actor, handle="guest", display_name="Guest", kind="person", role="guest"
@@ -755,6 +760,12 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
     },
     "slate.service.inbox": {
         "mark": lambda db, a, p: inbox.mark(db, a, cleared=True, everything=True),
+        "mark_unread": lambda db, a, p: inbox.mark_unread(db, a, event_ids=[_event_id(db, a)]),
+        "restore": lambda db, a, p: inbox.restore(db, a, restore_cursor=True, cleared_through=None),
+        "snooze": lambda db, a, p: inbox.snooze(
+            db, a, event_ids=[_event_id(db, a)], until="2099-01-01T00:00:00Z"
+        ),
+        "wake_snoozed": None,
     },
     "slate.service.favorites": {
         "add_favorite": lambda db, a, p: _pin(db, a),

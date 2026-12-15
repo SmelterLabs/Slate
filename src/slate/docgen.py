@@ -281,7 +281,13 @@ EVENT_DOCS: dict[str, str] = {
     "automation.secret_rotated": "An automation's signing secret was rotated.",
     "inbox.escalated": "An open question or unseen person entry reached its escalation delay.",
     "inbox.read": "Inbox entries were marked read.",
+    "inbox.unread": "Inbox entries were marked unread.",
     "inbox.cleared": "Inbox entries were cleared.",
+    "inbox.restored": "Cleared inbox entries were restored to the active inbox.",
+    "inbox.snoozed": "Inbox entries were snoozed until a later time.",
+    "inbox.unsnoozed": (
+        "Snoozed inbox entries were unsnoozed or woke when their snooze time arrived."
+    ),
     "doc.created": "A doc page was created (or duplicated); `after` is the page.",
     "doc.updated": "A doc's `title`, `icon`, `tags` or `body_md` changed (field, before, "
     "after); for `body_md`, before/after are `{version_no, chars}`: the page-history version "

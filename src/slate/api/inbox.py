@@ -50,10 +50,17 @@ class InboxEvent(BaseModel):
     at: str
 
 
+InboxViewState = Literal["active", "snoozed", "cleared"]
+
+
 class InboxEntry(BaseModel):
     event: InboxEvent
     reason: Reason = Field(description="Why you are hearing about it")
     read: bool
+    cleared: bool = False
+    snoozed_until: str | None = Field(
+        default=None, description="UTC ISO 8601 timestamp until which this entry is snoozed"
+    )
     loudness: int = Field(ge=0, le=4, description="Notification level for the recipient")
     item_title: str | None = Field(
         description="The item's title, `#channel` for chat, or the page's title for a doc"
@@ -79,9 +86,53 @@ class InboxMarkIn(BaseModel):
     all: bool = Field(default=False, description="Everything in the inbox up to now")
 
 
+class InboxUnreadIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event_ids: list[str] = Field(
+        default_factory=list,
+        max_length=inbox.MAX_ENTRIES,
+        description="Entries by event id (at most as many as one inbox page)",
+    )
+    item_id: str | None = Field(default=None, description="Every active entry about this item")
+
+
+class InboxRestoreIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event_ids: list[str] = Field(
+        default_factory=list,
+        max_length=inbox.MAX_ENTRIES,
+        description="Cleared entries by event id",
+    )
+    item_id: str | None = Field(default=None, description="Every cleared entry about this item")
+    all: bool = Field(default=False, description="Restore every cleared entry in the window")
+    cleared_through: str | None = Field(
+        default=None,
+        description="Revert the cleared_through cursor to a prior value (pass null to clear it)",
+    )
+
+
+class InboxSnoozeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event_ids: list[str] = Field(
+        default_factory=list,
+        max_length=inbox.MAX_ENTRIES,
+        description="Entries by event id",
+    )
+    item_id: str | None = Field(default=None, description="Every entry about this item")
+    until: str | None = Field(
+        default=None,
+        description="Wake time (ISO 8601 UTC or YYYY-MM-DD); pass null to unsnooze immediately",
+    )
+
+
 class InboxMarkOut(BaseModel):
     event_ids: list[str] | None = None
     through: str | None = None
+    previous_cleared_through: str | None = None
+    snoozed_until: str | None = None
 
 
 @router.get("/inbox", response_model=list[InboxEntry])
@@ -91,9 +142,12 @@ def list_inbox(
     limit: int = Query(default=100, ge=1, le=inbox.MAX_ENTRIES),
     unread: bool = False,
     reason: Reason | None = None,
+    state: InboxViewState = "active",
 ) -> list[dict]:
-    """Your notifications from the last 30 days, newest first; cleared ones are left out."""
-    return inbox.entries(session, auth.account, limit=limit, unread_only=unread, reason=reason)
+    """Notifications from the last 30 days, newest first; filter by active, snoozed, or cleared."""
+    return inbox.entries(
+        session, auth.account, limit=limit, unread_only=unread, reason=reason, state=state
+    )
 
 
 class ReleasedAlert(BaseModel):
@@ -148,7 +202,10 @@ def mark_read(body: InboxMarkIn, auth: WriteAuth, session: DbSession) -> dict:
 
 @router.post("/inbox/clear", response_model=InboxMarkOut)
 def clear(body: InboxMarkIn, auth: WriteAuth, session: DbSession) -> dict:
-    """Clear entries out of the inbox (they also count as read)."""
+    """Clear entries out of the inbox (they also count as read).
+
+    When `all` is true, returns `previous_cleared_through` so bulk undo can revert it.
+    """
     return inbox.mark(
         session,
         auth.actor,
@@ -156,4 +213,44 @@ def clear(body: InboxMarkIn, auth: WriteAuth, session: DbSession) -> dict:
         event_ids=body.event_ids,
         item_id=body.item_id,
         everything=body.all,
+    )
+
+
+@router.post("/inbox/unread", response_model=InboxMarkOut)
+def mark_unread(body: InboxUnreadIn, auth: WriteAuth, session: DbSession) -> dict:
+    """Mark entries unread: by event id or every active entry for an item."""
+    return inbox.mark_unread(
+        session,
+        auth.actor,
+        event_ids=body.event_ids,
+        item_id=body.item_id,
+    )
+
+
+@router.post("/inbox/restore", response_model=InboxMarkOut)
+def restore(body: InboxRestoreIn, auth: WriteAuth, session: DbSession) -> dict:
+    """Restore cleared entries to the active inbox, or revert `cleared_through`."""
+    restore_cursor = "cleared_through" in body.model_fields_set and not (
+        body.event_ids or body.item_id or body.all
+    )
+    return inbox.restore(
+        session,
+        auth.actor,
+        event_ids=body.event_ids,
+        item_id=body.item_id,
+        everything=body.all,
+        restore_cursor=restore_cursor,
+        cleared_through=body.cleared_through,
+    )
+
+
+@router.post("/inbox/snooze", response_model=InboxMarkOut)
+def snooze(body: InboxSnoozeIn, auth: WriteAuth, session: DbSession) -> dict:
+    """Snooze entries until a future time, or pass `until: null` to unsnooze immediately."""
+    return inbox.snooze(
+        session,
+        auth.actor,
+        until=body.until,
+        event_ids=body.event_ids,
+        item_id=body.item_id,
     )

@@ -596,13 +596,48 @@ a.work-tile:hover {
   border-bottom-color: var(--accent);
   font-weight: 600;
 }
+.inbox-head-actions {
+  position: relative;
+}
+.inbox-clear-wrap {
+  position: relative;
+}
+.inbox-confirm {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  width: 260px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: var(--shadow-pop);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.inbox-confirm-title {
+  margin: 0;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.inbox-confirm p {
+  margin: 0;
+}
+.inbox-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 2px;
+}
 .inbox-list {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--panel);
-  overflow: hidden;
 }
 .inbox-row {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 10px;
@@ -611,8 +646,16 @@ a.work-tile:hover {
 }
 .inbox-row:first-child {
   border-top: 0;
+  border-radius: 10px 10px 0 0;
 }
-.inbox-row:hover {
+.inbox-row:last-child {
+  border-radius: 0 0 10px 10px;
+}
+.inbox-row:only-child {
+  border-radius: 10px;
+}
+.inbox-row:hover,
+.inbox-row.menu-open {
   background: var(--card-hover);
 }
 .inbox-dot {
@@ -651,6 +694,13 @@ a.work-tile:hover {
   font-size: 0.85rem;
   align-items: center;
 }
+.inbox-wake {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--accent);
+  margin-top: 2px;
+}
 .inbox-icon {
   flex: none;
   display: inline-grid;
@@ -662,7 +712,109 @@ a.work-tile:hover {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 4px;
+  gap: 6px;
+}
+.inbox-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.inbox-row:hover .inbox-actions,
+.inbox-row:focus-within .inbox-actions,
+.inbox-row.menu-open .inbox-actions,
+.inbox-actions.always {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (pointer: coarse) {
+  .inbox-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+.inbox-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.inbox-action-btn:hover {
+  color: var(--text);
+  background: var(--card-hover);
+}
+.inbox-action-btn.active {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.inbox-snooze-wrap {
+  position: relative;
+}
+.inbox-snooze-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  width: 240px;
+  padding: 6px 0;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  box-shadow: var(--shadow-pop);
+  z-index: 40;
+}
+.inbox-snooze-head {
+  padding: 6px 12px;
+  font-size: 0.75rem;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+.inbox-snooze-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.84rem;
+  text-align: left;
+}
+.inbox-snooze-item:hover,
+.inbox-snooze-item:focus-visible {
+  background: var(--card-hover);
+}
+.inbox-snooze-custom-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.inbox-snooze-sep {
+  height: 1px;
+  background: var(--line);
+  margin: 4px 0;
+}
+.inbox-snooze-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 10px 4px;
+}
+.inbox-snooze-form input {
+  width: 100%;
+  font-size: 0.82rem;
 }
 .inbox-empty {
   padding: 48px 12px;

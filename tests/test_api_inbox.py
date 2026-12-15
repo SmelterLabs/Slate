@@ -153,3 +153,148 @@ def test_bad_marks_are_refused(client, alex):
     assert client.post(f"{API}/inbox/read", json={}, headers=alex).status_code == 422
     r = client.post(f"{API}/inbox/read", json={"event_ids": ["nope"]}, headers=alex)
     assert r.status_code == 422
+
+
+def test_mark_unread_overrides_read_through_and_read_all_clears_it(
+    client, alex, todo, make_account
+):
+    _, agent = make_account("agent")
+    a = new_item(client, alex, todo, title="OAuth token refresh")
+    client.post(f"{API}/items/{a['id']}/comments", json={"body_md": "Check retry"}, headers=agent)
+    entry = inbox(client, alex)[0]
+    ev_id = entry["event"]["id"]
+
+    # Advance InboxState.read_through past this entry.
+    r = client.post(f"{API}/inbox/read", json={"all": True}, headers=alex)
+    assert r.status_code == 200, r.text
+    assert count(client, alex) == 0
+    assert inbox(client, alex)[0]["read"] is True
+
+    # Mark unread below read_through: must appear unread in all, unread=True, and count.
+    r = client.post(f"{API}/inbox/unread", json={"event_ids": [ev_id]}, headers=alex)
+    assert r.status_code == 200, r.text
+    assert r.json()["event_ids"] == [ev_id]
+    assert count(client, alex) == 1
+    assert inbox(client, alex)[0]["read"] is False
+    assert [e["event"]["id"] for e in inbox(client, alex, unread=True)] == [ev_id]
+
+    me = client.get(f"{API}/me", headers=alex).json()
+    evs = client.get(f"{API}/events", params={"type": "inbox.unread"}, headers=alex).json()
+    rows = evs["events"] if isinstance(evs, dict) else evs
+    assert rows and rows[-1]["subject_id"] == me["account"]["id"]
+
+    # Mark all read must also clear explicit unread overrides.
+    client.post(f"{API}/inbox/read", json={"all": True}, headers=alex)
+    assert count(client, alex) == 0
+    assert inbox(client, alex)[0]["read"] is True
+
+
+def test_snooze_unsnooze_and_scheduler_wakeup(client, alex, todo, make_account):
+    from datetime import UTC, datetime, timedelta
+
+    from slate import scheduler
+
+    _, agent = make_account("agent")
+    a = new_item(client, alex, todo, title="Billing webhook retries")
+    client.post(f"{API}/items/{a['id']}/comments", json={"body_md": "Moved"}, headers=agent)
+    ev_id = inbox(client, alex)[0]["event"]["id"]
+
+    # Past snooze time is refused.
+    past = (datetime.now(UTC) - timedelta(hours=1)).isoformat().replace("+00:00", "Z")
+    assert (
+        client.post(
+            f"{API}/inbox/snooze", json={"event_ids": [ev_id], "until": past}, headers=alex
+        ).status_code
+        == 422
+    )
+
+    # Mark read first so we can confirm scheduler wakeup restores unread=True (read=False).
+    client.post(f"{API}/inbox/read", json={"event_ids": [ev_id]}, headers=alex)
+    assert count(client, alex) == 0
+
+    wake = datetime.now(UTC) + timedelta(hours=2)
+    wake_iso = wake.isoformat().replace("+00:00", "Z")
+    r = client.post(
+        f"{API}/inbox/snooze", json={"event_ids": [ev_id], "until": wake_iso}, headers=alex
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["event_ids"] == [ev_id]
+    assert inbox(client, alex) == []
+    snoozed = inbox(client, alex, state="snoozed")
+    assert len(snoozed) == 1
+    assert snoozed[0]["event"]["id"] == ev_id
+    assert snoozed[0]["snoozed_until"] is not None
+
+    # Immediate unsnooze returns it to active.
+    r = client.post(f"{API}/inbox/snooze", json={"event_ids": [ev_id], "until": None}, headers=alex)
+    assert r.status_code == 200, r.text
+    assert inbox(client, alex, state="snoozed") == []
+    assert len(inbox(client, alex)) == 1
+
+    # Snooze again and let scheduler.tick() wake it when snoozed_until passes.
+    client.post(f"{API}/inbox/snooze", json={"event_ids": [ev_id], "until": wake_iso}, headers=alex)
+    assert inbox(client, alex) == []
+
+    scheduler.tick(now=wake + timedelta(minutes=1))
+    active = inbox(client, alex)
+    assert len(active) == 1
+    assert active[0]["event"]["id"] == ev_id
+    assert active[0]["read"] is False
+    assert active[0]["snoozed_until"] is None
+    assert inbox(client, alex, state="snoozed") == []
+    assert count(client, alex) == 1
+
+    evs_before = client.get(
+        f"{API}/events", params={"type": "inbox.unsnoozed"}, headers=alex
+    ).json()
+    rows_before = evs_before["events"] if isinstance(evs_before, dict) else evs_before
+    # Running tick again is idempotent: no extra inbox.unsnoozed event.
+    scheduler.tick(now=wake + timedelta(minutes=2))
+    evs_after = client.get(f"{API}/events", params={"type": "inbox.unsnoozed"}, headers=alex).json()
+    rows_after = evs_after["events"] if isinstance(evs_after, dict) else evs_after
+    assert len(rows_after) == len(rows_before)
+
+
+def test_clear_restore_and_bulk_clear_all_undo(client, alex, todo, make_account):
+    _, agent = make_account("agent")
+    a = new_item(client, alex, todo, title="Mobile nav spacing")
+    b = new_item(client, alex, todo, title="Design tokens audit")
+    client.post(f"{API}/items/{a['id']}/comments", json={"body_md": "one"}, headers=agent)
+    client.post(f"{API}/items/{b['id']}/comments", json={"body_md": "two"}, headers=agent)
+
+    all_entries = inbox(client, alex)
+    assert len(all_entries) == 2
+    ev_b = all_entries[0]["event"]["id"]
+    ev_a = all_entries[1]["event"]["id"]
+
+    # Single clear + Cleared tab + Restore.
+    client.post(f"{API}/inbox/clear", json={"event_ids": [ev_a]}, headers=alex)
+    assert [e["event"]["id"] for e in inbox(client, alex)] == [ev_b]
+    cleared = inbox(client, alex, state="cleared")
+    assert [e["event"]["id"] for e in cleared] == [ev_a]
+    assert cleared[0]["cleared"] is True
+
+    r = client.post(f"{API}/inbox/restore", json={"event_ids": [ev_a]}, headers=alex)
+    assert r.status_code == 200, r.text
+    assert len(inbox(client, alex)) == 2
+    assert inbox(client, alex, state="cleared") == []
+
+    # Bulk Clear all returns previous_cleared_through (None initially) for bulk undo.
+    r = client.post(f"{API}/inbox/clear", json={"all": True}, headers=alex)
+    assert r.status_code == 200, r.text
+    prev_cursor = r.json()["previous_cleared_through"]
+    assert prev_cursor is None
+    assert inbox(client, alex) == []
+    assert len(inbox(client, alex, state="cleared")) == 2
+
+    # Restoring a single row below cleared_through brings just that row back to active.
+    r = client.post(f"{API}/inbox/restore", json={"event_ids": [ev_a]}, headers=alex)
+    assert r.status_code == 200, r.text
+    assert [e["event"]["id"] for e in inbox(client, alex)] == [ev_a]
+    assert [e["event"]["id"] for e in inbox(client, alex, state="cleared")] == [ev_b]
+
+    # Bulk undo reverts cleared_through back to None, restoring the remaining row too.
+    r = client.post(f"{API}/inbox/restore", json={"cleared_through": prev_cursor}, headers=alex)
+    assert r.status_code == 200, r.text
+    assert len(inbox(client, alex)) == 2
+    assert inbox(client, alex, state="cleared") == []
