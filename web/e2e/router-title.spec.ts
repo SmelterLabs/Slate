@@ -1,10 +1,9 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { api, seed, signIn, signedIn } from './support';
 
-/** Match the contextual tab title with or without a `(N) ` Needs-you prefix. */
-function titleRe(expected: string): RegExp {
-  const escaped = expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`^(\\(\\d+\\) )?${escaped}$`);
+/** Assert the contextual tab title, ignoring any leading `(N) ` Needs-you count prefix. */
+async function expectTitle(page: Page, expected: string): Promise<void> {
+  await expect.poll(async () => (await page.title()).replace(/^\(\d+\) /, '')).toBe(expected);
 }
 
 test('contextual browser tab titles across routes, scopes, docs, chat, settings, and open tasks', async ({ page }) => {
@@ -14,59 +13,59 @@ test('contextual browser tab titles across routes, scopes, docs, chat, settings,
   const doc = await api<{ id: string }>('POST', '/docs', { title: 'Router Spec', body_md: 'Notes', section_id: section.id });
 
   await signedIn(page, '/#/home', { ready: true });
-  await expect(page).toHaveTitle(titleRe('My Work · Slate'));
+  await expectTitle(page, 'My Work · Slate');
 
   await page.goto('/#/inbox');
-  await expect(page).toHaveTitle(titleRe('Inbox · Slate'));
+  await expectTitle(page, 'Inbox · Slate');
 
   await page.goto('/#/everything');
-  await expect(page).toHaveTitle(titleRe('Everything · Slate'));
+  await expectTitle(page, 'Everything · Slate');
 
   await page.goto(`/#/section/${section.id}`);
-  await expect(page).toHaveTitle(titleRe('Roadmap · Slate'));
+  await expectTitle(page, 'Roadmap · Slate');
 
   await page.goto(`/#/list/${list.id}`);
-  await expect(page).toHaveTitle(titleRe('Launch · Slate'));
+  await expectTitle(page, 'Launch · Slate');
 
   await page.goto(`/#/list/${list.id}/chat`);
-  await expect(page).toHaveTitle(titleRe('#Launch · Slate'));
+  await expectTitle(page, '#Launch · Slate');
 
   await page.goto('/#/agents');
-  await expect(page).toHaveTitle(titleRe('Agents · Slate'));
+  await expectTitle(page, 'Agents · Slate');
 
   await page.goto('/#/archive');
-  await expect(page).toHaveTitle(titleRe('Archive · Slate'));
+  await expectTitle(page, 'Archive · Slate');
 
   await page.goto('/#/members');
-  await expect(page).toHaveTitle(titleRe('Members · Slate'));
+  await expectTitle(page, 'Members · Slate');
 
   await page.goto('/#/audit');
-  await expect(page).toHaveTitle(titleRe('Audit log · Slate'));
+  await expectTitle(page, 'Audit log · Slate');
 
   await page.goto('/#/health');
-  await expect(page).toHaveTitle(titleRe('Health · Slate'));
+  await expectTitle(page, 'Health · Slate');
 
   await page.goto('/#/settings/notifications');
-  await expect(page).toHaveTitle(titleRe('Notifications · Settings · Slate'));
+  await expectTitle(page, 'Notifications · Settings · Slate');
 
   await page.goto('/#/docs');
-  await expect(page).toHaveTitle(titleRe('Docs · Slate'));
+  await expectTitle(page, 'Docs · Slate');
 
   await page.goto(`/#/docs/${doc.id}`);
-  await expect(page).toHaveTitle(titleRe('Router Spec · Slate'));
+  await expectTitle(page, 'Router Spec · Slate');
 
   await page.goto('/#/chat/general');
-  await expect(page).toHaveTitle(titleRe('#General · Slate'));
+  await expectTitle(page, '#General · Slate');
 
   // Opening a task updates the tab title to the task title; closing restores the page title.
   await page.goto(`/#/list/${list.id}`);
-  await expect(page).toHaveTitle(titleRe('Launch · Slate'));
+  await expectTitle(page, 'Launch · Slate');
   await page.locator('.card', { hasText: 'Ship unified router' }).click();
   await expect(page.locator('.tw')).toBeVisible();
-  await expect(page).toHaveTitle(titleRe('Ship unified router · Slate'));
+  await expectTitle(page, 'Ship unified router · Slate');
   await page.keyboard.press('Escape');
   await expect(page.locator('.tw')).toHaveCount(0);
-  await expect(page).toHaveTitle(titleRe('Launch · Slate'));
+  await expectTitle(page, 'Launch · Slate');
 
   await api('PATCH', `/sections/${section.id}`, { archived: true });
 });
@@ -87,12 +86,12 @@ test('browser Back closes an in-app opened task without leaving the page', async
   await page.goBack();
   await expect(page.locator('.tw')).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => location.hash)).toBe(`#/list/${list.id}`);
-  await expect(page).toHaveTitle(titleRe('BackList · Slate'));
+  await expectTitle(page, 'BackList · Slate');
 
   // Browser Forward reopens the task modal.
   await page.goForward();
   await expect(page.locator('.tw')).toBeVisible();
-  await expect(page).toHaveTitle(titleRe('Back button task · Slate'));
+  await expectTitle(page, 'Back button task · Slate');
 
   await api('PATCH', `/sections/${section.id}`, { archived: true });
 });
@@ -114,7 +113,7 @@ test('deep-linked ?task= reopens on secondary pages and closing strips ?task= in
     await page.goto(`/${route}${sep}task=${item.id}`);
     const tw = page.locator('.tw');
     await expect(tw.getByLabel('Title')).toHaveValue('Deep link secondary task');
-    await expect(page).toHaveTitle(titleRe('Deep link secondary task · Slate'));
+    await expectTitle(page, 'Deep link secondary task · Slate');
 
     // Closing a deep-linked task strips ?task= in place and preserves unrelated params (e.g. ?tab=trash).
     await page.keyboard.press('Escape');
@@ -138,7 +137,7 @@ test('g chords close centered TaskModal cleanly, save title edits, and keep dock
   await page.keyboard.press('i');
   await expect(tw).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => location.hash)).toBe('#/inbox');
-  await expect(page).toHaveTitle(titleRe('Inbox · Slate'));
+  await expectTitle(page, 'Inbox · Slate');
 
   // Reopen, edit the title without blurring, and close via Escape -> title edit saves on destroy.
   await page.goto(`/#/list/${list.id}`);
@@ -161,7 +160,7 @@ test('g chords close centered TaskModal cleanly, save title edits, and keep dock
   await page.locator('nav a[href="#/home"]').click();
   await expect(tw).toBeVisible();
   await expect.poll(() => page.evaluate(() => location.hash)).toBe(`#/home?task=${item.id}`);
-  await expect(page).toHaveTitle(titleRe('Saved on close · Slate'));
+  await expectTitle(page, 'Saved on close · Slate');
 
   // Reset dock to center so later tests in the suite start centered.
   await tw.getByTitle('Where the window sits').click();
