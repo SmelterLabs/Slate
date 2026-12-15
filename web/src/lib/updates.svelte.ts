@@ -55,6 +55,11 @@ export function stageLabel(stage?: string | null): string {
   return STAGE_LABELS[stage] ?? 'Updating…';
 }
 
+export function formatCommitsBehind(count?: number | null): string | null {
+  if (typeof count !== 'number' || !(count > 0)) return null;
+  return `${count} commit${count === 1 ? '' : 's'} behind main`;
+}
+
 class UpdatesStore {
   status = $state<UpdateStatus | null>(null);
   loading = $state(false);

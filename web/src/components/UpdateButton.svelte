@@ -2,14 +2,13 @@
   // Upper-right banner Update button + shared pre-update confirmation dialog (owners and admins
   // only). Appears quietly only when a newer build is ready on the chosen channel or while an
   // update is running.
-  import { copyText } from '../lib/clipboard';
   import { trapFocus } from '../lib/focustrap';
   import { board } from '../lib/store.svelte';
-  import { stageLabel, updates } from '../lib/updates.svelte';
+  import { formatCommitsBehind, updates } from '../lib/updates.svelte';
   import Icon from './Icon.svelte';
+  import UpdateDetails from './UpdateDetails.svelte';
 
   let { mode = 'desktop' }: { mode?: 'desktop' | 'mobile' } = $props();
-  let copied = $state(false);
 
   const visible = $derived(
     board.canManage && Boolean(updates.status?.available || updates.isRunning),
@@ -28,25 +27,11 @@
     const s = updates.status;
     if (!s) return '';
     if (s.channel === 'main') {
-      const delta =
-        typeof s.commits_behind === 'number' && s.commits_behind > 0
-          ? ` (${s.commits_behind} commit${s.commits_behind === 1 ? '' : 's'} behind main)`
-          : '';
-      return `main · ${s.latest_version ?? 'latest'}${delta}`;
+      const behind = formatCommitsBehind(s.commits_behind);
+      return `main · ${s.latest_version ?? 'latest'}${behind ? ` (${behind})` : ''}`;
     }
     return s.latest_version ?? 'latest release';
   });
-
-  async function copyCommand() {
-    const cmd = updates.status?.manual_command;
-    if (!cmd) return;
-    if (await copyText(cmd)) {
-      copied = true;
-      setTimeout(() => (copied = false), 2000);
-    } else {
-      board.flash('Could not copy command.');
-    }
-  }
 </script>
 
 {#if visible}
@@ -133,19 +118,11 @@
           </li>
         </ul>
 
-        {#if s.notes_md}
-          <pre class="upd-notes">{s.notes_md}</pre>
-        {/if}
-
-        {#if updates.isRunning}
-          <div class="upd-progress" role="status">
-            <Icon name="refresh" size={14} />
-            <span>{stageLabel(s.updater_status?.stage)}</span>
-          </div>
-        {:else if !s.available}
-          <p class="muted small">Slate is already up to date on the {s.channel === 'main' ? 'Main' : 'Stable'} channel.</p>
-        {:else if s.updater_configured}
-          <div class="upd-actions">
+        <UpdateDetails status={s} running={updates.isRunning} surface="modal">
+          {#snippet upToDate()}
+            <p class="muted small">Slate is already up to date on the {s.channel === 'main' ? 'Main' : 'Stable'} channel.</p>
+          {/snippet}
+          {#snippet actions()}
             <button type="button" class="primary" disabled={updates.checking} onclick={() => void updates.apply()}>
               <Icon name="download" size={14} />
               <span>Update now</span>
@@ -159,24 +136,16 @@
                 rel="noopener noreferrer"
               >View on GitHub</a>
             {/if}
-          </div>
-        {:else}
-          <div class="upd-cmd-box">
-            <code>{s.manual_command}</code>
-            <button type="button" class="secondary small" onclick={() => void copyCommand()}>
-              <Icon name={copied ? 'check' : 'copy'} size={13} />
-              <span>{copied ? 'Copied' : 'Copy'}</span>
-            </button>
-          </div>
-          <div class="upd-actions">
+          {/snippet}
+          {#snippet manualActions()}
             <button type="button" class="secondary" onclick={() => updates.closeDialog()}>Close</button>
             <a
               class="upd-link"
               href="#/settings/updates"
               onclick={() => updates.closeDialog()}
             >Settings → Updates</a>
-          </div>
-        {/if}
+          {/snippet}
+        </UpdateDetails>
       {/if}
     </div>
   </div>
@@ -258,54 +227,9 @@
   .upd-warn {
     color: var(--review-ink);
   }
-  .upd-notes {
-    margin: 0;
-    padding: 8px 10px;
-    max-height: 160px;
-    overflow: auto;
-    border-radius: 8px;
-    background: var(--bg);
-    border: 1px solid var(--line);
-    font-family: inherit;
-    font-size: 12px;
-    line-height: 1.45;
-    white-space: pre-wrap;
-    color: var(--muted);
-  }
-  .upd-actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
   .upd-link {
     margin-left: auto;
     font-size: 12.5px;
     color: var(--muted);
-  }
-  .upd-progress {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 10px 12px;
-    border-radius: 8px;
-    background: color-mix(in srgb, var(--accent) 12%, var(--bg));
-    font-size: 13px;
-    font-weight: 500;
-  }
-  .upd-cmd-box {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 10px;
-    border-radius: 8px;
-    background: var(--bg);
-    border: 1px solid var(--line);
-  }
-  .upd-cmd-box code {
-    flex: 1;
-    font-size: 11.5px;
-    overflow-x: auto;
-    white-space: nowrap;
   }
 </style>

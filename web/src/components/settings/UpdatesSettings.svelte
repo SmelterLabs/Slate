@@ -1,27 +1,13 @@
 <script lang="ts">
   // Settings > Updates: choose Stable releases vs Main branch, check for updates, and apply
   // one-click updates when the host updater helper is configured.
-  import { copyText } from '../../lib/clipboard';
-  import { board } from '../../lib/store.svelte';
-  import { stageLabel, updates, type UpdateChannel } from '../../lib/updates.svelte';
+  import { formatCommitsBehind, updates, type UpdateChannel } from '../../lib/updates.svelte';
   import Icon from '../Icon.svelte';
-
-  let copied = $state(false);
+  import UpdateDetails from '../UpdateDetails.svelte';
 
   $effect(() => {
     void updates.load();
   });
-
-  async function copyCommand() {
-    const cmd = updates.status?.manual_command;
-    if (!cmd) return;
-    if (await copyText(cmd)) {
-      copied = true;
-      setTimeout(() => (copied = false), 2000);
-    } else {
-      board.flash('Could not copy command.');
-    }
-  }
 
   function pickChannel(ch: UpdateChannel) {
     void updates.setChannel(ch);
@@ -63,11 +49,12 @@
       {:else if s.error}
         <p class="upd-err">{s.error}</p>
       {:else if s.available}
+        {@const behind = s.channel === 'main' ? formatCommitsBehind(s.commits_behind) : null}
         <div class="upd-banner">
           <div class="upd-banner-head">
             <strong>
-              {#if s.channel === 'main' && typeof s.commits_behind === 'number' && s.commits_behind > 0}
-                {s.commits_behind} commit{s.commits_behind === 1 ? '' : 's'} behind main ({s.latest_version})
+              {#if behind}
+                {behind} ({s.latest_version})
               {:else}
                 New version available: {s.latest_version}
               {/if}
@@ -79,37 +66,22 @@
           {#if s.latest_title}
             <p class="upd-title">{s.latest_title}</p>
           {/if}
-          {#if s.notes_md}
-            <pre class="upd-notes">{s.notes_md}</pre>
-          {/if}
-
-          {#if updates.isRunning}
-            <div class="upd-progress" role="status">
-              <Icon name="refresh" size={14} />
-              <span>{stageLabel(s.updater_status?.stage)}</span>
-            </div>
-          {:else if s.updater_configured}
-            <div class="upd-actions">
+          <UpdateDetails status={s} running={updates.isRunning} surface="banner">
+            {#snippet actions()}
               <button type="button" class="primary" onclick={() => void updates.openDialog()}>
                 <Icon name="download" size={14} />
                 <span>Update now</span>
               </button>
               <span class="muted small">Opens a confirmation summary before backing up and restarting.</span>
-            </div>
-          {:else}
-            <div class="upd-cmd-box">
-              <code>{s.manual_command}</code>
-              <button type="button" class="secondary small" onclick={() => void copyCommand()}>
-                <Icon name={copied ? 'check' : 'copy'} size={13} />
-                <span>{copied ? 'Copied' : 'Copy'}</span>
-              </button>
-            </div>
-            <p class="muted small">
-              Run this on your Slate host to update. To enable one-click updates from the board,
-              set <code>SLATE_UPDATER_URL</code> and <code>SLATE_UPDATER_TOKEN</code> in your server
-              <code>.env</code> and run <code>deploy/server/deploy.sh</code>.
-            </p>
-          {/if}
+            {/snippet}
+            {#snippet manualFooter()}
+              <p class="muted small">
+                Run this on your Slate host to update. To enable one-click updates from the board,
+                set <code>SLATE_UPDATER_URL</code> and <code>SLATE_UPDATER_TOKEN</code> in your server
+                <code>.env</code> and run <code>deploy/server/deploy.sh</code>.
+              </p>
+            {/snippet}
+          </UpdateDetails>
         </div>
       {:else}
         <p class="muted small">
@@ -221,47 +193,6 @@
     margin: 0;
     font-size: 13.5px;
     font-weight: 500;
-  }
-  .upd-notes {
-    margin: 0;
-    padding: 8px 10px;
-    max-height: 180px;
-    overflow: auto;
-    border-radius: 8px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-    font-family: inherit;
-    font-size: 12.5px;
-    line-height: 1.45;
-    white-space: pre-wrap;
-  }
-  .upd-actions {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    flex-wrap: wrap;
-  }
-  .upd-progress {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 13px;
-    font-weight: 500;
-  }
-  .upd-cmd-box {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 10px;
-    border-radius: 8px;
-    background: var(--panel);
-    border: 1px solid var(--line);
-  }
-  .upd-cmd-box code {
-    flex: 1;
-    font-size: 12px;
-    overflow-x: auto;
-    white-space: nowrap;
   }
   .upd-err {
     margin: 0;

@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { build } from './build.svelte';
 import { board } from './store.svelte';
-import { stageLabel, updates } from './updates.svelte';
+import { formatCommitsBehind, stageLabel, updates } from './updates.svelte';
 
 describe('updates stage labels', () => {
   it('maps updater stages to plain words', () => {
@@ -12,6 +12,18 @@ describe('updates stage labels', () => {
     expect(stageLabel('verifying')).toBe('Waiting for Slate to come back…');
     expect(stageLabel('done')).toBe('Update complete — reloading…');
     expect(stageLabel(undefined)).toBe('Updating…');
+  });
+});
+
+describe('formatCommitsBehind', () => {
+  it('pluralizes positive counts and returns null otherwise', () => {
+    expect(formatCommitsBehind(1)).toBe('1 commit behind main');
+    expect(formatCommitsBehind(4)).toBe('4 commits behind main');
+    expect(formatCommitsBehind(0)).toBeNull();
+    expect(formatCommitsBehind(-2)).toBeNull();
+    expect(formatCommitsBehind(Number.NaN)).toBeNull();
+    expect(formatCommitsBehind(null)).toBeNull();
+    expect(formatCommitsBehind(undefined)).toBeNull();
   });
 });
 
