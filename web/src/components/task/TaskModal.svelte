@@ -18,6 +18,14 @@
   import { copyText } from '../../lib/clipboard';
   import { docs } from '../../lib/docs.svelte';
   import type { DocSummary } from '../../lib/docs';
+  import {
+    beginTaskHistoryBack,
+    isTaskHistoryBackPending,
+    isTaskHistoryState,
+    markTaskHistoryState,
+    taskOf,
+    withTaskHash,
+  } from '../../lib/route';
   import { saveControl } from '../../lib/control';
   import type { Reminder } from '../../lib/reminders';
   import { board } from '../../lib/store.svelte';
@@ -240,15 +248,21 @@
     parkDate = dateInput(d.parked_until ?? null);
   });
 
-  // The URL names the open task, so reload and copy-link land on it.
+  // The URL names the open task, so reload, copy-link, and browser Back all agree.
   $effect(() => {
     const id = board.openId;
     if (!id) return;
-    const [path, query = ''] = location.hash.split('?');
-    const q = new URLSearchParams(query);
-    if (q.get('task') === id) return;
-    q.set('task', id);
-    history.replaceState(history.state, '', `${path || '#/everything'}?${q}`);
+    if (isTaskHistoryBackPending()) return;
+    const current = taskOf(location.hash);
+    if (current === id) return;
+    const next = withTaskHash(location.hash, id);
+    if (current) {
+      // Switching to another task while the modal is already open updates the current entry so
+      // closing or pressing Back returns directly to the page behind the modal.
+      history.replaceState(history.state, '', next);
+    } else {
+      history.pushState(markTaskHistoryState(history.state), '', next);
+    }
   });
   onDestroy(() => {
     // Closing the task with the title still being typed keeps the new title.
@@ -256,12 +270,15 @@
       const t = title.replace(/\s+/g, ' ').trim();
       if (t && t !== titleFor.was) void board.update(titleFor.id, { title: t });
     }
-    const [path, query = ''] = location.hash.split('?');
-    const q = new URLSearchParams(query);
-    if (!q.has('task')) return;
-    q.delete('task');
-    const rest = q.toString();
-    history.replaceState(history.state, '', `${path}${rest ? `?${rest}` : ''}`);
+    const hashTask = taskOf(location.hash);
+    if (hashTask) {
+      if (isTaskHistoryState(history.state)) {
+        beginTaskHistoryBack(hashTask);
+        history.back();
+      } else {
+        history.replaceState(history.state, '', withTaskHash(location.hash, null));
+      }
+    }
     task.reset();
   });
 

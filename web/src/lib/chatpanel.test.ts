@@ -85,6 +85,21 @@ describe('windowBadge', () => {
     expect(windowBadge(3)).toEqual({ title: '(3) Slate', count: 3 });
     expect(windowBadge(0)).toEqual({ title: 'Slate', count: 0 });
   });
+
+  it('formats contextual titles while preserving the leading Needs you count', () => {
+    expect(windowBadge(0, 'Inbox')).toEqual({ title: 'Inbox · Slate', count: 0 });
+    expect(windowBadge(4, 'Inbox')).toEqual({ title: '(4) Inbox · Slate', count: 4 });
+    expect(windowBadge(0, 'Replace garage door opener')).toEqual({
+      title: 'Replace garage door opener · Slate',
+      count: 0,
+    });
+    expect(windowBadge(2, 'Notifications · Settings')).toEqual({
+      title: '(2) Notifications · Settings · Slate',
+      count: 2,
+    });
+    expect(windowBadge(0, '   ')).toEqual({ title: 'Slate', count: 0 });
+    expect(windowBadge(-1, 'Archive')).toEqual({ title: 'Archive · Slate', count: 0 });
+  });
 });
 
 describe('flashTitle', () => {

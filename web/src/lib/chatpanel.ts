@@ -45,12 +45,14 @@ export function panelChannelFor(
   return (channels.find((c) => c.mentions > 0) ?? channels.find((c) => c.unread > 0) ?? channels[0]).key;
 }
 
-/** The window's title and taskbar badge, "(n) Slate": the Needs you count, so the title, the
- * app icon and the pill say the same number. Not unread chat
+/** The window's title and taskbar badge, "(n) Context · Slate" (or "(n) Slate" with no context):
+ * the Needs you count, so the title, the app icon and the pill say the same number. Not unread chat
  * (Chat has its own badge) and not overdue (Everything's badge and the Overdue column). */
-export function windowBadge(needsYou: number): { title: string; count: number } {
+export function windowBadge(needsYou: number, context?: string | null): { title: string; count: number } {
   const count = Math.max(0, needsYou);
-  return { title: count ? `(${count}) Slate` : 'Slate', count };
+  const label = context?.trim();
+  const base = label ? `${label} · Slate` : 'Slate';
+  return { title: count ? `(${count}) ${base}` : base, count };
 }
 
 /** The other title the window flashes while chat is unread and the window is not in front:
