@@ -12,8 +12,11 @@ import pytest
 from sqlalchemy import select
 
 from conftest import API
-from slate.models import Event, WorkspaceSetting
+from slate import crypto
+from slate.models import Account, Event, Source, WorkspaceSetting
 from slate.service import ai_settings, aiadd
+from slate.service.core import Actor
+from slate.service.errors import Invalid
 from slate.settings import settings
 
 
@@ -669,3 +672,160 @@ def test_discover_models_returns_generic_error_on_network_failure(client, alex, 
     assert r.json()["models"] == []
     assert r.json()["error"] == "Could not reach the AI provider."
     assert "secret-internal-socket-detail" not in r.json()["error"]
+
+
+def test_backup_provider_validation_and_secret_key_errors(client, alex, db, monkeypatch):
+    # Ensure alex exists in the DB and get an admin person Actor for direct service calls.
+    assert client.get(f"{API}/me", headers=alex).status_code == 200
+    admin = db.scalar(select(Account).where(Account.handle == "alex"))
+    assert admin is not None
+    actor = Actor(account_id=admin.id, source=Source.api)
+
+    with pytest.raises(Invalid) as exc_info:
+        ai_settings.save(db, actor, {"backup": {"provider": "unknown-provider"}})
+    assert (
+        str(exc_info.value) == f"backup provider must be one of {', '.join(ai_settings.PROVIDERS)}"
+    )
+
+    with pytest.raises(Invalid) as url_exc:
+        ai_settings.save(
+            db, actor, {"backup": {"provider": "ollama", "url": "ftp://ai.example.com"}}
+        )
+    assert str(url_exc.value) == "backup url must start with http:// or https://"
+
+    monkeypatch.setattr(settings, "secret_key", "")
+    r_primary = client.put(
+        f"{API}/settings/ai",
+        json={"enabled": True, "provider": "openai", "api_key": "sk-primary"},
+        headers=alex,
+    )
+    assert r_primary.status_code == 422
+    assert (
+        r_primary.json()["detail"]
+        == "SLATE_SECRET_KEY must be set on the server to save encrypted API keys in Settings"
+    )
+
+    r_backup = client.put(
+        f"{API}/settings/ai",
+        json={"backup": {"enabled": True, "provider": "openai", "api_key": "sk-backup"}},
+        headers=alex,
+    )
+    assert r_backup.status_code == 422
+    assert (
+        r_backup.json()["detail"]
+        == "SLATE_SECRET_KEY must be set on the server to save encrypted API keys"
+    )
+
+
+def test_backup_key_clears_on_provider_or_url_change_and_none_disables(
+    client, alex, db, secret_key
+):
+    # Save backup with encrypted key under aad=f"{KEY}:backup".
+    r = client.put(
+        f"{API}/settings/ai",
+        json={
+            "backup": {
+                "enabled": True,
+                "provider": "openai-compatible",
+                "model": "model-a",
+                "url": "https://ai.example.com/one",
+                "api_key": "sk-backup-1",
+            }
+        },
+        headers=alex,
+    )
+    assert r.status_code == 200
+    assert r.json()["backup"]["has_api_key"] is True
+    db.expire_all()
+    resolved = ai_settings.resolve(db)
+    assert resolved.backup is not None
+    assert resolved.backup.api_key == "sk-backup-1"
+
+    # Updating only model preserves the saved backup key.
+    r = client.put(
+        f"{API}/settings/ai",
+        json={"backup": {"model": "model-b"}},
+        headers=alex,
+    )
+    assert r.status_code == 200
+    assert r.json()["backup"]["has_api_key"] is True
+
+    # Changing backup URL clears the saved backup key.
+    r = client.put(
+        f"{API}/settings/ai",
+        json={"backup": {"url": "https://ai.example.com/two"}},
+        headers=alex,
+    )
+    assert r.status_code == 200
+    assert r.json()["backup"]["has_api_key"] is False
+    db.expire_all()
+    assert ai_settings.resolve(db).backup.api_key == ""
+
+    # Re-saving backup key and then changing backup provider clears the saved backup key.
+    r = client.put(
+        f"{API}/settings/ai",
+        json={"backup": {"api_key": "sk-backup-2"}},
+        headers=alex,
+    )
+    assert r.status_code == 200
+    assert r.json()["backup"]["has_api_key"] is True
+
+    r = client.put(
+        f"{API}/settings/ai",
+        json={"backup": {"provider": "openai"}},
+        headers=alex,
+    )
+    assert r.status_code == 200
+    assert r.json()["backup"]["provider"] == "openai"
+    assert r.json()["backup"]["has_api_key"] is False
+    db.expire_all()
+    assert ai_settings.resolve(db).backup.api_key == ""
+
+    # Setting backup provider=None disables the backup slot even if enabled=True is passed.
+    r = client.put(
+        f"{API}/settings/ai",
+        json={"backup": {"enabled": True, "provider": "openai", "api_key": "sk-backup-3"}},
+        headers=alex,
+    )
+    assert r.status_code == 200
+    assert r.json()["backup"]["enabled"] is True
+    assert r.json()["backup"]["has_api_key"] is True
+
+    r = client.put(
+        f"{API}/settings/ai",
+        json={"backup": {"enabled": True, "provider": None}},
+        headers=alex,
+    )
+    assert r.status_code == 200
+    bak = r.json()["backup"]
+    assert bak["provider"] is None
+    assert bak["enabled"] is False
+    assert bak["active"] is False
+    assert bak["has_api_key"] is False
+
+
+def test_from_raw_passes_oauth_to_primary_always_and_backup_only_for_chatgpt_oauth(secret_key):
+    oauth_enc = crypto.encrypt(
+        json.dumps({"access_token": "tok-1", "email": "alex@example.com"}),
+        aad=ai_settings.KEY,
+    )
+    raw = {
+        "enabled": True,
+        "provider": "anthropic",
+        "oauth_enc": oauth_enc,
+        "backup": {"provider": "openai", "url": "https://ai.example.com"},
+    }
+    parsed = ai_settings._from_raw(raw)
+    assert parsed.oauth == {"access_token": "tok-1", "email": "alex@example.com"}
+    assert parsed.backup is not None
+    assert parsed.backup.enabled is True
+    assert parsed.backup.oauth is None
+
+    raw_oauth_backup = {
+        **raw,
+        "backup": {"provider": "chatgpt-oauth", "url": "https://ignored.example.com"},
+    }
+    parsed_oauth = ai_settings._from_raw(raw_oauth_backup)
+    assert parsed_oauth.backup is not None
+    assert parsed_oauth.backup.oauth == {"access_token": "tok-1", "email": "alex@example.com"}
+    assert parsed_oauth.backup.url == ""

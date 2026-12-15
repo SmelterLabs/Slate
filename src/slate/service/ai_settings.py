@@ -219,40 +219,24 @@ def _decrypt_json(blob: Any) -> dict[str, Any] | None:
         return None
 
 
-def _backup_from_raw(raw: Any, oauth: dict[str, Any] | None) -> ResolvedAI | None:
-    if not isinstance(raw, dict):
-        return None
+def _slot_from_raw(
+    raw: dict[str, Any],
+    *,
+    aad: str,
+    default_enabled: bool | None,
+    oauth: dict[str, Any] | None,
+    host_id: str,
+    backup: ResolvedAI | None,
+) -> ResolvedAI:
     prov = raw.get("provider")
     provider: ProviderName | None = prov if prov in PROVIDERS else None
-    enabled = bool(raw.get("enabled", bool(provider)))
+    fallback_enabled = bool(provider) if default_enabled is None else default_enabled
+    enabled = bool(raw.get("enabled", fallback_enabled))
     model = str(raw.get("model") or "").strip()
     if not model and provider:
         model = DEFAULT_MODELS.get(provider, "")
     url = "" if provider == "chatgpt-oauth" else str(raw.get("url") or "").strip()
-    api_key = _decrypt_optional(raw.get("api_key_enc"), aad=f"{KEY}:backup")
-    return ResolvedAI(
-        enabled=enabled,
-        provider=provider,
-        model=model,
-        url=url,
-        api_key=api_key,
-        oauth=oauth if provider == "chatgpt-oauth" else None,
-        source="db",
-    )
-
-
-def _from_raw(data: dict[str, Any]) -> ResolvedAI:
-    prov = data.get("provider")
-    provider: ProviderName | None = prov if prov in PROVIDERS else None
-    enabled = bool(data.get("enabled", True))
-    model = str(data.get("model") or "").strip()
-    if not model and provider:
-        model = DEFAULT_MODELS.get(provider, "")
-    url = "" if provider == "chatgpt-oauth" else str(data.get("url") or "").strip()
-    api_key = _decrypt_optional(data.get("api_key_enc"))
-    oauth = _decrypt_json(data.get("oauth_enc"))
-    host_id = str(data.get("host_id") or "")
-    backup = _backup_from_raw(data.get("backup"), oauth)
+    api_key = _decrypt_optional(raw.get("api_key_enc"), aad=aad)
     return ResolvedAI(
         enabled=enabled,
         provider=provider,
@@ -262,6 +246,31 @@ def _from_raw(data: dict[str, Any]) -> ResolvedAI:
         oauth=oauth,
         source="db",
         host_id=host_id,
+        backup=backup,
+    )
+
+
+def _from_raw(data: dict[str, Any]) -> ResolvedAI:
+    oauth = _decrypt_json(data.get("oauth_enc"))
+    raw_backup = data.get("backup")
+    backup = (
+        _slot_from_raw(
+            raw_backup,
+            aad=f"{KEY}:backup",
+            default_enabled=None,
+            oauth=oauth if raw_backup.get("provider") == "chatgpt-oauth" else None,
+            host_id="",
+            backup=None,
+        )
+        if isinstance(raw_backup, dict)
+        else None
+    )
+    return _slot_from_raw(
+        data,
+        aad=KEY,
+        default_enabled=True,
+        oauth=oauth,
+        host_id=str(data.get("host_id") or ""),
         backup=backup,
     )
 
@@ -479,84 +488,51 @@ def _load_raw(session: Session) -> dict[str, Any]:
     return raw
 
 
-def save(session: Session, actor: Actor, changes: dict[str, Any]) -> dict[str, Any]:
-    """Update workspace AI settings, encrypting any API key with SLATE_SECRET_KEY."""
-    require_admin_person(session, actor)
-    before = _for_event(resolve(session))
-    raw = _load_raw(session)
-    if not raw.get("host_id"):
-        raw["host_id"] = str(uuid.uuid4())
-
+def _apply_slot_changes(
+    slot_raw: dict[str, Any],
+    changes: dict[str, Any],
+    *,
+    aad: str,
+    provider_label: str,
+    url_label: str,
+    disable_on_clear_provider: bool,
+    secret_key_error: str,
+) -> None:
     if "enabled" in changes and changes["enabled"] is not None:
-        raw["enabled"] = bool(changes["enabled"])
+        slot_raw["enabled"] = bool(changes["enabled"])
     if "provider" in changes:
         prov = changes["provider"]
         if prov is not None and prov not in PROVIDERS:
-            raise Invalid(f"provider must be one of {', '.join(PROVIDERS)}")
-        if prov != raw.get("provider"):
+            raise Invalid(f"{provider_label} must be one of {', '.join(PROVIDERS)}")
+        if prov != slot_raw.get("provider"):
             # A key belongs to the provider it was entered for; never send it to another.
-            raw.pop("api_key_enc", None)
-        raw["provider"] = prov
+            slot_raw.pop("api_key_enc", None)
+        slot_raw["provider"] = prov
+        if disable_on_clear_provider and prov is None:
+            slot_raw["enabled"] = False
     if "model" in changes and changes["model"] is not None:
-        raw["model"] = str(changes["model"]).strip()[:200]
+        slot_raw["model"] = str(changes["model"]).strip()[:200]
     if "url" in changes and changes["url"] is not None:
-        url = _clean_url(changes["url"])
-        if url != (raw.get("url") or ""):
+        url = _clean_url(changes["url"], url_label)
+        if url != (slot_raw.get("url") or ""):
             # A saved key goes only to the address it was entered for: a new address needs it
             # entered again (in this same save).
-            raw.pop("api_key_enc", None)
-        raw["url"] = url
-    if raw.get("provider") == "chatgpt-oauth":
-        raw["url"] = ""
+            slot_raw.pop("api_key_enc", None)
+        slot_raw["url"] = url
+    if slot_raw.get("provider") == "chatgpt-oauth":
+        slot_raw["url"] = ""
     if changes.get("clear_api_key"):
-        raw.pop("api_key_enc", None)
+        slot_raw.pop("api_key_enc", None)
     elif "api_key" in changes and changes["api_key"]:
         try:
-            raw["api_key_enc"] = crypto.encrypt(str(changes["api_key"]).strip(), aad=KEY)
+            slot_raw["api_key_enc"] = crypto.encrypt(str(changes["api_key"]).strip(), aad=aad)
         except crypto.SecretKeyError as exc:
-            raise Invalid(
-                "SLATE_SECRET_KEY must be set on the server to save encrypted API keys in Settings"
-            ) from exc
+            raise Invalid(secret_key_error) from exc
 
-    if "backup" in changes:
-        b_in = changes["backup"]
-        if b_in is None:
-            raw.pop("backup", None)
-        elif isinstance(b_in, dict):
-            b_raw = dict(raw.get("backup") or {}) if isinstance(raw.get("backup"), dict) else {}
-            if "enabled" in b_in and b_in["enabled"] is not None:
-                b_raw["enabled"] = bool(b_in["enabled"])
-            if "provider" in b_in:
-                b_prov = b_in["provider"]
-                if b_prov is not None and b_prov not in PROVIDERS:
-                    raise Invalid(f"backup provider must be one of {', '.join(PROVIDERS)}")
-                if b_prov != b_raw.get("provider"):
-                    b_raw.pop("api_key_enc", None)
-                b_raw["provider"] = b_prov
-                if b_prov is None:
-                    b_raw["enabled"] = False
-            if "model" in b_in and b_in["model"] is not None:
-                b_raw["model"] = str(b_in["model"]).strip()[:200]
-            if "url" in b_in and b_in["url"] is not None:
-                b_url = _clean_url(b_in["url"], "backup url")
-                if b_url != (b_raw.get("url") or ""):
-                    b_raw.pop("api_key_enc", None)
-                b_raw["url"] = b_url
-            if b_raw.get("provider") == "chatgpt-oauth":
-                b_raw["url"] = ""
-            if b_in.get("clear_api_key"):
-                b_raw.pop("api_key_enc", None)
-            elif "api_key" in b_in and b_in["api_key"]:
-                try:
-                    b_raw["api_key_enc"] = crypto.encrypt(
-                        str(b_in["api_key"]).strip(), aad=f"{KEY}:backup"
-                    )
-                except crypto.SecretKeyError as exc:
-                    raise Invalid(
-                        "SLATE_SECRET_KEY must be set on the server to save encrypted API keys"
-                    ) from exc
-            raw["backup"] = b_raw
 
+def _persist_raw(
+    session: Session, actor: Actor, raw: dict[str, Any], *, before: dict[str, Any]
+) -> None:
     with apply_change(session, actor) as cx:
         row = session.get(WorkspaceSetting, KEY)
         if row is None:
@@ -565,6 +541,48 @@ def save(session: Session, actor: Actor, changes: dict[str, Any]) -> dict[str, A
         row.value_json = raw
         after = _for_event(_from_raw(raw))
         cx.record("settings.changed", field=KEY, before=before, after=after, covers=[row])
+
+
+def save(session: Session, actor: Actor, changes: dict[str, Any]) -> dict[str, Any]:
+    """Update workspace AI settings, encrypting any API key with SLATE_SECRET_KEY."""
+    require_admin_person(session, actor)
+    before = _for_event(resolve(session))
+    raw = _load_raw(session)
+    if not raw.get("host_id"):
+        raw["host_id"] = str(uuid.uuid4())
+
+    _apply_slot_changes(
+        raw,
+        changes,
+        aad=KEY,
+        provider_label="provider",
+        url_label="url",
+        disable_on_clear_provider=False,
+        secret_key_error=(
+            "SLATE_SECRET_KEY must be set on the server to save encrypted API keys in Settings"
+        ),
+    )
+
+    if "backup" in changes:
+        b_in = changes["backup"]
+        if b_in is None:
+            raw.pop("backup", None)
+        elif isinstance(b_in, dict):
+            b_raw = dict(raw.get("backup") or {}) if isinstance(raw.get("backup"), dict) else {}
+            _apply_slot_changes(
+                b_raw,
+                b_in,
+                aad=f"{KEY}:backup",
+                provider_label="backup provider",
+                url_label="backup url",
+                disable_on_clear_provider=True,
+                secret_key_error=(
+                    "SLATE_SECRET_KEY must be set on the server to save encrypted API keys"
+                ),
+            )
+            raw["backup"] = b_raw
+
+    _persist_raw(session, actor, raw, before=before)
     return view(session)
 
 
@@ -719,14 +737,7 @@ def oauth_complete(
         raw["model"] = DEFAULT_MODELS["chatgpt-oauth"]
     raw["oauth_enc"] = crypto.encrypt(json.dumps(oauth_blob), aad=KEY)
 
-    with apply_change(session, actor) as cx:
-        row = session.get(WorkspaceSetting, KEY)
-        if row is None:
-            row = WorkspaceSetting(key=KEY)
-            session.add(row)
-        row.value_json = raw
-        after = _for_event(_from_raw(raw))
-        cx.record("settings.changed", field=KEY, before=before, after=after, covers=[row])
+    _persist_raw(session, actor, raw, before=before)
     return view(session)
 
 
@@ -736,14 +747,7 @@ def oauth_disconnect(session: Session, actor: Actor) -> dict[str, Any]:
     before = _for_event(resolve(session))
     raw = _load_raw(session)
     raw.pop("oauth_enc", None)
-    with apply_change(session, actor) as cx:
-        row = session.get(WorkspaceSetting, KEY)
-        if row is None:
-            row = WorkspaceSetting(key=KEY)
-            session.add(row)
-        row.value_json = raw
-        after = _for_event(_from_raw(raw))
-        cx.record("settings.changed", field=KEY, before=before, after=after, covers=[row])
+    _persist_raw(session, actor, raw, before=before)
     return view(session)
 
 
