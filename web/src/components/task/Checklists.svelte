@@ -34,27 +34,40 @@
     return cl.items.filter((e) => e.done).length;
   }
 
+  let tmpSeq = 0;
+
   async function add(cl: Checklist, e: SubmitEvent) {
     e.preventDefault();
     const t = addText(cl.id).trim();
     if (!t) return;
     setAddText(cl.id, '');
+    const tmpId = `tmp-${Date.now()}-${++tmpSeq}`;
     // Optimistic row; the refresh replaces it.
-    cl.items.push({ id: `tmp-${Date.now()}`, checklist_id: cl.id, title: t, done: false, done_at: null, assignee_id: null, position: cl.items.length });
-    await task.addEntry(cl.id, t);
+    cl.items.push({ id: tmpId, checklist_id: cl.id, title: t, done: false, done_at: null, assignee_id: null, position: cl.items.length });
+    const res = await task.addEntry(cl.id, t);
+    if (res === null) {
+      const idx = cl.items.findIndex((x) => x.id === tmpId);
+      if (idx >= 0) cl.items.splice(idx, 1);
+      if (!addText(cl.id)) setAddText(cl.id, t);
+    }
   }
 
-  function tick(entry: ChecklistEntry) {
-    entry.done = !entry.done;
-    void task.updateEntry(entry.id, { done: entry.done });
+  async function tick(entry: ChecklistEntry) {
+    if (entry.id.startsWith('tmp-')) return;
+    const prev = entry.done;
+    entry.done = !prev;
+    const res = await task.updateEntry(entry.id, { done: entry.done });
+    if (res === null) entry.done = prev;
   }
 
-  function saveEdit(entry: ChecklistEntry) {
+  async function saveEdit(entry: ChecklistEntry) {
     const t = editText.trim();
     editing = null;
     if (t && t !== entry.title) {
+      const prev = entry.title;
       entry.title = t;
-      void task.updateEntry(entry.id, { title: t });
+      const res = await task.updateEntry(entry.id, { title: t });
+      if (res === null) entry.title = prev;
     }
   }
 
@@ -84,20 +97,39 @@
     if (!moving || at?.checklist !== cl.id) return;
     const writes = slotFor(cl.items, moving.id, at.before);
     if (!writes.length) return;
+    const prevPositions = new Map(cl.items.map((x) => [x.id, x.position]));
     for (const w of writes) {
       const entry = cl.items.find((x) => x.id === w.id);
       if (entry) entry.position = w.position;
     }
     cl.items.sort((a, b) => a.position - b.position);
-    for (const w of writes) await task.updateEntry(w.id, { position: w.position });
+    let succeeded = 0;
+    for (const w of writes) {
+      const res = await task.updateEntry(w.id, { position: w.position });
+      if (res === null) {
+        if (succeeded > 0) {
+          void board.refreshDetail();
+        } else {
+          for (const entry of cl.items) {
+            const pos = prevPositions.get(entry.id);
+            if (pos !== undefined) entry.position = pos;
+          }
+          cl.items.sort((a, b) => a.position - b.position);
+        }
+        return;
+      }
+      succeeded++;
+    }
   }
 
-  function saveName(cl: Checklist) {
+  async function saveName(cl: Checklist) {
     const t = nameText.trim();
     renaming = null;
     if (t && t !== cl.name) {
+      const prev = cl.name;
       cl.name = t;
-      void task.renameChecklist(cl.id, t);
+      const res = await task.renameChecklist(cl.id, t);
+      if (res === null) cl.name = prev;
     }
   }
 </script>
@@ -177,7 +209,7 @@
           }}
         >
           <span class="grip" aria-hidden="true" title="Drag to reorder"><Icon name="grip" size={12} /></span>
-          <input type="checkbox" aria-label="Done: {entry.title}" checked={entry.done} onchange={() => tick(entry)} />
+          <input type="checkbox" aria-label="Done: {entry.title}" checked={entry.done} disabled={entry.id.startsWith('tmp-')} onchange={() => void tick(entry)} />
           {#if editing === entry.id}
             <!-- svelte-ignore a11y_autofocus -->
             <input

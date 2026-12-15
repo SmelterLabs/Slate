@@ -25,7 +25,12 @@
   async function reviewed(e: MouseEvent, a: Attention) {
     e.stopPropagation();
     cleared = new Set(cleared).add(a.item.id);
-    await task.clearAgentFlag(a.item.id);
+    const ok = await task.clearAgentFlag(a.item.id);
+    if (!ok) {
+      const next = new Set(cleared);
+      next.delete(a.item.id);
+      cleared = next;
+    }
   }
   function runStalled(e: MouseEvent, a: Attention) {
     e.stopPropagation();
