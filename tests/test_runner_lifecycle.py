@@ -783,3 +783,161 @@ def test_stop_does_not_block_on_stalled_best_effort_update(
         worker.join(5)
         if stopper:
             stopper.join(5)
+
+
+def test_delayed_emitter_409_heartbeat_does_not_kill_followup_run(
+    client, alex, todo, make_account, tmp_path, monkeypatch
+):
+    """A delayed 409 heartbeat from run 1's _UpdateEmitter after run 2 has started must leave
+    run 2's state, _interrupted, and child process untouched."""
+    monkeypatch.setattr("slate_runner.DRAIN_GRACE", 0.1)
+    _, headers = make_account("agent")
+    item = _assign(client, alex, todo, title="Emitter 409 race", who=("agent", "alex"))
+    runner = _runner(client, headers, tmp_path)
+
+    child1 = Child()
+    child1.stdout = io.StringIO(
+        '{"note": "Run 1 progress"}\n{"outcome": "answered", "reply": "Run 1 done"}\n'
+    )
+    child2 = Child()
+    child2.stdout = io.StringIO('{"outcome": "done", "reply": "Run 2 done"}\n')
+    children = iter([child1, child2])
+    monkeypatch.setattr("slate_runner.subprocess.Popen", lambda *a, **kw: next(children))
+
+    stopped_procs: list[object] = []
+    real_stop_local = runner._stop_local
+
+    def spy_stop_local(proc):
+        stopped_procs.append(proc)
+        real_stop_local(proc)
+
+    monkeypatch.setattr(runner, "_stop_local", spy_stop_local)
+
+    emitters: list[object] = []
+    real_emitter_cls = sys.modules["slate_runner"]._UpdateEmitter
+
+    def track_emitter(*args, **kwargs):
+        em = real_emitter_cls(*args, **kwargs)
+        emitters.append(em)
+        return em
+
+    monkeypatch.setattr("slate_runner._UpdateEmitter", track_emitter)
+
+    task1 = runner.take(item["id"])
+    assert task1 is not None
+    run_id_1 = task1["lease"]["run_id"]
+
+    stale_entered = threading.Event()
+    release_stale = threading.Event()
+    stale_status: list[int] = []
+    real_call = runner.call
+
+    def intercept_call(method, path, body=None):
+        if path == f"/work/{item['id']}/heartbeat" and (body or {}).get("run_id") == run_id_1:
+            stale_entered.set()
+            assert release_stale.wait(10)
+            try:
+                with runner._call_options(cancel=None):
+                    return real_call(method, path, body)
+            except Exception as exc:
+                stale_status.append(getattr(exc, "status", -1))
+                raise
+        return real_call(method, path, body)
+
+    monkeypatch.setattr(runner, "call", intercept_call)
+
+    outcomes1: list[str] = []
+    worker1, _, errors1 = _thread(lambda: outcomes1.append(runner.run(task1)))
+    worker2 = None
+    try:
+        assert stale_entered.wait(5), "_UpdateEmitter heartbeat did not start"
+        assert child1.waiting.wait(5)
+
+        # Finish run 1 while its _UpdateEmitter heartbeat is still stalled in flight.
+        child1.finish(0)
+        worker1.join(5)
+        assert not worker1.is_alive() and not errors1
+        assert outcomes1 == ["answered"]
+
+        # Start run 2 on the same item.
+        r = client.post(
+            f"/api/v1/items/{item['id']}/comments",
+            json={"body_md": "Second pass", "assignee": "agent"},
+            headers=alex,
+        )
+        assert r.status_code == 201, r.text
+        task2 = runner.take(item["id"])
+        assert task2 is not None
+        run_id_2 = task2["lease"]["run_id"]
+        assert run_id_2 != run_id_1
+
+        outcomes2: list[str] = []
+        worker2, _, errors2 = _thread(lambda: outcomes2.append(runner.run(task2)))
+        assert child2.waiting.wait(5)
+
+        # Release run 1's stalled emitter heartbeat -> server returns 409 Conflict.
+        release_stale.set()
+        emitters[0]._thread.join(5)
+        assert not emitters[0]._thread.is_alive()
+        assert stale_status == [409]
+
+        # Run 2 must remain completely unaffected.
+        assert runner._records[item["id"]]["run_id"] == run_id_2
+        assert runner._records[item["id"]]["state"] == "running"
+        assert item["id"] not in runner._interrupted
+        assert runner.running.get(item["id"]) is child2
+        assert child2.poll() is None
+        assert stopped_procs == []
+
+        # Run 2 completes cleanly and its emitter thread is joined before run() returns.
+        child2.finish(0)
+        worker2.join(5)
+        assert not worker2.is_alive() and not errors2
+        assert outcomes2 == ["done"]
+        assert not emitters[1]._thread.is_alive()
+        assert runner._records[item["id"]]["run_id"] == run_id_2
+        assert runner._records[item["id"]]["state"] == "delivered"
+    finally:
+        release_stale.set()
+        child1.finish(0)
+        child2.finish(0)
+        worker1.join(5)
+        if worker2 is not None:
+            worker2.join(5)
+
+
+def test_matching_run_id_409_heartbeat_interrupts_active_run(
+    client, alex, todo, make_account, tmp_path, monkeypatch
+):
+    """A 409 heartbeat whose run_id matches the active run must still mark the record
+    reconciliation_required, add the key to _interrupted, and stop the child process."""
+    from slate.db import SessionLocal
+    from slate.models import utcnow
+    from slate.service import work
+
+    _, headers = make_account("agent")
+    item = _assign(client, alex, todo, title="Active lease loss")
+    runner = _runner(client, headers, tmp_path)
+
+    child = Child()
+    child.pid = -12345
+    child.timeouts = 1  # trigger a periodic heartbeat after lease expiry
+    monkeypatch.setattr("slate_runner.subprocess.Popen", lambda *a, **kw: child)
+    monkeypatch.setattr("slate_runner.os.killpg", lambda *a: child.terminate(), raising=False)
+    monkeypatch.setattr("slate_runner.subprocess.run", lambda *a, **kw: child.terminate())
+
+    task = runner.take(item["id"])
+    assert task is not None
+    run_id = task["lease"]["run_id"]
+
+    # Expire the lease on the server before the periodic heartbeat fires.
+    with SessionLocal() as session:
+        assert work.expire_leases(session, utcnow() + timedelta(hours=1)) == 1
+
+    outcome = runner.run(task)
+    assert outcome == "reconciliation_required"
+    assert runner._records[item["id"]]["run_id"] == run_id
+    assert runner._records[item["id"]]["state"] == "reconciliation_required"
+    assert runner._records[item["id"]]["remote_state"] == "unknown"
+    assert item["id"] in runner._interrupted
+    assert child.poll() is not None

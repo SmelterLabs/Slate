@@ -125,3 +125,180 @@ def test_a_command_that_ignores_stop_is_ended_and_the_card_says_who_stopped_it(
     assert saved["outcome"] == "answered"
     assert saved["reply"].startswith("Stopped at @alex's request")
     assert "waiting_on" not in saved
+
+
+def test_delayed_watch_control_409_heartbeat_does_not_kill_followup_run(
+    client, alex, todo, make_account, tmp_path, monkeypatch
+):
+    """A delayed 409 heartbeat from run 1's watch_control thread after run 2 has started must
+    not overwrite run 2's record, mark it interrupted, write to run 2's control file, or stop
+    run 2's child process."""
+    import io
+
+    from test_runner_lifecycle import Child, _thread
+
+    monkeypatch.setattr("slate_runner.DRAIN_GRACE", 0.1)
+    _, h = make_account("agent")
+    item = _assign(client, alex, todo, title="Follow-up race", who=("agent", "alex"))
+    runner = _runner(client, h, tmp_path)
+
+    child1 = Child()
+    child1.stdout = io.StringIO('{"outcome": "answered", "reply": "First run done"}\n')
+    child2 = Child()
+    child2.stdout = io.StringIO('{"outcome": "done", "reply": "Second run done"}\n')
+    children = iter([child1, child2])
+    monkeypatch.setattr("slate_runner.subprocess.Popen", lambda *a, **kw: next(children))
+
+    stopped_procs: list[object] = []
+    real_stop_local = runner._stop_local
+
+    def spy_stop_local(proc):
+        stopped_procs.append(proc)
+        real_stop_local(proc)
+
+    monkeypatch.setattr(runner, "_stop_local", spy_stop_local)
+
+    task1 = runner.take(item["id"])
+    assert task1 is not None
+    run_id_1 = task1["lease"]["run_id"]
+
+    stale_entered = threading.Event()
+    release_stale = threading.Event()
+    stale_status: list[int] = []
+    stale_done = threading.Event()
+    real_call = runner.call
+
+    def intercept_call(method, path, body=None):
+        if path == f"/work/{item['id']}/heartbeat" and (body or {}).get("run_id") == run_id_1:
+            stale_entered.set()
+            assert release_stale.wait(10)
+            try:
+                # Hit the real server without cancel so _holding() returns a real 409 Conflict.
+                with runner._call_options(cancel=None):
+                    return real_call(method, path, body)
+            except Exception as exc:
+                stale_status.append(getattr(exc, "status", -1))
+                raise
+            finally:
+                stale_done.set()
+        return real_call(method, path, body)
+
+    monkeypatch.setattr(runner, "call", intercept_call)
+
+    outcomes1: list[str] = []
+    worker1, _, errors1 = _thread(lambda: outcomes1.append(runner.run(task1)))
+    worker2 = None
+    try:
+        assert child1.waiting.wait(5)
+        _control(runner, item["id"], "comment.assigned")
+        assert stale_entered.wait(5), "watch_control heartbeat did not start"
+
+        # Finish run 1 while its watch_control heartbeat is still stalled in flight.
+        child1.finish(0)
+        worker1.join(5)
+        assert not worker1.is_alive() and not errors1
+        assert outcomes1 == ["answered"]
+
+        # Trigger a follow-up run on the same item via a new assigned comment.
+        r = client.post(
+            f"{API}/items/{item['id']}/comments",
+            json={"body_md": "Please finish the second pass", "assignee": "agent"},
+            headers=alex,
+        )
+        assert r.status_code == 201, r.text
+        task2 = runner.take(item["id"])
+        assert task2 is not None
+        run_id_2 = task2["lease"]["run_id"]
+        assert run_id_2 != run_id_1
+
+        outcomes2: list[str] = []
+        worker2, _, errors2 = _thread(lambda: outcomes2.append(runner.run(task2)))
+        assert child2.waiting.wait(5)
+
+        # A stale control payload carrying run_id_1 must not write into run 2's control file.
+        runner._tell(
+            item["id"],
+            {
+                "messages": [{"id": "stale-msg", "body_md": "from run 1"}],
+                "stop": {"by": "alex"},
+            },
+            run_id=run_id_1,
+        )
+        control2 = runner._control[item["id"]]
+        assert control2["path"].read_text(encoding="utf-8") == ""
+        assert control2["stop"] is None
+
+        # Now release run 1's stalled watch_control heartbeat -> server returns 409 Conflict.
+        release_stale.set()
+        assert stale_done.wait(5)
+        assert stale_status == [409]
+
+        # Wait briefly for heartbeat()'s except block to finish _lost_execution() check.
+        _wait(
+            lambda: runner._records[item["id"]]["run_id"] == run_id_2,
+            "run 2 record to remain intact",
+        )
+        assert runner._records[item["id"]]["run_id"] == run_id_2
+        assert runner._records[item["id"]]["state"] == "running"
+        assert item["id"] not in runner._interrupted
+        assert runner.running.get(item["id"]) is child2
+        assert child2.poll() is None
+        assert stopped_procs == []
+
+        # Run 2 finishes normally and delivers its result.
+        child2.finish(0)
+        worker2.join(5)
+        assert not worker2.is_alive() and not errors2
+        assert outcomes2 == ["done"]
+        assert runner._records[item["id"]]["run_id"] == run_id_2
+        assert runner._records[item["id"]]["state"] == "delivered"
+    finally:
+        release_stale.set()
+        child1.finish(0)
+        child2.finish(0)
+        worker1.join(5)
+        if worker2 is not None:
+            worker2.join(5)
+
+
+def test_watch_control_wakes_immediately_and_exits_before_run_returns(
+    client, alex, todo, make_account, tmp_path, monkeypatch
+):
+    """Setting ended + control['kick'] wakes watch_control immediately without waiting for
+    CONTROL_POLL, and Runner._run() joins it before returning."""
+    import io
+
+    from test_runner_lifecycle import Child
+
+    monkeypatch.setattr("slate_runner.CONTROL_POLL", 10.0)
+    _, h = make_account("agent")
+    item = _assign(client, alex, todo, title="Quick exit", who=("agent", "alex"))
+    runner = _runner(client, h, tmp_path)
+
+    child = Child()
+    child.stdout = io.StringIO('{"outcome": "done", "reply": "Done"}\n')
+    child.finish(0)
+    monkeypatch.setattr("slate_runner.subprocess.Popen", lambda *a, **kw: child)
+
+    watchers: list[threading.Thread] = []
+    real_thread = threading.Thread
+
+    def track_thread(*args, **kwargs):
+        thread = real_thread(*args, **kwargs)
+        if getattr(kwargs.get("target"), "__name__", "") == "watch_control":
+            watchers.append(thread)
+        return thread
+
+    monkeypatch.setattr("slate_runner.threading.Thread", track_thread)
+
+    task = runner.take(item["id"])
+    assert task is not None
+    started = time.monotonic()
+    assert runner.run(task) == "done"
+    elapsed = time.monotonic() - started
+
+    assert len(watchers) == 1
+    assert not watchers[0].is_alive(), "watch_control thread must exit before run() returns"
+    assert elapsed < 3.0, (
+        f"watch_control waited for CONTROL_POLL instead of waking ({elapsed:.2f}s)"
+    )
