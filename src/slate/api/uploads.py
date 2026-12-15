@@ -21,17 +21,19 @@ from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from slate.api import auth
 from slate.service import attachments
 from slate.service.errors import Invalid
 
 # A 25 MB file as base64 (the JSON upload routes), and the whole request with room to spare.
 BASE64_MAX_CHARS = math.ceil(attachments.MAX_BYTES / 3) * 4
 MAX_REQUEST_BYTES = 36 * 1024 * 1024
-# A request with no credential (bootstrap, accepting an invitation, an agent pairing exchange,
-# or a stranger) carries a few small fields; its body is refused past this before anything
-# parses it, so nobody without a token can make the server hold a large body.
+# A request with no verified credential (bootstrap, accepting an invitation, an agent pairing
+# exchange, or a stranger) carries a few small fields; its body is refused past this before
+# anything parses it, so nobody without a valid token can make the server hold a large body.
 MAX_ANONYMOUS_BYTES = 64 * 1024
 
 
@@ -41,15 +43,12 @@ def _over(limit: int) -> str:
     return f"request body is larger than {limit // (1024 * 1024)} MB"
 
 
-def _anonymous(headers: list[tuple[bytes, bytes]]) -> bool:
-    """No bearer token and no board session cookie (checked properly later; this only picks
-    the size limit)."""
-    for name, value in headers:
-        if name == b"authorization" and value.strip():
-            return False
-        if name == b"cookie" and b"slate_session=" in value:
-            return False
-    return True
+async def _authenticated(headers: list[tuple[bytes, bytes]]) -> bool:
+    cred = auth.extract_credential(headers)
+    if cred is None:
+        return False
+    token, cookie_auth = cred
+    return await run_in_threadpool(auth.verify_credential, token, cookie=cookie_auth)
 
 
 class BodyTooLarge(HTTPException):
@@ -60,9 +59,11 @@ class BodyTooLarge(HTTPException):
 class BodyLimit:
     """Refuse a request body over `MAX_REQUEST_BYTES` with 413, declared or streamed.
 
-    A streamed body raises `BodyTooLarge` out of `receive`, wherever the app is reading it
-    (FastAPI's JSON parsing, `read_body`, the MCP transport); FastAPI renders it as 413,
-    and a caller that swallowed it still gets the 413 here if nothing was sent yet."""
+    Unauthenticated requests are capped at `MAX_ANONYMOUS_BYTES`; credentials are verified
+    lazily only once a declared or streamed body exceeds that cap. A streamed body raises
+    `BodyTooLarge` out of `receive`, wherever the app is reading it (FastAPI's JSON parsing,
+    `read_body`, the MCP transport); FastAPI renders it as 413, and a caller that swallowed
+    it still gets the 413 here if nothing was sent yet."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -72,11 +73,27 @@ class BodyLimit:
             await self.app(scope, receive, send)
             return
         headers = scope.get("headers") or []
-        limit = MAX_ANONYMOUS_BYTES if _anonymous(headers) else MAX_REQUEST_BYTES
-        for name, value in headers:
-            if name == b"content-length" and value.isdigit() and int(value) > limit:
-                await JSONResponse({"detail": _over(limit)}, 413)(scope, receive, send)
+        limit = MAX_ANONYMOUS_BYTES
+        checked = False
+
+        async def lift_if_authenticated() -> None:
+            nonlocal limit, checked
+            if checked:
                 return
+            checked = True
+            if await _authenticated(headers):
+                limit = MAX_REQUEST_BYTES
+
+        for name, value in headers:
+            if name == b"content-length":
+                stripped = value.strip()
+                if stripped.isdigit():
+                    declared = int(stripped)
+                    if declared > limit:
+                        await lift_if_authenticated()
+                        if declared > limit:
+                            await JSONResponse({"detail": _over(limit)}, 413)(scope, receive, send)
+                            return
         seen = 0
         started = False
 
@@ -86,7 +103,9 @@ class BodyLimit:
             if message["type"] == "http.request":
                 seen += len(message.get("body", b""))
                 if seen > limit:
-                    raise BodyTooLarge(limit)
+                    await lift_if_authenticated()
+                    if seen > limit:
+                        raise BodyTooLarge(limit)
             return message
 
         async def watched(message: Message) -> None:
