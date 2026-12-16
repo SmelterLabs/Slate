@@ -929,6 +929,13 @@ def _validate_prefs(prefs: dict[str, Any]) -> None:
         or not 0 <= sweep_weekday <= 6
     ):
         raise Invalid("sweep_weekday must be 0 (Monday) to 6 (Sunday)")
+    muted_channels = prefs.get("muted_channels")
+    if muted_channels is not None and not (
+        isinstance(muted_channels, list)
+        and len(muted_channels) <= 500
+        and all(isinstance(k, str) and 0 < len(k) <= 64 for k in muted_channels)
+    ):
+        raise Invalid("muted_channels must be a list of up to 500 channel keys")
     if len(json.dumps(prefs)) > PREFS_MAX_BYTES:
         raise Invalid(f"prefs are limited to {PREFS_MAX_BYTES} bytes")
 

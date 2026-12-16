@@ -111,7 +111,10 @@ describe('ListSettings', () => {
     open();
     button('+ assign').click();
     flushSync();
-    const agent = [...target.querySelectorAll('label')].find((label) => label.textContent.includes('@my-agent'));
+    const pop = document.body.querySelector<HTMLElement>('.picker-pop.floating')!;
+    expect(pop).not.toBeNull();
+    expect(pop.parentElement).toBe(document.body);
+    const agent = [...pop.querySelectorAll('label')].find((label) => label.textContent.includes('@my-agent'));
     agent!.querySelector('input')!.click();
     target.querySelector<HTMLButtonElement>('[aria-label="Remove tag reading"]')!.click();
     const tag = type('[aria-label="Add tag"]', 'draft');

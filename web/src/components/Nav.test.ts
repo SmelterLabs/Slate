@@ -94,7 +94,7 @@ it('a live reference change updates the sidebar, project attention, Inbox and Ag
   const assigned = () => agentsPage.querySelector('[title="Open items assigned"]')?.textContent;
   expect(readingRow.querySelector('.count')?.textContent).toBe('1');
   expect(everything.querySelector('.count.hot')?.textContent).toBe('1');
-  expect(attention.textContent).toContain('1 owned tasks');
+  expect(attention.textContent).toContain('2 owned tasks');
   expect(attention.textContent).toContain(card.title);
   expect(inbox.unread).toBe(1);
   expect(assigned()).toBe('1 assigned');
@@ -110,7 +110,7 @@ it('a live reference change updates the sidebar, project attention, Inbox and Ag
   expect(readingRow.querySelector('.count')).toBeNull();
   expect(workRow.querySelector('.count')?.textContent).toBe('1');
   expect(everything.querySelector('.count')).toBeNull();
-  expect.soft(attention.textContent).toContain('0 owned tasks');
+  expect.soft(attention.textContent).toContain('1 owned tasks');
   expect.soft(attention.textContent).not.toContain(card.title);
   expect.soft(target.querySelector('[aria-label="Project work and ideas"]')?.querySelector('[data-reference]')?.textContent).toBe('Reference');
   expect.soft(inbox.entries).toEqual([]);
@@ -194,7 +194,7 @@ it('archive alertdialog traps Tab, dismisses on Escape without leaking, and retu
     menuBtn.click();
     flushSync();
 
-    const archiveItem = [...target.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) =>
+    const archiveItem = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) =>
       b.textContent?.includes('Archive'),
     )!;
     archiveItem.focus();

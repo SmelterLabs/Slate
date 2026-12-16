@@ -172,6 +172,8 @@ def test_create_task_from_selection(client, alex, todo, db):
     item, doc = r.json()["item"], r.json()["doc"]
     assert item["list_id"] == todo["id"] and item["priority"] == "high"
     assert f"[[doc:{d['id']}]]" in item["body_md"]
+    assert "(rev 1, v1)" in item["body_md"]
+    assert "> call the bank" in item["body_md"]
     assert doc["body_md"] == f"- call the bank\n- [[task:{item['id']}]]\n"
     assert [t["id"] for t in doc["tasks"]] == [item["id"]]
     # Exactly one item was filed (rule 1).

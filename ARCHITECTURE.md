@@ -47,7 +47,7 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 | `app.py` | `create_app()`: the REST routers, the MCP app at `/mcp`, the middleware (fast lane, runner protocol check, and outermost the request body cap), `BoardFiles` (the built board, security headers), `/healthz`, `GET /health` (cached 10 s), `/docs` (Swagger UI pinned by version and SRI, under its own CSP; no ReDoc), the lifespan (MCP session manager, scheduler, automations, push, email, cache warm-up). |
 | `settings.py` | `Settings` (pydantic-settings, `SLATE_*` env vars; every one is listed in `deploy/server/env.example`, and the root `env.example` is the short starter for a first run). |
 | `db.py` | Engine, `SessionLocal`, `get_session`, the write-guard hooks on every `Session`, `SerialCursor` ([`docs/fast-lane.md`](docs/fast-lane.md)), `SharedConnection` (the tests' one in-memory connection, used by one thread at a time: [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)). |
-| `models.py` | Domain and bookkeeping tables (agent connections are in `connection_models.py`), SQLAlchemy 2 `Mapped` style, `UTCDateTime`, enums, the SQLite triggers (`TRIGGERS`). |
+| `models.py` | Domain and bookkeeping tables (agent connections are in `connection_models.py`), SQLAlchemy 2 `Mapped` style, `UTCDateTime`, enums, the SQLite triggers (`TRIGGERS`) and FTS5 virtual tables (`FTS_INDEXES`). |
 | `ids.py` | `new_id()` 12-char base62 keys; `new_event_id()` time-ordered ids for events and messages. |
 | `dates.py` | `parse_when()` (the date rule), `local_day_bounds()`, `run_at()`, `overdue_at()`, `is_date_only_input()`. |
 | `crypto.py` | AES-GCM for automation signing secrets and saved AI credentials under `SLATE_SECRET_KEY`. |

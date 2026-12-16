@@ -33,10 +33,12 @@
     <input class="chat-filter" type="search" placeholder="Find a chat" aria-label="Find a chat" bind:value={q} />
     <nav class="chat-channel-list">
       {#each shown as c (c.key)}
+        {@const isMuted = chat.isMuted(c.key)}
         <a
           class="chat-channel"
           class:active={c.key === open}
-          class:unread={c.unread > 0}
+          class:unread={c.unread > 0 && !isMuted}
+          class:muted-channel={isMuted}
           class:indent={indent(c) && !q.trim()}
           class:section={c.kind === 'section'}
           class:agent={c.kind === 'agent'}
@@ -45,9 +47,10 @@
         >
           <Icon name={channelIcon(c)} size={14} />
           <span class="grow">{c.name}</span>
+          {#if isMuted}<span class="muted" title="Muted" aria-label="Muted"><Icon name="bellOff" size={12} /></span>{/if}
           {#if c.mentions}
             <span class="count hot" aria-label="{c.mentions} mentions">@{badge(c.mentions)}</span>
-          {:else if c.unread}
+          {:else if c.unread && !isMuted}
             <span class="count" aria-label="{c.unread} unread">{badge(c.unread)}</span>
           {/if}
         </a>

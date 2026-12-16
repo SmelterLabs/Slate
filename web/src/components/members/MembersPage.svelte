@@ -7,7 +7,7 @@
   import { onDestroy } from 'svelte';
   import { get, patch, post, put } from '../../lib/api';
   import { ago } from '../../lib/format';
-  import { LEVEL_LABEL, LEVELS, ROLE_HINT, ROLE_LABEL, ROLES } from '../../lib/permissions';
+  import { inviteTokenScopes, LEVEL_LABEL, LEVELS, ROLE_HINT, ROLE_LABEL, ROLES } from '../../lib/permissions';
   import { saveControl } from '../../lib/control';
   import { board } from '../../lib/store.svelte';
   import type { Account, Level, Member, Role } from '../../lib/types';
@@ -141,7 +141,10 @@
     busy = true;
     try {
       const a = await post<Account>('/accounts', { handle, display_name: name.trim(), kind: 'person', role });
-      const tok = await post<{ token: string }>(`/accounts/${a.id}/tokens`, { scopes: ['write'], label: 'sign-in' });
+      const tok = await post<{ token: string }>(`/accounts/${a.id}/tokens`, {
+        scopes: inviteTokenScopes(role),
+        label: 'sign-in',
+      });
       if (shareList) await put('/shares', { account_id: a.id, scope_kind: 'list', scope_id: shareList, level: shareLevel });
       minted = { name: a.display_name, token: tok.token };
       copied = false;

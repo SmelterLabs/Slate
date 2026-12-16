@@ -1,7 +1,7 @@
 """human auth, unified invitations, magic links, and OAuth 2.1 PKCE
 
 Revision ID: e8a4f1b2c3d9
-Revises: 7c1e5a2b9d40
+Revises: e4b7a1f3c208
 Create Date: 2026-12-16 10:00:00.000000
 """
 
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "e8a4f1b2c3d9"
-down_revision = "7c1e5a2b9d40"
+down_revision = "e4b7a1f3c208"
 branch_labels = None
 depends_on = None
 

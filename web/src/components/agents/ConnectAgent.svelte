@@ -387,8 +387,8 @@
         </div>
       {/if}
       <p class="muted small">
-        Paste the setup snippet above into your agent app. Once connected, your agent can check for assigned tasks,
-        claim cards, and report progress automatically.
+        Set <code>SLATE_TOKEN</code> in your agent’s environment using the token above, then run the read-only
+        setup snippet to verify the connection. Nothing is claimed or completed until you connect your own handler.
       </p>
       <div class="inline end"><button class="primary" onclick={onclose}>Done</button></div>
     </section>

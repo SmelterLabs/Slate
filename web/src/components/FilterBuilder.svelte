@@ -68,7 +68,7 @@
     const keep = def && def.value(cmp) === def.value(rule.cmp);
     set(i, { ...rule, cmp, value: keep ? rule.value : initialValue(def?.value(cmp) ?? 'none') });
   }
-  const arr = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
+  const arr = (v: unknown) => (Array.isArray(v) ? v.map(String) : v == null || v === '' ? [] : [String(v)]);
   const pair = (v: unknown): [string, string] => {
     const a = Array.isArray(v) ? v : [];
     return [String(a[0] ?? ''), String(a[1] ?? '')];

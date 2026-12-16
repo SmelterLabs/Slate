@@ -12,7 +12,7 @@ from typing import Any
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session, load_only, undefer
 
-from slate.db import contains
+from slate.db import contains, contains_all, fts_match, fts_query, text_matches_all
 from slate.ids import new_id
 from slate.models import (
     DOC_TITLE_MAX,
@@ -34,7 +34,7 @@ from slate.service import lists as lists_svc
 from slate.service import tags as tags_svc
 from slate.service.comments import mentions_in
 from slate.service.core import Actor, Change, apply_change
-from slate.service.errors import Conflict, Invalid, NotFound
+from slate.service.errors import Conflict, Forbidden, Invalid, NotFound
 from slate.service.lists import get_list
 from slate.service.sections import get_section
 
@@ -388,6 +388,31 @@ def _new_doc(actor: Actor, **cols: Any) -> tuple[Doc, DocVersion]:
     return doc, version
 
 
+def _mention_anchor(body: str, handle: str) -> dict[str, Any]:
+    """Locate the first exact `@handle` in `body` and return its excerpt, 0-based line,
+    character offset and nearest preceding heading."""
+    from slate.service.comments import MENTION_RE  # noqa: PLC0415
+
+    target = handle.lower()
+    lines = (body or "").splitlines()
+    offset = 0
+    heading: str | None = None
+    for idx, ln in enumerate(lines):
+        found = _heading(ln)
+        if found:
+            heading = found[1]
+        for m in MENTION_RE.finditer(ln):
+            if m.group(1).lower() == target:
+                return {
+                    "excerpt": " ".join(ln.split())[:200],
+                    "line": idx,
+                    "offset": offset + m.start(),
+                    "heading": heading,
+                }
+        offset += len(ln) + 1
+    return {"excerpt": "", "line": 0, "offset": 0, "heading": None}
+
+
 def _record_mentions(session: Session, cx: Change, doc: Doc, before: str, after: str) -> None:
     """`doc.mentioned` for the handles `after` @mentions that `before` did not."""
     old = set(mentions_in(session, before))
@@ -396,8 +421,9 @@ def _record_mentions(session: Session, cx: Change, doc: Doc, before: str, after:
     )
     if not added:
         return
-    line = next((ln for ln in after.splitlines() if f"@{added[0]}" in ln.lower()), "")
-    excerpt = " ".join(line.split())[:200]
+    anchors = {h: _mention_anchor(after, h) for h in added}
+    excerpts = {h: anchors[h]["excerpt"] for h in added}
+    excerpt = excerpts[added[0]]
     cx.record(
         "doc.mentioned",
         subject_id=doc.id,
@@ -406,11 +432,66 @@ def _record_mentions(session: Session, cx: Change, doc: Doc, before: str, after:
             "title": doc.title,
             "mentions": added,
             "excerpt": excerpt,
+            "excerpts": excerpts,
+            "anchors": anchors,
         },
     )
     from slate.service import turns  # noqa: PLC0415 (turns reads this module)
 
-    turns.on_doc_mentioned(cx, session, doc, added, excerpt=excerpt)
+    turns.on_doc_mentioned(
+        cx, session, doc, added, excerpt=excerpt, excerpts=excerpts, anchors=anchors
+    )
+
+
+def ask_again(
+    session: Session,
+    actor: Actor,
+    doc_id: str,
+    handle: str,
+    *,
+    note: str | None = None,
+) -> dict[str, Any]:
+    """Explicitly re-ask a handle already mentioned in a doc body without editing the text."""
+    from slate.service import turns  # noqa: PLC0415
+    from slate.service.comments import MENTION_RE  # noqa: PLC0415
+    from slate.service.items import resolve_account  # noqa: PLC0415
+
+    doc = get_doc(session, doc_id)
+    caller = access.current(session)
+    if caller is not None and caller.doc_level(access.doc_place(session, doc)) < access.COMMENT:
+        raise Forbidden("comment access required")
+    wanted = (handle or "").strip().lstrip("@").lower()
+    if not wanted:
+        raise Invalid("handle is required")
+    target = resolve_account(session, wanted)
+    guests.refuse(session, actor.account_id, target)
+    present = {m.lower() for m in MENTION_RE.findall(doc.body_md or "")}
+    if target.handle.lower() not in present:
+        raise Invalid(f"@{target.handle} is not mentioned in this doc")
+    anchor = _mention_anchor(doc.body_md or "", target.handle)
+    custom = (note or "").strip()
+    excerpt = (custom[:200] if custom else anchor["excerpt"]) or doc.title[:200]
+    excerpts = {target.handle: excerpt}
+    anchors = {target.handle: anchor}
+    with apply_change(session, actor) as cx:
+        cx.record(
+            "doc.mentioned",
+            subject_id=doc.id,
+            after={
+                "doc_id": doc.id,
+                "title": doc.title,
+                "mentions": [target.handle],
+                "excerpt": excerpt,
+                "excerpts": excerpts,
+                "anchors": anchors,
+                "asked": target.handle,
+                "ask_again": True,
+            },
+        )
+        turns.on_doc_mentioned(
+            cx, session, doc, [target.handle], excerpt=excerpt, excerpts=excerpts, anchors=anchors
+        )
+    return {"doc_id": doc.id, "handle": target.handle, "excerpt": excerpt, "anchor": anchor}
 
 
 def _insert(
@@ -758,7 +839,6 @@ def create_task(
     target = list_id or root_of(session, doc).list_id
     if target is None:
         raise Invalid("list_id is required: this doc is not in a list")
-    link = f"From doc [[doc:{doc.id}]]"
     desc = str(fields.pop("body_md", "") or "").strip()
 
     with apply_change(session, actor) as cx:
@@ -776,12 +856,22 @@ def create_task(
                 at = body.find(replace, at + 1)
                 if at < 0:
                     raise Invalid("the selected text is not in the doc (it may have changed)")
+        link = f"From doc [[doc:{doc.id}]] (rev {doc.revision}, v{doc.version_no})"
+        parts: list[str] = []
+        if desc:
+            parts.append(desc)
+        selected = (replace or "").strip()
+        if selected and selected not in desc:
+            quote = "\n".join(f"> {line}" if line else ">" for line in selected.splitlines())
+            parts.append(quote)
+        parts.append(link)
+        task_body = "\n\n".join(parts)
         item = items_svc.create_item(
             session,
             actor,
             list_id=target,
             title=title,
-            body_md=f"{desc}\n\n{link}" if desc else link,
+            body_md=task_body,
             **fields,
         )
         embed = f"[[task:{item.id}]]"
@@ -1174,7 +1264,16 @@ def list_docs(
         tagged = set(session.scalars(select(DocTag.doc_id).where(DocTag.tag_id == tag_row.id)))
         pool = [d for d in pool if d.id in tagged]
     if q or embeds:
-        stmt = select(Doc.id)
+        base = select(Doc.id)
+        if embeds:
+            base = base.where(
+                Doc.id.in_(
+                    select(DocLink.doc_id).where(
+                        DocLink.target_id == embeds, DocLink.target_kind.in_(("task", "doc"))
+                    )
+                )
+            )
+        stmt = base
         if q:
             # A file matches on its current revision's name and text, the ones a hit quotes.
             newest = (
@@ -1195,19 +1294,17 @@ def list_docs(
                 .scalar_subquery()
             )
             stmt = stmt.where(
-                or_(contains(Doc.title, q), contains(Doc.body_md, q), Doc.id.in_(named))
-            )
-        if embeds:
-            stmt = stmt.where(
-                Doc.id.in_(
-                    select(DocLink.doc_id).where(
-                        DocLink.target_id == embeds, DocLink.target_kind.in_(("task", "doc"))
-                    )
-                )
+                or_(fts_match("docs", "docs_fts", (Doc.title, Doc.body_md), q), Doc.id.in_(named))
             )
         hits = set(session.scalars(stmt))
-        pool = [d for d in pool if d.id in hits]
+        matched = [d for d in pool if d.id in hits]
+        if not matched and q and fts_query(q) is not None:
+            fb_hits = set(session.scalars(base.where(contains_all((Doc.title, Doc.body_md), q))))
+            matched = [d for d in pool if d.id in fb_hits]
+        pool = matched
     ordered = tree_order(pool)
+    if q:
+        ordered.sort(key=lambda d: 0 if text_matches_all(d.title, q) else 1)
     return ordered[:limit] if limit else ordered
 
 
@@ -1236,11 +1333,16 @@ def in_scope(
 
 
 def snippet(body: str, q: str, width: int = 80) -> str | None:
-    at = body.lower().find(q.lower())
+    low = body.lower()
+    at = low.find(q.lower())
+    span = len(q)
     if at < 0:
-        return None
+        positions = [(pos, len(term)) for term in q.split() if (pos := low.find(term.lower())) >= 0]
+        if not positions:
+            return None
+        at, span = min(positions, key=lambda pair: pair[0])
     start = max(0, at - width // 2)
-    end = min(len(body), at + len(q) + width // 2)
+    end = min(len(body), at + span + width // 2)
     text = " ".join(body[start:end].split())
     return ("…" if start else "") + text + ("…" if end < len(body) else "")
 
@@ -1311,6 +1413,31 @@ def tags_of(session: Session, doc_ids: Sequence[str]) -> dict[str, list[str]]:
     return out
 
 
+def _visible_editors(session: Session, rows: list[dict[str, Any]]) -> None:
+    """For a guest, when a workspace agent was the last to save a doc, show the last visible
+    editor from page history (or `created_by` if visible) instead of blanking to null and
+    rendering `edited by Someone`."""
+    hidden, _ = access.hidden_agents(session)
+    if not hidden:
+        return
+    need = [r["id"] for r in rows if r.get("updated_by") in hidden]
+    if not need:
+        return
+    latest: dict[str, str] = {}
+    for doc_id, author_id in session.execute(
+        select(DocVersion.doc_id, DocVersion.author_id)
+        .where(DocVersion.doc_id.in_(need), DocVersion.author_id.not_in(hidden))
+        .order_by(DocVersion.doc_id, DocVersion.version_no.desc())
+    ):
+        latest.setdefault(doc_id, author_id)
+    for r in rows:
+        if r.get("updated_by") in hidden:
+            created = r.get("created_by")
+            r["updated_by"] = latest.get(r["id"]) or (
+                created if created not in hidden else None
+            )
+
+
 def _with_counts(session: Session, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Add `comment_count`, `open_threads` (open review threads) and `tags` to summary rows."""
     from slate.service.doc_threads import counts
@@ -1321,6 +1448,7 @@ def _with_counts(session: Session, rows: list[dict[str, Any]]) -> list[dict[str,
     for r in rows:
         r["comment_count"], r["open_threads"] = found.get(r["id"], (0, 0))
         r["tags"] = tags.get(r["id"], [])
+    _visible_editors(session, rows)
     return access.scrub(session, rows)  # a guest's copy names no workspace agent
 
 

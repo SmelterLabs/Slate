@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   agentChats,
   applyTurnEvent,
+  dismissTurn,
+  safeFailureSummary,
   turnLine,
   badge,
   channelIcon,
@@ -9,6 +11,7 @@ import {
   chatChannelOf,
   chatHref,
   chatDay,
+  defaultTaskListId,
   exposureBatches,
   hashPicks,
   insertHashPick,
@@ -17,6 +20,7 @@ import {
   pastedName,
   renderBody,
   rows,
+  taskListChoices,
   taskRefAt,
   threadOf,
   turnsIn,
@@ -228,14 +232,44 @@ describe('agent turns (applyTurnEvent)', () => {
   });
   const states = (t: AgentTurn[]) => t.map((x) => `${x.agent_id}/${x.thread_id ?? '-'}/${x.state}`);
 
-  it('walks mention, take and every end', () => {
+  it('walks mention, take and clean end, while failed/dropped/released stay visible as unable', () => {
     let t = applyTurnEvent([], wake());
     expect(states(t)).toEqual(['A1/-/waiting']);
     t = applyTurnEvent(t, turn('started'));
     expect(states(t)).toEqual(['A1/-/working']);
-    for (const end of ['done', 'released', 'dropped']) {
-      expect(applyTurnEvent(t, turn(end))).toEqual([]);
+    expect(applyTurnEvent(t, turn('done'))).toEqual([]);
+    for (const end of ['failed', 'released', 'dropped']) {
+      const next = applyTurnEvent(t, turn(end));
+      expect(states(next)).toEqual(['A1/-/unable']);
+      expect(next[0].summary).toBeTruthy();
+      expect(dismissTurn(next, 'A1', null)).toEqual([]);
     }
+  });
+
+  it('handles doc turn events and unsupported states identically to chat turns', () => {
+    let t = applyTurnEvent([], {
+      type: 'doc.mentioned_agent',
+      at: '2026-11-04T15:00:00Z',
+      after: { doc_id: 'D1', thread_id: 'C1', for: ['A1'], unsupported: ['A2'] },
+    });
+    expect(states(t).sort()).toEqual(['A1/C1/waiting', 'A2/C1/unsupported']);
+    t = applyTurnEvent(t, {
+      type: 'doc.agent_turn',
+      at: '2026-11-04T15:00:05Z',
+      after: { doc_id: 'D1', thread_id: 'C1', agent: 'A1', state: 'failed', reason: 'no_access' },
+    });
+    const failed = t.find((x) => x.agent_id === 'A1');
+    expect(failed?.state).toBe('unable');
+    expect(failed?.summary).toBe('No access to answer here');
+  });
+
+  it('sanitizes failure summaries by stripping tracebacks and redacting tokens', () => {
+    expect(safeFailureSummary({ summary: 'Token slate_Ab12Cd34Ef56_secret failed\nnow' })).toBe(
+      'Token [redacted] failed now',
+    );
+    expect(safeFailureSummary({ summary: 'Traceback (most recent call last): ...', reason: 'failed' })).toBe(
+      'Run failed before answering',
+    );
   });
 
   it('an expired turn stays until it is settled', () => {
@@ -270,7 +304,7 @@ describe('agent turns (applyTurnEvent)', () => {
   });
 
   it('is idempotent: every event applied twice gives the same state', () => {
-    const events = [wake(), turn('started'), wake({ for: [], queued: ['A1'] }), turn('done', { pending: true }), turn('started'), turn('released')];
+    const events = [wake(), turn('started'), wake({ for: [], queued: ['A1'] }), turn('done', { pending: true }), turn('started'), turn('done')];
     let once: AgentTurn[] = [];
     let twice: AgentTurn[] = [];
     for (const ev of events) {
@@ -317,5 +351,33 @@ describe('exposureBatches', () => {
       ['list:L1', ['z']],
     ]);
     expect(exposureBatches(new Map())).toEqual([]);
+  });
+});
+
+describe('MakeTask list picker helpers', () => {
+  const sections = [
+    { id: 'S1', name: 'Docs' },
+    { id: 'S2', name: 'Work' },
+  ];
+  const bySection: Record<string, { id: string; name: string; kind: 'tasks' | 'drawer' }[]> = {
+    S1: [
+      { id: 'D1', name: 'Specs', kind: 'drawer' },
+      { id: 'L1', name: 'Action items', kind: 'tasks' },
+    ],
+    S2: [
+      { id: 'D2', name: 'Runbooks', kind: 'drawer' },
+      { id: 'L2', name: 'Inbox', kind: 'tasks' },
+    ],
+  };
+
+  it('excludes drawers from choices and never defaults to a drawer', () => {
+    const choices = taskListChoices(sections, (id) => bySection[id] ?? []);
+    expect(choices.map((c) => c.l.id)).toEqual(['L1', 'L2']);
+
+    expect(defaultTaskListId('list:L2', choices)).toBe('L2');
+    expect(defaultTaskListId('list:D1', choices)).toBe('L1');
+    expect(defaultTaskListId('section:S2', choices)).toBe('L2');
+    expect(defaultTaskListId('general', choices)).toBe('L1');
+    expect(defaultTaskListId('general', [])).toBe('');
   });
 });

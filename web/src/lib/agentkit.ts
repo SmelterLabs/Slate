@@ -83,8 +83,8 @@ export function handleFrom(name: string): string {
   return slug.length >= 2 ? slug : '';
 }
 
-/** The setup snippets, in the order the dialog shows them. */
-export function snippets(origin: string, token: string, handle: string): Snippet[] {
+/** The setup snippets, in the order the dialog shows them. Never embeds the live token in copy-paste commands or code. */
+export function snippets(origin: string, _token: string, handle: string): Snippet[] {
   const base = origin.replace(/\/+$/, '');
   const mcpJson = JSON.stringify(
     {
@@ -103,56 +103,61 @@ export function snippets(origin: string, token: string, handle: string): Snippet
     {
       key: 'claude',
       label: 'Claude Code',
-      hint: 'Run once on the machine the agent uses. Then add the Slate skill from integrations/claude-code/skills/slate.',
-      code: `claude mcp add --transport http --scope user slate \\\n  ${base}/mcp \\\n  --header "Authorization: Bearer ${token}"`,
+      hint: 'Set SLATE_TOKEN in your environment first so the token stays out of shell history, then run once. Add the Slate skill from integrations/claude-code/skills/slate.',
+      code: `claude mcp add --transport http --scope user slate \\\n  ${base}/mcp \\\n  --header "Authorization: Bearer $SLATE_TOKEN"`,
     },
     {
       key: 'mcp-json',
       label: '.mcp.json',
-      hint: `Commit this as .mcp.json in a project, and set SLATE_TOKEN=${token} in the agent's environment.`,
+      hint: 'Commit this as .mcp.json in a project, and set SLATE_TOKEN in the agent’s environment (copy the token above; never commit it).',
       code: mcpJson,
     },
     {
       key: 'python',
       label: 'Python',
-      hint: 'Copy clients/python/slate_client.py next to the agent (needs httpx).',
+      hint: 'Copy clients/python/slate_client.py next to the agent (needs httpx). Set SLATE_TOKEN in your environment; this check is read-only until you wire up a real handler.',
       code: [
-        `# export SLATE_TOKEN=${token}`,
+        '# Set SLATE_TOKEN in your environment (keep it out of files and shell history).',
         'import os',
         '',
         'from slate_client import Slate',
         '',
         `slate = Slate("${base}", os.environ["SLATE_TOKEN"], session_ref="${handle}")`,
         '',
-        'def handle(task):',
-        '    item = task["item"]  # yours until you finish; task["context"] = recent comments',
-        '    ...  # do the work',
-        '    return "Done: <link to the result>"',
+        'me = slate.me()',
+        'state = slate.checkin()',
+        'print(f"Connected as @{me[\'account\'][\'handle\']}: {len(state.queue)} queued task(s)")',
+        'for item in state.queue:',
+        '    print(f"- {item[\'id\']}: {item[\'title\']}")',
         '',
-        'slate.work_forever(handle)  # take the next task, heartbeat, report back, repeat',
+        '# When your handler is ready to claim and complete tasks, call slate.work_forever(handle).',
       ].join('\n'),
     },
     {
       key: 'typescript',
       label: 'TypeScript',
-      hint: 'Copy clients/typescript/slate.ts next to the agent (any runtime with fetch).',
+      hint: 'Copy clients/typescript/slate.ts next to the agent (any runtime with fetch). Set SLATE_TOKEN in your environment; this check is read-only until you wire up a real handler.',
       code: [
-        `// export SLATE_TOKEN=${token}`,
+        '// Set SLATE_TOKEN in your environment (keep it out of files and shell history).',
         "import { Slate } from './slate';",
         '',
         `const slate = new Slate('${base}', process.env.SLATE_TOKEN!, { sessionRef: '${handle}' });`,
         '',
-        'await slate.workForever(async ({ item, context }) => {',
-        '  // do the work: the task is yours (with a lease) until this returns',
-        "  return 'Done: <link to the result>';",
-        '});',
+        'const me = await slate.me();',
+        'const state = await slate.checkin();',
+        'console.log(`Connected as @${me.account.handle}: ${state.queue.length} queued task(s)`);',
+        'for (const item of state.queue) {',
+        '  console.log(`- ${item.id}: ${item.title}`);',
+        '}',
+        '',
+        '// When your handler is ready to claim and complete tasks, call await slate.workForever(handle).',
       ].join('\n'),
     },
     {
       key: 'curl',
       label: 'curl',
-      hint: 'Check the token works: this is the agent’s check-in.',
-      code: `curl -s ${base}/api/v1/checkin \\\n  -H "Authorization: Bearer ${token}"`,
+      hint: 'Check the token works (read-only check-in). Set SLATE_TOKEN in your environment first so it stays out of shell history.',
+      code: `curl -s ${base}/api/v1/checkin \\\n  -H "Authorization: Bearer $SLATE_TOKEN"`,
     },
   ];
 }

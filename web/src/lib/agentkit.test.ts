@@ -15,21 +15,39 @@ describe('handleFrom', () => {
 });
 
 describe('snippets', () => {
-  const all = snippets('https://slate.example:8448/', 'slate_xxxxxxxxxxxxxxxx', 'agent');
+  const token = 'slate_xxxxxxxxxxxxxxxx';
+  const all = snippets('https://slate.example:8448/', token, 'my-agent');
 
-  it('fills in the board address and the token', () => {
+  it('fills in the board address and uses read-only checks without auto-completing tasks', () => {
     const claude = all.find((s) => s.key === 'claude')!;
     expect(claude.code).toContain('https://slate.example:8448/mcp');
-    expect(claude.code).toContain('Bearer slate_xxxxxxxxxxxxxxxx');
+    expect(claude.code).toContain('Bearer $SLATE_TOKEN');
+
     const py = all.find((s) => s.key === 'python')!.code;
-    expect(py).toContain('Slate("https://slate.example:8448", os.environ["SLATE_TOKEN"]');
-    expect(py).toContain('export SLATE_TOKEN=slate_xxxxxxxxxxxxxxxx');
-    expect(all.find((s) => s.key === 'curl')!.code).toContain('https://slate.example:8448/api/v1/checkin');
+    expect(py).toContain('Slate("https://slate.example:8448", os.environ["SLATE_TOKEN"], session_ref="my-agent")');
+    expect(py).toContain('slate.me()');
+    expect(py).toContain('slate.checkin()');
+    expect(py).not.toContain('Done: <link');
+    expect(py).not.toMatch(/^\s*slate\.work_forever\(/m);
+
+    const ts = all.find((s) => s.key === 'typescript')!.code;
+    expect(ts).toContain("new Slate('https://slate.example:8448', process.env.SLATE_TOKEN!, { sessionRef: 'my-agent' })");
+    expect(ts).toContain('slate.me()');
+    expect(ts).toContain('slate.checkin()');
+    expect(ts).not.toContain('Done: <link');
+    expect(ts).not.toMatch(/^\s*await slate\.workForever\(/m);
+
+    const curl = all.find((s) => s.key === 'curl')!.code;
+    expect(curl).toContain('https://slate.example:8448/api/v1/checkin');
+    expect(curl).toContain('Bearer $SLATE_TOKEN');
   });
 
-  it('keeps the token out of .mcp.json (it is meant to be committed)', () => {
+  it('never embeds the live token in any copy-paste snippet code or hint', () => {
+    for (const s of all) {
+      expect(s.code).not.toContain(token);
+      expect(s.hint).not.toContain(token);
+    }
     const json = all.find((s) => s.key === 'mcp-json')!;
-    expect(json.code).not.toContain('secret');
     const parsed = JSON.parse(json.code);
     expect(parsed.mcpServers.slate).toMatchObject({ type: 'http', url: 'https://slate.example:8448/mcp' });
     expect(parsed.mcpServers.slate.headers.Authorization).toBe('Bearer ${SLATE_TOKEN}');

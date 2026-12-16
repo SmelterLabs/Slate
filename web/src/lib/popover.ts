@@ -162,6 +162,44 @@ export function pushDismissLayer(close: () => void, restoreFocus?: () => void): 
   };
 }
 
+/** True when the viewport is at or below the phone breakpoint (bottom-sheet layout). */
+export function isPhoneViewport(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(max-width: 760px)').matches
+  );
+}
+
+/**
+ * Svelte action: move `node` under `document.body` while mounted so `backdrop-filter`,
+ * `transform`/`translate`, `overflow: hidden`, or sticky ancestors cannot trap or clip it.
+ */
+export function portal(node: HTMLElement, on = true) {
+  if (!on) return;
+  document.body.appendChild(node);
+  return { destroy: () => node.remove() };
+}
+
+/**
+ * Compute viewport coordinates for a portaled popover anchored to `anchor`, flipping above when
+ * there is not enough room below and clamping inside the viewport. Returns `null` on phone
+ * viewports where CSS renders the popover as a bottom sheet.
+ */
+export function placePopover(
+  anchor: HTMLElement,
+  panel: HTMLElement,
+  align: 'left' | 'right' = 'left',
+): { top: number; left: number } | null {
+  if (isPhoneViewport()) return null;
+  const b = anchor.getBoundingClientRect();
+  const p = panel.getBoundingClientRect();
+  const below = b.bottom + 4;
+  const top = below + p.height > window.innerHeight - 8 ? Math.max(8, b.top - 4 - p.height) : below;
+  const want = align === 'right' ? b.right - p.width : b.left;
+  return { top, left: Math.max(8, Math.min(want, window.innerWidth - p.width - 8)) };
+}
+
 export function popover(node: HTMLElement, options: PopoverOptions) {
   let opts = options;
   let destroyed = false;

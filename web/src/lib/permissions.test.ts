@@ -13,6 +13,7 @@ import {
   changeLine,
   changesAgentRules,
   hasWriteScope,
+  inviteTokenScopes,
   isWorkspaceAgent,
   listLevel,
   reachLabel,
@@ -273,5 +274,12 @@ describe('supervision permissions', () => {
     expect(canDecideApproval(makeMe({ role: 'guest', scopes: ['write'], access: editShare }), 'l1')).toBe(false);
     expect(canDecideApproval(makeMe({ kind: 'agent', role: 'member', scopes: ['write'], access: fullAccess }), 'l1')).toBe(false);
     expect(canDecideApproval(makeMe({ role: 'owner', scopes: ['write'], access: fullAccess }), null)).toBe(false);
+  });
+
+  it('inviteTokenScopes grants admin scope to invited admins and owners, write-only to members and guests', () => {
+    expect(inviteTokenScopes('admin')).toEqual(['write', 'admin']);
+    expect(inviteTokenScopes('owner')).toEqual(['write', 'admin']);
+    expect(inviteTokenScopes('member')).toEqual(['write']);
+    expect(inviteTokenScopes('guest')).toEqual(['write']);
   });
 });

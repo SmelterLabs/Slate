@@ -39,7 +39,7 @@
   import FavoritesBar from './components/FavoritesBar.svelte';
   import SearchBar from './components/SearchBar.svelte';
   import AgentChatButton from './components/AgentChatButton.svelte';
-  import WaitingBell from './components/WaitingBell.svelte';
+  import QuickAddModal from './components/QuickAddModal.svelte';
   import ScopePage from './components/ScopePage.svelte';
   import ShareDialog from './components/ShareDialog.svelte';
   import TaskModal from './components/task/TaskModal.svelte';
@@ -59,6 +59,7 @@
   let navOpen = $state(false);
   let sheet = $state(false);
   let palette = $state(false);
+  let quickAddOpen = $state(false);
   /** My Work or Inbox, when the hash names one; otherwise the scope page. */
   let page = $state<Page | null>(pageOf(location.hash));
   const kiosk = isKiosk(location.search, location.hash);
@@ -66,8 +67,10 @@
   let settingsCategory = $state(settingsCategoryOf(location.hash));
   let chatChannel = $state<string | null>(chatChannelOf(location.hash));
   let chatThread = $state<string | null>(threadOf(location.hash));
-  /** A list or section on its Channel tab (`#/list/<id>/chat`). */
+  /** A list or section on its Chat tab (`#/list/<id>/chat`). */
   let scopeChat = $state(parseRoute(location.hash).chat ?? false);
+  /** A section or list on its Docs tab (`#/section/<id>/docs`). */
+  let scopeDocs = $state(parseRoute(location.hash).docs ?? false);
   let lastRouteWithoutTask = '';
 
   // The URL names the scope and view: it survives a reload, and the back button works.
@@ -89,6 +92,7 @@
     chatChannel = chatChannelOf(location.hash);
     chatThread = threadOf(location.hash);
     scopeChat = r.chat ?? false;
+    scopeDocs = r.docs ?? false;
     // `?chat=<key>` on any page opens the chat panel there (a link from an agent or a message);
     // a narrow window shows the Chat page instead, since the panel would cover everything.
     const wantPanel = chatPanelOf(location.hash);
@@ -102,7 +106,7 @@
     // `?task=<id>` reconciles on every route (primary, secondary, docs, chat, and scope pages):
     // opening a link reopens the task, Back closes it, and leaving `?task=` via `g` chords or nav
     // closes a centered modal while letting a docked task window stay open beside the board.
-    const routeWithoutTask = withTaskHash(location.hash, null) || '#/everything';
+    const routeWithoutTask = withTaskHash(location.hash, null) || '#/home';
     const routeChanged = lastRouteWithoutTask !== '' && routeWithoutTask !== lastRouteWithoutTask;
     lastRouteWithoutTask = routeWithoutTask;
     const backPending = consumeTaskHistoryBack();
@@ -122,6 +126,7 @@
     }
     // These pages leave the scope alone.
     if (
+      page === 'rules' ||
       page === 'docs' ||
       page === 'chat' ||
       page === 'agents' ||
@@ -145,7 +150,10 @@
     untrack(readHash);
     window.addEventListener('hashchange', readHash);
     // A view change still waiting to be saved goes out as the page closes or reloads.
-    const flush = () => board.flushDrafts();
+    const flush = () => {
+      board.flushDrafts();
+      inbox.flushPendingClear();
+    };
     window.addEventListener('pagehide', flush);
     return () => {
       window.removeEventListener('hashchange', readHash);
@@ -297,6 +305,7 @@
       taskTitle: openTaskTitle,
       scopeName: where,
       scopeChat,
+      scopeDocs,
       docTitle: openDocTitle,
       chatChannelName: openChatChannel?.name ?? null,
       chatChannelKind: openChatChannel?.kind ?? null,
@@ -364,8 +373,22 @@
     return !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
   }
 
-  /** j / k: the next or previous task on the page, in screen order; Enter opens it. */
+  /** j / k: the next or previous task on the page, in screen order; Enter opens it.
+   * When a task window is open, step directly to the next or previous task in the current view. */
   function step(dir: 1 | -1) {
+    if (board.openId) {
+      const ids = board.order.length
+        ? board.order
+        : [...document.querySelectorAll<HTMLElement>('main [data-item]')]
+            .filter((el) => el.offsetParent)
+            .map((el) => el.dataset.item)
+            .filter((id): id is string => !!id);
+      if (!ids.length) return;
+      const at = ids.indexOf(board.openId);
+      const nextId = ids[at < 0 ? (dir > 0 ? 0 : ids.length - 1) : Math.min(ids.length - 1, Math.max(0, at + dir))];
+      if (nextId && nextId !== board.openId) void board.open(nextId);
+      return;
+    }
     const rows = [...document.querySelectorAll<HTMLElement>('main [data-item]')].filter((el) => el.offsetParent);
     if (!rows.length) return;
     const at = rows.findIndex((el) => el.dataset.item === board.focusId);
@@ -387,6 +410,26 @@
     return null;
   }
 
+  /** Only a task with explicit keyboard focus (`.kb-focus` from j/k, or containing activeElement):
+   * prevents `e` from accidentally completing a card that merely sits under a resting pointer. */
+  function keyboardFocusedItemId(): string | null {
+    const id = board.focusId;
+    if (!id) return null;
+    const active = document.activeElement;
+    const el = [...document.querySelectorAll<HTMLElement>('main [data-item]')].find(
+      (node) =>
+        node.dataset.item === id &&
+        node.offsetParent &&
+        (node.classList.contains('kb-focus') || (active instanceof Node && node.contains(active))),
+    );
+    return el ? id : null;
+  }
+
+  function clickModalControl(selector: string) {
+    const el = document.querySelector<HTMLElement>(selector);
+    el?.click();
+  }
+
   // `g` then a letter jumps: g h My Work, g i Inbox, g e Everything.
   let chord = 0;
 
@@ -403,6 +446,7 @@
     }
     if (e.key === 'Escape') {
       if (task.viewing) task.closeViewer();
+      else if (quickAddOpen) quickAddOpen = false;
       else if (palette) palette = false;
       else if (sheet) sheet = false;
       else if (board.openId) board.close();
@@ -412,10 +456,6 @@
       return;
     }
     if (typing(e.target) || e.metaKey || e.ctrlKey || e.altKey || !board.ready || kiosk) return;
-    const focus = (id: string) => {
-      e.preventDefault();
-      document.getElementById(id)?.focus();
-    };
     if (chord && Date.now() - chord < 1200) {
       chord = 0;
       const to = { h: '#/home', i: '#/inbox', e: '#/everything', p: '#/docs', m: '#/chat' }[e.key];
@@ -427,7 +467,7 @@
     }
     chord = 0;
     // With the task window open, only the keys about that task act; the board behind stays put.
-    if (board.openId && !['e', 's', 'g', '?'].includes(e.key)) return;
+    if (board.openId && !['e', 's', 'g', '?', 'j', 'k', 'd', 'a', 'p', 'm'].includes(e.key)) return;
     switch (e.key) {
       case 'g':
         chord = Date.now();
@@ -438,6 +478,30 @@
       case 'k':
         e.preventDefault();
         return step(-1);
+      case 'd':
+        if (board.openId) {
+          e.preventDefault();
+          clickModalControl('.tw [data-tw-due] button');
+        }
+        return;
+      case 'a':
+        if (board.openId) {
+          e.preventDefault();
+          clickModalControl('.tw [data-tw-assignees] button');
+        }
+        return;
+      case 'p':
+        if (board.openId) {
+          e.preventDefault();
+          clickModalControl('.tw [data-tw-priority] button');
+        }
+        return;
+      case 'm':
+        if (board.openId) {
+          e.preventDefault();
+          clickModalControl('.tw .tw-move');
+        }
+        return;
       case 'Enter': {
         const id = !board.openId && document.activeElement === document.body ? focusedItemId() : null;
         if (id) {
@@ -447,8 +511,8 @@
         return;
       }
       case 'e': {
-        // Done: complete the open task, or the one under the pointer or the j/k cursor.
-        const id = board.openId ?? focusedItemId();
+        // Done: complete the open task, or the keyboard-focused card (never a resting pointer hover).
+        const id = board.openId ?? keyboardFocusedItemId();
         if (id) void board.toggleComplete(id);
         return;
       }
@@ -463,9 +527,11 @@
         }
         return;
       case 'c':
-        return focus('quick-add');
+        e.preventDefault();
+        quickAddOpen = true;
+        return;
       case 'b':
-        board.setConfig({ layout: board.active.config.layout === 'board' ? 'list' : 'board' });
+        board.setLens({ layout: board.active.config.layout === 'board' ? 'list' : 'board' });
         return;
       case 'f':
         e.preventDefault();
@@ -537,7 +603,6 @@
           <SearchBar onsearch={() => (palette = true)} />
           <div class="page-search-row-right">
             <UpdateButton mode="desktop" />
-            <WaitingBell />
             <AgentChatButton />
           </div>
         </div>
@@ -548,6 +613,9 @@
         </EmptyState>
       {:else if !board.ready}
         <Skeleton />
+      {:else if page === 'rules' && !kiosk}
+        {@const RulesPage = pages.rules.component}
+        {#if RulesPage}<RulesPage />{:else}<PageLoad page={pages.rules} />{/if}
       {:else if page === 'agents'}
         {@const AgentsPage = pages.agents.component}
         {#if AgentsPage}<AgentsPage />{:else}<PageLoad page={pages.agents} />{/if}
@@ -576,7 +644,7 @@
       {:else if page === 'inbox' && !kiosk}
         <InboxPage />
       {:else}
-        <ScopePage scope={board.selection} {kiosk} chat={scopeChat && !kiosk} threadId={chatThread} />
+        <ScopePage scope={board.selection} {kiosk} chat={scopeChat && !kiosk} docsTab={scopeDocs && !kiosk} threadId={chatThread} />
       {/if}
     </main>
     {#if board.ready && !kiosk && chatPanel.open && page !== 'chat' && !scopeChat}
@@ -591,7 +659,11 @@
       <CommandPalette
         onclose={() => (palette = false)}
         onshortcuts={() => (sheet = true)}
+        onquickadd={() => (quickAddOpen = true)}
       />
+    {/if}
+    {#if quickAddOpen}
+      <QuickAddModal onclose={() => (quickAddOpen = false)} />
     {/if}
     {#if sheet}
       {@const ShortcutSheet = pages.shortcuts.component}

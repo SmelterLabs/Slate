@@ -1,13 +1,13 @@
 import { mount } from 'svelte';
+import './design.css';
 import './app.css';
 import './board.css';
 import './subtasks.css';
-import './design.css';
 import './work.css';
 import './docs.css';
 import './chat.css';
 import './members.css';
-// Quiet glass: its bundled Inter (the family 'Inter Variable', which Classic never names), one shape sheet and a palette per scheme, drawn only under <html data-style="glass">.
+// Bundled Inter ('Inter Variable', used by both Classic and Quiet glass) and Quiet glass sheets under <html data-style="glass">.
 import '@fontsource-variable/inter';
 import './themes/glass.css';
 import './themes/glass-dark.css';

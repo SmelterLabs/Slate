@@ -39,6 +39,7 @@ from slate.models import (
     PushDelivery,
     PushSubscription,
     Source,
+    Status,
     utcnow,
 )
 from slate.service import access, attention, chat, comments
@@ -252,6 +253,10 @@ FIELD_WORDS = {
     "acceptance_md": "the acceptance criteria",
     "kind": "the type",
     "external_ref": "the reference",
+    "due_at": "the due date",
+    "start_at": "the start date",
+    "priority": "the priority",
+    "title": "the title",
 }
 REPORT_WORDS = {
     "working": "started working",
@@ -450,7 +455,11 @@ def notification_for(session: Session, ev: Event, reason: str) -> dict[str, Any]
         head, body = f"{who} replied", f"{title}: {(after.get('body_md') or '')[:140]}"
     elif reason == "comment":
         head, body = f"{who} commented", f"{title}: {(after.get('body_md') or '')[:140]}"
-    elif reason == "watching":
+    elif reason == "status":
+        status = session.get(Status, ev.after_json) if isinstance(ev.after_json, str) else None
+        head = f"{who} moved to {status.name}" if status else f"{who} changed status"
+        body = title
+    elif reason in ("update", "watching"):
         head, body = f"{who} {watch_verb(ev)}", title
     else:
         head, body = f"{who} changed {title}", "Open Slate to see what changed"

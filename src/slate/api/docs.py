@@ -203,7 +203,9 @@ class DocFileOut(BaseModel):
     filename: str
     content_type: str
     size: int
-    uploaded_by: str
+    uploaded_by: str | None = Field(
+        description="Null to a project's guest when a workspace agent did it"
+    )
     created_at: datetime
     url: str
     markdown: str = Field(description="Paste into body_md to show it")
@@ -359,6 +361,24 @@ class PinIn(BaseModel):
 class DocTaskOut(BaseModel):
     item: ItemOut
     doc: DocOut
+
+
+class DocAskAgainIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    handle: str = Field(
+        min_length=1, max_length=64, description="The @handle already mentioned in the doc body"
+    )
+    note: str | None = Field(
+        default=None, max_length=500, description="Optional short note for this re-ask"
+    )
+
+
+class DocAskAgainOut(BaseModel):
+    doc_id: str
+    handle: str
+    excerpt: str
+    anchor: dict[str, Any] | None = None
 
 
 class DeletedOut(BaseModel):
@@ -543,6 +563,12 @@ def create_task(doc_id: str, body: DocTaskIn, auth: WriteAuth, session: DbSessio
     fields = body.model_dump(exclude_none=True)
     item, doc = doc_pages.create_task(session, auth.actor, doc_id, **fields)
     return {"item": items.views(session, [item])[0], "doc": out(session, doc)}
+
+
+@router.post("/docs/{doc_id}/ask-again", response_model=DocAskAgainOut)
+def ask_again(doc_id: str, body: DocAskAgainIn, auth: WriteAuth, session: DbSession) -> dict:
+    """Explicitly re-ask a handle already mentioned in the doc body without editing the text."""
+    return doc_pages.ask_again(session, auth.actor, doc_id, body.handle, note=body.note)
 
 
 @router.post(

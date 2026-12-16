@@ -372,9 +372,10 @@
     flex-direction: column;
     min-width: 76px;
     padding: 8px 12px;
-    border: 1px solid var(--line);
+    border: var(--border-card);
     border-radius: var(--radius);
-    background: var(--panel);
+    background: var(--surface-panel);
+    box-shadow: var(--card-shadow);
   }
   .stat b {
     font-size: 20px;
@@ -409,9 +410,10 @@
   }
   .agent,
   .empty {
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    background: var(--card);
+    border: var(--border-card);
+    border-radius: var(--radius-lg);
+    background: var(--surface-card);
+    box-shadow: var(--card-shadow);
     padding: 16px 18px;
     min-width: 0;
   }
@@ -656,9 +658,10 @@
   }
   .next-up,
   .feed {
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    background: var(--panel);
+    border: var(--border-card);
+    border-radius: var(--radius-lg);
+    background: var(--surface-panel);
+    box-shadow: var(--card-shadow);
     padding: 12px 14px;
     min-width: 0;
   }
@@ -793,7 +796,7 @@
   .type-item-reported {
     font-weight: 500;
   }
-  @media (max-width: 900px) {
+  @media (max-width: 1024px) {
     .agents-page {
       padding: 14px 12px 32px;
     }

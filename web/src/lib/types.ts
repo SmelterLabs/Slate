@@ -150,6 +150,25 @@ export interface AuditPage {
   has_more: boolean;
 }
 
+export interface ChatSource {
+  channel: string;
+  channel_name: string;
+  thread_id: string;
+  message_id: string;
+  url: string;
+}
+
+export interface TaskSource {
+  kind: 'doc' | 'chat';
+  doc_id?: string | null;
+  quote?: string | null;
+  start?: number | null;
+  end?: number | null;
+  channel?: string | null;
+  thread_id?: string | null;
+  message_id?: string | null;
+}
+
 export interface Item {
   id: string;
   list_id: string;
@@ -157,6 +176,8 @@ export interface Item {
   kind: 'task';
   title: string;
   body_md: string;
+  source?: TaskSource | null;
+  source_chat?: ChatSource | null;
   status: Status | null;
   priority: Priority | null;
   start_at: string | null;
@@ -485,6 +506,8 @@ export interface Prefs {
   /** Weekly sweep day for old overdue cards (0 = Monday .. 6 = Sunday; default 4, Friday). */
   sweep_weekday?: number;
   also_show?: Record<string, { sections: string[]; everyone?: boolean; hide_own?: boolean }>;
+  /** Chat channel keys whose non-mention notifications are muted for this account. */
+  muted_channels?: string[];
 }
 
 export interface Me {
@@ -518,6 +541,7 @@ export interface SavedView {
   position: number;
   owner_id: string;
   shared: boolean;
+  can_edit?: boolean;
   created_at: string;
   updated_at: string;
   archived_at: string | null;

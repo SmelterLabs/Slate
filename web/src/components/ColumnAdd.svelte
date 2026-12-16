@@ -59,7 +59,7 @@
       busy = false;
       return;
     }
-    const parsed = parseQuickAdd(draft.value);
+    const parsed = parseQuickAdd(draft.value, new Date(), board.me?.account.handle);
     if (!parsed.title) return;
     let targetListId = listId;
     if (parsed.list) {

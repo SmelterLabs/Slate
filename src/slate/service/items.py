@@ -18,7 +18,7 @@ from sqlalchemy import and_, func, or_, select, type_coerce
 from sqlalchemy.orm import Session, aliased
 
 from slate.dates import is_date_only_input, parse_when
-from slate.db import contains
+from slate.db import contains_all, fts_match, fts_query
 from slate.ids import new_id
 from slate.models import (
     ITEM_TITLE_MAX,
@@ -270,6 +270,37 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
             .group_by(Attachment.item_id)
         ).all()
     )
+    from slate.models import Message
+    from slate.service import chat as chat_svc
+
+    chat_sources: dict[str, dict[str, Any]] = {}
+    msg_rows = list(
+        session.scalars(
+            select(Message)
+            .where(Message.item_id.in_(ids), Message.deleted_at.is_(None))
+            .order_by(Message.id)
+        )
+    )
+    if msg_rows:
+        ch_names: dict[str, str] = {}
+        for m in msg_rows:
+            if m.item_id in chat_sources:
+                continue
+            if m.channel not in ch_names:
+                try:
+                    ch_names[m.channel] = chat_svc.parse_channel(session, m.channel).name
+                except (NotFound, Invalid):
+                    ch_names[m.channel] = ""
+            if not ch_names[m.channel]:
+                continue
+            thread_id = m.parent_id or m.id
+            chat_sources[m.item_id] = {
+                "channel": m.channel,
+                "channel_name": ch_names[m.channel],
+                "thread_id": thread_id,
+                "message_id": m.id,
+                "url": f"/#/chat/{m.channel}?thread={thread_id}&message={m.id}",
+            }
 
     # A project's guest sees no trace of a workspace agent (service/guests.py): not its badge,
     # its session link, a wait on it or its name as the card's maker.
@@ -377,6 +408,7 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
                 "stalled": item.stalled_at is not None
                 and (st is None or _open(st))
                 and stall_actors.get(item.id) not in hide,
+                "source_chat": chat_sources.get(item.id),
             }
         )
         if hide:
@@ -625,8 +657,6 @@ def query_items(
         stmt = stmt.where(Item.due_at < parse_when(due_before))
     if due_after is not None:
         stmt = stmt.where(Item.due_at > parse_when(due_after))
-    if q:
-        stmt = stmt.where(or_(contains(Item.title, q.strip()), contains(Item.body_md, q.strip())))
     if kind is not None:
         stmt = stmt.where(Item.kind == _kind(kind))
     if blocked is not None:
@@ -692,13 +722,29 @@ def query_items(
         stmt = stmt.order_by(newest[order].desc().nulls_last(), Item.id.desc())
     else:
         raise Invalid(f"order must be one of position, {', '.join(newest)}")
-    if offset:
-        stmt = stmt.offset(offset)
-    if limit is not None:
-        stmt = stmt.limit(limit)
-    if only_ids:
-        return list(session.scalars(stmt.with_only_columns(Item.id)))
-    return list(session.scalars(stmt))
+
+    def _exec(query_stmt: Any) -> list[Any]:
+        if offset:
+            query_stmt = query_stmt.offset(offset)
+        if limit is not None:
+            query_stmt = query_stmt.limit(limit)
+        if only_ids:
+            return list(session.scalars(query_stmt.with_only_columns(Item.id)))
+        return list(session.scalars(query_stmt))
+
+    if q:
+        q_text = q.strip()
+        fts_stmt = stmt.where(fts_match("items", "items_fts", (Item.title, Item.body_md), q_text))
+        rows = _exec(fts_stmt)
+        if not rows and limit != 0 and fts_query(q_text) is not None:
+            has_fts_hit = (
+                bool(offset)
+                and session.scalar(fts_stmt.with_only_columns(Item.id).limit(1)) is not None
+            )
+            if not has_fts_hit:
+                rows = _exec(stmt.where(contains_all((Item.title, Item.body_md), q_text)))
+        return rows
+    return _exec(stmt)
 
 
 def priority_sort_key(view_or_item: Any) -> tuple:

@@ -217,6 +217,7 @@ READS = {
         "channel_view",
         "default_title",
         "writable",
+        "muted_channels",
     },
     "slate.service.chat_files": {"view", "files_of", "unsent", "read_bytes"},
     "slate.service.checklists": {"get_checklist", "get_entry", "checklists_of"},
@@ -1059,6 +1060,7 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         "make_task": lambda db, a, p: chat.make_task(db, a, _message(db, a).id),
         "mark_read": lambda db, a, p: chat.mark_read(db, a, _message(db, a).channel),
         "mark_all_read": lambda db, a, p: _message(db, a) and chat.mark_all_read(db, a),
+        "set_muted": lambda db, a, p: chat.set_muted(db, a, "general", muted=True),
     },
     "slate.service.chat_files": {
         "upload": lambda db, a, p: _chat_file(db, a),

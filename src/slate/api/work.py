@@ -215,6 +215,16 @@ class DocTurnOut(BaseModel):
     )
     comment_id: str | None = Field(description="The newest comment that mentioned you")
     mention: DocMentionOut
+    file: dict[str, Any] | None = Field(
+        default=None,
+        description="For a file doc: revision_id, revision_no, pinned/current status, file "
+        "metadata and authorized retrieval instructions",
+    )
+    anchor: dict[str, Any] | None = Field(
+        default=None,
+        description="Exact review selection coordinates (page span or file page/x/y spot) when "
+        "the turn is on a review thread",
+    )
     section_md: str = Field(
         description="The page text around the mention (its heading section, or around the "
         "thread's quoted span), at most 8000 characters; `GET /docs/{id}` has the whole page"
@@ -759,6 +769,11 @@ class LiveActivityIn(BaseModel):
         description="What you are doing now, oldest first, one short line each (a tool and "
         "its argument, a step): cut to 300 characters",
     )
+    ephemeral: bool = Field(
+        default=False,
+        description="When true, show these lines live while the run is active but do not "
+        "persist them to the run log attached to the finish comment",
+    )
 
 
 class LiveLine(BaseModel):
@@ -814,13 +829,21 @@ class LiveActivityOut(BaseModel):
 
 @router.post("/work/{item_id}/activity", status_code=204)
 def post_activity(item_id: str, body: LiveActivityIn, auth: WriteAuth, session: DbSession) -> None:
-    """Say what you are doing on a task you hold, as it happens: the task window shows the
-    lines in a small box while you work. They are not stored and not history (no event, no
-    comment); the last 60 of the current run are kept in memory for a board that opens the
-    task mid-run, and a new run starts over. Send a few lines at a time, not one request per
-    line. 409 means you do not hold the task."""
+    """Say what you are doing on a task you hold, as it happens: the task window shows the last
+    60 lines live while you work (no event row is written). Up to 400 non-ephemeral lines of
+    the current run are buffered in memory and persisted as the run log attached to your finish
+    comment when the run ends with a comment (a restart mid-run, or a finish with no comment,
+    keeps nothing). Pass `ephemeral: true` to stream transient progress live without persisting
+    those lines to the run log. Send a few lines at a time, not one request per line. 409 means
+    you do not hold the task."""
     work.holds(session, auth.actor, item_id, body.run_id)
-    liveactivity.live.add(item_id, auth.actor.account_id, body.run_id or "", body.lines)
+    liveactivity.live.add(
+        item_id,
+        auth.actor.account_id,
+        body.run_id or "",
+        body.lines,
+        ephemeral=body.ephemeral,
+    )
 
 
 @router.post("/work/{item_id}/approval", status_code=204)

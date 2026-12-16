@@ -2,7 +2,7 @@
 
 # REST reference
 
-270 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+272 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
@@ -23,7 +23,7 @@
 - [views](#views) (6)
 - [favorites](#favorites) (4)
 - [inbox](#inbox) (5)
-- [chat](#chat) (17)
+- [chat](#chat) (18)
 - [links](#links) (3)
 - [stats](#stats) (1)
 - [batch](#batch) (1)
@@ -32,7 +32,7 @@
 - [work](#work) (16)
 - [automations](#automations) (10)
 - [reminders](#reminders) (12)
-- [docs](#docs) (40)
+- [docs](#docs) (41)
 - [data](#data) (3)
 - [health](#health) (1)
 - [search](#search) (1)
@@ -1049,9 +1049,9 @@ Remove the tag from every item and rule, then delete it. One event per item. Own
 
 Scope: `read`
 
-Open items across all sections: overdue, due by midnight workspace time, waiting on the caller, and `asked` (an open Ask addressed to the caller, oldest first). The first three are sorted by priority, then due. `fields=id` is the cheap way to count them (the board's sidebar does that).
+Open items for the caller's Agenda: overdue, due by midnight workspace time, waiting on the caller, and `asked` (an open Ask addressed to the caller, oldest first). Defaults to `scope=mine` (assigned to you, or unassigned and created by you, plus waiting/asked); pass `scope=all` for the whole visible workspace. The first three are sorted by priority, then due. `fields=id` is the cheap way to count them (the board's sidebar does that).
 
-- Query: `fields`
+- Query: `fields`, `scope`
 - Returns: `200` [TodayOut](#todayout)
 
 ### `GET /today/sweep`
@@ -1285,6 +1285,15 @@ Read exact `message_ids`, or intentionally read through a cursor (default newest
 
 - Body: `ReadIn`: `through`, `message_ids`
 - Returns: `200` [ReadOut](#readout)
+
+### `PUT /channels/{key}/mute`
+
+Scope: `write` · MCP: `slate_chat mute`
+
+Mute or unmute a channel for your account. Muted channels suppress non-mention notifications while direct `@mentions` still alert.
+
+- Body: `MuteIn`: `muted`\*
+- Returns: `200` [MuteOut](#muteout)
 
 ### `GET /messages/{message_id}`
 
@@ -1546,9 +1555,9 @@ Keep holding the task: the lease runs `lease_seconds` from now. `note` or `progr
 
 Scope: `write` · MCP: `slate_work activity`
 
-Say what you are doing on a task you hold, as it happens: the task window shows the lines in a small box while you work. They are not stored and not history (no event, no comment); the last 60 of the current run are kept in memory for a board that opens the task mid-run, and a new run starts over. Send a few lines at a time, not one request per line. 409 means you do not hold the task.
+Say what you are doing on a task you hold, as it happens: the task window shows the last 60 lines live while you work (no event row is written). Up to 400 non-ephemeral lines of the current run are buffered in memory and persisted as the run log attached to your finish comment when the run ends with a comment (a restart mid-run, or a finish with no comment, keeps nothing). Pass `ephemeral: true` to stream transient progress live without persisting those lines to the run log. Send a few lines at a time, not one request per line. 409 means you do not hold the task.
 
-- Body: `LiveActivityIn`: `run_id`, `lines`\*
+- Body: `LiveActivityIn`: `run_id`, `lines`\*, `ephemeral`
 - Returns: `204`
 
 ### `POST /work/{item_id}/approval`
@@ -1896,6 +1905,15 @@ File one task from the page (create task from selection): `replace` names the te
 - Body: `DocTaskIn`: `body_md`, `body_note`, `status`, `priority`, `start_at`, `due_at`, `waiting_on_account_id`, `acceptance_md`, `position`, `kind`, `external_ref`, `assignees`, `tags`, `title`\*, `list_id`, `replace`, `occurrence`, `base_revision`
 - Returns: `201` [DocTaskOut](#doctaskout)
 
+### `POST /docs/{doc_id}/ask-again`
+
+Scope: `write` · MCP: `slate_doc ask_again`
+
+Explicitly re-ask a handle already mentioned in the doc body without editing the text.
+
+- Body: `DocAskAgainIn`: `handle`\*, `note`
+- Returns: `200` [DocAskAgainOut](#docaskagainout)
+
 ### `POST /docs/{doc_id}/files`
 
 Scope: `write`
@@ -2154,7 +2172,7 @@ Slate's health, for owners and admins: `status` (ok, warn or fail: the worst of 
 
 Scope: `read` · MCP: `slate_search search`
 
-Find `q` across task IDs, titles, descriptions and comments, doc IDs, titles, page text and file text, and chat messages, in one call. Tasks come first (exact ID, open, closed, then archived), then docs, then messages, each group sharing `limit` (default 30). Only what you can read; `%` and `_` are literal.
+Find `q` across task IDs, titles, descriptions and comments, doc IDs, titles, page text and file text, and chat messages, in one call. Matching is word-prefix based via SQLite FTS5 (all words in any order, with a substring fallback when FTS5 finds no hits, and direct substring matching for CJK and punctuation-only queries). Tasks come first (exact ID, open, closed, then archived), then docs, then messages, each group sharing `limit` (default 30). Only what you can read; `%` and `_` are literal.
 
 - Query: `q`\*, `limit`, `kind`, `assignee`, `list_id`, `section_id`, `include_closed`, `include_archived`
 - Returns: `200` [SearchOut](#searchout)
@@ -2516,11 +2534,11 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### ItemOut
 
-`id`: string, `list_id`: string, `parent_id`: string?, `kind`: `task`, `title`: string, `body_md`: string, `status`: StatusRef?, `priority`: `urgent` \| `high` \| `normal` \| `low`?, `start_at`: date-time?, `due_at`: date-time?, `due_date_only`: boolean, `parked_until`: string?, `parked_note`: string?, `later`: boolean, `completed_at`: date-time?, `waiting_on_account_id`: string?, `acceptance_md`: string?, `recurrence_id`: string?, `occurrence_at`: date-time?, `external_ref`: string?, `position`: integer, `created_by`: string?, `created_at`: date-time, `updated_at`: date-time, `archived_at`: date-time?, `trashed_at`: date-time?, `purge_at`: date-time?, `assignees`: [AssigneeOut], `tags`: [string], `subtask_count`: integer, `blocked_by`: [string], `blocking`: [string], `related`: [string], `duplicate_of`: [string], `duplicated_by`: [string], `blocked`: boolean, `comment_count`: integer, `open_asks`: [string], `checklist_done`: integer, `checklist_total`: integer, `attachment_count`: integer, `agent`: AgentFlag?, `agent_threads`: [AgentThreadOut], `run_requested_at`: date-time?, `ask`: ItemAskOut?, `standing`: StandingOut?, `stalled`: boolean
+`id`: string, `list_id`: string, `parent_id`: string?, `kind`: `task`, `title`: string, `body_md`: string, `status`: StatusRef?, `priority`: `urgent` \| `high` \| `normal` \| `low`?, `start_at`: date-time?, `due_at`: date-time?, `due_date_only`: boolean, `parked_until`: string?, `parked_note`: string?, `later`: boolean, `completed_at`: date-time?, `waiting_on_account_id`: string?, `acceptance_md`: string?, `recurrence_id`: string?, `occurrence_at`: date-time?, `external_ref`: string?, `position`: integer, `created_by`: string?, `created_at`: date-time, `updated_at`: date-time, `archived_at`: date-time?, `trashed_at`: date-time?, `purge_at`: date-time?, `assignees`: [AssigneeOut], `tags`: [string], `subtask_count`: integer, `blocked_by`: [string], `blocking`: [string], `related`: [string], `duplicate_of`: [string], `duplicated_by`: [string], `blocked`: boolean, `comment_count`: integer, `open_asks`: [string], `checklist_done`: integer, `checklist_total`: integer, `attachment_count`: integer, `agent`: AgentFlag?, `agent_threads`: [AgentThreadOut], `run_requested_at`: date-time?, `ask`: ItemAskOut?, `standing`: StandingOut?, `stalled`: boolean, `source_chat`: ChatSourceOut?
 
 ### ItemDetailOut
 
-`id`: string, `list_id`: string, `parent_id`: string?, `kind`: `task`, `title`: string, `body_md`: string, `status`: StatusRef?, `priority`: `urgent` \| `high` \| `normal` \| `low`?, `start_at`: date-time?, `due_at`: date-time?, `due_date_only`: boolean, `parked_until`: string?, `parked_note`: string?, `later`: boolean, `completed_at`: date-time?, `waiting_on_account_id`: string?, `acceptance_md`: string?, `recurrence_id`: string?, `occurrence_at`: date-time?, `external_ref`: string?, `position`: integer, `created_by`: string?, `created_at`: date-time, `updated_at`: date-time, `archived_at`: date-time?, `trashed_at`: date-time?, `purge_at`: date-time?, `assignees`: [AssigneeOut], `tags`: [string], `subtask_count`: integer, `blocked_by`: [string], `blocking`: [string], `related`: [string], `duplicate_of`: [string], `duplicated_by`: [string], `blocked`: boolean, `comment_count`: integer, `open_asks`: [string], `checklist_done`: integer, `checklist_total`: integer, `attachment_count`: integer, `agent`: AgentFlag?, `agent_threads`: [AgentThreadOut], `run_requested_at`: date-time?, `ask`: ItemAskOut?, `standing`: StandingOut?, `stalled`: boolean, `subtasks`: [ItemOut], `comments`: [CommentOut], `checklists`: [ChecklistOut], `attachments`: [AttachmentOut], `watchers`: [AssigneeOut], `events`: [slate__api__schemas__EventOut]
+`id`: string, `list_id`: string, `parent_id`: string?, `kind`: `task`, `title`: string, `body_md`: string, `status`: StatusRef?, `priority`: `urgent` \| `high` \| `normal` \| `low`?, `start_at`: date-time?, `due_at`: date-time?, `due_date_only`: boolean, `parked_until`: string?, `parked_note`: string?, `later`: boolean, `completed_at`: date-time?, `waiting_on_account_id`: string?, `acceptance_md`: string?, `recurrence_id`: string?, `occurrence_at`: date-time?, `external_ref`: string?, `position`: integer, `created_by`: string?, `created_at`: date-time, `updated_at`: date-time, `archived_at`: date-time?, `trashed_at`: date-time?, `purge_at`: date-time?, `assignees`: [AssigneeOut], `tags`: [string], `subtask_count`: integer, `blocked_by`: [string], `blocking`: [string], `related`: [string], `duplicate_of`: [string], `duplicated_by`: [string], `blocked`: boolean, `comment_count`: integer, `open_asks`: [string], `checklist_done`: integer, `checklist_total`: integer, `attachment_count`: integer, `agent`: AgentFlag?, `agent_threads`: [AgentThreadOut], `run_requested_at`: date-time?, `ask`: ItemAskOut?, `standing`: StandingOut?, `stalled`: boolean, `source_chat`: ChatSourceOut?, `subtasks`: [ItemOut], `comments`: [CommentOut], `checklists`: [ChecklistOut], `attachments`: [AttachmentOut], `watchers`: [AssigneeOut], `events`: [slate__api__schemas__EventOut]
 
 ### slate__api__schemas__EventOut
 
@@ -2572,7 +2590,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### ViewOut
 
-`id`: string, `name`: string, `scope_kind`: `everything` \| `section` \| `list`, `scope_id`: string?, `config`: object, `position`: integer, `owner_id`: string, `shared`: boolean, `created_at`: date-time, `updated_at`: date-time, `archived_at`: date-time?
+`id`: string, `name`: string, `scope_kind`: `everything` \| `section` \| `list`, `scope_id`: string?, `config`: object, `position`: integer, `owner_id`: string, `shared`: boolean, `can_edit`: boolean, `created_at`: date-time, `updated_at`: date-time, `archived_at`: date-time?
 
 ### FavoriteOut
 
@@ -2596,7 +2614,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### ChannelOut
 
-`key`: string, `kind`: `general` \| `list` \| `section` \| `agent`, `name`: string, `list_id`: string?, `section_id`: string?, `account_id`: string?, `mention_required`: boolean, `position`: integer, `unread`: integer, `mentions`: integer, `last_message_id`: string?, `last_message_at`: date-time?, `first_unread_id`: string?, `first_unread_thread_id`: string?, `unread_threads`: object, `agent_turns`: [AgentTurnOut]
+`key`: string, `kind`: `general` \| `list` \| `section` \| `agent`, `name`: string, `list_id`: string?, `section_id`: string?, `account_id`: string?, `mention_required`: boolean, `muted`: boolean, `position`: integer, `unread`: integer, `mentions`: integer, `last_message_id`: string?, `last_message_at`: date-time?, `first_unread_id`: string?, `first_unread_thread_id`: string?, `unread_threads`: object, `agent_turns`: [AgentTurnOut]
 
 ### ReadAllOut
 
@@ -2613,6 +2631,10 @@ The fields of each response above (see `/openapi.json` for types).
 ### ReadOut
 
 `channel`: string, `through`: string?, `changed`: boolean
+
+### MuteOut
+
+`channel`: string, `muted`: boolean
 
 ### LinksOut
 
@@ -2742,9 +2764,13 @@ The fields of each response above (see `/openapi.json` for types).
 
 `item`: ItemOut, `doc`: DocOut
 
+### DocAskAgainOut
+
+`doc_id`: string, `handle`: string, `excerpt`: string, `anchor`: object?
+
 ### DocFileOut
 
-`id`: string, `doc_id`: string, `filename`: string, `content_type`: string, `size`: integer, `uploaded_by`: string, `created_at`: date-time, `url`: string, `markdown`: string
+`id`: string, `doc_id`: string, `filename`: string, `content_type`: string, `size`: integer, `uploaded_by`: string?, `created_at`: date-time, `url`: string, `markdown`: string
 
 ### SectionDocumentsOut
 
@@ -2824,7 +2850,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### RecurrenceOut
 
-`id`: string, `list_id`: string, `title_template`: string, `body_template_md`: string?, `priority`: `urgent` \| `high` \| `normal` \| `low`?, `tags`: [string], `assignee_ids`: [string], `rrule`: string, `description`: string, `dtstart`: date-time, `timezone`: string, `lead_days`: integer, `missed_policy`: `spawn_always` \| `roll_forward` \| `skip_if_open`, `next_run_at`: date-time?, `created_by`: string?, `paused_at`: date-time?, `ended_at`: date-time?, `trigger`: `schedule` \| `on_done`, `skip_weekends`: boolean, `reopen`: boolean, `copy_checklists`: boolean, `next_occurrences`: [OccurrenceOut]
+`id`: string, `list_id`: string, `title_template`: string, `body_template_md`: string?, `priority`: `urgent` \| `high` \| `normal` \| `low`?, `tags`: [string], `assignee_ids`: [string], `rrule`: string, `description`: string, `dtstart`: date-time, `timezone`: string, `lead_days`: integer, `missed_policy`: `spawn_always` \| `roll_forward` \| `skip_if_open`, `next_run_at`: date-time?, `created_by`: string?, `paused_at`: date-time?, `ended_at`: date-time?, `trigger`: `schedule` \| `on_done`, `skip_weekends`: boolean, `reopen`: boolean, `copy_checklists`: boolean, `can_edit`: boolean, `next_occurrences`: [OccurrenceOut]
 
 ### PreviewOut
 

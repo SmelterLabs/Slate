@@ -43,6 +43,7 @@ FILTER_FIELDS = {
     "recurring": {"is"},
     "has_subtasks": {"is"},
     "waiting_on": {"is", "empty", "not_empty"},
+    "created_by": {"is", "is_not"},
     "created": {"within_days"},
     "updated": {"within_days"},
     "blocked": {"is"},
@@ -142,7 +143,21 @@ SEED_VIEWS: tuple[dict[str, Any], ...] = (
             "filter": {
                 "op": "or",
                 "rules": [
-                    {"field": "due", "cmp": "today_or_earlier", "value": None},
+                    {
+                        "op": "and",
+                        "rules": [
+                            {"field": "due", "cmp": "today_or_earlier", "value": None},
+                            {"field": "assignee", "cmp": "is", "value": "me"},
+                        ],
+                    },
+                    {
+                        "op": "and",
+                        "rules": [
+                            {"field": "due", "cmp": "today_or_earlier", "value": None},
+                            {"field": "assignee", "cmp": "empty", "value": None},
+                            {"field": "created_by", "cmp": "is", "value": "me"},
+                        ],
+                    },
                     {"field": "waiting_on", "cmp": "is", "value": "me"},
                 ],
             },
@@ -266,7 +281,26 @@ def _read_config(config: Any) -> Any:
     return out
 
 
-def view_out(view: View) -> dict[str, Any]:
+def can_edit(session: Session, account_id: str | None, view: View) -> bool:
+    """Whether `account_id` (under this session's token/access) may edit or archive `view`.
+
+    A saved view is editable by its owner or an admin (on a write-capable token); Slate's own
+    landing views, which everyone shares, by an admin only.
+    """
+    from slate.service import access
+
+    caller = access.caller(session)
+    if caller is not None and caller.cap < access.EDIT:
+        return False
+    seed = view.id in {spec["id"] for spec in SEED_VIEWS}
+    if not seed and account_id is not None and view.owner_id == account_id:
+        return True
+    return access.is_admin(session, account_id)
+
+
+def view_out(
+    view: View, *, session: Session | None = None, account_id: str | None = None
+) -> dict[str, Any]:
     return {
         "id": view.id,
         "name": view.name,
@@ -276,6 +310,7 @@ def view_out(view: View) -> dict[str, Any]:
         "position": view.position,
         "owner_id": view.owner_id,
         "shared": view.shared,
+        "can_edit": can_edit(session, account_id, view) if session is not None else False,
         "created_at": view.created_at,
         "updated_at": view.updated_at,
         "archived_at": view.archived_at,
@@ -386,15 +421,11 @@ def create_view(
 def _require_may_change(session: Session, actor: Actor, view: View) -> None:
     """A saved view is changed or archived by its owner or an admin; Slate's own landing
     views, which everyone shares, by an admin only."""
-    from slate.service import access
-
-    seed = view.id in {spec["id"] for spec in SEED_VIEWS}
-    if not seed and view.owner_id == actor.account_id:
+    if can_edit(session, actor.account_id, view):
         return
-    if not access.is_admin(session, actor.account_id):
-        if seed:
-            raise Forbidden("only an owner or admin can change Slate's landing views")
-        raise Forbidden("only the view's owner or an admin can change it")
+    if view.id in {spec["id"] for spec in SEED_VIEWS}:
+        raise Forbidden("only an owner or admin can change Slate's landing views")
+    raise Forbidden("only the view's owner or an admin can change it")
 
 
 def update_view(session: Session, actor: Actor, view_id: str, changes: dict[str, Any]) -> View:
@@ -418,6 +449,8 @@ def update_view(session: Session, actor: Actor, view_id: str, changes: dict[str,
         if "position" in changes:
             changed |= cx.set(view, "position", int(changes["position"]), "view.updated")
         if "shared" in changes:
+            if not bool(changes["shared"]) and view.id in {spec["id"] for spec in SEED_VIEWS}:
+                raise Invalid("Slate's landing views are always shared")
             share = bool(changes["shared"]) and _may_share(session, view.scope_kind, view.scope_id)
             changed |= cx.set(view, "shared", share, "view.updated")
         if changed:

@@ -11,8 +11,10 @@ export interface Route {
   scope: Scope;
   viewId: string | null;
   page?: 'agents';
-  /** `#/list/<id>/chat`, `#/section/<id>/chat`: the scope's Channel tab instead of a view. */
+  /** `#/list/<id>/chat`, `#/section/<id>/chat`: the scope's Chat tab instead of a view. */
   chat?: boolean;
+  /** `#/section/<id>/docs`, `#/list/<id>/docs`: the scope's Docs tab instead of a view. */
+  docs?: boolean;
 }
 
 export function parseRoute(hash: string): Route {
@@ -23,6 +25,7 @@ export function parseRoute(hash: string): Route {
   if (m) {
     const scope = { kind: m[1] as 'list' | 'section', id: decodeURIComponent(m[2]) };
     if (/^\/(list|section)\/[^/]+\/chat\/?$/.test(path)) return { scope, viewId: null, chat: true };
+    if (/^\/(list|section)\/[^/]+\/docs\/?$/.test(path)) return { scope, viewId: null, docs: true };
     return { scope, viewId: m[3] ?? null };
   }
   const e = /^\/everything(?:\/v\/([^/]+))?/.exec(path);
@@ -40,6 +43,7 @@ export function parseRoute(hash: string): Route {
 export type Page =
   | 'home'
   | 'inbox'
+  | 'rules'
   | 'agents'
   | 'archive'
   | 'docs'
@@ -51,8 +55,10 @@ export type Page =
 
 export function pageOf(hash: string): Page | null {
   const path = hash.replace(/^#/, '').split('?')[0];
+  if (path === '' || path === '/') return 'home';
   if (/^\/home\/?$/.test(path)) return 'home';
   if (/^\/inbox\/?$/.test(path)) return 'inbox';
+  if (/^\/rules\/?$/.test(path)) return 'rules';
   if (/^\/agents\/?$/.test(path)) return 'agents';
   if (/^\/archive\/?$/.test(path)) return 'archive';
   if (/^\/docs(\/[^/]+)?\/?$/.test(path)) return 'docs';
@@ -105,6 +111,7 @@ export function isKiosk(search: string, hash: string): boolean {
 export const PAGE_LABELS: Record<Page, string> = {
   home: 'My Work',
   inbox: 'Inbox',
+  rules: 'Repeating',
   agents: 'Agents',
   archive: 'Archive',
   docs: 'Docs',
@@ -147,7 +154,7 @@ export function withTaskHash(hash: string, taskId: string | null): string {
   const q = new URLSearchParams(idx >= 0 ? hash.slice(idx + 1) : '');
   if (taskId) {
     q.set('task', taskId);
-    const base = !path || path === '#' ? '#/everything' : path;
+    const base = !path || path === '#' ? '#/home' : path;
     return `${base}?${q}`;
   }
   q.delete('task');
@@ -192,6 +199,7 @@ export interface RouteTitleContext {
   taskTitle?: string | null;
   scopeName?: string | null;
   scopeChat?: boolean;
+  scopeDocs?: boolean;
   docTitle?: string | null;
   chatChannelName?: string | null;
   chatChannelKind?: 'general' | 'list' | 'section' | 'agent' | null;
@@ -220,5 +228,7 @@ export function routeTitle(ctx: RouteTitleContext): string | null {
   if (ctx.page) return PAGE_LABELS[ctx.page];
   const scope = ctx.scopeName?.trim();
   if (!scope) return null;
-  return ctx.scopeChat ? `#${scope}` : scope;
+  if (ctx.scopeChat) return `#${scope}`;
+  if (ctx.scopeDocs) return `${scope} · ${PAGE_LABELS.docs}`;
+  return scope;
 }
