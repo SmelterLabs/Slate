@@ -268,6 +268,7 @@ READS = {
         "pending",
         "released",
         "latest_cursor",
+        "collect_event",
     },
     "slate.service.inbox": {
         "entry_view",
@@ -501,8 +502,16 @@ INFRASTRUCTURE = {
     "slate.service.reports": {"clear_flag"},
     # Runs at the end of every apply_change(), adding item.blocked / item.unblocked to it.
     "slate.service.links": {"settle"},
-    # Engine cursors and the rows a walk queues are bookkeeping (no events).
-    "slate.service.cursors": {"engine_cursor", "follow"},
+    # Engine cursors, poison-event quarantine and bookkeeping replays/outbox delivery.
+    "slate.service.cursors": {
+        "engine_cursor",
+        "follow",
+        "quarantine_event",
+        "list_quarantined",
+        "replay_quarantined",
+    },
+    "slate.service.automations": {"drain_webhook_outbox"},
+    "slate.service.health": {"replay_quarantined"},
 }
 
 

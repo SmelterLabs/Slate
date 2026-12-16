@@ -85,10 +85,17 @@ def _baseline():
 
 
 def test_migration_triggers_repeat_the_models_verbatim():
-    # The baseline creates the triggers; it must carry the models' text verbatim.
-    assert sorted(sql for stmts in TRIGGERS.values() for sql in stmts) == sorted(
-        _baseline().TRIGGERS
-    )
+    # Triggers created across the baseline and follow-up migrations must repeat models.TRIGGERS
+    # verbatim (and test_upgrade_on_empty_file_matches_models_then_downgrades checks live SQLite).
+    migrated: list[str] = list(_baseline().TRIGGERS)
+    for path in VERSIONS.glob("*.py"):
+        if path.name.endswith("_baseline.py"):
+            continue
+        spec = importlib.util.spec_from_file_location(path.stem, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        migrated.extend(getattr(module, "TRIGGERS", ()))
+    assert sorted(sql for stmts in TRIGGERS.values() for sql in stmts) == sorted(migrated)
 
 
 def test_history_starts_at_one_baseline():

@@ -48,6 +48,7 @@ from slate.ids import new_id
 from slate.models import (
     ISO_FORMAT,
     AttentionAlert,
+    AutomationActionReceipt,
     AutomationRun,
     ChatWake,
     DocLink,
@@ -56,10 +57,12 @@ from slate.models import (
     EngineCursor,
     Event,
     Item,
+    PoisonEvent,
     PushDelivery,
     PushSubscription,
     Source,
     Token,
+    WebhookOutbox,
     WorkLease,
 )
 from slate.service import access, agent_rules
@@ -87,7 +90,18 @@ BOOKKEEPING: frozenset[tuple[type, str]] = frozenset(
 # Tables whose rows are operational logs, not changes to anything a person or an agent owns.
 # `doc_links` is an index of what a page's body embeds; the body's event is the record.
 BOOKKEEPING_MODELS: frozenset[type] = frozenset(
-    {AttentionAlert, PushDelivery, EmailDelivery, AutomationRun, EngineCursor, WorkLease, DocLink}
+    {
+        AttentionAlert,
+        PushDelivery,
+        EmailDelivery,
+        AutomationRun,
+        AutomationActionReceipt,
+        WebhookOutbox,
+        EngineCursor,
+        PoisonEvent,
+        WorkLease,
+        DocLink,
+    }
 )
 
 # Columns never copied into an event payload.
@@ -334,6 +348,16 @@ def apply_change(session: Session, actor: Actor) -> Iterator[Change]:
     asked = time.perf_counter()
     with write_lock:
         got = time.perf_counter()
+        if (
+            session.in_transaction()
+            and not session.new
+            and not session.dirty
+            and not session.deleted
+            and not session.in_nested_transaction()
+        ):
+            # End any pre-lock read snapshot (keeping loaded objects un-expired via
+            # expire_on_commit=False) so queries inside the write lock read the latest WAL state.
+            session.commit()
         session.info[_SCOPE_KEY] = change
         try:
             yield change

@@ -32,7 +32,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from slate.models import EngineCursor, Event, utcnow
+from slate.ids import new_id
+from slate.models import EngineCursor, Event, PoisonEvent, utcnow
 
 log = logging.getLogger(__name__)
 
@@ -72,6 +73,97 @@ def _repeat_edit(session: Session, ev: Event) -> bool:
     return prev is not None and ev.at - prev < EDIT_QUIET
 
 
+def quarantine_event(session: Session, engine_name: str, event_id: str, error: str) -> PoisonEvent:
+    """Persist or update a durable quarantine record for a poison event."""
+    now = utcnow()
+    row = session.scalar(
+        select(PoisonEvent).where(
+            PoisonEvent.engine == engine_name,
+            PoisonEvent.event_id == event_id,
+        )
+    )
+    if row is None:
+        row = PoisonEvent(
+            id=new_id(),
+            engine=engine_name,
+            event_id=event_id,
+            error=error[:1000],
+            attempts=1,
+            quarantined_at=now,
+            last_attempt_at=now,
+            replayed_at=None,
+        )
+        session.add(row)
+    else:
+        row.error = error[:1000]
+        row.attempts = (row.attempts or 0) + 1
+        row.last_attempt_at = now
+        row.replayed_at = None
+    return row
+
+
+def list_quarantined(
+    session: Session, *, engine_name: str | None = None, include_replayed: bool = False
+) -> list[PoisonEvent]:
+    """Return quarantined poison events (unreplayed by default), newest first."""
+    q = select(PoisonEvent)
+    if engine_name is not None:
+        q = q.where(PoisonEvent.engine == engine_name)
+    if not include_replayed:
+        q = q.where(PoisonEvent.replayed_at.is_(None))
+    return list(session.scalars(q.order_by(PoisonEvent.last_attempt_at.desc())))
+
+
+def replay_quarantined(
+    session: Session,
+    engine_name: str,
+    handle: Callable[[Event], Iterable[Any] | bool | None],
+    *,
+    event_id: str | None = None,
+) -> dict[str, int]:
+    """Replay unreplayed quarantined events for `engine_name` through `handle`.
+
+    Marks each succeeded event with `replayed_at`; failures stay quarantined with an updated
+    attempt count and error message.
+    """
+    q = select(PoisonEvent).where(
+        PoisonEvent.engine == engine_name,
+        PoisonEvent.replayed_at.is_(None),
+    )
+    if event_id is not None:
+        q = q.where(PoisonEvent.event_id == event_id)
+    rows = list(session.scalars(q.order_by(PoisonEvent.quarantined_at)))
+    replayed = failed = missing = 0
+    for rec in rows:
+        ev = session.get(Event, rec.event_id)
+        if ev is None:
+            rec.replayed_at = utcnow()
+            rec.error = f"event {rec.event_id} no longer exists"
+            session.commit()
+            missing += 1
+            continue
+        try:
+            result = handle(ev)
+            if not isinstance(result, bool) and result:
+                session.add_all(list(result))
+        except SQLAlchemyError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            session.rollback()
+            rec = session.get(PoisonEvent, rec.id) or rec
+            rec.attempts = (rec.attempts or 0) + 1
+            rec.error = f"{type(exc).__name__}: {exc}"[:1000]
+            rec.last_attempt_at = utcnow()
+            session.commit()
+            failed += 1
+        else:
+            rec.replayed_at = utcnow()
+            rec.last_attempt_at = rec.replayed_at
+            session.commit()
+            replayed += 1
+    return {"replayed": replayed, "failed": failed, "missing": missing}
+
+
 def follow(
     session: Session,
     name: str,
@@ -106,6 +198,7 @@ def follow(
                 if window is not None and _repeat_edit(session, ev):
                     continue
                 checkpoint = False
+                quarantined = False
                 try:
                     result = handle(ev)
                     if isinstance(result, bool):
@@ -114,15 +207,20 @@ def follow(
                         rows = list(result or ())
                 except SQLAlchemyError:
                     raise
-                except Exception:
+                except Exception as exc:  # noqa: BLE001
                     if window is None:
                         session.rollback()
-                    log.exception("%s: skipping event %s, which could not be handled", name, ev.id)
+                        cursor = engine_cursor(session, name)
+                    log.exception(
+                        "%s: quarantining poison event %s, which could not be handled", name, ev.id
+                    )
+                    quarantine_event(session, name, ev.id, f"{type(exc).__name__}: {exc}")
+                    quarantined = True
                 else:
                     session.add_all(rows)
                 if window is None:
                     cursor.event_id, cursor.updated_at = ev.id, utcnow()
-                    if checkpoint:
+                    if checkpoint or quarantined:
                         session.commit()
             # Rows and the cursor are bookkeeping: one commit per page, before any send.
             if window is not None:

@@ -268,14 +268,45 @@ def emit_due_events(session: Session, *, now: datetime) -> int:
             if not todo:
                 continue
         actor = actor or system_actor(session)
-        nudge = nudge_fields(session, run.after["for"]) if run else {}
+        committed_stages: list[Any] = []
         with apply_change(session, actor) as cx:
-            session.refresh(item)
-            if item.parked_until is not None or not on_work_list(session, item.id):
+            fresh = session.get(Item, item.id, populate_existing=True)
+            if (
+                fresh is None
+                or fresh.archived_at is not None
+                or fresh.parked_until is not None
+                or fresh.due_at is None
+                or not on_work_list(session, fresh.id)
+            ):
                 continue
+            if fresh.status_id is not None:
+                st = session.get(Status, fresh.status_id)
+                if st is not None and st.kind in (StatusKind.done, StatusKind.cancelled):
+                    continue
+            # Revalidate every due decision against the fresh row under the write lock.
+            todo = pending_stages(
+                fresh.due_at,
+                fresh.last_due_event,
+                now,
+                agent_assignees(session, fresh.id),
+                fresh.due_date_only,
+            )
+            if not todo:
+                continue
+            if today_svc.is_stale(fresh, now=now) and _has_person_assignee(session, fresh.id):
+                todo = [s for s in todo if s.type not in _DUE_ALERT_TYPES]
+                if not todo:
+                    continue
+            run = next((s for s in todo if s.key == "run"), None)
+            if run and _skip_due_run(fresh, run, now):
+                todo = [s for s in todo if s is not run]
+                run = None
+                if not todo:
+                    continue
+            nudge = nudge_fields(session, run.after["for"]) if run else {}
             session.execute(
                 update(Item)
-                .where(Item.id == item.id)
+                .where(Item.id == fresh.id)
                 .values(last_due_event=todo[-1].key, updated_at=Item.updated_at)
                 .execution_options(synchronize_session=False)
             )
@@ -283,16 +314,19 @@ def emit_due_events(session: Session, *, now: datetime) -> int:
                 if stage.key == "run":
                     # The same event as Run now, so one path wakes the agent (service/work.py).
                     after = {**stage.after, **nudge}
-                    cx.record(stage.type, item_id=item.id, field="run_requested_at", after=after)
+                    cx.record(stage.type, item_id=fresh.id, field="run_requested_at", after=after)
                 else:
                     after = stage.after
                     if stage.key in ("due", "overdue") and not session.scalar(
                         select(Account.id)
                         .join(ItemAssignee, ItemAssignee.account_id == Account.id)
-                        .where(ItemAssignee.item_id == item.id, Account.kind == AccountKind.person)
+                        .where(
+                            ItemAssignee.item_id == fresh.id,
+                            Account.kind == AccountKind.person,
+                        )
                         .limit(1)
                     ):
-                        creator = session.get(Account, item.created_by)
+                        creator = session.get(Account, fresh.created_by)
                         recipient = (
                             creator.id
                             if creator and creator.kind == AccountKind.person
@@ -302,9 +336,11 @@ def emit_due_events(session: Session, *, now: datetime) -> int:
                         )
                         if recipient:
                             after = {**after, "notify": [recipient]}
-                    cx.record(stage.type, item_id=item.id, field="due_at", after=after)
-        set_committed_value(item, "last_due_event", todo[-1].key)
-        emitted += len(todo)
+                    cx.record(stage.type, item_id=fresh.id, field="due_at", after=after)
+            committed_stages = todo
+        if committed_stages:
+            set_committed_value(item, "last_due_event", committed_stages[-1].key)
+            emitted += len(committed_stages)
     return emitted
 
 

@@ -129,6 +129,8 @@ def move_item_to_status(cx: Change, item: Item, status: Status) -> None:
     """Shared by items.update and set_statuses: status change plus completed_at bookkeeping.
     An agent in a turn it took only to answer an Ask, on a card not assigned to it, cannot
     close the card."""
+    if status.list_id != item.list_id:
+        raise Invalid(f"status '{status.name}' does not belong to list {item.list_id}")
     closing = status.kind in (StatusKind.done, StatusKind.cancelled)
     if closing and item.status_id != status.id:
         from slate.service.work import refuse_asked_close  # work imports this module

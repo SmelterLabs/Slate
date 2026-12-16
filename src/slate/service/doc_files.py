@@ -235,10 +235,7 @@ def add_file(
     content_type: str | None = None,
 ) -> DocFile:
     """Upload an image or file into a doc; its `markdown` is ready to paste into the body."""
-    if doc_pages.get_doc(session, doc_id).kind == "folder":
-        raise Invalid("a folder holds documents, not files; put the file in a doc inside it")
     name, ctype = _clean_file(filename, data, content_type, MAX_FILE_BYTES)
-    attachments_svc.check_storage(session, actor.account_id, len(data))
     f = DocFile(
         id=new_id(),
         doc_id=doc_id,
@@ -250,6 +247,9 @@ def add_file(
         created_at=utcnow(),
     )
     with apply_change(session, actor) as cx:
+        if doc_pages.get_doc(session, doc_id).kind == "folder":
+            raise Invalid("a folder holds documents, not files; put the file in a doc inside it")
+        attachments_svc.check_storage(session, actor.account_id, len(data))
         cx.record("doc.file_added", subject_id=doc_id, after=file_out(f), covers=[f])
         session.add(f)
     return f
@@ -396,6 +396,8 @@ def _store_revision(session: Session, actor: Actor, doc: Doc, rev: DocFile) -> N
     """Add `rev` (built by `revision_row`, outside the lock) as the doc's next revision."""
     now = rev.created_at
     with apply_change(session, actor) as cx:
+        # Re-check storage quota transactionally inside the write lock.
+        attachments_svc.check_storage(session, actor.account_id, rev.size)
         # Any row already dirty here is covered by an event, so this read may flush safely.
         latest = session.scalar(
             select(DocFile)

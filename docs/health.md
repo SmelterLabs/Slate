@@ -62,11 +62,15 @@ first tick), `board` and `min_runner_protocol`. The report has no table of its o
 - **Agent errors and latency checks:** any 5xx in the last hour fails `agents:errors`; a token
   with at least 10 calls and an error rate of 20 % or more warns; p95 at or over
   `SLATE_HEALTH_SLOW_MS` warns `latency`.
-- **Backups.** The deploy pack's `backup.sh` records every run in `backup-status.json` next to
-  the database (`ok`, `at`, `detail`, `last_ok_at`). With that file present the report has a
-  `backups` section and a Backups check: fail when the last run failed or the last good backup is
-  older than 36 hours, warn when the file is unreadable. Without the file (no deploy pack) there is
-  no line.
+- **Backups.** `backup.sh` and `slate backup` record every run in `backup-status.json` next to
+  the database (`ok`, `at`, `detail`, `last_ok_at`). For file-based databases, the report includes
+  a `backups` section and a Backups check: warn when `backup-status.json` is missing or unreadable,
+  and fail when the last run failed or the last good backup is older than 36 hours.
+- **Quarantined events.** When an event-log engine (`automations`, `push`, `email`) hits a non-SQL
+  handler exception, `service/cursors.py` writes a durable `poison_events` record and advances the
+  cursor. The report includes `quarantined_events` and warns on the `quarantine` check while any
+  unreplayed poison event remains; owners and admins can replay them via
+  `POST /api/v1/health/quarantine/replay`.
 - **Latency**: `fastlane.stats.overall()` merges the kept samples of every route (the same
   1,000-per-route samples `/stats` uses).
 - **The board** reloads the report on a `health.*` event at once and after any other event at most

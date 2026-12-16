@@ -154,7 +154,7 @@ def _configure_sqlite(dbapi_connection, _record) -> None:  # noqa: ANN001
     cursor = dbapi_connection.cursor()
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.execute("PRAGMA journal_mode=WAL")
-    cursor.execute("PRAGMA synchronous=NORMAL")
+    cursor.execute(f"PRAGMA synchronous={settings.sqlite_synchronous}")
     cursor.execute("PRAGMA busy_timeout=5000")
     cursor.close()
 

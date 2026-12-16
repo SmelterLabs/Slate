@@ -37,6 +37,7 @@ from collections import defaultdict, deque
 from typing import Any
 
 from sqlalchemy import func, select
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -191,26 +192,30 @@ class Timing:
 _MAX_EVENT_ID = select(func.max(Event.id))
 
 
-_cursor_conn: sqlite3.Connection | None = None
+_cursor_local = threading.local()
 
 
 def current_cursor() -> str:
     """The newest event id, or `0` on an empty log.
 
-    Called on the event loop, not in the threadpool: it is one read of the end of the primary
-    key index (~20 us), and in WAL mode a read never waits for a writer, so a thread round trip
-    would cost more than the query. It has its own plain connection, outside `db`'s statement
-    lock, so the loop never waits behind another thread's big read.
+    Runs in a worker thread via `run_in_threadpool` from ASGI middleware so sync SQLite I/O
+    never blocks the asyncio event loop. Each worker thread reuses its own lightweight
+    autocommit connection, outside `db`'s statement lock.
     """
-    global _cursor_conn
-    if str(settings.database_path) == ":memory:":  # tests: one shared connection
+    db_path = str(settings.database_path)
+    if db_path == ":memory:":  # tests: one shared connection
         with db.engine.connect() as conn:
             return conn.scalar(_MAX_EVENT_ID) or "0"
-    if _cursor_conn is None:
-        _cursor_conn = sqlite3.connect(
-            settings.database_path, check_same_thread=False, isolation_level=None
-        )
-    row = _cursor_conn.execute("SELECT max(id) FROM events").fetchone()
+    conn: sqlite3.Connection | None = getattr(_cursor_local, "conn", None)
+    cached_path: str | None = getattr(_cursor_local, "path", None)
+    if conn is None or cached_path != db_path:
+        if conn is not None:
+            conn.close()
+        conn = sqlite3.connect(db_path, check_same_thread=False, isolation_level=None)
+        conn.execute("PRAGMA busy_timeout=5000")
+        _cursor_local.conn = conn
+        _cursor_local.path = db_path
+    row = conn.execute("SELECT max(id) FROM events").fetchone()
     return (row[0] if row else None) or "0"
 
 
@@ -246,7 +251,7 @@ class Conditional:
         ):
             await self.app(scope, receive, send)
             return
-        cursor = current_cursor()
+        cursor = await run_in_threadpool(current_cursor)
         headers = Headers(scope=scope)
         etag = None
         if CACHEABLE.match(scope["path"]):
@@ -255,7 +260,12 @@ class Conditional:
             inm = headers.get("if-none-match")
             # Only an active bearer token can short-circuit with 304: validate before answering so
             # expired, revoked, or disabled credentials fall through to api.auth.require for 401.
-            if inm and authorization and _matches(inm, etag) and _valid_bearer(authorization):
+            if (
+                inm
+                and authorization
+                and _matches(inm, etag)
+                and await run_in_threadpool(_valid_bearer, authorization)
+            ):
                 await send(
                     {
                         "type": "http.response.start",

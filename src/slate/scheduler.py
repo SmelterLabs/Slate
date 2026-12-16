@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import threading
 import time
 from collections.abc import Callable
 from datetime import datetime
@@ -95,34 +96,38 @@ POLLERS: dict[Hook, str] = {
 }
 last_tick_at: datetime | None = None
 _task: asyncio.Task | None = None
+_tick_lock = threading.Lock()
 
 
 def tick(now: datetime | None = None) -> datetime:
     """Run every hook once at `now` (default: the current time). Returns `now`."""
     global last_tick_at
     now = now or utcnow()
-    for hook in list(hooks):
-        key = POLLERS.get(hook) or getattr(hook, "__name__", str(hook))
-        monitor.pollers.begin(key)
-        start = time.perf_counter()
-        ran, error = True, None
-        # db.SessionLocal is read at call time so tests can point it elsewhere.
-        with db.SessionLocal() as session:
-            try:
-                ran, error = monitor.outcome(hook(session, now))
-            except Exception as exc:
-                log.exception("scheduler hook %s failed", getattr(hook, "__name__", hook))
-                error = f"{type(exc).__name__}: {exc}"
-        change = monitor.pollers.finish(
-            key, ran=ran, error=error, ms=(time.perf_counter() - start) * 1000, now=now
-        )
-        if change:
+    with _tick_lock:
+        for hook in list(hooks):
+            key = POLLERS.get(hook) or getattr(hook, "__name__", str(hook))
+            monitor.pollers.begin(key)
+            start = time.perf_counter()
+            ran, error = True, None
+            # db.SessionLocal is read at call time so tests can point it elsewhere.
             with db.SessionLocal() as session:
                 try:
-                    health.record_change(session, key, change, error, now)
-                except Exception:
-                    log.exception("recording %s for %s failed", change, key)
-    last_tick_at = now
+                    ran, error = monitor.outcome(hook(session, now))
+                except Exception as exc:
+                    session.rollback()
+                    log.exception("scheduler hook %s failed", getattr(hook, "__name__", hook))
+                    error = f"{type(exc).__name__}: {exc}"
+            change = monitor.pollers.finish(
+                key, ran=ran, error=error, ms=(time.perf_counter() - start) * 1000, now=now
+            )
+            if change:
+                with db.SessionLocal() as session:
+                    try:
+                        health.record_change(session, key, change, error, now)
+                    except Exception:
+                        session.rollback()
+                        log.exception("recording %s for %s failed", change, key)
+        last_tick_at = now
     return now
 
 

@@ -2,7 +2,7 @@
 
 # REST reference
 
-252 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+253 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
@@ -32,7 +32,7 @@
 - [reminders](#reminders) (12)
 - [docs](#docs) (40)
 - [data](#data) (3)
-- [health](#health) (1)
+- [health](#health) (2)
 - [search](#search) (1)
 - [settings](#settings) (17)
 - [events](#events) (3)
@@ -1986,6 +1986,15 @@ Slate's health, for owners and admins: `status` (ok, warn or fail: the worst of 
 
 - Returns: `200` [HealthOut](#healthout)
 
+### `POST /health/quarantine/replay`
+
+Scope: `admin`
+
+Replay quarantined poison events for one background engine (`automations`, `push`, or `email`). Owners and admins only.
+
+- Body: `QuarantineReplayIn`: `engine`\*, `event_id`
+- Returns: `200`
+
 ## search
 
 ### `GET /search`
@@ -2586,7 +2595,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### HealthOut
 
-`status`: string, `at`: date-time, `version`: string, `uptime_s`: number, `window_minutes`: integer, `slow_ms`: number, `alert_after`: integer, `checks`: [HealthCheck], `scheduler`: object, `pollers`: [object], `engines`: [HealthCheck], `agents`: object, `latency`: object, `automations`: object, `queues`: object, `db`: object, `backups`: object?
+`status`: string, `at`: date-time, `version`: string, `uptime_s`: number, `window_minutes`: integer, `slow_ms`: number, `alert_after`: integer, `checks`: [HealthCheck], `scheduler`: object, `pollers`: [object], `engines`: [HealthCheck], `agents`: object, `latency`: object, `automations`: object, `queues`: object, `db`: object, `backups`: object?, `quarantined_events`: object?
 
 ### SearchOut
 
