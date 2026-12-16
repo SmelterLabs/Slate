@@ -18,7 +18,7 @@ from sqlalchemy import and_, func, or_, select, type_coerce
 from sqlalchemy.orm import Session, aliased
 
 from slate.dates import is_date_only_input, parse_when
-from slate.db import contains
+from slate.db import fts_match
 from slate.ids import new_id
 from slate.models import (
     ITEM_TITLE_MAX,
@@ -626,7 +626,7 @@ def query_items(
     if due_after is not None:
         stmt = stmt.where(Item.due_at > parse_when(due_after))
     if q:
-        stmt = stmt.where(or_(contains(Item.title, q.strip()), contains(Item.body_md, q.strip())))
+        stmt = stmt.where(fts_match("items", "items_fts", (Item.title, Item.body_md), q.strip()))
     if kind is not None:
         stmt = stmt.where(Item.kind == _kind(kind))
     if blocked is not None:

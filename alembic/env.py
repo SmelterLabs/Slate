@@ -9,6 +9,16 @@ from slate.db import Base, engine
 
 target_metadata = Base.metadata
 
+_FTS_PREFIXES = tuple(f"{fts}" for fts, _ in models.FTS_INDEXES.values())
+
+
+def _include_object(_obj, name, type_, _reflected, _compare_to) -> bool:
+    return not (
+        type_ == "table"
+        and name
+        and any(name == p or name.startswith(f"{p}_") for p in _FTS_PREFIXES)
+    )
+
 
 def refuse_unknown_revision(connection) -> None:
     """The history starts at a baseline; a database stamped with a revision from before it
@@ -34,6 +44,7 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         render_as_batch=True,
+        include_object=_include_object,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -54,6 +65,7 @@ def run_migrations_online() -> None:
             connection=connection,
             target_metadata=target_metadata,
             render_as_batch=True,  # SQLite needs batch mode for ALTER
+            include_object=_include_object,
         )
         with context.begin_transaction():
             context.run_migrations()

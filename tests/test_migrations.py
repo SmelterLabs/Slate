@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from slate.models import TRIGGERS
+from slate.models import FTS_INDEXES, TRIGGERS, fts_trigger_ddl
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -42,9 +42,65 @@ def test_upgrade_on_empty_file_matches_models_then_downgrades(tmp_path):
         triggers = {
             r[0] for r in conn.execute("SELECT sql FROM sqlite_master WHERE type='trigger'")
         }
-    assert triggers == {sql for stmts in TRIGGERS.values() for sql in stmts}
+    expected_triggers = {sql for stmts in TRIGGERS.values() for sql in stmts} | {
+        sql
+        for table, (fts_table, cols) in FTS_INDEXES.items()
+        for sql in fts_trigger_ddl(table, fts_table, cols)
+    }
+    assert triggers == expected_triggers
 
     down = _alembic(db, "downgrade", "base")
+    assert down.returncode == 0, down.stderr
+
+
+def test_upgrade_backfills_fts5_and_updates_agenda(tmp_path):
+    db = tmp_path / "slate.db"
+    up = _alembic(db, "upgrade", "7c1e5a2b9d40")
+    assert up.returncode == 0, up.stderr
+    old_agenda = {
+        "layout": "list",
+        "group_by": "due",
+        "filter": {
+            "op": "or",
+            "rules": [
+                {"field": "due", "cmp": "today_or_earlier", "value": None},
+                {"field": "waiting_on", "cmp": "is", "value": "me"},
+            ],
+        },
+    }
+    with sqlite3.connect(db) as conn:
+        _row(conn, "accounts", id="alex00000001", handle="alex", kind="person", role="owner")
+        _row(conn, "sections", id="sec000000001", slug="home", audience="personal")
+        _row(conn, "lists", id="lst000000001", section_id="sec000000001", slug="todo")
+        _row(
+            conn,
+            "items",
+            id="itm000000001",
+            list_id="lst000000001",
+            kind="task",
+            title="Invoice for Northstar",
+            body_md="Quarterly billing",
+            created_by="alex00000001",
+        )
+        conn.execute(
+            "INSERT INTO views (id, name, scope_kind, scope_id, config_json, position, owner_id, "
+            "shared, created_at, updated_at) VALUES (?, 'Agenda', 'everything', NULL, ?, 1, ?, 1, "
+            "'2026-11-21T00:00:00Z', '2026-11-21T00:00:00Z')",
+            ("vwagenda0001", json.dumps(old_agenda), "alex00000001"),
+        )
+    up = _alembic(db, "upgrade", "head")
+    assert up.returncode == 0, up.stderr
+    with sqlite3.connect(db) as conn:
+        matched = conn.execute(
+            "SELECT i.id FROM items i WHERE i.rowid IN "
+            '(SELECT rowid FROM items_fts WHERE items_fts MATCH \'"northstar"* "invoice"*\')'
+        ).fetchall()
+        assert matched == [("itm000000001",)]
+        cfg = json.loads(
+            conn.execute("SELECT config_json FROM views WHERE id = 'vwagenda0001'").fetchone()[0]
+        )
+        assert len(cfg["filter"]["rules"]) == 3
+    down = _alembic(db, "downgrade", "7c1e5a2b9d40")
     assert down.returncode == 0, down.stderr
 
 
@@ -357,7 +413,12 @@ def test_dead_columns_and_the_doc_item_kind_are_dropped_and_rows_kept(tmp_path):
         triggers = {
             r[0] for r in conn.execute("SELECT sql FROM sqlite_master WHERE type='trigger'")
         }
-        assert triggers == {sql for stmts in TRIGGERS.values() for sql in stmts}
+        expected_triggers = {sql for stmts in TRIGGERS.values() for sql in stmts} | {
+            sql
+            for table, (fts_table, cols) in FTS_INDEXES.items()
+            for sql in fts_trigger_ddl(table, fts_table, cols)
+        }
+        assert triggers == expected_triggers
     down = _alembic(db, "downgrade", "b4f8d2e6a1c9")
     assert down.returncode == 0, down.stderr
     with sqlite3.connect(db) as conn:

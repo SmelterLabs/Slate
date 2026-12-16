@@ -427,3 +427,98 @@ def test_guest_search_limit_applies_after_visibility_filter(client, alex, todo):
 
     hits = _search(client, gh, "Compass", kind="task", limit=3)
     assert {h["id"] for h in hits} == {v["id"] for v in visible}
+
+
+def test_fts5_multi_word_and_title_ranks_ahead_of_body_and_comment(client, alex, todo):
+    from conftest import raw_write
+
+    title_hit = _item(
+        client, alex, todo["id"], "Invoice for Northstar", body_md="Quarterly billing"
+    )
+    body_hit = _item(
+        client,
+        alex,
+        todo["id"],
+        "Monthly billing",
+        body_md="Prepare the Invoice for Northstar soon",
+    )
+    split_hit = _item(
+        client, alex, todo["id"], "Northstar account review", body_md="Attach latest invoice PDF"
+    )
+    comment_hit = _item(client, alex, todo["id"], "Vendor follow-up", body_md="General check-in")
+    client.post(
+        f"{API}/items/{comment_hit['id']}/comments",
+        json={"body_md": "Confirmed the invoice from Northstar arrived"},
+        headers=alex,
+    )
+    _item(client, alex, todo["id"], "Northstar only", body_md="No billing word here")
+
+    # Give body/comment hits NEWER updated_at so only title-ahead-of-body ranking orders them.
+    raw_write(
+        "UPDATE items SET updated_at = :ts WHERE id = :id",
+        {"ts": "2026-07-01T10:00:00.000000Z", "id": title_hit["id"]},
+    )
+    raw_write(
+        "UPDATE items SET updated_at = :ts WHERE id = :id",
+        {"ts": "2026-07-01T11:00:00.000000Z", "id": body_hit["id"]},
+    )
+    raw_write(
+        "UPDATE items SET updated_at = :ts WHERE id = :id",
+        {"ts": "2026-07-01T10:30:00.000000Z", "id": split_hit["id"]},
+    )
+    raw_write(
+        "UPDATE items SET updated_at = :ts WHERE id = :id",
+        {"ts": "2026-07-01T12:00:00.000000Z", "id": comment_hit["id"]},
+    )
+
+    hits = _search(client, alex, "northstar invoice", kind="task")
+    assert [h["id"] for h in hits] == [
+        title_hit["id"],
+        body_hit["id"],
+        split_hit["id"],
+        comment_hit["id"],
+    ]
+    assert hits[0]["matched_in"] == "title"
+    assert hits[1]["matched_in"] == "body"
+    assert hits[2]["matched_in"] == "body"
+    assert hits[3]["matched_in"] == "comment"
+    assert all(h["snippet"] for h in hits)
+
+    # Multi-word search also works on /items?q=, docs, and chat.
+    items_q = client.get(f"{API}/items", params={"q": "northstar invoice"}, headers=alex).json()
+    assert {i["id"] for i in items_q} == {title_hit["id"], body_hit["id"], split_hit["id"]}
+
+    doc_title = _doc(client, alex, title="Invoice for Northstar", body_md="Notes")
+    doc_body = _doc(client, alex, title="Finance", body_md="Paid the invoice to Northstar")
+    doc_hits = _search(client, alex, "northstar invoice", kind="doc")
+    assert [h["id"] for h in doc_hits] == [doc_title["id"], doc_body["id"]]
+
+    msg = _say(client, alex, f"list:{todo['id']}", "Sent the invoice to Northstar today")
+    msg_hits = _search(client, alex, "northstar invoice", kind="message")
+    assert [h["id"] for h in msg_hits] == [msg["id"]]
+
+
+def test_fts5_operator_injection_and_sync_on_update_and_delete(client, alex, todo):
+    item = _item(client, alex, todo["id"], "Alpha bravo charlie")
+    # FTS5 boolean operators / quotes in user input must never raise 500 or act as operators.
+    assert _search(client, alex, 'alpha OR NOT "delta"') == []
+    assert _search(client, alex, 'foo"bar') == []
+    assert [h["id"] for h in _search(client, alex, "charlie alpha")] == [item["id"]]
+
+    # Updating title updates items_fts immediately.
+    client.patch(f"{API}/items/{item['id']}", json={"title": "Delta echo"}, headers=alex)
+    assert _search(client, alex, "alpha") == []
+    assert [h["id"] for h in _search(client, alex, "echo delta")] == [item["id"]]
+
+    # Updating and deleting comments updates comments_fts immediately.
+    c = client.post(
+        f"{API}/items/{item['id']}/comments",
+        json={"body_md": "Original nebula note"},
+        headers=alex,
+    ).json()
+    assert [h["id"] for h in _search(client, alex, "nebula")] == [item["id"]]
+    client.patch(f"{API}/comments/{c['id']}", json={"body_md": "Revised quasar note"}, headers=alex)
+    assert _search(client, alex, "nebula") == []
+    assert [h["id"] for h in _search(client, alex, "quasar")] == [item["id"]]
+    client.delete(f"{API}/comments/{c['id']}", headers=alex)
+    assert _search(client, alex, "quasar") == []
