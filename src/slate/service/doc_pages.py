@@ -12,7 +12,7 @@ from typing import Any
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session, load_only, undefer
 
-from slate.db import contains
+from slate.db import contains, fts_match, text_matches_all
 from slate.ids import new_id
 from slate.models import (
     DOC_TITLE_MAX,
@@ -1195,7 +1195,7 @@ def list_docs(
                 .scalar_subquery()
             )
             stmt = stmt.where(
-                or_(contains(Doc.title, q), contains(Doc.body_md, q), Doc.id.in_(named))
+                or_(fts_match("docs", "docs_fts", (Doc.title, Doc.body_md), q), Doc.id.in_(named))
             )
         if embeds:
             stmt = stmt.where(
@@ -1208,6 +1208,8 @@ def list_docs(
         hits = set(session.scalars(stmt))
         pool = [d for d in pool if d.id in hits]
     ordered = tree_order(pool)
+    if q:
+        ordered.sort(key=lambda d: 0 if text_matches_all(d.title, q) else 1)
     return ordered[:limit] if limit else ordered
 
 
@@ -1236,11 +1238,16 @@ def in_scope(
 
 
 def snippet(body: str, q: str, width: int = 80) -> str | None:
-    at = body.lower().find(q.lower())
+    low = body.lower()
+    at = low.find(q.lower())
+    span = len(q)
     if at < 0:
-        return None
+        positions = [(pos, len(term)) for term in q.split() if (pos := low.find(term.lower())) >= 0]
+        if not positions:
+            return None
+        at, span = min(positions, key=lambda pair: pair[0])
     start = max(0, at - width // 2)
-    end = min(len(body), at + len(q) + width // 2)
+    end = min(len(body), at + span + width // 2)
     text = " ".join(body[start:end].split())
     return ("…" if start else "") + text + ("…" if end < len(body) else "")
 

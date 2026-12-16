@@ -5,13 +5,15 @@
 Three queries, each already access-filtered by the session's read criteria (service/access.py),
 so a guest only finds what it can see:
 - tasks: exact card ID (with or without `#`, even when closed or archived), title, description
-  and comments (guest-filtered to hide workspace-agent comments); ranked exact ID first, then
-  open, then closed, then archived;
-- docs: exact doc ID, title, page text and the text inside files (`doc_pages.list_docs(q=)`);
-- chat messages: `LIKE` over `messages.body_md` (deleted messages skipped).
+  and comments via SQLite FTS5 (`items_fts`, `comments_fts`, guest-filtered to hide
+  workspace-agent comments); ranked exact ID first, then open, then closed, then archived,
+  with title matches ahead of body matches ahead of comment matches;
+- docs: exact doc ID, title, page text (`docs_fts`) and the text inside files
+  (`doc_pages.list_docs(q=)`);
+- chat messages: SQLite FTS5 (`messages_fts`) over `messages.body_md` (deleted messages skipped).
 
-All text queries match with `db.contains`: any case (Unicode, not only A-Z), and `%` and `_`
-typed by the caller literal.
+Multi-word queries match all terms in any order (prefix-matched, Unicode case-folded), while
+punctuation such as `%` and `_` stays literal via `db.fts_match` / `db.contains`.
 
 Hits come back tasks first, then docs, then messages, newest first within each tier. Each group
 gets an equal share of `limit`; what a short group leaves over goes to the next groups in order,
@@ -28,7 +30,7 @@ from typing import Any
 from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
-from slate.db import contains
+from slate.db import fts_match, text_matches_all
 from slate.models import (
     Account,
     Comment,
@@ -115,7 +117,9 @@ def _names(session: Session, model: Any, ids: set[str]) -> dict[str, str]:
 
 
 def _visible_comment_matches(session: Session, q: str) -> Any:
-    stmt = select(Comment.item_id).where(contains(Comment.body_md, q))
+    stmt = select(Comment.item_id).where(
+        fts_match("comments", "comments_fts", (Comment.body_md,), q)
+    )
     if guests.viewer_is_guest(session):
         ws = guests.workspace_agent_ids(session)
         if ws:
@@ -139,9 +143,10 @@ def _tasks(
 ) -> list[dict[str, Any]]:
     bare_id = _exact_id(q)
     comment_items = _visible_comment_matches(session, q)
+    title_match = fts_match("items", "items_fts", (Item.title,), q, fts_column="title")
+    item_text_match = fts_match("items", "items_fts", (Item.title, Item.body_md), q)
     text_match = or_(
-        contains(Item.title, q),
-        contains(Item.body_md, q),
+        item_text_match,
         Item.id.in_(comment_items),
     )
 
@@ -201,9 +206,18 @@ def _tasks(
     tier_whens.append((is_closed_cond, 2))
     tier_expr = case(*tier_whens, else_=1)
 
+    rank_whens: list[tuple[Any, int]] = []
+    if bare_id:
+        rank_whens.append((id_match, 0))
+    rank_whens.append((title_match, 1))
+    rank_whens.append((item_text_match, 2))
+    match_rank = case(*rank_whens, else_=3)
+
     rows = list(
         session.execute(
-            stmt.order_by(tier_expr.asc(), Item.updated_at.desc(), Item.id.desc()).limit(limit)
+            stmt.order_by(
+                tier_expr.asc(), match_rank.asc(), Item.updated_at.desc(), Item.id.desc()
+            ).limit(limit)
         ).all()
     )
     if not rows:
@@ -220,20 +234,19 @@ def _tasks(
 
     # Only pull comment snippets for items whose title/body did not already match.
     need_comment_snippet: list[str] = []
-    q_low = q.lower()
     for item, _, _, _ in rows:
         is_id = bool(bare_id and item.id.lower() == bare_id.lower())
-        if (
-            not is_id
-            and q_low not in item.title.lower()
-            and q_low not in (item.body_md or "").lower()
-        ):
+        combined = f"{item.title}\n{item.body_md or ''}"
+        if not is_id and not text_matches_all(combined, q):
             need_comment_snippet.append(item.id)
     comment_snippets: dict[str, str] = {}
     if need_comment_snippet:
         c_stmt = (
             select(Comment.item_id, Comment.body_md)
-            .where(Comment.item_id.in_(need_comment_snippet), contains(Comment.body_md, q))
+            .where(
+                Comment.item_id.in_(need_comment_snippet),
+                fts_match("comments", "comments_fts", (Comment.body_md,), q),
+            )
             .order_by(Comment.created_at.desc(), Comment.id.desc())
         )
         if guests.viewer_is_guest(session):
@@ -251,15 +264,16 @@ def _tasks(
     for item, lst, sec, st in rows:
         is_id = bool(bare_id and item.id.lower() == bare_id.lower())
         is_archived = bool(item.archived_at or lst.archived_at or sec.archived_at)
+        body = item.body_md or ""
         if is_id:
             matched_in = "id"
-            snippet = doc_pages.snippet(item.body_md or "", q) or doc_pages.snippet(item.title, q)
-        elif q_low in (item.body_md or "").lower():
-            matched_in = "body"
-            snippet = doc_pages.snippet(item.body_md or "", q)
-        elif q_low in item.title.lower():
+            snippet = doc_pages.snippet(body, q) or doc_pages.snippet(item.title, q)
+        elif text_matches_all(item.title, q):
             matched_in = "title"
             snippet = doc_pages.snippet(item.title, q)
+        elif text_matches_all(body, q) or text_matches_all(f"{item.title}\n{body}", q):
+            matched_in = "body"
+            snippet = doc_pages.snippet(body, q) or doc_pages.snippet(item.title, q)
         elif item.id in comment_snippets:
             matched_in = "comment"
             snippet = comment_snippets[item.id] or None
@@ -285,7 +299,7 @@ def _tasks(
                 "matched_in": matched_in,
             }
         )
-    return hits
+    return access.scrub(session, hits)
 
 
 def _docs(
@@ -340,7 +354,10 @@ def _messages(
     list_id: str | None = None,
     section_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    stmt = select(Message).where(Message.deleted_at.is_(None), contains(Message.body_md, q))
+    stmt = select(Message).where(
+        Message.deleted_at.is_(None),
+        fts_match("messages", "messages_fts", (Message.body_md,), q),
+    )
     if list_id is not None:
         stmt = stmt.where(Message.channel == f"list:{list_id}")
     elif section_id is not None:

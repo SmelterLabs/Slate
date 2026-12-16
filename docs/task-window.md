@@ -418,20 +418,27 @@ names it, `#Todo`), `section` (section name when in one), `at`, `list_id` on tas
 `channel`/`thread_id` on message hits, and on task hits `status_name`, `status_kind`,
 `status_color`, `archived`, `assignees` and `matched_in` (`id`, `title`, `body` or `comment`).
 
-- **Three queries, no search index.** Tasks match exact card IDs (with or without `#`, including
-  closed and archived cards), titles, descriptions and comments (hiding workspace-agent comments
-  from guests); docs match exact doc IDs, titles, page text and extracted file text
-  (`docs.list_docs(q=)` + `summaries`); chat is a `LIKE` over `messages.body_md` (deleted messages
-  skipped). All three go through the session's read criteria (`access.read_criteria`), so a guest
-  only finds what its shares reach; `tests/test_search.py` checks it.
-- **Every group matches the same way** (`db.contains`): `ulower(column) LIKE pattern` with a backslash escape.
-  `ulower` is Python's `str.lower` registered on each connection (`db._configure_sqlite`), because
-  SQLite's `lower()` changes only A-Z; `%` and `_` typed by the caller are literal
-  (`db.like_pattern`).
-- **Order and cap.** Tasks first (exact ID, then open, then closed, then archived; newest updated
-  first within each tier), then docs, then messages (newest first). `limit` (default 30, max 200)
-  is shared across the requested groups: each group gets `limit // len(groups)`, and what a short
-  group leaves goes to the next groups in order (`search._share`).
+- **Three queries backed by SQLite FTS5.** External-content FTS5 virtual tables (`items_fts`,
+  `comments_fts`, `docs_fts`, `messages_fts`, `tokenize='unicode61'`) stay in sync via SQLite
+  `AFTER INSERT/UPDATE/DELETE` triggers (`models.FTS_INDEXES`), with zero external services.
+  Tasks match exact card IDs (with or without `#`, including closed and archived cards), titles,
+  descriptions and comments (hiding workspace-agent comments from guests); docs match exact doc
+  IDs, titles, page text and extracted file text (`docs.list_docs(q=)` + `summaries`); chat
+  matches `messages.body_md` (deleted messages skipped). All three go through the session's read
+  criteria (`access.read_criteria`) and `access.scrub`, so a guest only finds what its shares
+  reach; `tests/test_search.py` checks it.
+- **Multi-word matching with literal punctuation** (`db.fts_match`, `db.fts_query`,
+  `db.contains`): every Unicode word token is quoted with a prefix wildcard (`"word"*`) and
+  ANDed in FTS5, so `northstar invoice` matches `Invoice for Northstar` in any word order without exposing
+  FTS5 operator syntax. Terms containing punctuation (`%`, `_`, `-`) are additionally verified
+  with `db.contains` (`ulower(column) LIKE pattern` with backslash escape), and punctuation-only
+  queries (`%`, `_`) fall back to `db.contains`.
+- **Order and cap.** Tasks first (exact ID, then open, then closed, then archived; within each
+  tier title matches rank ahead of body matches ahead of comment-only matches, then newest
+  updated first), then docs (title matches ahead of body matches), then messages (newest first).
+  `limit` (default 30, max 200) is shared across the requested groups: each group gets
+  `limit // len(groups)`, and what a short group leaves goes to the next groups in order
+  (`search._share`).
 - **Board.** A prominent Universal Search pill (`SearchBar.svelte`, `#palette-open`, `Ctrl/Cmd+K`)
   sits centered in `App.svelte`'s `.page-search-row` at the top of `<main>` on every page once the
   board is ready (not in monitor mode; the phone top bar has a search icon instead), with the

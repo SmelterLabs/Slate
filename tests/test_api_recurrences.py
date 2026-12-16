@@ -318,3 +318,104 @@ def test_upcoming_and_preview_options(client, alex, todo):
         headers=alex,
     )
     assert r.json()["occurrences"][0]["local"].startswith("2030-01-07")
+
+
+def test_recurrence_guest_and_list_access_for_management_operations(client, alex, todo, db):
+    from slate.service.access import EventGate
+    from test_permissions import share
+
+    other_sec = client.post(
+        f"{API}/sections", json={"name": "Private", "audience": "work"}, headers=alex
+    ).json()
+    hidden_list = client.post(
+        f"{API}/lists", json={"section_id": other_sec["id"], "name": "Hidden"}, headers=alex
+    ).json()
+
+    visible_rule = _create(client, alex, todo, **BULK_TRASH)
+    hidden_rule = _create(
+        client, alex, hidden_list, title_template="Secret", rrule="FREQ=WEEKLY;BYDAY=MO"
+    )
+
+    guest = client.post(
+        f"{API}/accounts",
+        json={"handle": "guest", "display_name": "Guest", "kind": "person", "role": "guest"},
+        headers=alex,
+    ).json()
+    tok = client.post(
+        f"{API}/accounts/{guest['id']}/tokens", json={"scopes": ["read", "write"]}, headers=alex
+    ).json()
+    gh = {"Authorization": f"Bearer {tok['token']}"}
+
+    # With no share: guest sees nothing and gets 404.
+    assert client.get(f"{API}/recurrences", headers=gh).json() == []
+    assert client.get(f"{API}/recurrences/{visible_rule['id']}", headers=gh).status_code == 404
+
+    # With view share: guest sees only visible_rule with can_edit=False, and is refused 403 on all
+    # write actions including idempotent no-ops (resume on unpaused, patch with {}, etc.).
+    share(client, alex, guest["id"], "list", todo["id"], "view")
+    listed = client.get(f"{API}/recurrences", headers=gh).json()
+    assert [r["id"] for r in listed] == [visible_rule["id"]]
+    assert listed[0]["can_edit"] is False
+    assert client.get(f"{API}/recurrences/{hidden_rule['id']}", headers=gh).status_code == 404
+    assert (
+        client.patch(f"{API}/recurrences/{visible_rule['id']}", json={}, headers=gh).status_code
+        == 403
+    )
+    assert (
+        client.post(f"{API}/recurrences/{visible_rule['id']}/pause", headers=gh).status_code == 403
+    )
+    assert (
+        client.post(f"{API}/recurrences/{visible_rule['id']}/resume", headers=gh).status_code == 403
+    )
+    assert (
+        client.patch(
+            f"{API}/recurrences/{visible_rule['id']}", json={"ended": True}, headers=gh
+        ).status_code
+        == 403
+    )
+    assert (
+        client.post(f"{API}/recurrences/{visible_rule['id']}/run-now", headers=gh).status_code
+        == 403
+    )
+
+    # Live EventGate delivers recurrence.* for the visible list and blocks hidden list.
+    gate = EventGate(guest["id"], tok["id"])
+    gate.load(db)
+    assert gate.allows(
+        db, {"type": "recurrence.paused", "subject_id": visible_rule["id"], "after": {}}
+    )
+    assert not gate.allows(
+        db, {"type": "recurrence.paused", "subject_id": hidden_rule["id"], "after": {}}
+    )
+
+    # Upgrade to edit share: guest gets can_edit=True and can edit, pause, resume, and end.
+    share(client, alex, guest["id"], "list", todo["id"], "edit")
+    got = client.get(f"{API}/recurrences/{visible_rule['id']}", headers=gh).json()
+    assert got["can_edit"] is True
+    assert (
+        client.patch(
+            f"{API}/recurrences/{visible_rule['id']}",
+            json={"title_template": "Updated trash {date}"},
+            headers=gh,
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(f"{API}/recurrences/{visible_rule['id']}/pause", headers=gh).status_code == 200
+    )
+    assert (
+        client.post(f"{API}/recurrences/{visible_rule['id']}/resume", headers=gh).status_code == 200
+    )
+    ended = client.patch(
+        f"{API}/recurrences/{visible_rule['id']}", json={"ended": True}, headers=gh
+    )
+    assert ended.status_code == 200 and ended.json()["ended_at"] is not None
+    # Editing fields on an ended rule is refused (422).
+    assert (
+        client.patch(
+            f"{API}/recurrences/{visible_rule['id']}",
+            json={"title_template": "After end"},
+            headers=gh,
+        ).status_code
+        == 422
+    )

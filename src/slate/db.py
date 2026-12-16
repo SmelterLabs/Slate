@@ -14,13 +14,27 @@ big read never holds up a small one for more than a chunk.
 from __future__ import annotations
 
 import contextlib
+import re
 import sqlite3
 import threading
 import weakref
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 
-from sqlalchemy import ColumnElement, Connection, Engine, create_engine, event, func
+from sqlalchemy import (
+    ColumnElement,
+    Connection,
+    Engine,
+    and_,
+    bindparam,
+    create_engine,
+    event,
+    func,
+    literal_column,
+    or_,
+    select,
+    text,
+)
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -229,17 +243,86 @@ def like_pattern(q: str) -> str:
 
 
 MAX_QUERY = 200  # characters a text search may look for
+_FTS_TOKEN_RE = re.compile(r"[^\W_]+", flags=re.UNICODE)
+_PLAIN_WORD_RE = re.compile(r"^[^\W_]+$", flags=re.UNICODE)
 
 
-def contains(column: ColumnElement, q: str) -> ColumnElement[bool]:
-    """`column` contains `q`, any case (Unicode, not only A-Z), `%` and `_` taken literally.
-    Every text search (tasks, docs, chat) matches through this. A match costs the text's length
-    times the query's, so `q` is at most MAX_QUERY characters (`Invalid`, a 422, past it)."""
+def _check_query_length(q: str) -> None:
     if len(q) > MAX_QUERY:
         from slate.service.errors import Invalid  # slate.service imports this module
 
         raise Invalid(f"search text is longer than {MAX_QUERY} characters")
+
+
+def contains(column: ColumnElement, q: str) -> ColumnElement[bool]:
+    """`column` contains `q`, any case (Unicode, not only A-Z), `%` and `_` taken literally.
+    `q` is at most MAX_QUERY characters (`Invalid`, a 422, past it)."""
+    _check_query_length(q)
     return func.ulower(column).like(like_pattern(q), escape="\\")
+
+
+def fts_query(q: str, *, column: str | None = None) -> str | None:
+    """Build a safe SQLite FTS5 `MATCH` expression from user text `q`.
+
+    Every Unicode word token is double-quoted with a prefix wildcard (`"word"*`) and combined
+    with FTS5's implicit AND, so `northstar invoice` matches `Invoice for Northstar` in any word
+    order without allowing FTS5 operator injection. Returns `None` when `q` contains no indexable
+    tokens (e.g. `%` or `_`), in which case callers fall back to `contains()`.
+    """
+    _check_query_length(q)
+    tokens = _FTS_TOKEN_RE.findall(q)
+    if not tokens:
+        return None
+    prefix = f"{column}:" if column else ""
+    return " ".join(f'{prefix}"{tok.replace(chr(34), "")}"*' for tok in tokens)
+
+
+def punctuation_terms(q: str) -> list[str]:
+    """Whitespace-delimited terms in `q` that include non-word punctuation (such as `%`, `_` or
+    `-`). FTS5's `unicode61` tokenizer treats punctuation as separators, so these terms are
+    additionally verified with `contains()` to keep punctuation literal."""
+    return [term for term in q.split() if not _PLAIN_WORD_RE.match(term)]
+
+
+def fts_match(
+    base_table: str,
+    fts_table: str,
+    columns: Sequence[ColumnElement],
+    q: str,
+    *,
+    fts_column: str | None = None,
+) -> ColumnElement[bool]:
+    """Match `base_table` rows against `q` using SQLite FTS5 (`fts_table`), falling back to
+    `contains()` for punctuation-only queries and verifying any literal punctuation terms."""
+    expr = fts_query(q, column=fts_column)
+    clauses: list[ColumnElement[bool]] = []
+    if expr is not None:
+        param = bindparam("fts_q", value=expr, unique=True)
+        sub = (
+            select(literal_column("rowid"))
+            .select_from(text(fts_table))
+            .where(text(f"{fts_table} MATCH :fts_q").bindparams(param))
+        )
+        clauses.append(literal_column(f"{base_table}.rowid").in_(sub))
+        for term in punctuation_terms(q):
+            clauses.append(or_(*(contains(col, term) for col in columns)))
+    else:
+        terms = q.split() or [q]
+        for term in terms:
+            clauses.append(or_(*(contains(col, term) for col in columns)))
+    return and_(*clauses) if len(clauses) > 1 else clauses[0]
+
+
+def text_matches_all(text_value: str | None, q: str) -> bool:
+    """Whether `text_value` contains every search term in `q` (case-insensitive, word-order
+    independent), matching the semantics of `fts_match` for in-Python classification."""
+    hay = (text_value or "").lower()
+    if not hay:
+        return False
+    terms = q.split()
+    if not terms:
+        return False
+    return all(term.lower() in hay for term in terms)
 
 
 @event.listens_for(Session, "before_flush")
