@@ -59,7 +59,7 @@ export function myWork(items: Item[], meId: string, now: Date, referenceLists: R
   let openCount = 0;
   for (const it of items) {
     if (it.archived_at || referenceLists.has(it.list_id)) continue; // reference lists are not work
-    const mine = it.assignees.some((a) => a.id === meId);
+    const mine = it.assignees.some((a) => a.id === meId) || (it.assignees.length === 0 && it.created_by === meId);
     if (isOpen(it)) {
       if (it.later || isParked(it)) continue;
       if (mine) {

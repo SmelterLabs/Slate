@@ -3,7 +3,7 @@
   // first line, the list as the channel's own list (or the first list for General and section
   // channels); the task quotes the message, and the message shows the task as a card.
   import { untrack } from 'svelte';
-  import type { ChatMessage } from '../../lib/chat';
+  import { defaultTaskListId, taskListChoices, type ChatMessage } from '../../lib/chat';
   import { chat } from '../../lib/chat.svelte';
   import { board } from '../../lib/store.svelte';
   import { trapFocus } from '../../lib/focustrap';
@@ -23,16 +23,9 @@
 
   // The form starts from the message it was opened on.
   const first = untrack(() => m);
-  const ownList = first.channel.startsWith('list:') ? first.channel.slice(5) : null;
-  const sectionId = first.channel.startsWith('section:') ? first.channel.slice(8) : null;
-  const choices = $derived(board.sections.flatMap((s) => board.listsOf(s.id).map((l) => ({ l, s }))));
+  const choices = $derived(taskListChoices(board.sections, (id) => board.listsOf(id)));
   let title = $state(firstLine(first.body_md));
-  let listId = $state(
-    (ownList && board.lists[ownList] ? ownList : null) ??
-      (sectionId ? board.listsOf(sectionId)[0]?.id : null) ??
-      board.sections.flatMap((s) => board.listsOf(s.id))[0]?.id ??
-      '',
-  );
+  let listId = $state(defaultTaskListId(first.channel, taskListChoices(board.sections, (id) => board.listsOf(id))));
   let due = $state('');
   let assignMe = $state(false);
   let saving = $state(false);

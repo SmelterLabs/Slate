@@ -11,11 +11,11 @@
     GROUP_NAMES,
     SORT_NAMES,
     isActiveFilter,
-    isGroup,
+    isMeRule,
     keyName,
     ruleCount,
+    toggleMeFilter,
     type CardField,
-    type FilterRule,
     type GroupBy,
     type Layout,
     type SortField,
@@ -83,19 +83,10 @@
     { label: 'Labels', fields: ['priority', 'tags', 'status', 'list'] },
     { label: 'Counts and marks', fields: ['description', 'subtasks', 'comments', 'checklist', 'attachments', 'blocked'] },
   ];
-  // "Me": a top-level "assignee is me" rule, toggled from one button as in ClickUp.
-  const isMeRule = (r: FilterRule | (typeof config.filter.rules)[number]) =>
-    !isGroup(r) && r.field === 'assignee' && r.cmp === 'is' && JSON.stringify(r.value) === '["me"]';
+  // "Me": a top-level "assignee is me" rule, toggled from one button without mutating an OR root.
   const meOn = $derived(config.filter.rules.some(isMeRule));
   function toggleMe() {
-    const rest = config.filter.rules.filter((r) => !isMeRule(r));
-    board.setConfig({
-      filter: {
-        ...config.filter,
-        op: meOn ? config.filter.op : 'and',
-        rules: meOn ? rest : [...rest, { field: 'assignee', cmp: 'is', value: ['me'] }],
-      },
-    });
+    board.setConfig({ filter: toggleMeFilter(config.filter) });
   }
 
   function setSort(i: number, key: SortKey | null) {
@@ -366,7 +357,12 @@
         <button
           class="x"
           aria-label="Remove filter"
-          onclick={() => board.setConfig({ filter: { ...config.filter, rules: config.filter.rules.filter((_, j) => j !== i) } })}
+          onclick={() =>
+            board.setConfig({
+              filter: isMeRule(rule)
+                ? toggleMeFilter(config.filter)
+                : { ...config.filter, rules: config.filter.rules.filter((_, j) => j !== i) },
+            })}
           ><Icon name="x" size={11} /></button
         >
       </span>
