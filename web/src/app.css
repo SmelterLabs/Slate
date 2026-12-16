@@ -761,6 +761,7 @@ a.nav-heading.active {
 }
 .check {
   flex: none;
+  position: relative;
   width: 24px;
   height: 24px;
   min-width: 24px;
@@ -802,7 +803,7 @@ a.nav-heading.active {
   opacity: 0;
   cursor: pointer;
 }
-.select::after {
+.select::before {
   content: '';
   width: 6px;
   height: 11px;
@@ -815,7 +816,7 @@ a.nav-heading.active {
   background: var(--accent-fill);
   border-color: var(--accent-fill);
 }
-.select:checked::after {
+.select:checked::before {
   opacity: 1;
 }
 .select:focus-visible {
@@ -1235,9 +1236,6 @@ a.nav-heading.active {
 @media (max-width: 760px) {
   .view-actions {
     margin-left: 0;
-  }
-  .select {
-    opacity: 1;
   }
 }
 
@@ -2107,7 +2105,8 @@ html {
 }
 
 /* iOS zooms into any text field under 16px when it gets focus.
-   Coarse pointers get explicit 44x44px control boxes for 1:1 visual-to-touch sizing. */
+   Small checkboxes and completion circles keep their compact 22px look on touch screens
+   and expand their hit target to 44x44px via ::after (DESIGN.md). */
 @media (pointer: coarse) {
   input:not([type='checkbox'], [type='radio']),
   select,
@@ -2115,22 +2114,23 @@ html {
     font-size: 16px;
   }
   .select {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
-    border-radius: var(--radius);
-  }
-  .select::after {
-    width: 9px;
-    height: 16px;
-    border-width: 0 2.5px 2.5px 0;
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    min-height: 22px;
+    border-radius: var(--radius-sm);
   }
   .check {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    min-height: 22px;
+  }
+  .select::after,
+  .check::after {
+    content: '';
+    position: absolute;
+    inset: -11px;
   }
   .t-rename,
   .t-row .card-more,
@@ -2182,9 +2182,32 @@ html {
     min-height: 40px;
   }
   .topbar .where {
+    flex: 1 1 auto;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .topbar .agent-chat-label {
+    display: none;
+  }
+  .topbar .dd-btn.agent-chat {
+    position: relative;
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0 8px;
+    gap: 0;
+    justify-content: center;
+  }
+  .topbar .agent-chat-badge {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    font-size: var(--fs-xs);
+    line-height: 16px;
   }
   .shell > .nav {
     padding-top: max(12px, env(safe-area-inset-top));
@@ -3297,6 +3320,20 @@ button.x {
   min-height: 24px;
 }
 
+/* Small phones: keep the page title visible alongside the compact icon-only agent button. */
+@media (max-width: 400px) {
+  .shell > .topbar {
+    gap: 4px;
+    padding-inline: max(4px, env(safe-area-inset-left)) max(4px, env(safe-area-inset-right));
+  }
+  .topbar .brand {
+    font-size: 0; /* the Slate tile remains; give the page title and controls room */
+  }
+  .topbar .dd-btn.agent-chat {
+    padding: 0 6px;
+  }
+}
+
 /* Fingers: explicit 44px minimum touch targets. */
 @media (pointer: coarse) {
   .topbar .menu,
@@ -3328,9 +3365,9 @@ button.x {
     min-width: 44px;
     min-height: 44px;
   }
-  .grid-table :is(button, select, input:not([type='hidden'])),
-  .tw :is(button, select, input:not([type='hidden'])),
-  .agents-page :is(button, a[href], select, input:not([type='hidden'])) {
+  .grid-table :is(button, select, input:not([type='hidden'], [type='checkbox'], [type='radio'])),
+  .tw :is(button, select, input:not([type='hidden'], [type='checkbox'], [type='radio'])),
+  .agents-page :is(button, a[href], select, input:not([type='hidden'], [type='checkbox'], [type='radio'])) {
     min-width: 44px;
     min-height: 44px;
   }

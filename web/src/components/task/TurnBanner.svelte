@@ -128,7 +128,7 @@
         {@const answeringOption = wait.commentId ? task.answering?.[wait.commentId] : undefined}
         {#each wait.questions[0]?.options ?? [] as option}
           <button
-            class="primary"
+            class="secondary"
             data-answer-option={option}
             disabled={!!answeringOption}
             onclick={() => wait.commentId && void task.answer(wait.commentId, option)}>{#if answeringOption === option}<span class="ans-spin" aria-hidden="true"></span>{/if}{option}</button

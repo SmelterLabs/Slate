@@ -14,7 +14,8 @@
      side of a card or row.
    - Toolbar buttons are ghosts; rows are rounded pills inset from the edges; the selected row is
      a soft tint of the accent. One filled colour for the primary action.
-   - Text inputs show only their cursor on focus; buttons keep a visible focus ring.
+   - Keyboard focus stays visible everywhere: buttons and selects keep a 2px accent outline,
+     text fields and editable boxes take an inset accent ring.
    - Status and tag colours are a soft tint behind matching text, never a solid chip.
 
    No colour is written in this file: only the palette's roles (--glass-*) and the board's
@@ -48,7 +49,7 @@
   --shadow-sm: var(--g-pane);
   --card-shadow: var(--g-pane);
   --card-shadow-hover: var(--g-pane);
-  --focus-ring: none;
+  --focus-ring: inset 0 0 0 2px var(--accent);
   /* Inter, bundled (main.ts imports it), so Quiet glass looks the same on every machine. */
   font-family: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   background: var(--glass-ambient), var(--bg);
@@ -59,7 +60,7 @@
 
 :root[data-style='glass'] body {
   -webkit-font-smoothing: antialiased;
-  font-feature-settings: 'cv11', 'ss03';
+  font-feature-settings: 'cv11', 'ss01';
 }
 :root[data-style='glass'] svg.ic {
   stroke-width: 1.6;
@@ -93,16 +94,23 @@
   scale: 0.98;
 }
 
-/* ---------- Focus: buttons keep a ring, text inputs show only the cursor ---------- */
+/* ---------- Focus: buttons and selects keep an outline, text fields take an inset ring ---------- */
 
 :root[data-style='glass'] :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-:root[data-style='glass'] :is(input, select, textarea, [contenteditable='true']):focus,
-:root[data-style='glass'] :is(input, select, textarea, [contenteditable='true']):focus-visible {
-  outline: none;
+:root[data-style='glass'] select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
   box-shadow: none;
+}
+:root[data-style='glass']
+  :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color']), textarea, [contenteditable='true']):focus,
+:root[data-style='glass']
+  :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color']), textarea, [contenteditable='true']):focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 
 /* ---------- Text inputs: a wash, no box ---------- */
@@ -118,11 +126,16 @@
   background: var(--glass-wash-hover);
   border-color: transparent;
 }
-/* Boxes that wrap a text field show nothing on focus either: the cursor is the cue. */
+/* Boxes that wrap a text field carry the inset ring so the inner input does not draw a second one. */
 :root[data-style='glass'] :is(.composer, .chat-composer, .search-box, .tb-view-search, .time-input-wrap, .docs-search):focus-within {
   border-color: transparent;
-  box-shadow: none;
+  box-shadow: inset 0 0 0 2px var(--accent);
   outline: none;
+}
+:root[data-style='glass']
+  :is(.composer, .chat-composer, .search-box, .tb-view-search, .time-input-wrap, .docs-search)
+  :is(input, textarea, [contenteditable='true']):is(:focus, :focus-visible) {
+  box-shadow: none;
 }
 :root[data-style='glass'] .universal-search {
   border: 0;
