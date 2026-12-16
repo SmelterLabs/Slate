@@ -11,6 +11,8 @@
   import TableView from './TableView.svelte';
   import Toolbar from './Toolbar.svelte';
   import ViewTabs from './ViewTabs.svelte';
+  import TemplatesModal from './TemplatesModal.svelte';
+  import CsvImportModal from './CsvImportModal.svelte';
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
   import ProjectHome from './ProjectHome.svelte';
@@ -98,6 +100,8 @@
   const openSettings = $derived(
     (board as unknown as { openListSettings?: (id: string) => void }).openListSettings,
   );
+  let templatesOpen = $state(false);
+  let csvImportOpen = $state(false);
 </script>
 
 <section
@@ -137,6 +141,14 @@
         >{/if}
     </div>
     <div class="list-head-right">
+      {#if scope.kind === 'list' && !isDrawer && canAdd && !kiosk}
+        <button class="share-btn" type="button" onclick={() => (templatesOpen = true)} title="Save or apply task and list templates"
+          >Templates</button
+        >
+        <button class="share-btn" type="button" onclick={() => (csvImportOpen = true)} title="Import tasks from a CSV file"
+          >Import CSV</button
+        >
+      {/if}
       {#if scope.kind !== 'everything' && board.canManage && !kiosk}
         {@const target = scope}
         <button class="share-btn" onclick={() => board.openShare(target.kind, target.id)} title="Who can see and change this {target.kind}"
@@ -248,3 +260,20 @@
   {/if}
   {/if}
 </section>
+
+{#if templatesOpen && scope.kind === 'list' && board.lists[scope.id]}
+  <TemplatesModal
+    listId={scope.id}
+    sectionId={board.lists[scope.id].section_id}
+    listName={board.lists[scope.id].name}
+    onclose={() => (templatesOpen = false)}
+  />
+{/if}
+
+{#if csvImportOpen && scope.kind === 'list' && board.lists[scope.id]}
+  <CsvImportModal
+    listId={scope.id}
+    listName={board.lists[scope.id].name}
+    onclose={() => (csvImportOpen = false)}
+  />
+{/if}

@@ -9,6 +9,7 @@
   import { isSweepDay } from '../../lib/sweep';
   import Icon from '../Icon.svelte';
   import DecidePanel from './DecidePanel.svelte';
+  import FirstRunChecklist from './FirstRunChecklist.svelte';
   import WorkRow from './WorkRow.svelte';
   import NeedsPanel from './NeedsPanel.svelte';
 
@@ -104,6 +105,8 @@
       {/if}
     {/each}
   </div>
+
+  <FirstRunChecklist />
 
   {#if sweepToday}<DecidePanel />{/if}
   <div data-section="needs"><NeedsPanel layout="groups" /></div>
