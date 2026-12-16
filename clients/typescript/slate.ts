@@ -324,8 +324,11 @@ export class Slate {
       while ((end = buf.indexOf('\n\n')) >= 0) {
         const block = buf.slice(0, end);
         buf = buf.slice(end + 2);
-        const data = block
-          .split('\n')
+        const lines = block.split('\n');
+        const eventLine = lines.find((l) => l.startsWith('event:'));
+        const eventName = eventLine ? eventLine.slice(6).trim() : '';
+        if (eventName === 'ready' || eventName === 'heartbeat') continue;
+        const data = lines
           .filter((l) => l.startsWith('data:'))
           .map((l) => l.slice(5).trim());
         if (data.length) yield JSON.parse(data.join('\n')) as SlateEvent;
@@ -361,7 +364,7 @@ export class Slate {
           const key = at < 0 ? line : line.slice(0, at);
           fields[key] = (fields[key] ?? '') + (at < 0 ? '' : line.slice(at + 1).replace(/^ /, ''));
         }
-        if (fields.data) {
+        if (fields.data && fields.event !== 'ready' && fields.event !== 'heartbeat') {
           yield { event: fields.event as StreamMessage['event'], id: fields.id, data: JSON.parse(fields.data) };
         }
       }

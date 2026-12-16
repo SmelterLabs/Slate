@@ -144,6 +144,7 @@ READS = {
         "require_admin_person",
         "channel",
         "status",
+        "poll",
         "apply_update",
     },
     "slate.service.links": {"links_of", "blocked_item_ids"},

@@ -5,7 +5,8 @@
 // (board/testkit.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ev, item } from './fixtures';
-import { FakeEventSource, ME, calls, deferred, freshBoard, requests, routes, settle, startLive, tearDown, type Board } from './board/testkit';
+import { STREAM_READY_TIMEOUT_MS, STREAM_STALL_MS } from './board/events';
+import { FakeEventSource, ME, calls, deferred, freshBoard, requests, routes, settle, startLive, tearDown, withCursor, type Board } from './board/testkit';
 
 let board: Board;
 
@@ -475,5 +476,187 @@ describe('applying events', () => {
     expect(board.runRequested.I1).toBeUndefined();
     await emit(ev({ type: 'item.run_requested', at: '2026-10-23T11:05:00Z', after: { reason: 'now', for: ['P'] } }));
     expect(board.runRequested.I1).toBe(Date.parse('2026-10-23T11:05:00Z'));
+  });
+});
+
+describe('watchdog, jitter, DB generation resets and snapshot cursor replay', () => {
+  it('tears down a half-open connect that hangs or opens headers without emitting ready, then recovers', async () => {
+    board = await freshBoard();
+    // 1. Handshake hangs completely before HTTP 200 headers: no REST loads run, watchdog drops it.
+    const hungStart = board.start();
+    await settle();
+    expect(calls).toEqual([]);
+    expect(board.ready).toBe(false);
+    await vi.advanceTimersByTimeAsync(STREAM_READY_TIMEOUT_MS - 1);
+    expect(FakeEventSource.last.closed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await hungStart;
+    expect(FakeEventSource.last.closed).toBe(true);
+    expect(board.conn).toBe('reconnecting');
+
+    // 2. Next attempt opens HTTP 200 headers (`onopen`) via a proxy, but `ready` never arrives:
+    // conn never reaches `live`, and the ready-timeout watchdog tears down the half-open stream.
+    await vi.advanceTimersByTimeAsync(1000);
+    await settle();
+    expect(FakeEventSource.all).toHaveLength(2);
+    const halfOpen = FakeEventSource.last;
+    halfOpen.open(false);
+    await settle();
+    expect(board.conn).not.toBe('live');
+    await vi.advanceTimersByTimeAsync(STREAM_READY_TIMEOUT_MS - 1);
+    expect(halfOpen.closed).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(halfOpen.closed).toBe(true);
+    expect(board.conn).toBe('reconnecting');
+
+    // 3. Recovery once the server delivers `ready`.
+    await vi.advanceTimersByTimeAsync(2000);
+    await settle();
+    expect(FakeEventSource.all).toHaveLength(3);
+    FakeEventSource.last.open({ cursor: 'E05', generation: 'G1' });
+    await vi.waitFor(() => expect(board.ready).toBe(true));
+    expect(board.conn).toBe('live');
+    expect(board.lastEventId).toBe('E05');
+  });
+
+  it('stays live while heartbeats arrive and reconnects when a half-open live stream stalls', async () => {
+    await emit(ev({ id: 'E10', field: 'title', after: 'Before stall' }));
+    const liveSource = FakeEventSource.last;
+
+    // 90 s of normal 15 s heartbeats: stream remains live without reconnecting.
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(board.conn).toBe('live');
+    expect(liveSource.closed).toBe(false);
+    expect(FakeEventSource.all).toHaveLength(1);
+
+    // Socket freezes half-open right after a fresh heartbeat: no heartbeats, no events, no onerror.
+    liveSource.emitControl('heartbeat', { cursor: 'E10', generation: 'G1' });
+    liveSource.stall();
+    await vi.advanceTimersByTimeAsync(STREAM_STALL_MS - 1);
+    expect(board.conn).toBe('live');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(liveSource.closed).toBe(true);
+    expect(board.conn).toBe('reconnecting');
+
+    await vi.advanceTimersByTimeAsync(1000);
+    await settle();
+    expect(FakeEventSource.all).toHaveLength(2);
+    expect(FakeEventSource.last.url).toContain('since=E10');
+    expect(FakeEventSource.last.url).toContain('generation=G1');
+    FakeEventSource.last.open({ cursor: 'E10', generation: 'G1' });
+    expect(board.conn).toBe('live');
+  });
+
+  it('jitters reconnect backoff across [0.8x, 1.2x] so tabs do not stampede together', async () => {
+    await emit(ev({ id: 'E10', field: 'title', after: 'Jitter' }));
+
+    // Min jitter (Math.random() = 0 -> 0.8 * 1000 = 800 ms)
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    FakeEventSource.last.fail();
+    await vi.advanceTimersByTimeAsync(799);
+    await settle();
+    expect(FakeEventSource.all).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await settle();
+    expect(FakeEventSource.all).toHaveLength(2);
+
+    // Max jitter on doubled base 2000 ms (Math.random() = 1 -> 1.2 * 2000 = 2400 ms)
+    vi.spyOn(Math, 'random').mockReturnValue(1);
+    FakeEventSource.last.fail();
+    await vi.advanceTimersByTimeAsync(2399);
+    await settle();
+    expect(FakeEventSource.all).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await settle();
+    expect(FakeEventSource.all).toHaveLength(3);
+  });
+
+  it('resets cursor and discards phantom items when ready or heartbeat reports a stale cursor or restored DB generation', async () => {
+    // Post-backup card I_phantom exists locally at E20 before the server restores to E05.
+    await emit(
+      ev({
+        id: 'E20',
+        type: 'item.created',
+        item_id: 'I_phantom',
+        subject_id: 'I_phantom',
+        after: { ...item({ id: 'I_phantom', title: 'Phantom after backup' }), status_id: 'st_open', later: false },
+      }),
+    );
+    expect(board.items.I_phantom?.title).toBe('Phantom after backup');
+
+    // Server restored to backup at E05 (I_phantom gone, I1 back to Restored).
+    routes.set('/items', () => withCursor('E05', [item({ id: 'I1', title: 'Restored from backup' })]));
+    FakeEventSource.last.fail();
+    await vi.advanceTimersByTimeAsync(1000);
+    await settle();
+    expect(FakeEventSource.last.url).toContain('since=E20');
+
+    // Server signals reset: true on `ready`.
+    FakeEventSource.last.open({ cursor: 'E05', generation: 'G1', reset: true });
+    await settle();
+    // Store immediately starts a clean full reload without `since=`.
+    expect(FakeEventSource.last.url).not.toContain('since=');
+    FakeEventSource.last.open({ cursor: 'E05', generation: 'G1', reset: false });
+    await vi.waitFor(() => expect(board.ready).toBe(true));
+    expect(board.items.I_phantom).toBeUndefined();
+    expect(board.items.I1?.title).toBe('Restored from backup');
+    expect(board.lastEventId).toBe('E05');
+
+    // A live heartbeat reporting a brand-new DB generation G2 also triggers a clean full reset.
+    routes.set('/items', () => withCursor('N01', [item({ id: 'I1', title: 'New generation' })]));
+    FakeEventSource.last.emitControl('heartbeat', { cursor: 'N01', generation: 'G2' });
+    await settle();
+    expect(FakeEventSource.last.url).not.toContain('since=');
+    FakeEventSource.last.open({ cursor: 'N01', generation: 'G2' });
+    await vi.waitFor(() => expect(board.items.I1?.title).toBe('New generation'));
+    expect(board.lastEventId).toBe('N01');
+  });
+
+  it('replays newer SSE events over older snapshot loads and ignores out-of-order refetches', async () => {
+    const slowLoad = deferred<unknown>();
+    routes.set('/items', () => slowLoad.promise);
+
+    // Trigger a full reload (`list.unarchived` -> loadAll after 100 ms debounce).
+    await emit(ev({ id: 'E10', type: 'list.unarchived', item_id: null, subject_id: 'L1' }));
+    await vi.advanceTimersByTimeAsync(101);
+    await settle(); // GET /items is now in flight (server sampled snapshot at E10)
+
+    // While GET /items (at E10) is in flight, E11 renames I1 and E12 creates I3 over SSE!
+    await emit(
+      ev({ id: 'E11', field: 'title', before: 'Fix gutter', after: 'Renamed at E11' }),
+      ev({
+        id: 'E12',
+        type: 'item.created',
+        item_id: 'I3',
+        subject_id: 'I3',
+        after: { ...item({ id: 'I3', title: 'Created at E12' }), status_id: 'st_open', later: false },
+      }),
+    );
+    expect(board.items.I1.title).toBe('Renamed at E11');
+    expect(board.items.I3?.title).toBe('Created at E12');
+
+    // Now the older E10 snapshot resolves: E11 and E12 are replayed on top so neither is lost!
+    slowLoad.resolve(withCursor('E10', [item({ id: 'I1', title: 'Stale snapshot E10' }), item({ id: 'I2', title: 'Paint fence' })]));
+    await settle();
+    expect(board.items.I1.title).toBe('Renamed at E11');
+    expect(board.plainItems.find((i) => i.id === 'I1')?.title).toBe('Renamed at E11');
+    expect(board.items.I3?.title).toBe('Created at E12');
+
+    // Two concurrent refetches of I1 whose HTTP responses arrive in reversed order (E15 before E13):
+    const r1 = deferred<unknown>();
+    const r2 = deferred<unknown>();
+    const queue = [() => r1.promise, () => r2.promise];
+    routes.set('/items', () => (queue.shift() ?? (() => []))());
+
+    const p1 = board.refetchItems(['I1']);
+    const p2 = board.refetchItems(['I1']);
+    r2.resolve(withCursor('E15', [item({ id: 'I1', title: 'Newer refetch E15' })]));
+    await p2;
+    expect(board.items.I1.title).toBe('Newer refetch E15');
+
+    r1.resolve(withCursor('E13', [item({ id: 'I1', title: 'Older refetch E13' })]));
+    await p1;
+    expect(board.items.I1.title).toBe('Newer refetch E15');
+    expect(board.plainItems.find((i) => i.id === 'I1')?.title).toBe('Newer refetch E15');
   });
 });

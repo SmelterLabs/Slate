@@ -333,6 +333,7 @@ _EVENT_RE = re.compile(r"^[a-z]+(_[a-z]+)*\.[a-z]+(_[a-z]+)*$")
 _NOT_EVENTS = {
     "slate.change",
     "slate.flush_checked",  # core._FLUSH_KEY, a session.info key
+    "slate.snapshot_state",  # db.SNAPSHOT_STATE_KEY, a session.info key
     "http.request",  # an ASGI message type
     "uvicorn.access",
     "alembic.ini",

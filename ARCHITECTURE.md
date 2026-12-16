@@ -25,9 +25,10 @@ Server-Sent Events. Primary users are agents; the board is for the people who ow
 ```
 
 - `service/` is the only module allowed to write to the database. Every product change goes through
-  `apply_change()`, which records the `events` row and publishes it to the in-process event bus.
-  The bus feeds the SSE stream and long-poll waits, and wakes the automations, push and
-  email engines, which each read the events table after their own cursor.
+  `apply_change()`, which records the `events` row and publishes a wake notice to the in-process
+  event bus. The bus wakes the SSE streams, long-poll waits, and the automations, push and email
+  engines (which each read durable rows from the `events` table after their own cursor), and
+  delivers id-less transient notices (`item.activity`, `updates.available`).
 - Routers and the MCP server are thin: validate input, call a service function, shape output.
 - Background asyncio tasks start in `lifespan` and are registered with `monitor.track`: the
   scheduler (twelve hooks on one tick: recurrences, due events with failed-run retries,

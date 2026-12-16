@@ -2,6 +2,7 @@
 // `onUnauthorized` (the store signs out, which shows the token screen).
 
 import { COOKIE_SESSION } from './collaboration';
+import { recordResponseHeaders } from './cursor';
 export function authHeaders(token: string | null): Record<string, string> {
   return { 'X-Slate-Client': 'browser', 'X-Slate-Source': 'ui', ...(token && token !== COOKIE_SESSION ? { Authorization: `Bearer ${token}` } : {}) };
 }
@@ -77,10 +78,12 @@ export async function apiMeta<T>(
     config.onUnauthorized();
     throw new ApiError(401, 'Signed out: the token was refused');
   }
-  if (res.status === 204) return { data: undefined as T, headers: res.headers };
+  const resHeaders = res.headers ?? new Headers();
+  if (res.status === 204) return { data: undefined as T, headers: resHeaders };
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new ApiError(res.status, detailOf(data, `${res.status} ${res.statusText}`));
-  return { data: data as T, headers: res.headers };
+  recordResponseHeaders(data, resHeaders);
+  return { data: data as T, headers: resHeaders };
 }
 
 export async function api<T>(

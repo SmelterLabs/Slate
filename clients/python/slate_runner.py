@@ -1812,10 +1812,18 @@ class Runner:
 
     def on_message(self, msg: dict[str, Any]) -> None:
         if msg.get("event") == "ready":
+            data = msg.get("data") or {}
+            if data.get("reset") and self.state_path is not None:
+                with self._state_lock:
+                    self._cursor = data.get("cursor") or None
+                    self._save_state()
             # The live subscription is established. Refill after this boundary so work
             # between the initial sweep and subscribing cannot disappear without a cursor.
             for _ in range(self.parallel):
                 self.dispatch(None)
+            return
+        if msg.get("event") == "heartbeat":
+            return
         if msg.get("event") == "work":
             data = msg.get("data") or {}
             key = data.get("item_id")

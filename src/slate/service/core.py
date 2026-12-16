@@ -31,6 +31,7 @@ tables are themselves the delivery logs, so a retry is a row, never an event.
 from __future__ import annotations
 
 import enum
+import logging
 import threading
 import time
 from collections import deque
@@ -44,6 +45,7 @@ from sqlalchemy import event, inspect
 from sqlalchemy.orm import ORMExecuteState, Session, object_session
 
 from slate.connection_models import AgentConnection
+from slate.db import SNAPSHOT_STATE_KEY
 from slate.ids import new_id
 from slate.models import (
     ISO_FORMAT,
@@ -70,6 +72,7 @@ from slate.service.bus import bus
 from slate.service.item_cache import cache as item_views
 
 _SCOPE_KEY = "slate.change"
+log = logging.getLogger(__name__)
 write_lock = threading.RLock()
 # (waited, held) seconds of the last LOCK_SAMPLES outermost changes: write contention, for /stats.
 LOCK_SAMPLES = 2000
@@ -387,13 +390,26 @@ def apply_change(session: Session, actor: Actor) -> Iterator[Change]:
             session.info.pop(_SCOPE_KEY, None)
 
         if change.events:
+            state = session.info.get(SNAPSHOT_STATE_KEY)
+            if state is not None:
+                state.snapshot_cursor = change.events[-1].id
             # Before publishing: a board told about a change must never read the old view.
-            item_views.invalidate(session, change.events)
+            try:
+                item_views.invalidate(session, change.events)
+            except Exception:
+                log.exception("item_cache invalidation failed after commit; clearing cache")
+                item_views.clear()
 
-        # The bus carries the whole event; each listener's gate decides what its reader sees.
-        with access.unrestricted(session):
-            for ev in change.events:
-                bus.publish(event_payload(ev))
+        # The durable record is already committed in SQLite; the bus wakes live streams and
+        # engines. If building a payload fails after commit, wake subscribers anyway so they
+        # catch up directly from the events table.
+        try:
+            with access.unrestricted(session):
+                for ev in change.events:
+                    bus.publish(event_payload(ev))
+        except Exception:
+            log.exception("event bus publish failed after commit; waking subscribers from SQLite")
+            bus.wake()
         _lock_times.append((got - asked, time.perf_counter() - got))
 
 

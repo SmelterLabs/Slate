@@ -2,6 +2,7 @@
 // Slate refuses (optimistic), and each successful one can be undone from this board.
 
 import { api, apiMeta, patch, post } from '../api';
+import { cursorOf } from '../cursor';
 import { describeRrule } from '../format';
 import { type QuickAdd, workspaceDay } from '../quickadd';
 import { changeLabel, groupReverts, revertPatch } from '../undo';
@@ -10,13 +11,52 @@ import type { Item, LinkKind, List, Status } from '../types';
 import { dayOf, isClosed, onDay, quickDays, reopenStatus, statusOfKind, workspaceInstant, type Drop } from '../views';
 import { BoardStream } from './stream.svelte';
 
+function writtenFieldsFor(changes: Record<string, unknown>): string[] {
+  const out = new Set<string>();
+  for (const key of Object.keys(changes)) {
+    if (key === 'status' || key === 'status_kind') {
+      out.add('status');
+      out.add('completed_at');
+      out.add('stalled');
+    } else if (key === 'due_at') {
+      out.add('due_at');
+      out.add('due_date_only');
+      out.add('later');
+    } else if (key === 'start_at') {
+      out.add('start_at');
+      out.add('later');
+    } else if (key === 'waiting_on_account_id') {
+      out.add('waiting_on_account_id');
+      out.add('ask');
+      out.add('standing');
+    } else if (key === 'add_tags' || key === 'remove_tags') {
+      out.add('tags');
+    } else if (key === 'archive') {
+      out.add('archived_at');
+    } else if (key === 'trash') {
+      out.add('trashed_at');
+      out.add('archived_at');
+    } else {
+      out.add(key);
+    }
+  }
+  return [...out];
+}
+
 export class BoardItems extends BoardStream {
   async update(id: string, changes: Record<string, unknown>): Promise<boolean> {
-    const pre = this.#pre.get(id) ?? (this.items[id] ? ($state.snapshot(this.items[id]) as Item) : null);
-    this.#pre.delete(id);
+    const pre = this.committedItem(id);
+    const sentAtSeq = this.appliedEventSeq;
+    const writeSeq = ++this.nextWriteSeq;
     try {
       const saved = await patch<Item>(`/items/${id}`, changes);
-      this.storeItem(saved);
+      const refetch = this.storeItem(saved, {
+        cursor: cursorOf(saved),
+        sentAtSeq,
+        writeSeq,
+        writtenFields: writtenFieldsFor(changes),
+      });
+      if (refetch.length) void this.refetchItems(refetch);
       const back = pre && revertPatch(pre, changes);
       if (back) this.#remember(changeLabel(changes), () => this.#revert([[id, back]]));
       if (this.openId === id) {
@@ -34,44 +74,51 @@ export class BoardItems extends BoardStream {
   async moveToStatus(id: string, status: Status) {
     const item = this.items[id] ?? (this.detail?.id === id ? this.detail : undefined);
     if (!item || item.status?.id === status.id) return;
-    const before = item.status;
-    this.#stash(id);
     if (this.items[id]) {
-      this.items[id].status = { ...status };
-      this.sync(id);
+      await this.#optimistic(id, { status: { ...status } }, () =>
+        this.update(id, { status: status.id }),
+      );
+      return;
     }
-    const ok = await this.update(id, { status: status.id });
-    if (!ok && this.items[id]) {
-      this.items[id].status = before;
-      this.sync(id);
-    }
+    await this.update(id, { status: status.id });
   }
 
   /** Dismiss an agent's "Ready for review" or blocked flag at once; put it back if Slate refuses. */
   async clearAgentFlag(id: string): Promise<boolean> {
-    const item = this.items[id];
-    const before = item?.agent ? ($state.snapshot(item.agent) as Item['agent']) : null;
-    const token = before ? Symbol() : null;
-    if (item && token) {
-      this.#clearingAgent.set(id, token);
-      item.agent = null;
-      this.sync(id);
-    }
+    const token = this.items[id]?.agent ? this.beginPending(id, { agent: null }) : null;
+    const sentAtSeq = this.appliedEventSeq;
+    const writeSeq = ++this.nextWriteSeq;
+    let ok = false;
     try {
-      await post(`/items/${id}/report`, { state: 'idle', comment: false });
-      if (token && this.#clearingAgent.get(id) === token) this.#clearingAgent.delete(id);
-      void this.refreshDetail();
-      return true;
-    } catch (e) {
-      if (token && this.#clearingAgent.get(id) === token) {
-        this.#clearingAgent.delete(id);
-        if (this.items[id] === item && this.items[id].agent === null) {
-          this.items[id].agent = before;
-          this.sync(id);
+      const saved = await post<Item>(`/items/${id}/report`, {
+        state: 'idle',
+        comment: false,
+      });
+      const cursor = cursorOf(saved);
+      if (saved && typeof saved === 'object' && 'id' in saved) {
+        this.storeItem(saved, {
+          cursor,
+          sentAtSeq,
+          writeSeq,
+          writtenFields: ['agent'],
+        });
+      } else if (this.items[id] && (!token || this.hasPendingToken(id, token))) {
+        const committed = this.committedItem(id);
+        if (committed) {
+          this.storeItem(
+            { ...committed, agent: null },
+            { cursor, sentAtSeq, writeSeq, writtenFields: ['agent'] },
+          );
         }
       }
+      void this.refreshDetail();
+      ok = true;
+      return true;
+    } catch (e) {
       this.flash(e instanceof Error ? e.message : String(e));
       return false;
+    } finally {
+      this.endPending(id, token, ok);
     }
   }
 
@@ -138,9 +185,10 @@ export class BoardItems extends BoardStream {
     if (listId) payload.list_id = listId;
     if (opts.route !== undefined) payload.route = opts.route;
     this.aiWorking += 1;
+    const sentAtSeq = this.appliedEventSeq;
     try {
       const { data: made, headers } = await apiMeta<Item>('POST', '/items/ai', payload);
-      this.storeItem(made);
+      this.storeItem(made, { cursor: headers.get('x-slate-cursor'), sentAtSeq });
       if (made.recurrence_id) void this.loadRule(made.recurrence_id);
       const fallback = headers.get('x-slate-ai-fallback') === '1';
       const entry = this.#remember(`Added “${made.title}”`, async () => {
@@ -169,9 +217,17 @@ export class BoardItems extends BoardStream {
   async moveItemToList(itemId: string, listId: string): Promise<boolean> {
     const item = this.items[itemId];
     if (!item || item.list_id === listId) return true;
+    const sentAtSeq = this.appliedEventSeq;
+    const writeSeq = ++this.nextWriteSeq;
     try {
-      const out = await post<Item[]>('/items/bulk', { ids: [itemId], changes: { list_id: listId } });
-      for (const updated of out) this.storeItem(updated);
+      const out = await post<Item[]>('/items/bulk', {
+        ids: [itemId],
+        changes: { list_id: listId },
+      });
+      const cursor = cursorOf(out);
+      for (const updated of out) {
+        this.storeItem(updated, { cursor, sentAtSeq, writeSeq, writtenFields: ['list_id', 'status'] });
+      }
       if (this.aiReceipt?.itemId === itemId) {
         this.showAiReceipt({ ...this.aiReceipt, listId }, 5000);
       }
@@ -204,14 +260,29 @@ export class BoardItems extends BoardStream {
   }
 
   async archive(itemId: string) {
+    const sentAtSeq = this.appliedEventSeq;
+    const writeSeq = ++this.nextWriteSeq;
     try {
       const item = await post<Item>(`/items/${itemId}/archive`);
-      this.storeItem(item);
+      this.storeItem(item, {
+        cursor: cursorOf(item),
+        sentAtSeq,
+        writeSeq,
+        writtenFields: ['archived_at'],
+      });
       if (this.openId === itemId) this.close();
       this.#remember(
         `Put away “${item.title}”`,
         async () => {
-          this.storeItem(await post<Item>(`/items/${itemId}/unarchive`));
+          const rSeq = this.appliedEventSeq;
+          const rWrite = ++this.nextWriteSeq;
+          const restored = await post<Item>(`/items/${itemId}/unarchive`);
+          this.storeItem(restored, {
+            cursor: cursorOf(restored),
+            sentAtSeq: rSeq,
+            writeSeq: rWrite,
+            writtenFields: ['archived_at'],
+          });
         },
         true,
         LEAVES.putAway,
@@ -223,14 +294,29 @@ export class BoardItems extends BoardStream {
 
   /** Move to the trash (with its subtasks); the toast's Undo restores it. */
   async trash(itemId: string) {
+    const sentAtSeq = this.appliedEventSeq;
+    const writeSeq = ++this.nextWriteSeq;
     try {
       const item = await post<Item>(`/items/${itemId}/trash`);
-      this.storeItem(item);
+      this.storeItem(item, {
+        cursor: cursorOf(item),
+        sentAtSeq,
+        writeSeq,
+        writtenFields: ['trashed_at', 'archived_at'],
+      });
       if (this.openId === itemId) this.close();
       this.#remember(
         `Moved “${item.title}” to the trash`,
         async () => {
-          this.storeItem(await post<Item>(`/items/${itemId}/restore`));
+          const rSeq = this.appliedEventSeq;
+          const rWrite = ++this.nextWriteSeq;
+          const restored = await post<Item>(`/items/${itemId}/restore`);
+          this.storeItem(restored, {
+            cursor: cursorOf(restored),
+            sentAtSeq: rSeq,
+            writeSeq: rWrite,
+            writtenFields: ['trashed_at', 'archived_at'],
+          });
         },
         true,
         LEAVES.trash,
@@ -244,8 +330,21 @@ export class BoardItems extends BoardStream {
   async trashMany(ids: string[]): Promise<boolean> {
     const send = async (trash: boolean) => {
       for (let i = 0; i < ids.length; i += 500) {
-        const out = await post<Item[]>('/items/bulk', { ids: ids.slice(i, i + 500), changes: { trash } });
-        for (const item of out) this.storeItem(item);
+        const sentAtSeq = this.appliedEventSeq;
+        const writeSeq = ++this.nextWriteSeq;
+        const out = await post<Item[]>('/items/bulk', {
+          ids: ids.slice(i, i + 500),
+          changes: { trash },
+        });
+        const cursor = cursorOf(out);
+        for (const item of out) {
+          this.storeItem(item, {
+            cursor,
+            sentAtSeq,
+            writeSeq,
+            writtenFields: ['trashed_at', 'archived_at'],
+          });
+        }
       }
     };
     try {
@@ -262,12 +361,19 @@ export class BoardItems extends BoardStream {
 
   /** Take an item out of the trash. Returns it (null when refused, with a toast). */
   async restore(itemId: string): Promise<Item | null> {
+    const sentAtSeq = this.appliedEventSeq;
+    const writeSeq = ++this.nextWriteSeq;
     const item = await this.attempt(() => post<Item>(`/items/${itemId}/restore`));
     if (item) {
-      this.storeItem(item);
+      this.storeItem(item, {
+        cursor: cursorOf(item),
+        sentAtSeq,
+        writeSeq,
+        writtenFields: ['trashed_at', 'archived_at'],
+      });
       if (this.openId === itemId) await this.refreshDetail();
     }
-    return item ?? null;
+    return item;
   }
 
   // --- undo -----------------------------------------------------------------------------------
@@ -277,17 +383,8 @@ export class BoardItems extends BoardStream {
   #undo: { label: string; run: () => Promise<unknown> }[] = [];
   #undoing = false;
   #aiReceiptUndo: { itemId: string; entry: { label: string; run: () => Promise<unknown> } } | null = null;
-  /** The item as it was before an optimistic local edit, so the revert sees the old values. */
-  #pre = new Map<string, Item>();
-  /** In-flight optimistic agent-flag clears, keyed by item id so stale failures cannot clobber newer state. */
-  #clearingAgent = new Map<string, symbol>();
   /** How many changes can be undone (shown in the shortcuts sheet and the palette). */
   undoDepth = $state(0);
-
-  #stash(id: string) {
-    const item = this.items[id];
-    if (item && !this.#pre.has(id)) this.#pre.set(id, $state.snapshot(item) as Item);
-  }
 
   #undoEntry(entry: { label: string; run: () => Promise<unknown> }) {
     const i = this.#undo.indexOf(entry);
@@ -340,8 +437,15 @@ export class BoardItems extends BoardStream {
 
   async #revert(backs: [string, Record<string, unknown>][]) {
     for (const g of groupReverts(backs)) {
-      const out = await post<Item[]>('/items/bulk', { ids: g.ids, changes: g.changes });
-      for (const item of out) this.storeItem(item);
+      const sentAtSeq = this.appliedEventSeq;
+      const writeSeq = ++this.nextWriteSeq;
+      const out = await post<Item[]>('/items/bulk', {
+        ids: g.ids,
+        changes: g.changes,
+      });
+      const cursor = cursorOf(out);
+      const writtenFields = writtenFieldsFor(g.changes);
+      for (const item of out) this.storeItem(item, { cursor, sentAtSeq, writeSeq, writtenFields });
     }
     if (this.openId && backs.some(([id]) => id === this.openId)) await this.refreshDetail();
   }
@@ -351,8 +455,6 @@ export class BoardItems extends BoardStream {
   override signOut() {
     this.#undo = [];
     this.#aiReceiptUndo = null;
-    this.#pre.clear();
-    this.#clearingAgent.clear();
     this.undoDepth = 0;
     super.signOut();
   }
@@ -367,27 +469,22 @@ export class BoardItems extends BoardStream {
 
   // --- optimistic edits, drops and bulk ---------------------------------------------------
 
-  /** Show a change at once; put the old values back if Slate refuses it. */
+  /** Show a change at once in an isolated per-field pending layer; reveal the latest committed
+   * server base when finished so refused writes never clobber concurrent edits from another tab. */
   async #optimistic(id: string, local: Partial<Item>, send: () => Promise<boolean>) {
-    const item = this.items[id];
-    if (!item) return false;
-    const before = Object.fromEntries(
-      Object.keys(local).map((k) => [k, $state.snapshot((item as unknown as Record<string, unknown>)[k])]),
-    ) as Partial<Item>;
-    this.#stash(id);
-    Object.assign(item, local);
-    this.sync(id);
-    const ok = await send();
-    this.#pre.delete(id);
-    if (!ok && this.items[id]) {
-      Object.assign(this.items[id], before);
-      this.sync(id);
+    if (!this.items[id]) return false;
+    const token = this.beginPending(id, local);
+    let ok = false;
+    try {
+      ok = await send();
+      return ok;
+    } finally {
+      this.endPending(id, token, ok);
     }
-    return ok;
   }
 
-  /** Manual order after a drag (lib/slots.ts): one PATCH for one write, else one atomic batch.
-   * Shown at once; put back if Slate refuses. */
+  /** Manual order after a drag (lib/slots.ts): one PATCH for one write, else atomic batches of 100.
+   * Isolated in the pending field layer; on partial multi-batch failure, refetches and reports. */
   async reposition(moves: { id: string; position: number }[]) {
     if (this.selection.kind === 'list') {
       const listId = this.selection.id;
@@ -398,31 +495,78 @@ export class BoardItems extends BoardStream {
     if (!moves.length) return true;
     if (moves.length === 1) {
       const [m] = moves;
-      return this.#optimistic(m.id, { position: m.position }, () => this.update(m.id, { position: m.position }));
+      return this.#optimistic(m.id, { position: m.position }, () =>
+        this.update(m.id, { position: m.position }),
+      );
     }
-    const before = moves.map((m) => [m.id, this.items[m.id]?.position] as const);
-    for (const m of moves) {
-      if (!this.items[m.id]) continue;
-      this.items[m.id].position = m.position;
-      this.sync(m.id);
+
+    const chunks: { moves: { id: string; position: number }[]; tokens: [string, symbol | null][] }[] = [];
+    for (let i = 0; i < moves.length; i += 100) {
+      const slice = moves.slice(i, i + 100);
+      const tokens: [string, symbol | null][] = slice.map((m) => [
+        m.id,
+        this.beginPending(m.id, { position: m.position }),
+      ]);
+      chunks.push({ moves: slice, tokens });
     }
+
+    let committedCount = 0;
     try {
-      for (let i = 0; i < moves.length; i += 100) {
-        const ops = moves.slice(i, i + 100).map((m) => ({
+      for (const chunk of chunks) {
+        const sentAtSeq = this.appliedEventSeq;
+        const writeSeq = ++this.nextWriteSeq;
+        const ops = chunk.moves.map((m) => ({
           tool: 'item',
           action: 'update',
           params: { id: m.id, position: m.position },
         }));
-        await post('/batch', { ops });
+        const res = await post<{
+          results?: { ok?: boolean; result?: Item }[];
+        }>('/batch', { ops });
+        const cursor = cursorOf(res);
+        const results = Array.isArray(res?.results) ? res.results : [];
+        const storedIds = new Set<string>();
+        for (const entry of results) {
+          if (entry?.result && typeof entry.result === 'object' && 'id' in entry.result) {
+            this.storeItem(entry.result, {
+              cursor,
+              sentAtSeq,
+              writeSeq,
+              writtenFields: ['position'],
+            });
+            storedIds.add(entry.result.id);
+          }
+        }
+        for (const m of chunk.moves) {
+          if (!storedIds.has(m.id)) {
+            const committed = this.committedItem(m.id);
+            if (committed) {
+              this.storeItem(
+                { ...committed, position: m.position },
+                { cursor, sentAtSeq, writeSeq, writtenFields: ['position'] },
+              );
+            }
+          }
+        }
+        for (const [id, tok] of chunk.tokens) this.endPending(id, tok, true);
+        chunk.tokens.length = 0;
+        committedCount += chunk.moves.length;
       }
       return true;
     } catch (e) {
-      for (const [id, pos] of before) {
-        if (!this.items[id] || pos === undefined) continue;
-        this.items[id].position = pos;
-        this.sync(id);
+      for (const chunk of chunks) {
+        for (const [id, tok] of chunk.tokens) this.endPending(id, tok, false);
+        chunk.tokens.length = 0;
       }
-      this.flash(e instanceof Error ? e.message : String(e));
+      const detail = e instanceof Error ? e.message : String(e);
+      if (committedCount > 0) {
+        await this.refetchItems(moves.map((m) => m.id));
+        this.flash(
+          `Saved order for ${committedCount} of ${moves.length} tasks before an error: ${detail}`,
+        );
+      } else {
+        this.flash(detail);
+      }
       return false;
     }
   }
@@ -451,18 +595,24 @@ export class BoardItems extends BoardStream {
         return this.reschedule(id, drop.day);
       case 'priority':
         if (item.priority === drop.value) return;
-        await this.#optimistic(id, { priority: drop.value }, () => this.update(id, { priority: drop.value }));
+        await this.#optimistic(id, { priority: drop.value }, () =>
+          this.update(id, { priority: drop.value }),
+        );
         return;
       case 'assignee': {
         const handles = drop.handle ? [drop.handle] : [];
         if (item.assignees.map((a) => a.handle).join() === handles.join()) return;
         const who = Object.values(this.accounts).filter((a) => handles.includes(a.handle));
-        await this.#optimistic(id, { assignees: who }, () => this.update(id, { assignees: handles }));
+        await this.#optimistic(id, { assignees: who }, () =>
+          this.update(id, { assignees: handles }),
+        );
         return;
       }
       case 'list': {
         if (item.list_id === drop.listId) return;
-        await this.#optimistic(id, { list_id: drop.listId }, () => this.bulk([id], { list_id: drop.listId }));
+        await this.#optimistic(id, { list_id: drop.listId }, () =>
+          this.bulk([id], { list_id: drop.listId }),
+        );
         return;
       }
       case 'tag': {
@@ -593,17 +743,27 @@ export class BoardItems extends BoardStream {
   }
 
   /** POST /items/bulk in chunks of 500 (the server's cap). */
-  async bulk(ids: string[], changes: Record<string, unknown>): Promise<boolean> {
+  async bulk(
+    ids: string[],
+    changes: Record<string, unknown>,
+  ): Promise<boolean> {
     const backs: [string, Record<string, unknown>][] = [];
     for (const id of ids) {
-      const pre = this.#pre.get(id) ?? (this.items[id] ? ($state.snapshot(this.items[id]) as Item) : null);
+      const pre = this.committedItem(id);
       const back = pre && revertPatch(pre, changes);
       if (back) backs.push([id, back]);
     }
+    const writtenFields = writtenFieldsFor(changes);
     try {
       for (let i = 0; i < ids.length; i += 500) {
-        const out = await post<Item[]>('/items/bulk', { ids: ids.slice(i, i + 500), changes });
-        for (const item of out) this.storeItem(item);
+        const sentAtSeq = this.appliedEventSeq;
+        const writeSeq = ++this.nextWriteSeq;
+        const out = await post<Item[]>('/items/bulk', {
+          ids: ids.slice(i, i + 500),
+          changes,
+        });
+        const cursor = cursorOf(out);
+        for (const item of out) this.storeItem(item, { cursor, sentAtSeq, writeSeq, writtenFields });
       }
       if (
         this.openId &&
@@ -657,12 +817,17 @@ export class BoardItems extends BoardStream {
 
   /** Move to another list (keeps a status of the same kind there). */
   async moveItem(id: string, listId: string) {
-    const pre = this.items[id] ? ($state.snapshot(this.items[id]) as Item) : null;
-    const moved = await this.attempt(() =>
+    const pre = this.committedItem(id);
+    const sentAtSeq = this.appliedEventSeq;
+    const writeSeq = ++this.nextWriteSeq;
+    const out = await this.attempt(() =>
       post<Item[]>('/items/bulk', { ids: [id], changes: { list_id: listId } }),
     );
-    if (moved) {
-      for (const i of moved) this.storeItem(i);
+    if (out) {
+      const cursor = cursorOf(out);
+      for (const i of out) {
+        this.storeItem(i, { cursor, sentAtSeq, writeSeq, writtenFields: ['list_id', 'status'] });
+      }
       if (this.openId === id) await this.refreshDetail();
       if (pre) {
         const back: Record<string, unknown> = { list_id: pre.list_id };
@@ -673,9 +838,16 @@ export class BoardItems extends BoardStream {
   }
 
   async unarchive(id: string) {
+    const sentAtSeq = this.appliedEventSeq;
+    const writeSeq = ++this.nextWriteSeq;
     const item = await this.attempt(() => post<Item>(`/items/${id}/unarchive`));
     if (item) {
-      this.storeItem(item);
+      this.storeItem(item, {
+        cursor: cursorOf(item),
+        sentAtSeq,
+        writeSeq,
+        writtenFields: ['archived_at'],
+      });
       if (this.openId === id) await this.refreshDetail();
     }
   }

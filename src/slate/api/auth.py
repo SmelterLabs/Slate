@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
@@ -125,11 +125,16 @@ def _authenticate_and_bind(
     return principal, touched
 
 
-def _bind_and_release(session: Session, principal: accounts.Principal) -> None:
+def _bind_and_release(session: Session, principal: accounts.Principal, state: Any = None) -> None:
     access.bind(session, principal.account, principal.token_id)
+    if state is not None:
+        row = session.connection().exec_driver_sql("SELECT max(id) FROM events").fetchone()
+        state.snapshot_cursor = (row[0] if row else None) or "0"
     # Hand the connection back before the route runs: a route that then waits (for its
     # upload body, a long-poll, a threadpool slot) must not hold one (slate.db.POOL_SIZE).
     release(session)
+    if state is not None:
+        session.info[db.SNAPSHOT_STATE_KEY] = state
 
 
 def require(scope: str) -> Callable[..., Auth]:
@@ -182,7 +187,7 @@ def require(scope: str) -> Callable[..., Auth]:
                     "X-RateLimit-Remaining": "0",
                 },
             )
-        await run_in_threadpool(_bind_and_release, session, principal)
+        await run_in_threadpool(_bind_and_release, session, principal, request.state)
         presence.seen(principal.account.id, "api")
         actor = Actor(
             account_id=principal.account.id,

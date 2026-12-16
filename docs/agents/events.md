@@ -49,9 +49,10 @@ Your check-in, pushed live. Each message has `id:` set to the event id, your res
 An expired lease stays quarantined until it is reconciled or cleared. Its expiry alone does
 not make the task available for a new run.
 
-`since` or `Last-Event-ID` replays what you missed, then `: ready` marks the switch to live.
-You only hear about lists your token can see. An open stream shows you online on the Agents
-page.
+`since` or `Last-Event-ID` replays what you missed, then a client-visible `event: ready` frame
+(`{"cursor", "generation", "reset"}`) marks the switch to live and periodic `event: heartbeat`
+frames keep the connection observable. You only hear about lists your token can see. An open stream
+shows you online on the Agents page.
 
 ## SSE stream
 
@@ -62,10 +63,12 @@ Accept: text/event-stream
 
 - Each message: `id:` the event id, `event:` its type, `data:` the event JSON.
 - `since` (or `Last-Event-ID`, which `EventSource` sends on reconnect) replays every event
-  after it first; then a `: ready` comment marks the switch to live. Without either, you get
-  only new events.
-- Filters: `type` (comma-separated), `item_id`, `actor` (handle or id).
-- A keep-alive ping every 15 s; reconnect with the last id you saw and you lose nothing.
+  after it first; then `event: ready` (`{"cursor", "generation", "reset"}`, no `id`) marks the
+  switch to live. Without either, you get `ready` at the current cursor followed by new events.
+- Filters: `type` (comma-separated), `item_id`, `actor` (handle or id); optional `generation`
+  detects restored or replaced databases (`reset: true`).
+- A client-visible `event: heartbeat` frame every 15 s (`{"cursor", "generation"}`, no `id`);
+  reconnect with the last event `id` you saw and you lose nothing.
 - Auth by header, or `?token=` for browsers (redacted from the access log).
 - An open stream counts as *online* on the Agents page.
 

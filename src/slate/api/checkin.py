@@ -18,11 +18,11 @@ from slate.api import longpoll
 from slate.api.auth import DbSession, ReadAuth
 from slate.api.events import (
     CURSOR_PATTERN,
-    PING_SECONDS,
-    READY,
     RETRY_MS,
     Cursor,
     Filters,
+    Heartbeat,
+    Ready,
     payloads,
     stream_auth,
     streaming,
@@ -354,15 +354,39 @@ def _me(account_id: str) -> Any:
 
 
 async def _agent_stream(
-    since: str | None, gate: access.EventGate, pool: bool
+    since: str | None,
+    gate: access.EventGate,
+    pool: bool,
+    *,
+    generation: str | None = None,
 ) -> AsyncIterator[ServerSentEvent]:
     me = await run_in_threadpool(_me, gate.account_id)
     hinted: set[str] = set()  # during the replay, one hint per task is enough
     async with streaming(gate):
-        async for payload in payloads(since, Filters(), gate):
-            if payload is READY:
+        async for payload in payloads(since, Filters(), gate, expected_generation=generation):
+            if isinstance(payload, Ready):
                 hinted = set()
-                yield ServerSentEvent(comment="ready", retry=RETRY_MS)
+                yield ServerSentEvent(
+                    event="ready",
+                    data=json.dumps(
+                        {
+                            "cursor": payload.cursor,
+                            "generation": payload.generation,
+                            "reset": payload.reset,
+                        },
+                        separators=(",", ":"),
+                    ),
+                    retry=RETRY_MS,
+                )
+                continue
+            if isinstance(payload, Heartbeat):
+                yield ServerSentEvent(
+                    event="heartbeat",
+                    data=json.dumps(
+                        {"cursor": payload.cursor, "generation": payload.generation},
+                        separators=(",", ":"),
+                    ),
+                )
                 continue
             if str(payload["type"]).startswith("account.") and payload["subject_id"] == me.id:
                 me = await run_in_threadpool(_me, me.id)  # a new handle changes mentions
@@ -380,6 +404,13 @@ async def _agent_stream(
 async def checkin_stream(
     gate: Annotated[access.EventGate, Depends(stream_auth)],
     since: Cursor = None,
+    generation: Annotated[
+        str | None,
+        Query(
+            pattern=CURSOR_PATTERN,
+            description="Expected database generation id from a previous ready/heartbeat event.",
+        ),
+    ] = None,
     pool: Annotated[
         bool, Query(description="Also hint at unassigned tasks you could take (pool)")
     ] = False,
@@ -399,9 +430,11 @@ async def checkin_stream(
     and `stop` from the answer; `closed` = a task that carries a saved `thread` for you just
     moved to a closed status, was archived, or was trashed (`{id, item_id, type, thread}`),
     whether you or someone else closed it. With `since` or
-    `Last-Event-ID` it first replays what you missed; a `: ready` comment marks the switch to
-    live. Token in the `Authorization` header (or `?token=`); you only hear about lists you can
-    see."""
+    `Last-Event-ID` it first replays what you missed; client-visible `ready` and periodic
+    `heartbeat` events mark live delivery and liveness. Token in the `Authorization` header
+    (or `?token=`); you only hear about lists you can see."""
     return EventSourceResponse(
-        _agent_stream(last_event_id or since, gate, pool), ping=PING_SECONDS, send_timeout=30
+        _agent_stream(last_event_id or since, gate, pool, generation=generation),
+        ping=0,
+        send_timeout=30,
     )

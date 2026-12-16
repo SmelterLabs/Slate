@@ -11,13 +11,18 @@ Module: `src/slate/api/events.py`, mounted from `app.py` by `events.install(app)
 
 - **`GET /api/v1/events/stream`** (SSE, `sse-starlette`). One message per event: `id` = event id,
   `event` = event type, `data` = `core.event_payload()` as JSON. Query: `since` (event id; `0` =
-  everything), `type` (comma list, exact match), `item_id`, `actor` (handle or ID). The `Last-Event-ID` header, sent by
-  EventSource on reconnect, beats `since` (the reconnect URL still carries the old `since`). After
-  any replay the server sends a `: ready` comment carrying `retry: 2000`; tests and clients can
-  treat it as "now live". The replay reads through the caller's own access, bound for every
-  caller (unrestricted ones too), so it shows exactly what `GET /events` shows: no other
-  account's personal events, webhook addresses masked. sse-starlette pings every 15 s; `send_timeout=30` drops a client whose
-  socket stops draining.
+  everything), `generation` (expected genesis event id from a previous `ready` or `heartbeat`
+  frame), `type` (comma list, exact match), `item_id`, `actor` (handle or ID). The `Last-Event-ID`
+  header, sent by EventSource on reconnect, beats `since` (the reconnect URL still carries the old
+  `since`). Once subscribed and after any replay, the server sends a client-visible `event: ready`
+  frame (`retry: 2000`, no `id`, `data` = `{"cursor", "generation", "reset"}`); while idle it sends
+  a client-visible `event: heartbeat` frame every 15 s (`data` = `{"cursor", "generation"}`, no
+  `id`) and checks the SQLite `events` table for out-of-band commits or database restores. When a
+  supplied `since` cursor is missing from `events` or `generation` does not match, `ready` carries
+  `reset: true` at the current database cursor instead of replaying from a stale timeline. The
+  replay and live reads enforce the caller's own access, bound for every caller (unrestricted ones
+  too), so they show exactly what `GET /events` shows: no other account's personal events, webhook
+  addresses masked. `send_timeout=30` drops a client whose socket stops draining.
 - **`GET /api/v1/events`** (polling fallback): `since`, `type`, `item_id`, `actor`, `actor_kind` (`person` or `agent`), `limit` (default 100,
   1–1000). Returns `{events, next_since, has_more}`; pass `next_since` back as `since`. Use bearer or browser-session authentication, not a query token. `tail=true` returns the newest page in chronological order with `has_more=false`; use ordinary forward paging for catch-up.
 
@@ -33,11 +38,14 @@ Ids also never go backwards across a restart: a burst gives each id the next log
 so the id clock can run ahead of the wall clock, and the engine's first connection seeds it from
 the newest stored event and message id (`db._seed_event_clock`, `ids.seed_event_clock`).
 
-**Replay/subscribe race.** The stream (`_stream`) does, in order: (1) subscribe to the bus; (2)
-replay `id > since` from the table in pages of 1000, or with no `since` take the newest id as
-cursor; (3) live: drop any bus message with `id <= cursor` (it was already in the replay), send the
-rest, advance the cursor. A change committed before the replay query is in the table; one published
-after the subscribe is in the queue; one that is both is skipped by the cursor.
+**Replay/subscribe race and durable wake-up.** The stream (`payloads`) does, in order: (1)
+subscribe to the bus; (2) validate `since` and `generation` against SQLite (`_db_state`), replaying
+`id > since` from `events` in pages of 1000 (or taking the newest id as cursor when `since` is
+omitted, or emitting `ready` with `reset: true` when the cursor is stale); (3) live: treat the bus
+as a wake-up doorbell (`_read_live_batch` reads durable `id > cursor` rows directly from SQLite in
+pages of 1000 and advances `cursor`, while periodic `heartbeat` ticks also recheck SQLite). A
+change committed before the replay query is in the table; one published after `subscribe` wakes the
+live SQLite read and is skipped if `id <= cursor`.
 `test_catch_up_has_no_gap_or_duplicate_across_the_subscribe_replay_seam` injects writes on both
 sides of the query.
 
@@ -53,10 +61,10 @@ such message is `item.activity` (`docs/agents-work-loop.md`, "Live activity"). A
 drops it with the rest of a workspace agent's talk (`EventGate._AGENT_TALK`). `publish_live`
 does not bump `bus.seq`, so no engine or long-poll wakes for it.
 
-**Slow consumers.** Bus queues are bounded (1000). A full queue drops its *oldest* message, logs one
-warning per burst and counts `Subscription.dropped`; `publish()` never waits. The stream checks
-`dropped` before sending each live message and, if set, replays `id > cursor` from the table instead
-of trusting the queue. So a slow client costs a database read, never a gap, and never stalls a
+**Slow consumers.** Bus queues are bounded (1000). A full queue drops its *oldest* wake message,
+logs one warning per burst and counts `Subscription.dropped`; `publish()` never waits. Because live
+delivery always reads durable events `id > cursor` from the SQLite `events` table on wake-up (and
+on every 15 s `heartbeat`), a slow client costs a database read, never a gap, and never stalls a
 writer.
 
 **Disconnect.** sse-starlette cancels the generator on client disconnect; the `async with

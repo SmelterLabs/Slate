@@ -100,6 +100,7 @@ class Msg:
     event: str | None
     data: dict | None
     comment: str | None
+    retry: str | None = None
 
 
 async def _messages(resp: httpx.Response) -> AsyncIterator[Msg]:
@@ -109,7 +110,13 @@ async def _messages(resp: httpx.Response) -> AsyncIterator[Msg]:
         if line == "":
             if fields or comment is not None:
                 data = json.loads(fields["data"]) if "data" in fields else None
-                yield Msg(fields.get("id"), fields.get("event"), data, comment)
+                yield Msg(
+                    fields.get("id"),
+                    fields.get("event"),
+                    data,
+                    comment,
+                    fields.get("retry"),
+                )
             fields, comment = {}, None
         elif line.startswith(":"):
             comment = line[1:].strip()
@@ -119,29 +126,31 @@ async def _messages(resp: httpx.Response) -> AsyncIterator[Msg]:
 
 
 class Stream:
-    """An open SSE connection. `events()` skips comments; `ready()` waits for live mode."""
+    """An open SSE connection. `event()` skips control frames; `ready()` waits for live mode."""
 
     def __init__(self, resp: httpx.Response) -> None:
         self.resp = resp
         self._it = _messages(resp)
+        self.last_ready: Msg | None = None
 
     async def next(self, timeout: float = 2) -> Msg:
         return await asyncio.wait_for(anext(self._it), timeout)
 
     async def ready(self) -> list[Msg]:
-        """Read until the `ready` comment; return the replayed events before it."""
+        """Read until the `ready` event; return the replayed events before it."""
         replayed = []
         while True:
             m = await self.next()
-            if m.comment == "ready":
+            if m.event == "ready" or m.comment == "ready":
+                self.last_ready = m
                 return replayed
-            if m.event:
+            if m.event and m.event != "heartbeat":
                 replayed.append(m)
 
     async def event(self, timeout: float = 2) -> Msg:
         while True:
             m = await self.next(timeout)
-            if m.event:
+            if m.event and m.event not in ("ready", "heartbeat"):
                 return m
 
 
@@ -504,3 +513,131 @@ def test_event_endpoints_are_in_openapi(client):
     paths = client.get("/openapi.json").json()["paths"]
     assert f"{API}/events" in paths
     assert f"{API}/events/stream" in paths
+
+
+# --- stream: ready/heartbeat frames, durable SQLite wake & generation resets --------------
+
+
+async def test_stream_emits_visible_ready_and_heartbeat_events_without_id(live, monkeypatch):
+    monkeypatch.setattr(events_api, "PING_SECONDS", 0.08)
+    reader = live.token("my-agent")
+    (tip,) = live.ping(1)
+    with live.Session() as s:
+        first_id = s.scalar(select(Event.id).order_by(Event.id).limit(1))
+
+    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+        stream = await _open(client, stack, f"{API}/events/stream", headers=_bearer(reader))
+        first = await stream.next(timeout=2)
+        assert first.event == "ready"
+        assert first.id is None
+        assert first.comment is None
+        assert first.retry == str(events_api.RETRY_MS)
+        assert first.data == {"cursor": tip, "generation": first_id, "reset": False}
+
+        hb = await stream.next(timeout=1)
+        assert hb.event == "heartbeat"
+        assert hb.id is None
+        assert hb.comment is None
+        assert hb.data == {"cursor": tip, "generation": first_id}
+
+
+async def test_stream_reads_durable_sqlite_log_on_wake_and_out_of_band_commit(live, monkeypatch):
+    monkeypatch.setattr(events_api, "PING_SECONDS", 0.1)
+    reader = live.token("my-agent")
+    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+        stream = await _open(client, stack, f"{API}/events/stream", headers=_bearer(reader))
+        await stream.ready()
+
+        # 1. Simulate post-commit bus payload failure where only bus.wake() fires:
+        monkeypatch.setattr(bus, "publish", lambda _msg: None)
+        with live.Session() as s:
+            with apply_change(s, live.actor) as cx:
+                recorded = cx.record("test.durable_wake", after={"step": 1})
+            expected_1 = recorded.id
+        bus.wake()
+        got1 = await stream.event(timeout=1)
+        assert got1.id == expected_1
+        assert got1.event == "test.durable_wake"
+
+        # 2. Out-of-band SQLite commit with zero bus notification is caught on heartbeat tick:
+        with live.Session() as s:
+            with apply_change(s, live.actor) as cx:
+                recorded2 = cx.record("test.durable_heartbeat", after={"step": 2})
+            expected_2 = recorded2.id
+        got2 = await stream.event(timeout=1)
+        assert got2.id == expected_2
+        assert got2.event == "test.durable_heartbeat"
+
+
+async def test_stream_resets_cleanly_on_stale_cursor_or_restored_db_generation(
+    live, tmp_path, monkeypatch
+):
+    import sqlite3
+
+    monkeypatch.setattr(events_api, "PING_SECONDS", 0.08)
+    reader = live.token("my-agent")
+    ids = live.ping(2)
+    with live.Session() as s:
+        first_id = s.scalar(select(Event.id).order_by(Event.id).limit(1))
+
+    # Take an online backup at `ids[-1]` before writing post-backup events.
+    live_db_path = live.Session.kw["bind"].url.database
+    backup_path = tmp_path / "backup.db"
+    src_con = sqlite3.connect(live_db_path)
+    bkp_con = sqlite3.connect(backup_path)
+    with bkp_con:
+        src_con.backup(bkp_con)
+    bkp_con.close()
+    src_con.close()
+
+    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+        # 1. Stale cursor not present in `events` -> ready(reset=True), no bogus replay.
+        stale = await _open(
+            client,
+            stack,
+            f"{API}/events/stream",
+            params={"token": reader, "since": "ZZZZZZZZZZZZ"},
+        )
+        assert await stale.ready() == []
+        assert stale.last_ready is not None
+        assert stale.last_ready.data == {
+            "cursor": ids[-1],
+            "generation": first_id,
+            "reset": True,
+        }
+
+        # 2. Mismatched generation query parameter -> ready(reset=True).
+        wrong_gen = await _open(
+            client,
+            stack,
+            f"{API}/events/stream",
+            params={"token": reader, "since": ids[0], "generation": "000000000001"},
+        )
+        assert await wrong_gen.ready() == []
+        assert wrong_gen.last_ready is not None
+        assert wrong_gen.last_ready.data["reset"] is True
+
+        # 3. Live stream open across a post-backup write and subsequent DB restore:
+        active = await _open(client, stack, f"{API}/events/stream", headers=_bearer(reader))
+        await active.ready()
+        (post_backup_id,) = live.ping(1)
+        assert (await active.event(timeout=1)).id == post_backup_id
+
+        # Restore the pre-write backup into the live SQLite database.
+        bkp_con = sqlite3.connect(backup_path)
+        dst_con = sqlite3.connect(live_db_path)
+        with dst_con:
+            bkp_con.backup(dst_con)
+        dst_con.close()
+        bkp_con.close()
+
+        # Next heartbeat tick sees `post_backup_id` is gone from SQLite and emits ready(reset=True).
+        while True:
+            msg = await active.next(timeout=2)
+            if msg.event == "ready":
+                assert msg.data == {
+                    "cursor": ids[-1],
+                    "generation": first_id,
+                    "reset": True,
+                }
+                break
