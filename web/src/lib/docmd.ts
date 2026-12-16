@@ -56,7 +56,10 @@ function tokens(out: string, keep: Keep, ctx: DocCtx): string {
 function image(alt: string, url: string): string | null {
   const file = FILE_URL.exec(url);
   if (file) return `<img class="doc-img" data-file="${file[1]}" alt="${alt}" loading="lazy">`;
-  if (/^https:/i.test(url)) return `<img class="doc-img" src="${url}" alt="${alt}" loading="lazy">`;
+  if (/^https:/i.test(url)) {
+    const label = alt || url;
+    return `<a class="doc-img-remote" href="${url}" target="_blank" rel="noopener noreferrer">Load remote image: ${label}</a>`;
+  }
   return null;
 }
 

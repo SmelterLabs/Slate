@@ -64,12 +64,12 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 | `mcp_tools.py`, `mcp_server.py` | The MCP tool table and the server ([`docs/mcp-server.md`](docs/mcp-server.md)). |
 | `docgen.py` | Generates [`docs/agents/reference/`](docs/agents/reference/) (`uv run slate docs`); `EVENT_DOCS`. |
 | `build.py` | The build revision (`rev`, `commit`, `commits_ahead`) on `/healthz`. |
-| `cli.py` | `slate serve`, `migrate`, `docs`, `check-targets`. |
+| `cli.py` | `slate serve`, `migrate`, `docs`, `check-targets`, `reset-owner`. |
 | `connection_models.py`, `runner_compat.py` | Agent connection rows; the runner protocol floor (426 for old runners). |
 | `service/core.py` | `apply_change()`, `Actor`, the write guard, `BOOKKEEPING`, `event_payload()`. |
 | `service/bus.py` | In-process pub/sub the stream and engines wake on. |
 | `service/errors.py` | `NotFound`/`Conflict`/`Invalid`/`Forbidden`/`Gone`/`Unavailable` → 404/409/422/403/410/503. |
-| `service/accounts.py`, `sessions.py`, `collaboration.py`, `connections.py` | Accounts and tokens; guest-session expiry notices; invitations and cookie sign-in; agent pairing. |
+| `service/accounts.py`, `sessions.py`, `collaboration.py`, `connections.py`, `human_auth.py`, `oauth_server.py` | Accounts, expiring tokens, human browser sessions, bootstrap guard and owner recovery; guest-session expiry notices; unified member/guest invitations and cookie sign-in; agent pairing; Argon2id passwords, magic links and OIDC sign-in; OAuth 2.1 PKCE authorization server primitives. |
 | `service/access.py`, `permissions.py`, `audit.py` | Roles, shares, token limits and the two enforcing hooks; the writes behind them; the audit log ([`docs/permissions.md`](docs/permissions.md)). |
 | `service/agent_rules.py` | The agent deny-list: a fixed vocabulary of actions agent accounts may never do, whatever their token or role (`check`, `check_read`); people are never affected. Served at `GET`/`PUT /settings/agents`. |
 | `service/guests.py` | What a project's guests may do with the workspace's agents: guests reach only their project's agent, never a workspace agent, and do not see members-only chat. |
@@ -91,7 +91,7 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 | `service/health.py` | The health report. |
 | `service/updates.py` | Self-update checks (`stable` GitHub Releases or `main` branch, cached 20 min), periodic scheduler polling with live admin-only `updates.available` SSE broadcasts, and optional one-click updates through the host updater helper (`scripts/slate_updater.py`). |
 | `api/auth.py`, `api/schemas.py`, `api/uploads.py`, `api/longpoll.py` | `require(scope)` and the `Auth` aliases; the core request/response models and the text-field limits; the app-wide request body cap (`BodyLimit`), counted raw upload bodies, and `file_response`, the safe response every stored file is served with; the long-poll helpers. |
-| `api/*.py` (the rest) | One router per resource: accounts, connections, collaboration, permissions, sections, lists, items, comments, checklists, attachments, tags, today, views, favorites, inbox, chat, links, stats, batch, agents, checkin, work, automations, reminders, docs, doc_comments, data (export, backup, empty trash), health, search, settings (workspace inbox, AI settings, agent rules, finish review and updates); plus `events` and `recurrences`. |
+| `api/*.py` (the rest) | One router per resource: accounts, auth_human, oauth, connections, collaboration, permissions, sections, lists, items, comments, checklists, attachments, tags, today, views, favorites, inbox, chat, links, stats, batch, agents, checkin, work, automations, reminders, docs, doc_comments, data (export, backup, empty trash), health, search, settings (workspace inbox, AI settings, agent rules, finish review and updates); plus `events` and `recurrences`. |
 
 ## Schema notes
 

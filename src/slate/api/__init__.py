@@ -9,6 +9,7 @@ from slate.api import (
     accounts,
     agents,
     attachments,
+    auth_human,
     automations,
     batch,
     chat,
@@ -26,6 +27,7 @@ from slate.api import (
     items,
     links,
     lists,
+    oauth,
     permissions,
     reminders,
     search,
@@ -43,6 +45,8 @@ router = APIRouter(prefix="/api/v1")
 # Mounted in this order; slate.docgen lists the routes in the same order.
 MODULES = (
     accounts,
+    auth_human,
+    oauth,
     connections,
     collaboration,
     permissions,

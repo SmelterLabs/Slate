@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from slate import mailer
 from slate.ids import new_id
 from slate.models import (
     Account,
@@ -28,9 +29,10 @@ from slate.models import (
     Token,
     utcnow,
 )
-from slate.service import access, accounts, guests, permissions, sections
+from slate.service import access, accounts, guests, human_auth, permissions, sections
 from slate.service.core import Actor, apply_change, snapshot
-from slate.service.errors import Gone, Invalid, NotFound
+from slate.service.errors import Conflict, Forbidden, Gone, Invalid, NotFound
+from slate.settings import settings
 
 INVITE_RE = re.compile(r"^invite_([0-9A-Za-z]{12})_([A-Za-z0-9_-]{43})$")
 
@@ -50,24 +52,69 @@ def whiteboard_url(value: str | None) -> str | None:
     return value
 
 
+def send_invite_email(to_email: str, secret: str, *, role: str) -> None:
+    """Deliver an invitation link via SMTP when configured."""
+    base = settings.public_url.rstrip("/")
+    link = f"{base}/#/invite/{secret}" if base else secret
+    body = (
+        f"You have been invited to join Slate as a {role}.\n\n"
+        f"Open this single-use link (valid for 7 days):\n\n{link}\n"
+    )
+    mailer.send(to_email, "You are invited to Slate", body)
+
+
 def issue(
     session: Session,
     actor: Actor,
     *,
     by: accounts.Principal,
-    section_id: str,
+    section_id: str | None = None,
     handle: str,
     display_name: str,
+    role: str = "guest",
+    email: str | None = None,
 ) -> tuple[Invitation, str]:
+    """Unified invite-link issuer for guest, member, or admin person accounts."""
     permissions._require_manager(by)
-    section = sections.get_section(session, section_id)
-    if not section.private or section.archived_at:
-        raise Invalid("choose an active private section before inviting a guest")
+    try:
+        invite_role = Role(role)
+    except ValueError:
+        raise Invalid("role must be guest, member, or admin") from None
+    if invite_role == Role.owner:
+        raise Invalid("cannot invite as owner; transfer ownership from Members instead")
+    if invite_role == Role.admin and by.account.role != Role.owner:
+        raise Forbidden("only the workspace owner can invite admins")
+    section: Section | None = None
+    if invite_role == Role.guest:
+        if not section_id:
+            raise Invalid("choose an active private section before inviting a guest")
+        section = sections.get_section(session, section_id)
+        if not section.private or section.archived_at:
+            raise Invalid("choose an active private section before inviting a guest")
+    elif section_id:
+        section = sections.get_section(session, section_id)
+        if section.archived_at:
+            raise Invalid("section is archived")
+    email_norm = human_auth.normalize_email(email)
     account = session.scalar(select(Account).where(Account.handle == handle))
-    if account and (
-        account.role != Role.guest or account.kind != AccountKind.person or account.disabled_at
-    ):
-        raise Invalid("invitations are only for active guest person accounts")
+    if account:
+        if account.kind != AccountKind.person or account.disabled_at:
+            raise Invalid("invitations are only for active person accounts")
+        if invite_role == Role.guest and account.role != Role.guest:
+            raise Invalid("invitations are only for active guest person accounts")
+        if invite_role != Role.guest and account.role != invite_role:
+            raise Invalid(f"account '{handle}' already exists with role '{account.role.value}'")
+        if email_norm and account.email and account.email != email_norm:
+            raise Conflict("email does not match existing account email")
+    if email_norm:
+        taken = session.scalar(
+            select(Account.id).where(
+                Account.email == email_norm,
+                *([] if account is None else [Account.id != account.id]),
+            )
+        )
+        if taken is not None:
+            raise Conflict("email address is already in use")
     with apply_change(session, actor) as cx:
         if account is None:
             account = accounts.create_account(
@@ -76,28 +123,39 @@ def issue(
                 handle=handle,
                 display_name=display_name,
                 kind="person",
-                role="guest",
+                role=invite_role.value,
             )
+        if email_norm and not account.email:
+            cx.set(account, "email", email_norm, "account.updated")
         ident = new_id()
         secret = f"invite_{ident}_{secrets.token_urlsafe(32)}"
         row = cx.create(
             Invitation(
                 id=ident,
                 account_id=account.id,
-                section_id=section.id,
+                section_id=section.id if section else None,
                 secret_hash=accounts.hash_token(secret),
                 created_by=actor.account_id,
                 expires_at=utcnow() + timedelta(days=7),
+                role=invite_role,
+                email=email_norm or account.email,
             ),
             "invitation.created",
         )
     return row, secret
 
 
-def accept(session: Session, secret: str) -> tuple[Invitation, str]:
+def accept(
+    session: Session,
+    secret: str,
+    *,
+    password: str | None = None,
+    user_agent: str | None = None,
+) -> tuple[Invitation, str]:
     match = INVITE_RE.fullmatch(secret)
     if not match:
         raise Gone("This invitation is invalid, expired, or already used. Ask for a new link.")
+    pw_hash = human_auth.hash_password(password) if password is not None else None
     # apply_change's process-wide writer lock spans validation, consumption, grant, and session.
     # Refresh under that lock: concurrent requests cannot both consume a cached pending row.
     with apply_change(session, Actor("pending", Source.ui)) as cx:
@@ -111,54 +169,53 @@ def accept(session: Session, secret: str) -> tuple[Invitation, str]:
         ):
             raise Gone("This invitation is invalid, expired, or already used. Ask for a new link.")
         account = session.get(Account, row.account_id)
-        section = session.get(Section, row.section_id)
+        section = session.get(Section, row.section_id) if row.section_id else None
+        is_guest_invite = row.role == Role.guest
         if (
             account is None
             or account.disabled_at
-            or account.role != Role.guest
-            or section is None
-            or section.archived_at
-            or not section.private
+            or account.kind != AccountKind.person
+            or (is_guest_invite and account.role != Role.guest)
+            or (is_guest_invite and (section is None or section.archived_at or not section.private))
         ):
             raise Gone("This invitation is no longer available. Ask for a new link.")
         inviter = session.get(Account, row.created_by)
         if inviter is None or inviter.disabled_at or inviter.role not in (Role.owner, Role.admin):
-            # Only a current owner or admin vouches for a guest, as when a connection is made.
+            # Only a current owner or admin vouches for a guest or member.
             raise Gone("This invitation is no longer available. Ask for a new link.")
         cx.actor = Actor(account.id, Source.ui)
-        grant = session.scalar(
-            select(Share).where(
-                Share.account_id == account.id,
-                Share.scope_kind == "section",
-                Share.scope_id == section.id,
+        if pw_hash is not None:
+            cx.set(account, "password_hash", pw_hash, "account.password_changed")
+        if is_guest_invite and section is not None:
+            grant = session.scalar(
+                select(Share).where(
+                    Share.account_id == account.id,
+                    Share.scope_kind == "section",
+                    Share.scope_id == section.id,
+                )
             )
-        )
-        if grant is None:
-            cx.create(
-                Share(
-                    account_id=account.id,
-                    scope_kind="section",
-                    scope_id=section.id,
-                    level=ShareLevel.edit,
-                    created_by=row.created_by,
-                ),
-                "share.granted",
-            )
-        # An existing share stays as the admin set it: a link neither raises nor lowers it.
-        token, plaintext = accounts.create_token(
+            if grant is None:
+                cx.create(
+                    Share(
+                        account_id=account.id,
+                        scope_kind="section",
+                        scope_id=section.id,
+                        level=ShareLevel.edit,
+                        created_by=row.created_by,
+                    ),
+                    "share.granted",
+                )
+            # An existing share stays as the admin set it: a link neither raises nor lowers it.
+        token, plaintext = accounts.create_browser_session(
             session,
             cx.actor,
             account_id=account.id,
-            scopes=["write"],
-            label="Project browser session",
-            # Edit at most, but no section pin: the session reaches exactly the guest's shares
-            # (role guest sees nothing unshared), so a section shared later is visible without
-            # a new link.
-            limit={"level": "edit"},
+            label="Project browser session" if is_guest_invite else "Browser session",
+            days=SESSION_DAYS,
+            user_agent=user_agent,
         )
-        cx.set(token, "expires_at", utcnow() + timedelta(days=30), "session.created")
-        cx.set(token, "browser_session", True, "session.created")
-        cx.record("section.participants_changed", subject_id=section.id)
+        if section is not None:
+            cx.record("section.participants_changed", subject_id=section.id)
         cx.set(row, "accepted_at", utcnow(), "invitation.accepted")
         cx.set(row, "token_id", token.id, "invitation.accepted")
     return row, plaintext
@@ -195,35 +252,36 @@ def extend(
 def reissue(
     session: Session, actor: Actor, *, by: accounts.Principal, invitation_id: str
 ) -> tuple[Invitation, str]:
-    """A fresh single-use link for the same guest and section (another device, a link opened
-    in the wrong app). The original stays valid until used, cancelled or expired; cancelling
-    either, or removing the guest's section share, retires every unused link for both."""
+    """A fresh single-use link for the same person (and section, for guest invites). The original
+    stays valid until used, cancelled or expired."""
     permissions._require_manager(by)
     with apply_change(session, actor) as cx:
         old = _invitation(session, invitation_id)
         if old.revoked_at:
-            raise Gone("this invitation was cancelled; invite the guest again instead")
+            raise Gone("this invitation was cancelled; invite the person again instead")
         account = session.get(Account, old.account_id)
-        section = session.get(Section, old.section_id)
-        if (
-            account is None
-            or account.disabled_at
-            or account.role != Role.guest
-            or account.kind != AccountKind.person
-        ):
-            raise Invalid("invitations are only for active guest person accounts")
-        if section is None or section.archived_at or not section.private:
-            raise Invalid("choose an active private section before inviting a guest")
+        section = session.get(Section, old.section_id) if old.section_id else None
+        if account is None or account.disabled_at or account.kind != AccountKind.person:
+            raise Invalid("invitations are only for active person accounts")
+        if old.role == Role.guest:
+            if account.role != Role.guest:
+                raise Invalid("invitations are only for active guest person accounts")
+            if section is None or section.archived_at or not section.private:
+                raise Invalid("choose an active private section before inviting a guest")
+        elif old.role == Role.admin and by.account.role != Role.owner:
+            raise Forbidden("only the workspace owner can reissue admin invitations")
         ident = new_id()
         secret = f"invite_{ident}_{secrets.token_urlsafe(32)}"
         row = Invitation(
             id=ident,
             account_id=account.id,
-            section_id=section.id,
+            section_id=section.id if section else None,
             secret_hash=accounts.hash_token(secret),
             created_by=actor.account_id,
             created_at=utcnow(),
             expires_at=utcnow() + timedelta(days=7),
+            role=old.role,
+            email=old.email or account.email,
         )
         cx.create(row, "invitation.created", after={**snapshot(row), "reissued_from": old.id})
     return row, secret
@@ -238,9 +296,8 @@ def revoke(session: Session, actor: Actor, *, by: accounts.Principal, invitation
         cx.set(row, "revoked_at", utcnow(), "invitation.revoked")
         if row.token_id:
             accounts.revoke_token(session, actor, token_id=row.token_id, by=by)
-        # The links copied for other devices go with it (their sessions, once accepted, are
-        # separate: cancel those invitations, or remove the share, to end them).
-        permissions.retire_links(cx, row.account_id, row.section_id)
+        if row.section_id:
+            permissions.retire_links(cx, row.account_id, row.section_id)
 
 
 def project(session: Session, section_id: str) -> dict:

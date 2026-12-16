@@ -91,7 +91,9 @@ BOOKKEEPING_MODELS: frozenset[type] = frozenset(
 )
 
 # Columns never copied into an event payload.
-SECRET_COLUMNS = frozenset({"token_hash", "secret_hash", "secret_enc", "p256dh", "auth"})
+SECRET_COLUMNS = frozenset(
+    {"token_hash", "secret_hash", "secret_enc", "p256dh", "auth", "password_hash", "code_hash"}
+)
 
 
 class WriteOutsideChange(RuntimeError):
@@ -289,13 +291,15 @@ class Change:
         access.check_object(self.session, obj, field_name=field, value=value)
         self._covered.add(id(obj))
         setattr(obj, field, value)
+        recorded_before = None if field in SECRET_COLUMNS else before
+        recorded_after = None if field in SECRET_COLUMNS else value
         self._append(
             type,
             item_id=_item_id_of(obj),
             subject_id=getattr(obj, "id", None),
             field=field,
-            before=before,
-            after=value,
+            before=recorded_before,
+            after=recorded_after,
         )
         return True
 

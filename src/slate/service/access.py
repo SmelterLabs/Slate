@@ -219,6 +219,15 @@ def compute(session: Session, account: Account, token: Token | None = None) -> A
     shares; call it before `attach()` so its own reads are not filtered."""
     role = Role(account.role or Role.member)
     scopes = set((token.scopes if token is not None else "admin").split())
+    if (
+        token is not None
+        and token.browser_session
+        and account.kind == AccountKind.person
+        and not token.limit_json
+    ):
+        scopes = (
+            {"read", "write", "admin"} if role in (Role.owner, Role.admin) else {"read", "write"}
+        )
     cap = EDIT if scopes & {"write", "admin"} else VIEW
     limit = (token.limit_json if token is not None else None) or None
     if limit:
@@ -510,14 +519,23 @@ _RESTRICTED_CRITERIA_KEY = "slate_restricted_criteria"
 # read them, whatever else the caller can see (`_owned`, `EventGate._owns`).
 PERSONAL_PREFIXES = (
     "agent.connection_",
+    "auth.",
     "favorite.",
     "inbox.",
+    "oauth.",
     "push.",
     "session.",
     "token.",
     "webhook.",  # Historical subscription events remain private.
 )
-PERSONAL_TYPES = ("account.prefs_changed", "account.digest", "channel.read", "item.read")
+PERSONAL_TYPES = (
+    "account.prefs_changed",
+    "account.digest",
+    "account.password_changed",
+    "account.oidc_linked",
+    "channel.read",
+    "item.read",
+)
 
 
 def is_personal(type_: str) -> bool:
@@ -525,9 +543,15 @@ def is_personal(type_: str) -> bool:
 
 
 def _owner_tables() -> list[Any]:
-    from slate.models import Favorite, PushSubscription
+    from slate.models import Favorite, MagicLink, OAuthAuthCode, PushSubscription
 
-    return [Token.__table__, Favorite.__table__, PushSubscription.__table__]
+    return [
+        Token.__table__,
+        Favorite.__table__,
+        PushSubscription.__table__,
+        MagicLink.__table__,
+        OAuthAuthCode.__table__,
+    ]
 
 
 def _view_events(c: Any, me: str) -> Any:

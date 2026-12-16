@@ -188,6 +188,21 @@ def _created() -> Mapped[datetime]:
 
 class Account(Base):
     __tablename__ = "accounts"
+    __table_args__ = (
+        Index(
+            "ux_accounts_email",
+            "email",
+            unique=True,
+            sqlite_where=text("email IS NOT NULL"),
+        ),
+        Index(
+            "ux_accounts_oidc",
+            "oidc_issuer",
+            "oidc_sub",
+            unique=True,
+            sqlite_where=text("oidc_issuer IS NOT NULL AND oidc_sub IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[str] = _pk()
     handle: Mapped[str] = mapped_column(String(32), unique=True)
@@ -205,6 +220,10 @@ class Account(Base):
     # its stream: Run now sends a hint), `pull` (its own product's scheduler polls Slate: Run
     # now nudges its owner), `manual` (a person carries it: Copy brief). Only the board reads it.
     wake: Mapped[str] = mapped_column(String(8), default="push", server_default="push")
+    email: Mapped[str | None] = mapped_column(String(254))
+    password_hash: Mapped[str | None] = mapped_column(String(255))
+    oidc_issuer: Mapped[str | None] = mapped_column(String(512))
+    oidc_sub: Mapped[str | None] = mapped_column(String(255))
 
 
 class Token(Base):
@@ -227,6 +246,7 @@ class Token(Base):
     # When the "your access ends soon" notice went out for the current `expires_at`
     # (service/sessions.py); an extension moves `expires_at` past it, so the notice re-arms.
     expiry_notified_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    user_agent: Mapped[str | None] = mapped_column(String(200))
 
 
 class Invitation(Base):
@@ -234,7 +254,7 @@ class Invitation(Base):
 
     id: Mapped[str] = _pk()
     account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"))
-    section_id: Mapped[str] = mapped_column(ForeignKey("sections.id"))
+    section_id: Mapped[str | None] = mapped_column(ForeignKey("sections.id"))
     secret_hash: Mapped[str] = mapped_column(String(64))
     created_by: Mapped[str] = mapped_column(ForeignKey("accounts.id"))
     created_at: Mapped[datetime] = _created()
@@ -242,6 +262,59 @@ class Invitation(Base):
     accepted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     token_id: Mapped[str | None] = mapped_column(ForeignKey("tokens.id"))
+    role: Mapped[Role] = mapped_column(
+        _enum(Role, "invitation_role"), default=Role.guest, server_default=Role.guest.value
+    )
+    email: Mapped[str | None] = mapped_column(String(254))
+
+
+class MagicLink(Base):
+    """Single-use emailed sign-in link (15-minute expiry, sha256-hashed secret)."""
+
+    __tablename__ = "magic_links"
+
+    id: Mapped[str] = _pk()
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class OAuthClient(Base):
+    """OAuth 2.1 PKCE client registered for Remote MCP or personal assistants."""
+
+    __tablename__ = "oauth_clients"
+
+    id: Mapped[str] = _pk()
+    name: Mapped[str] = mapped_column(String(100))
+    redirect_uris_json: Mapped[Any] = mapped_column(JSON)
+    scopes: Mapped[str] = mapped_column(
+        String(64), default="read write", server_default="read write"
+    )
+    created_by: Mapped[str] = mapped_column(ForeignKey("accounts.id"))
+    created_at: Mapped[datetime] = _created()
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class OAuthAuthCode(Base):
+    """Short-lived single-use OAuth 2.1 PKCE authorization code (S256 required)."""
+
+    __tablename__ = "oauth_auth_codes"
+
+    id: Mapped[str] = _pk()
+    client_id: Mapped[str] = mapped_column(ForeignKey("oauth_clients.id"), index=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), index=True)
+    code_hash: Mapped[str] = mapped_column(String(64))
+    redirect_uri: Mapped[str] = mapped_column(String(2048))
+    scopes: Mapped[str] = mapped_column(String(64))
+    code_challenge: Mapped[str] = mapped_column(String(128))
+    code_challenge_method: Mapped[str] = mapped_column(
+        String(16), default="S256", server_default="S256"
+    )
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class Section(Base):
