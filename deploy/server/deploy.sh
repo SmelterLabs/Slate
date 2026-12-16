@@ -82,27 +82,35 @@ main() {
   local was_active=no
   systemctl --user is-active --quiet slate.service && was_active=yes
 
-  # The container runs `slate migrate` at start, so a backup of the live file comes first:
-  # a migration that drops tables must have a copy to roll back to.
-  if [[ "$was_active" == yes && "$(docker inspect -f '{{.State.Running}}' slate 2>/dev/null)" == true ]]; then
-    step "backing up the live database before the restart (migrations run at container start)"
-    SLATE_HOME="$home" bash "$repo/deploy/server/backup.sh" "pre-deploy-$(date +%F-%H%M).db"
-  fi
+  # 1. Build the new image first while the running container still serves traffic.
+  # If the build fails, nothing has been stopped or migrated.
+  step "building the new image"
+  SLATE_HOME="$home" docker compose -p slate -f "$repo/deploy/server/compose.yml" build
 
   # The container runs as this user. An older image ran as root and left root-owned files in
-  # data/; hand them over once (docker access is root on this host anyway), before it starts.
+  # data/; hand them over once (docker access is root on this host anyway), before cutover.
   if [[ -n "$(find "$home/data" ! -user "$(id -u)" -print -quit)" ]]; then
     step "giving $home/data to $(id -un) (files an older container wrote as root)"
     docker run --rm --user 0:0 --network none -v "$home/data:/data" --entrypoint chown \
       slate:local -R "$(id -u):$(id -g)" /data
   fi
 
-  step "enabling and starting slate.service and slate-backup.timer (builds the image)"
-  systemctl --user enable --now slate.service slate-backup.timer
+  # 2. Quiesce writes, then take a verified cutover snapshot before migrations run.
+  # Because writes are stopped first, no post-backup writes can be lost if a rollback is needed.
   if [[ "$was_active" == yes ]]; then
-    step "slate.service was already running: reloading to rebuild and recreate the container"
-    systemctl --user reload slate.service
+    step "quiescing writes (stopping slate.service before cutover snapshot)"
+    systemctl --user stop slate.service
   fi
+  if [[ -f "$home/data/slate.db" ]]; then
+    local snap="$home/backups/pre-deploy-$(date +%F-%H%M).db"
+    step "taking verified cutover snapshot: $snap"
+    SLATE_DATABASE_PATH="$home/data/slate.db" python3 "$repo/deploy/server/backup.py" --to "$snap"
+    python3 "$repo/deploy/server/backup.py" --verify "$snap"
+  fi
+
+  # 3. Start the new image (runs transactional `slate migrate` at start, then serves).
+  step "enabling and starting slate.service and slate-backup.timer"
+  systemctl --user enable --now slate.service slate-backup.timer
 
   wait_for_commit "$health" "$(git -C "$repo" rev-parse HEAD)" "${SLATE_WAIT_SECONDS:-60}"
 

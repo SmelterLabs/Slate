@@ -42,8 +42,11 @@ def _check(db):
     return {c["key"]: c for c in health.report(db)["checks"]}.get("backups")
 
 
-def test_no_line_without_the_deploy_pack(db, status_file):
-    assert _check(db) is None
+def test_missing_status_file_warns_when_db_is_on_disk(db, status_file):
+    check = _check(db)
+    assert check is not None
+    assert check["status"] == "warn"
+    assert "missing" in check["detail"]
 
 
 def test_a_recent_backup_is_ok(db, status_file):

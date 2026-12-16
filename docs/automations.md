@@ -16,14 +16,18 @@ ClickUp-style "when this happens, if these hold, do that" rules.
   /automations/catalog` so agents and scripts build rules from one list. Validation names handles,
   tags, priorities and lists in plain English (handles and tag names are normalised on save).
 - **Engine**: `automations.process(session, send=)` reads every event after the `engine_cursors` row
-  `automations` (first start = newest event, so history is never replayed), runs the rules each one
-  fires, and moves the cursor past every event, committing right after each run and once per page
-  otherwise. A rule that already has a run logged for an event is not run for it again, so a
-  restart between a run and the cursor's commit repeats nothing; a crash in the middle of a rule's
-  actions, before its run is logged, can run that rule once more after the restart (each action
-  is its own change). An event that cannot be handled at all is logged and skipped. While no
-  rule is enabled the cursor jumps to the newest event, so enabling a rule never replays what
-  happened while it was off.
+  `automations` (first start = newest event, so history is never replayed), drains any pending
+  `webhook_outbox` rows, runs the rules each event fires, and moves the cursor past every event,
+  committing right after each run and once per page otherwise. Each local action commits its side
+  effects and its `(automation_id, event_id, action_index)` receipt in `automation_action_receipts`
+  atomically, so a crash mid-rule never replays an already-committed action. External webhooks are
+  enqueued in `webhook_outbox` with a stable `X-Slate-Idempotency-Key` before delivery; ambiguous
+  transport failures (such as a read timeout or protocol error) are marked `uncertain` and surfaced
+  in Health rather than blindly replayed. An event whose handler raises a non-SQL exception is
+  quarantined in `poison_events` (visible in Health and replayable via
+  `POST /api/v1/health/quarantine/replay`) so the engine keeps advancing. While no rule is enabled
+  the cursor jumps to the newest event, so enabling a rule never replays what happened while it was
+  off.
   The scheduler registers the step with `engine.run`. The shared loop runs it in a worker
   thread, wakes it on bus events, and polls every 5 s as a backstop. The engine runs when
   `SLATE_AUTOMATIONS_ENABLED` (default on; off in pytest; on in the board e2e, which keeps the

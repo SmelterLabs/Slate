@@ -52,8 +52,10 @@ from slate.models import (
     Event,
     Item,
     MessageFile,
+    PoisonEvent,
     PushDelivery,
     Token,
+    WebhookOutbox,
     utcnow,
 )
 from slate.service import access
@@ -308,11 +310,84 @@ def _automations(session: Session, now: datetime) -> dict[str, Any]:
                 or None,
             }
         )
+    uncertain_webhooks = (
+        session.scalar(
+            select(func.count())
+            .select_from(WebhookOutbox)
+            .where(WebhookOutbox.state == "uncertain")
+        )
+        or 0
+    )
+    pending_webhooks = (
+        session.scalar(
+            select(func.count()).select_from(WebhookOutbox).where(WebhookOutbox.state == "pending")
+        )
+        or 0
+    )
     return {
         "failed_24h": counts.get("failed", 0),
         "partial_24h": counts.get("partial", 0),
+        "uncertain_webhooks": uncertain_webhooks,
+        "pending_webhooks": pending_webhooks,
         "recent": runs,
     }
+
+
+def _quarantined(session: Session) -> dict[str, Any]:
+    counts = dict(
+        session.execute(
+            select(PoisonEvent.engine, func.count())
+            .where(PoisonEvent.replayed_at.is_(None))
+            .group_by(PoisonEvent.engine)
+        ).all()
+    )
+    recent = list(
+        session.scalars(
+            select(PoisonEvent)
+            .where(PoisonEvent.replayed_at.is_(None))
+            .order_by(PoisonEvent.last_attempt_at.desc())
+            .limit(10)
+        )
+    )
+    return {
+        "count": sum(counts.values()),
+        "by_engine": counts,
+        "recent": [
+            {
+                "id": r.id,
+                "engine": r.engine,
+                "event_id": r.event_id,
+                "error": r.error,
+                "attempts": r.attempts,
+                "quarantined_at": r.quarantined_at,
+                "last_attempt_at": r.last_attempt_at,
+            }
+            for r in recent
+        ],
+    }
+
+
+def replay_quarantined(
+    session: Session, engine_name: str, *, event_id: str | None = None
+) -> dict[str, int]:
+    """Replay quarantined poison events for one engine (`automations`, `push`, or `email`)."""
+    from slate.service import automations, cursors, errors
+
+    if engine_name == "automations":
+        rules = [r for r in automations.list_automations(session) if r.enabled]
+
+        def handle_auto(ev: Event) -> bool:
+            return automations._handle(session, rules, ev, automations.send) > 0
+
+        return cursors.replay_quarantined(session, engine_name, handle_auto, event_id=event_id)
+    if engine_name in ("push", "email"):
+        from slate.service import attention
+
+        def handle_attention(ev: Event) -> list[Any]:
+            return attention.collect_event(session, ev, now=utcnow())
+
+        return cursors.replay_quarantined(session, engine_name, handle_attention, event_id=event_id)
+    raise errors.Invalid(f"unknown engine {engine_name!r}; expected automations, push, or email")
 
 
 def _lag(session: Session, cursor_name: str) -> int | None:
@@ -378,8 +453,16 @@ def _backups() -> dict[str, Any] | None:
     try:
         with open(status, encoding="utf-8") as fh:
             raw = fh.read()
+    except FileNotFoundError:
+        return {
+            "ok": None,
+            "missing": True,
+            "at": None,
+            "last_ok_at": None,
+            "detail": f"No backup recorded ({BACKUP_STATUS} missing)",
+        }
     except OSError:
-        return None
+        return {"ok": None, "at": None, "last_ok_at": None, "detail": f"{BACKUP_STATUS} unreadable"}
     try:
         data = json.loads(raw)
         last_ok = data.get("last_ok_at")
@@ -396,6 +479,13 @@ def _backups() -> dict[str, Any] | None:
 def _backup_check(b: dict[str, Any] | None, now: datetime) -> dict[str, Any] | None:
     if b is None:
         return None
+    if b.get("missing"):
+        return _check(
+            "backups",
+            "Backups",
+            "warn",
+            f"No backup recorded ({BACKUP_STATUS} missing); run `slate backup` or enable backups",
+        )
     if b["ok"] is None:
         return _check("backups", "Backups", "warn", b["detail"])
     last = f"last good backup {_ago(b['last_ok_at'], now)}"
@@ -494,17 +584,31 @@ def _checks(r: dict[str, Any], uptime: float) -> list[dict[str, Any]]:
             )
         )
     au = r["automations"]
-    if au["failed_24h"] or au["partial_24h"]:
-        out.append(
-            _check(
-                "automations",
-                "Automation runs",
-                "warn",
-                f"{au['failed_24h']} failed, {au['partial_24h']} partly failed in the last day",
+    uncertain = au.get("uncertain_webhooks", 0)
+    if au["failed_24h"] or au["partial_24h"] or uncertain:
+        parts = []
+        if au["failed_24h"] or au["partial_24h"]:
+            parts.append(
+                f"{au['failed_24h']} failed, {au['partial_24h']} partly failed in the last day"
             )
-        )
+        if uncertain:
+            parts.append(f"{uncertain} uncertain webhook delivery(s)")
+        out.append(_check("automations", "Automation runs", "warn", "; ".join(parts)))
     else:
         out.append(_check("automations", "Automation runs", "ok", "No failures in the last day"))
+    quarantined = r.get("quarantined_events") or {}
+    if quarantined.get("count", 0) > 0:
+        engines_summary = ", ".join(
+            f"{eng}: {cnt}" for eng, cnt in sorted((quarantined.get("by_engine") or {}).items())
+        )
+        out.append(
+            _check(
+                "quarantine",
+                "Quarantined events",
+                "warn",
+                f"{quarantined['count']} quarantined event(s) ({engines_summary})",
+            )
+        )
     q = r["queues"]
     behind = {k: v for k, v in q["engine_lag"].items() if v is not None and v >= LAG_WARN}
     bits = []
@@ -549,6 +653,7 @@ def report(
             "slowest": sorted(fastlane.latency()["routes"], key=lambda x: -x["p95_ms"])[:5],
         },
         "automations": _automations(session, now),
+        "quarantined_events": _quarantined(session),
         "queues": _queues(session),
         "db": _db(session),
         "backups": _backups(),

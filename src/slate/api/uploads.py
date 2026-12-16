@@ -16,6 +16,7 @@ stored file: an attachment, a chat file, a doc file.
 
 from __future__ import annotations
 
+import asyncio
 import math
 from urllib.parse import quote
 
@@ -26,7 +27,8 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from slate.api import auth
 from slate.service import attachments
-from slate.service.errors import Invalid
+from slate.service.errors import Invalid, Unavailable
+from slate.settings import settings
 
 # A 25 MB file as base64 (the JSON upload routes), and the whole request with room to spare.
 BASE64_MAX_CHARS = math.ceil(attachments.MAX_BYTES / 3) * 4
@@ -129,24 +131,84 @@ def too_large(limit: int) -> str:
     return f"file is larger than {limit // (1024 * 1024)} MB"
 
 
+UPLOAD_BUDGET_WAIT_SECONDS = 5.0
+
+
+class _UploadMemoryBudget:
+    """Process-wide in-flight upload byte budget across concurrent `read_body()` calls."""
+
+    def __init__(self) -> None:
+        self._used = 0
+        self._cond: asyncio.Condition | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    def _condition(self) -> asyncio.Condition:
+        loop = asyncio.get_running_loop()
+        if self._cond is None or self._loop is not loop:
+            self._cond = asyncio.Condition()
+            self._loop = loop
+            self._used = 0
+        return self._cond
+
+    async def reserve(self, nbytes: int) -> int:
+        cap = settings.upload_max_concurrent_bytes
+        if not cap or nbytes <= 0:
+            return 0
+        if nbytes > cap:
+            raise Unavailable("upload exceeds concurrent upload memory budget; try again shortly")
+        cond = self._condition()
+        deadline = asyncio.get_running_loop().time() + UPLOAD_BUDGET_WAIT_SECONDS
+        async with cond:
+            while self._used + nbytes > cap:
+                remaining = deadline - asyncio.get_running_loop().time()
+                if remaining <= 0:
+                    raise Unavailable("too many uploads in progress; try again shortly")
+                try:
+                    await asyncio.wait_for(cond.wait(), timeout=remaining)
+                except TimeoutError:
+                    raise Unavailable("too many uploads in progress; try again shortly") from None
+            self._used += nbytes
+        return nbytes
+
+    async def release(self, nbytes: int) -> None:
+        if nbytes <= 0:
+            return
+        cond = self._condition()
+        async with cond:
+            self._used = max(0, self._used - nbytes)
+            cond.notify_all()
+
+
+_upload_budget = _UploadMemoryBudget()
+
+
 async def read_body(request: Request, limit: int, message: str | None = None) -> bytes:
-    """The request body, at most `limit` bytes. A declared length over the cap is refused
-    before any byte is read; otherwise the stream is counted as it arrives and dropped the
-    moment it passes the cap, with the same 422 the service gives an oversized file."""
+    """The request body, at most `limit` bytes, bounded by the process-wide concurrent upload
+    memory budget (`SLATE_UPLOAD_MAX_CONCURRENT_BYTES`). A declared length over the cap is
+    refused before any byte is read; otherwise the stream is counted and budgeted as it arrives
+    and dropped the moment it passes the cap."""
     message = message or too_large(limit)
     declared = request.headers.get("content-length")
     if declared is not None:
         try:
-            if int(declared) > limit:
+            declared_len = int(declared)
+            if declared_len < 0:
+                raise Invalid("content-length cannot be negative")
+            if declared_len > limit:
                 raise Invalid(message)
         except ValueError:
             raise Invalid("content-length is not a number") from None
     buf = bytearray()
-    async for chunk in request.stream():
-        buf += chunk
-        if len(buf) > limit:
-            raise Invalid(message)
-    return bytes(buf)
+    reserved = 0
+    try:
+        async for chunk in request.stream():
+            if len(buf) + len(chunk) > limit:
+                raise Invalid(message)
+            reserved += await _upload_budget.reserve(len(chunk))
+            buf += chunk
+        return bytes(buf)
+    finally:
+        await _upload_budget.release(reserved)
 
 
 # Uploaded HTML or SVG must never run scripts as this origin.

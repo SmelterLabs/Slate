@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from slate.api.auth import DbSession, ReadAuth
+from slate.api.auth import AdminAuth, DbSession, ReadAuth
 from slate.service import health
 
 router = APIRouter(tags=["health"])
@@ -40,6 +40,12 @@ class HealthOut(BaseModel):
     queues: dict[str, Any]
     db: dict[str, Any]
     backups: dict[str, Any] | None = None  # the deploy pack's last backup run, when it records one
+    quarantined_events: dict[str, Any] | None = None
+
+
+class QuarantineReplayIn(BaseModel):
+    engine: str
+    event_id: str | None = None
 
 
 @router.get("/health", response_model=HealthOut)
@@ -55,3 +61,13 @@ def get_health(auth: ReadAuth, session: DbSession) -> dict:
     works again)."""
     health.require_viewer(session, auth.account)
     return health.report(session, viewer=auth.account)
+
+
+@router.post("/health/quarantine/replay")
+def replay_quarantined(
+    body: QuarantineReplayIn, auth: AdminAuth, session: DbSession
+) -> dict[str, int]:
+    """Replay quarantined poison events for one background engine (`automations`, `push`, or
+    `email`). Owners and admins only."""
+    health.require_viewer(session, auth.account)
+    return health.replay_quarantined(session, body.engine, event_id=body.event_id)

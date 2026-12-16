@@ -20,7 +20,9 @@ Paths like `service/items.py` are relative to [src/slate](../src/slate/). See th
   a subtree past four (triggers `items_depth_*`), and no item is its own parent
   (`ck_items_not_own_parent`); `external_ref` unique when set (`ux_items_external_ref`); an item
   link never points at its own item (`ck_item_links_not_self`) and is unique per
-  `(from_item_id, to_item_id, kind)`; events append-only (triggers `events_no_*`);
+  `(from_item_id, to_item_id, kind)`; events append-only (triggers `events_no_*`); an item's
+  `status_id` always belongs to its `list_id` (triggers `items_status_list_insert`,
+  `items_status_list_update`, `statuses_list_update`);
   `(recurrence_id, occurrence_at)` unique, for idempotent recurrence spawning; a doc is never its
   own parent (`ck_docs_not_own_parent`) and its `kind` is `page`, `file` or `folder`
   (`ck_docs_kind`); doc link targets are `doc` or `task` (`ck_doc_links_kind`); doc comment
@@ -115,8 +117,9 @@ The exemptions are bookkeeping, not changes to anything a person or an agent own
 most once a minute), `AgentConnection.last_seen_at` and `verified_at`,
 `PushSubscription.last_ok_at` and `failures`, and `ChatWake.until` and `DocWake.until`.
 `core.BOOKKEEPING_MODELS` lists whole tables that are operational logs or indexes:
-`PushDelivery`, `EmailDelivery`, `AttentionAlert`, `AutomationRun`, `EngineCursor`,
-`WorkLease`, and `DocLink` (an index of what a page body embeds; the body's event is the record).
+`PushDelivery`, `EmailDelivery`, `AttentionAlert`, `AutomationRun`, `AutomationActionReceipt`,
+`WebhookOutbox`, `EngineCursor`, `PoisonEvent`, `WorkLease`, and `DocLink` (an index of what a page
+body embeds; the body's event is the record).
 Notification delivery attempts are bookkeeping rows. SQL on a bare `engine.connect()`
 connection is outside the session guard. Only migrations and tests write through one (tests seed old rows with `conftest.raw_write`); the app
 uses bare connections only for reads (`/healthz`, the newest event id for the stream cursor,

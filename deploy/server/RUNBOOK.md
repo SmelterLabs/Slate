@@ -234,29 +234,51 @@ older than 30 days. The container never mounts that folder, so neither the app n
 in `data/` can reach the backups. The timer fires at 03:30 in the zone named on the
 `OnCalendar` line of `slate-backup.timer`; edit that line for your zone.
 
-**A failing backup shows on the Health page.** Every run records its outcome in
-`data/backup-status.json`; the Health page's Backups line fails when the last run failed or
-the last good backup is more than 36 hours old, and `GET /health` then answers 503, so an
-uptime monitor on `/health` hears about it.
+**A missing or failing backup shows on the Health page.** Every run records its outcome in
+`data/backup-status.json`; the Health page's Backups line warns when no backup has been recorded
+yet (`backup-status.json` is missing), fails when the last run failed or the last good backup is
+more than 36 hours old, and `GET /health` then answers 503, so an uptime monitor on `/health`
+hears about it.
 
-`/opt/slate/backups/` is still on the same disk as the database. Mount another disk there, or
-copy the folder off the host (encrypted) with whatever you use for backups.
+**CLI backup and off-host targets:** for standalone or scripted backups, `slate backup [OUTPUT]`
+takes a verified online SQLite backup (`PRAGMA integrity_check`, `PRAGMA foreign_key_check`,
+`alembic_version`, and SHA-256) and updates `backup-status.json`; pass `-` to stream to stdout
+(for piping to an encrypted off-host target). `/opt/slate/backups/` is still on the same disk as
+the database — mount a separate volume there or replicate the folder off-host (encrypted), for
+example:
+
+```bash
+# Verified local backup via CLI
+SLATE_DATABASE_PATH=/opt/slate/data/slate.db slate backup /opt/slate/backups/slate-$(date +%F).db
+
+# Copy backups off-host (examples: rclone, restic, or rsync over SSH)
+rclone sync /opt/slate/backups remote-encrypted:slate-backups/
+restic -r s3:s3.example.com/slate-backups backup /opt/slate/backups
+```
 
 ## 7. Backup restore drill (monthly, and before trusting a new backup setup)
 
-Restore the newest backup to a temp path and query it; the live database is not touched:
+Verify the newest backup read-only with `slate restore --verify` (or `backup.py --verify`); the
+live database is not touched:
 
 ```bash
 latest=$(ls -1 /opt/slate/backups/slate-*.db | tail -n 1)
-tmp=$(mktemp -d)
-cp "$latest" "$tmp/restore.db"
-python3 -c "import sqlite3,sys;c=sqlite3.connect(sys.argv[1]);print(c.execute('PRAGMA integrity_check').fetchone()[0], c.execute('SELECT count(*) FROM items').fetchone()[0])" "$tmp/restore.db"
-rm -r "$tmp"
+slate restore "$latest" --verify
+# Or with host Python only:
+python3 /opt/slate/repo/deploy/server/backup.py --verify "$latest"
 ```
 
-Pass: `ok <n>` where `<n>` is close to the live count (a backup is at most a day old). A
-backup file is a closed, self-contained SQLite file, so a plain `cp` of it is fine; only the
-live database needs the backup API.
+To restore a verified backup into a stopped server (replacing the database and clearing stale
+`-wal`/`-shm` sidecars):
+
+```bash
+systemctl --user stop slate.service
+slate restore "$latest" --target /opt/slate/data/slate.db --force
+systemctl --user start slate.service
+```
+
+Pass: `backup valid: ...` with the expected revision, item count, and SHA-256. A backup file is a
+closed, self-contained SQLite file; only the live database needs the online backup API.
 
 ## Updates from the board
 
