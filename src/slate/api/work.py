@@ -215,6 +215,16 @@ class DocTurnOut(BaseModel):
     )
     comment_id: str | None = Field(description="The newest comment that mentioned you")
     mention: DocMentionOut
+    file: dict[str, Any] | None = Field(
+        default=None,
+        description="For a file doc: revision_id, revision_no, pinned/current status, file "
+        "metadata and authorized retrieval instructions",
+    )
+    anchor: dict[str, Any] | None = Field(
+        default=None,
+        description="Exact review selection coordinates (page span or file page/x/y spot) when "
+        "the turn is on a review thread",
+    )
     section_md: str = Field(
         description="The page text around the mention (its heading section, or around the "
         "thread's quoted span), at most 8000 characters; `GET /docs/{id}` has the whole page"

@@ -188,6 +188,16 @@ def test_turn_a_message_into_a_task(client, alex, todo):
         "> **Call the plumber**"
         in client.get(f"{API}/items/{item['id']}", headers=alex).json()["body_md"]
     )
+    fetched = client.get(f"{API}/items/{item['id']}", headers=alex).json()
+    expected_url = f"/#/chat/{key}?thread={msg['id']}&message={msg['id']}"
+    assert expected_url in fetched["body_md"]
+    assert fetched["source_chat"] == {
+        "channel": key,
+        "channel_name": todo["name"],
+        "thread_id": msg["id"],
+        "message_id": msg["id"],
+        "url": expected_url,
+    }
     again = client.get(f"{API}/messages/{msg['id']}", headers=alex).json()
     assert again["item_id"] == item["id"]
     assert again["linked_items"][0]["title"] == "Call the plumber about the leak"
@@ -200,6 +210,34 @@ def test_turn_a_message_into_a_task(client, alex, todo):
         f"{API}/messages/{loose['id']}/task", json={"list_id": todo["id"]}, headers=alex
     )
     assert r.status_code == 201
+    # A guest who can see the task list but not General does not receive source_chat for General.
+    guest = client.post(
+        f"{API}/accounts",
+        json={"handle": "guest", "display_name": "Guest", "kind": "person", "role": "guest"},
+        headers=alex,
+    ).json()
+    gtok = client.post(
+        f"{API}/accounts/{guest['id']}/tokens", json={"scopes": ["write"]}, headers=alex
+    ).json()["token"]
+    gh = {"Authorization": f"Bearer {gtok}"}
+    client.put(
+        f"{API}/shares",
+        json={
+            "account_id": guest["id"],
+            "scope_kind": "list",
+            "scope_id": todo["id"],
+            "level": "edit",
+        },
+        headers=alex,
+    ).raise_for_status()
+    from_general = r.json()
+    assert client.get(f"{API}/items/{from_general['id']}", headers=alex).json()["source_chat"][
+        "channel"
+    ] == "general"
+    assert client.get(f"{API}/items/{from_general['id']}", headers=gh).json()["source_chat"] is None
+    assert client.get(f"{API}/items/{item['id']}", headers=gh).json()["source_chat"]["url"] == (
+        expected_url
+    )
 
 
 def test_task_links_render_as_linked_items(client, alex, todo):

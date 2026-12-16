@@ -486,6 +486,14 @@ class ItemAskOut(AskOut):
     at: datetime
 
 
+class ChatSourceOut(BaseModel):
+    channel: str
+    channel_name: str
+    thread_id: str
+    message_id: str
+    url: str
+
+
 class ItemOut(BaseModel):
     id: str
     list_id: str
@@ -575,6 +583,11 @@ class ItemOut(BaseModel):
         default=False,
         description="Its agent stopped without finishing, even after Slate ran it again: Run now, "
         "a new Ask or a finish other than answered clears it",
+    )
+    source_chat: ChatSourceOut | None = Field(
+        default=None,
+        description="Permission-aware link back to the chat message/thread this task was created "
+        "from; null when the task did not come from chat or the caller cannot read that message",
     )
 
 
