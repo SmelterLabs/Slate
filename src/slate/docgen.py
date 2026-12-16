@@ -50,6 +50,31 @@ EVENT_DOCS: dict[str, str] = {
     "account.updated": "An account was renamed (`field` = `display_name`).",
     "account.disabled": "An account was disabled: its tokens stop working at once.",
     "account.enabled": "A disabled account was enabled again.",
+    "account.password_changed": (
+        "A person account's local password was set or changed (never carries the hash)."
+    ),
+    "account.oidc_linked": "An OIDC provider identity was linked to a person account.",
+    "account.erased": (
+        "An account was erased and anonymized; its tokens and personal subscriptions were removed."
+    ),
+    "auth.magic_link_created": (
+        "A 15-minute single-use emailed sign-in link was issued (no secret)."
+    ),
+    "auth.magic_link_used": "A single-use emailed sign-in link was consumed.",
+    "oauth.client_created": "An OAuth 2.1 PKCE client was registered.",
+    "oauth.client_revoked": "An OAuth 2.1 PKCE client was revoked.",
+    "oauth.code_issued": (
+        "A 5-minute single-use OAuth 2.1 PKCE authorization code was issued (no secret)."
+    ),
+    "oauth.code_used": (
+        "An OAuth 2.1 PKCE authorization code was exchanged for a scoped bearer token."
+    ),
+    "template.created": "A reusable task or list template was saved.",
+    "template.deleted": "A reusable task or list template was deleted.",
+    "calendar_feed.created": (
+        "A per-account revocable ICS calendar feed token was created (no secret)."
+    ),
+    "calendar_feed.revoked": "A per-account ICS calendar feed token was revoked.",
     "account.prefs_changed": "Board prefs changed (theme, style, folded columns). Reaches the "
     "account's other devices live.",
     "account.digest": "The daily digest was sent to an account (`after` = its summary). "

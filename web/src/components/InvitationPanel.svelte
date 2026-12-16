@@ -17,6 +17,8 @@
   let invitations = $state<Invite[]>([]);
   let handle = $state('');
   let name = $state('');
+  let email = $state('');
+  let sendEmail = $state(false);
   let link = $state('');
   /** Who the shown link is for: the new guest, or an existing row's guest (another device). */
   let linkFor = $state('');
@@ -45,7 +47,18 @@
     if (busy) return;
     busy = true; error = ''; link = ''; copyHint = '';
     try {
-      const result = await post<{ secret: string }>('/invitations', { section_id: sectionId, handle, display_name: name, role: 'guest', level: 'edit' });
+      const payload: Record<string, unknown> = {
+        section_id: sectionId,
+        handle,
+        display_name: name,
+        role: 'guest',
+        level: 'edit',
+      };
+      if (email.trim()) {
+        payload.email = email.trim();
+        payload.send_email = sendEmail;
+      }
+      const result = await post<{ secret: string }>('/invitations', payload);
       show(result.secret, name);
       await load();
     } catch (e) { error = String(e); }
@@ -134,6 +147,10 @@
       />
       <span id="guest-handle-hint" class="muted small">2–32 characters: lowercase letters, numbers, hyphens, or underscores (start with a letter).</span>
     </label>
+    <label>Guest email (optional)<input type="email" aria-label="Guest email" bind:value={email} maxlength="254" placeholder="guest@example.com" /></label>
+    {#if board.me?.email && email.trim()}
+      <label class="inline-check"><input type="checkbox" bind:checked={sendEmail} /> Email invitation link</label>
+    {/if}
     <button class="primary" disabled={busy || !isPrivate}>Create invitation link</button>
   </form>
   {#if error}<p role="alert" class="error">{error}</p>{/if}

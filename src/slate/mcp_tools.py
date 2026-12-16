@@ -66,7 +66,7 @@ from slate.api import work as work_api
 from slate.api.accounts import AccountPatch, TokenIn, me_view
 from slate.api.auth import Auth
 from slate.api.automations import AutomationPatch, RunNowIn
-from slate.api.chat import MessageIn, MessagePatch, ReadIn, TaskIn
+from slate.api.chat import MessageIn, MessagePatch, MuteIn, ReadIn, TaskIn
 from slate.api.doc_comments import DocCommentAssignIn, DocCommentIn, DocCommentPatch
 from slate.api.docs import (
     Base64FileIn,
@@ -1191,7 +1191,8 @@ WORK_ACTIONS = {
     "activity": bind(
         work_api.post_activity,
         "say what you are doing on a task you hold, as it happens (lines: short strings); "
-        "shown live in the task window, never stored",
+        "up to 400 lines are buffered in memory and persisted as the run log with your finish "
+        "comment unless ephemeral is true (no event row is written)",
         with_id(work_api.LiveActivityIn, "item_id", "The task you hold"),
     ),
     "finish": bind(
@@ -1389,6 +1390,12 @@ CHAT_ACTIONS = {
         key="channel",
     ),
     "read_all": bind(chat_api.read_all, "mark every channel read"),
+    "mute": bind(
+        chat_api.set_mute,
+        "mute or unmute a channel for yourself (direct @mentions still alert)",
+        with_id(MuteIn, "channel", CHANNEL_DOC),
+        key="channel",
+    ),
 }
 
 CHECKLIST_ACTIONS = {
@@ -1544,6 +1551,11 @@ DOC_ACTIONS = {
         "file one task from the page: replace names the text that becomes its live card "
         f"(else the card is added at the end); the task links back. {RULE}",
         with_id(DocTaskIn, "id", "Doc id"),
+    ),
+    "ask_again": bind(
+        docs_api.ask_again,
+        "explicitly re-ask a handle already mentioned in the doc body without editing the text",
+        with_id(docs_api.DocAskAgainIn, "id", "Doc id"),
     ),
     "attach": bind(
         docs_api.add_file_base64,

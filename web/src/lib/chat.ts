@@ -27,65 +27,166 @@ export interface Channel {
   last_message_at: string | null;
   /** Agents mentioned here whose answer is still to come (`GET /channels`). */
   agent_turns?: AgentTurn[];
+  /** Whether the viewer muted non-mention notifications for this channel. */
+  muted?: boolean;
 }
 
-/** An agent's open chat turn in a channel or one of its threads: `waiting` between the mention
- * and the runner's take, `working` from the take until it ends, `expired` when its lease ran out
- * and the turn waits for its runner to reconcile or for a person's Clear. */
+export type AgentTurnState = 'waiting' | 'working' | 'expired' | 'unable' | 'unsupported';
+
+/** An agent's chat or doc turn: `waiting` between the mention and the runner's take, `working`
+ * from the take until it ends, `expired` when its lease ran out, `unable` when a turn failed,
+ * was dropped, or was released without an answer, and `unsupported` when the agent cannot answer
+ * here. */
 export interface AgentTurn {
   agent_id: string;
   thread_id: string | null;
-  state: 'waiting' | 'working' | 'expired';
+  state: AgentTurnState;
   since?: string;
+  /** Safe short summary for `unable` or `unsupported` turns. */
+  summary?: string | null;
+  /** Machine reason code from the turn event, if any. */
+  reason?: string | null;
 }
 
-/** The two chat-turn events the chat store reduces (service/chatwake.py). */
+/** The chat-turn events the chat store reduces (service/chatwake.py). */
 export const TURN_EVENTS = ['message.mentioned_agent', 'message.agent_turn'] as const;
+/** The doc-turn events the docs store reduces (service/turns.py). */
+export const DOC_TURN_EVENTS = ['doc.mentioned_agent', 'doc.agent_turn'] as const;
 
-/** A channel's open agent turns after one `message.mentioned_agent` / `message.agent_turn`
- * event. Pure and idempotent (set-to-value per agent and thread): applying an event twice gives
- * the same list. `mentioned_agent`: each agent in `for` is waiting, one in `queued` already has
- * its turn open (working). `agent_turn`: `started` is working; `expired` stays as expired until
- * it is settled; any end (`done`, `released`, `dropped`) removes it, unless a mention arrived
- * meanwhile (`pending`), which waits again. */
+const REASON_LABELS: Record<string, string> = {
+  no_access: 'No access to answer here',
+  archived: 'Archived',
+  disabled: 'Agent is disabled',
+  unsupported: 'Does not support replies here',
+  manual: 'Manual agents do not auto-reply',
+  released: 'Turn ended without an answer',
+  dropped: 'Could not take this turn',
+  failed: 'Run failed before answering',
+};
+
+/** Produce a safe, single-line, length-capped failure summary from a turn event payload. */
+export function safeFailureSummary(after: {
+  summary?: unknown;
+  note?: unknown;
+  reason?: unknown;
+  state?: unknown;
+}): string | null {
+  const pick = (v: unknown): string | null => {
+    if (typeof v !== 'string') return null;
+    const cleaned = v
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/slate_[0-9A-Za-z_]+/g, '[redacted]')
+      .trim();
+    if (!cleaned) return null;
+    if (/^(Traceback |at \S+:\d+|File ")/i.test(cleaned)) return null;
+    return cleaned.length > 160 ? `${cleaned.slice(0, 159)}…` : cleaned;
+  };
+  const direct = pick(after.summary) ?? pick(after.note);
+  if (direct) return direct;
+  if (typeof after.reason === 'string' && after.reason.trim()) {
+    const key = after.reason.trim().toLowerCase();
+    return REASON_LABELS[key] ?? pick(after.reason);
+  }
+  if (typeof after.state === 'string' && after.state in REASON_LABELS) {
+    return REASON_LABELS[after.state];
+  }
+  return null;
+}
+
+/** Remove one agent's turn notice from a turn list (used when dismissing `unable` / `unsupported`). */
+export function dismissTurn(turns: AgentTurn[], agentId: string, threadId: string | null): AgentTurn[] {
+  const next = turns.filter((t) => !(t.agent_id === agentId && t.thread_id === threadId));
+  return next.length === turns.length ? turns : next;
+}
+
+/** A channel's or doc's agent turns after one `*.mentioned_agent` / `*.agent_turn` event.
+ * Pure and idempotent (set-to-value per agent and thread): applying an event twice gives the
+ * same list. Failed, dropped, and unreconciled released turns transition to `unable` with a
+ * safe failure summary so they never disappear silently; `done` and reconciled clears remove
+ * the turn (or return to `waiting` when `pending` is true). */
 export function applyTurnEvent(turns: AgentTurn[], ev: { type: string; after: unknown; at?: string }): AgentTurn[] {
   const a = (ev.after ?? {}) as {
     thread_id?: string | null;
     for?: string[];
     queued?: string[];
+    unsupported?: Array<string | { agent_id?: string; agent?: string; reason?: string; summary?: string }>;
     agent?: string;
     state?: string;
     pending?: boolean;
+    reconciled?: boolean;
+    reason?: string;
+    summary?: string;
+    note?: string;
   };
   const thread = a.thread_id ?? null;
   let out = turns;
-  const set = (agent: string, state: AgentTurn['state'] | null) => {
+  const set = (
+    agent: string,
+    state: AgentTurnState | null,
+    extra: { summary?: string | null; reason?: string | null } = {},
+  ) => {
     const rest = out.filter((t) => !(t.agent_id === agent && t.thread_id === thread));
     const was = out.find((t) => t.agent_id === agent && t.thread_id === thread);
     if (!state) {
       out = rest;
       return;
     }
-    if (was?.state === state) return;
-    out = [...rest, { agent_id: agent, thread_id: thread, state, since: ev.at }];
+    const summary = extra.summary ?? null;
+    const reason = extra.reason ?? null;
+    if (was?.state === state && (was.summary ?? null) === summary && (was.reason ?? null) === reason) return;
+    const nextTurn: AgentTurn = { agent_id: agent, thread_id: thread, state, since: ev.at };
+    if (summary) nextTurn.summary = summary;
+    if (reason) nextTurn.reason = reason;
+    out = [...rest, nextTurn];
   };
-  if (ev.type === 'message.mentioned_agent') {
+  if (ev.type === 'message.mentioned_agent' || ev.type === 'doc.mentioned_agent') {
     for (const id of a.for ?? []) set(id, 'waiting');
     for (const id of a.queued ?? []) set(id, 'working');
-  } else if (ev.type === 'message.agent_turn' && a.agent) {
-    set(
-      a.agent,
-      a.state === 'started' ? 'working' : a.state === 'expired' ? 'expired' : a.pending ? 'waiting' : null,
-    );
+    for (const entry of a.unsupported ?? []) {
+      if (typeof entry === 'string') {
+        set(entry, 'unsupported', { summary: REASON_LABELS.unsupported, reason: 'unsupported' });
+      } else {
+        const id = entry.agent_id ?? entry.agent;
+        if (id) {
+          set(id, 'unsupported', {
+            summary: safeFailureSummary({ summary: entry.summary, reason: entry.reason ?? 'unsupported' }),
+            reason: entry.reason ?? 'unsupported',
+          });
+        }
+      }
+    }
+  } else if ((ev.type === 'message.agent_turn' || ev.type === 'doc.agent_turn') && a.agent) {
+    if (a.state === 'started') {
+      set(a.agent, 'working');
+    } else if (a.state === 'expired') {
+      set(a.agent, 'expired');
+    } else if (a.state === 'unsupported') {
+      set(a.agent, 'unsupported', {
+        summary: safeFailureSummary(a),
+        reason: a.reason ?? 'unsupported',
+      });
+    } else if (a.state === 'done' || (a.state === 'released' && a.reconciled)) {
+      set(a.agent, a.pending ? 'waiting' : null);
+    } else if (a.state === 'failed' || a.state === 'dropped' || a.state === 'released') {
+      if (a.pending) {
+        set(a.agent, 'waiting');
+      } else {
+        set(a.agent, 'unable', {
+          summary: safeFailureSummary(a),
+          reason: a.reason ?? a.state,
+        });
+      }
+    } else {
+      set(a.agent, a.pending ? 'waiting' : null);
+    }
   }
   return out;
 }
 
-/** What the line under the messages says for one turn. A mention no runner has taken after
- * `PICKUP_WAIT_MS` reads `unpicked` ("hasn't picked this up"), the same wait and words as a
- * question on a card: an agent with no runner never answers, and "will answer…" would claim
- * work that is not happening. A turn with no `since` is taken as fresh. */
-export type TurnLine = 'waiting' | 'working' | 'expired' | 'unpicked';
+/** What the line under the messages or doc discussion says for one turn. A mention no runner has
+ * taken after `PICKUP_WAIT_MS` reads `unpicked` ("hasn't picked this up"). */
+export type TurnLine = AgentTurnState | 'unpicked';
 export function turnLine(t: AgentTurn, now: Date): TurnLine {
   if (t.state !== 'waiting' || !t.since) return t.state;
   const since = new Date(t.since).getTime();
@@ -112,6 +213,33 @@ export interface ChatFile {
   filename: string;
   content_type: string;
   size: number;
+}
+
+/** Task lists eligible for "Turn into task": drawers hold documents, never tasks (service/lists.py require_tasks). */
+export function taskListChoices<
+  S extends { id: string; name: string },
+  L extends { id: string; name: string; kind?: string },
+>(sections: S[], listsOf: (sectionId: string) => L[]): { l: L; s: S }[] {
+  return sections.flatMap((s) =>
+    listsOf(s.id)
+      .filter((l) => l.kind !== 'drawer')
+      .map((l) => ({ l, s })),
+  );
+}
+
+/** Initial list for "Turn into task": the channel's own task list, else the section's first task list, else the first task list overall. */
+export function defaultTaskListId<
+  S extends { id: string; name: string },
+  L extends { id: string; name: string; kind?: string },
+>(channel: string, choices: { l: L; s: S }[]): string {
+  const ownList = channel.startsWith('list:') ? channel.slice(5) : null;
+  if (ownList && choices.some((c) => c.l.id === ownList)) return ownList;
+  const sectionId = channel.startsWith('section:') ? channel.slice(8) : null;
+  if (sectionId) {
+    const inSection = choices.find((c) => c.s.id === sectionId);
+    if (inSection) return inSection.l.id;
+  }
+  return choices[0]?.l.id ?? '';
 }
 
 /** A name for a pasted file: a clipboard image has none, or the same `image.png` every time. */

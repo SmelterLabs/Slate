@@ -406,7 +406,7 @@ def test_snapshot_cursor_stays_pinned_to_wal_read_transaction_across_concurrent_
             assert resp.status_code == 200
             assert len(c1_box) == 1 and c1_box[0] > c0
             assert resp.headers["x-slate-cursor"] == c0
-            assert [row["title"] for row in resp.json()] == ["At C0"]
+            assert [row["title"] for row in resp.json() if row["id"] == item_id] == ["At C0"]
 
             delta = tc.get(f"{API}/events?since={resp.headers['x-slate-cursor']}", headers=headers)
             assert delta.status_code == 200

@@ -31,7 +31,7 @@ The Svelte 5 single-page app under `web/`, served by FastAPI at `/` from `SLATE_
 
 `ScopePage` computes `runView(board.plainItems, scope, config, board.ctx)` once in a `$derived`; columns and rows only render the groups it returns. Pipeline: drop archived → drop subtasks unless `show_subtasks` → scope (plus **Also show**) → hide items closed before today unless `show_closed` (items closed today stay, in the Done column at the end of every grouping except status ones) → toolbar search (title, description, or the card ID with or without `#`) → filter tree → one stable multi-key sort (nulls last both ways; tie-break position, created, id) → group. Assignee and tag groups put an item in each of its groups; assignee groups put the viewer first and Unassigned last, tag groups sort by name with No tag last. The housekeeping group "No status" appears only when non-empty; `hide_empty_groups` hides the rest.
 
-**Later.** In the Board and List layouts (never the Table), an open card the server marks `later` (`ItemOut.later`, from its start date or the viewer's `lead_days`) leaves its group for one **Later** group at the end, unless its list is a reference list. The group takes no drops (`refuse` text) and starts folded: on the board `cards.isCollapsed` folds `later` unless the viewer opened it, and `ListLayout` folds it until clicked (not saved).
+**Later.** In Board, List and Table layouts, an open card the server marks `later` (`ItemOut.later`, from its start date or the viewer's `lead_days`) leaves its group for one **Later** group at the end, unless its list is a reference list. The group takes no drops (`refuse` text) and starts folded: on the board `cards.isCollapsed` folds `later` unless the viewer opened it, and `ListLayout` and `TableView` fold it until clicked (not saved).
 
 **Defaults.** A scope with no saved view uses `defaultConfig(scope)`: a list groups by status with every status column kept open (`collapse_empty` false) and hides the `list` and `status` card fields; Everything and a section show the due board sorted by due date, then priority descending. `start` is off in every default. `normalizeConfig` turns a stored `status` grouping outside a list into `status_kind`. The Group menu offers Status only on a list, List everywhere but a list, and Section only on Everything.
 
@@ -161,8 +161,8 @@ with the board and reloaded (150 ms debounce) when `lib/commentdots.ts dotsChang
 may change it: someone else's `item.commented`, `comment.edited`, `item.mentioned`,
 `comment.assigned`, or this account's own `item.read` (another device opened the card).
 A comment is new when it was written after the account's `item_reads.read_at` for that item (or
-after the account was created), and the account's own comments never count. A dot clears only when
-the account opens the card; reading the comment in the Inbox leaves it. `POST /items/{id}/read`
+after the account was created), and the account's own comments never count. A dot clears when
+the account opens the card OR reads/clears its Inbox entry (`inbox.svelte.ts` calls `board.markItemRead`, and `dotsChangedBy` also reloads on `inbox.read`/`inbox.cleared`). `POST /items/{id}/read`
 records one `item.read` event whose subject is the account and which has no `item_id`, so it
 stays out of the item's history.
 `board.open(id)` clears the dot locally and sends `POST /items/{id}/read` (writes nothing when

@@ -81,6 +81,7 @@ export interface Account extends Assignee {
   created_at?: string;
   disabled_at?: string | null;
   role?: Role;
+  timezone?: string | null;
 }
 
 /** What this token reaches (GET /me `access`); the server enforces it either way. */
@@ -192,6 +193,25 @@ export interface AuditPage {
   has_more: boolean;
 }
 
+export interface ChatSource {
+  channel: string;
+  channel_name: string;
+  thread_id: string;
+  message_id: string;
+  url: string;
+}
+
+export interface TaskSource {
+  kind: 'doc' | 'chat';
+  doc_id?: string | null;
+  quote?: string | null;
+  start?: number | null;
+  end?: number | null;
+  channel?: string | null;
+  thread_id?: string | null;
+  message_id?: string | null;
+}
+
 export interface Item {
   id: string;
   list_id: string;
@@ -199,6 +219,8 @@ export interface Item {
   kind: 'task';
   title: string;
   body_md: string;
+  source?: TaskSource | null;
+  source_chat?: ChatSource | null;
   status: Status | null;
   priority: Priority | null;
   start_at: string | null;
@@ -540,6 +562,8 @@ export interface Prefs {
   /** Weekly sweep day for old overdue cards (0 = Monday .. 6 = Sunday; default 4, Friday). */
   sweep_weekday?: number;
   also_show?: Record<string, { sections: string[]; everyone?: boolean; hide_own?: boolean }>;
+  /** Chat channel keys whose non-mention notifications are muted for this account. */
+  muted_channels?: string[];
 }
 
 export interface Me {
@@ -559,8 +583,78 @@ export interface Me {
   inbox_list_id?: string | null;
   /** Email notifications are set up on the server (SLATE_SMTP_HOST). */
   email?: boolean;
-  /** When this browser session (an accepted invitation) ends; null for a bearer token. */
+  /** When this browser session (an accepted invitation or human sign-in) ends; null for a bearer token. */
   session_expires_at?: string | null;
+  account_email?: string | null;
+  has_password?: boolean;
+}
+
+export interface AuthMethods {
+  bootstrapped: boolean;
+  password: boolean;
+  magic_link: boolean;
+  oidc: boolean;
+  oidc_provider_name: string | null;
+  setup_secret_required: boolean;
+}
+
+export interface DeviceSession {
+  id: string;
+  label: string | null;
+  user_agent: string | null;
+  created_at: string;
+  last_used_at: string | null;
+  expires_at: string | null;
+  current: boolean;
+}
+
+export interface CalendarFeedStatus {
+  active: boolean;
+  id: string | null;
+  created_at: string | null;
+  last_used_at: string | null;
+}
+
+export interface CalendarFeedCreated {
+  id: string;
+  token: string;
+  url: string;
+  created_at: string;
+}
+
+export interface Template {
+  id: string;
+  name: string;
+  kind: 'task' | 'list';
+  description: string | null;
+  payload: Record<string, unknown>;
+  owner_id: string;
+  shared: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CsvRowError {
+  row: number;
+  field: string;
+  message: string;
+}
+
+export interface CsvPreview {
+  list_id: string;
+  total_rows: number;
+  valid_rows: number;
+  errors: CsvRowError[];
+  sample: Record<string, unknown>[];
+}
+
+export interface CsvImportResult {
+  list_id: string;
+  total_rows: number;
+  created: number;
+  skipped: number;
+  item_ids: string[];
+  errors: CsvRowError[];
 }
 
 export interface SavedView {
@@ -573,6 +667,7 @@ export interface SavedView {
   position: number;
   owner_id: string;
   shared: boolean;
+  can_edit?: boolean;
   created_at: string;
   updated_at: string;
   archived_at: string | null;

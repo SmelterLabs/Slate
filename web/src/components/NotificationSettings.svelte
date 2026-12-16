@@ -408,8 +408,11 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 12px 0;
-    border-top: 1px solid var(--line);
+    padding: 14px 16px;
+    border: var(--border-card);
+    border-radius: var(--radius-lg);
+    background: var(--surface-card);
+    box-shadow: var(--card-shadow);
   }
   .ns-block h3 {
     margin: 0;

@@ -25,9 +25,12 @@ describe('dotsChangedBy', () => {
   it('ignores my own comments', () => {
     expect(dotsChangedBy(ev('item.commented', 'me'), 'me')).toBe(false);
   });
-  it('hears my own reads (another device) but not anyone else’s', () => {
+  it('hears my own reads and inbox read/clear (another device) but not anyone else’s', () => {
     expect(dotsChangedBy(ev('item.read', 'me', 'me'), 'me')).toBe(true);
+    expect(dotsChangedBy(ev('inbox.read', 'me', 'me'), 'me')).toBe(true);
+    expect(dotsChangedBy(ev('inbox.cleared', 'me', 'me'), 'me')).toBe(true);
     expect(dotsChangedBy(ev('item.read', 'guest', 'guest'), 'me')).toBe(false);
+    expect(dotsChangedBy(ev('inbox.read', 'guest', 'guest'), 'me')).toBe(false);
   });
   it('ignores everything else and a board with no account yet', () => {
     expect(dotsChangedBy(ev('item.updated', 'agent'), 'me')).toBe(false);

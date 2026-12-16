@@ -25,7 +25,7 @@
 </script>
 
 <span class="quick">
-  <Dropdown title="Reschedule" cls="qa-btn" bind:open={dueOpen}>
+  <Dropdown float title="Reschedule" cls="qa-btn" bind:open={dueOpen}>
     {#snippet label()}<Icon name="calendar" />{/snippet}
     <div class="menu">
       <button onclick={() => due(days.today)}>Today</button>
@@ -42,7 +42,7 @@
       {#if item.due_at}<button class="danger" onclick={() => due(null)}>Clear date</button>{/if}
     </div>
   </Dropdown>
-  <Dropdown title="Priority" cls="qa-btn" bind:open={prioOpen}>
+  <Dropdown float title="Priority" cls="qa-btn" bind:open={prioOpen}>
     {#snippet label()}<Icon name="flag" />{/snippet}
     <div class="menu">
       {#each PRIORITIES as p (p)}

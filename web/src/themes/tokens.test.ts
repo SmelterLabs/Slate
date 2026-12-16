@@ -27,14 +27,13 @@ function block(css: string, selector: string): Record<string, string> {
 }
 
 const classicDark = block(classicCss, ':root {');
-const classicLightMedia = block(classicCss, ":root:not([data-theme='dark'])");
-const classicLightAttr = block(classicCss, ":root[data-theme='light']");
+const classicLight = block(classicCss, ":root[data-scheme='light']");
 
 const themes = {
   'classic-dark': classicDark,
-  'classic-light': { ...classicDark, ...classicLightAttr },
+  'classic-light': { ...classicDark, ...classicLight },
   'glass-dark': { ...classicDark, ...block(glassDarkCss, "[data-scheme='dark']") },
-  'glass-light': { ...classicDark, ...classicLightAttr, ...block(glassLightCss, "[data-scheme='light']") },
+  'glass-light': { ...classicDark, ...classicLight, ...block(glassLightCss, "[data-scheme='light']") },
 } as const;
 
 type Rgba = [number, number, number, number];
@@ -100,8 +99,41 @@ describe('TAG_PALETTE contrast', () => {
 });
 
 describe('Classic theme token parity and contrast', () => {
-  it('keeps both Classic Light blocks in design.css identical', () => {
-    expect(classicLightMedia).toEqual(classicLightAttr);
+  it('defines Classic Light once via :root[data-scheme="light"] without duplicated light blocks', () => {
+    expect(classicCss).not.toContain(":root[data-theme='light']");
+    expect(classicCss).not.toContain(":root:not([data-theme='dark'])");
+    expect(Object.keys(classicLight).length).toBeGreaterThan(20);
+  });
+
+  it('declares semantic surface, border, radius, z-index, and 6-step font-size tokens', () => {
+    for (const token of [
+      '--surface-card',
+      '--surface-panel',
+      '--surface-float',
+      '--surface-float-blur',
+      '--border-card',
+      '--radius-sm',
+      '--radius-md',
+      '--radius',
+      '--radius-lg',
+      '--radius-pill',
+      '--z-sticky',
+      '--z-drawer',
+      '--z-modal',
+      '--z-sheet',
+      '--z-toast',
+      '--z-pop',
+      '--z-top',
+      '--fs-xs',
+      '--fs-sm',
+      '--fs-sub',
+      '--fs-md',
+      '--fs-lg',
+      '--fs-xl',
+    ]) {
+      expect(classicDark[token], token).toBeTruthy();
+    }
+    expect(classicDark['--radius-md']).toBe('6px');
   });
 
   for (const scheme of ['classic-dark', 'classic-light'] as const) {
@@ -402,8 +434,8 @@ describe('CSS custom property integrity', () => {
     expect(violations).toEqual([]);
   });
 
-  it('zero references to removed undefined aliases (--ok, --warn, --ink-2, --surface-2, --shadow)', () => {
-    const forbidden = /var\(\s*(--(?:ok|warn|ink-2|surface-2|shadow))(?![\w-])/g;
+  it('zero references to removed undefined aliases (--ok, --warn, --ink-2, --surface-2, --shadow, --flag-*)', () => {
+    const forbidden = /var\(\s*(--(?:ok|warn|ink-2|surface-2|shadow|flag-[\w-]+))(?![\w-])/g;
     const hits: string[] = [];
     for (const full of walkStyleFiles(SRC_DIR)) {
       const rel = relative(SRC_DIR, full).replace(/\\/g, '/');
@@ -427,13 +459,12 @@ describe('Raw hex literal guard', () => {
   // count per file fails the test.
   const ALLOWLISTED_COUNTS: Record<string, number> = {
     'app.css': 17,
-    'board.css': 4,
+    'board.css': 3,
     'chat.css': 4,
     'components/ArchivePage.svelte': 1,
     'components/agents/AgentManage.svelte': 1,
     'components/task/StatusPicker.svelte': 1,
     'docs.css': 5,
-    'members.css': 1,
     'work.css': 1,
   };
 

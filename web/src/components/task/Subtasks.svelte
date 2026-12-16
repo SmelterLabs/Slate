@@ -6,6 +6,7 @@
   import { draftKey } from '../../lib/drafts';
   import { persisted } from '../../lib/drafts.svelte';
   import { dueLabel, isOverdue } from '../../lib/format';
+  import { parseQuickAdd } from '../../lib/quickadd';
   import { board } from '../../lib/store.svelte';
   import type { ItemDetail } from '../../lib/types';
   import Avatars from '../Avatars.svelte';
@@ -24,12 +25,34 @@
     if (adding) queueMicrotask(() => input?.focus());
   });
 
+  const parseSubtask = (line: string) =>
+    parseQuickAdd(line, board.now, board.me?.account.handle, { allowList: false, allowRepeat: false });
+  const parsed = $derived(parseSubtask(draft.value));
+
   async function add(e: SubmitEvent) {
     e.preventDefault();
     const t = draft.value.trim();
     if (!t) return;
     draft.value = '';
-    await board.addSubtask(item.id, t);
+    const q = parseSubtask(t);
+    await board.addSubtask(item.id, q.title ? q : t);
+    input?.focus();
+  }
+
+  async function onPaste(e: ClipboardEvent) {
+    const text = e.clipboardData?.getData('text/plain');
+    if (!text) return;
+    const lines = text
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^\s*(?:[-*•]\s*(?:\[[ xX]?\]\s*)?|\d+[.)]\s+)/, '').trim())
+      .filter(Boolean);
+    if (lines.length <= 1) return;
+    e.preventDefault();
+    for (const line of lines) {
+      const q = parseSubtask(line);
+      await board.addSubtask(item.id, q.title ? q : line, { refresh: false });
+    }
+    await board.refreshDetail();
     input?.focus();
   }
 </script>
@@ -82,8 +105,9 @@
       <input
         bind:this={input}
         aria-label="Add subtask"
-        placeholder="Add a subtask, Enter to save"
+        placeholder="Add a subtask… (supports #tag, @handle, due dates, or multi-line paste)"
         bind:value={draft.value}
+        onpaste={onPaste}
         onblur={() => !draft.value && (adding = false)}
         onkeydown={(e) => {
           if (e.key === 'Escape') {
@@ -94,6 +118,15 @@
         }}
       />
     </form>
+    {#if parsed.priority || parsed.tags.length || parsed.assignees.length || parsed.due || parsed.start}
+      <div class="sub-preview" aria-live="polite">
+        {#if parsed.priority}<span class="chip prio-{parsed.priority}">{priorityLong(parsed.priority)}</span>{/if}
+        {#each parsed.tags as t (t)}<span class="chip">#{t}</span>{/each}
+        {#each parsed.assignees as a (a)}<span class="chip">@{a}</span>{/each}
+        {#if parsed.due}<span class="chip">due {parsed.due.replace('T', ' ')}</span>{/if}
+        {#if parsed.start}<span class="chip">starts {parsed.start.replace('T', ' ')}</span>{/if}
+      </div>
+    {/if}
     {/if}
   </section>
 {/if}

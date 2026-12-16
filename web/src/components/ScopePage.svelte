@@ -11,22 +11,38 @@
   import TableView from './TableView.svelte';
   import Toolbar from './Toolbar.svelte';
   import ViewTabs from './ViewTabs.svelte';
+  import TemplatesModal from './TemplatesModal.svelte';
+  import CsvImportModal from './CsvImportModal.svelte';
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
   import ProjectHome from './ProjectHome.svelte';
   import DrawerPage from './docs/DrawerPage.svelte';
+  import SectionDocsTab from './docs/SectionDocsTab.svelte';
   import ChannelView from './chat/ChannelView.svelte';
-  import { channelKey } from '../lib/chat';
+  import { badge, channelKey } from '../lib/chat';
+  import { chat as chatState } from '../lib/chat.svelte';
+  import { docs as docsState } from '../lib/docs.svelte';
   import { LEVEL_LABEL, atLeast, sectionLevel } from '../lib/permissions';
 
   let {
     scope,
     kiosk = false,
     chat = false,
+    docsTab = false,
     threadId = null,
-  }: { scope: Scope; kiosk?: boolean; chat?: boolean; threadId?: string | null } = $props();
+  }: { scope: Scope; kiosk?: boolean; chat?: boolean; docsTab?: boolean; threadId?: string | null } = $props();
   /** The Chat tab: this list's or section's chat in place of a view. */
   const inChat = $derived(chat && scope.kind !== 'everything');
+  /** The Docs tab: this section's unified docs view in place of task views. */
+  const inDocs = $derived(docsTab && scope.kind === 'section');
+  const sectionChannel = $derived(scope.kind === 'section' ? chatState.channel(channelKey('section', scope.id)) : null);
+  const sectionDocCount = $derived.by(() => {
+    if (scope.kind !== 'section') return 0;
+    const listIds = new Set(board.listsOf(scope.id).map((l) => l.id));
+    return docsState.list.filter(
+      (d) => !d.archived_at && (d.section_id === scope.id || (!!d.list_id && listIds.has(d.list_id))),
+    ).length;
+  });
 
   const active = $derived(board.active);
   const config = $derived(active.config);
@@ -84,12 +100,14 @@
   const openSettings = $derived(
     (board as unknown as { openListSettings?: (id: string) => void }).openListSettings,
   );
+  let templatesOpen = $state(false);
+  let csvImportOpen = $state(false);
 </script>
 
 <section
   class="list-page"
   class:kiosk-page={kiosk}
-  class:board-mode={config.layout === 'board' && !inChat}
+  class:board-mode={config.layout === 'board' && !inChat && !inDocs}
   class:chat-mode={inChat}
   data-scope={scope.kind}
 >
@@ -100,13 +118,37 @@
         {title}
         {#if kiosk}<span class="muted view-name">· {active.name}</span>{/if}
       </h2>
-      {#if !inChat}<span class="list-count" title="Tasks currently visible in this view">{shown}</span>{/if}
+      {#if !inChat && !inDocs}<span class="list-count" title="Tasks currently visible in this view">{shown}</span>{/if}
+      {#if scope.kind === 'everything' && !kiosk}
+        <div class="seg" role="group" aria-label="Everything scope" data-everything-scope>
+          <button
+            class:on={board.everythingScope === 'mine'}
+            aria-pressed={board.everythingScope === 'mine'}
+            onclick={() => (board.everythingScope = 'mine')}
+            title="Tasks assigned to you, created unassigned by you, or waiting on you">Mine</button
+          >
+          <button
+            class:on={board.everythingScope === 'all'}
+            aria-pressed={board.everythingScope === 'all'}
+            onclick={() => (board.everythingScope = 'all')}
+            title="All visible tasks across the workspace">All</button
+          >
+        </div>
+      {/if}
       {#if scope.kind === 'list' && !isDrawer && board.lists[scope.id]?.reference}<span class="ref-mark" data-reference>Reference</span>{/if}
       {#if isPrivate}<span class="private-chip" title="Private: only owners, admins and people it is shared with"
           ><Icon name="lock" size={12} /> Private</span
         >{/if}
     </div>
     <div class="list-head-right">
+      {#if scope.kind === 'list' && !isDrawer && canAdd && !kiosk}
+        <button class="share-btn" type="button" onclick={() => (templatesOpen = true)} title="Save or apply task and list templates"
+          >Templates</button
+        >
+        <button class="share-btn" type="button" onclick={() => (csvImportOpen = true)} title="Import tasks from a CSV file"
+          >Import CSV</button
+        >
+      {/if}
       {#if scope.kind !== 'everything' && board.canManage && !kiosk}
         {@const target = scope}
         <button class="share-btn" onclick={() => board.openShare(target.kind, target.id)} title="Who can see and change this {target.kind}"
@@ -121,11 +163,35 @@
       {/if}
     </div>
   </div>
+  {#if scope.kind === 'section' && !kiosk}
+    <nav class="project-tabs" aria-label="Project sections" data-project-tabs>
+      <a class="project-tab" class:on={!inChat && !inDocs} aria-current={!inChat && !inDocs ? 'page' : undefined} href="#/section/{scope.id}">
+        <Icon name="board" size={14} />
+        <span>Tasks</span>
+        {#if shown}<span class="count">{shown}</span>{/if}
+      </a>
+      <a class="project-tab" class:on={inDocs} aria-current={inDocs ? 'page' : undefined} href="#/section/{scope.id}/docs">
+        <Icon name="page" size={14} />
+        <span>Docs</span>
+        {#if sectionDocCount}<span class="count">{sectionDocCount}</span>{/if}
+      </a>
+      <a class="project-tab" class:on={inChat} aria-current={inChat ? 'page' : undefined} href="#/section/{scope.id}/chat">
+        <Icon name="chat" size={14} />
+        <span>Chat</span>
+        {#if sectionChannel?.mentions}<span class="count hot" title="Mentions you">@{badge(sectionChannel.mentions)}</span
+          >{:else if sectionChannel?.unread}<span class="count" title="Unread">{badge(sectionChannel.unread)}</span>{/if}
+      </a>
+    </nav>
+  {/if}
   <!-- A private section is a project with its own membership: it gets the project home. Open
        sections keep their board at the top. -->
-  {#if scope.kind === 'section' && isPrivate && !inChat && !kiosk}{#key scope.id}<ProjectHome id={scope.id} />{/key}{/if}
-  {#if inChat && scope.kind !== 'everything'}
-    <ViewTabs chat />
+  {#if scope.kind === 'section' && isPrivate && !inChat && !inDocs && !kiosk}{#key scope.id}<ProjectHome id={scope.id} />{/key}{/if}
+  {#if inDocs && scope.kind === 'section'}
+    {#key scope.id}
+      <SectionDocsTab sectionId={scope.id} canEdit={atLeast(level ?? undefined, 'edit')} />
+    {/key}
+  {:else if inChat && scope.kind !== 'everything'}
+    {#if scope.kind === 'list'}<ViewTabs chat />{/if}
     {#key scope.id}
       <ChannelView channelKey={channelKey(scope.kind, scope.id)} {threadId} embedded />
     {/key}
@@ -194,3 +260,20 @@
   {/if}
   {/if}
 </section>
+
+{#if templatesOpen && scope.kind === 'list' && board.lists[scope.id]}
+  <TemplatesModal
+    listId={scope.id}
+    sectionId={board.lists[scope.id].section_id}
+    listName={board.lists[scope.id].name}
+    onclose={() => (templatesOpen = false)}
+  />
+{/if}
+
+{#if csvImportOpen && scope.kind === 'list' && board.lists[scope.id]}
+  <CsvImportModal
+    listId={scope.id}
+    listName={board.lists[scope.id].name}
+    onclose={() => (csvImportOpen = false)}
+  />
+{/if}

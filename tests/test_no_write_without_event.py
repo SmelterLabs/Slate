@@ -87,7 +87,7 @@ READS = {
         "view",
     },
     "slate.service.connections": {"view", "list_connections"},
-    "slate.service.collaboration": {"whiteboard_url", "project"},
+    "slate.service.collaboration": {"whiteboard_url", "project", "send_invite_email"},
     "slate.service.guests": {
         "workspace_agent",
         "is_guest",
@@ -109,6 +109,12 @@ READS = {
         "hash_token",
         "get_prefs",
         "list_tokens",
+        "list_sessions",
+        "init_bootstrap_secret",
+        "current_bootstrap_secret",
+        "clear_bootstrap_secret",
+        "timezone_of",
+        "timezone_name",
         "require_self_or_admin",
         "usage",
         # Writes only Token.last_used_at, the one listed bookkeeping exemption (core.BOOKKEEPING).
@@ -116,6 +122,31 @@ READS = {
         "authenticate",
         "touch_token",
         "needs_touch",
+    },
+    "slate.service.human_auth": {
+        "normalize_email",
+        "hash_password",
+        "verify_password",
+        "send_magic_link_email",
+        "oidc_enabled",
+        "oidc_provider_label",
+        "oidc_start",
+    },
+    "slate.service.oauth_server": {
+        "list_clients",
+    },
+    "slate.service.templates": {
+        "template_view",
+        "list_templates",
+        "get_template",
+    },
+    "slate.service.importer": {
+        "preview_csv",
+    },
+    "slate.service.feeds": {
+        "get_active_feed",
+        # Writes only CalendarFeed.last_used_at, listed in core.BOOKKEEPING.
+        "render_ics_for_token",
     },
     "slate.service.sections": {
         "get_section",
@@ -142,10 +173,11 @@ READS = {
         "active_run_count",
         "clear_cache",
         "format_version",
+        "poll",
         "require_admin_person",
         "channel",
         "status",
-        "poll",
+        "validate_ref",
         "apply_update",
     },
     "slate.service.links": {"links_of", "blocked_item_ids"},
@@ -201,6 +233,7 @@ READS = {
         "channel_view",
         "default_title",
         "writable",
+        "muted_channels",
     },
     "slate.service.chat_files": {"view", "files_of", "unsent", "read_bytes"},
     "slate.service.checklists": {"get_checklist", "get_entry", "checklists_of"},
@@ -311,6 +344,7 @@ READS = {
         "backup_to",
     },
     "slate.service.views": {
+        "can_edit",
         "validate_config",
         "view_out",
         "get_view",
@@ -424,6 +458,7 @@ READS = {
     },
     "slate.service.email": {"address", "compose", "reasons_for", "seen"},
     "slate.service.recurrences": {
+        "can_edit",
         "get_recurrence",
         "list_recurrences",
         "occurrences",
@@ -527,7 +562,9 @@ INFRASTRUCTURE = {
 
 
 def _setup(db):
-    account, _, plaintext = accounts.bootstrap(db, handle="alex", display_name="Alex")
+    account, _, plaintext = accounts.bootstrap(
+        db, handle="alex", display_name="Alex", seed_starter=False
+    )
     actor = Actor(account_id=account.id, source=Source.api, session_ref="walk")
     return actor, accounts.resolve_token(db, plaintext)
 
@@ -754,6 +791,38 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         "extend": None,
         "reissue": _reissue_invitation,
     },
+    "slate.service.human_auth": {
+        # Tested end-to-end with event attribution in tests/test_human_auth_and_security.py.
+        "set_password": None,
+        "set_email": None,
+        "login_with_password": None,
+        "request_magic_link": None,
+        "verify_magic_link": None,
+        "oidc_complete": None,
+    },
+    "slate.service.oauth_server": {
+        # Tested end-to-end with event attribution in tests/test_human_auth_and_security.py.
+        "register_client": None,
+        "revoke_client": None,
+        "authorize": None,
+        "exchange_code": None,
+    },
+    "slate.service.templates": {
+        # Tested end-to-end with event attribution in tests/test_onboarding_and_pm_essentials.py.
+        "save_task_template": None,
+        "save_list_template": None,
+        "apply_template": None,
+        "delete_template": None,
+    },
+    "slate.service.importer": {
+        # Tested end-to-end with event attribution in tests/test_onboarding_and_pm_essentials.py.
+        "import_csv": None,
+    },
+    "slate.service.feeds": {
+        # Tested end-to-end with event attribution in tests/test_onboarding_and_pm_essentials.py.
+        "create_or_rotate_feed": None,
+        "revoke_feed": None,
+    },
     "slate.service.sessions": {
         # Records as the `slate` system agent from the scheduler: tests/test_guest_sessions.py.
         "notify_expiring": None,
@@ -848,6 +917,10 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         "archive_doc": lambda db, a, p: _archived_doc(db, a),
         "unarchive_doc": lambda db, a, p: doc_pages.unarchive_doc(db, a, _archived_doc(db, a).id),
         "delete_doc": lambda db, a, p: doc_pages.delete_doc(db, a, _archived_doc(db, a).id),
+        "ask_again": lambda db, a, p: (
+            _create_account(db, a, p),
+            doc_pages.ask_again(db, a, _doc(db, a, body_md="Check @agent").id, "agent"),
+        ),
     },
     "slate.service.doc_threads": {
         "add_comment": lambda db, a, p: _doc_comment(db, a),
@@ -913,8 +986,29 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
     "slate.service.accounts": {
         "create_account": _create_account,
         "create_token": _create_token,
+        "create_browser_session": lambda db, a, p: accounts.create_browser_session(
+            db, a, account_id=a.account_id
+        ),
         "revoke_token": _revoke_token,
+        "revoke_all_sessions": lambda db, a, p: (
+            accounts.create_browser_session(db, a, account_id=a.account_id),
+            accounts.revoke_all_sessions(db, a, account_id=a.account_id, by=p),
+        ),
+        "delete_account": lambda db, a, p: accounts.delete_account(
+            db,
+            a,
+            account_id=accounts.create_account(
+                db, a, handle="tempuser", display_name="Temp", kind="person"
+            ).id,
+            by=p,
+        ),
+        # CLI recovery writes as owner with source `system` (test_human_auth_and_security.py).
+        "reset_owner": None,
         "set_prefs": lambda db, a, p: accounts.set_prefs(db, a, {"theme": "dark"}),
+        "set_timezone": lambda db, a, p: accounts.set_timezone(
+            db, a, account_id=a.account_id, timezone="America/New_York", by=p
+        ),
+        "seed_starter_workspace": lambda db, a, p: accounts.seed_starter_workspace(db, a),
         "update_account": lambda db, a, p: accounts.update_account(
             db,
             a,
@@ -1028,6 +1122,7 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         "make_task": lambda db, a, p: chat.make_task(db, a, _message(db, a).id),
         "mark_read": lambda db, a, p: chat.mark_read(db, a, _message(db, a).channel),
         "mark_all_read": lambda db, a, p: _message(db, a) and chat.mark_all_read(db, a),
+        "set_muted": lambda db, a, p: chat.set_muted(db, a, "general", muted=True),
     },
     "slate.service.chat_files": {
         "upload": lambda db, a, p: _chat_file(db, a),
@@ -1235,7 +1330,7 @@ def test_every_mutation_writes_an_event_with_its_actor(db, module, name, scenari
 def test_bootstrap_writes_events_attributed_to_the_new_account(db):
     account, _, _ = accounts.bootstrap(db, handle="alex", display_name="Alex")
     events = list(db.scalars(select(Event)))
-    assert len(events) == 4  # account, token, two seeded views
+    assert len(events) == 14  # account, token, two seeded views, starter workspace
     assert {e.actor_id for e in events} == {account.id}
 
 

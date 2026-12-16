@@ -57,6 +57,11 @@ export function hasWriteScope(me: Me | null): boolean {
   return (me.scopes ?? []).some((s) => s === 'write' || s === 'admin');
 }
 
+/** Sign-in token scopes for an invited person of `role` (mirrors src/slate/service/access.py grants_admin). */
+export function inviteTokenScopes(role: Role): ('write' | 'admin')[] {
+  return role === 'admin' || role === 'owner' ? ['write', 'admin'] : ['write'];
+}
+
 /** Whether an account is a workspace agent rather than a project guest agent or the system account
  * (mirrors src/slate/service/guests.py workspace_agent). */
 export function isWorkspaceAgent(account: Pick<Account, 'kind' | 'role' | 'handle'> | null | undefined): boolean {

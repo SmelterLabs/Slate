@@ -397,6 +397,11 @@ export class BoardLoad extends BoardViews {
     }
   }
 
+  /** Mark a card's comments read (`POST /items/{id}/read`), clearing its comment dot locally. */
+  markItemRead(id: string) {
+    this.#markRead(id);
+  }
+
   /** Opening a card clears its dot (`POST /items/{id}/read`; a no-op when nothing is new). */
   #markRead(id: string) {
     if (id in this.commentDots) delete this.commentDots[id];

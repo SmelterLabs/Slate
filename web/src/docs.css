@@ -23,7 +23,9 @@
   flex-direction: column;
   align-items: stretch;
   gap: 10px;
-  padding: var(--sp-4) var(--sp-4) var(--sp-2);
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: var(--sp-3) var(--sp-4) var(--sp-2);
 }
 .docs-side-head h2 {
   margin: 0;
@@ -1429,7 +1431,7 @@ textarea.doc-title {
 }
 
 /* --- narrow screens: the tree is the first screen, the page opens over it --- */
-@media (max-width: 1100px) {
+@media (max-width: 1024px) {
   .doc-page {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1630,7 +1632,7 @@ textarea.doc-title {
   padding: 12px 0;
   max-height: 78vh;
   overflow: auto;
-  font-size: 12.5px;
+  font-size: var(--fs-sub);
   line-height: 1.5;
   tab-size: 4;
 }
@@ -1653,7 +1655,7 @@ textarea.doc-title {
 }
 .file-table {
   border-collapse: collapse;
-  font-size: 12.5px;
+  font-size: var(--fs-sub);
   min-width: 100%;
 }
 .file-table th,
@@ -2278,7 +2280,7 @@ textarea.doc-title {
   display: grid;
   grid-template-columns: 1fr 1fr;
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: var(--fs-sub);
   line-height: 1.5;
   max-height: 78vh;
   overflow: auto;
@@ -2845,7 +2847,7 @@ textarea.doc-title {
   border-color: var(--accent);
   color: var(--text);
 }
-@media (max-width: 900px) {
+@media (max-width: 1024px) {
   .drawer-reading {
     grid-template-columns: 1fr;
   }

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Response
 from pydantic import TypeAdapter
@@ -31,14 +31,22 @@ def get_today(
         str | None,
         Query(description="Comma-separated item fields to return (id always); default all"),
     ] = None,
+    scope: Annotated[
+        Literal["mine", "all"],
+        Query(
+            description="mine (default): tasks assigned to you, unassigned tasks you created, "
+            "and tasks waiting on you; all: every visible workspace task due today or overdue"
+        ),
+    ] = "mine",
 ) -> Response:
-    """Open items across all sections: overdue, due by midnight workspace time, waiting on
-    the caller, and `asked` (an open Ask addressed to the caller, oldest first). The first
-    three are sorted by priority, then due. `fields=id` is the cheap way to count them (the
-    board's sidebar does that)."""
+    """Open items for the caller's Agenda: overdue, due by midnight workspace time, waiting on
+    the caller, and `asked` (an open Ask addressed to the caller, oldest first). Defaults to
+    `scope=mine` (assigned to you, or unassigned and created by you, plus waiting/asked); pass
+    `scope=all` for the whole visible workspace. The first three are sorted by priority, then
+    due. `fields=id` is the cheap way to count them (the board's sidebar does that)."""
     wanted = parse_fields(fields)
     token = item_cache.cache.begin(session)
-    view = today.today(session, auth.account.id, keys_only=True)
+    view = today.today(session, auth.account.id, keys_only=True, scope=scope)
     ids = [[row.id for row in view[g]] for g in GROUPS]
     if wanted is None:  # whole items, from the item cache
         groups = [

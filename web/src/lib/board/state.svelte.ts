@@ -209,6 +209,7 @@ export class BoardState {
 
   // The sidebar's counts, from one pass over the items per change (not one per list per
   // render: 50 lists x 20,000 items on every live event).
+  everythingScope = $state<'mine' | 'all'>('mine');
   #tallyKey = '';
   #open = new Map<string, number>();
   #overdue = 0;
@@ -217,7 +218,8 @@ export class BoardState {
   #tally() {
     void this.rev;
     const now = this.now;
-    const key = `${this.rev}|${now.getTime()}|${workspaceTimezone()}|${Object.keys(this.lists).length}|${[...this.referenceListIds()].join(',')}`;
+    const meId = this.me?.account.id ?? '';
+    const key = `${this.rev}|${now.getTime()}|${workspaceTimezone()}|${Object.keys(this.lists).length}|${[...this.referenceListIds()].join(',')}|${this.everythingScope}|${meId}`;
     if (key === this.#tallyKey) return;
     this.#tallyKey = key;
     const today = workspaceDay(now);
@@ -225,15 +227,24 @@ export class BoardState {
     const open = new Map<string, number>();
     let overdue = 0;
     let due = 0;
+    const personal = this.everythingScope === 'mine' && !!meId;
     for (const i of this.#plain.values()) {
       if (i.archived_at || !isOpen(i)) continue;
       const list = this.lists[i.list_id];
       if (list?.reference || i.later) continue;
       if (!i.parent_id) open.set(i.list_id, (open.get(i.list_id) ?? 0) + 1);
       if (isParked(i)) continue;
+      if (
+        personal &&
+        !i.assignees.some((a) => a.id === meId) &&
+        !(i.assignees.length === 0 && i.created_by === meId) &&
+        i.waiting_on_account_id !== meId
+      ) {
+        continue;
+      }
       if (i.due_at && (i.due_date_only ? dayOf(i.due_at) < today : i.due_at < nowIso)) overdue++;
-      // Everything's badge: open, in a live list, due by the end of today (workspace time). What waits
-      // on me is Needs you's count (My Work's tile, the pill, the title and the app icon), not this.
+      // Everything's badge: open, in a live list, due by the end of today (workspace time),
+      // scoped to the viewer's own work by default (or all workspace tasks when toggled to All).
       const live = list && !list.archived_at;
       if (live && i.due_at && dayOf(i.due_at) <= today) due++;
     }

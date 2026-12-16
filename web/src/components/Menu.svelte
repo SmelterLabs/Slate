@@ -10,8 +10,8 @@
 </script>
 
 <script lang="ts">
-  // A small ⋯ menu: a button and a popover of actions. Closes on pick, outside click or Esc.
-  import { popover } from '../lib/popover';
+  // A small ⋯ menu: a button and a portaled popover of actions. Closes on pick, outside click or Esc.
+  import { isPhoneViewport, placePopover, popover, portal } from '../lib/popover';
 
   let {
     label,
@@ -20,6 +20,17 @@
   }: { label: string; entries: MenuEntry[]; open?: boolean } = $props();
   let root: HTMLElement | undefined = $state();
   let trigger: HTMLButtonElement | undefined = $state();
+  let panel: HTMLElement | undefined = $state();
+  let pos = $state<{ top: number; left: number } | null>(null);
+  const waitingPos = $derived(open && !pos && !isPhoneViewport());
+
+  $effect(() => {
+    if (!open || !root || !panel) {
+      pos = null;
+      return;
+    }
+    pos = placePopover(root, panel, 'right');
+  });
 </script>
 
 <span class="menu" bind:this={root}>
@@ -36,7 +47,16 @@
     }}>⋯</button
   >
   {#if open}
-    <div class="menu-pop" role="menu" use:popover={{ close: () => (open = false), trigger, root, outside: 'click' }}>
+    <div
+      class="menu-pop floating"
+      role="menu"
+      bind:this={panel}
+      use:portal={true}
+      use:popover={{ close: () => (open = false), trigger, root, portal: true, outside: 'click' }}
+      style:top={pos ? `${pos.top}px` : undefined}
+      style:left={pos ? `${pos.left}px` : undefined}
+      style:visibility={waitingPos ? 'hidden' : undefined}
+    >
       {#each entries as entry (entry.label)}
         <button
           role="menuitem"

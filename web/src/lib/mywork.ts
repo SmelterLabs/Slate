@@ -13,7 +13,7 @@ export const BUCKETS: { key: Bucket; label: string }[] = [
   { key: 'today', label: 'Today' },
   { key: 'tomorrow', label: 'Tomorrow' },
   { key: 'week', label: 'Next 7 days' },
-  { key: 'later', label: 'Later' },
+  { key: 'later', label: 'Upcoming' },
   { key: 'none', label: 'No due date' },
 ];
 
@@ -59,7 +59,7 @@ export function myWork(items: Item[], meId: string, now: Date, referenceLists: R
   let openCount = 0;
   for (const it of items) {
     if (it.archived_at || referenceLists.has(it.list_id)) continue; // reference lists are not work
-    const mine = it.assignees.some((a) => a.id === meId);
+    const mine = it.assignees.some((a) => a.id === meId) || (it.assignees.length === 0 && it.created_by === meId);
     if (isOpen(it)) {
       if (it.later || isParked(it)) continue;
       if (mine) {

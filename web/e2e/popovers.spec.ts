@@ -75,7 +75,7 @@ test('portaled Move, Dock, Reminders, and Task actions menus inside centered Tas
   const actionsBtn = win.getByRole('button', { name: 'Task actions' });
   await actionsBtn.focus();
   await page.keyboard.press('Enter');
-  const menuPop = win.locator('.menu-pop');
+  const menuPop = page.locator('.menu-pop').last();
   await expect(menuPop).toBeVisible();
   const menuItems = menuPop.locator('[role="menuitem"]:not(:disabled)');
   await expect(menuItems.first()).toBeFocused();
@@ -230,4 +230,97 @@ test('CardMenu to MovePicker nested Escape closes MovePicker first, then CardMen
   await page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);
   await expect(trigger).toBeFocused();
+});
+
+test('Quiet Glass dark and light: popovers inside TaskModal render with foggy frosted glass', async ({ page }) => {
+  const tag = fresh();
+  const item = await api<{ id: string }>('POST', '/items', {
+    list_id: seed().listId,
+    title: `Glass popover audit ${tag}`,
+    body_md:
+      'Long underlying task description text that must stay blurred behind floating popovers so date, priority, status, assignee, watcher and action menus remain crisp and legible.',
+    due_at: '2030-01-15T17:00:00Z',
+  });
+
+  async function inspectFrosted(loc: Locator, minAlpha: number, label: string) {
+    await expect(loc, label).toBeVisible();
+    const styles = await loc.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      const m = /rgba?\(([^)]+)\)/.exec(cs.backgroundColor);
+      let alpha = 0;
+      if (m) {
+        const parts = m[1].split(/[\s,/]+/).filter(Boolean);
+        alpha = parts.length >= 4 ? Number(parts[3]) : 1;
+      }
+      const r = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return {
+        bg: cs.backgroundColor,
+        alpha,
+        backdropFilter: cs.backdropFilter,
+        boxShadow: cs.boxShadow,
+        onTop: !!hit && (el === hit || el.contains(hit)),
+      };
+    });
+    expect(styles.backdropFilter, `${label} backdropFilter`).toMatch(/blur\(/);
+    expect(styles.alpha, `${label} background alpha (${styles.bg})`).toBeGreaterThanOrEqual(minAlpha);
+    expect(styles.boxShadow, `${label} boxShadow`).not.toBe('none');
+    expect(styles.onTop, `${label} hit-test on top of underlying content`).toBe(true);
+  }
+
+  await signedIn(page, `/#/list/${seed().listId}?task=${item.id}`, { ready: true });
+  const win = page.getByRole('dialog', { name: `Task: Glass popover audit ${tag}` });
+  await expect(win).toBeVisible();
+
+  for (const scheme of ['dark', 'light'] as const) {
+    const minAlpha = scheme === 'dark' ? 0.65 : 0.75;
+    await page.evaluate((s) => {
+      document.documentElement.dataset.style = 'glass';
+      document.documentElement.dataset.theme = s;
+      document.documentElement.dataset.scheme = s;
+    }, scheme);
+
+    // .tw keeps backdrop-filter on ::before so Chromium does not strip blur from nested popovers.
+    const twLayers = await win.evaluate((el) => ({
+      self: getComputedStyle(el).backdropFilter,
+      before: getComputedStyle(el, '::before').backdropFilter,
+    }));
+    expect(twLayers.self, `${scheme} .tw self backdropFilter`).toBe('none');
+    expect(twLayers.before, `${scheme} .tw::before backdropFilter`).toMatch(/blur\(/);
+
+    // DatePicker (.datepick-pop) over description text
+    await win.getByRole('button', { name: /^Due:/ }).click();
+    await inspectFrosted(win.locator('.datepick-pop'), minAlpha, `${scheme} .datepick-pop`);
+    await page.keyboard.press('Escape');
+
+    // PriorityPicker (.prio-list)
+    await win.locator('.prio .value').click();
+    await inspectFrosted(win.locator('.prio-list'), minAlpha, `${scheme} .prio-list`);
+    await page.keyboard.press('Escape');
+
+    // StatusPicker (.status-menu)
+    await win.locator('.status .name').click();
+    await inspectFrosted(win.locator('.status-menu'), minAlpha, `${scheme} .status-menu`);
+    await page.keyboard.press('Escape');
+
+    // AssigneePicker (.picker-pop, portaled to body)
+    await win.getByRole('button', { name: '+ assign' }).click();
+    await inspectFrosted(page.locator('.assignee-picker-pop').last(), minAlpha, `${scheme} .picker-pop`);
+    await page.keyboard.press('Escape');
+
+    // WatchersPicker (.watch-pop)
+    await win.locator('[data-watchers]').click();
+    await inspectFrosted(win.locator('.watch-pop'), minAlpha, `${scheme} .watch-pop`);
+    await page.keyboard.press('Escape');
+
+    // Task actions Menu (.menu-pop, portaled to body)
+    await win.getByRole('button', { name: 'Task actions' }).click();
+    await inspectFrosted(page.locator('.menu-pop').last(), minAlpha, `${scheme} .menu-pop`);
+    await page.keyboard.press('Escape');
+
+    // Portaled Move Dropdown (.dd-panel.floating)
+    await win.getByRole('button', { name: 'Move to another list' }).click();
+    await inspectFrosted(page.locator('.dd-panel.floating').last(), minAlpha, `${scheme} .dd-panel.floating`);
+    await page.keyboard.press('Escape');
+  }
 });

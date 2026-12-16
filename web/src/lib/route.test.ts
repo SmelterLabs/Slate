@@ -26,10 +26,13 @@ describe('routes', () => {
     expect(parseRoute('#/list/L1?kiosk=1')).toEqual({ scope: { kind: 'list', id: 'L1' }, viewId: null });
   });
 
-  it('opens a list or section on its Channel tab', () => {
+  it('opens a list or section on its Chat or Docs tab', () => {
     expect(parseRoute('#/list/L1/chat')).toEqual({ scope: { kind: 'list', id: 'L1' }, viewId: null, chat: true });
     expect(parseRoute('#/section/S1/chat?thread=m1').chat).toBe(true);
+    expect(parseRoute('#/section/S1/docs')).toEqual({ scope: { kind: 'section', id: 'S1' }, viewId: null, docs: true });
+    expect(parseRoute('#/list/L1/docs')).toEqual({ scope: { kind: 'list', id: 'L1' }, viewId: null, docs: true });
     expect(parseRoute('#/list/L1/v/vw2').chat).toBeUndefined();
+    expect(parseRoute('#/list/L1/v/vw2').docs).toBeUndefined();
   });
 
   it('maps the old Today page to the Agenda view', () => {
@@ -55,7 +58,10 @@ describe('routes', () => {
     expect(pageOf('#/chat')).toBe('chat');
     expect(pageOf('#/chat/list:L1?thread=m1')).toBe('chat');
     expect(pageOf('#/everything')).toBeNull();
-    expect(pageOf('')).toBeNull();
+    expect(pageOf('')).toBe('home');
+    expect(pageOf('#')).toBe('home');
+    expect(pageOf('#/')).toBe('home');
+    expect(pageOf('#/rules')).toBe('rules');
   });
 
   it('an old automations link lands on Everything', () => {
@@ -81,8 +87,8 @@ describe('task hash helpers', () => {
   });
 
   it('adds, replaces, and removes ?task= without losing unrelated query parameters', () => {
-    expect(withTaskHash('', 'I1')).toBe('#/everything?task=I1');
-    expect(withTaskHash('#', 'I1')).toBe('#/everything?task=I1');
+    expect(withTaskHash('', 'I1')).toBe('#/home?task=I1');
+    expect(withTaskHash('#', 'I1')).toBe('#/home?task=I1');
     expect(withTaskHash('#/list/L1', 'I1')).toBe('#/list/L1?task=I1');
     expect(withTaskHash('#/archive?tab=trash', 'I1')).toBe('#/archive?tab=trash&task=I1');
     expect(withTaskHash('#/docs/D1?chat=general&thread=M1&kiosk=1', 'I1')).toBe(
@@ -107,10 +113,11 @@ describe('task hash helpers', () => {
 });
 
 describe('routeTitle', () => {
-  it('formats all ten top-level Page routes', () => {
+  it('formats all eleven top-level Page routes', () => {
     const pages: Page[] = [
       'home',
       'inbox',
+      'rules',
       'agents',
       'archive',
       'docs',
@@ -125,11 +132,12 @@ describe('routeTitle', () => {
     }
   });
 
-  it('formats scopes and scope chat tabs', () => {
+  it('formats scopes, scope chat tabs, and scope docs tabs', () => {
     expect(routeTitle({ page: null, scopeName: 'Everything' })).toBe('Everything');
     expect(routeTitle({ page: null, scopeName: 'Work' })).toBe('Work');
     expect(routeTitle({ page: null, scopeName: 'Home' })).toBe('Home');
     expect(routeTitle({ page: null, scopeName: 'Home', scopeChat: true })).toBe('#Home');
+    expect(routeTitle({ page: null, scopeName: 'Home', scopeDocs: true })).toBe('Home · Docs');
     expect(routeTitle({ page: null, scopeName: '' })).toBeNull();
   });
 

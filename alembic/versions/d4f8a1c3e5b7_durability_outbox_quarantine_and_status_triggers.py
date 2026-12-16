@@ -1,7 +1,7 @@
 """durability: action receipts, webhook outbox, poison events, and status triggers
 
 Revision ID: d4f8a1c3e5b7
-Revises: 7c1e5a2b9d40
+Revises: f1b2c3d4e5a6
 Create Date: 2026-12-16 19:05:00.000000
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "d4f8a1c3e5b7"
-down_revision: str | Sequence[str] | None = "7c1e5a2b9d40"
+down_revision: str | Sequence[str] | None = "f1b2c3d4e5a6"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

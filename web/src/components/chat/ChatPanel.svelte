@@ -18,6 +18,7 @@
     if (to && to !== chatPanel.channel) chatPanel.pick(to);
   });
   const current = $derived(chat.channel(chatPanel.channel));
+  const muted = $derived(chat.isMuted(chatPanel.channel));
   // The panel's own badge counts the other channels: the open one is read as you look.
   const elsewhere = $derived(chat.channels.filter((c) => c.key !== chatPanel.channel));
   const mentions = $derived(elsewhere.reduce((n, c) => n + c.mentions, 0));
@@ -71,7 +72,7 @@
     ></button>
   {/if}
   <header class="chat-panel-head">
-    <Dropdown title="Switch chat" cls="chat-panel-pick" bind:open={picking}>
+    <Dropdown float title="Switch chat" cls="chat-panel-pick" bind:open={picking}>
       {#snippet label()}
         <Icon name={channelIcon(current ?? { key: chatPanel.channel })} size={14} />
         <span class="chat-panel-name">{current?.name ?? 'Chat'}</span>
@@ -89,6 +90,16 @@
         {/each}
       </nav>
     </Dropdown>
+    <button
+      type="button"
+      class="icon mute-btn"
+      class:muted
+      data-mute-channel={chatPanel.channel}
+      aria-pressed={muted}
+      aria-label={muted ? `Unmute ${current?.name ?? 'chat'}` : `Mute ${current?.name ?? 'chat'}`}
+      title={muted ? 'Unmute channel notifications' : 'Mute channel notifications'}
+      onclick={() => void chat.toggleMute(chatPanel.channel)}
+    ><Icon name={muted ? 'bellOff' : 'bell'} size={15} /></button>
     <button
       class="icon"
       aria-label={chatPanel.expanded ? 'Compact chat' : 'Expand chat width'}

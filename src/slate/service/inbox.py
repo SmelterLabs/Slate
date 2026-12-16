@@ -453,7 +453,7 @@ def entries(
         state,
         unread_only=unread_only,
         now=now,
-        include_chat=for_climb or reason == "chat",
+        include_chat=reason == "chat",
     )
     if for_climb:
         q = q.where(
@@ -502,7 +502,7 @@ def entries(
             view = event_payload(ev)
             if display is not ev:
                 view["item_id"] = display.item_id
-            level = attention.event_level(session, ev, why)
+            level = attention.event_level(session, ev, why, account)
             out.append(
                 {"event": view, "reason": why, "read": read, "loudness": level, "_display": display}
             )
@@ -538,7 +538,7 @@ def entry_view(session: Session, account: Account, ev: Event, reason: str) -> di
         "event": view,
         "reason": reason,
         "read": read,
-        "loudness": attention.event_level(session, ev, reason),
+        "loudness": attention.event_level(session, ev, reason, account),
         "_display": display,
     }
     _attach_items(session, [out])

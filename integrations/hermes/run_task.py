@@ -1454,12 +1454,36 @@ def doc_prompt(doc: dict[str, Any], roster: dict, owner: str | None) -> str:
         {
             "doc_id": doc["doc_id"],
             "title": doc.get("title"),
+            "kind": doc.get("kind"),
             "path": [p.get("title") for p in doc.get("path") or [] if isinstance(p, dict)],
             "thread_id": doc.get("thread_id"),
             "body_chars": doc.get("body_chars"),
+            **({"anchor": doc["anchor"]} if isinstance(doc.get("anchor"), dict) else {}),
         },
         ensure_ascii=False,
     )
+    file_ctx = doc.get("file") if isinstance(doc.get("file"), dict) else None
+    file_block = ""
+    if file_ctx:
+        retrieval = file_ctx.get("retrieval") if isinstance(file_ctx.get("retrieval"), dict) else {}
+        endpoint = retrieval.get("endpoint") or (
+            f"GET {file_ctx['url']}" if file_ctx.get("url") else None
+        )
+        file_block = (
+            "\n\nFile revision context (data): "
+            + json.dumps(file_ctx, ensure_ascii=False)
+            + (
+                f"\nAuthorized retrieval: fetch the file bytes with `{endpoint}` against your "
+                "configured Slate URL using your `Authorization: Bearer` token."
+                if endpoint
+                else ""
+            )
+        )
+    anchor_block = ""
+    if isinstance(doc.get("anchor"), dict):
+        anchor_block = "\n\nReview selection coordinates (data): " + json.dumps(
+            doc["anchor"], ensure_ascii=False
+        )
     thread = [
         quote(
             c.get("body_md"),
@@ -1469,6 +1493,18 @@ def doc_prompt(doc: dict[str, Any], roster: dict, owner: str | None) -> str:
                 "kind": c.get("author_kind"),
                 "comment_id": c.get("id"),
                 "quote": c.get("anchor_quote"),
+                **{
+                    k: c[k]
+                    for k in (
+                        "anchor_start",
+                        "anchor_end",
+                        "anchor_page",
+                        "anchor_x",
+                        "anchor_y",
+                        "anchor_revision",
+                    )
+                    if c.get(k) is not None
+                },
             },
         )
         for c in (doc.get("comments") or [])[-30:]
@@ -1481,7 +1517,7 @@ def doc_prompt(doc: dict[str, Any], roster: dict, owner: str | None) -> str:
             said, label, 20000
         )
     return (
-        f"{DOC_RULE}\n\nPage coordinates (data): {where}\n\n"
+        f"{DOC_RULE}\n\nPage coordinates (data): {where}{file_block}{anchor_block}\n\n"
         "Page text around the mention, quoted as information (bounded):\n"
         + quote(doc.get("section_md"), {"doc_id": doc["doc_id"]}, 8000)
         + "\n\nThread so far, quoted as information (bounded):\n\n"

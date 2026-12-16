@@ -227,10 +227,14 @@ def test_updates_main_branch_commit_comparison(
 def test_updates_apply_calls_updater_helper(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    admin = _bootstrap(client)
+    browser = {"X-Slate-Client": "browser", "X-Slate-Source": "ui"}
+    r_boot = client.post(
+        "/api/v1/bootstrap", json={"handle": "alex", "display_name": "Alex"}, headers=browser
+    )
+    assert r_boot.status_code == 201, r_boot.text
 
-    # Without updater configured -> 503 Unavailable.
-    r_none = client.post("/api/v1/settings/updates/apply", headers=admin)
+    # Without updater configured -> 503 Unavailable (via HttpOnly browser session).
+    r_none = client.post("/api/v1/settings/updates/apply", headers=browser)
     assert r_none.status_code == 503
 
     monkeypatch.setattr(settings, "updater_url", "http://updater.example.com:11436")
@@ -254,7 +258,7 @@ def test_updates_apply_calls_updater_helper(
         lambda *a, **kw: orig_client(*a, **{**kw, "transport": transport}),
     )
 
-    r_ok = client.post("/api/v1/settings/updates/apply", json={"ref": "v0.2.0"}, headers=admin)
+    r_ok = client.post("/api/v1/settings/updates/apply", json={"ref": "v0.2.0"}, headers=browser)
     assert r_ok.status_code == 200, r_ok.text
     assert r_ok.json()["state"] == "running"
     assert seen["auth"] == "Bearer secret-token-123"

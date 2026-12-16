@@ -77,9 +77,9 @@ export class BoardStream extends BoardLoad {
     if (secret !== null) {
       // An invitation link (or its secret) pasted into the token box: the installed app has no
       // address bar, so this is how a guest signs it in. Cookie session, like the invite screen.
-      const result = await api<{ section_id: string }>('POST', '/invitations/accept', { secret }, null);
+      const result = await api<{ section_id?: string | null }>('POST', '/invitations/accept', { secret }, null);
       withStorage((storage) => storage.setItem(TOKEN_KEY, COOKIE_SESSION)); // marker only; the credential is HttpOnly
-      location.hash = `#/section/${result.section_id}`;
+      location.hash = result.section_id ? `#/section/${result.section_id}` : '#/home';
       location.reload();
       return;
     }
@@ -88,6 +88,15 @@ export class BoardStream extends BoardLoad {
     withStorage((storage) => storage.setItem(TOKEN_KEY, token));
     this.token = token;
     this.me = me; // App starts the board once it sees the token
+  }
+
+  /** Enter the board using the HttpOnly `slate_session` cookie (no secret in localStorage). */
+  async adoptCookieSession(me?: Me): Promise<void> {
+    const resolved = me ?? (await api<Me>('GET', '/me', undefined, COOKIE_SESSION));
+    setWorkspaceTimezone(resolved.timezone);
+    withStorage((storage) => storage.setItem(TOKEN_KEY, COOKIE_SESSION));
+    this.token = COOKIE_SESSION;
+    this.me = resolved;
   }
 
   async logout() {
@@ -306,7 +315,8 @@ export class BoardStream extends BoardLoad {
     // One stream at a time: a source left open here would keep delivering events twice.
     this.#clearWatchdog();
     this.#source?.close();
-    const source = new EventSource(`/api/v1/events/stream?${params}`);
+    const qs = params.toString();
+    const source = new EventSource(qs ? `/api/v1/events/stream?${qs}` : '/api/v1/events/stream');
     this.#source = source;
     return new Promise<boolean>((resolve) => {
       let settled = false;

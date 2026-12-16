@@ -15,6 +15,16 @@ from slate.db import Base, engine
 
 target_metadata = Base.metadata
 
+_FTS_PREFIXES = tuple(f"{fts}" for fts, _ in models.FTS_INDEXES.values())
+
+
+def _include_object(_obj, name, type_, _reflected, _compare_to) -> bool:
+    return not (
+        type_ == "table"
+        and name
+        and any(name == p or name.startswith(f"{p}_") for p in _FTS_PREFIXES)
+    )
+
 
 @contextlib.contextmanager
 def _migrator_lock() -> Iterator[None]:
@@ -79,6 +89,7 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         render_as_batch=True,
+        include_object=_include_object,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -92,10 +103,10 @@ def run_migrations_online() -> None:
         # database with data. SQLite's own procedure for this is: keys off, rebuild, check, keys on.
         # The pragma is ignored inside a transaction, so it goes first, before anything begins.
         connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        connection.exec_driver_sql("PRAGMA legacy_alter_table=ON")
         connection.commit()  # ends the transaction SQLAlchemy opened for the pragma
         refuse_unknown_revision(connection)
         connection.commit()
-
         # Run every migration step AND post-migration PRAGMA foreign_key_check inside one explicit
         # SQLite IMMEDIATE transaction with pysqlite autocommit disabled so DDL never auto-commits
         # partway through. Any migration error or broken FK rolls back the entire upgrade cleanly.
@@ -108,10 +119,12 @@ def run_migrations_online() -> None:
                 connection=connection,
                 target_metadata=target_metadata,
                 render_as_batch=True,  # SQLite needs batch mode for ALTER
+                include_object=_include_object,
                 transactional_ddl=False,
             )
             with context.begin_transaction():
                 context.run_migrations()
+                models.ensure_fts_sync(connection)
             broken = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
             if broken:
                 raise RuntimeError(
@@ -125,6 +138,7 @@ def run_migrations_online() -> None:
             raise
         finally:
             dbapi_conn.isolation_level = prev_isolation
+            connection.exec_driver_sql("PRAGMA legacy_alter_table=OFF")
             connection.exec_driver_sql("PRAGMA foreign_keys=ON")
 
 

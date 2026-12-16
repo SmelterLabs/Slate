@@ -12,6 +12,8 @@ describe('filter fields', () => {
     expect(describeRule({ field: 'due', cmp: 'next_n_days', value: 3 }, ctx)).toBe('Due date is in the next 3 days');
     expect(describeRule({ field: 'status', cmp: 'is_not', value: ['st_done'] }, ctx)).toBe('Status is not Done');
     expect(describeRule({ field: 'assignee', cmp: 'is', value: ['me', 'agent'] }, ctx)).toBe('Assignee is me (current viewer) or @agent');
+    expect(describeRule({ field: 'created_by', cmp: 'is', value: 'me' }, ctx)).toBe('Created by is me (current viewer)');
+    expect(describeRule({ field: 'created_by', cmp: 'is_not', value: ['agent'] }, ctx)).toBe('Created by is not @agent');
     expect(describeRule({ field: 'status_kind', cmp: 'is', value: ['open', 'active'] }, ctx)).toBe('Status kind is Open or Active');
     expect(
       describeRule(

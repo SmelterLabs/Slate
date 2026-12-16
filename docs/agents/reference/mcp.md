@@ -81,6 +81,7 @@ Channels for general, a list, a section or an agent, with threads and mentions.
 | `task` | `write` | `list_id`, `title`, `due_at`, `priority`, `status`, `assignees`, `tags`, `id`\* | `POST /messages/{message_id}/task` | turn a message into one task (in the channel's list unless list_id) |
 | `read` | `write` | `through`, `message_ids`, `channel`\* | `POST /channels/{key}/read` | mark a channel read up to through (default its newest message) |
 | `read_all` | `write` | — | `POST /channels/read-all` | mark every channel read |
+| `mute` | `write` | `muted`\*, `channel`\* | `PUT /channels/{key}/mute` | mute or unmute a channel for yourself (direct @mentions still alert) |
 
 ## `slate_checklist`
 
@@ -218,8 +219,8 @@ People and agents. `me` says who you are; the other actions need an admin token.
 | `me` | `read` | — | `GET /me` | who this token is, and its scopes |
 | `list` | `admin` | — | `GET /accounts` | all accounts (admin) |
 | `create` | `admin` | `handle`\*, `display_name`\*, `kind`\*, `role`, `wake`, `initial_shares` | `POST /accounts` | a person or agent account (admin) |
-| `create_token` | `admin` | `scopes`\*, `label`, `limit`, `account_id`\* | `POST /accounts/{account_id}/tokens` | issue a token; its plaintext is shown only in this result (admin) |
-| `update` | `admin` | `display_name`, `disabled`, `wake`, `account_id`\* | `PATCH /accounts/{account_id}` | rename an account, or disable it (`disabled: true` stops its tokens at once) (admin) |
+| `create_token` | `admin` | `scopes`\*, `label`, `limit`, `expires_at`, `account_id`\* | `POST /accounts/{account_id}/tokens` | issue a token; its plaintext is shown only in this result (admin) |
+| `update` | `admin` | `display_name`, `disabled`, `wake`, `timezone`, `account_id`\* | `PATCH /accounts/{account_id}` | rename an account, or disable it (`disabled: true` stops its tokens at once) (admin) |
 | `tokens` | `read` | `include_revoked`, `account_id`\* | `GET /accounts/{account_id}/tokens` | an account's tokens with last use, never the secret (admin, or your own) |
 | `usage` | `read` | `days`, `account_id`\* | `GET /accounts/{account_id}/usage` | events per day by source, busiest event types, requests per token (admin, or yours) |
 | `revoke_token` | `read` | `token_id`\* | `DELETE /tokens/{token_id}` | revoke a token at once (admin, or your own token) |
@@ -251,7 +252,7 @@ Take a task, keep the lease while you work, and finish it.
 | `doc_reconcile` | `write` | `run_id`\*, `state`\*, `evidence`\*, `doc_id`\*, `thread_id` | `POST /work/doc/reconcile` | confirm remote doc-turn termination with run proof and actual runtime evidence |
 | `next` | `write` | `kinds`, `run_id`, `claim_id`, `lease_seconds`, `pool`, `list_id`, `section_id`, `tag`, `item_id`, `channel`, `thread_id`, `doc_id`, `note`, `context`, `wait` | `POST /work/next` | take your next task: the best open one assigned to you or waiting on you (pool: also unassigned ones) that is not blocked, not held by another agent and not waiting on a person; priority order, then due date. It is yours for lease_seconds; item is null when none is free (wait: long-poll for one) |
 | `heartbeat` | `write` | `run_id`, `lease_seconds`, `note`, `progress`, `url`, `thread`, `seen`, `item_id`\* | `POST /work/{item_id}/heartbeat` | keep holding the task (the lease runs lease_seconds from now); note/progress update the badge. The answer carries messages (Asks sent to you since the take: read them, then heartbeat with seen: [ids]) and stop (someone asked you to stop: finish answered, saying where you stopped). An error saying you do not hold it means stop: another agent has it |
-| `activity` | `write` | `run_id`, `lines`\*, `item_id`\* | `POST /work/{item_id}/activity` | say what you are doing on a task you hold, as it happens (lines: short strings); shown live in the task window, never stored |
+| `activity` | `write` | `run_id`, `lines`\*, `ephemeral`, `item_id`\* | `POST /work/{item_id}/activity` | say what you are doing on a task you hold, as it happens (lines: short strings); up to 400 lines are buffered in memory and persisted as the run log with your finish comment unless ephemeral is true (no event row is written) |
 | `finish` | `write` | `run_id`, `outcome`\*, `note`, `progress`, `status`, `hand_to`, `waiting_on`, `question`, `options`, `questions`, `url`, `reply`, `thread`, `seen`, `item_id`\* | `POST /work/{item_id}/finish` | report back (run_id from next's lease). outcome is done, review, later, ask (questions a person must answer or decide), answered (reply), failed (note: what broke), blocked or release. reply is your comment. status says where the card stands in one line (required with review of finished work, which carries no questions). A question written only in your reply is not shown to anyone as a question. Take the next task with next, in its own call |
 | `held` | `read` | — | `GET /work` | the tasks you hold now and when each lease runs out |
 | `attempts` | `read` | — | `GET /work/attempts` | every active or quarantined attempt you hold across tasks, chat turns and doc turns (with run_digest proof) |
@@ -277,6 +278,7 @@ Markdown pages and files in a list or section, with history.
 | `diff` | `read` | `from_version`\*, `to_version`, `id`\* | `GET /docs/{doc_id}/diff` | unified diff of the body between two versions (default to: the current text) |
 | `restore` | `write` | `id`\*, `version_no`\* | `POST /docs/{doc_id}/versions/{version_no}/restore` | put an older version's title and body back (as a new version) |
 | `create_task` | `write` | `body_md`, `body_note`, `status`, `priority`, `start_at`, `due_at`, `waiting_on_account_id`, `acceptance_md`, `position`, `kind`, `external_ref`, `assignees`, `tags`, `title`\*, `list_id`, `replace`, `occurrence`, `base_revision`, `id`\* | `POST /docs/{doc_id}/tasks` | file one task from the page: replace names the text that becomes its live card (else the card is added at the end); the task links back. Slate rule: create makes exactly one item; use split for subtasks. |
+| `ask_again` | `write` | `handle`\*, `note`, `id`\* | `POST /docs/{doc_id}/ask-again` | explicitly re-ask a handle already mentioned in the doc body without editing the text |
 | `attach` | `write` | `filename`\*, `content_base64`\*, `content_type`, `id`\* | `POST /docs/{doc_id}/files/base64` | upload an image or file into the page; paste the returned markdown into the body |
 | `remove_file` | `write` | `file_id`\* | `DELETE /doc-files/{file_id}` | remove an uploaded file |
 | `upload` | `write` | `filename`\*, `content_base64`\*, `content_type`, `note`\*, `id`\* | `POST /docs/{doc_id}/revisions/base64` | the next revision of a file doc (a PDF, spreadsheet, photo); the previous revision stays, superseded; note says what changed and is required |

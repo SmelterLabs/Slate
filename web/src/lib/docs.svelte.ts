@@ -7,6 +7,7 @@ import { authHeaders } from './api';
 // Pure helpers are in docs.ts.
 
 import { api, ApiError, get, patch, post } from './api';
+import { DOC_TURN_EVENTS, applyTurnEvent, dismissTurn as dropTurn, type AgentTurn } from './chat';
 import type { Anchor, Doc, DocComment, DocDiff, DocEvent, DocFile, DocRevision, DocSummary, DocTemplate, DocVersion, Drawer, Place, RevisionCompare, SectionDocuments } from './docs';
 import { withStorage } from './storage';
 import { board } from './store.svelte';
@@ -56,6 +57,9 @@ class Docs {
   saveFailed = $state(false);
   /** The thread to show and scroll to (from a pin, a `?comment=` link or a push). */
   focusComment = $state<string | null>(null);
+  /** Per-doc agent turns ("My Agent is working…", unable, expired, unsupported). */
+  turns = $state<Record<string, AgentTurn[]>>({});
+  #turnSeq = 0;
   #activityTimer: ReturnType<typeof setTimeout> | undefined;
   #saved: Text | null = null;
   #saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -157,6 +161,7 @@ class Docs {
     this.pendingAnchor = null;
     this.pendingRevision = null;
     this.focusComment = null;
+    this.turns = {};
     this.loaded = false;
     this.loading = false;
     this.missing = false;
@@ -226,9 +231,10 @@ class Docs {
     this.draft = null;
     this.#saved = null;
     try {
+      const seq = this.#turnSeq;
       const d = await get<Doc>(`/docs/${encodeURIComponent(id)}`);
       if (generation !== this.#openGeneration) return;
-      this.#show(d, true);
+      this.#show(d, true, seq === this.#turnSeq);
       this.saveFailed = false;
       this.#recover(d);
       void this.loadActivity(id);
@@ -273,9 +279,12 @@ class Docs {
   }
 
   /** Show `d` as the open page; the draft follows unless it holds unsaved edits. */
-  #show(d: Doc, replace = false) {
+  #show(d: Doc, replace = false, seedTurns = false) {
     const keep = !replace && this.current?.id === d.id && this.dirty;
     this.current = d;
+    if (seedTurns && d.agent_turns) {
+      this.turns[d.id] = d.agent_turns;
+    }
     if (!keep) {
       this.#saved = textOf(d);
       this.draft = textOf(d);
@@ -355,6 +364,10 @@ class Docs {
   }
 
   #onEvent(ev: SlateEvent) {
+    if ((DOC_TURN_EVENTS as readonly string[]).includes(ev.type)) {
+      this.applyTurn(ev);
+      return;
+    }
     if (ev.type.startsWith('doc.')) {
       clearTimeout(this.#listTimer);
       this.#listTimer = setTimeout(() => void this.load(), 150);
@@ -553,7 +566,10 @@ class Docs {
   }
 
   /** File a task from the page; `replace` (with its occurrence) becomes the task's card. */
-  async createTask(id: string, body: { title: string; list_id?: string | null; replace?: string; occurrence?: number }): Promise<Item | null> {
+  async createTask(
+    id: string,
+    body: { title: string; body_md?: string; list_id?: string | null; replace?: string; occurrence?: number },
+  ): Promise<Item | null> {
     const epoch = this.#epoch;
     await this.flush();
     if (epoch !== this.#epoch) return null;
@@ -748,6 +764,55 @@ class Docs {
       this.#files.set(fileId, p);
     }
     return p;
+  }
+
+  /** Apply one `doc.mentioned_agent` / `doc.agent_turn` event into `turns[docId]`. */
+  applyTurn(ev: SlateEvent) {
+    const after = (ev.after ?? {}) as { doc_id?: string };
+    const docId = after.doc_id ?? ev.subject_id;
+    if (!docId) return;
+    this.#turnSeq++;
+    const next = applyTurnEvent(this.turns[docId] ?? [], ev);
+    if (next !== this.turns[docId]) this.turns[docId] = next;
+  }
+
+  /** Clear an agent's expired doc turn (`POST /work/doc/clear`). */
+  async clearTurn(docId: string, threadId: string | null, agentId: string): Promise<boolean> {
+    try {
+      await post('/work/doc/clear', { doc_id: docId, thread_id: threadId, agent_id: agentId });
+      return true;
+    } catch (e) {
+      board.flash(e instanceof Error ? e.message : String(e));
+      return false;
+    }
+  }
+
+  /** Dismiss a local `unable` or `unsupported` doc turn notice. */
+  dismissTurn(docId: string, threadId: string | null, agentId: string) {
+    const cur = this.turns[docId];
+    if (!cur?.length) return;
+    const next = dropTurn(cur, agentId, threadId);
+    if (next !== cur) this.turns[docId] = next;
+  }
+
+  /** Retry an agent's failed or expired doc turn by clearing if expired and re-asking in the thread. */
+  async retryTurn(
+    docId: string,
+    threadId: string | null,
+    agent: { id: string; handle: string },
+    expired: boolean,
+  ): Promise<boolean> {
+    if (expired) {
+      const ok = await this.clearTurn(docId, threadId, agent.id);
+      if (!ok) return false;
+    } else {
+      this.dismissTurn(docId, threadId, agent.id);
+    }
+    const c = await this.comment(docId, `@${agent.handle} Please try again.`, {
+      parent_id: threadId ?? undefined,
+      assignee: agent.handle,
+    });
+    return !!c;
   }
 
   /** Server search over titles and bodies (the palette's doc hits). */

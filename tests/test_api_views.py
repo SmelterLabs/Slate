@@ -353,3 +353,134 @@ def test_the_table_layout_is_kept(client, alex, todo):
     assert made.status_code == 201, made.text
     got = client.get(f"{API}/views/{made.json()['id']}", headers=alex).json()
     assert got["config"]["layout"] == "table"
+
+
+def test_private_vs_shared_views_ownership_and_can_edit(client, alex, todo, make_account):
+    _, member_h = make_account("member", kind="person", scopes=("read", "write"))
+    _, reader_h = make_account("reader", kind="person", scopes=("read",))
+
+    # Member creates an explicit private view and an explicit shared view.
+    priv = client.post(
+        f"{API}/views",
+        json={
+            "name": "My private board",
+            "scope_kind": "list",
+            "scope_id": todo["id"],
+            "config": BOARD,
+            "shared": False,
+        },
+        headers=member_h,
+    )
+    assert priv.status_code == 201, priv.text
+    priv_v = priv.json()
+    assert priv_v["shared"] is False
+    assert priv_v["can_edit"] is True
+
+    shared = client.post(
+        f"{API}/views",
+        json={
+            "name": "Team board",
+            "scope_kind": "list",
+            "scope_id": todo["id"],
+            "config": BOARD,
+            "shared": True,
+        },
+        headers=member_h,
+    )
+    assert shared.status_code == 201, shared.text
+    shared_v = shared.json()
+    assert shared_v["shared"] is True
+    assert shared_v["can_edit"] is True
+
+    # Even an admin cannot see another user's private view, but sees and can edit the shared one.
+    alex_views = {v["id"]: v for v in client.get(f"{API}/views", headers=alex).json()}
+    assert priv_v["id"] not in alex_views
+    assert shared_v["id"] in alex_views and alex_views[shared_v["id"]]["can_edit"] is True
+
+    # Another member (read-only token) sees the shared view with can_edit=False.
+    reader_views = {v["id"]: v for v in client.get(f"{API}/views", headers=reader_h).json()}
+    assert priv_v["id"] not in reader_views
+    assert shared_v["id"] in reader_views and reader_views[shared_v["id"]]["can_edit"] is False
+
+    # A second write-capable member sees the shared view with can_edit=False and cannot modify it.
+    _, other_h = make_account("other", kind="person", scopes=("read", "write"))
+    other_views = {v["id"]: v for v in client.get(f"{API}/views", headers=other_h).json()}
+    assert other_views[shared_v["id"]]["can_edit"] is False
+    assert other_views["vwagenda0001"]["can_edit"] is False
+    assert (
+        client.patch(
+            f"{API}/views/{shared_v['id']}", json={"name": "Hijack"}, headers=other_h
+        ).status_code
+        == 403
+    )
+    assert client.post(f"{API}/views/{shared_v['id']}/archive", headers=other_h).status_code == 403
+
+    # Owner can toggle private <-> shared; landing views cannot be made private.
+    toggled = client.patch(f"{API}/views/{priv_v['id']}", json={"shared": True}, headers=member_h)
+    assert toggled.status_code == 200 and toggled.json()["shared"] is True
+    assert client.get(f"{API}/views/{priv_v['id']}", headers=alex).status_code == 200
+    assert (
+        client.patch(f"{API}/views/vwagenda0001", json={"shared": False}, headers=alex).status_code
+        == 422
+    )
+
+
+def test_today_defaults_to_personal_agenda_and_supports_workspace_scope(
+    client, alex, todo, make_account
+):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from slate.settings import settings
+
+    _, other_h = make_account("other", kind="person", scopes=("read", "write"))
+    today_iso = datetime.now(ZoneInfo(settings.timezone)).date().isoformat()
+
+    # Seeded Agenda view filters to assigned-to-me OR unassigned-created-by-me OR waiting-on-me.
+    agenda = client.get(f"{API}/views/vwagenda0001", headers=alex).json()
+    assert agenda["config"]["filter"]["op"] == "or"
+    assert len(agenda["config"]["filter"]["rules"]) == 3
+
+    assigned_to_me = _item(
+        client, alex, todo, "Mine assigned", due_at=today_iso, assignees=["alex"]
+    )
+    created_unassigned = _item(client, alex, todo, "Mine unassigned", due_at=today_iso)
+    others_assigned = _item(
+        client, alex, todo, "Assigned to other", due_at=today_iso, assignees=["other"]
+    )
+    others_unassigned = client.post(
+        f"{API}/items",
+        json={"list_id": todo["id"], "title": "Other unassigned", "due_at": today_iso},
+        headers=other_h,
+    ).json()
+    waiting_on_me = _item(
+        client,
+        alex,
+        todo,
+        "Waiting on me",
+        assignees=["other"],
+    )
+    r = client.patch(
+        f"{API}/items/{waiting_on_me['id']}",
+        json={"waiting_on_account_id": "alex"},
+        headers=alex,
+    )
+    assert r.status_code == 200, r.text
+
+    # Default GET /today (scope=mine) returns only personal tasks + waiting on me.
+    mine = client.get(f"{API}/today", headers=alex).json()
+    mine_ids = {i["id"] for g in ("overdue", "today", "waiting") for i in mine[g]}
+    assert mine_ids == {assigned_to_me["id"], created_unassigned["id"], waiting_on_me["id"]}
+    assert others_assigned["id"] not in mine_ids
+    assert others_unassigned["id"] not in mine_ids
+
+    # Workspace-wide toggle (scope=all) includes everyone's visible due-today tasks.
+    workspace = client.get(f"{API}/today", params={"scope": "all"}, headers=alex).json()
+    all_ids = {i["id"] for g in ("overdue", "today", "waiting") for i in workspace[g]}
+    assert all_ids == {
+        assigned_to_me["id"],
+        created_unassigned["id"],
+        others_assigned["id"],
+        others_unassigned["id"],
+        waiting_on_me["id"],
+    }

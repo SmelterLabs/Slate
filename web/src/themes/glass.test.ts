@@ -25,7 +25,7 @@ const tokens = {
   dark: { ...block(classic, ':root {'), ...block(palettes.dark, "[data-scheme='dark']") },
   light: {
     ...block(classic, ':root {'),
-    ...block(classic, ":root[data-theme='light']"),
+    ...block(classic, ":root[data-scheme='light']"),
     ...block(palettes.light, "[data-scheme='light']"),
   },
 };
@@ -92,6 +92,84 @@ describe('Quiet glass shape sheet', () => {
         expect(m[1].trim()).toMatch(/^:root\[data-style='glass'\]\[data-scheme='(dark|light)'\]$/);
     }
   });
+
+  it('uses a fixed ambient backdrop layer instead of background-attachment: fixed and defines semantic surface tokens', () => {
+    expect(shape).not.toMatch(/background-attachment\s*:\s*fixed/i);
+    expect(shape).toMatch(/:root\[data-style='glass'\]::before\s*\{[\s\S]*?position:\s*fixed;[\s\S]*?z-index:\s*-1;/);
+    const rootGlass = block(shape, ":root[data-style='glass'] {");
+    for (const token of ['--surface-card', '--surface-panel', '--surface-float', '--surface-float-blur', '--border-card']) {
+      expect(rootGlass[token], token).toBeTruthy();
+    }
+  });
+
+  it('preserves visible keyboard focus indicators on selects and text inputs (WCAG 2.4.7)', () => {
+    expect(shape).toMatch(/select:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\)/);
+    expect(shape).toMatch(/textarea,\s*\[contenteditable='true'\]\):focus-visible\s*\{[^}]*box-shadow:\s*inset 0 0 0 2px var\(--accent\)/);
+    expect(shape).toMatch(/\.docs-search\):focus-within\s*\{[^}]*box-shadow:\s*inset 0 0 0 2px var\(--accent\)/);
+  });
+
+  it('shares the bundled Inter Variable font and feature settings with Classic, with design.css imported first', () => {
+    const main = read('../main.ts');
+    const cssImports = [...main.matchAll(/^import '\.\/([\w-]+\.css)';/gm)].map((m) => m[1]);
+    expect(cssImports[0]).toBe('design.css');
+    expect(classic).toContain("'Inter Variable'");
+    expect(classic).not.toContain("'Inter var'");
+    expect(classic).toContain("font-feature-settings: 'cv11', 'ss01'");
+    expect(shape).toContain("font-feature-settings: 'cv11', 'ss01'");
+  });
+
+  it('applies frosted glass to every floating menu, picker and popover', () => {
+    const floatRule = shape.match(/:root\[data-style='glass'\]\s+body\s+:is\(([^)]+)\)\s*\{([^}]+)\}/);
+    expect(floatRule, 'floating frosted rule').not.toBeNull();
+    const selectors = new Set(floatRule![1].split(',').map((s) => s.trim()));
+    const body = floatRule![2];
+    expect(body).toContain('background: var(--glass-float)');
+    expect(body).toContain('backdrop-filter: var(--g-blur)');
+
+    for (const sel of [
+      '.menu-pop',
+      '.dd-panel',
+      '.datepick-pop',
+      '.prio-list',
+      '.status-menu',
+      '.picker-pop',
+      '.watch-pop',
+      '.suggest',
+      '.mentions',
+      '.react-pop',
+      '.palette',
+      '.sheet',
+      '.settings',
+      '.picker',
+      '.chat-dialog',
+      '.chat-pick',
+      '.chat-react-pop',
+      '.nb-pop',
+      '.slash-menu',
+      '.doc-linkform',
+      '.doc-newtask',
+      '.icon-grid',
+      '.doc-bubble',
+      '.bulk-bar',
+      '.chat-panel',
+      '.upd-modal',
+      '.ai-receipt',
+      '.ptr',
+    ]) {
+      expect(selectors.has(sel), `missing floating selector ${sel}`).toBe(true);
+    }
+  });
+
+  it('paints the task window frost on .tw::before so nested popovers keep backdrop-filter in Chromium', () => {
+    const tw = shape.match(/:root\[data-style='glass'\]\s+\.tw\s*\{([^}]+)\}/);
+    const before = shape.match(/:root\[data-style='glass'\]\s+\.tw::before\s*\{([^}]+)\}/);
+    expect(tw, '.tw rule').not.toBeNull();
+    expect(before, '.tw::before rule').not.toBeNull();
+    expect(tw![1]).toContain('isolation: isolate');
+    expect(tw![1]).not.toContain('backdrop-filter');
+    expect(before![1]).toContain('background: var(--glass-window)');
+    expect(before![1]).toContain('backdrop-filter: var(--g-window-blur)');
+  });
 });
 
 describe('Quiet glass palettes', () => {
@@ -143,6 +221,7 @@ describe('Quiet glass palettes', () => {
       ['menu', ['--glass-float']],
       ['menu over a card', ['--glass-card', '--glass-float']],
       ['menu over a selected card', ['--glass-card', '--glass-selected', '--glass-float']],
+      ['menu over task window', ['--glass-window', '--glass-float']],
       ['menu, hovered item', ['--glass-float', '--glass-wash-hover']],
       ['task window', ['--glass-window']],
       ['task window over a card', ['--glass-card', '--glass-window']],
@@ -183,6 +262,7 @@ describe('Quiet glass palettes', () => {
     it(`${scheme}: task window stays frosted, denser than menus, readable over tinted cards, and distinct from activity`, () => {
       const floatA = c('--glass-float')[3];
       const win = c('--glass-window');
+      expect(floatA).toBeGreaterThanOrEqual(scheme === 'dark' ? 0.65 : 0.75);
       expect(win[3]).toBeGreaterThan(floatA);
       expect(win[3]).toBeLessThan(0.9);
 

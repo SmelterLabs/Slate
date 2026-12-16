@@ -1,6 +1,7 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { workspaceFormatter } from '../../lib/timezone';
-  import { inbox, groupEntries, type InboxEntry } from '../../lib/inbox.svelte';
+  import { inbox, groupEntries, isActivityEntry, type InboxEntry } from '../../lib/inbox.svelte';
   import { verb } from '../../lib/history';
   import { BUCKETS, myWork, type Bucket } from '../../lib/mywork';
   import { ago } from '../../lib/format';
@@ -8,6 +9,7 @@
   import { isSweepDay } from '../../lib/sweep';
   import Icon from '../Icon.svelte';
   import DecidePanel from './DecidePanel.svelte';
+  import FirstRunChecklist from './FirstRunChecklist.svelte';
   import WorkRow from './WorkRow.svelte';
   import NeedsPanel from './NeedsPanel.svelte';
 
@@ -19,7 +21,7 @@
   const meId = $derived(board.me?.account.id ?? '');
   const work = $derived(myWork(board.plainItems, meId, board.now, board.referenceListIds()));
   const sweepToday = $derived(isSweepDay(board.now, board.prefs.sweep_weekday ?? 4));
-  const fresh = $derived(groupEntries(inbox.entries.filter((e) => !e.read)).slice(0, 6));
+  const fresh = $derived(groupEntries(inbox.entries.filter((e) => !e.read && !isActivityEntry(e))).slice(0, 6));
 
   function line(e: InboxEntry): string {
     const who = board.accountName(e.event.actor_id) ?? 'Someone';
@@ -50,8 +52,9 @@
     }).format(board.now),
   );
 
-  // "Later" and "No due date" start folded so the page opens on what is close. Not saved
+  // "Upcoming" and "No due date" start folded so the page opens on what is close. Not saved
   // anywhere: every device opens My Work the same way.
+  let pageEl: HTMLElement | undefined = $state();
   let folded = $state<Set<Bucket>>(new Set(['later', 'none']));
   function toggle(b: Bucket) {
     const next = new Set(folded);
@@ -60,18 +63,28 @@
     folded = next;
   }
 
+  async function jumpTo(selector: string, bucket?: Bucket) {
+    if (bucket && folded.has(bucket)) {
+      const next = new Set(folded);
+      next.delete(bucket);
+      folded = next;
+      await tick();
+    }
+    pageEl?.querySelector(selector)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
   const needsCount = $derived(board.needsTotal);
   const tiles = $derived([
-    { label: 'Needs you', n: needsCount, hot: needsCount > 0, href: null },
-    { label: 'Overdue', n: work.buckets.overdue.length, hot: work.buckets.overdue.length > 0, href: null },
-    { label: 'Due today', n: work.buckets.today.length, hot: false, href: null },
-    { label: 'Open', n: work.openCount, hot: false, href: null },
-    { label: 'Unread', n: inbox.unread, hot: inbox.unread > 0, href: '#/inbox' },
-    { label: 'Done this week', n: work.doneRecently.length, hot: false, href: null },
+    { label: 'Needs you', n: needsCount, hot: needsCount > 0, href: null, action: () => void jumpTo('[data-section="needs"]') },
+    { label: 'Overdue', n: work.buckets.overdue.length, hot: work.buckets.overdue.length > 0, href: null, action: () => void jumpTo('[data-bucket="overdue"]', 'overdue') },
+    { label: 'Due today', n: work.buckets.today.length, hot: false, href: null, action: () => void jumpTo('[data-bucket="today"]', 'today') },
+    { label: 'Open', n: work.openCount, hot: false, href: null, action: () => void jumpTo('.work-main') },
+    { label: 'Unread', n: inbox.unread, hot: inbox.unread > 0, href: '#/inbox', action: null },
+    { label: 'Done this week', n: work.doneRecently.length, hot: false, href: null, action: () => void jumpTo('[data-card="done-recently"]') },
   ]);
 </script>
 
-<section class="work-page" aria-label="My Work">
+<section class="work-page" aria-label="My Work" bind:this={pageEl}>
   <header class="work-head">
     <div>
       <h1>{greeting}{firstName ? `, ${firstName}` : ''}</h1>
@@ -86,15 +99,17 @@
           <span class="n">{t.n}</span><span class="l">{t.label}</span>
         </a>
       {:else}
-        <div class="work-tile" class:hot={t.hot}>
+        <button type="button" class="work-tile" class:hot={t.hot} onclick={t.action}>
           <span class="n">{t.n}</span><span class="l">{t.label}</span>
-        </div>
+        </button>
       {/if}
     {/each}
   </div>
 
+  <FirstRunChecklist />
+
   {#if sweepToday}<DecidePanel />{/if}
-  <NeedsPanel layout="groups" />
+  <div data-section="needs"><NeedsPanel layout="groups" /></div>
   {#if !sweepToday}<DecidePanel />{/if}
 
   <div class="work-cols">
@@ -153,7 +168,7 @@
       {/if}
 
       {#if work.doneRecently.length}
-        <div class="work-card">
+        <div class="work-card" data-card="done-recently">
           <h2>Done this week</h2>
           <div role="list">{#each work.doneRecently as item (item.id)}<WorkRow {item} />{/each}</div>
         </div>

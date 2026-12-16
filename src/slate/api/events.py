@@ -234,10 +234,13 @@ def stream_auth(
         if scheme.lower() != "bearer" or not header_token:
             raise unauthorized("missing bearer token")
         plaintext = header_token.strip()
+        request.state.deprecated_query_token = False
     elif token:
         plaintext = token
+        request.state.deprecated_query_token = True
     else:
         plaintext = request.cookies.get("slate_session", "")
+        request.state.deprecated_query_token = False
     with db.SessionLocal() as session:
         principal = accounts.authenticate(
             session, plaintext, cookie=not authorization and not token
@@ -661,6 +664,7 @@ def _actor_id(actor: str | None) -> str | None:
     responses={200: {"content": {"text/event-stream": {}}, "description": "SSE stream"}},
 )
 async def stream_events(
+    request: Request,
     gate: Annotated[access.EventGate, Depends(stream_auth)],
     since: Cursor = None,
     generation: Annotated[
@@ -685,6 +689,7 @@ async def stream_events(
 ) -> EventSourceResponse:
     """Live events as SSE (`id` = event id, `event` = type, `data` = payload JSON).
 
+    Cookie-backed browser sessions authenticate automatically without `?token=`.
     Catch-up: `Last-Event-ID` (sent by EventSource on reconnect) or `since` replays every
     event after that id first. With `controls=true` (or `generation`), client-visible `ready` and
     periodic `heartbeat` events carry `{cursor, generation}` (and `reset: true` on `ready` when a
@@ -693,6 +698,14 @@ async def stream_events(
     One token holds at most 10 open streams (429 beyond that).
     """
     actor_id = await run_in_threadpool(_actor_id, actor) if actor else None
+    headers = (
+        {
+            "Deprecation": "true",
+            "Warning": '299 - "Query ?token= is deprecated; use cookie or header"',
+        }
+        if getattr(request.state, "deprecated_query_token", False)
+        else None
+    )
     return EventSourceResponse(
         _stream(
             last_event_id or since,
@@ -703,6 +716,7 @@ async def stream_events(
         ),
         ping=0,
         send_timeout=30,
+        headers=headers,
     )
 
 

@@ -128,11 +128,12 @@ def digests(db) -> list[Event]:
     return list(db.scalars(select(Event).where(Event.type == "account.digest")))
 
 
-def test_daily_digest_once_a_day_at_the_hour(client, alex, todo, db):
+def test_daily_digest_once_a_day_at_the_hour(client, alex, todo, db, make_account):
     me = client.get(f"{API}/me", headers=alex).json()["account"]
+    make_account("other", kind="agent")
     new_item(client, alex, todo, due_at="2030-01-08", assignees=["alex"])  # overdue
     new_item(client, alex, todo, due_at="2030-01-09T20:00:00Z", assignees=["alex"])  # today
-    new_item(client, alex, todo, due_at="2030-01-09T20:00:00Z")  # not mine
+    new_item(client, alex, todo, due_at="2030-01-09T20:00:00Z", assignees=["other"])  # not mine
 
     assert reminders.send_digests(db, now=NOW - timedelta(hours=1)) == 0  # 6 am: too early
     assert reminders.send_digests(db, now=NOW) == 1
@@ -146,6 +147,32 @@ def test_daily_digest_once_a_day_at_the_hour(client, alex, todo, db):
 
     preview = client.get(f"{API}/me/digest", headers=alex).json()
     assert preview["enabled"] is True and preview["hour"] == 7
+
+
+def test_digest_includes_unassigned_tasks_created_by_user(client, alex, todo, db, make_account):
+    _, other = make_account("other", kind="person")
+    # Solo user files tasks with no assignee: both overdue and due-today appear in their digest.
+    own_overdue = new_item(client, alex, todo, title="Solo overdue", due_at="2030-01-08")
+    own_today = new_item(client, alex, todo, title="Solo today", due_at="2030-01-09T20:00:00Z")
+    # Created by alex but assigned to someone else: excluded from alex's digest.
+    new_item(
+        client, alex, todo, title="Delegated", due_at="2030-01-09T20:00:00Z", assignees=["other"]
+    )
+    # Created by someone else and unassigned: excluded from alex's digest, included in other's.
+    other_unassigned = new_item(
+        client, other, todo, title="Other solo", due_at="2030-01-09T20:00:00Z"
+    )
+
+    alex_id = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
+    alex_preview = reminders.digest_for(db, db.get(reminders.Account, alex_id), now=NOW)
+    assert alex_preview["counts"] == {"overdue": 1, "today": 1, "waiting": 0}
+    assert [i["id"] for i in alex_preview["overdue"]] == [own_overdue["id"]]
+    assert [i["id"] for i in alex_preview["today"]] == [own_today["id"]]
+
+    other_id = client.get(f"{API}/me", headers=other).json()["account"]["id"]
+    other_preview = reminders.digest_for(db, db.get(reminders.Account, other_id), now=NOW)
+    assert other_preview["counts"] == {"overdue": 0, "today": 2, "waiting": 0}
+    assert other_unassigned["id"] in [i["id"] for i in other_preview["today"]]
 
 
 def test_digest_choices(client, alex, todo, db, make_account):
