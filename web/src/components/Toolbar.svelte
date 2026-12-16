@@ -14,7 +14,6 @@
     isMeRule,
     keyName,
     ruleCount,
-    toggleMeFilter,
     type CardField,
     type GroupBy,
     type Layout,
@@ -83,10 +82,10 @@
     { label: 'Labels', fields: ['priority', 'tags', 'status', 'list'] },
     { label: 'Counts and marks', fields: ['description', 'subtasks', 'comments', 'checklist', 'attachments', 'blocked'] },
   ];
-  // "Me": a top-level "assignee is me" rule, toggled from one button without mutating an OR root.
+  // "Me": local view lens ("assignee is me"), toggled without dirtying the saved view.
   const meOn = $derived(config.filter.rules.some(isMeRule));
   function toggleMe() {
-    board.setConfig({ filter: toggleMeFilter(config.filter) });
+    board.setLens({ me: !meOn });
   }
 
   function setSort(i: number, key: SortKey | null) {
@@ -110,18 +109,18 @@
 
 <div class="toolbar cu-bar" role="toolbar" aria-label="View options">
   <div class="seg" role="group" aria-label="Layout">
-    <button class:on={config.layout === 'board'} onclick={() => board.setConfig({ layout: 'board' })} title="Board (b)"
+    <button class:on={config.layout === 'board'} onclick={() => board.setLens({ layout: 'board' })} title="Board (b)"
       >Board</button
     >
-    <button class:on={config.layout === 'list'} onclick={() => board.setConfig({ layout: 'list' })} title="List (b)"
+    <button class:on={config.layout === 'list'} onclick={() => board.setLens({ layout: 'list' })} title="List (b)"
       >List</button
     >
-    <button class:on={config.layout === 'table'} onclick={() => board.setConfig({ layout: 'table' })} title="Table"
+    <button class:on={config.layout === 'table'} onclick={() => board.setLens({ layout: 'table' })} title="Table"
       >Table</button
     >
   </div>
   <div class="layout-dd">
-    <Dropdown title="Layout" cls="chip-btn layout-dd-btn" bind:open={layoutOpen}>
+    <Dropdown float title="Layout" cls="chip-btn layout-dd-btn" bind:open={layoutOpen}>
       {#snippet label()}<Icon name={LAYOUT_META[config.layout].icon} /> {LAYOUT_META[config.layout].label} <Icon name="down" size={12} />{/snippet}
       <div class="menu" role="menu" aria-label="Layout options">
         {#each layoutOptions as l (l)}
@@ -131,7 +130,7 @@
             class:on={config.layout === l}
             onclick={() => {
               layoutOpen = false;
-              board.setConfig({ layout: l });
+              board.setLens({ layout: l });
             }}
           >
             <span><Icon name={LAYOUT_META[l].icon} /> {LAYOUT_META[l].label}</span>
@@ -142,7 +141,7 @@
     </Dropdown>
   </div>
 
-  <Dropdown title="Group by" cls="chip-btn {config.group_by !== 'none' ? 'active' : ''}" bind:open={groupOpen}>
+  <Dropdown float title="Group by" cls="chip-btn {config.group_by !== 'none' ? 'active' : ''}" bind:open={groupOpen}>
     {#snippet label()}<Icon name="layers" /> Group: {keyName(config.group_by)}{/snippet}
     <div class="menu" role="menu" aria-label="Group options">
       {#each groupOptions as g (g)}
@@ -161,7 +160,7 @@
 
   <span class="tb-spacer"></span>
 
-  <Dropdown title="Sort" cls="chip-btn {config.sort.length && config.sort[0].field !== 'manual' ? 'active' : ''}" align="right">
+  <Dropdown float title="Sort" cls="chip-btn {config.sort.length && config.sort[0].field !== 'manual' ? 'active' : ''}" align="right">
     {#snippet label()}<Icon name="sort" /> {sortLabel}{/snippet}
     <div class="tb-panel">
       {#each config.sort as key, i (i)}
@@ -188,7 +187,7 @@
     </div>
   </Dropdown>
 
-  <Dropdown title="Filter" id="filter-btn" bind:open={filterOpen} cls="chip-btn {rules + (board.q.trim() ? 1 : 0) ? 'active' : ''}" align="right">
+  <Dropdown float title="Filter" id="filter-btn" bind:open={filterOpen} cls="chip-btn {rules + (board.q.trim() ? 1 : 0) ? 'active' : ''}" align="right">
     {#snippet label()}<Icon name="filter" /> Filter{#if rules + (board.q.trim() ? 1 : 0)}&nbsp;<span class="pill">{rules + (board.q.trim() ? 1 : 0)}</span>{/if}{/snippet}
     <div class="tb-panel wide">
       <label class="tb-view-search">
@@ -289,7 +288,7 @@
           type="checkbox"
           role="switch"
           checked={config.show_closed}
-          onchange={(e) => board.setConfig({ show_closed: e.currentTarget.checked })}
+          onchange={(e) => board.setLens({ show_closed: e.currentTarget.checked })}
         /></label
       >
       <label class="switch-row"
@@ -357,17 +356,21 @@
         <button
           class="x"
           aria-label="Remove filter"
-          onclick={() =>
-            board.setConfig({
-              filter: isMeRule(rule)
-                ? toggleMeFilter(config.filter)
-                : { ...config.filter, rules: config.filter.rules.filter((_, j) => j !== i) },
-            })}
+          onclick={() => {
+            if (isMeRule(rule)) board.setLens({ me: false });
+            else board.setConfig({ filter: { ...config.filter, rules: config.filter.rules.filter((_, j) => j !== i) } });
+          }}
           ><Icon name="x" size={11} /></button
         >
       </span>
       {#if visibleIndex < activeRules.length - 1}<span class="muted small">{config.filter.op}</span>{/if}
     {/each}
-    <button class="link small" onclick={() => board.setConfig({ filter: { op: 'and', rules: [] } })}>Clear filters</button>
+    <button
+      class="link small"
+      onclick={() => {
+        board.setLens({ me: false });
+        board.setConfig({ filter: { op: 'and', rules: [] } });
+      }}>Clear filters</button
+    >
   </div>
 {/if}

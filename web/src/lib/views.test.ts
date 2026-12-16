@@ -366,6 +366,14 @@ describe('filters', () => {
     expect(m(item({ waiting_on_account_id: 'A_alex' }), f([{ field: 'waiting_on', cmp: 'is', value: 'me' }]))).toBe(true);
     expect(m(item({ waiting_on_account_id: 'A_agent' }), f([{ field: 'waiting_on', cmp: 'is', value: 'me' }]))).toBe(false);
     expect(m(item({ waiting_on_account_id: 'A_agent' }), f([{ field: 'waiting_on', cmp: 'is', value: 'agent' }]))).toBe(true);
+    expect(m(item({ created_by: 'A_alex' }), f([{ field: 'created_by', cmp: 'is', value: 'me' }]))).toBe(true);
+    expect(m(item({ created_by: 'A_agent' }), f([{ field: 'created_by', cmp: 'is', value: 'me' }]))).toBe(false);
+    expect(m(item({ created_by: 'A_agent' }), f([{ field: 'created_by', cmp: 'is', value: ['agent'] }]))).toBe(true);
+    expect(m(item({ created_by: 'A_agent' }), f([{ field: 'created_by', cmp: 'is', value: 'A_agent' }]))).toBe(true);
+    expect(m(item({ created_by: 'A_agent' }), f([{ field: 'created_by', cmp: 'is_not', value: 'me' }]))).toBe(true);
+    expect(m(item({ created_by: 'A_alex' }), f([{ field: 'created_by', cmp: 'is_not', value: 'me' }]))).toBe(false);
+    expect(m(item({ created_by: null }), f([{ field: 'created_by', cmp: 'is', value: 'me' }]))).toBe(false);
+    expect(m(item({ created_by: null }), f([{ field: 'created_by', cmp: 'is_not', value: 'me' }]))).toBe(true);
     expect(m(item({ created_at: '2026-10-20T00:00:00Z' }), f([{ field: 'created', cmp: 'within_days', value: 7 }]))).toBe(true);
     expect(m(item({ updated_at: '2026-10-01T00:00:00Z' }), f([{ field: 'updated', cmp: 'within_days', value: 7 }]))).toBe(false);
   });
@@ -410,17 +418,29 @@ describe('filters', () => {
     expect(ruleCount(node)).toBe(3);
   });
 
-  it('the seeded Agenda filter: due today or earlier, or waiting on me', () => {
+  it('the seeded Agenda filter: assigned to me, unassigned created by me, or waiting on me', () => {
     const agenda = f(
       [
-        { field: 'due', cmp: 'today_or_earlier', value: null },
+        f([
+          { field: 'due', cmp: 'today_or_earlier', value: null },
+          { field: 'assignee', cmp: 'is', value: 'me' },
+        ]),
+        f([
+          { field: 'due', cmp: 'today_or_earlier', value: null },
+          { field: 'assignee', cmp: 'empty', value: null },
+          { field: 'created_by', cmp: 'is', value: 'me' },
+        ]),
         { field: 'waiting_on', cmp: 'is', value: 'me' },
       ],
       'or',
     );
-    expect(m(item({ due_at: '2026-10-21T22:00:00Z' }), agenda)).toBe(true);
-    expect(m(item({ waiting_on_account_id: 'A_alex' }), agenda)).toBe(true);
-    expect(m(item({ due_at: '2026-10-28T22:00:00Z' }), agenda)).toBe(false);
+    expect(m(item({ due_at: '2026-10-21T22:00:00Z', assignees: [ALEX], created_by: 'A_agent' }), agenda)).toBe(true);
+    expect(m(item({ due_at: '2026-10-21T22:00:00Z', assignees: [], created_by: 'A_alex' }), agenda)).toBe(true);
+    // Unassigned overdue task created by someone else must not match when scope is toggled to All.
+    expect(m(item({ due_at: '2026-10-21T22:00:00Z', assignees: [], created_by: 'A_agent' }), agenda)).toBe(false);
+    expect(m(item({ due_at: '2026-10-21T22:00:00Z', assignees: [AGENT], created_by: 'A_alex' }), agenda)).toBe(false);
+    expect(m(item({ waiting_on_account_id: 'A_alex', created_by: 'A_agent' }), agenda)).toBe(true);
+    expect(m(item({ due_at: '2026-10-28T22:00:00Z', assignees: [ALEX], created_by: 'A_alex' }), agenda)).toBe(false);
   });
 });
 
@@ -577,7 +597,7 @@ describe('layouts', () => {
     expect(normalizeConfig(null, EVERYTHING).layout).toBe('board');
   });
 
-  it('collects later open items into one Later group at the bottom for list and board, not table', () => {
+  it('collects later open items into one Later group at the bottom for list, board and table', () => {
     const nowItem = item({ id: 'a', title: 'Now' });
     const laterItem = item({ id: 'b', title: 'Far out', later: true });
     const listGroups = runView(
@@ -588,6 +608,7 @@ describe('layouts', () => {
     );
     expect(listGroups.map((g) => g.key)).toEqual(['all', 'done', 'later']);
     expect(listGroups.at(-1)?.items.map((i) => i.id)).toEqual(['b']);
+    expect(listGroups.at(-1)?.hint).toBe('Deferred');
 
     const boardGroups = runView(
       [nowItem, laterItem],
@@ -604,8 +625,18 @@ describe('layouts', () => {
       { ...defaultConfig(EVERYTHING), layout: 'table', group_by: 'none' },
       ctx(),
     );
-    expect(tableGroups.map((g) => g.key)).toEqual(['all', 'done']);
-    expect(tableGroups[0].items.map((i) => i.id)).toEqual(['a', 'b']);
+    expect(tableGroups.map((g) => g.key)).toEqual(['all', 'done', 'later']);
+    expect(tableGroups.at(-1)?.items.map((i) => i.id)).toEqual(['b']);
+  });
+
+  it('scopes Everything to personal work when personalScope is enabled', () => {
+    const mine = item({ id: 'm1', title: 'Mine', assignees: [{ id: 'me', handle: 'alex', display_name: 'Alex', kind: 'person' }] });
+    const createdUnassigned = item({ id: 'm2', title: 'Created by me', created_by: 'me', assignees: [] });
+    const waiting = item({ id: 'm3', title: 'Waiting on me', waiting_on_account_id: 'me', assignees: [{ id: 'ag', handle: 'my-agent', display_name: 'My Agent', kind: 'agent' }] });
+    const other = item({ id: 'o1', title: 'Other', created_by: 'other', assignees: [{ id: 'other', handle: 'other-agent', display_name: 'Other Agent', kind: 'agent' }] });
+    const c = { ...ctx(), me: { id: 'me', handle: 'alex', display_name: 'Alex', kind: 'person' as const }, personalScope: true };
+    const groups = runView([mine, createdUnassigned, waiting, other], EVERYTHING, { ...defaultConfig(EVERYTHING), group_by: 'none' }, c);
+    expect(groups[0].items.map((i) => i.id)).toEqual(['m1', 'm2', 'm3']);
   });
 });
 

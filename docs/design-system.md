@@ -9,16 +9,20 @@ sheets, share target.
 One look across every screen, ClickUp-style, with a violet brand.
 
 - **Tokens** live at the top of `web/src/design.css`: surfaces (`--bg` main, `--panel` sidebar/top
-  bar/inputs, `--raised` menus and windows, `--card`, `--card-hover`), ink (`--text`, `--muted`,
-  `--faint`), lines (`--line`, `--line-strong`), brand (`--accent`, `--accent-hover`, `--accent-ink`
-  for text on soft backgrounds, `--accent-soft`, `--brand-gradient`), status colours (`--danger`,
-  `--overdue`, `--success`, `--warning`), depth (`--shadow-sm|md|pop|modal`, `--scrim`,
-  `--focus-ring`), shape (`--radius-sm|radius|radius-lg|radius-pill`), rhythm (`--sp-1..6`,
-  `--fs-xs..xl`) and motion (`--ease`, `--ease-spring`, `--dur-1..3`). Dark is `:root`; light is the
-  same list twice (the system-preference media block and `:root[data-theme='light']`), so change
-  both. Use tokens, not raw colours, in new styles: the Quiet glass style (below) re-points them,
-  and a raw colour is one it cannot reach. A label on `--accent-fill` uses `--on-accent-fill`
-  (white in Classic, dark on Quiet glass's softer dark-scheme violet). Base type is 14 px.
+  bar/inputs, `--raised` menus and windows, `--card`, `--card-hover`), semantic surfaces and borders
+  (`--surface-card`, `--surface-panel`, `--surface-float`, `--surface-float-blur`, `--border-card`,
+  `--shadow-float-pop`, `--shadow-float-modal`), ink (`--text`, `--muted`, `--faint`), lines
+  (`--line`, `--line-strong`), brand (`--accent`, `--accent-hover`, `--accent-ink` for text on soft
+  backgrounds, `--accent-soft`, `--brand-gradient`), status colours (`--danger`, `--overdue`,
+  `--success`, `--warning`), depth (`--shadow-sm|md|pop|modal`, `--scrim`, `--focus-ring`), layers
+  (`--z-base|sticky|drawer|modal|sheet|toast|pop|top`), shape (`--radius-sm|md|radius|lg|pill`),
+  rhythm (`--sp-1..6`, 6-step crisp type scale `--fs-xs|sm|sub|md|lg|xl`) and motion (`--ease`,
+  `--ease-spring`, `--dur-1..3`). Dark is `:root`; light is a single `:root[data-scheme='light']`
+  block (driven by `lib/theme.ts`). Use semantic tokens, not raw colours, in new styles: the Quiet
+  glass style (below) re-points them so cards, panels, dialogs and secondary pages inherit glass
+  surfaces automatically. A label on `--accent-fill` uses `--on-accent-fill` (white in Classic, dark
+  on Quiet glass's softer dark-scheme violet). Base type is 14 px. Breakpoints standardize around
+  `760px` (phone), `1024px` (tablet) and `1280px` (desktop).
 - **`web/src/design.css`** holds the tokens and what spans components. `main.ts` imports the
   global sheets in this order: `design.css`, `app.css`, `board.css`, `subtasks.css`, `work.css`,
   `docs.css`, `chat.css`, `members.css`, then the bundled Inter (`@fontsource-variable/inter`) and the three Quiet glass sheets
@@ -135,9 +139,10 @@ touched by it: every Quiet glass rule is scoped to `<html data-style="glass">`.
   `--card`, `--line`, `--muted`, …) at them, which is what carries most screens. The dark palette
   is its own indigo-charcoal with one violet; the light one keeps Classic light's colours. A new
   palette is a new file filling the same roles.
-- **Three depths.** The page is `--bg` lit by `--glass-ambient` (fixed radial glows painted on
-  `<html>`; surfaces that used to paint `--bg` are made clear so it shows). Panes that rest on it
-  (cards, rows, the sidebar, home panels) are translucent with `--g-pane`: a rim, a sheen along
+- **Three depths.** The page is `--bg` lit by `--glass-ambient` (a fixed `:root[data-style='glass']::before`
+  backdrop layer at `z-index: -1` with `pointer-events: none` so iOS Safari scrolls cleanly; surfaces
+  that used to paint `--bg` are made clear so it shows). Panes that rest on it
+  (cards, rows, the sidebar, home panels, secondary pages) are translucent with `--g-pane`: a rim, a sheen along
   the top and a soft shadow that lifts the pane, and no border. On the light palette the rim is
   white and the page a pale grey-lavender under calm glows: enough colour for a white pane to
   show against, calm enough that a card's section wash keeps its hue. Bars on the page (search,
@@ -156,10 +161,13 @@ touched by it: every Quiet glass rule is scoped to `<html data-style="glass">`.
   otherwise win. A section colour still washes its cards (`--tint`, re-applied over the pane).
 - **Type and icons**: Inter is bundled (`@fontsource-variable/inter`, the `Inter Variable` family,
   used by both Classic and Quiet glass with `cv11`/`ss01`); icons draw at a 1.6 stroke.
-- **Gotchas.** A new component that draws a bordered box or a coloured edge looks Classic inside
-  Quiet glass until it is added to the matching list in `glass.css`. `backdrop-filter` makes an
-  element the containing block of its `position: fixed` children, so a pop-up inside a frosted
-  element must portal out (`Dropdown`'s `float` does). A box that wraps a text field (the
+- **Gotchas.** Prefer `--surface-card`, `--surface-panel`, `--surface-float`, `--border-card` and
+  `--card-shadow` on new panels so they inherit Quiet glass automatically; a new component that
+  draws a custom bordered box or coloured edge still needs to be listed in `glass.css`.
+  `backdrop-filter` makes an element the containing block of its `position: fixed` children, so
+  overlays inside frosted or `overflow: hidden` ancestors portal to `document.body` (`portal` and
+  `placePopover` in `lib/popover.ts`, used by `Dropdown float`, `Menu` and `AssigneePicker`). A
+  box that wraps a text field (the
   composer, chat composer, search boxes) is listed in the `:focus-within` rule so it shows no ring.
   A panel that becomes translucent and also
   masks content scrolling under it needs a sticky treatment, not just a wash.

@@ -24,9 +24,9 @@ Cards in a reference list (`list.reference`) are excluded from all work views.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from slate.dates import local_day_bounds
@@ -41,6 +41,9 @@ from slate.models import (
     StatusKind,
     utcnow,
 )
+from slate.service.errors import Invalid
+
+TodayScope = Literal["mine", "all"]
 
 DEFAULT_LEAD_DAYS = 14
 DEFAULT_SWEEP_WEEKDAY = 4  # Friday (Monday = 0)
@@ -98,12 +101,23 @@ def is_stale(
 
 
 def today(
-    session: Session, account_id: str, *, now: datetime | None = None, keys_only: bool = False
+    session: Session,
+    account_id: str,
+    *,
+    now: datetime | None = None,
+    keys_only: bool = False,
+    scope: TodayScope = "mine",
 ) -> dict[str, Any]:
     """`keys_only`: each group holds `(id, priority, due_at, start_at)` rows instead of items, so
-    the caller can take the views from the item cache."""
+    the caller can take the views from the item cache.
+
+    `scope="mine"` (default) limits `overdue` and `today` to tasks assigned to `account_id` or
+    unassigned tasks created by `account_id` (while always keeping tasks `waiting_on` the caller).
+    `scope="all"` returns every visible workspace task due today or overdue."""
     from slate.service.lists import WORK_LIST
 
+    if scope not in ("mine", "all"):
+        raise Invalid("scope must be 'mine' or 'all'")
     now = now or utcnow()
     start, end = local_day_bounds(now)
     lead_days = lead_days_for(session.get(Account, account_id))
@@ -120,12 +134,27 @@ def today(
         WORK_LIST,
         or_(Status.kind.is_(None), Status.kind.not_in([StatusKind.done, StatusKind.cancelled])),
     )
+    if scope == "mine":
+        assigned_to_me = Item.id.in_(
+            select(ItemAssignee.item_id).where(ItemAssignee.account_id == account_id)
+        )
+        has_any_assignee = Item.id.in_(select(ItemAssignee.item_id))
+        mine_cond = or_(
+            assigned_to_me,
+            and_(Item.created_by == account_id, ~has_any_assignee),
+        )
+        plate_where = or_(
+            and_(Item.due_at < end, mine_cond),
+            Item.waiting_on_account_id == account_id,
+        )
+    else:
+        plate_where = or_(Item.due_at < end, Item.waiting_on_account_id == account_id)
     rows = session.execute(
         select(*cols)
         .join(List, List.id == Item.list_id)
         .join(Section, Section.id == List.section_id)
         .outerjoin(Status, Status.id == Item.status_id)
-        .where(*open_where, or_(Item.due_at < end, Item.waiting_on_account_id == account_id))
+        .where(*open_where, plate_where)
     )
     groups: dict[str, list[Any]] = {"overdue": [], "today": [], "waiting": []}
     for item in rows if keys_only else (r[0] for r in rows):

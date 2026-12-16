@@ -55,7 +55,10 @@ describe('routes', () => {
     expect(pageOf('#/chat')).toBe('chat');
     expect(pageOf('#/chat/list:L1?thread=m1')).toBe('chat');
     expect(pageOf('#/everything')).toBeNull();
-    expect(pageOf('')).toBeNull();
+    expect(pageOf('')).toBe('home');
+    expect(pageOf('#')).toBe('home');
+    expect(pageOf('#/')).toBe('home');
+    expect(pageOf('#/rules')).toBe('rules');
   });
 
   it('an old automations link lands on Everything', () => {
@@ -81,8 +84,8 @@ describe('task hash helpers', () => {
   });
 
   it('adds, replaces, and removes ?task= without losing unrelated query parameters', () => {
-    expect(withTaskHash('', 'I1')).toBe('#/everything?task=I1');
-    expect(withTaskHash('#', 'I1')).toBe('#/everything?task=I1');
+    expect(withTaskHash('', 'I1')).toBe('#/home?task=I1');
+    expect(withTaskHash('#', 'I1')).toBe('#/home?task=I1');
     expect(withTaskHash('#/list/L1', 'I1')).toBe('#/list/L1?task=I1');
     expect(withTaskHash('#/archive?tab=trash', 'I1')).toBe('#/archive?tab=trash&task=I1');
     expect(withTaskHash('#/docs/D1?chat=general&thread=M1&kiosk=1', 'I1')).toBe(
@@ -107,10 +110,11 @@ describe('task hash helpers', () => {
 });
 
 describe('routeTitle', () => {
-  it('formats all ten top-level Page routes', () => {
+  it('formats all eleven top-level Page routes', () => {
     const pages: Page[] = [
       'home',
       'inbox',
+      'rules',
       'agents',
       'archive',
       'docs',

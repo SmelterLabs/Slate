@@ -13,7 +13,7 @@ export const BUCKETS: { key: Bucket; label: string }[] = [
   { key: 'today', label: 'Today' },
   { key: 'tomorrow', label: 'Tomorrow' },
   { key: 'week', label: 'Next 7 days' },
-  { key: 'later', label: 'Later' },
+  { key: 'later', label: 'Upcoming' },
   { key: 'none', label: 'No due date' },
 ];
 

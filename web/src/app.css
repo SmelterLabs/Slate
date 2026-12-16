@@ -247,7 +247,7 @@ button.ghost:hover {
   align-items: center;
   gap: 8px;
 }
-@media (max-width: 960px) {
+@media (max-width: 1024px) {
   .list-head {
     display: flex;
     flex-wrap: wrap;
@@ -1132,7 +1132,7 @@ a.nav-heading.active {
   padding: 5px 8px;
 }
 /* Narrow screens: icons only, so the bar still fits on one or two rows. */
-@media (max-width: 900px) {
+@media (max-width: 1024px) {
   .bulk-bar .bb-text {
     display: none;
   }
@@ -1417,9 +1417,9 @@ a.nav-heading.active {
   position: absolute;
   right: 0;
   top: 100%;
-  z-index: 40;
+  z-index: var(--z-modal);
   min-width: 160px;
-  border: 1px solid var(--line);
+  border: var(--border-card);
   padding: 4px;
   display: grid;
 }
@@ -1442,23 +1442,26 @@ a.nav-heading.active {
 /* list settings */
 .settings {
   position: fixed;
-  z-index: 31;
+  z-index: calc(var(--z-drawer) + 1);
   top: 8vh;
   left: 50%;
   transform: translateX(-50%);
   width: min(560px, calc(100vw - 16px));
   max-height: 84vh;
   overflow-y: auto;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 12px;
+  background: var(--surface-float);
+  -webkit-backdrop-filter: var(--surface-float-blur);
+  backdrop-filter: var(--surface-float-blur);
+  border: var(--border-card);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float-modal);
   padding: 14px 18px 18px;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 .drawer-scrim:has(+ .settings) {
-  z-index: 30;
+  z-index: var(--z-drawer);
 }
 .field {
   display: grid;
@@ -1624,37 +1627,50 @@ a.nav-heading.active {
 .assignee-picker {
   position: relative;
 }
-.assignee-picker .picker-pop {
+.assignee-picker .picker-pop,
+.picker-pop.assignee-picker-pop {
   position: absolute;
   top: 100%;
   left: 0;
-  z-index: 30;
+  z-index: var(--z-drawer);
   width: 340px;
   max-width: calc(100vw - 32px);
-  background: var(--panel);
-  box-shadow: var(--shadow-pop);
+  margin-top: 0;
+  background: var(--surface-float);
+  -webkit-backdrop-filter: var(--surface-float-blur);
+  backdrop-filter: var(--surface-float-blur);
+  border: var(--border-card);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float-pop);
 }
-.assignee-picker .picker-pop > input {
+.assignee-picker .picker-pop > input,
+.picker-pop.assignee-picker-pop > input {
   width: 100%;
 }
-.assignee-picker .picker-list label {
+.assignee-picker .picker-list label,
+.picker-pop.assignee-picker-pop .picker-list label {
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto;
   column-gap: 10px;
   padding: 5px 8px;
 }
-.assignee-picker .picker-list .avatars {
+.assignee-picker .picker-list .avatars,
+.picker-pop.assignee-picker-pop .picker-list .avatars {
   margin-left: 0;
 }
 .assignee-picker .ap-name,
-.assignee-picker .ap-meta {
+.assignee-picker .ap-meta,
+.picker-pop.assignee-picker-pop .ap-name,
+.picker-pop.assignee-picker-pop .ap-meta {
   white-space: nowrap;
 }
-.assignee-picker .ap-name {
+.assignee-picker .ap-name,
+.picker-pop.assignee-picker-pop .ap-name {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.assignee-picker .picker-list > li.muted {
+.assignee-picker .picker-list > li.muted,
+.picker-pop.assignee-picker-pop .picker-list > li.muted {
   padding: 5px 8px;
 }
 /* In a table cell the scroll box would clip a floating popover, so it opens in the row. */
@@ -1872,6 +1888,7 @@ a.nav-heading.active {
   overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius);
+  background: var(--bg);
 }
 .grid-table {
   border-collapse: collapse;
@@ -2026,8 +2043,18 @@ a.nav-heading.active {
 .row .card-more.on {
   opacity: 1;
 }
+.t-row {
+  cursor: pointer;
+}
 .t-row:hover td {
   background: var(--card-hover);
+}
+.t-row.kb-focus td,
+.t-row:focus-visible td {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.t-row:focus-visible {
+  outline: none;
 }
 .t-row.closed .t-title-text {
   text-decoration: line-through;
@@ -2077,6 +2104,53 @@ a.nav-heading.active {
 .t-total td {
   border-bottom: 2px solid var(--line);
   font-variant-numeric: tabular-nums;
+}
+.qa-help-btn {
+  flex: none;
+  font-weight: 600;
+  color: var(--muted);
+}
+.qa-syntax {
+  min-width: 240px;
+  font-size: 0.82rem;
+}
+.qa-syntax-title {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.qa-syntax-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+}
+.qa-syntax-list code {
+  color: var(--text);
+}
+.view-lock {
+  display: inline-flex;
+  margin-right: 4px;
+  color: var(--muted);
+  vertical-align: -1px;
+}
+.view-save-form {
+  gap: 6px;
+}
+.view-vis {
+  font-size: 0.78rem;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+}
+.sub-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
 }
 
 /* --- phone and installed app (PWA) ---
@@ -2261,7 +2335,9 @@ html {
   .dd .dd-panel,
   .dd-panel.floating,
   .menu .menu-pop,
-  .assignee-picker .picker-pop {
+  .menu-pop.floating,
+  .assignee-picker .picker-pop,
+  .picker-pop.floating {
     position: fixed;
     top: auto;
     left: max(8px, env(safe-area-inset-left));
@@ -2270,7 +2346,7 @@ html {
     min-width: 0;
     max-height: 70dvh;
     overflow-y: auto;
-    z-index: 45;
+    z-index: var(--z-pop);
     border-radius: 14px;
     /* The huge spread dims the page behind the sheet; a tap there closes it. */
     box-shadow:
@@ -2278,24 +2354,29 @@ html {
       0 -4px 32px rgb(0 0 0 / 0.45);
     animation: sheet-up 140ms var(--ease, ease-out);
   }
-  .menu .menu-pop button {
+  .menu .menu-pop button,
+  .menu-pop.floating button {
     min-height: 44px;
     font-size: 1rem;
   }
 
   /* Task fields: the value column may shrink, so pickers and editors wrap instead of overflowing. */
-  .tw .picker-pop input:not([type='checkbox']) {
+  .tw .picker-pop input:not([type='checkbox']),
+  .picker-pop.floating input:not([type='checkbox']) {
     width: 100%;
   }
-  .tw .picker-list label {
+  .tw .picker-list label,
+  .picker-pop.floating .picker-list label {
     min-height: 40px;
   }
   /* The assignee sheet scrolls as a whole, so its list need not scroll on its own. */
-  .assignee-picker .picker-pop {
+  .assignee-picker .picker-pop,
+  .picker-pop.assignee-picker-pop {
     width: auto;
     max-width: none;
   }
-  .assignee-picker .picker-list {
+  .assignee-picker .picker-list,
+  .picker-pop.assignee-picker-pop .picker-list {
     max-height: none;
   }
 
@@ -2476,17 +2557,21 @@ html.touch-dragging .kanban {
   .dd .dd-panel,
   .dd-panel.floating,
   .menu .menu-pop,
-  .assignee-picker .picker-pop {
+  .menu-pop.floating,
+  .assignee-picker .picker-pop,
+  .picker-pop.floating {
     animation: none !important;
   }
 }
 
 .dd-panel,
 .menu-pop {
-  background: var(--raised);
-  border-color: var(--line);
-  border-radius: 10px;
-  box-shadow: var(--shadow-pop);
+  background: var(--surface-float);
+  -webkit-backdrop-filter: var(--surface-float-blur);
+  backdrop-filter: var(--surface-float-blur);
+  border: var(--border-card);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float-pop);
   transform-origin: top left;
   animation: pop-in var(--dur-2) var(--ease);
 }
@@ -3115,14 +3200,15 @@ a.nav-heading,
 .token-card {
   width: min(420px, 100%);
   box-sizing: border-box;
-  border: 1px solid var(--line);
+  border: var(--border-card);
   display: grid;
-  background: var(--raised);
-  border-color: var(--line);
-  border-radius: 16px;
+  background: var(--surface-card);
+  -webkit-backdrop-filter: var(--surface-float-blur);
+  backdrop-filter: var(--surface-float-blur);
+  border-radius: var(--radius-lg);
   padding: 32px;
   gap: 12px;
-  box-shadow: var(--shadow-modal);
+  box-shadow: var(--shadow-float-modal);
   animation: rise-in var(--dur-3) var(--ease);
 }
 .token-card .logo {

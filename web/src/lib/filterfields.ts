@@ -99,6 +99,7 @@ export const FIELDS: FieldDef[] = [
     cmps: [{ cmp: 'is', label: 'is' }, { cmp: 'empty', label: 'is nobody' }, { cmp: 'not_empty', label: 'is anybody' }],
     value: (c) => (c === 'is' ? 'person' : 'none'),
   },
+  { field: 'created_by', label: 'Created by', cmps: IS, value: () => 'people' },
   { field: 'recurring', label: 'Recurring', cmps: [{ cmp: 'is', label: 'is' }], value: () => 'bool' },
   { field: 'has_subtasks', label: 'Has subtasks', cmps: [{ cmp: 'is', label: 'is' }], value: () => 'bool' },
   { field: 'created', label: 'Created', cmps: [{ cmp: 'within_days', label: 'in the last…' }], value: () => 'days' },

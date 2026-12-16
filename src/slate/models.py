@@ -1184,11 +1184,118 @@ END""",
     ],
 }
 
+# SQLite FTS5 external-content virtual tables and their sync triggers.
+# Kept in sync automatically on every INSERT/UPDATE/DELETE (including raw SQL in tests)
+# and dropped before their content table so `Base.metadata.drop_all` leaves a clean database.
+FTS_INDEXES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "items": ("items_fts", ("title", "body_md")),
+    "comments": ("comments_fts", ("body_md",)),
+    "docs": ("docs_fts", ("title", "body_md")),
+    "messages": ("messages_fts", ("body_md",)),
+}
+
+
+def fts_trigger_ddl(table: str, fts_table: str, cols: tuple[str, ...]) -> list[str]:
+    col_list = ", ".join(cols)
+    new_vals = ", ".join(f"new.{c}" for c in cols)
+    old_vals = ", ".join(f"old.{c}" for c in cols)
+    return [
+        f"""CREATE TRIGGER {fts_table}_ai AFTER INSERT ON {table} BEGIN
+    INSERT INTO {fts_table}(rowid, {col_list}) VALUES (new.rowid, {new_vals});
+END""",
+        f"""CREATE TRIGGER {fts_table}_ad AFTER DELETE ON {table} BEGIN
+    INSERT INTO {fts_table}({fts_table}, rowid, {col_list})
+    VALUES ('delete', old.rowid, {old_vals});
+END""",
+        f"""CREATE TRIGGER {fts_table}_au AFTER UPDATE OF {col_list} ON {table} BEGIN
+    INSERT INTO {fts_table}({fts_table}, rowid, {col_list})
+    VALUES ('delete', old.rowid, {old_vals});
+    INSERT INTO {fts_table}(rowid, {col_list}) VALUES (new.rowid, {new_vals});
+END""",
+    ]
+
+
+def fts_ddl(table: str, fts_table: str, cols: tuple[str, ...]) -> list[str]:
+    col_list = ", ".join(cols)
+    return [
+        f"""CREATE VIRTUAL TABLE IF NOT EXISTS {fts_table} USING fts5(
+    {col_list},
+    content='{table}',
+    content_rowid='rowid',
+    tokenize='unicode61'
+)""",
+        *fts_trigger_ddl(table, fts_table, cols),
+    ]
+
+
+def ensure_fts_sync(connection: Any) -> list[str]:
+    """Repair FTS5 sync triggers and rebuild any index left out of sync by a SQLite batch table
+    rebuild (`render_as_batch` drops a table's triggers and reassigns implicit `rowid`s).
+
+    Only touches FTS tables that already exist, so downgrading past the FTS migration is a no-op.
+    Returns the names of FTS tables that were rebuilt.
+    """
+    import sqlite3
+
+    from sqlalchemy.exc import DatabaseError as SADatabaseError
+
+    existing_tables = {
+        r[0]
+        for r in connection.exec_driver_sql(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()
+    }
+    existing_triggers = dict(
+        connection.exec_driver_sql(
+            "SELECT name, sql FROM sqlite_master WHERE type='trigger'"
+        ).fetchall()
+    )
+    rebuilt: list[str] = []
+    for table, (fts_table, cols) in FTS_INDEXES.items():
+        if table not in existing_tables or fts_table not in existing_tables:
+            continue
+        expected = dict(
+            zip(
+                (f"{fts_table}_ai", f"{fts_table}_ad", f"{fts_table}_au"),
+                fts_trigger_ddl(table, fts_table, cols),
+                strict=True,
+            )
+        )
+        needs_rebuild = False
+        for trig_name, trig_sql in expected.items():
+            if existing_triggers.get(trig_name) != trig_sql:
+                connection.exec_driver_sql(f"DROP TRIGGER IF EXISTS {trig_name}")
+                connection.exec_driver_sql(trig_sql)
+                needs_rebuild = True
+        if not needs_rebuild:
+            try:
+                connection.exec_driver_sql(
+                    f"INSERT INTO {fts_table}({fts_table}) VALUES('integrity-check')"
+                )
+            except (sqlite3.DatabaseError, SADatabaseError):
+                needs_rebuild = True
+        if needs_rebuild:
+            connection.exec_driver_sql(f"INSERT INTO {fts_table}({fts_table}) VALUES('rebuild')")
+            rebuilt.append(fts_table)
+    return rebuilt
+
+
 for _table, _statements in TRIGGERS.items():
     for _sql in _statements:
         event.listen(
             Base.metadata.tables[_table], "after_create", DDL(_sql).execute_if(dialect="sqlite")
         )
+
+for _table, (_fts_table, _cols) in FTS_INDEXES.items():
+    for _sql in fts_ddl(_table, _fts_table, _cols):
+        event.listen(
+            Base.metadata.tables[_table], "after_create", DDL(_sql).execute_if(dialect="sqlite")
+        )
+    event.listen(
+        Base.metadata.tables[_table],
+        "before_drop",
+        DDL(f"DROP TABLE IF EXISTS {_fts_table}").execute_if(dialect="sqlite"),
+    )
 
 
 class WorkLease(Base):

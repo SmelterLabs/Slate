@@ -887,9 +887,9 @@ Remove the tag from every item and rule, then delete it. One event per item. Own
 
 Scope: `read`
 
-Open items across all sections: overdue, due by midnight workspace time, waiting on the caller, and `asked` (an open Ask addressed to the caller, oldest first). The first three are sorted by priority, then due. `fields=id` is the cheap way to count them (the board's sidebar does that).
+Open items for the caller's Agenda: overdue, due by midnight workspace time, waiting on the caller, and `asked` (an open Ask addressed to the caller, oldest first). Defaults to `scope=mine` (assigned to you, or unassigned and created by you, plus waiting/asked); pass `scope=all` for the whole visible workspace. The first three are sorted by priority, then due. `fields=id` is the cheap way to count them (the board's sidebar does that).
 
-- Query: `fields`
+- Query: `fields`, `scope`
 - Returns: `200` [TodayOut](#todayout)
 
 ### `GET /today/sweep`
@@ -2001,7 +2001,7 @@ Slate's health, for owners and admins: `status` (ok, warn or fail: the worst of 
 
 Scope: `read` · MCP: `slate_search search`
 
-Find `q` across task IDs, titles, descriptions and comments, doc IDs, titles, page text and file text, and chat messages, in one call. Tasks come first (exact ID, open, closed, then archived), then docs, then messages, each group sharing `limit` (default 30). Only what you can read; `%` and `_` are literal.
+Find `q` across task IDs, titles, descriptions and comments, doc IDs, titles, page text and file text, and chat messages, in one call. Matching is word-prefix based via SQLite FTS5 (all words in any order, with a substring fallback when FTS5 finds no hits, and direct substring matching for CJK and punctuation-only queries). Tasks come first (exact ID, open, closed, then archived), then docs, then messages, each group sharing `limit` (default 30). Only what you can read; `%` and `_` are literal.
 
 - Query: `q`\*, `limit`, `kind`, `assignee`, `list_id`, `section_id`, `include_closed`, `include_archived`
 - Returns: `200` [SearchOut](#searchout)
@@ -2387,7 +2387,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### ViewOut
 
-`id`: string, `name`: string, `scope_kind`: `everything` \| `section` \| `list`, `scope_id`: string?, `config`: object, `position`: integer, `owner_id`: string, `shared`: boolean, `created_at`: date-time, `updated_at`: date-time, `archived_at`: date-time?
+`id`: string, `name`: string, `scope_kind`: `everything` \| `section` \| `list`, `scope_id`: string?, `config`: object, `position`: integer, `owner_id`: string, `shared`: boolean, `can_edit`: boolean, `created_at`: date-time, `updated_at`: date-time, `archived_at`: date-time?
 
 ### FavoriteOut
 
@@ -2643,7 +2643,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### RecurrenceOut
 
-`id`: string, `list_id`: string, `title_template`: string, `body_template_md`: string?, `priority`: `urgent` \| `high` \| `normal` \| `low`?, `tags`: [string], `assignee_ids`: [string], `rrule`: string, `description`: string, `dtstart`: date-time, `timezone`: string, `lead_days`: integer, `missed_policy`: `spawn_always` \| `roll_forward` \| `skip_if_open`, `next_run_at`: date-time?, `created_by`: string?, `paused_at`: date-time?, `ended_at`: date-time?, `trigger`: `schedule` \| `on_done`, `skip_weekends`: boolean, `reopen`: boolean, `copy_checklists`: boolean, `next_occurrences`: [OccurrenceOut]
+`id`: string, `list_id`: string, `title_template`: string, `body_template_md`: string?, `priority`: `urgent` \| `high` \| `normal` \| `low`?, `tags`: [string], `assignee_ids`: [string], `rrule`: string, `description`: string, `dtstart`: date-time, `timezone`: string, `lead_days`: integer, `missed_policy`: `spawn_always` \| `roll_forward` \| `skip_if_open`, `next_run_at`: date-time?, `created_by`: string?, `paused_at`: date-time?, `ended_at`: date-time?, `trigger`: `schedule` \| `on_done`, `skip_weekends`: boolean, `reopen`: boolean, `copy_checklists`: boolean, `can_edit`: boolean, `next_occurrences`: [OccurrenceOut]
 
 ### PreviewOut
 

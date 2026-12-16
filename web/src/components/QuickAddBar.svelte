@@ -8,18 +8,32 @@
   import { share } from '../lib/share.svelte';
   import type { Scope } from '../lib/views';
   import AiToggle from './AiToggle.svelte';
+  import Dropdown from './Dropdown.svelte';
+  import Icon from './Icon.svelte';
 
   // When AI add is on, a list page defaults to locking AI to that list (while keeping Auto
   // selectable); wide scopes default to Auto (Claude routes across all editable lists).
   // When AI add is off, plain quick add targets the current list or the view's remembered list.
-  let { scope, viewKey }: { scope: Scope; viewKey: string } = $props();
+  let {
+    scope,
+    viewKey,
+    autofocus = false,
+    modal = false,
+    onsubmitdone,
+  }: {
+    scope: Scope;
+    viewKey: string;
+    autofocus?: boolean;
+    modal?: boolean;
+    onsubmitdone?: () => void;
+  } = $props();
 
   const draft = persisted(() => draftKey.quickAdd());
   let busy = $state(false);
   let picked = $state<string | null>(null);
   let aiPicked = $state<string | null>(null);
   let submitError = $state<string | null>(null);
-  let narrow = $state(typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 760px)').matches);
+  let syntaxOpen = $state(false);
   const aiLocked = $derived(aiPicked ?? (scope.kind === 'list' ? scope.id : ''));
   const ai = $derived(board.aiAddOn && board.aiReady);
   const parsed = $derived(parseQuickAdd(ai ? '' : draft.value, new Date(), board.me?.account.handle));
@@ -31,13 +45,7 @@
   // A list with a note says what belongs in it, right where a card is filed.
   const activeListForHelp = $derived(ai ? (aiLocked || null) : listId);
   const help = $derived(activeListForHelp ? noteHelp(board.lists[activeListForHelp]?.note_md) : null);
-  const defaultPlaceholder = $derived(
-    narrow
-      ? (ai ? 'Describe a task…' : 'Add a task…')
-      : (ai
-          ? 'Describe the task — AI picks the list, dates, repeats & details   (c)'
-          : 'Add an item…  tomorrow 4pm  #tag  !high  @my-agent  ~list  every monday   (c)'),
-  );
+  const defaultPlaceholder = $derived(ai ? 'Describe a task…' : 'Add a task…');
 
   const plainChoices = $derived(
     scope.kind === 'list'
@@ -73,18 +81,12 @@
     submitError = null;
   });
 
-  $effect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return;
-    const mq = window.matchMedia('(max-width: 760px)');
-    narrow = mq.matches;
-    const onChange = (e: MediaQueryListEvent) => (narrow = e.matches);
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  });
-
   // A share from the phone's share sheet: the title lands in the box once, the link (and any
   // text) rides along as the description until the item is filed or the chip is dropped.
   let input = $state<HTMLInputElement>();
+  $effect(() => {
+    if (autofocus) queueMicrotask(() => input?.focus());
+  });
   $effect(() => {
     if (share.line === null) return;
     draft.value = share.line;
@@ -105,15 +107,20 @@
   async function submit(e: SubmitEvent) {
     e.preventDefault();
     if (ai) {
-      const text = [draft.value.trim(), share.body ?? ''].filter(Boolean).join('\n\n');
-      if (!text || busy) return;
+      const rawDraft = draft.value;
+      const rawShareBody = share.body;
+      const text = [rawDraft.trim(), rawShareBody ?? ''].filter(Boolean).join('\n\n');
+      if (!text) return;
       const target = aiLocked || null;
-      busy = true;
-      if (await board.aiAdd(target, text, {}, { route: !target })) {
-        draft.value = '';
-        share.body = null;
-      }
-      busy = false;
+      // Queue optimistically so typing is never blocked while the model parses; restore on failure.
+      draft.value = '';
+      share.body = null;
+      onsubmitdone?.();
+      void board.aiAdd(target, text, {}, { route: !target }).then((ok) => {
+        if (ok) return;
+        if (!draft.value.trim()) draft.value = rawDraft;
+        if (!share.body && rawShareBody) share.body = rawShareBody;
+      });
       return;
     }
     if (parsed.list && !named) {
@@ -128,6 +135,7 @@
     if (await board.quickAdd(listId, parsed, extra)) {
       draft.value = '';
       share.body = null;
+      onsubmitdone?.();
     }
     busy = false;
   }
@@ -168,7 +176,7 @@
       </select>
     {/if}
     <input
-      id="quick-add"
+      id={modal ? 'quick-add-modal-input' : 'quick-add'}
       class:error={!!submitError}
       aria-label="Quick add"
       aria-invalid={submitError ? 'true' : undefined}
@@ -176,14 +184,31 @@
       placeholder={help ?? defaultPlaceholder}
       bind:value={draft.value}
       bind:this={input}
-      disabled={busy}
+      disabled={!ai && busy}
     />
+    {#if !ai}
+      <Dropdown float title="Quick-add syntax" cls="icon small qa-help-btn" align="right" bind:open={syntaxOpen}>
+        {#snippet label()}<span aria-hidden="true">?</span>{/snippet}
+        <div class="tb-panel qa-syntax" role="note" aria-label="Quick-add syntax">
+          <div class="qa-syntax-title">Quick-add shortcuts</div>
+          <ul class="qa-syntax-list">
+            <li><code>tomorrow 4pm</code> · <code>fri</code> · <code>in 3 days</code> — due date</li>
+            <li><code>start:mon</code> — start date</li>
+            <li><code>#tag</code> — tag</li>
+            <li><code>@handle</code> — assign</li>
+            <li><code>!high</code> · <code>!urgent</code> · <code>!1</code>–<code>!4</code> — priority</li>
+            <li><code>~list</code> — send to list</li>
+            <li><code>every monday</code> · <code>daily</code> — repeat rule</li>
+          </ul>
+        </div>
+      </Dropdown>
+    {/if}
     <AiToggle />
   </div>
   {#if submitError}
     <p id="quick-add-error" class="qa-error" role="alert">{submitError}</p>
   {/if}
-  {#if draft.value.trim() || share.body || busy}
+  {#if draft.value.trim() || share.body || busy || (ai && board.aiWorking > 0)}
     <div class="qa-preview" aria-live="polite">
       {#if share.body}
         <span class="chip" title={share.body}>+ note: {shareNote}</span>
@@ -191,8 +216,8 @@
       {/if}
       {#if ai}
         <span class="chip">
-          {#if busy}
-            ✨ Filing with AI…
+          {#if board.aiWorking > 0}
+            ✨ Filing {board.aiWorking > 1 ? `${board.aiWorking} tasks` : 'with AI'}… (keep typing)
           {:else if aiLocked}
             ✨ AI will fill in title, owner, dates & repeats in {board.lists[aiLocked]?.name ?? 'list'}
           {:else}

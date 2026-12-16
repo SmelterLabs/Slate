@@ -148,12 +148,33 @@ export function groupEntries(entries: InboxEntry[]): InboxGroup[] {
   return [...groups.values()];
 }
 
+const ACTIVITY_REASONS = new Set<Reason>(['watching', 'status', 'update', 'archived', 'moved']);
+
+/** Loudness >= 2: counts on the red Inbox badge. Entries without loudness default to 2. */
+export function isLoudEntry(e: InboxEntry): boolean {
+  return (e.loudness ?? 2) >= 2;
+}
+
+/** Level-0 watching/status/update entries: shown in the Inbox's Activity tab rather than the main feed. */
+export function isActivityEntry(e: InboxEntry): boolean {
+  return e.loudness === 0 || (e.loudness === undefined && ACTIVITY_REASONS.has(e.reason));
+}
+
 class Inbox {
   entries = $state<InboxEntry[]>([]);
+  /** Unread entries with loudness >= 2 (the red Inbox badge). */
   unread = $state(0);
+  /** All unread entries across every loudness level (enables Mark all read). */
+  unreadTotal = $state(0);
   loaded = $state(false);
   #timer: ReturnType<typeof setTimeout> | undefined;
   #off: (() => void) | null = null;
+  #pendingClear: { timer: ReturnType<typeof setTimeout>; snapshot: InboxEntry[] } | null = null;
+
+  #recount() {
+    this.unread = this.entries.filter((e) => !e.read && isLoudEntry(e)).length;
+    this.unreadTotal = this.entries.filter((e) => !e.read).length;
+  }
 
   /** Listen to the board's events; called once the board is running. */
   start() {
@@ -163,6 +184,7 @@ class Inbox {
   }
 
   stop() {
+    this.flushPendingClear();
     this.#off?.();
     this.#off = null;
     clearTimeout(this.#timer);
@@ -171,7 +193,7 @@ class Inbox {
   #heard(ev: SlateEvent) {
     const me = board.me?.account.id;
     if (!me) return;
-    const mine = ev.type.startsWith('inbox.') || ev.type === 'channel.read';
+    const mine = ev.type.startsWith('inbox.') || ev.type === 'channel.read' || ev.type === 'item.read';
     if (mine && ev.subject_id !== me) return;
     // Reminders and digests are the system's events about this account.
     const forMe =
@@ -184,9 +206,10 @@ class Inbox {
   }
 
   async refresh() {
+    if (this.#pendingClear) return;
     try {
       this.entries = linkEscalations(await get<InboxEntry[]>('/inbox?limit=200'));
-      this.unread = this.entries.filter((e) => !e.read).length;
+      this.#recount();
       this.loaded = true;
       // Chat entries need no marking here: the server reads them with their message
       // (`channel.read` from any device brings a refresh).
@@ -195,14 +218,29 @@ class Inbox {
     }
   }
 
+  #clearDotsFor(entries: InboxEntry[]) {
+    const dots = board.commentDots;
+    if (!dots) return;
+    const seen = new Set<string>();
+    for (const e of entries) {
+      const id = cardId(e);
+      if (id && !seen.has(id) && id in dots) {
+        seen.add(id);
+        board.markItemRead(id);
+      }
+    }
+  }
+
   async #mark(path: 'read' | 'clear', body: Record<string, unknown>) {
     // Show it at once; the inbox.* event brings the server's answer.
     const ids = new Set(body.event_ids as string[] | undefined);
     const hit = (e: InboxEntry) =>
-      body.all === true || ids.has(e.event.id) || (!!body.item_id && e.event.item_id === body.item_id);
+      body.all === true || ids.has(e.event.id) || (!!body.item_id && cardId(e) === body.item_id);
+    const affected = this.entries.filter(hit);
     if (path === 'clear') this.entries = this.entries.filter((e) => !hit(e));
     else this.entries = this.entries.map((e) => (hit(e) ? { ...e, read: true } : e));
-    this.unread = this.entries.filter((e) => !e.read).length;
+    this.#recount();
+    this.#clearDotsFor(affected);
     try {
       await post(`/inbox/${path}`, body);
     } catch (e) {
@@ -274,7 +312,47 @@ class Inbox {
   }
 
   clearAll() {
-    return this.#mark('clear', { all: true });
+    if (!this.entries.length) return;
+    this.flushPendingClear();
+    const snapshot = [...this.entries];
+    this.entries = [];
+    this.#recount();
+    const timer = setTimeout(() => void this.#commitClearAll(), 8000);
+    this.#pendingClear = { timer, snapshot };
+    board.flash('Cleared inbox', {
+      label: 'Undo',
+      run: () => this.undoClearAll(),
+    });
+  }
+
+  undoClearAll() {
+    const pending = this.#pendingClear;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.#pendingClear = null;
+    this.entries = pending.snapshot;
+    this.#recount();
+  }
+
+  flushPendingClear() {
+    if (this.#pendingClear) void this.#commitClearAll();
+  }
+
+  async #commitClearAll() {
+    const pending = this.#pendingClear;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.#pendingClear = null;
+    this.#clearDotsFor(pending.snapshot);
+    const event_ids = pending.snapshot.map((e) => e.event.id);
+    try {
+      await post('/inbox/clear', { event_ids });
+      await this.refresh();
+    } catch (e) {
+      board.flash(e instanceof Error ? e.message : String(e));
+      this.entries = pending.snapshot;
+      this.#recount();
+    }
   }
 }
 

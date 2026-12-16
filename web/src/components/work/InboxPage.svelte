@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { HistoryContext } from '../../lib/history';
-  import { describeEntry, groupEntries, inbox, REASON_LABEL, type InboxEntry, type Reason } from '../../lib/inbox.svelte';
+  import { describeEntry, groupEntries, inbox, isActivityEntry, REASON_LABEL, type InboxEntry, type Reason } from '../../lib/inbox.svelte';
   import { ago } from '../../lib/format';
   import { board } from '../../lib/store.svelte';
   import Icon, { type IconName } from '../Icon.svelte';
@@ -9,13 +9,15 @@
 
   // The inbox: one row per item, newest first, with what happened in plain English. Opening a
   // row opens the task and marks its entries read; Clear takes it out of the inbox.
-  type Tab = 'all' | 'mentions' | 'assigned' | 'agents' | 'unread';
+  // Level-0 watching/status updates live in Activity so the main tabs stay focused on FYI news.
+  type Tab = 'all' | 'unread' | 'mentions' | 'assigned' | 'agents' | 'activity';
   const TABS: { key: Tab; label: string }[] = [
     { key: 'all', label: 'All' },
     { key: 'unread', label: 'Unread' },
     { key: 'mentions', label: 'Mentions' },
     { key: 'assigned', label: 'Assigned to me' },
     { key: 'agents', label: 'Agent activity' },
+    { key: 'activity', label: 'Activity' },
   ];
   let tab = $state<Tab>('all');
 
@@ -33,11 +35,12 @@
 
   const isAgent = (e: InboxEntry) => board.accounts[(e.originalEvent ?? e.event).actor_id]?.kind === 'agent';
   const want: Record<Tab, (e: InboxEntry) => boolean> = {
-    all: () => true,
-    unread: (e) => !e.read,
+    all: (e) => !isActivityEntry(e),
+    unread: (e) => !e.read && !isActivityEntry(e),
     mentions: (e) => e.reason === 'mention' || e.reason === 'reply',
     assigned: (e) => ['assigned', 'waiting', 'due', 'unblocked', 'nudge', 'reminder', 'digest', 'access'].includes(e.reason),
     agents: isAgent,
+    activity: isActivityEntry,
   };
   const groups = $derived(groupEntries(inbox.entries.filter(want[tab])));
   const counts = $derived(
@@ -75,8 +78,8 @@
       <p class="muted">What happened on tasks you follow. What you have to act on is under Needs you, the same list as My Work.</p>
     </div>
     <div class="inline">
-      <button class="secondary" disabled={!inbox.unread} onclick={() => void inbox.readAll()}>Mark all read</button>
-      <button class="secondary" disabled={!inbox.entries.length} onclick={() => void inbox.clearAll()}>Clear all</button>
+      <button class="secondary" disabled={!inbox.unreadTotal} onclick={() => void inbox.readAll()}>Mark all read</button>
+      <button class="secondary" disabled={!inbox.entries.length} onclick={() => inbox.clearAll()}>Clear all</button>
     </div>
   </header>
 
@@ -86,7 +89,7 @@
     {#each TABS as t (t.key)}
       <button role="tab" aria-selected={tab === t.key} class:active={tab === t.key} onclick={() => (tab = t.key)}>
         {t.label}
-        {#if counts[t.key]}<span class="count hot">{counts[t.key]}</span>{/if}
+        {#if counts[t.key]}<span class="count" class:hot={t.key !== 'activity'}>{counts[t.key]}</span>{/if}
       </button>
     {/each}
   </div>

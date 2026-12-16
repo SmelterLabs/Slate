@@ -25,7 +25,7 @@ const tokens = {
   dark: { ...block(classic, ':root {'), ...block(palettes.dark, "[data-scheme='dark']") },
   light: {
     ...block(classic, ':root {'),
-    ...block(classic, ":root[data-theme='light']"),
+    ...block(classic, ":root[data-scheme='light']"),
     ...block(palettes.light, "[data-scheme='light']"),
   },
 };
@@ -90,6 +90,15 @@ describe('Quiet glass shape sheet', () => {
     for (const css of Object.values(palettes)) {
       for (const m of css.matchAll(/(?:^|})\s*([^{}@]+)\{/g))
         expect(m[1].trim()).toMatch(/^:root\[data-style='glass'\]\[data-scheme='(dark|light)'\]$/);
+    }
+  });
+
+  it('uses a fixed ambient backdrop layer instead of background-attachment: fixed and defines semantic surface tokens', () => {
+    expect(shape).not.toMatch(/background-attachment\s*:\s*fixed/i);
+    expect(shape).toMatch(/:root\[data-style='glass'\]::before\s*\{[\s\S]*?position:\s*fixed;[\s\S]*?z-index:\s*-1;/);
+    const rootGlass = block(shape, ":root[data-style='glass'] {");
+    for (const token of ['--surface-card', '--surface-panel', '--surface-float', '--surface-float-blur', '--border-card']) {
+      expect(rootGlass[token], token).toBeTruthy();
     }
   });
 

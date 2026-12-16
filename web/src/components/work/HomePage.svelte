@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { workspaceFormatter } from '../../lib/timezone';
-  import { inbox, groupEntries, type InboxEntry } from '../../lib/inbox.svelte';
+  import { inbox, groupEntries, isActivityEntry, type InboxEntry } from '../../lib/inbox.svelte';
   import { verb } from '../../lib/history';
   import { BUCKETS, myWork, type Bucket } from '../../lib/mywork';
   import { ago } from '../../lib/format';
@@ -20,7 +20,7 @@
   const meId = $derived(board.me?.account.id ?? '');
   const work = $derived(myWork(board.plainItems, meId, board.now, board.referenceListIds()));
   const sweepToday = $derived(isSweepDay(board.now, board.prefs.sweep_weekday ?? 4));
-  const fresh = $derived(groupEntries(inbox.entries.filter((e) => !e.read)).slice(0, 6));
+  const fresh = $derived(groupEntries(inbox.entries.filter((e) => !e.read && !isActivityEntry(e))).slice(0, 6));
 
   function line(e: InboxEntry): string {
     const who = board.accountName(e.event.actor_id) ?? 'Someone';
@@ -51,7 +51,7 @@
     }).format(board.now),
   );
 
-  // "Later" and "No due date" start folded so the page opens on what is close. Not saved
+  // "Upcoming" and "No due date" start folded so the page opens on what is close. Not saved
   // anywhere: every device opens My Work the same way.
   let pageEl: HTMLElement | undefined = $state();
   let folded = $state<Set<Bucket>>(new Set(['later', 'none']));
