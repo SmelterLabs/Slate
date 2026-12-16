@@ -24,6 +24,7 @@ from slate.service import (
     sections,
     sessions,
     trash,
+    updates,
     work,
 )
 from slate.service.core import Actor, apply_change
@@ -193,6 +194,7 @@ def test_due_events_are_a_scheduler_hook_after_recurrence(db, world):
         scheduler.EXPIRE_DOC,
         sessions.notify_expiring,
         chat_files.sweep_unsent,
+        updates.poll,
     ]
     item = _item(db, world)
     scheduler.tick(DUE)
@@ -451,13 +453,13 @@ def test_date_only_runs_at_6am_and_is_not_overdue_until_midnight(db, world):
     for when in (seven_pm, late_night):
         due.emit_due_events(db, now=when)
         assert "item.overdue" not in [e.type for e in _due_events(db, item.id)]
-        day = today_svc.today(db, world["actor"].account_id, now=when)
+        day = today_svc.today(db, world["actor"].account_id, now=when, scope="all")
         assert [i.id for i in day["today"]] == [item.id]
         assert day["overdue"] == []
 
     # At midnight (start of the next day): item.overdue fires and /today moves it to overdue.
     due.emit_due_events(db, now=midnight)
     assert "item.overdue" in [e.type for e in _due_events(db, item.id)]
-    day = today_svc.today(db, world["actor"].account_id, now=midnight)
+    day = today_svc.today(db, world["actor"].account_id, now=midnight, scope="all")
     assert [i.id for i in day["overdue"]] == [item.id]
     assert day["today"] == []

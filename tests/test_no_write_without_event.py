@@ -414,6 +414,7 @@ READS = {
     },
     "slate.service.email": {"address", "compose", "reasons_for", "seen"},
     "slate.service.recurrences": {
+        "can_edit",
         "get_recurrence",
         "list_recurrences",
         "occurrences",
