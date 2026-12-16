@@ -113,6 +113,9 @@ def authorize(
     scopes: list[str] | None = None,
 ) -> tuple[OAuthAuthCode, str]:
     """Approve an OAuth 2.1 PKCE authorization request and issue a 5-minute single-use code."""
+    caller = session.get(Token, by.token_id)
+    if caller is None or caller.limit_json:
+        raise Forbidden("a limited token cannot authorize OAuth clients")
     if code_challenge_method != "S256":
         raise Invalid("OAuth 2.1 requires code_challenge_method=S256")
     if not PKCE_RE.fullmatch(code_challenge or ""):

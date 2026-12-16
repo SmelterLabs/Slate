@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 from datetime import datetime
 from typing import Literal
 
@@ -20,6 +21,21 @@ from slate.service import accounts, human_auth
 router = APIRouter(tags=["auth"])
 login_attempts = Attempts()
 magic_attempts = Attempts()
+OIDC_STATE_COOKIE = "slate_oidc_state"
+OIDC_CALLBACK_PATH = "/api/v1/auth/oidc/callback"
+
+
+def _set_oidc_state_cookie(response: Response, request: Request, state: str) -> None:
+    """Bind an OIDC flow to the initiating browser (prevents login CSRF)."""
+    response.set_cookie(
+        OIDC_STATE_COOKIE,
+        accounts.hash_token(state),
+        max_age=int(human_auth._OIDC_STATE_TTL),
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="lax",
+        path=OIDC_CALLBACK_PATH,
+    )
 
 
 class AuthMethodsOut(BaseModel):
@@ -182,12 +198,21 @@ def verify_magic_link(
 
 
 @router.get("/auth/oidc/start", response_model=OidcStartOut)
-async def oidc_start(request: Request, redirect: bool = False) -> Response | OidcStartOut:
+async def oidc_start(
+    request: Request, response: Response, redirect: bool = False
+) -> Response | OidcStartOut:
     """Start OIDC + PKCE sign-in. Returns `{authorize_url, state}` or redirects when asked."""
-    callback_url = str(request.base_url).rstrip("/") + "/api/v1/auth/oidc/callback"
+    callback_url = str(request.base_url).rstrip("/") + OIDC_CALLBACK_PATH
     data = await run_in_threadpool(human_auth.oidc_start, redirect_uri=callback_url)
+    target: Response = (
+        RedirectResponse(data["authorize_url"], status_code=status.HTTP_302_FOUND)
+        if redirect
+        else response
+    )
+    _set_oidc_state_cookie(target, request, data["state"])
+    target.headers["Cache-Control"] = "no-store"
     if redirect:
-        return RedirectResponse(data["authorize_url"], status_code=status.HTTP_302_FOUND)
+        return target
     return OidcStartOut(**data)
 
 
@@ -202,12 +227,25 @@ async def oidc_callback(
     """Complete OIDC callback, set the HttpOnly `slate_session` cookie, and redirect to `/`."""
     if error or not code or not state:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=error or "missing code or state")
+    cookie_hash = request.cookies.get(OIDC_STATE_COOKIE, "")
+    if not cookie_hash or not hmac.compare_digest(cookie_hash, accounts.hash_token(state)):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail="OIDC sign-in must finish in the browser that started it",
+        )
     ua = request.headers.get("user-agent")
     _, _, plaintext = await run_in_threadpool(
         human_auth.oidc_complete, session, code=code, state=state, user_agent=ua
     )
     resp = RedirectResponse("/", status_code=status.HTTP_302_FOUND)
     set_session_cookie(resp, request, plaintext)
+    resp.delete_cookie(
+        OIDC_STATE_COOKIE,
+        path=OIDC_CALLBACK_PATH,
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="lax",
+    )
     resp.headers["Cache-Control"] = "no-store"
     resp.headers["Referrer-Policy"] = "no-referrer"
     return resp

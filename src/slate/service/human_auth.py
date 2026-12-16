@@ -132,6 +132,9 @@ def set_password(
     if account.disabled_at is not None:
         raise Invalid("account is disabled")
     if by is not None:
+        caller = session.get(Token, by.token_id)
+        if caller is not None and caller.limit_json and not caller.browser_session:
+            raise Forbidden("a limited token cannot set or change a password")
         if by.account.id == account.id:
             if account.password_hash and not verify_password(
                 current_password or "", account.password_hash
@@ -142,8 +145,15 @@ def set_password(
                 raise Forbidden("only an admin or the account itself can change this password")
             accounts._require_outranks(by, account, "change the password of")
     hashed = hash_password(new_password)
+    keep_id = by.token_id if by is not None and by.account.id == account.id else None
+    now = utcnow()
     with apply_change(session, actor) as cx:
+        other_sessions = [
+            tok for tok in accounts.list_sessions(session, account.id) if tok.id != keep_id
+        ]
         cx.set(account, "password_hash", hashed, "account.password_changed")
+        for tok in other_sessions:
+            cx.set(tok, "revoked_at", now, "token.revoked")
     return account
 
 
@@ -160,6 +170,9 @@ def set_email(
     if account.kind != AccountKind.person:
         raise Invalid("email addresses are only for person accounts")
     if by is not None:
+        caller = session.get(Token, by.token_id)
+        if caller is not None and caller.limit_json and not caller.browser_session:
+            raise Forbidden("a limited token cannot change an account email")
         accounts.require_self_or_admin(by, account_id)
         accounts._require_outranks(by, account, "change the email of")
     cleaned = normalize_email(email)

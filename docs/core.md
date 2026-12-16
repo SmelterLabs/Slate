@@ -322,15 +322,17 @@ route's query parameters); (7) to expose it to agents, bind the handler as an ac
   `DELETE /sessions/{id}` revokes one, and `POST /sessions/revoke-all` signs out every device
   (optionally keeping the current session).
 - **Human sign-in (`service/human_auth.py`, `api/auth_human.py`):** local Argon2id passwords
-  (`POST /auth/login`, `PUT /auth/password`, `PUT /auth/email`), optional 15-minute single-use
-  emailed magic links when SMTP is configured (`POST /auth/magic-link`,
-  `POST /auth/magic-link/verify`), optional OIDC + PKCE sign-in (`GET /auth/oidc/start`,
-  `GET /auth/oidc/callback`), and unified member/admin/guest invite links (`POST /invitations`,
-  `POST /invitations/accept`).
+  (`POST /auth/login`, `PUT /auth/password`, `PUT /auth/email`; changing a password revokes the
+  account's other browser sessions, and limited non-browser tokens cannot change passwords or
+  email), optional 15-minute single-use emailed magic links when SMTP is configured
+  (`POST /auth/magic-link`, `POST /auth/magic-link/verify`), optional OIDC + PKCE sign-in
+  (`GET /auth/oidc/start`, `GET /auth/oidc/callback`, bound to the initiating browser via an
+  HttpOnly `slate_oidc_state` cookie), and unified member/admin/guest invite links
+  (`POST /invitations`, `POST /invitations/accept`).
 - **OAuth 2.1 PKCE (`service/oauth_server.py`, `api/oauth.py`):** `GET /.well-known/oauth-authorization-server`,
   admin client registration (`/oauth/clients`), `S256`-only authorization codes
-  (`POST /oauth/authorize`), and code exchange for expiring scoped bearer tokens
-  (`POST /oauth/token`).
+  (`POST /oauth/authorize`; refuses limited tokens), and code exchange for expiring scoped bearer
+  tokens (`POST /oauth/token`).
 - **First-run secret key & locked bootstrap:** when `SLATE_SECRET_KEY` is unset on a file-backed
   database, `crypto.ensure_secret_key()` generates and persists a 256-bit key in `.secret_key`
   next to the SQLite file. On an unbootstrapped database, startup generates a one-time setup

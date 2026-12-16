@@ -227,6 +227,67 @@ def test_password_change_and_secret_scrubbing(client: TestClient) -> None:
     assert r_login.status_code == 200
 
 
+def test_password_change_revokes_other_browser_sessions(client: TestClient) -> None:
+    _bootstrap(client, browser=True)
+    # Second browser session on another device
+    c_other = TestClient(client.app)
+    r_other = c_other.post(
+        f"{API}/auth/login",
+        json={"identifier": "alex", "password": "correct-horse-battery-staple"},
+        headers=BROWSER,
+    )
+    assert r_other.status_code == 200, r_other.text
+    assert c_other.get(f"{API}/me").status_code == 200
+
+    # Changing password from device 1 keeps device 1 alive and revokes device 2
+    r_pw = client.put(
+        f"{API}/auth/password",
+        json={
+            "current_password": "correct-horse-battery-staple",
+            "new_password": "brand-new-secure-password-42",
+        },
+        headers=BROWSER,
+    )
+    assert r_pw.status_code == 204
+    assert client.get(f"{API}/me").status_code == 200
+    assert c_other.get(f"{API}/me").status_code == 401
+
+
+def test_limited_token_cannot_set_password_or_email(client: TestClient) -> None:
+    boot = _bootstrap(client, password=None, email=None)
+    admin = _bearer(boot["token"])
+    sec = client.post(
+        f"{API}/sections", json={"name": "Work", "audience": "work"}, headers=admin
+    ).json()
+    lst = client.post(
+        f"{API}/lists", json={"section_id": sec["id"], "name": "Scoped"}, headers=admin
+    ).json()
+
+    # Issue a list-limited write token for the person account (which has no password yet)
+    limited = client.post(
+        f"{API}/accounts/{boot['account']['id']}/tokens",
+        json={"scopes": ["write"], "label": "scoped", "limit": {"list_ids": [lst["id"]]}},
+        headers=admin,
+    )
+    assert limited.status_code == 201, limited.text
+    lim_headers = _bearer(limited.json()["token"])
+
+    # Limited non-browser token cannot set a first password or change email
+    r_pw = client.put(
+        f"{API}/auth/password",
+        json={"new_password": "escalated-password-1234"},
+        headers=lim_headers,
+    )
+    assert r_pw.status_code == 403
+
+    r_em = client.put(
+        f"{API}/auth/email",
+        json={"email": "attacker@example.com"},
+        headers=lim_headers,
+    )
+    assert r_em.status_code == 403
+
+
 def test_magic_link_flow_and_no_enumeration(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -331,13 +392,38 @@ def test_oidc_standard_flow_links_and_signs_in(
     # Start OIDC
     start = client.get(f"{API}/auth/oidc/start")
     assert start.status_code == 200, start.text
+    assert "slate_oidc_state=" in start.headers.get("set-cookie", "")
+    assert "HttpOnly" in start.headers["set-cookie"]
+    assert "SameSite=lax" in start.headers["set-cookie"]
     auth_url = start.json()["authorize_url"]
     qs = parse_qs(urlsplit(auth_url).query)
     state = qs["state"][0]
     issued_nonce["nonce"] = qs["nonce"][0]
     assert qs["code_challenge_method"] == ["S256"]
 
-    # Callback exchanges code, links account, sets cookie, redirects to /
+    # Login CSRF: a different browser without the OIDC state cookie is refused
+    victim = TestClient(client.app)
+    cb_csrf = victim.get(
+        f"{API}/auth/oidc/callback",
+        params={"code": "auth-code-xyz", "state": state},
+        follow_redirects=False,
+    )
+    assert cb_csrf.status_code == 403
+
+    # Login CSRF: even if the victim started their own OIDC flow (different state cookie), refused
+    victim_start = victim.get(
+        f"{API}/auth/oidc/start", params={"redirect": "true"}, follow_redirects=False
+    )
+    assert victim_start.status_code == 302
+    assert "slate_oidc_state=" in victim_start.headers.get("set-cookie", "")
+    cb_mismatch = victim.get(
+        f"{API}/auth/oidc/callback",
+        params={"code": "auth-code-xyz", "state": state},
+        follow_redirects=False,
+    )
+    assert cb_mismatch.status_code == 403
+
+    # Callback in the initiating browser exchanges code, links account, sets cookie, redirects to /
     cb = client.get(
         f"{API}/auth/oidc/callback",
         params={"code": "auth-code-xyz", "state": state},
@@ -449,6 +535,73 @@ def test_oauth21_pkce_server_primitives(client: TestClient) -> None:
         },
     )
     assert r_reuse.status_code == 410
+
+
+def test_oauth_authorize_refuses_limited_tokens(client: TestClient) -> None:
+    boot = _bootstrap(client)
+    admin = _bearer(boot["token"])
+    sec = client.post(
+        f"{API}/sections", json={"name": "Work", "audience": "work"}, headers=admin
+    ).json()
+    lst = client.post(
+        f"{API}/lists", json={"section_id": sec["id"], "name": "L1"}, headers=admin
+    ).json()
+
+    rc = client.post(
+        f"{API}/oauth/clients",
+        json={
+            "name": "Scoped Check MCP",
+            "redirect_uris": ["http://127.0.0.1:4321/callback"],
+            "scopes": ["read", "write"],
+        },
+        headers=admin,
+    )
+    assert rc.status_code == 201, rc.text
+    client_id = rc.json()["id"]
+
+    # List-limited write token on the person account cannot authorize OAuth
+    lim_person = client.post(
+        f"{API}/accounts/{boot['account']['id']}/tokens",
+        json={"scopes": ["write"], "label": "limited-person", "limit": {"list_ids": [lst["id"]]}},
+        headers=admin,
+    )
+    assert lim_person.status_code == 201, lim_person.text
+    _, challenge = _pkce_pair()
+    r_person = client.post(
+        f"{API}/oauth/authorize",
+        json={
+            "client_id": client_id,
+            "redirect_uri": "http://127.0.0.1:4321/callback",
+            "code_challenge": challenge,
+            "scopes": ["write"],
+        },
+        headers=_bearer(lim_person.json()["token"]),
+    )
+    assert r_person.status_code == 403
+
+    # List-limited write token on an agent account also cannot authorize OAuth
+    agent = client.post(
+        f"{API}/accounts",
+        json={"handle": "my-agent", "display_name": "My Agent", "kind": "agent"},
+        headers=admin,
+    ).json()
+    lim_agent = client.post(
+        f"{API}/accounts/{agent['id']}/tokens",
+        json={"scopes": ["write"], "label": "limited-agent", "limit": {"list_ids": [lst["id"]]}},
+        headers=admin,
+    )
+    assert lim_agent.status_code == 201, lim_agent.text
+    r_agent = client.post(
+        f"{API}/oauth/authorize",
+        json={
+            "client_id": client_id,
+            "redirect_uri": "http://127.0.0.1:4321/callback",
+            "code_challenge": challenge,
+            "scopes": ["write"],
+        },
+        headers=_bearer(lim_agent.json()["token"]),
+    )
+    assert r_agent.status_code == 403
 
 
 def test_unified_member_invite_and_human_role_equals_power(
