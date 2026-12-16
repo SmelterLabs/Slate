@@ -212,8 +212,9 @@ list. The same tree also holds **file docs**.
   ids and timestamps.
 - **Embeds**: a line that is only `[[task:ID]]` renders as a live task card; `[[task:ID]]` inline is
   a chip, `[[doc:ID]]` a page link (also in task descriptions). `POST /docs/{id}/tasks` creates
-  exactly one item (rule 1) in the page's list (or `list_id`), its body `From doc [[doc:ID]]`, and
-  replaces the selected text (`replace`, `occurrence`) with the embed or appends it. `GET
+  exactly one item (rule 1) in the page's list (or `list_id`), preserving the full selected text
+  as a blockquote in its body along with the source reference `From doc [[doc:ID]] (rev N, vM)`,
+  and replaces the selected text (`replace`, `occurrence`) with the embed or appends it. `GET
   /docs?embeds=<item id>` lists pages that mention a task (the task window's "In docs"); `GET
   /docs/{id}` returns the embedded tasks as item views plus backlinks, outline, path, children and
   files. `doc_out` (the response of every page read and write) reads the tree once and finds
@@ -253,13 +254,18 @@ list. The same tree also holds **file docs**.
   `anywhere` lowers a cell's min-content width to one character, so auto table layout would
   squeeze short columns to a letter per line.
 - **Mentions**: a save (create or update) that adds `@handle`s the body did not have records
-  `doc.mentioned` (`after` = `{doc_id, title, mentions, excerpt}`; autosave resends the body, so
-  only new handles count). It is in the inbox's and the check-in's `MENTION_TYPES` (inbox entries
-  carry `doc_id`, `item_title` = the page title) and push
+  `doc.mentioned` (`after` = `{doc_id, title, mentions, excerpt, excerpts, anchors}`; each handle
+  gets its own line, offset, heading and excerpt; autosave resends the body, so only new handles
+  count). `POST /docs/{id}/ask-again` (MCP `slate_doc ask_again`) explicitly re-asks a handle
+  already present in the body without editing the text. It is in the inbox's and the check-in's
+  `MENTION_TYPES` (inbox entries carry `doc_id`, `item_title` = the page title) and push
   (`/#/docs/<id>`). Opening a page reads its inbox entries (`inbox.readDoc`). A push agent
-  named by a new mention is also woken (`doc.mentioned_agent`, a doc turn) and its answer starts
-  a discussion thread on the page. Only a person's mention wakes one, and only an agent that can
-  comment on the page (`turns.on_doc_mentioned`). The board hears `doc.mentioned_agent` and
+  named by a new mention or Ask again is also woken (`doc.mentioned_agent`, a doc turn) with its
+  own per-recipient excerpt, and for file docs or review threads the turn carries `file`
+  (revision id, pinned/current status, metadata, authorized retrieval instructions) and `anchor`
+  (exact selection coordinates); its answer starts a discussion thread on the page. Only a
+  person's mention wakes one, and only an agent that can comment on the page
+  (`turns.on_doc_mentioned`). The board hears `doc.mentioned_agent` and
   `doc.agent_turn` but draws no waiting or working line on the page and offers no **Clear**: an
   expired doc turn is settled by mentioning the agent there again (`turns.fold`) or by
   `POST /work/doc/clear`.

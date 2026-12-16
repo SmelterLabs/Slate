@@ -491,3 +491,46 @@ def test_invalid_doc_turn_releases_before_gateway(env):
     del bad["doc"]["mention"]
     out, _, gw, _ = go(env, bad)
     assert out["outcome"] == "release" and not gw.created
+
+
+def test_file_doc_turn_includes_revision_context_retrieval_and_anchor_coordinates(env):
+    payload = doc_task(thread="c1", body="@agent verify dimension on page 2")
+    payload["doc"]["kind"] = "file"
+    payload["doc"]["file"] = {
+        "revision_id": "fileRev00001",
+        "revision_no": 2,
+        "filename": "plan-v2.pdf",
+        "content_type": "application/pdf",
+        "size": 4096,
+        "note": "Updated measurements",
+        "has_text": True,
+        "is_current": False,
+        "is_pinned": True,
+        "current_revision_no": 3,
+        "pinned_revision_no": 2,
+        "url": "/api/v1/doc-files/fileRev00001",
+        "retrieval": {
+            "endpoint": "GET /api/v1/doc-files/fileRev00001",
+            "download_endpoint": "GET /api/v1/doc-files/fileRev00001?download=true",
+            "revisions_endpoint": "GET /api/v1/docs/page-1/revisions",
+            "auth": "Send your agent token in the Authorization: Bearer header",
+        },
+    }
+    payload["doc"]["anchor"] = {
+        "surface": "review",
+        "page": 2,
+        "x": 0.25,
+        "y": 0.75,
+        "revision": 2,
+        "outdated": True,
+    }
+    out, _, gw, _ = go(env, payload)
+    assert out == {"outcome": "done", "reply": "An answer."}
+    prompt = gw.turns[0]["message"]
+    assert "File revision context (data):" in prompt
+    assert '"revision_id": "fileRev00001"' in prompt
+    assert '"is_pinned": true' in prompt and '"is_current": false' in prompt
+    assert "GET /api/v1/doc-files/fileRev00001" in prompt
+    assert "Authorization: Bearer" in prompt
+    assert "Review selection coordinates (data):" in prompt
+    assert '"page": 2' in prompt and '"x": 0.25' in prompt and '"y": 0.75' in prompt

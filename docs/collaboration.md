@@ -62,7 +62,8 @@ are work, not conversation, and follow the rule below.
 ## Guests never see a workspace agent
 
 Guests see no trace of a workspace agent. `service/guests.py` holds the
-rule and its write-side refusals (Ask, reassign, assign, Run now: `Forbidden`; a guest's
+rule and its write-side refusals (Ask, reassign, assign, Run now: `Forbidden` with a generic
+message that never reveals workspace agents exist; a guest's
 mentions of a workspace agent are dropped before they notify or wake, in card comments, doc
 threads, page bodies and chat; a guest's reply is never its turn). On a card assigned to a
 workspace agent a guest changes neither what it asks nor when it runs: the write check
@@ -71,16 +72,20 @@ acceptance, due or start date, Later/Parked (`parked_until`, `parked_note`), a c
 reopen, with a message that names nobody, so
 text a guest wrote never becomes the agent's instructions and a guest never opens its due gate. Read side, guests only:
 `access._guest_criteria` hides Comment and DocComment rows by or addressed to a workspace agent,
-its ItemAssignee rows, its events (plus the events of comments addressed to it), an
-`item.assigned` whose only change is a workspace agent, and its supervision and run transitions
-recorded under someone else (`_hidden_agent_transition`): `item.run_requested`,
-`item.stop_requested`, and `item.approval_decided` whose `after.for` targets only workspace
-agents (for any reason: `now`, `due`, `retry`, `stalled`), `item.reported` whose `after.by` is
-a workspace agent (including `lease_expired`) or whose `after.state` returns to `idle` from a
-workspace agent `before.by`, and `item.work_finished` whose `after.agent_id` is a workspace
-agent (with historical reconciled rows lacking `after.agent_id` resolved through `after.through`
-on `item.work_started` and failing closed when ambiguous); `items.views` drops its agent badge,
-session links, waits and `created_by` (guest views are never cached: `item_cache._restricted`).
+its CommentReaction and MessageReaction rows, its ItemAssignee rows, its events (plus the events
+of comments addressed to it), an `item.assigned` whose only change is a workspace agent, and its
+supervision, wake and run transitions recorded under someone else (`_hidden_agent_transition`):
+`item.run_requested`, `item.stop_requested`, and `item.approval_decided` whose `after.for` targets
+only workspace agents (for any reason: `now`, `due`, `retry`, `stalled`), `doc.mentioned_agent` /
+`message.mentioned_agent` targeting only workspace agents, `doc.agent_turn` / `message.agent_turn`
+for workspace agents, `doc.mentioned` mentioning only workspace agents, `item.reported` whose
+`after.by` is a workspace agent (including `lease_expired`) or whose `after.state` returns to
+`idle` from a workspace agent `before.by`, and `item.work_finished` whose `after.agent_id` is a
+workspace agent (with historical reconciled rows lacking `after.agent_id` resolved through
+`after.through` on `item.work_started` and failing closed when ambiguous); `items.views` drops its
+agent badge, session links, waits and `created_by` (guest views are never cached:
+`item_cache._restricted`), and `doc_pages._visible_editors` resolves `updated_by` to the last
+visible editor so workspace-agent saves do not surface as `edited by Someone`.
 
 What a visible row says about a workspace agent is blanked in one place, `access.scrub`: its id
 becomes null, and its id, its handle or an entry naming it drops out of a list (so mixed-target

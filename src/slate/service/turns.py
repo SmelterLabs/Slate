@@ -700,6 +700,8 @@ def on_doc_mentioned(
     *,
     comment: DocComment | None = None,
     excerpt: str = "",
+    excerpts: dict[str, str] | None = None,
+    anchors: dict[str, dict[str, Any]] | None = None,
 ) -> None:
     """Wake every push agent among `handles` that may comment on `doc`, unless the poster is an
     agent. `comment` is the mentioning comment (None for a mention in the page body). One
@@ -709,10 +711,35 @@ def on_doc_mentioned(
     thread_key = (comment.parent_id or comment.id) if comment is not None else ""
     comment_id = comment.id if comment is not None else None
     short_excerpt = excerpt[:200]
+    per_handle = {h: (excerpts or {}).get(h, short_excerpt)[:200] for h in handles}
+    handle_by_id = (
+        dict(
+            session.execute(select(Account.id, Account.handle).where(Account.handle.in_(handles)))
+            .all()
+        )
+        if handles
+        else {}
+    )
+
+    def _excerpt_for(account_id: str) -> str:
+        h = handle_by_id.get(account_id)
+        return per_handle.get(h, short_excerpt) if h else short_excerpt
 
     def _update(row: DocWake, poster: Account, _joins: bool) -> None:
-        row.comment_id, row.by_id, row.excerpt = comment_id, poster.id, short_excerpt
+        row.comment_id, row.by_id, row.excerpt = comment_id, poster.id, _excerpt_for(row.account_id)
         row.mention_no = (row.mention_no or 0) + 1
+
+    event_after: dict[str, Any] = {
+        "doc_id": doc.id,
+        "title": doc.title,
+        "thread_id": thread_key or None,
+        "comment_id": comment_id,
+        "excerpt": short_excerpt,
+    }
+    if excerpts:
+        event_after["excerpts"] = {h: v[:200] for h, v in excerpts.items() if h in per_handle}
+    if anchors:
+        event_after["anchors"] = {h: v for h, v in anchors.items() if h in per_handle}
 
     wake_mentioned(
         "doc",
@@ -731,18 +758,12 @@ def on_doc_mentioned(
             created_at=now,
             comment_id=comment_id,
             by_id=poster.id,
-            excerpt=short_excerpt,
+            excerpt=_excerpt_for(a.id),
         ),
         update_row=_update,
         event_name="doc.mentioned_agent",
         subject_id=doc.id,
-        after={
-            "doc_id": doc.id,
-            "title": doc.title,
-            "thread_id": thread_key or None,
-            "comment_id": comment_id,
-            "excerpt": short_excerpt,
-        },
+        after=event_after,
     )
 
 
@@ -755,8 +776,12 @@ def section_around(body: str, needle: str | None) -> str:
     lines = (body or "").splitlines()
     if not lines:
         return ""
-    low = needle.lower() if needle else None
-    at = next((i for i, ln in enumerate(lines) if low and low in ln.lower()), None)
+    if needle and needle.startswith("@"):
+        pat = re.compile(rf"(?<![\w@]){re.escape(needle)}(?![\w-])", re.IGNORECASE)
+        at = next((i for i, ln in enumerate(lines) if pat.search(ln)), None)
+    else:
+        low = needle.lower() if needle else None
+        at = next((i for i, ln in enumerate(lines) if low and low in ln.lower()), None)
     if at is None:
         return "\n".join(lines)[:SECTION_MAX]
     start, level = 0, 7
@@ -790,6 +815,103 @@ def _path(session: Session, doc: Doc) -> list[dict[str, Any]]:
     return list(reversed(out))
 
 
+def _file_turn_context(
+    session: Session, doc: Doc, root: DocComment | None
+) -> dict[str, Any] | None:
+    """Revision identity, pinned/current status, file metadata and authorized retrieval
+    instructions for a file-doc turn."""
+    from slate.service import doc_files  # noqa: PLC0415
+
+    if doc.kind != "file":
+        return None
+    revisions = doc_files.revisions_of(session, doc.id)
+    current_rev = revisions[0] if revisions else None
+    pinned_no = doc.pinned_revision_no
+    pinned_rev = next((r for r in revisions if r.revision_no == pinned_no), None)
+    target_no = (
+        root.anchor_revision
+        if root is not None and root.anchor_revision
+        else (pinned_no or (current_rev.revision_no if current_rev else None))
+    )
+    target_rev = next((r for r in revisions if r.revision_no == target_no), None) or current_rev
+    if target_rev is None:
+        return {
+            "revision_id": None,
+            "revision_no": None,
+            "filename": None,
+            "content_type": None,
+            "size": None,
+            "note": None,
+            "has_text": False,
+            "is_current": False,
+            "is_pinned": False,
+            "current_revision_no": None,
+            "current_revision_id": None,
+            "pinned_revision_no": pinned_no,
+            "pinned_revision_id": None,
+            "pinned_note": doc.pinned_note,
+            "url": None,
+            "retrieval": None,
+        }
+    url = f"/api/v1/doc-files/{target_rev.id}"
+    return {
+        "revision_id": target_rev.id,
+        "revision_no": target_rev.revision_no,
+        "filename": target_rev.filename,
+        "content_type": target_rev.content_type,
+        "size": target_rev.size,
+        "note": target_rev.note,
+        "has_text": bool(getattr(target_rev, "has_text", False)),
+        "is_current": current_rev is not None and target_rev.revision_no == current_rev.revision_no,
+        "is_pinned": pinned_no is not None and target_rev.revision_no == pinned_no,
+        "current_revision_no": current_rev.revision_no if current_rev else None,
+        "current_revision_id": current_rev.id if current_rev else None,
+        "pinned_revision_no": pinned_no,
+        "pinned_revision_id": pinned_rev.id if pinned_rev else None,
+        "pinned_note": doc.pinned_note,
+        "url": url,
+        "retrieval": {
+            "endpoint": f"GET {url}",
+            "download_endpoint": f"GET {url}?download=true",
+            "revisions_endpoint": f"GET /api/v1/docs/{doc.id}/revisions",
+            "auth": "Send your agent token in the Authorization: Bearer header",
+        },
+    }
+
+
+def _review_anchor(
+    root: DocComment | None, comments: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """Exact review selection coordinates (page span or file page/x/y spot) for a turn."""
+    if root is None:
+        return None
+    anchor_fields = (
+        "anchor_quote",
+        "anchor_start",
+        "anchor_end",
+        "anchor_page",
+        "anchor_x",
+        "anchor_y",
+    )
+    has_coords = any(getattr(root, f) is not None for f in anchor_fields)
+    if not has_coords:
+        return None
+    root_view = next((c for c in comments if c["id"] == root.id), None)
+    raw = {
+        "surface": root.surface,
+        "quote": root.anchor_quote,
+        "start": root.anchor_start,
+        "end": root.anchor_end,
+        "page": root.anchor_page,
+        "x": root.anchor_x,
+        "y": root.anchor_y,
+        "revision": root.anchor_revision,
+        "page_revision": root.anchor_page_revision,
+        "outdated": root_view.get("outdated") if root_view else None,
+    }
+    return {k: v for k, v in raw.items() if v is not None}
+
+
 def _doc_view(session: Session, row: DocWake) -> dict[str, Any]:
     """What the runner hands the agent: the page, where on it, which mention, the thread's
     comments (oldest first) and what the agent may do there."""
@@ -813,7 +935,11 @@ def _doc_view(session: Session, row: DocWake) -> dict[str, Any]:
     comments = doc_threads.views(session, doc, thread) if thread else []
     root = thread[0] if thread and thread[0].id == row.thread_id else None
     if doc.kind == "file":
-        section = ""
+        section = (
+            section_around(doc.body_md, f"@{agent.handle}" if agent else None)
+            if row.comment_id is None and doc.body_md
+            else ""
+        )
     elif root is not None and root.anchor_quote:
         section = section_around(doc.body_md, root.anchor_quote)
     else:
@@ -833,6 +959,8 @@ def _doc_view(session: Session, row: DocWake) -> dict[str, Any]:
             "by_kind": by.kind.value if by else None,
             "comment": next((c for c in comments if c["id"] == row.comment_id), None),
         },
+        "file": _file_turn_context(session, doc, root),
+        "anchor": _review_anchor(root, comments),
         "section_md": section,
         "body_chars": len(doc.body_md or ""),
         "comments": comments,
