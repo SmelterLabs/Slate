@@ -5,11 +5,68 @@
 import { api, get, patch, post, authHeaders } from '../api';
 import { MAX_LAST_VIEWS, MAX_VIEW_DRAFTS, applyDiff, draftDiff, withEntry } from '../lastview';
 import type { Prefs, SavedView } from '../types';
-import { defaultConfig, normalizeConfig, sameConfig, type Ctx, type Scope, type ViewConfig } from '../views';
+import {
+  defaultConfig,
+  isGroup,
+  normalizeConfig,
+  sameConfig,
+  type Ctx,
+  type FilterGroup,
+  type FilterRule,
+  type Layout,
+  type Scope,
+  type ViewConfig,
+} from '../views';
 import { scopeKey, type ActiveView } from './state.svelte';
 import { BoardPrefs } from './prefs.svelte';
 
+/** Local per-view lens overrides (`Me`, `Closed`, layout) that never dirty a saved view. */
+export interface ViewLens {
+  me?: boolean;
+  show_closed?: boolean;
+  layout?: Layout;
+}
+
+const isMeRule = (r: FilterRule | FilterGroup) =>
+  !isGroup(r) && r.field === 'assignee' && r.cmp === 'is' && JSON.stringify(r.value) === '["me"]';
+
+function applyLens(config: ViewConfig, lens: ViewLens | undefined): ViewConfig {
+  if (!lens) return config;
+  let next = config;
+  if (lens.layout !== undefined && lens.layout !== next.layout) {
+    next = { ...next, layout: lens.layout };
+  }
+  if (lens.show_closed !== undefined && lens.show_closed !== next.show_closed) {
+    next = { ...next, show_closed: lens.show_closed };
+  }
+  if (lens.me !== undefined) {
+    const hasMe = next.filter.rules.some(isMeRule);
+    if (lens.me && !hasMe) {
+      next = {
+        ...next,
+        filter: {
+          ...next.filter,
+          op: 'and',
+          rules: [...next.filter.rules, { field: 'assignee', cmp: 'is', value: ['me'] }],
+        },
+      };
+    } else if (!lens.me && hasMe) {
+      next = {
+        ...next,
+        filter: {
+          ...next.filter,
+          rules: next.filter.rules.filter((r) => !isMeRule(r)),
+        },
+      };
+    }
+  }
+  return next;
+}
+
 export class BoardViews extends BoardPrefs {
+  /** Local view lenses keyed by viewKey; never persisted to `view_drafts` or marked dirty. */
+  viewLenses = $state<Record<string, ViewLens>>({});
+
   protected async loadViews() {
     const views = await get<SavedView[]>('/views');
     this.views = Object.fromEntries(views.map((v) => [v.id, v]));
@@ -25,6 +82,7 @@ export class BoardViews extends BoardPrefs {
       me: this.me?.account ?? null,
       q: this.q,
       alsoShow: this.selection.kind === 'list' ? this.alsoShowFor(this.selection.id) : undefined,
+      personalScope: this.selection.kind === 'everything' && this.everythingScope === 'mine',
     }) as Ctx;
   }
 
@@ -45,26 +103,41 @@ export class BoardViews extends BoardPrefs {
     const key = view ? view.id : `default:${scopeKey(scope)}`;
     const base = view ? normalizeConfig(view.config, scope) : defaultConfig(scope);
     const diff = this.prefs.view_drafts?.[key];
-    const config = diff ? applyDiff(base, diff) : base;
+    const draftConfig = diff ? applyDiff(base, diff) : base;
+    const config = applyLens(draftConfig, this.viewLenses[key]);
     return {
       key,
       saved: view,
       name: view?.name ?? 'Default',
       config,
-      dirty: !!diff && !sameConfig(config, base),
+      dirty: !!diff && !sameConfig(draftConfig, base),
     };
+  }
+
+  /** Set a local view lens (`Me`, `Closed`, layout) without marking the saved view dirty. */
+  setLens(changes: Partial<ViewLens>) {
+    const key = this.active.key;
+    const next: ViewLens = { ...(this.viewLenses[key] ?? {}), ...changes };
+    if (next.me === undefined) delete next.me;
+    if (next.show_closed === undefined) delete next.show_closed;
+    if (next.layout === undefined) delete next.layout;
+    if (Object.keys(next).length) this.viewLenses[key] = next;
+    else delete this.viewLenses[key];
   }
 
   /** Change the view in use. The change is a draft until Save, kept on the account meanwhile
    *  (prefs `view_drafts`), so a reload, coming back to the list or another device shows it. */
   setConfig(changes: Partial<ViewConfig>) {
     const a = this.active;
-    const next = { ...$state.snapshot(a.config), ...changes } as ViewConfig;
     const base = a.saved ? normalizeConfig(a.saved.config, this.selection) : defaultConfig(this.selection);
+    const diff = this.prefs.view_drafts?.[a.key];
+    const current = diff ? applyDiff(base, diff) : base;
+    const next = { ...$state.snapshot(current), ...changes } as ViewConfig;
     this.#setDraft(a.key, sameConfig(next, base) ? null : draftDiff(next, base));
   }
 
   revert() {
+    delete this.viewLenses[this.active.key];
     this.#setDraft(this.active.key, null);
   }
 
@@ -151,17 +224,18 @@ export class BoardViews extends BoardPrefs {
   /** Overwrite the saved view with the draft (the built-in default is saved with saveAsNew). */
   async saveView(): Promise<void> {
     const a = this.active;
-    if (!a.saved) return;
+    if (!a.saved || a.saved.can_edit === false) return;
     try {
       const v = await patch<SavedView>(`/views/${a.saved.id}`, { config: $state.snapshot(a.config) });
       this.views[v.id] = v;
+      delete this.viewLenses[a.key];
       this.#setDraft(a.key, null);
     } catch (e) {
       this.flash(e instanceof Error ? e.message : String(e));
     }
   }
 
-  async saveAsNew(name: string): Promise<SavedView | null> {
+  async saveAsNew(name: string, shared = true): Promise<SavedView | null> {
     const a = this.active;
     const s = this.selection;
     try {
@@ -170,8 +244,10 @@ export class BoardViews extends BoardPrefs {
         scope_kind: s.kind,
         scope_id: s.kind === 'everything' ? null : s.id,
         config: $state.snapshot(a.config),
+        shared,
       });
       this.views[v.id] = v;
+      delete this.viewLenses[a.key];
       this.#setDraft(a.key, null);
       this.goToView(v.id);
       return v;

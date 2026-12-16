@@ -32,7 +32,9 @@
   let renaming = $state<string | null>(null);
   let naming = $state(false);
   let name = $state('');
+  let shared = $state(true);
   let confirmDelete = $state(false);
+  const canEditActive = $derived(!active.saved || active.saved.can_edit !== false);
 
   function startRename() {
     renaming = active.saved?.id ?? null;
@@ -47,11 +49,12 @@
   function startSaveAs() {
     naming = true;
     name = active.saved ? `${active.saved.name} copy` : 'New view';
+    shared = active.saved ? active.saved.shared : true;
     menuOpen = false;
   }
   async function finishSaveAs(e: SubmitEvent) {
     e.preventDefault();
-    if (name.trim() && (await board.saveAsNew(name.trim()))) naming = false;
+    if (name.trim() && (await board.saveAsNew(name.trim(), shared))) naming = false;
   }
   function nameInput(el: HTMLInputElement) {
     el.focus();
@@ -78,14 +81,16 @@
     {:else}
       <span class="view-tab" class:on role="tab" aria-selected={on}>
         <a href={board.href(scope, v.id)} data-view={v.id}
-          >{v.name}{#if board.favoriteOf('view', v.id)}<span class="fav-mark" title="In favorites"><Icon name="star" fill size={10} /></span>{/if}</a
+          >{#if !v.shared}<span class="view-lock" title="Private view (only you)"><Icon name="lock" size={11} /></span>{/if}{v.name}{#if board.favoriteOf('view', v.id)}<span class="fav-mark" title="In favorites"><Icon name="star" fill size={10} /></span>{/if}</a
         >
         {#if on && active.dirty}<span class="dirty" title="Unsaved changes"></span>{/if}
         {#if on}
           <Dropdown float title="View menu" cls="icon small" bind:open={menuOpen}>
             {#snippet label()}<Icon name="more" size={16} />{/snippet}
             <div class="menu">
-              <button onclick={startRename}>Rename</button>
+              {#if v.can_edit !== false}
+                <button onclick={startRename}>Rename</button>
+              {/if}
               <button
                 onclick={() => {
                   menuOpen = false;
@@ -98,17 +103,19 @@
                   void board.duplicateView(v.id);
                 }}>Duplicate</button
               >
-              {#if confirmDelete}
-                <button
-                  class="danger"
-                  onclick={() => {
-                    confirmDelete = false;
-                    menuOpen = false;
-                    void board.deleteView(v.id);
-                  }}>Really delete “{v.name}”?</button
-                >
-              {:else}
-                <button class="danger" onclick={() => (confirmDelete = true)}>Delete view</button>
+              {#if v.can_edit !== false}
+                {#if confirmDelete}
+                  <button
+                    class="danger"
+                    onclick={() => {
+                      confirmDelete = false;
+                      menuOpen = false;
+                      void board.deleteView(v.id);
+                    }}>Really delete “{v.name}”?</button
+                  >
+                {:else}
+                  <button class="danger" onclick={() => (confirmDelete = true)}>Delete view</button>
+                {/if}
               {/if}
             </div>
           </Dropdown>
@@ -130,8 +137,17 @@
   {#if chat}
     <!-- the view controls belong to the views -->
   {:else if naming}
-    <form class="view-tab on" onsubmit={finishSaveAs}>
+    <form class="view-tab on view-save-form" onsubmit={finishSaveAs}>
       <input aria-label="New view name" bind:value={name} use:nameInput maxlength="100" />
+      <select
+        aria-label="View visibility"
+        class="view-vis"
+        value={shared ? 'shared' : 'private'}
+        onchange={(e) => (shared = e.currentTarget.value === 'shared')}
+      >
+        <option value="shared">Shared</option>
+        <option value="private">Private</option>
+      </select>
       <button class="primary small" type="submit">Save</button>
       <button class="link small" type="button" onclick={() => (naming = false)}>Cancel</button>
     </form>
@@ -141,9 +157,11 @@
 
   {#if active.dirty && !naming && !chat}
     <span class="view-actions">
-      <button class="primary small" onclick={() => (active.saved ? void board.saveView() : startSaveAs())}
-        >{active.saved ? 'Save' : 'Save view'}</button
-      >
+      {#if canEditActive}
+        <button class="primary small" onclick={() => (active.saved ? void board.saveView() : startSaveAs())}
+          >{active.saved ? 'Save' : 'Save view'}</button
+        >
+      {/if}
       {#if active.saved}<button class="link small" onclick={startSaveAs}>Save as new</button>{/if}
       <button class="link small" onclick={() => board.revert()}>Revert</button>
     </span>

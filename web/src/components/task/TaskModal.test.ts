@@ -194,7 +194,11 @@ describe('TaskModal compact property strip and collapsible Details', () => {
       expect(target.querySelector('.crumbs .crumb')?.textContent?.trim()).toBe(LIST.name);
       expect(target.querySelector('.tw-move')).not.toBeNull();
 
-      // Expanding Details reveals Waiting, Reminders, Repeats, and Dependencies below Done means.
+      // Reminders and Repeats sit directly on the visible property strip.
+      expect(strip.querySelector('.rem')).not.toBeNull();
+      expect(strip.querySelector('[data-tw-repeat]')).not.toBeNull();
+
+      // Expanding Details reveals Waiting and Dependencies below Done means.
       toggle.click();
       flushSync();
       expect(toggle.getAttribute('aria-expanded')).toBe('true');
@@ -202,7 +206,6 @@ describe('TaskModal compact property strip and collapsible Details', () => {
       expect(drawer).not.toBeNull();
       expect(doneMeans.compareDocumentPosition(drawer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(drawer.querySelector('[data-waiting-control]')).not.toBeNull();
-      expect(drawer.querySelector('.rem')).not.toBeNull();
       expect(drawer.querySelector('.deps')).not.toBeNull();
     } finally {
       await unmount(app);
@@ -254,9 +257,9 @@ describe('TaskModal compact property strip and collapsible Details', () => {
       const chips = [...summary.querySelectorAll('.refs-chip')].map((c) => c.textContent?.trim());
       expect(chips).toContain('Waiting on My Agent');
       expect(chips.some((c) => c?.startsWith('Parked until'))).toBe(true);
-      expect(chips).toContain('1 reminder');
-      expect(chips).toContain('Repeats');
       expect(chips).toContain('1 link');
+      expect(chips).not.toContain('1 reminder');
+      expect(chips).not.toContain('Repeats');
 
       // Expand Details and verify unified Waiting switches between person select and external park inputs.
       target.querySelector<HTMLButtonElement>('[data-refs-toggle]')!.click();

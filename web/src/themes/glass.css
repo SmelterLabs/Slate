@@ -490,6 +490,24 @@
   -webkit-backdrop-filter: var(--g-blur);
   backdrop-filter: var(--g-blur);
 }
+:root[data-style='glass'] .table-wrap {
+  background: var(--glass-panel);
+  border-color: var(--line);
+  box-shadow: var(--g-pane);
+}
+:root[data-style='glass'] .grid-table .t-title {
+  background: var(--g-sticky);
+}
+:root[data-style='glass'] .t-group th {
+  background: transparent;
+}
+:root[data-style='glass'] .t-row:hover td {
+  background: var(--glass-wash-hover);
+}
+:root[data-style='glass'] .t-row.kb-focus td,
+:root[data-style='glass'] .t-row:focus-visible td {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
 
 /* ---------- Chips, tags and status: a soft tint behind matching text ---------- */
 

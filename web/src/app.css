@@ -1890,6 +1890,7 @@ a.nav-heading.active {
   overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius);
+  background: var(--bg);
 }
 .grid-table {
   border-collapse: collapse;
@@ -2044,8 +2045,18 @@ a.nav-heading.active {
 .row .card-more.on {
   opacity: 1;
 }
+.t-row {
+  cursor: pointer;
+}
 .t-row:hover td {
   background: var(--card-hover);
+}
+.t-row.kb-focus td,
+.t-row:focus-visible td {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.t-row:focus-visible {
+  outline: none;
 }
 .t-row.closed .t-title-text {
   text-decoration: line-through;
@@ -2095,6 +2106,53 @@ a.nav-heading.active {
 .t-total td {
   border-bottom: 2px solid var(--line);
   font-variant-numeric: tabular-nums;
+}
+.qa-help-btn {
+  flex: none;
+  font-weight: 600;
+  color: var(--muted);
+}
+.qa-syntax {
+  min-width: 240px;
+  font-size: 0.82rem;
+}
+.qa-syntax-title {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.qa-syntax-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+}
+.qa-syntax-list code {
+  color: var(--text);
+}
+.view-lock {
+  display: inline-flex;
+  margin-right: 4px;
+  color: var(--muted);
+  vertical-align: -1px;
+}
+.view-save-form {
+  gap: 6px;
+}
+.view-vis {
+  font-size: 0.78rem;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+}
+.sub-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
 }
 
 /* --- phone and installed app (PWA) ---

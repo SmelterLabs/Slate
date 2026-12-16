@@ -78,7 +78,7 @@ Details in `docs/board.md`.
 
 ### Planning and filing
 
-- The Board and List layouts (not the Table) gather open cards with `later: true` into one
+- All three layouts (Board, List and Table) gather open cards with `later: true` into one
   **Later** group at the end, folded to start with (`docs/board.md`, "Later"). The server
   calculates the flag from the start date or due date and the viewer's `lead_days`; changing
   `lead_days` refetches every held item. Quick add displays the first line of the list's filing
@@ -164,10 +164,11 @@ Details across the layouts; all board-side, nothing on the server.
   (kept only until the page is left) and is the drop target for its group; rows between take a
   manual-order drop. A row swipes (phone): right completes or reopens, left snoozes to tomorrow
   (open rows only).
-- **Table**: the title opens the task and the pencil beside it renames in place; the other cells
-  are plain text until the row is hovered or focused, then mount their editors. A row drags onto
-  another group's header like a List row, but there is no manual-order slot, no click-to-open on
-  the row itself and no swipe; the Table never shows the Later group or the section tint.
+- **Table**: first-class spreadsheet layout with click-to-open rows (and Shift-click / selection
+  parity), inline renaming via the pencil, inline cell editing (status, dates, priority, assignees,
+  tags) mounted on hover, focus or pointerdown, sortable column headers with `aria-sort`,
+  collapsible groups including **Later** (folded by default) with drag-to-group-header support,
+  Arrow/Enter keyboard navigation, and full Light, Dark and Quiet glass theming.
 
 ## ClickUp-style board
 

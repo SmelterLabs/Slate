@@ -40,6 +40,30 @@
   }
 
   const save = (changes: Record<string, unknown>) => void board.update(item.id, changes);
+
+  const INTERACTIVE = 'button, input, select, textarea, a, [role="button"], .picker-pop, .dd-panel, .menu-pop';
+
+  function onRowClick(e: MouseEvent) {
+    if (editingTitle) return;
+    if ((e.target as HTMLElement | null)?.closest(INTERACTIVE)) return;
+    if (e.shiftKey || board.selected.size) board.toggleSelect(item.id, e.shiftKey);
+    else void board.open(item.id);
+  }
+
+  function onRowKeydown(e: KeyboardEvent) {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      void board.open(item.id);
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const rows = [...document.querySelectorAll<HTMLElement>('.grid-table tr.t-row')].filter((el) => el.offsetParent);
+      const at = rows.indexOf(e.currentTarget as HTMLElement);
+      if (at < 0) return;
+      const next = rows[Math.min(rows.length - 1, Math.max(0, at + (e.key === 'ArrowDown' ? 1 : -1)))];
+      next?.focus();
+    }
+  }
 </script>
 
 <tr
@@ -47,7 +71,11 @@
   class:closed
   class:selected
   data-item={item.id}
+  tabindex="0"
   draggable="true"
+  onclick={onRowClick}
+  onkeydown={onRowKeydown}
+  onpointerdown={() => (armed = true)}
   ondragstart={(e) => {
     e.dataTransfer?.setData('text/plain', item.id);
     if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
