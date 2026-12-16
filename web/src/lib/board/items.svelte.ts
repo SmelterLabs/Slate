@@ -1,22 +1,225 @@
 // Item writes. Each one is a REST call; most show at once and put the old values back if
 // Slate refuses (optimistic), and each successful one can be undone from this board.
 
-import { api, apiMeta, patch, post } from '../api';
+import { api, apiMeta, cursorOf, patch, post } from '../api';
 import { describeRrule } from '../format';
 import { type QuickAdd, workspaceDay } from '../quickadd';
 import { changeLabel, groupReverts, revertPatch } from '../undo';
 import { LEAVES } from '../words';
-import type { Item, LinkKind, List, Status } from '../types';
+import type { Item, LinkKind, List, SlateEvent, Status } from '../types';
 import { dayOf, isClosed, onDay, quickDays, reopenStatus, statusOfKind, workspaceInstant, type Drop } from '../views';
 import { BoardStream } from './stream.svelte';
 
+function fieldsForPatch(changes: Record<string, unknown>): string[] {
+  const out = new Set<string>();
+  for (const key of Object.keys(changes)) {
+    if (key === 'status') {
+      out.add('status');
+      out.add('completed_at');
+      out.add('stalled');
+    } else if (key === 'due_at') {
+      out.add('due_at');
+      out.add('due_date_only');
+      out.add('later');
+    } else if (key === 'start_at') {
+      out.add('start_at');
+      out.add('later');
+    } else if (key === 'waiting_on') {
+      out.add('waiting_on_account_id');
+      out.add('ask');
+    } else {
+      out.add(key);
+    }
+  }
+  return [...out];
+}
+
+function fieldsForEvent(ev: SlateEvent): string[] {
+  if (ev.type === 'item.status_changed') return ['status', 'completed_at', 'stalled'];
+  if (ev.type === 'item.assigned') return ['assignees'];
+  if (ev.type === 'item.reported') return ['agent', 'standing', 'waiting_on_account_id', 'ask'];
+  if (ev.type === 'item.moved') return ['list_id', 'status'];
+  if (ev.type === 'item.archived' || ev.type === 'item.unarchived') return ['archived_at'];
+  if (ev.type === 'item.trashed' || ev.type === 'item.restored') return ['trashed_at', 'archived_at'];
+  if (ev.type === 'item.unparked') return ['parked_until', 'parked_note'];
+  if (ev.field === 'due_at') return ['due_at', 'due_date_only', 'later'];
+  if (ev.field === 'start_at') return ['start_at', 'later'];
+  if (ev.field === 'waiting_on_account_id') return ['waiting_on_account_id', 'ask'];
+  return ev.field ? [ev.field] : [];
+}
+
 export class BoardItems extends BoardStream {
-  async update(id: string, changes: Record<string, unknown>): Promise<boolean> {
-    const pre = this.#pre.get(id) ?? (this.items[id] ? ($state.snapshot(this.items[id]) as Item) : null);
-    this.#pre.delete(id);
-    try {
-      const saved = await patch<Item>(`/items/${id}`, changes);
+  // Per-item committed server copies and per-field optimistic overlays, plus write sequence
+  // tracking so reversed responses or failed drags never clobber newer committed edits.
+  #committed = new Map<string, Item>();
+  #pending = new Map<string, Map<string, { token: symbol; value: unknown }>>();
+  #writeSeq = 0;
+  #fieldSeq = new Map<string, Map<string, number>>();
+  #itemEventId = new Map<string, string>();
+
+  #bumpFieldSeq(id: string, fields: string[]): number {
+    const seq = ++this.#writeSeq;
+    let map = this.#fieldSeq.get(id);
+    if (!map) {
+      map = new Map();
+      this.#fieldSeq.set(id, map);
+    }
+    for (const f of fields) map.set(f, seq);
+    return seq;
+  }
+
+  #projectPending(id: string) {
+    const base = this.#committed.get(id);
+    if (!base) return;
+    const merged = structuredClone(base) as unknown as Record<string, unknown>;
+    const pending = this.#pending.get(id);
+    if (pending) {
+      for (const [k, entry] of pending) merged[k] = structuredClone(entry.value);
+    }
+    this.items[id] = merged as unknown as Item;
+    this.sync(id);
+  }
+
+  #beginPending(id: string, local: Partial<Item>): symbol | null {
+    const item = this.items[id];
+    if (!item) return null;
+    if (!this.#committed.has(id)) {
+      this.#committed.set(id, $state.snapshot(item) as Item);
+    }
+    const token = Symbol();
+    let fields = this.#pending.get(id);
+    if (!fields) {
+      fields = new Map();
+      this.#pending.set(id, fields);
+    }
+    for (const [k, v] of Object.entries(local)) {
+      fields.set(k, { token, value: structuredClone($state.snapshot(v)) });
+    }
+    this.#projectPending(id);
+    return token;
+  }
+
+  #endPending(id: string, fields: string[], token: symbol) {
+    const map = this.#pending.get(id);
+    if (!map) return;
+    for (const k of fields) {
+      if (map.get(k)?.token === token) map.delete(k);
+    }
+    if (map.size === 0) {
+      this.#pending.delete(id);
+      const base = this.#committed.get(id);
+      this.#committed.delete(id);
+      if (base && this.items[id]) {
+        this.items[id] = structuredClone(base);
+        this.sync(id);
+      }
+    } else {
+      this.#projectPending(id);
+    }
+  }
+
+  protected override storeItem(item: Item) {
+    if (this.#pending.has(item.id)) {
+      this.#committed.set(item.id, structuredClone(item));
+      this.#projectPending(item.id);
+      for (const a of item.assignees) this.accounts[a.id] ??= a;
+      return;
+    }
+    super.storeItem(item);
+  }
+
+  protected override removeServerItem(id: string) {
+    this.#pending.delete(id);
+    this.#committed.delete(id);
+    super.removeServerItem(id);
+  }
+
+  protected override beforeItemEvent(id: string) {
+    const base = this.#committed.get(id);
+    if (base) this.items[id] = structuredClone(base);
+  }
+
+  protected override afterItemEvent(id: string, ev: SlateEvent) {
+    if (ev.id) {
+      const prev = this.#itemEventId.get(id);
+      if (!prev || ev.id > prev) this.#itemEventId.set(id, ev.id);
+    }
+    const touched = fieldsForEvent(ev);
+    if (touched.length) this.#bumpFieldSeq(id, touched);
+    const pending = this.#pending.get(id);
+    if (!pending) return;
+    if (!this.items[id]) {
+      this.#pending.delete(id);
+      this.#committed.delete(id);
+      return;
+    }
+    // A newer committed server event for a field supersedes an older local pending overlay on
+    // that field so concurrent tab/agent updates show immediately and failed writes cannot revert them.
+    for (const f of touched) pending.delete(f);
+    const committed = $state.snapshot(this.items[id]) as Item;
+    if (pending.size === 0) {
+      this.#pending.delete(id);
+      this.#committed.delete(id);
+      return;
+    }
+    this.#committed.set(id, committed);
+    this.#projectPending(id);
+  }
+
+  protected override reapplyPendingAll() {
+    for (const id of [...this.#pending.keys()]) {
+      if (!this.items[id]) {
+        this.#pending.delete(id);
+        this.#committed.delete(id);
+        continue;
+      }
+      this.#committed.set(id, $state.snapshot(this.items[id]) as Item);
+      this.#projectPending(id);
+    }
+  }
+
+  protected override reapplyPendingFor(ids: string[]) {
+    for (const id of ids) {
+      if (!this.#pending.has(id)) continue;
+      if (!this.items[id]) {
+        this.#pending.delete(id);
+        this.#committed.delete(id);
+        continue;
+      }
+      this.#committed.set(id, $state.snapshot(this.items[id]) as Item);
+      this.#projectPending(id);
+    }
+  }
+
+  #mergePatchResult(saved: Item, seq: number, respCursor: string) {
+    const id = saved.id;
+    const lastEv = this.#itemEventId.get(id);
+    if (respCursor && lastEv && lastEv > respCursor) return;
+    const base =
+      this.#committed.get(id) ?? (this.items[id] ? ($state.snapshot(this.items[id]) as Item) : null);
+    if (!base) {
       this.storeItem(saved);
+      return;
+    }
+    const seqMap = this.#fieldSeq.get(id);
+    const merged = structuredClone(base) as unknown as Record<string, unknown>;
+    const incoming = saved as unknown as Record<string, unknown>;
+    for (const k of Object.keys(incoming)) {
+      if ((seqMap?.get(k) ?? 0) > seq) continue;
+      merged[k] = structuredClone(incoming[k]);
+    }
+    this.storeItem(merged as unknown as Item);
+  }
+
+  async update(id: string, changes: Record<string, unknown>): Promise<boolean> {
+    const base = this.#committed.get(id) ?? this.items[id];
+    const pre = this.#pre.get(id) ?? (base ? ($state.snapshot(base) as Item) : null);
+    this.#pre.delete(id);
+    const path = `/items/${id}`;
+    const seq = this.#bumpFieldSeq(id, fieldsForPatch(changes));
+    try {
+      const saved = await patch<Item>(path, changes);
+      this.#mergePatchResult(saved, seq, typeof cursorOf === 'function' ? cursorOf('PATCH', path) : '');
       const back = pre && revertPatch(pre, changes);
       if (back) this.#remember(changeLabel(changes), () => this.#revert([[id, back]]));
       if (this.openId === id) {
@@ -34,42 +237,29 @@ export class BoardItems extends BoardStream {
   async moveToStatus(id: string, status: Status) {
     const item = this.items[id] ?? (this.detail?.id === id ? this.detail : undefined);
     if (!item || item.status?.id === status.id) return;
-    const before = item.status;
-    this.#stash(id);
-    if (this.items[id]) {
-      this.items[id].status = { ...status };
-      this.sync(id);
+    if (!this.items[id]) {
+      await this.update(id, { status: status.id });
+      return;
     }
-    const ok = await this.update(id, { status: status.id });
-    if (!ok && this.items[id]) {
-      this.items[id].status = before;
-      this.sync(id);
-    }
+    await this.#optimistic(id, { status: { ...status } }, () => this.update(id, { status: status.id }));
   }
 
   /** Dismiss an agent's "Ready for review" or blocked flag at once; put it back if Slate refuses. */
   async clearAgentFlag(id: string): Promise<boolean> {
     const item = this.items[id];
-    const before = item?.agent ? ($state.snapshot(item.agent) as Item['agent']) : null;
-    const token = before ? Symbol() : null;
-    if (item && token) {
-      this.#clearingAgent.set(id, token);
-      item.agent = null;
-      this.sync(id);
-    }
+    const token = item?.agent ? this.#beginPending(id, { agent: null }) : null;
+    const seq = this.#bumpFieldSeq(id, ['agent']);
     try {
       await post(`/items/${id}/report`, { state: 'idle', comment: false });
-      if (token && this.#clearingAgent.get(id) === token) this.#clearingAgent.delete(id);
+      const committed = this.#committed.get(id);
+      if (committed && (this.#fieldSeq.get(id)?.get('agent') ?? 0) <= seq) {
+        committed.agent = null;
+      }
+      if (token) this.#endPending(id, ['agent'], token);
       void this.refreshDetail();
       return true;
     } catch (e) {
-      if (token && this.#clearingAgent.get(id) === token) {
-        this.#clearingAgent.delete(id);
-        if (this.items[id] === item && this.items[id].agent === null) {
-          this.items[id].agent = before;
-          this.sync(id);
-        }
-      }
+      if (token) this.#endPending(id, ['agent'], token);
       this.flash(e instanceof Error ? e.message : String(e));
       return false;
     }
@@ -279,14 +469,12 @@ export class BoardItems extends BoardStream {
   #aiReceiptUndo: { itemId: string; entry: { label: string; run: () => Promise<unknown> } } | null = null;
   /** The item as it was before an optimistic local edit, so the revert sees the old values. */
   #pre = new Map<string, Item>();
-  /** In-flight optimistic agent-flag clears, keyed by item id so stale failures cannot clobber newer state. */
-  #clearingAgent = new Map<string, symbol>();
   /** How many changes can be undone (shown in the shortcuts sheet and the palette). */
   undoDepth = $state(0);
 
   #stash(id: string) {
-    const item = this.items[id];
-    if (item && !this.#pre.has(id)) this.#pre.set(id, $state.snapshot(item) as Item);
+    const base = this.#committed.get(id) ?? this.items[id];
+    if (base && !this.#pre.has(id)) this.#pre.set(id, $state.snapshot(base) as Item);
   }
 
   #undoEntry(entry: { label: string; run: () => Promise<unknown> }) {
@@ -352,7 +540,10 @@ export class BoardItems extends BoardStream {
     this.#undo = [];
     this.#aiReceiptUndo = null;
     this.#pre.clear();
-    this.#clearingAgent.clear();
+    this.#committed.clear();
+    this.#pending.clear();
+    this.#fieldSeq.clear();
+    this.#itemEventId.clear();
     this.undoDepth = 0;
     super.signOut();
   }
@@ -367,27 +558,35 @@ export class BoardItems extends BoardStream {
 
   // --- optimistic edits, drops and bulk ---------------------------------------------------
 
-  /** Show a change at once; put the old values back if Slate refuses it. */
+  /** Show a change at once in the per-field pending layer; drop it if Slate refuses so committed
+   * edits from other tabs or newer writes are never overwritten. */
   async #optimistic(id: string, local: Partial<Item>, send: () => Promise<boolean>) {
-    const item = this.items[id];
-    if (!item) return false;
-    const before = Object.fromEntries(
-      Object.keys(local).map((k) => [k, $state.snapshot((item as unknown as Record<string, unknown>)[k])]),
-    ) as Partial<Item>;
+    if (!this.items[id]) return false;
     this.#stash(id);
-    Object.assign(item, local);
-    this.sync(id);
-    const ok = await send();
-    this.#pre.delete(id);
-    if (!ok && this.items[id]) {
-      Object.assign(this.items[id], before);
-      this.sync(id);
+    const keys = Object.keys(local);
+    const token = this.#beginPending(id, local);
+    const seq = this.#bumpFieldSeq(id, keys);
+    let ok = false;
+    try {
+      ok = await send();
+      if (ok) {
+        const committed = this.#committed.get(id) as unknown as Record<string, unknown> | undefined;
+        const seqMap = this.#fieldSeq.get(id);
+        if (committed) {
+          for (const [k, v] of Object.entries(local)) {
+            if ((seqMap?.get(k) ?? 0) <= seq) committed[k] = structuredClone($state.snapshot(v));
+          }
+        }
+      }
+      return ok;
+    } finally {
+      this.#pre.delete(id);
+      if (token) this.#endPending(id, keys, token);
     }
-    return ok;
   }
 
   /** Manual order after a drag (lib/slots.ts): one PATCH for one write, else one atomic batch.
-   * Shown at once; put back if Slate refuses. */
+   * Shown at once in the pending layer; on partial multi-batch failure, refetches and reports. */
   async reposition(moves: { id: string; position: number }[]) {
     if (this.selection.kind === 'list') {
       const listId = this.selection.id;
@@ -400,30 +599,45 @@ export class BoardItems extends BoardStream {
       const [m] = moves;
       return this.#optimistic(m.id, { position: m.position }, () => this.update(m.id, { position: m.position }));
     }
-    const before = moves.map((m) => [m.id, this.items[m.id]?.position] as const);
+    const tokens: [string, symbol][] = [];
+    const seqs = new Map<string, number>();
     for (const m of moves) {
       if (!this.items[m.id]) continue;
-      this.items[m.id].position = m.position;
-      this.sync(m.id);
+      seqs.set(m.id, this.#bumpFieldSeq(m.id, ['position']));
+      const token = this.#beginPending(m.id, { position: m.position });
+      if (token) tokens.push([m.id, token]);
     }
+    let applied = 0;
     try {
       for (let i = 0; i < moves.length; i += 100) {
-        const ops = moves.slice(i, i + 100).map((m) => ({
+        const chunk = moves.slice(i, i + 100);
+        const ops = chunk.map((m) => ({
           tool: 'item',
           action: 'update',
           params: { id: m.id, position: m.position },
         }));
         await post('/batch', { ops });
+        for (const m of chunk) {
+          const committed = this.#committed.get(m.id);
+          const seq = seqs.get(m.id) ?? 0;
+          if (committed && (this.#fieldSeq.get(m.id)?.get('position') ?? 0) <= seq) {
+            committed.position = m.position;
+          }
+        }
+        applied += chunk.length;
       }
       return true;
     } catch (e) {
-      for (const [id, pos] of before) {
-        if (!this.items[id] || pos === undefined) continue;
-        this.items[id].position = pos;
-        this.sync(id);
+      const detail = e instanceof Error ? e.message : String(e);
+      if (applied > 0) {
+        void this.refetchItems(moves.map((m) => m.id));
+        this.flash(`Partially reordered (${applied} of ${moves.length} saved); refreshing: ${detail}`);
+      } else {
+        this.flash(detail);
       }
-      this.flash(e instanceof Error ? e.message : String(e));
       return false;
+    } finally {
+      for (const [id, token] of tokens) this.#endPending(id, ['position'], token);
     }
   }
 

@@ -33,6 +33,9 @@ export class FakeEventSource {
   emit(e: SlateEvent) {
     for (const fn of this.#listeners.get(e.type) ?? []) fn({ data: JSON.stringify(e) } as MessageEvent);
   }
+  emitControl(event: 'ready' | 'heartbeat', data: Record<string, unknown>) {
+    for (const fn of this.#listeners.get(event) ?? []) fn({ data: JSON.stringify(data) } as MessageEvent);
+  }
 }
 
 export const ME: Me = {
@@ -43,11 +46,15 @@ export const ME: Me = {
   timezone: 'America/Chicago',
 };
 
-/** A route's answer: the JSON body (or a promise of it), or `{status, body}` for an error. */
+/** A route's answer: the JSON body (or a promise of it), `{status, body}` for an error, or
+ * `{status?, body, headers}` to attach response headers such as `X-Slate-Cursor`. */
 export type Answer = unknown;
-export type Failure = { status: number; body?: unknown };
+export type Failure = { status: number; body?: unknown; headers?: Record<string, string> };
+export type WithHeaders = { body: unknown; headers: Record<string, string>; status?: number };
 const failed = (a: Answer): a is Failure =>
   !!a && typeof a === 'object' && typeof (a as Failure).status === 'number';
+const withHeaders = (a: Answer): a is WithHeaders =>
+  !!a && typeof a === 'object' && 'headers' in a && 'body' in a && typeof (a as WithHeaders).headers === 'object';
 
 /** Answers per `/api/v1` path, or per `METHOD path` (which wins); anything else is an empty
  * list. The handler gets the request's JSON body. */
@@ -65,12 +72,16 @@ async function fetchStub(url: string, init: RequestInit = {}): Promise<Response>
   requests.push({ method, path, body });
   const route = routes.get(`${method} ${path}`) ?? routes.get(path);
   const answer = await (route?.(body) ?? []);
-  const status = failed(answer) ? answer.status : 200;
-  const data = failed(answer) ? answer.body : answer;
+  const status = failed(answer) ? answer.status : withHeaders(answer) ? (answer.status ?? 200) : 200;
+  const data = failed(answer) ? answer.body : withHeaders(answer) ? answer.body : answer;
+  const headers = new Headers(
+    failed(answer) ? answer.headers : withHeaders(answer) ? answer.headers : undefined,
+  );
   return {
     ok: status < 300,
     status,
     statusText: '',
+    headers,
     json: async () => data,
     blob: async () => (data instanceof Blob ? data : new Blob([JSON.stringify(data)])),
   } as unknown as Response;
@@ -93,6 +104,7 @@ export type Board = typeof import('../store.svelte').board;
 export async function freshBoard(): Promise<Board> {
   vi.resetModules();
   vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0);
   FakeEventSource.all = [];
   routes.clear();
   calls.length = 0;
@@ -108,6 +120,7 @@ export async function freshBoard(): Promise<Board> {
 
 export function tearDown(board: Board) {
   board.signOut();
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   localStorage.clear();

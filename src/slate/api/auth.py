@@ -13,7 +13,7 @@ source is `ui` when the request carries both `X-Slate-Source: ui` and `X-Slate-C
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import cookie_parser
 
 from slate import db
-from slate.db import get_session, release
+from slate.db import release
 from slate.models import Account, Source
 from slate.presence import presence
 from slate.ratelimit import limiter
@@ -31,7 +31,19 @@ from slate.service import access, accounts
 from slate.service.accounts import Principal
 from slate.service.core import Actor
 
-DbSession = Annotated[Session, Depends(get_session)]
+
+async def request_session(request: Request) -> AsyncIterator[Session]:
+    """FastAPI dependency: one session per request, exposed to fastlane for snapshot cursors."""
+    session = db.SessionLocal()
+    request.state.snapshot_session = session
+    try:
+        yield session
+    finally:
+        request.state.snapshot_session = None
+        session.close()
+
+
+DbSession = Annotated[Session, Depends(request_session)]
 
 
 @dataclass(frozen=True)

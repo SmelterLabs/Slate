@@ -18,7 +18,7 @@ vi.stubGlobal('EventSource', class {
 vi.mock('./agents.svelte', () => ({ agents: { roster: [], resetRoster: vi.fn(), refreshRoster: vi.fn(), onEvent: vi.fn() } }));
 vi.mock('./api', () => ({
   configure: vi.fn(), authHeaders: vi.fn(), ApiError: class extends Error {},
-  api: vi.fn(), get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(),
+  api: vi.fn(), cursorOf: vi.fn(() => ''), get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(),
 }));
 
 const { board } = await import('./store.svelte');

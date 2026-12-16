@@ -13,11 +13,15 @@ Module: `src/slate/api/events.py`, mounted from `app.py` by `events.install(app)
   `event` = event type, `data` = `core.event_payload()` as JSON. Query: `since` (event id; `0` =
   everything), `type` (comma list, exact match), `item_id`, `actor` (handle or ID). The `Last-Event-ID` header, sent by
   EventSource on reconnect, beats `since` (the reconnect URL still carries the old `since`). After
-  any replay the server sends a `: ready` comment carrying `retry: 2000`; tests and clients can
-  treat it as "now live". The replay reads through the caller's own access, bound for every
-  caller (unrestricted ones too), so it shows exactly what `GET /events` shows: no other
-  account's personal events, webhook addresses masked. sse-starlette pings every 15 s; `send_timeout=30` drops a client whose
-  socket stops draining.
+  subscribing and completing any replay, the server emits a client-visible `ready` SSE event carrying
+  `{cursor, head, generation, stale, ping_seconds}` and `retry: 2000`; during quiet intervals it emits
+  client-visible `heartbeat` SSE events carrying `{cursor, at}` every `PING_SECONDS` (15 s), rechecking
+  credentials and polling SQLite for durable events on each beat (`send_timeout=30` drops a client whose
+  socket stops draining). When `since` is ahead of the database head or absent from a restored/reset log,
+  `ready` reports `stale: true` and live delivery resets to `head` so clients reload cleanly. The replay
+  and live durable reads run through the caller's own access, bound for every caller (unrestricted ones
+  too), so the stream shows exactly what `GET /events` shows: no other account's personal events, webhook
+  addresses masked.
 - **`GET /api/v1/events`** (polling fallback): `since`, `type`, `item_id`, `actor`, `actor_kind` (`person` or `agent`), `limit` (default 100,
   1–1000). Returns `{events, next_since, has_more}`; pass `next_since` back as `since`. Use bearer or browser-session authentication, not a query token. `tail=true` returns the newest page in chronological order with `has_more=false`; use ordinary forward paging for catch-up.
 

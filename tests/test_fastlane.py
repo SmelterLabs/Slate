@@ -278,3 +278,28 @@ def test_cookie_authenticated_request_keeps_cursor_header(client, alex):
     r = client.get(f"{API}/me")
     assert r.status_code == 200
     assert "x-slate-cursor" in r.headers
+
+
+def test_snapshot_cursor_reflects_route_read_snapshot_not_pre_route_sample(
+    client, alex, todo, monkeypatch
+):
+    from slate import fastlane
+
+    _item(client, alex, todo, "first")
+    # Even if a pre-route sample returns an older cursor, X-Slate-Cursor and ETag reflect the
+    # route's own SQLite read snapshot (the max event id visible inside its session).
+    monkeypatch.setattr(fastlane, "current_cursor", lambda: "0")
+    items_resp = client.get(f"{API}/items", headers=alex)
+    assert items_resp.status_code == 200
+    assert items_resp.headers["x-slate-cursor"] != "0"
+
+    lists_resp = client.get(f"{API}/lists", headers=alex)
+    assert lists_resp.status_code == 200
+    assert lists_resp.headers["x-slate-cursor"] == items_resp.headers["x-slate-cursor"]
+    # ETag was recomputed from the snapshot cursor, not the stale pre-route sample.
+    expected_etag = fastlane.etag_for(
+        lists_resp.headers["x-slate-cursor"],
+        {"path": f"{API}/lists", "query_string": b""},
+        alex["Authorization"],
+    )
+    assert lists_resp.headers["etag"] == expected_etag

@@ -30,6 +30,11 @@ export class BoardStream extends BoardLoad {
   #buffer: SlateEvent[] | null = null;
   #backoff = 1000;
   #retryTimer: ReturnType<typeof setTimeout> | undefined;
+  #stallMs = 45_000;
+  #stallTimer: ReturnType<typeof setTimeout> | undefined;
+  #watchdogArmed = false;
+  #dbGeneration = '';
+  #recentEvents: SlateEvent[] = [];
   #refetchQueue = new Set<string>();
   /** When each Later card was last asked about, so a clock ahead of the server's cannot ask
    * every tick. */
@@ -190,12 +195,13 @@ export class BoardStream extends BoardLoad {
     // The buffer is gone but the cursor already moved past what it held (and a pull to refresh
     // closed the old stream before it): with no cursor, the retry is always a full start.
     this.lastEventId = '';
+    this.#dbGeneration = '';
+    this.#recentEvents = [];
+    this.#clearStallTimer();
     this.#source?.close();
     this.#source = null;
     this.conn = 'reconnecting';
-    clearTimeout(this.#retryTimer);
-    this.#retryTimer = setTimeout(() => void this.#reconnect(), this.#backoff);
-    this.#backoff = Math.min(this.#backoff * 2, 30_000);
+    this.#scheduleRetry();
   }
 
   /** Pull to refresh: load everything again behind the live stream (the board stays up). */
@@ -208,6 +214,7 @@ export class BoardStream extends BoardLoad {
   #stop() {
     this.#startGen++;
     this.cancelLoads();
+    this.#clearStallTimer();
     this.#source?.close();
     this.#source = null;
     clearTimeout(this.#retryTimer);
@@ -222,7 +229,75 @@ export class BoardStream extends BoardLoad {
     clearTimeout(this.#drainTimer);
     this.#drainTimer = undefined;
     this.#incoming = [];
+    this.#recentEvents = [];
+    this.#dbGeneration = '';
     this.lastEventId = '';
+  }
+
+  // Hooks overridden by BoardItems to isolate optimistic mutations from server snapshots/events.
+  protected beforeItemEvent(_id: string) {}
+  protected afterItemEvent(_id: string, _ev: SlateEvent) {}
+  protected reapplyPendingAll() {}
+  protected reapplyPendingFor(_ids: string[]) {}
+
+  /** Replay newer item-level SSE events over a full snapshot load, then re-overlay pending writes. */
+  protected override afterSnapshotLoad(snapshotCursor: string) {
+    if (snapshotCursor && snapshotCursor > this.lastEventId) {
+      this.lastEventId = snapshotCursor;
+    }
+    if (this.#buffer === null) {
+      this.#replayRecentOverSnapshot(null, snapshotCursor);
+    }
+    this.reapplyPendingAll();
+  }
+
+  /** Replay newer item-level SSE events over a targeted item refetch, then re-overlay pending writes. */
+  protected override afterItemsRefetch(ids: string[], snapshotCursor: string) {
+    if (snapshotCursor && snapshotCursor > this.lastEventId) {
+      this.lastEventId = snapshotCursor;
+    }
+    this.#replayRecentOverSnapshot(new Set(ids), snapshotCursor);
+    this.reapplyPendingFor(ids);
+  }
+
+  #replayRecentOverSnapshot(onlyIds: Set<string> | null, snapshotCursor: string) {
+    for (const ev of this.#recentEvents) {
+      if (!ev.item_id || !ev.id) continue;
+      if (snapshotCursor && ev.id <= snapshotCursor) continue;
+      if (onlyIds && !onlyIds.has(ev.item_id)) continue;
+      const before = this.items[ev.item_id];
+      const parentBefore = before?.parent_id;
+      this.beforeItemEvent(ev.item_id);
+      applyEvent(this, ev);
+      this.afterItemEvent(ev.item_id, ev);
+      this.sync(ev.item_id);
+      const snap = (ev.after ?? ev.before) as { parent_id?: string } | null;
+      this.sync(parentBefore ?? this.items[ev.item_id]?.parent_id ?? snap?.parent_id);
+    }
+  }
+
+  #scheduleRetry() {
+    clearTimeout(this.#retryTimer);
+    const delay = Math.min(30_000, this.#backoff + Math.floor(Math.random() * this.#backoff * 0.25));
+    this.#retryTimer = setTimeout(() => void this.#reconnect(), delay);
+    this.#backoff = Math.min(this.#backoff * 2, 30_000);
+  }
+
+  #clearStallTimer() {
+    clearTimeout(this.#stallTimer);
+    this.#stallTimer = undefined;
+    this.#watchdogArmed = false;
+  }
+
+  #touchStream(source: EventSource, arm = false) {
+    if (this.#source !== source) return;
+    if (arm) this.#watchdogArmed = true;
+    if (!this.#watchdogArmed) return;
+    clearTimeout(this.#stallTimer);
+    this.#stallTimer = setTimeout(() => {
+      if (this.#source !== source) return;
+      this.#drop(source);
+    }, this.#stallMs);
   }
 
   #reloadTimer: ReturnType<typeof setTimeout> | undefined;
@@ -243,52 +318,119 @@ export class BoardStream extends BoardLoad {
 
   // --- live stream --------------------------------------------------------------------------
 
-  /** Opens the stream. Resolves true once it is open (the server's response has started, so
+  /** Opens the stream. Resolves true once open/ready (the server's response has started, so
    * its subscription is in place), false if it fails first: #drop has scheduled the retry. */
   #connect(): Promise<boolean> {
     if (!this.token) return Promise.resolve(false);
     const params = new URLSearchParams(this.token === COOKIE_SESSION ? {} : { token: this.token });
     if (this.lastEventId) params.set('since', this.lastEventId);
     // One stream at a time: a source left open here would keep delivering events twice.
+    this.#clearStallTimer();
     this.#source?.close();
     const source = new EventSource(`/api/v1/events/stream?${params}`);
     this.#source = source;
     return new Promise<boolean>((resolve) => {
-      source.onopen = () => {
+      let settled = false;
+      const markOpen = () => {
+        if (this.#source !== source) return;
         this.conn = 'live';
+        this.#touchStream(source);
         // A reconnected board is back; a starting one has its REST load still to come, so its
         // backoff only resets once it is ready (a server that answers the stream but fails
         // the load must not be hit every second).
-        if (this.ready) {
+        if (!settled && this.ready) {
           this.#backoff = 1000;
           void agents.refreshRoster((what, e) => this.loadFailed(what, e));
           if (this.openId) void liveActivity.load(this.openId);
         }
-        resolve(true);
+        if (!settled) {
+          settled = true;
+          resolve(true);
+        }
       };
-      source.onmessage = (m) => this.#receive(m);
+      source.onopen = markOpen;
+      source.addEventListener('ready', (m) => {
+        markOpen();
+        this.#onReady(source, m as MessageEvent);
+      });
+      source.addEventListener('heartbeat', (m) => {
+        this.#onHeartbeat(source, m as MessageEvent);
+      });
+      source.onmessage = (m) => this.#receive(source, m);
       // Named SSE events (`event: item.updated`) do not reach onmessage; listen by type prefix
       // through a catch-all: EventSource has no wildcard, so the server's types are listed.
-      for (const type of EVENT_TYPES) source.addEventListener(type, (m) => this.#receive(m));
-      // Take over from EventSource's own retry: back off, and check the token first.
+      for (const type of EVENT_TYPES) source.addEventListener(type, (m) => this.#receive(source, m as MessageEvent));
+      // Take over from EventSource's own retry: back off with jitter, and check the token first.
       source.onerror = () => {
         this.#drop(source);
-        resolve(false);
+        if (!settled) {
+          settled = true;
+          resolve(false);
+        }
       };
     });
+  }
+
+  #onReady(source: EventSource, m: MessageEvent) {
+    if (this.#source !== source) return;
+    this.#touchStream(source, true);
+    let frame: {
+      cursor?: string;
+      head?: string;
+      generation?: string;
+      stale?: boolean;
+      ping_seconds?: number;
+    };
+    try {
+      frame = JSON.parse(m.data);
+    } catch {
+      return;
+    }
+    if (typeof frame.ping_seconds === 'number' && frame.ping_seconds > 0) {
+      this.#stallMs = Math.max(Math.round(frame.ping_seconds * 2500), 10_000);
+      this.#touchStream(source, true);
+    }
+    const stale =
+      frame.stale === true ||
+      (!!this.#dbGeneration && !!frame.generation && frame.generation !== this.#dbGeneration) ||
+      (!!this.lastEventId && (frame.head === '' || (!!frame.head && frame.head < this.lastEventId)));
+    if (stale) {
+      // Stale cursor or restored DB generation: reset cursor and reload cleanly.
+      this.lastEventId = '';
+      this.#dbGeneration = frame.generation ?? '';
+      this.#recentEvents = [];
+      if (this.ready) void this.start();
+      return;
+    }
+    if (frame.generation) this.#dbGeneration = frame.generation;
+    if (!this.lastEventId && frame.cursor) this.lastEventId = frame.cursor;
+  }
+
+  #onHeartbeat(source: EventSource, m: MessageEvent) {
+    if (this.#source !== source) return;
+    this.#touchStream(source, true);
+    try {
+      const frame = JSON.parse(m.data) as { cursor?: string };
+      if (this.lastEventId && frame.cursor !== undefined && frame.cursor < this.lastEventId) {
+        this.lastEventId = '';
+        this.#recentEvents = [];
+        if (this.ready) void this.start();
+      }
+    } catch {
+      /* malformed heartbeat body: frame receipt still proved liveness */
+    }
   }
 
   #drop(source: EventSource) {
     source.close();
     if (this.#source !== source) return;
+    this.#clearStallTimer();
     this.#source = null;
     this.conn = 'reconnecting';
     // Before the board is ready there is no cursor worth resuming from: the load that was
     // under way no longer knows what it missed, so it starts over instead of reconnecting.
     if (!this.ready) return this.#retryStart();
-    clearTimeout(this.#retryTimer);
-    this.#retryTimer = setTimeout(() => void this.#reconnect(), this.#backoff);
-    this.#backoff = Math.min(this.#backoff * 2, 30_000);
+    this.#scheduleRetry();
   }
 
   /** The backoff timer and the browser's `online` event can both ask while an earlier call
@@ -306,9 +448,7 @@ export class BoardStream extends BoardLoad {
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) return;
       this.loadFailed('check the board connection', e);
-      clearTimeout(this.#retryTimer);
-      this.#retryTimer = setTimeout(() => void this.#reconnect(), this.#backoff);
-      this.#backoff = Math.min(this.#backoff * 2, 30_000);
+      this.#scheduleRetry();
       return;
     }
     if (!this.lastEventId || !this.ready) {
@@ -320,7 +460,9 @@ export class BoardStream extends BoardLoad {
     void this.#connect();
   }
 
-  #receive(m: MessageEvent) {
+  #receive(source: EventSource, m: MessageEvent) {
+    if (this.#source !== source) return;
+    this.#touchStream(source);
     let ev: SlateEvent;
     try {
       ev = JSON.parse(m.data);
@@ -340,6 +482,8 @@ export class BoardStream extends BoardLoad {
     }
     if (!ev.id || ev.id <= this.lastEventId) return;
     this.lastEventId = ev.id;
+    this.#recentEvents.push(ev);
+    if (this.#recentEvents.length > 500) this.#recentEvents.splice(0, this.#recentEvents.length - 500);
     if (this.#buffer) this.#buffer.push(ev);
     else {
       this.#incoming.push(ev);
@@ -445,8 +589,10 @@ export class BoardStream extends BoardLoad {
     const before = ev.item_id ? this.items[ev.item_id] : undefined;
     const parentBefore = before?.parent_id;
     const listBefore = before?.list_id;
+    if (ev.item_id) this.beforeItemEvent(ev.item_id);
     const fx = applyEvent(this, ev);
     if (ev.item_id) {
+      this.afterItemEvent(ev.item_id, ev);
       this.sync(ev.item_id);
       // Subtask counts live on the parent.
       const snap = (ev.after ?? ev.before) as { parent_id?: string } | null;
@@ -511,13 +657,16 @@ export class BoardStream extends BoardLoad {
   #participantsTimer: ReturnType<typeof setTimeout> | undefined;
 
   async #reloadAccess() {
+    const gen = this.#startGen;
     try {
       const me = await get<Me>('/me');
+      if (gen !== this.#startGen) return;
       if (this.me) me.prefs = this.me.prefs;
       this.me = me;
       setWorkspaceTimezone(me.timezone);
       await this.loadAll();
     } catch (e) {
+      if (gen !== this.#startGen) return;
       this.loadFailed('refresh board access', e);
     }
   }

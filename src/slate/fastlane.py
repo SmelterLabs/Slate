@@ -36,7 +36,7 @@ import time
 from collections import defaultdict, deque
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -234,6 +234,14 @@ def _matches(if_none_match: str, etag: str) -> bool:
     return any(tag.strip() == etag for tag in if_none_match.split(","))
 
 
+def _snapshot_cursor(state: dict[str, Any]) -> str | None:
+    """Read max(events.id) from the route's active SQLite WAL read transaction, if open."""
+    session = state.get("snapshot_session")
+    if session is None or not session.is_active:
+        return None
+    return session.connection().execute(text("SELECT max(id) FROM events")).scalar() or "0"
+
+
 class Conditional:
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -246,11 +254,13 @@ class Conditional:
         ):
             await self.app(scope, receive, send)
             return
-        cursor = current_cursor()
         headers = Headers(scope=scope)
-        etag = None
-        if CACHEABLE.match(scope["path"]):
-            authorization = headers.get("authorization", "")
+        cacheable = bool(CACHEABLE.match(scope["path"]))
+        authorization = headers.get("authorization", "") if cacheable else ""
+        cursor: str | None = None
+        etag: str | None = None
+        if cacheable:
+            cursor = current_cursor()
             etag = etag_for(cursor, scope, authorization)
             inm = headers.get("if-none-match")
             # Only an active bearer token can short-circuit with 304: validate before answering so
@@ -272,14 +282,33 @@ class Conditional:
         async def tagged_send(message: Message) -> None:
             if message["type"] == "http.response.start":
                 h = MutableHeaders(scope=message)
+                state = scope.get("state") or {}
+                effective: str | None = None
                 if (
                     message["status"] < 400
-                    and (scope.get("state") or {}).get("caller") is not None
+                    and state.get("caller") is not None
                     and CURSOR_HEADER not in h
                 ):
-                    h[CURSOR_HEADER] = cursor
-                if etag and message["status"] == 200:
-                    h["ETag"] = etag
+                    snapshot_cursor = _snapshot_cursor(state)
+                    effective = (
+                        snapshot_cursor
+                        if snapshot_cursor is not None
+                        else (cursor or current_cursor())
+                    )
+                    h[CURSOR_HEADER] = effective
+                if cacheable and message["status"] == 200:
+                    if effective is None:
+                        snapshot_cursor = _snapshot_cursor(state)
+                        effective = (
+                            snapshot_cursor
+                            if snapshot_cursor is not None
+                            else (cursor or current_cursor())
+                        )
+                    h["ETag"] = (
+                        etag
+                        if effective == cursor and etag is not None
+                        else etag_for(effective, scope, authorization)
+                    )
             await send(message)
 
         await self.app(scope, receive, tagged_send)

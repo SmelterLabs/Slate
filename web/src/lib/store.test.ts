@@ -568,3 +568,207 @@ describe('parallel startup and progressive accounts', () => {
     }
   });
 });
+
+describe('SSE ready/heartbeat watchdog, jittered reconnect, and stale cursor reset', () => {
+  it('resets the stall watchdog on heartbeat frames and drops a half-open stalled stream', async () => {
+    await startLive();
+    const first = FakeEventSource.last;
+    first.emitControl('ready', {
+      cursor: 'E1',
+      head: 'E1',
+      generation: 'G1',
+      stale: false,
+      ping_seconds: 15,
+    });
+    expect(board.conn).toBe('live');
+    expect(board.lastEventId).toBe('E1');
+
+    // Heartbeat within the stall window keeps the connection alive.
+    await vi.advanceTimersByTimeAsync(30_000);
+    first.emitControl('heartbeat', { cursor: 'E1', at: '2026-01-01T00:00:30Z' });
+    expect(board.conn).toBe('live');
+    expect(first.closed).toBe(false);
+
+    // Silence past the stall window (15s * 2.5 = 37.5s) drops the half-open stream and reconnects.
+    await vi.advanceTimersByTimeAsync(37_500);
+    expect(first.closed).toBe(true);
+    expect(board.conn).toBe('reconnecting');
+
+    await vi.advanceTimersByTimeAsync(1000);
+    await settle();
+    expect(FakeEventSource.all.length).toBeGreaterThan(1);
+    expect(FakeEventSource.last.url).toContain('since=E1');
+  });
+
+  it('adds bounded jitter to reconnect backoff delays', async () => {
+    await startLive();
+    vi.spyOn(Math, 'random').mockReturnValue(0.8);
+    FakeEventSource.last.fail();
+    expect(board.conn).toBe('reconnecting');
+    const before = FakeEventSource.all.length;
+
+    // Base 1000ms + floor(0.8 * 250) = 1200ms: not yet at 1000ms, fires at 1200ms.
+    await vi.advanceTimersByTimeAsync(1199);
+    await settle();
+    expect(FakeEventSource.all).toHaveLength(before);
+    await vi.advanceTimersByTimeAsync(1);
+    await settle();
+    expect(FakeEventSource.all).toHaveLength(before + 1);
+  });
+
+  it('resets cursor and performs a full reload when ready reports a stale cursor or restored DB generation', async () => {
+    await startLive();
+    FakeEventSource.last.emitControl('ready', {
+      cursor: 'E9',
+      head: 'E9',
+      generation: 'G1',
+      stale: false,
+      ping_seconds: 15,
+    });
+    expect(board.lastEventId).toBe('E9');
+
+    // Drop and reconnect; server reports stale=true from a restored older backup.
+    FakeEventSource.last.fail();
+    await vi.advanceTimersByTimeAsync(1000);
+    await settle();
+    routes.set('/items', () => [item({ title: 'Restored backup' })]);
+    FakeEventSource.last.open();
+    FakeEventSource.last.emitControl('ready', {
+      cursor: 'E2',
+      head: 'E2',
+      generation: 'G1',
+      stale: true,
+      ping_seconds: 15,
+    });
+    await settle();
+
+    // Board opened a fresh stream without `since=` and reloaded the restored snapshot.
+    expect(FakeEventSource.last.url).not.toContain('since=');
+    FakeEventSource.last.open();
+    await vi.waitFor(() => expect(board.items.I1.title).toBe('Restored backup'));
+  });
+});
+
+describe('snapshot-bound cursor replay and per-field optimistic layer', () => {
+  it('replays newer SSE events over a slower loadAll and refetchItems snapshot using X-Slate-Cursor', async () => {
+    await startLive();
+    const slowReload = deferred<{ body: Item[]; headers: Record<string, string> }>();
+    routes.set('/items', () => slowReload.promise);
+
+    // Trigger a live full reload; while in flight, SSE event E5 renames I1.
+    FakeEventSource.last.emit(ev({ id: 'E3', type: 'list.statuses_changed', item_id: null, subject_id: 'L1' }));
+    await vi.advanceTimersByTimeAsync(101);
+    FakeEventSource.last.emit(ev({ id: 'E5', field: 'title', before: 'Fix gutter', after: 'Live Title' }));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(board.items.I1.title).toBe('Live Title');
+
+    // Snapshot from cursor E4 arrives after E5: E5 must be replayed on top so Live Title stays.
+    slowReload.resolve({ body: [item({ title: 'Old Snapshot' })], headers: { 'X-Slate-Cursor': 'E4' } });
+    await settle();
+    expect(board.items.I1.title).toBe('Live Title');
+
+    // Same for targeted refetchItems: E7 arrives while refetch (cursor E6) is in flight.
+    const slowRefetch = deferred<{ body: Item[]; headers: Record<string, string> }>();
+    routes.set('/items', () => slowRefetch.promise);
+    const refetching = board.refetchItems(['I1']);
+    FakeEventSource.last.emit(ev({ id: 'E7', field: 'title', before: 'Live Title', after: 'Even Newer' }));
+    await vi.advanceTimersByTimeAsync(1);
+    slowRefetch.resolve({ body: [item({ title: 'Stale Refetch' })], headers: { 'X-Slate-Cursor': 'E6' } });
+    await refetching;
+    expect(board.items.I1.title).toBe('Even Newer');
+  });
+
+  it('failed optimistic drag never overwrites another tab committed edit', async () => {
+    await startLive();
+    const pendingPatch = deferred<Failure>();
+    routes.set('PATCH /items/I1', () => pendingPatch.promise);
+
+    // Tab 1 drags I1 to Doing (optimistic).
+    const drag = board.moveToStatus('I1', LIST.statuses[1]);
+    expect(board.items.I1.status?.id).toBe(LIST.statuses[1].id);
+
+    // While Tab 1's drag is in flight, Tab 2 commits Done + a new title over SSE.
+    FakeEventSource.last.emit(
+      ev({ id: 'E10', type: 'item.status_changed', field: 'status_id', after: LIST.statuses[2].id }),
+    );
+    FakeEventSource.last.emit(ev({ id: 'E11', field: 'title', before: 'Fix gutter', after: 'Tab 2 Title' }));
+    await vi.advanceTimersByTimeAsync(1);
+    // Tab 2's committed status and title supersede the stale in-flight overlay immediately.
+    expect(board.items.I1.status?.id).toBe(LIST.statuses[2].id);
+    expect(board.items.I1.title).toBe('Tab 2 Title');
+
+    // Tab 1's drag fails: it must NOT revert to old To do; Tab 2's committed Done + title stay.
+    pendingPatch.resolve({ status: 409, body: { detail: 'conflict' } });
+    await drag;
+    expect(board.items.I1.status?.id).toBe(LIST.statuses[2].id);
+    expect(board.items.I1.title).toBe('Tab 2 Title');
+  });
+
+  it('ignores reversed PATCH responses so an older slow response never clobbers a newer write', async () => {
+    await startLive();
+    const first = deferred<Item>();
+    const second = deferred<Item>();
+    let n = 0;
+    routes.set('PATCH /items/I1', () => (++n === 1 ? first.promise : second.promise));
+
+    const p1 = board.update('I1', { title: 'First' });
+    const p2 = board.update('I1', { title: 'Second' });
+
+    // Second write finishes first; first write finishes late with stale title.
+    second.resolve(item({ title: 'Second' }));
+    await p2;
+    expect(board.items.I1.title).toBe('Second');
+
+    first.resolve(item({ title: 'First' }));
+    await p1;
+    expect(board.items.I1.title).toBe('Second');
+  });
+
+  it('preserves concurrent cross-field PATCHes when responses arrive out of order', async () => {
+    await startLive();
+    const titleReq = deferred<Item>();
+    const prioReq = deferred<Item>();
+    routes.set('PATCH /items/I1', (body) =>
+      'title' in (body as Record<string, unknown>) ? titleReq.promise : prioReq.promise,
+    );
+
+    const pTitle = board.update('I1', { title: 'Renamed' });
+    const pPrio = board.update('I1', { priority: 'high' });
+
+    prioReq.resolve(item({ title: 'Fix gutter', priority: 'high' }));
+    await pPrio;
+    expect(board.items.I1.priority).toBe('high');
+
+    titleReq.resolve(item({ title: 'Renamed', priority: 'normal' }));
+    await pTitle;
+    expect(board.items.I1.title).toBe('Renamed');
+    expect(board.items.I1.priority).toBe('high');
+  });
+
+  it('refetches and reports accurately on partial multi-batch reorder failure', async () => {
+    const many = Array.from({ length: 120 }, (_, i) => item({ id: `I_${i}`, position: i * 1024 }));
+    routes.set('/items', () => many);
+    await startLive();
+    board.selection = { kind: 'list', id: LIST.id };
+
+    let batchCalls = 0;
+    routes.set('POST /batch', () => {
+      batchCalls++;
+      if (batchCalls === 1) return { results: [] };
+      return { status: 500, body: { detail: 'second batch failed' } };
+    });
+    const refetched = many.map((it, i) => ({ ...it, position: i < 100 ? (i + 1) * 512 : it.position }));
+    routes.set('/items', () => refetched);
+
+    const moves = many.map((it, i) => ({ id: it.id, position: (i + 1) * 512 }));
+    const ok = await board.reposition(moves);
+    await settle();
+
+    expect(ok).toBe(false);
+    expect(batchCalls).toBe(2);
+    expect(board.toast).toContain('Partially reordered (100 of 120 saved)');
+    expect(calls.filter((p) => p === '/items').length).toBeGreaterThanOrEqual(2);
+    expect(board.items.I_0.position).toBe(512);
+    expect(board.items.I_110.position).toBe(110 * 1024);
+  });
+});

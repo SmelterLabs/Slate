@@ -358,12 +358,17 @@ class Slate:
             if r.status_code >= 400:
                 r.read()
                 raise _ERRORS.get(r.status_code, SlateError)(r.status_code, _detail(r))
+            event_name = ""
             data: list[str] = []
             for line in r.iter_lines():
-                if line.startswith("data:"):
+                if line.startswith("event:"):
+                    event_name = line[6:].strip()
+                elif line.startswith("data:"):
                     data.append(line[5:].strip())
-                elif not line and data:
-                    yield json.loads("\n".join(data))
+                elif not line:
+                    if data and event_name not in ("ready", "heartbeat"):
+                        yield json.loads("\n".join(data))
+                    event_name = ""
                     data = []
 
     def agent_stream(

@@ -129,19 +129,20 @@ class Stream:
         return await asyncio.wait_for(anext(self._it), timeout)
 
     async def ready(self) -> list[Msg]:
-        """Read until the `ready` comment; return the replayed events before it."""
+        """Read until the `ready` frame (event or comment); return replayed events before it."""
         replayed = []
         while True:
             m = await self.next()
-            if m.comment == "ready":
+            if m.event == "ready" or m.comment == "ready":
+                self.ready_msg = m
                 return replayed
-            if m.event:
+            if m.event and m.event != "heartbeat":
                 replayed.append(m)
 
     async def event(self, timeout: float = 2) -> Msg:
         while True:
             m = await self.next(timeout)
-            if m.event:
+            if m.event and m.event not in ("ready", "heartbeat"):
                 return m
 
 
@@ -504,3 +505,61 @@ def test_event_endpoints_are_in_openapi(client):
     paths = client.get("/openapi.json").json()["paths"]
     assert f"{API}/events" in paths
     assert f"{API}/events/stream" in paths
+
+
+async def test_ready_and_heartbeat_are_client_visible_sse_events(live, monkeypatch):
+    monkeypatch.setattr(events_api, "PING_SECONDS", 0.15)
+    reader = live.token("reader")
+    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+        stream = await _open(client, stack, f"{API}/events/stream", headers=_bearer(reader))
+        assert await stream.ready() == []
+        ready = stream.ready_msg
+        assert ready.event == "ready"
+        assert ready.comment is None
+        assert ready.data["stale"] is False
+        assert ready.data["cursor"] == ready.data["head"]
+        assert ready.data["generation"]
+        assert ready.data["ping_seconds"] == 0.15
+
+        hb = await stream.next(timeout=1.5)
+        assert hb.event == "heartbeat"
+        assert hb.comment is None
+        assert hb.data["cursor"] == ready.data["cursor"]
+        assert hb.data["at"]
+
+
+async def test_stale_cursor_marks_ready_stale_and_resumes_live_from_head(live):
+    reader = live.token("reader")
+    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+        stream = await _open(
+            client,
+            stack,
+            f"{API}/events/stream",
+            params={"token": reader, "since": "ZZZZZZZZZZZZ"},
+        )
+        assert await stream.ready() == []
+        ready = stream.ready_msg
+        assert ready.event == "ready"
+        assert ready.data["stale"] is True
+        assert ready.data["cursor"] == ready.data["head"]
+        assert ready.data["head"] != "ZZZZZZZZZZZZ"
+
+        # New events written after the stale-cursor reset still arrive live.
+        (new_id,) = live.ping(1)
+        msg = await stream.event(timeout=1)
+        assert msg.id == new_id
+
+
+async def test_durable_sqlite_events_deliver_on_heartbeat_without_bus_publish(live, monkeypatch):
+    monkeypatch.setattr(events_api, "PING_SECONDS", 0.15)
+    reader = live.token("reader")
+    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+        stream = await _open(client, stack, f"{API}/events/stream", headers=_bearer(reader))
+        await stream.ready()
+
+        # Simulate a durable event committed in SQLite without waking the in-process bus.
+        monkeypatch.setattr(bus, "publish", lambda _msg: None)
+        (eid,) = live.ping(1)
+        msg = await stream.event(timeout=1.5)
+        assert msg.id == eid
+        assert msg.event == "test.pinged"

@@ -2,7 +2,7 @@
 // panel, tags, rules and favorites, refetching single items, and the open
 // task's detail (the drawer) with its comment dots.
 
-import { ApiError, get, post } from '../api';
+import { ApiError, cursorOf, get, post } from '../api';
 import { agents } from '../agents.svelte';
 import type { CommentDot } from '../commentdots';
 import type {
@@ -58,6 +58,14 @@ export class BoardLoad extends BoardViews {
     return ++this.#accountsGen;
   }
 
+  /** Hooks overridden by BoardStream / BoardItems to replay newer SSE events and re-overlay pending writes. */
+  protected afterSnapshotLoad(_snapshotCursor: string) {}
+  protected afterItemsRefetch(_ids: string[], _snapshotCursor: string) {}
+  protected removeServerItem(id: string) {
+    delete this.items[id];
+    this.sync(id);
+  }
+
   protected async loadAll(existingAccountsGen?: number) {
     const gen = ++this.#loadGen;
     const structureGen = ++this.#structureGen;
@@ -65,6 +73,7 @@ export class BoardLoad extends BoardViews {
     if (existingAccountsGen === undefined && this.me?.scopes.includes('admin')) {
       void this.loadAdminAccounts(accountsGen);
     }
+    const fallbackCursor = this.lastEventId;
     const sectionsPromise = get<Section[]>('/sections').then((sections) => {
       if (gen === this.#loadGen && accountsGen === this.#accountsGen) {
         void this.loadProjectParticipants(sections, accountsGen);
@@ -80,6 +89,7 @@ export class BoardLoad extends BoardViews {
       agents.refreshRoster((what, e) => this.loadFailed(what, e)),
     ]);
     if (gen !== this.#loadGen) return; // a newer load is answering instead
+    const snapshotCursor = (typeof cursorOf === 'function' ? cursorOf('GET', '/items') : '') || fallbackCursor;
     this.views = Object.fromEntries(views.map((v) => [v.id, v]));
     this.favorites = favorites;
     if (structureGen === this.#structureGen) {
@@ -88,6 +98,7 @@ export class BoardLoad extends BoardViews {
     }
     this.items = Object.fromEntries(structuredClone(items).map((i) => [i.id, i]));
     this.syncAll(items);
+    this.afterSnapshotLoad(snapshotCursor);
     void this.loadTags(); // tag colours on chips
     void this.loadCommentDots(); // the dot in a card's corner
     void this.loadRules(); // repeat labels on cards
@@ -218,16 +229,19 @@ export class BoardLoad extends BoardViews {
     for (let i = 0; i < ids.length; i += 200) {
       const chunk = ids.slice(i, i + 200);
       const q = new URLSearchParams({ ids: chunk.join(','), include_archived: 'true' });
+      const path = `/items?${q}`;
+      const fallbackCursor = this.lastEventId;
       try {
-        const got = await get<Item[]>(`/items?${q}`);
+        const got = await get<Item[]>(path);
+        const snapshotCursor = (typeof cursorOf === 'function' ? cursorOf('GET', path) : '') || fallbackCursor;
         const seen = new Set(got.map((it) => it.id));
         for (const it of got) this.storeItem(it);
         for (const id of chunk) {
           if (!seen.has(id) && this.items[id]) {
-            delete this.items[id];
-            this.sync(id);
+            this.removeServerItem(id);
           }
         }
+        this.afterItemsRefetch(chunk, snapshotCursor);
         this.#refetchRetryDelay = REFETCH_RETRY_MS;
       } catch (e) {
         if (!retrying) this.loadFailed('refresh tasks', e);
@@ -265,15 +279,17 @@ export class BoardLoad extends BoardViews {
   }
 
   async refetchItem(id: string) {
+    const path = `/items/${id}`;
+    const fallbackCursor = this.lastEventId;
     try {
-      const d = await get<ItemDetail>(`/items/${id}`);
+      const d = await get<ItemDetail>(path);
       const { subtasks: _s, comments: _c, events: _e, checklists: _k, attachments: _a, watchers: _w, ...item } =
         d;
       this.storeItem(item);
+      this.afterItemsRefetch([id], (typeof cursorOf === 'function' ? cursorOf('GET', path) : '') || fallbackCursor);
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) {
-        delete this.items[id];
-        this.sync(id);
+        this.removeServerItem(id);
       } else {
         this.loadFailed('refresh task', e);
       }

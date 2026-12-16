@@ -54,6 +54,13 @@ function detailOf(body: unknown, fallback: string): string {
   return fallback;
 }
 
+const responseCursors = new Map<string, string>();
+
+/** The last `X-Slate-Cursor` header observed for `METHOD path`, or `''` if absent. */
+export function cursorOf(method: string, path: string): string {
+  return responseCursors.get(`${method} ${path}`) ?? '';
+}
+
 export async function apiMeta<T>(
   method: string,
   path: string,
@@ -78,6 +85,9 @@ export async function apiMeta<T>(
     throw new ApiError(401, 'Signed out: the token was refused');
   }
   if (res.status === 204) return { data: undefined as T, headers: res.headers };
+  const cursor = res.headers?.get('x-slate-cursor');
+  if (cursor) responseCursors.set(`${method} ${path}`, cursor);
+  else responseCursors.delete(`${method} ${path}`);
   const data = await res.json().catch(() => null);
   if (!res.ok) throw new ApiError(res.status, detailOf(data, `${res.status} ${res.statusText}`));
   return { data: data as T, headers: res.headers };

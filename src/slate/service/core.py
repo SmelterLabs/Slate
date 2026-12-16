@@ -363,10 +363,11 @@ def apply_change(session: Session, actor: Actor) -> Iterator[Change]:
             session.info.pop(_SCOPE_KEY, None)
 
         if change.events:
-            # Before publishing: a board told about a change must never read the old view.
+            # Before waking listeners: a board told about a change must never read the old view.
             item_views.invalidate(session, change.events)
 
-        # The bus carries the whole event; each listener's gate decides what its reader sees.
+        # SQLite now holds the durable event rows; publish to the bus as the wake-up signal
+        # (and family-mark update) so streams and engines read from the durable log.
         with access.unrestricted(session):
             for ev in change.events:
                 bus.publish(event_payload(ev))
