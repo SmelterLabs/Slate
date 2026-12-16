@@ -1,4 +1,5 @@
 # Portable local installation. A server deployment (systemd, backups) is in deploy/server/.
+# Loopback-only by default; pass `--profile https` with SLATE_DOMAIN in .env for automatic HTTPS.
 name: slate-portable
 services:
   slate:
@@ -21,15 +22,43 @@ services:
       - "127.0.0.1:${SLATE_PORT:-8000}:8000"
     volumes:
       - slate-data:/data
+    env_file:
+      - path: .env
+        required: false
     environment:
       SLATE_DATABASE_PATH: /data/slate.db
       SLATE_TIMEZONE: ${SLATE_TIMEZONE:-UTC}
-      SLATE_SECRET_KEY: ${SLATE_SECRET_KEY:?Set SLATE_SECRET_KEY in .env before starting}
+      SLATE_SECRET_KEY: ${SLATE_SECRET_KEY:-}
       SLATE_OUTBOUND_PRIVATE_TARGETS: "false"
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
+
+  caddy:
+    profiles: ["https"]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - slate
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SLATE_DOMAIN: ${SLATE_DOMAIN:?Set SLATE_DOMAIN in .env before starting --profile https}
+    volumes:
+      - ./deploy/server/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 volumes:
   slate-data:
+  caddy-data:
+  caddy-config:

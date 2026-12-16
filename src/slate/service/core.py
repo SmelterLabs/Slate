@@ -49,6 +49,7 @@ from slate.models import (
     ISO_FORMAT,
     AttentionAlert,
     AutomationRun,
+    CalendarFeed,
     ChatWake,
     DocLink,
     DocWake,
@@ -76,6 +77,7 @@ _lock_times: deque[tuple[float, float]] = deque(maxlen=LOCK_SAMPLES)
 BOOKKEEPING: frozenset[tuple[type, str]] = frozenset(
     {
         (Token, "last_used_at"),
+        (CalendarFeed, "last_used_at"),
         (AgentConnection, "last_seen_at"),
         (AgentConnection, "verified_at"),
         (PushSubscription, "last_ok_at"),

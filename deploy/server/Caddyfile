@@ -1,0 +1,9 @@
+# Opt-in HTTPS reverse proxy for `docker compose --profile https up -d`.
+# Set SLATE_DOMAIN (for example slate.example.com) and SLATE_PUBLIC_URL=https://slate.example.com in .env.
+{$SLATE_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy slate:8000 {
+		# Disable response buffering so Server-Sent Events (/api/v1/events/stream) stream live.
+		flush_interval -1
+	}
+}

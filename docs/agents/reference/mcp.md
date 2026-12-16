@@ -218,7 +218,7 @@ People and agents. `me` says who you are; the other actions need an admin token.
 | `list` | `admin` | — | `GET /accounts` | all accounts (admin) |
 | `create` | `admin` | `handle`\*, `display_name`\*, `kind`\*, `role`, `wake`, `initial_shares` | `POST /accounts` | a person or agent account (admin) |
 | `create_token` | `admin` | `scopes`\*, `label`, `limit`, `expires_at`, `account_id`\* | `POST /accounts/{account_id}/tokens` | issue a token; its plaintext is shown only in this result (admin) |
-| `update` | `admin` | `display_name`, `disabled`, `wake`, `account_id`\* | `PATCH /accounts/{account_id}` | rename an account, or disable it (`disabled: true` stops its tokens at once) (admin) |
+| `update` | `admin` | `display_name`, `disabled`, `wake`, `timezone`, `account_id`\* | `PATCH /accounts/{account_id}` | rename an account, or disable it (`disabled: true` stops its tokens at once) (admin) |
 | `tokens` | `read` | `include_revoked`, `account_id`\* | `GET /accounts/{account_id}/tokens` | an account's tokens with last use, never the secret (admin, or your own) |
 | `usage` | `read` | `days`, `account_id`\* | `GET /accounts/{account_id}/usage` | events per day by source, busiest event types, requests per token (admin, or yours) |
 | `revoke_token` | `read` | `token_id`\* | `DELETE /tokens/{token_id}` | revoke a token at once (admin, or your own token) |

@@ -112,6 +112,8 @@ READS = {
         "init_bootstrap_secret",
         "current_bootstrap_secret",
         "clear_bootstrap_secret",
+        "timezone_of",
+        "timezone_name",
         "require_self_or_admin",
         "usage",
         # Writes only Token.last_used_at, the one listed bookkeeping exemption (core.BOOKKEEPING).
@@ -131,6 +133,19 @@ READS = {
     },
     "slate.service.oauth_server": {
         "list_clients",
+    },
+    "slate.service.templates": {
+        "template_view",
+        "list_templates",
+        "get_template",
+    },
+    "slate.service.importer": {
+        "preview_csv",
+    },
+    "slate.service.feeds": {
+        "get_active_feed",
+        # Writes only CalendarFeed.last_used_at, listed in core.BOOKKEEPING.
+        "render_ics_for_token",
     },
     "slate.service.sections": {
         "get_section",
@@ -769,6 +784,22 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         "authorize": None,
         "exchange_code": None,
     },
+    "slate.service.templates": {
+        # Tested end-to-end with event attribution in tests/test_onboarding_and_pm_essentials.py.
+        "save_task_template": None,
+        "save_list_template": None,
+        "apply_template": None,
+        "delete_template": None,
+    },
+    "slate.service.importer": {
+        # Tested end-to-end with event attribution in tests/test_onboarding_and_pm_essentials.py.
+        "import_csv": None,
+    },
+    "slate.service.feeds": {
+        # Tested end-to-end with event attribution in tests/test_onboarding_and_pm_essentials.py.
+        "create_or_rotate_feed": None,
+        "revoke_feed": None,
+    },
     "slate.service.sessions": {
         # Records as the `slate` system agent from the scheduler: tests/test_guest_sessions.py.
         "notify_expiring": None,
@@ -947,6 +978,10 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         # CLI recovery writes as owner with source `system` (test_human_auth_and_security.py).
         "reset_owner": None,
         "set_prefs": lambda db, a, p: accounts.set_prefs(db, a, {"theme": "dark"}),
+        "set_timezone": lambda db, a, p: accounts.set_timezone(
+            db, a, account_id=a.account_id, timezone="America/New_York", by=p
+        ),
+        "seed_starter_workspace": lambda db, a, p: accounts.seed_starter_workspace(db, a),
         "update_account": lambda db, a, p: accounts.update_account(
             db,
             a,

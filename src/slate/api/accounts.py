@@ -74,6 +74,10 @@ class AccountOut(BaseModel):
         description="How an agent is woken for a task: push (a runner; Run now), pull (its own "
         "product's scheduler polls Slate; Nudge), manual (a person carries it; Copy brief)",
     )
+    timezone: str | None = Field(
+        default=None,
+        description="Optional IANA timezone preference; null falls back to SLATE_TIMEZONE",
+    )
 
 
 class Prefs(BaseModel):
@@ -202,6 +206,15 @@ class BootstrapIn(BaseModel):
     display_name: str = Field(min_length=1, max_length=100)
     email: str | None = Field(default=None, max_length=254)
     password: str | None = Field(default=None, min_length=10, max_length=128)
+    timezone: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Optional IANA timezone preference for the owner account",
+    )
+    seed_starter: bool = Field(
+        default=True,
+        description="Seed a starter section, list, and 3 onboarding cards on first setup",
+    )
     setup_secret: str | None = Field(
         default=None,
         max_length=200,
@@ -296,6 +309,19 @@ class AccountPatch(BaseModel):
     )
     wake: Literal["push", "pull", "manual"] | None = Field(
         default=None, description="Agents: how it is woken for a task (push, pull, manual)"
+    )
+    timezone: str | None = Field(
+        default=None, max_length=64, description="Optional IANA timezone preference (null clears)"
+    )
+
+
+class TimezoneUpdateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    timezone: str | None = Field(
+        default=None,
+        max_length=64,
+        description="IANA timezone name (e.g. America/New_York), or null to use workspace default",
     )
 
 
@@ -413,6 +439,8 @@ def bootstrap(
         display_name=body.display_name,
         email=body.email,
         password=body.password,
+        timezone=body.timezone,
+        seed_starter=body.seed_starter,
     )
     if request.headers.get("x-slate-client") == "browser":
         from slate.models import Source
@@ -468,7 +496,7 @@ def me_view(session, principal: accounts.Principal) -> MeOut:
         inbox_list_id=visible_inbox,
         email=mailer.enabled(),
         link_schemes=safe_link_schemes(settings.link_schemes),
-        timezone=settings.timezone,
+        timezone=accounts.timezone_name(principal.account),
         session_expires_at=token.expires_at if token and token.browser_session else None,
         account_email=principal.account.email,
         has_password=bool(principal.account.password_hash),
@@ -496,6 +524,18 @@ def set_my_prefs(body: Prefs, auth: WriteAuth, session: DbSession) -> dict:
     change reaches your other devices live as `account.prefs_changed`."""
     changes = body.model_dump(exclude_unset=True)
     return accounts.set_prefs(session, auth.actor, changes)
+
+
+@router.put("/me/timezone", response_model=AccountOut)
+def set_my_timezone(body: TimezoneUpdateIn, auth: WriteAuth, session: DbSession) -> Account:
+    """Set or clear the signed-in account's IANA timezone preference (null uses workspace zone)."""
+    return accounts.set_timezone(
+        session,
+        auth.actor,
+        account_id=auth.account.id,
+        timezone=body.timezone,
+        by=auth.principal,
+    )
 
 
 @router.get("/accounts", response_model=list[AccountOut])

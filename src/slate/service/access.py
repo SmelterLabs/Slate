@@ -521,6 +521,7 @@ _RESTRICTED_CRITERIA_KEY = "slate_restricted_criteria"
 PERSONAL_PREFIXES = (
     "agent.connection_",
     "auth.",
+    "calendar_feed.",
     "favorite.",
     "inbox.",
     "oauth.",
@@ -544,10 +545,11 @@ def is_personal(type_: str) -> bool:
 
 
 def _owner_tables() -> list[Any]:
-    from slate.models import Favorite, MagicLink, OAuthAuthCode, PushSubscription
+    from slate.models import CalendarFeed, Favorite, MagicLink, OAuthAuthCode, PushSubscription
 
     return [
         Token.__table__,
+        CalendarFeed.__table__,
         Favorite.__table__,
         PushSubscription.__table__,
         MagicLink.__table__,
@@ -1419,6 +1421,8 @@ _GUEST_GLOBAL = frozenset(
     {
         "Account",
         "Token",
+        "CalendarFeed",
+        "Template",
         "Tag",
         "Favorite",
         "InboxState",

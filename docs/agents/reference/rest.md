@@ -2,11 +2,11 @@
 
 # REST reference
 
-272 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+285 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
-- [accounts](#accounts) (15)
+- [accounts](#accounts) (16)
 - [auth](#auth) (8)
 - [oauth](#oauth) (5)
 - [agent connections](#agent-connections) (5)
@@ -33,6 +33,9 @@
 - [automations](#automations) (10)
 - [reminders](#reminders) (12)
 - [docs](#docs) (41)
+- [templates](#templates) (6)
+- [import](#import) (2)
+- [feeds](#feeds) (4)
 - [data](#data) (3)
 - [health](#health) (1)
 - [search](#search) (1)
@@ -48,7 +51,7 @@ Scope: `none`
 
 First run only (no accounts yet): create the owner account and initial admin token.
 
-- Body: `BootstrapIn`: `handle`\*, `display_name`\*, `email`, `password`, `setup_secret`
+- Body: `BootstrapIn`: `handle`\*, `display_name`\*, `email`, `password`, `timezone`, `seed_starter`, `setup_secret`
 - Returns: `201` [BootstrapOut](#bootstrapout)
 
 ### `GET /me`
@@ -67,6 +70,15 @@ Merge into your board prefs (a key sent as null is removed) and return them all.
 
 - Body: `Prefs`: `theme`, `style`, `collapsed`, `last_view`, `quiet_hours`, `escalate_after_minutes`, `email_to`, `email_reasons`, `view_drafts`, `lead_days`, `sweep_weekday`
 - Returns: `200`
+
+### `PUT /me/timezone`
+
+Scope: `write`
+
+Set or clear the signed-in account's IANA timezone preference (null uses workspace zone).
+
+- Body: `TimezoneUpdateIn`: `timezone`
+- Returns: `200` [AccountOut](#accountout)
 
 ### `GET /accounts`
 
@@ -91,7 +103,7 @@ Scope: `admin` · MCP: `slate_account update`
 
 Rename an account, or disable it (`disabled: true`): its tokens stop working at once, it leaves the roster, its history and assignments stay. `disabled: false` re-enables it. You cannot disable yourself. `wake` sets how an agent is woken: `push` (a runner), `pull` (its own product polls; Run now nudges its owner) or `manual` (Copy brief). The `slate` account is Slate's own (due dates, reminders and automations are recorded as it, source `system`) and cannot be changed: 422.
 
-- Body: `AccountPatch`: `display_name`, `disabled`, `wake`
+- Body: `AccountPatch`: `display_name`, `disabled`, `wake`, `timezone`
 - Returns: `200` [AccountOut](#accountout)
 
 ### `GET /accounts/{account_id}/tokens`
@@ -2129,6 +2141,115 @@ Apply a review comment's suggestion to the page (an ordinary save, so page histo
 
 - Returns: `200` [AcceptOut](#acceptout)
 
+## templates
+
+### `GET /templates`
+
+Scope: `read`
+
+List task and list templates visible to the caller.
+
+- Query: `kind`
+- Returns: `200` [list of TemplateOut](#templateout)
+
+### `GET /templates/{template_id}`
+
+Scope: `read`
+
+Read one visible template.
+
+- Returns: `200` [TemplateOut](#templateout)
+
+### `POST /templates/from-item/{item_id}`
+
+Scope: `write`
+
+Save an existing visible task (title, body, priority, tags, checklists) as a template.
+
+- Body: `SaveTaskTemplateIn`: `name`, `description`, `shared`
+- Returns: `201` [TemplateOut](#templateout)
+
+### `POST /templates/from-list/{list_id}`
+
+Scope: `write`
+
+Save an existing visible list (statuses and optional active tasks) as a template.
+
+- Body: `SaveListTemplateIn`: `name`, `description`, `shared`, `include_tasks`
+- Returns: `201` [TemplateOut](#templateout)
+
+### `POST /templates/{template_id}/apply`
+
+Scope: `write`
+
+Create a new task (`list_id`) or list (`section_id`) from a visible template.
+
+- Body: `ApplyTemplateIn`: `list_id`, `section_id`, `name`, `status`, `due_at`
+- Returns: `201` [ApplyTemplateOut](#applytemplateout)
+
+### `DELETE /templates/{template_id}`
+
+Scope: `write`
+
+Delete a template (owner or admin).
+
+- Returns: `204`
+
+## import
+
+### `POST /lists/{list_id}/import/csv/preview`
+
+Scope: `write`
+
+Validate and preview a CSV task import into `list_id` without creating any tasks.
+
+- Body: `CsvImportIn`: `csv`\*, `skip_invalid`
+- Returns: `200` [CsvPreviewOut](#csvpreviewout)
+
+### `POST /lists/{list_id}/import/csv`
+
+Scope: `write`
+
+Import tasks from CSV into an authorized target list (bounded by size and row count).
+
+- Body: `CsvImportIn`: `csv`\*, `skip_invalid`
+- Returns: `201` [CsvImportOut](#csvimportout)
+
+## feeds
+
+### `GET /me/calendar-feed`
+
+Scope: `read`
+
+Metadata for the signed-in account's active read-only ICS calendar feed (never the token).
+
+- Returns: `200` [CalendarFeedStatusOut](#calendarfeedstatusout)
+
+### `POST /me/calendar-feed`
+
+Scope: `write`
+
+Create or rotate a revocable read-only `.ics` calendar feed URL (token shown once).
+
+- Returns: `201` [CalendarFeedCreatedOut](#calendarfeedcreatedout)
+
+### `DELETE /me/calendar-feed`
+
+Scope: `write`
+
+Revoke the signed-in account's read-only ICS calendar feed URL.
+
+- Returns: `204`
+
+### `GET /feeds/ics/{token}`
+
+Scope: `none`
+
+Read-only RFC 5545 `.ics` calendar feed for the account owning `token`.
+
+- Query: `scope`
+- Returns: `200`
+
 ## data
 
 ### `GET /export`
@@ -2454,7 +2575,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### AccountOut
 
-`id`: string, `handle`: string, `display_name`: string, `kind`: `person` \| `agent`, `role`: `owner` \| `admin` \| `member` \| `guest`, `created_at`: date-time, `disabled_at`: date-time?, `wake`: `push` \| `pull` \| `manual`
+`id`: string, `handle`: string, `display_name`: string, `kind`: `person` \| `agent`, `role`: `owner` \| `admin` \| `member` \| `guest`, `created_at`: date-time, `disabled_at`: date-time?, `wake`: `push` \| `pull` \| `manual`, `timezone`: string?
 
 ### TokenOut
 
@@ -2799,6 +2920,30 @@ The fields of each response above (see `/openapi.json` for types).
 ### AcceptOut
 
 `comment`: DocCommentOut, `doc`: DocOut
+
+### TemplateOut
+
+`id`: string, `name`: string, `kind`: `task` \| `list`, `description`: string?, `payload`: object, `owner_id`: string, `shared`: boolean, `created_at`: date-time, `updated_at`: date-time
+
+### ApplyTemplateOut
+
+`kind`: `task` \| `list`, `list_id`: string, `item_id`: string?, `item_ids`: [string]
+
+### CsvPreviewOut
+
+`list_id`: string, `total_rows`: integer, `valid_rows`: integer, `errors`: [CsvRowErrorOut], `sample`: [object]
+
+### CsvImportOut
+
+`list_id`: string, `total_rows`: integer, `created`: integer, `skipped`: integer, `item_ids`: [string], `errors`: [CsvRowErrorOut]
+
+### CalendarFeedStatusOut
+
+`active`: boolean, `id`: string?, `created_at`: date-time?, `last_used_at`: date-time?
+
+### CalendarFeedCreatedOut
+
+`id`: string, `token`: string, `url`: string, `created_at`: date-time
 
 ### EmptiedOut
 

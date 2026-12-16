@@ -224,6 +224,8 @@ class Account(Base):
     password_hash: Mapped[str | None] = mapped_column(String(255))
     oidc_issuer: Mapped[str | None] = mapped_column(String(512))
     oidc_sub: Mapped[str | None] = mapped_column(String(255))
+    # Optional IANA timezone preference (e.g. America/New_York); null falls back to SLATE_TIMEZONE.
+    timezone: Mapped[str | None] = mapped_column(String(64))
 
 
 class Token(Base):
@@ -315,6 +317,35 @@ class OAuthAuthCode(Base):
     created_at: Mapped[datetime] = _created()
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
     used_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class Template(Base):
+    """Reusable task or list template saved by a user."""
+
+    __tablename__ = "templates"
+
+    id: Mapped[str] = _pk()
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(16))  # "task" or "list"
+    description: Mapped[str | None] = mapped_column(String(500))
+    payload_json: Mapped[Any] = mapped_column(JSON)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), index=True)
+    shared: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class CalendarFeed(Base):
+    """Per-account revocable read-only ICS calendar feed credential (sha256-hashed token)."""
+
+    __tablename__ = "calendar_feeds"
+
+    id: Mapped[str] = _pk()
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = _created()
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class Section(Base):

@@ -69,6 +69,12 @@ EVENT_DOCS: dict[str, str] = {
     "oauth.code_used": (
         "An OAuth 2.1 PKCE authorization code was exchanged for a scoped bearer token."
     ),
+    "template.created": "A reusable task or list template was saved.",
+    "template.deleted": "A reusable task or list template was deleted.",
+    "calendar_feed.created": (
+        "A per-account revocable ICS calendar feed token was created (no secret)."
+    ),
+    "calendar_feed.revoked": "A per-account ICS calendar feed token was revoked.",
     "account.prefs_changed": "Board prefs changed (theme, style, folded columns). Reaches the "
     "account's other devices live.",
     "account.digest": "The daily digest was sent to an account (`after` = its summary). "

@@ -18,11 +18,12 @@ import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from slate.dates import LOCAL
+from slate.dates import LOCAL, validate_timezone, zone_for
 from slate.ids import new_id
 from slate.models import SYSTEM_HANDLE, Account, AccountKind, Event, Role, Source, Token, utcnow
 from slate.service.core import Actor, apply_change
@@ -594,6 +595,42 @@ def revoke_token(session: Session, actor: Actor, *, token_id: str, by: Principal
     return token
 
 
+_UNSET: Any = object()
+
+
+def timezone_of(account: Account | None) -> ZoneInfo:
+    """Resolve an account's IANA timezone preference, falling back to the workspace timezone."""
+    return zone_for(account.timezone if account is not None else None)
+
+
+def timezone_name(account: Account | None) -> str:
+    """Effective IANA timezone name for an account (its own preference or workspace default)."""
+    from slate.settings import settings
+
+    if account is not None and account.timezone:
+        return account.timezone
+    return settings.timezone
+
+
+def set_timezone(
+    session: Session,
+    actor: Actor,
+    *,
+    account_id: str,
+    timezone: str | None,
+    by: Principal | None = None,
+) -> Account:
+    """Set or clear an account's IANA timezone preference (null falls back to workspace zone)."""
+    account = get_account(session, account_id)
+    if by is not None:
+        require_self_or_admin(by, account_id)
+        _require_outranks(by, account, "change the timezone of")
+    cleaned = validate_timezone(timezone)
+    with apply_change(session, actor) as cx:
+        cx.set(account, "timezone", cleaned, "account.updated")
+    return account
+
+
 def update_account(
     session: Session,
     actor: Actor,
@@ -603,6 +640,7 @@ def update_account(
     display_name: str | None = None,
     disabled: bool | None = None,
     wake: str | None = None,
+    timezone: str | None = _UNSET,
 ) -> Account:
     """Rename or disable/enable an account, or set an agent's `wake` mode (admin). A disabled
     account's tokens stop working at once and it drops off the roster; its history and
@@ -626,6 +664,8 @@ def update_account(
             cx.set(account, "display_name", display_name.strip(), "account.updated")
         if wake is not None:
             cx.set(account, "wake", _wake(wake), "account.updated")
+        if timezone is not _UNSET:
+            cx.set(account, "timezone", validate_timezone(timezone), "account.updated")
         if disabled is True and account.disabled_at is None:
             cx.set(account, "disabled_at", utcnow(), "account.disabled")
         elif disabled is False and account.disabled_at is not None:
@@ -671,6 +711,40 @@ def clear_bootstrap_secret() -> None:
         _bootstrap_secret = None
 
 
+def seed_starter_workspace(session: Session, actor: Actor) -> dict[str, Any]:
+    """Seed a clean starter section, list, and 3 onboarding cards on first setup."""
+    from slate.service import items as items_svc
+    from slate.service import lists as lists_svc
+    from slate.service import sections as sections_svc
+
+    sec = sections_svc.create_section(
+        session, actor, name="Getting Started", audience="personal", color="blue"
+    )
+    lst = lists_svc.create_list(session, actor, section_id=sec.id, name="My First List")
+    starter_cards = (
+        (
+            "Welcome to Slate",
+            "Organize your work across Board, List, and Table views. "
+            "Edit or archive these starter cards anytime.",
+        ),
+        (
+            "Add your first real task",
+            "Use Quick Add or click + Add in any column. "
+            "Set due dates, priorities, tags, and checklists as needed.",
+        ),
+        (
+            "Connect an agent or invite a teammate",
+            "Open Settings to pair an AI agent, invite people to a project, "
+            "or set your personal timezone and calendar feed.",
+        ),
+    )
+    created_ids: list[str] = []
+    for title, body in starter_cards:
+        item = items_svc.create_item(session, actor, list_id=lst.id, title=title, body_md=body)
+        created_ids.append(item.id)
+    return {"section_id": sec.id, "list_id": lst.id, "item_ids": created_ids}
+
+
 def bootstrap(
     session: Session,
     *,
@@ -678,17 +752,21 @@ def bootstrap(
     display_name: str,
     email: str | None = None,
     password: str | None = None,
+    timezone: str | None = None,
+    seed_starter: bool = True,
 ) -> tuple[Account, Token, str]:
     """First run only: create the first person account with an admin token.
 
     The new account is the actor of its own creation events (there is no one else yet).
-    Raises `Gone` once any account exists.
+    Raises `Gone` once any account exists. When `seed_starter` is true, also creates a
+    starter section, list, and 3 onboarding cards.
     """
     from slate.service import human_auth
 
     _validate_account(handle, display_name, "person")
     email_norm = human_auth.normalize_email(email)
     pw_hash = human_auth.hash_password(password) if password is not None else None
+    tz_norm = validate_timezone(timezone)
     if _bootstrapped(session):
         raise Gone("Slate is already bootstrapped")
     account = Account(
@@ -699,6 +777,7 @@ def bootstrap(
         role=Role.owner,
         email=email_norm,
         password_hash=pw_hash,
+        timezone=tz_norm,
     )
     actor = Actor(account_id=account.id, source=Source.api)
     with apply_change(session, actor) as cx:
@@ -713,6 +792,8 @@ def bootstrap(
     from slate.service import views
 
     views.seed_default_views(session, actor)
+    if seed_starter:
+        seed_starter_workspace(session, actor)
     return account, token, plaintext
 
 
@@ -763,6 +844,7 @@ def delete_account(session: Session, actor: Actor, *, account_id: str, by: Princ
     """Self-service or admin account erasure: anonymizes identity, revokes all credentials, and
     removes personal subscriptions/shares while keeping the append-only event log intact."""
     from slate.models import (
+        CalendarFeed,
         Favorite,
         Invitation,
         ItemRead,
@@ -796,7 +878,15 @@ def delete_account(session: Session, actor: Actor, *, account_id: str, by: Princ
             )
         )
         personal_rows: list[Any] = []
-        for model in (PushSubscription, Favorite, Watcher, ItemRead, Share, MagicLink):
+        for model in (
+            CalendarFeed,
+            PushSubscription,
+            Favorite,
+            Watcher,
+            ItemRead,
+            Share,
+            MagicLink,
+        ):
             personal_rows.extend(
                 session.scalars(select(model).where(model.account_id == account.id))
             )

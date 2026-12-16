@@ -50,6 +50,13 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 | `automation.secret_rotated` | An automation's signing secret was rotated. |
 | `automation.updated` | An automation rule changed (or was turned on or off). |
 
+## calendar_feed
+
+| Type | Meaning |
+|---|---|
+| `calendar_feed.created` | A per-account revocable ICS calendar feed token was created (no secret). |
+| `calendar_feed.revoked` | A per-account ICS calendar feed token was revoked. |
+
 ## channel
 
 | Type | Meaning |
@@ -279,6 +286,13 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 | `tag.created` | A tag was created (also when first used on an item). |
 | `tag.deleted` | A tag was deleted (and taken off every item). |
 | `tag.updated` | A tag was renamed or recoloured. |
+
+## template
+
+| Type | Meaning |
+|---|---|
+| `template.created` | A reusable task or list template was saved. |
+| `template.deleted` | A reusable task or list template was deleted. |
 
 ## token
 
