@@ -83,7 +83,19 @@ export class BoardItems extends BoardStream {
   async quickAdd(listId: string, q: QuickAdd, extra: Record<string, unknown> = {}): Promise<boolean> {
     const body: Record<string, unknown> = { ...extra, list_id: listId, title: q.title };
     if (q.tags.length) body.tags = q.tags;
-    if (q.assignees.length) body.assignees = q.assignees;
+    if (q.assignees.length) {
+      const meHandle = this.me?.account.handle?.toLowerCase();
+      const seen = new Set<string>();
+      const resolved: string[] = [];
+      for (const a of q.assignees) {
+        const handle = a.toLowerCase() === 'me' && meHandle ? meHandle : a;
+        if (!seen.has(handle.toLowerCase())) {
+          seen.add(handle.toLowerCase());
+          resolved.push(handle);
+        }
+      }
+      body.assignees = resolved;
+    }
     if (q.priority) body.priority = q.priority;
     if (q.due) body.due_at = q.due;
     if (q.start) body.start_at = q.start;
@@ -102,8 +114,20 @@ export class BoardItems extends BoardStream {
         };
         for (const k of ['tags', 'assignees', 'priority']) if (body[k]) rule[k] = body[k];
         if (typeof body.body_md === 'string' && body.body_md) rule.body_template_md = body.body_md;
-        await post('/recurrences', rule);
-        this.flash(`Added: repeats ${describeRrule(q.rrule)}`);
+        const made = await post<{ id: string }>('/recurrences', rule);
+        this.#remember(
+          `Added: repeats ${describeRrule(q.rrule)}`,
+          async () => {
+            await patch(`/recurrences/${made.id}`, { ended: true });
+            const spawned = Object.values(this.items).filter((it) => it.recurrence_id === made.id);
+            for (const it of spawned) {
+              await api('DELETE', `/items/${it.id}`);
+              delete this.items[it.id];
+              this.sync(it.id);
+            }
+          },
+          true,
+        );
         return true;
       }
       const made = await post<Item>('/items', body);

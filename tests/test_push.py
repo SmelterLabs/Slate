@@ -276,7 +276,7 @@ def test_chat_messages_are_pushed_to_whoever_can_read_the_channel(
 
 
 def test_an_agent_starting_work_is_not_pushed(client, alex, todo, db, browser, make_account):
-    """Ordinary watching entries are inbox-only."""
+    """Agent `working` reports stay inbox-only; `review` reports push quietly when opted in."""
     client.post(f"{API}/push/subscriptions", json=browser.body(), headers=alex)
     _, agent = make_account("agent")
     it = item(client, alex, todo)  # filing it auto-watches it
@@ -291,8 +291,10 @@ def test_an_agent_starting_work_is_not_pushed(client, alex, todo, db, browser, m
     assert (n, browser.received) == (0, [])
 
     report(state="review", status="Check the result", note="Drafted it", comment=False)
-    push.process(db, webpush.send)
-    assert browser.received == []
+    assert push.process(db, webpush.send) == 1
+    assert len(browser.received) == 1
+    assert browser.received[0]["reason"] == "watching"
+    assert browser.received[0]["loudness"] == 1 and browser.received[0]["silent"] is True
     # The start is still in the Inbox: only the toast is held back.
     inbox = client.get(f"{API}/inbox", headers=alex).json()
     states = [e["event"]["after"]["state"] for e in inbox if e["event"]["type"] == "item.reported"]

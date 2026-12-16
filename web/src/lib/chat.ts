@@ -114,6 +114,33 @@ export interface ChatFile {
   size: number;
 }
 
+/** Task lists eligible for "Turn into task": drawers hold documents, never tasks (service/lists.py require_tasks). */
+export function taskListChoices<
+  S extends { id: string; name: string },
+  L extends { id: string; name: string; kind?: string },
+>(sections: S[], listsOf: (sectionId: string) => L[]): { l: L; s: S }[] {
+  return sections.flatMap((s) =>
+    listsOf(s.id)
+      .filter((l) => l.kind !== 'drawer')
+      .map((l) => ({ l, s })),
+  );
+}
+
+/** Initial list for "Turn into task": the channel's own task list, else the section's first task list, else the first task list overall. */
+export function defaultTaskListId<
+  S extends { id: string; name: string },
+  L extends { id: string; name: string; kind?: string },
+>(channel: string, choices: { l: L; s: S }[]): string {
+  const ownList = channel.startsWith('list:') ? channel.slice(5) : null;
+  if (ownList && choices.some((c) => c.l.id === ownList)) return ownList;
+  const sectionId = channel.startsWith('section:') ? channel.slice(8) : null;
+  if (sectionId) {
+    const inSection = choices.find((c) => c.s.id === sectionId);
+    if (inSection) return inSection.l.id;
+  }
+  return choices[0]?.l.id ?? '';
+}
+
 /** A name for a pasted file: a clipboard image has none, or the same `image.png` every time. */
 export function pastedName(name: string, type: string, at: Date): string {
   if (name && !/^image\.[a-z0-9]+$/i.test(name)) return name;

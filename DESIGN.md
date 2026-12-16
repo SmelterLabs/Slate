@@ -39,7 +39,7 @@ Slate uses a **Crisp Utility** visual language: calm, fast, high-legibility surf
 
 ## Typography & Spacing
 
-- **Font stack:** `Inter var`, `Inter`, system sans (`14px` base, `1.45` line-height, `cv11`/`ss01`, `tabular-nums` on counts and timestamps).
+- **Font stack:** `Inter Variable`, `Inter`, system sans (`14px` base, `1.45` line-height, `cv11`/`ss01`, `tabular-nums` on counts and timestamps).
 - **Smallest text:** `--fs-xs`, 11px. Nothing on the board is smaller.
 - **Targets:** 24px with a mouse; a small control keeps its look on a touch screen and takes a larger touch area.
 - **No side stripes** on bordered boxes: a tint or a full border says it. A card's priority edge is the one exception.

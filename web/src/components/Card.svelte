@@ -291,9 +291,8 @@
   {#if dot}<span class="card-dot dot-{dot}" role="img" aria-label={DOT_TITLE[dot]} title={DOT_TITLE[dot]} data-dot={dot}
     ></span>{/if}
 
-  <!-- Action bar: on desktop (hover), display:contents keeps .card-tools (top-right) and
-       .card-copy (bottom-right) in their corner overlays; on touch (hover: none), it becomes a
-       static footer strip so buttons never overlap the card title. -->
+  <!-- Action bar: display:contents keeps .card-tools (top-right) and .card-copy (bottom-right,
+       desktop hover only) in their corners; on touch devices Copy ID lives in CardMenu and TaskModal. -->
   <div class="card-actions">
     <span class="card-tools">
       <button
@@ -323,26 +322,28 @@
         ></span>{/if}
     </span>
 
-    <!-- Copy the task ID. Its own draggable whose dragstart is cancelled, so pressing it never
-         opens the card or picks the card up; data-no-drag keeps the finger drag off it too. -->
-    <button
-      class="card-copy"
-      class:copied
-      type="button"
-      draggable="true"
-      data-no-drag
-      aria-label={copied ? 'Copied task ID' : 'Copy task ID'}
-      title={copied ? 'Copied!' : `Copy ID ${item.id}`}
-      onclick={copyId}
-      onkeydown={(e) => e.stopPropagation()}
-      ondragstart={(e) => {
-        e.preventDefault();
-        e.stopPropagation();
-      }}
-      ><Icon name={copied ? 'check' : 'copy'} size={11} />{#if copied}<span class="card-copy-tip" role="status"
-          >Copied</span
-        >{/if}</button
-    >
+    <!-- Copy the task ID (desktop hover only; touch users use CardMenu or TaskModal).
+         Its own draggable whose dragstart is cancelled, so pressing it never opens or drags the card. -->
+    {#if !pointer.noHover}
+      <button
+        class="card-copy"
+        class:copied
+        type="button"
+        draggable="true"
+        data-no-drag
+        aria-label={copied ? 'Copied task ID' : 'Copy task ID'}
+        title={copied ? 'Copied!' : `Copy ID ${item.id}`}
+        onclick={copyId}
+        onkeydown={(e) => e.stopPropagation()}
+        ondragstart={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+        ><Icon name={copied ? 'check' : 'copy'} size={11} />{#if copied}<span class="card-copy-tip" role="status"
+            >Copied</span
+          >{/if}</button
+      >
+    {/if}
   </div>
 </div>
 

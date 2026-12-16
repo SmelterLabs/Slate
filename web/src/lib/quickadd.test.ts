@@ -226,6 +226,47 @@ describe('repeats', () => {
   it('leaves "every" alone when nothing follows it', () => {
     expect(rep('Read every page')).toMatchObject({ rrule: null, title: 'Read every page' });
   });
+
+  it.each([
+    'Send weekly report',
+    'Daily standup notes',
+    'Pay monthly rent',
+    'File yearly taxes',
+    'Review annually recurring costs',
+  ])('does not strip mid-title cadence word from %s', (text) => {
+    expect(rep(text)).toMatchObject({ rrule: null, title: text });
+  });
+
+  it('still recognizes trailing cadence phrases with trailing metadata or time', () => {
+    expect(rep('Send weekly report weekly')).toMatchObject({ title: 'Send weekly report', rrule: 'FREQ=WEEKLY' });
+    expect(rep('Send report weekly #ops !high')).toMatchObject({
+      title: 'Send report',
+      rrule: 'FREQ=WEEKLY',
+      tags: ['ops'],
+      priority: 'high',
+    });
+    expect(rep('Standup daily at 9am')).toMatchObject({
+      title: 'Standup',
+      rrule: 'FREQ=DAILY',
+      due: '2026-10-23T09:00',
+    });
+    expect(rep('Send report every week')).toMatchObject({ title: 'Send report', rrule: 'FREQ=WEEKLY' });
+  });
+
+  it('resolves @me to the signed-in account handle and dedupes', () => {
+    expect(parseQuickAdd('Call bank @me', THU, 'alex')).toMatchObject({
+      title: 'Call bank',
+      assignees: ['alex'],
+    });
+    expect(parseQuickAdd('Call bank @me @Alex', THU, 'alex')).toMatchObject({
+      title: 'Call bank',
+      assignees: ['alex'],
+    });
+    expect(parseQuickAdd('Call bank @me', THU)).toMatchObject({
+      title: 'Call bank',
+      assignees: ['me'],
+    });
+  });
 });
 
 describe('workspaceDay', () => {
