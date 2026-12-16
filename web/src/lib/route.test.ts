@@ -26,10 +26,13 @@ describe('routes', () => {
     expect(parseRoute('#/list/L1?kiosk=1')).toEqual({ scope: { kind: 'list', id: 'L1' }, viewId: null });
   });
 
-  it('opens a list or section on its Channel tab', () => {
+  it('opens a list or section on its Chat or Docs tab', () => {
     expect(parseRoute('#/list/L1/chat')).toEqual({ scope: { kind: 'list', id: 'L1' }, viewId: null, chat: true });
     expect(parseRoute('#/section/S1/chat?thread=m1').chat).toBe(true);
+    expect(parseRoute('#/section/S1/docs')).toEqual({ scope: { kind: 'section', id: 'S1' }, viewId: null, docs: true });
+    expect(parseRoute('#/list/L1/docs')).toEqual({ scope: { kind: 'list', id: 'L1' }, viewId: null, docs: true });
     expect(parseRoute('#/list/L1/v/vw2').chat).toBeUndefined();
+    expect(parseRoute('#/list/L1/v/vw2').docs).toBeUndefined();
   });
 
   it('maps the old Today page to the Agenda view', () => {
@@ -129,11 +132,12 @@ describe('routeTitle', () => {
     }
   });
 
-  it('formats scopes and scope chat tabs', () => {
+  it('formats scopes, scope chat tabs, and scope docs tabs', () => {
     expect(routeTitle({ page: null, scopeName: 'Everything' })).toBe('Everything');
     expect(routeTitle({ page: null, scopeName: 'Work' })).toBe('Work');
     expect(routeTitle({ page: null, scopeName: 'Home' })).toBe('Home');
     expect(routeTitle({ page: null, scopeName: 'Home', scopeChat: true })).toBe('#Home');
+    expect(routeTitle({ page: null, scopeName: 'Home', scopeDocs: true })).toBe('Home · Docs');
     expect(routeTitle({ page: null, scopeName: '' })).toBeNull();
   });
 

@@ -12,15 +12,17 @@
 
 import { escape, renderBlocks, renderInline, type Keep } from './mdcore';
 
-/** Live names for Slate tokens; `undefined` when the reader does not know the page or list. */
+/** Live names for Slate tokens; `undefined` when the reader does not know the page, list, or chat. */
 export interface RefResolvers {
   doc?: (id: string) => { title: string; icon: string | null } | null | undefined;
   list?: (id: string) => string | null | undefined;
+  chat?: (key: string) => string | null | undefined;
 }
 
 const ID = '([0-9A-Za-z]{12})';
 const DOC_TOKEN = new RegExp(`\\[\\[doc:${ID}\\]\\]`, 'g');
 const LIST_TOKEN = new RegExp(`\\[\\[list:${ID}\\]\\]`, 'g');
+const CHAT_TOKEN = /\[\[chat:([A-Za-z0-9:_-]+)(?:\?thread=([0-9A-Za-z]+))?\]\]/g;
 
 function docRef(id: string, refs?: RefResolvers): string {
   const d = refs?.doc?.(id);
@@ -33,12 +35,20 @@ function listRef(id: string, refs?: RefResolvers): string {
   return `<a class="list-ref" href="#/list/${id}">${name ? escape(name) : 'a list'}</a>`;
 }
 
+function chatRef(key: string, thread: string | undefined, refs?: RefResolvers): string {
+  const name = refs?.chat?.(key);
+  const label = name ? escape(name) : 'a chat';
+  const suffix = thread ? `?thread=${encodeURIComponent(thread)}` : '';
+  return `<a class="chat-ref" href="#/chat/${encodeURIComponent(key)}${suffix}">${thread ? `${label} · thread` : label}</a>`;
+}
+
 function inline(s: string, refs?: RefResolvers): string {
   return renderInline(s, {
     tokens: (out: string, keep: Keep) =>
       out
         .replace(DOC_TOKEN, (_, id: string) => keep(docRef(id, refs)))
-        .replace(LIST_TOKEN, (_, id: string) => keep(listRef(id, refs))),
+        .replace(LIST_TOKEN, (_, id: string) => keep(listRef(id, refs)))
+        .replace(CHAT_TOKEN, (_, key: string, thread?: string) => keep(chatRef(key, thread, refs))),
   });
 }
 

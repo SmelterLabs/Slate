@@ -1165,7 +1165,9 @@ def _guest_criteria_by_table() -> dict[Table, tuple[Any, ...]]:
             Watcher.__table__: (opts[3],),
             Reminder.__table__: (opts[4],),
             DocWake.__table__: (opts[5],),
-            _events: (opts[6],),
+            CommentReaction.__table__: (opts[6],),
+            MessageReaction.__table__: (opts[7],),
+            _events: (opts[8],),
         }
     return _GUEST_CRITERIA_BY_TABLE
 
@@ -1213,6 +1215,16 @@ def _guest_criteria() -> list[Any]:
             include_aliases=True,
         ),
         with_loader_criteria(
+            CommentReaction,
+            lambda c: c.account_id.not_in(guests.workspace_agents()),
+            include_aliases=True,
+        ),
+        with_loader_criteria(
+            MessageReaction,
+            lambda c: c.account_id.not_in(guests.workspace_agents()),
+            include_aliases=True,
+        ),
+        with_loader_criteria(
             Event,
             lambda c: and_(
                 c.actor_id.not_in(guests.workspace_agents()),
@@ -1232,10 +1244,32 @@ def _guest_criteria() -> list[Any]:
 def _hidden_agent_transition(c: Any) -> Any:
     """Guest-invisible agent activity recorded with someone else as the event actor."""
     hidden = guests.workspace_agents()
+    hidden_handles = select(_accounts.c.handle).where(_accounts.c.id.in_(hidden))
     targets = func.json_each(c.after_json, "$.for").table_valued("value").alias("run_targets")
     targets_only_hidden = and_(
         exists(select(targets.c.value).where(targets.c.value.in_(hidden))),
         ~exists(select(targets.c.value).where(targets.c.value.not_in(hidden))),
+    )
+    queued = func.json_each(c.after_json, "$.queued").table_valued("value").alias("wake_queued")
+    wake_only_hidden = and_(
+        or_(
+            exists(select(targets.c.value).where(targets.c.value.in_(hidden))),
+            exists(select(queued.c.value).where(queued.c.value.in_(hidden))),
+        ),
+        ~exists(select(targets.c.value).where(targets.c.value.not_in(hidden))),
+        ~exists(select(queued.c.value).where(queued.c.value.not_in(hidden))),
+    )
+    mentions = (
+        func.json_each(c.after_json, "$.mentions").table_valued("value").alias("doc_mentions")
+    )
+    reply_to = (
+        func.json_each(c.after_json, "$.reply_to").table_valued("value").alias("doc_reply_to")
+    )
+    doc_mentions_only_hidden = and_(
+        c.type == "doc.mentioned",
+        exists(select(mentions.c.value).where(mentions.c.value.in_(hidden_handles))),
+        ~exists(select(mentions.c.value).where(mentions.c.value.not_in(hidden_handles))),
+        ~exists(select(reply_to.c.value)),
     )
     work_starts = _events.alias("work_starts")
     work_agent = func.json_extract(c.after_json, "$.agent_id")
@@ -1254,6 +1288,15 @@ def _hidden_agent_transition(c: Any) -> Any:
             c.type.in_(("item.run_requested", "item.stop_requested", "item.approval_decided")),
             targets_only_hidden,
         ),
+        and_(
+            c.type.in_(("doc.mentioned_agent", "message.mentioned_agent")),
+            wake_only_hidden,
+        ),
+        and_(
+            c.type.in_(("doc.agent_turn", "message.agent_turn")),
+            func.coalesce(func.json_extract(c.after_json, "$.agent"), "").in_(hidden),
+        ),
+        doc_mentions_only_hidden,
         and_(
             c.type == "item.work_finished",
             or_(
@@ -1752,6 +1795,42 @@ def _escalation_source(session: Session, after: Any) -> Event | None:
     )
 
 
+def _scrub_mention_excerpt(type_: str, after: Any, handles: frozenset[str]) -> Any:
+    """Drop hidden workspace-agent entries from the per-handle `excerpts` / `anchors` maps of
+    `doc.mentioned` / `doc.mentioned_agent` events, and replace the top-level `excerpt` when it
+    carried a hidden handle so a guest never sees a workspace agent."""
+    if (
+        type_ not in ("doc.mentioned", "doc.mentioned_agent")
+        or not handles
+        or not isinstance(after, dict)
+    ):
+        return after
+    low_handles = {h.lower() for h in handles}
+    out = dict(after)
+    changed = False
+    for key in ("excerpts", "anchors"):
+        mapping = out.get(key)
+        if isinstance(mapping, dict):
+            filtered = {
+                k: v
+                for k, v in mapping.items()
+                if not (isinstance(k, str) and k.lower() in low_handles)
+            }
+            if len(filtered) != len(mapping):
+                out[key] = filtered
+                changed = True
+    excerpt = out.get("excerpt")
+    if isinstance(excerpt, str):
+        low = excerpt.lower()
+        if any(f"@{h}" in low for h in low_handles):
+            excerpts = out.get("excerpts")
+            out["excerpt"] = (
+                next(iter(excerpts.values()), "") if isinstance(excerpts, dict) else ""
+            )
+            changed = True
+    return out if changed else after
+
+
 def event_snapshots(session: Session | None, ev: Event) -> tuple[Any, Any]:
     """An event's `before` and `after` as this session's caller may read them: every reader of
     stored events goes through here (`core.event_payload`, the audit log)."""
@@ -1780,7 +1859,9 @@ def event_snapshots(session: Session | None, ev: Event) -> tuple[Any, Any]:
             and before.get("by") in hidden_agents(session)[0]
         ):
             before = None
-        return scrub(session, before), scrub(session, ev.after_json)
+        return scrub(session, before), _scrub_mention_excerpt(
+            ev.type, scrub(session, ev.after_json), hidden_agents(session)[1]
+        )
     reader = current(session)
     return (
         digest_snapshot(session, ev.before_json, reader) if ev.before_json is not None else None,
@@ -1956,12 +2037,7 @@ class EventGate:
         "item.watched",
         "item.unwatched",
         "comment.",
-        "doc.commented",
-        "doc.comment_assigned",
-        "doc.comment_edited",
-        "doc.comment_resolved",
-        "doc.mentioned",
-        "doc.agent_turn",
+        "doc.",
         "message.",
         "inbox.",
     )
@@ -2028,6 +2104,24 @@ class EventGate:
             targets = after.get("for")
             if isinstance(targets, list) and targets and all(t in self._agents for t in targets):
                 return None
+        if type_ in ("doc.mentioned_agent", "message.mentioned_agent") and isinstance(after, dict):
+            targets = [*(after.get("for") or []), *(after.get("queued") or [])]
+            if targets and all(t in self._agents for t in targets):
+                return None
+        if (
+            type_ in ("doc.agent_turn", "message.agent_turn")
+            and isinstance(after, dict)
+            and after.get("agent") in self._agents
+        ):
+            return None
+        if type_ == "doc.mentioned" and isinstance(after, dict):
+            mentions = after.get("mentions") or []
+            if (
+                mentions
+                and all(h in self._agent_handles for h in mentions)
+                and not (after.get("reply_to") or [])
+            ):
+                return None
         if type_ == "item.work_finished":
             agent_id = after.get("agent_id") if isinstance(after, dict) else None
             if isinstance(agent_id, str) and agent_id:
@@ -2063,6 +2157,8 @@ class EventGate:
             **payload,
             **{k: _scrubbed(payload[k], ids, handles) for k in ("before", "after") if k in payload},
         }
+        if "after" in out:
+            out["after"] = _scrub_mention_excerpt(type_, out["after"], handles)
         if by_agent:
             out = {**out, "actor_id": None, "session_ref": None}
         if type_ == "item.assigned" and out.get("before") == out.get("after"):

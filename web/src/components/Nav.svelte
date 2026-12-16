@@ -9,7 +9,7 @@
   import { chat } from '../lib/chat.svelte';
   import { build } from '../lib/build.svelte';
   import { chatPanel } from '../lib/chatpanel.svelte';
-  import type { Page } from '../lib/route';
+  import { PAGE_LABELS, type Page } from '../lib/route';
   import type { List, Section } from '../lib/types';
   import { atLeast, canCreateSections, sectionLevel } from '../lib/permissions';
   import ListSettings from './ListSettings.svelte';
@@ -397,12 +397,8 @@
         title={board.everythingScope === 'mine' ? 'Your overdue and due today' : 'Overdue and due today'}>{todayCount}</span
       >{/if}
   </a>
-  <button class="nav-item" aria-expanded={moreOpen} aria-controls="nav-more" onclick={() => { moreOpen = !moreOpen; withStorage((storage) => storage.setItem(moreKey, String(moreOpen)), undefined); }}>
-    <span class="nav-label"><Icon name="chevron" size={15} />{secondary ? `More · ${page}` : 'More'}</span>
-  </button>
-  <div id="nav-more" hidden={!moreOpen}>
   <a class="nav-item" href="#/docs" onclick={onpick} class:active={page === 'docs'}>
-    <span class="nav-label"><Icon name="page" size={15} /><span>Docs & Files</span></span>
+    <span class="nav-label"><Icon name="page" size={15} /><span>Docs</span></span>
   </a>
   <a class="nav-item" href="#/rules" onclick={onpick} class:active={page === 'rules'}>
     <span class="nav-label"><Icon name="repeat" size={15} /><span>Repeating</span></span>
@@ -410,6 +406,10 @@
   <a class="nav-item" href="#/agents" onclick={onpick} class:active={page === 'agents'}>
     <span class="nav-label"><Icon name="robot" size={15} /><span>Agents</span></span>
   </a>
+  <button class="nav-item" aria-expanded={moreOpen} aria-controls="nav-more" onclick={() => { moreOpen = !moreOpen; withStorage((storage) => storage.setItem(moreKey, String(moreOpen)), undefined); }}>
+    <span class="nav-label"><Icon name="chevron" size={15} />{secondary && page ? `More · ${PAGE_LABELS[page]}` : 'More'}</span>
+  </button>
+  <div id="nav-more" hidden={!moreOpen}>
   <a class="nav-item" href="#/archive" onclick={onpick} class:active={page === 'archive'}>
     <span class="nav-label"><Icon name="archive" size={15} /><span>Archive</span></span>
   </a>

@@ -288,3 +288,125 @@ def test_section_around():
     long = "\n".join(["filler"] * 3000 + ["@x"] + ["tail"] * 3000)
     cut = turns.section_around(long, "@x")
     assert len(cut) == turns.SECTION_MAX and "@x" in cut
+    # Word-boundary matching: @agent does not accidentally match @agent2 earlier in the doc.
+    two = "# First\n\n@agent2 handles first.\n\n## Second\n\n@agent handles second.\n"
+    assert turns.section_around(two, "@agent").startswith("## Second")
+    assert "@agent handles second." in turns.section_around(two, "@agent")
+
+
+def test_multi_mention_page_save_gives_each_recipient_its_own_anchor_and_excerpt(client, alex):
+    agent, ch = _agent(client, alex, "agent")
+    agent2, ch2 = _agent(client, alex, "agent2")
+    body = (
+        "# Project plan\n\n"
+        "## Budget\n\n"
+        "Ask @agent2 to check the Q4 totals.\n\n"
+        "## Schedule\n\n"
+        "Ask @agent to confirm the launch date.\n"
+    )
+    page = _doc(client, alex, title="Plan", body_md="Draft")
+    _save(client, alex, page["id"], body)
+
+    ev = _events(client, alex, "doc.mentioned")[-1]["after"]
+    assert ev["mentions"] == ["agent2", "agent"]
+    assert ev["excerpts"]["agent2"] == "Ask @agent2 to check the Q4 totals."
+    assert ev["excerpts"]["agent"] == "Ask @agent to confirm the launch date."
+    assert ev["anchors"]["agent2"]["heading"] == "Budget"
+    assert ev["anchors"]["agent"]["heading"] == "Schedule"
+    assert ev["anchors"]["agent"]["line"] > ev["anchors"]["agent2"]["line"]
+    assert ev["anchors"]["agent"]["offset"] > ev["anchors"]["agent2"]["offset"]
+
+    t2 = _next(client, ch2, doc_id=page["id"])["doc"]
+    t1 = _next(client, ch, doc_id=page["id"])["doc"]
+    assert t2["mention"]["excerpt"] == "Ask @agent2 to check the Q4 totals."
+    assert t1["mention"]["excerpt"] == "Ask @agent to confirm the launch date."
+    assert "## Budget" in t2["section_md"] and "Q4 totals" in t2["section_md"]
+    assert "## Schedule" in t1["section_md"] and "launch date" in t1["section_md"]
+
+
+def test_ask_again_re_wakes_handle_already_in_doc_body(client, alex):
+    agent, ch = _agent(client, alex, "agent")
+    page = _doc(client, alex, title="Spec", body_md="## Review\n\n@agent please check numbers.\n")
+    # Consume initial wake.
+    _next(client, ch, doc_id=page["id"])
+    _finish(client, ch, doc_id=page["id"], outcome="done", reply="First pass done.")
+    assert _next(client, ch, doc_id=page["id"])["doc"] is None
+
+    # Explicit Ask again wakes the handle without modifying the body.
+    r = client.post(
+        f"{API}/docs/{page['id']}/ask-again",
+        json={"handle": "agent", "note": "Double-check row 4"},
+        headers=alex,
+    )
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["doc_id"] == page["id"] and out["handle"] == "agent"
+    assert out["excerpt"] == "Double-check row 4"
+    assert out["anchor"]["heading"] == "Review"
+
+    again = _next(client, ch, doc_id=page["id"])["doc"]
+    assert again is not None
+    assert again["mention"]["excerpt"] == "Double-check row 4"
+
+    # Refuses a handle not mentioned in the doc body.
+    _agent(client, alex, "other-agent")
+    bad = client.post(
+        f"{API}/docs/{page['id']}/ask-again",
+        json={"handle": "other-agent"},
+        headers=alex,
+    )
+    assert bad.status_code == 422
+
+
+def test_file_turn_includes_revision_metadata_retrieval_and_review_coordinates(client, alex):
+    _, ch = _agent(client, alex, "agent")
+    fdoc = _doc(client, alex, title="Floorplan", kind="file")
+    r1 = client.post(
+        f"{API}/docs/{fdoc['id']}/revisions",
+        params={"filename": "plan-v1.txt", "note": "Initial upload"},
+        content=b"alpha\nbeta\n",
+        headers={**alex, "content-type": "text/plain"},
+    )
+    assert r1.status_code == 201, r1.text
+    rev1 = r1.json()
+    r2 = client.post(
+        f"{API}/docs/{fdoc['id']}/revisions",
+        params={"filename": "plan-v2.txt", "note": "Updated measurements"},
+        content=b"alpha\ngamma\n",
+        headers={**alex, "content-type": "text/plain"},
+    )
+    assert r2.status_code == 201, r2.text
+    rev2 = r2.json()
+    pin = client.post(
+        f"{API}/docs/{fdoc['id']}/revisions/1/pin",
+        json={"note": "Approved baseline"},
+        headers=alex,
+    )
+    assert pin.status_code == 200, pin.text
+
+    # Review thread anchored to revision 1 with exact coordinates (page, x, y).
+    root = _comment(
+        client,
+        alex,
+        fdoc["id"],
+        body_md="@agent verify this dimension",
+        anchor={"page": 2, "x": 0.25, "y": 0.75},
+        viewed_revision=1,
+    )
+    turn = _next(client, ch, doc_id=fdoc["id"], thread_id=root["id"])["doc"]
+    assert turn["kind"] == "file"
+    assert turn["file"]["revision_id"] == rev1["id"]
+    assert turn["file"]["revision_no"] == 1
+    assert turn["file"]["filename"] == "plan-v1.txt"
+    assert turn["file"]["is_pinned"] is True
+    assert turn["file"]["is_current"] is False
+    assert turn["file"]["current_revision_id"] == rev2["id"]
+    assert turn["file"]["current_revision_no"] == 2
+    assert turn["file"]["pinned_revision_id"] == rev1["id"]
+    assert turn["file"]["pinned_revision_no"] == 1
+    assert turn["file"]["pinned_note"] == "Approved baseline"
+    assert turn["file"]["retrieval"]["endpoint"] == f"GET /api/v1/doc-files/{rev1['id']}"
+    assert turn["anchor"]["page"] == 2
+    assert turn["anchor"]["x"] == 0.25 and turn["anchor"]["y"] == 0.75
+    assert turn["anchor"]["revision"] == 1
+    assert turn["anchor"]["outdated"] is True

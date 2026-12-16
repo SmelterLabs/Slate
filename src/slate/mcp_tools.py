@@ -1527,6 +1527,11 @@ DOC_ACTIONS = {
         f"(else the card is added at the end); the task links back. {RULE}",
         with_id(DocTaskIn, "id", "Doc id"),
     ),
+    "ask_again": bind(
+        docs_api.ask_again,
+        "explicitly re-ask a handle already mentioned in the doc body without editing the text",
+        with_id(docs_api.DocAskAgainIn, "id", "Doc id"),
+    ),
     "attach": bind(
         docs_api.add_file_base64,
         "upload an image or file into the page; paste the returned markdown into the body",

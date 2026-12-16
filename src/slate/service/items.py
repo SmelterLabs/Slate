@@ -270,6 +270,37 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
             .group_by(Attachment.item_id)
         ).all()
     )
+    from slate.models import Message
+    from slate.service import chat as chat_svc
+
+    chat_sources: dict[str, dict[str, Any]] = {}
+    msg_rows = list(
+        session.scalars(
+            select(Message)
+            .where(Message.item_id.in_(ids), Message.deleted_at.is_(None))
+            .order_by(Message.id)
+        )
+    )
+    if msg_rows:
+        ch_names: dict[str, str] = {}
+        for m in msg_rows:
+            if m.item_id in chat_sources:
+                continue
+            if m.channel not in ch_names:
+                try:
+                    ch_names[m.channel] = chat_svc.parse_channel(session, m.channel).name
+                except (NotFound, Invalid):
+                    ch_names[m.channel] = ""
+            if not ch_names[m.channel]:
+                continue
+            thread_id = m.parent_id or m.id
+            chat_sources[m.item_id] = {
+                "channel": m.channel,
+                "channel_name": ch_names[m.channel],
+                "thread_id": thread_id,
+                "message_id": m.id,
+                "url": f"/#/chat/{m.channel}?thread={thread_id}&message={m.id}",
+            }
 
     # A project's guest sees no trace of a workspace agent (service/guests.py): not its badge,
     # its session link, a wait on it or its name as the card's maker.
@@ -377,6 +408,7 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
                 "stalled": item.stalled_at is not None
                 and (st is None or _open(st))
                 and stall_actors.get(item.id) not in hide,
+                "source_chat": chat_sources.get(item.id),
             }
         )
         if hide:

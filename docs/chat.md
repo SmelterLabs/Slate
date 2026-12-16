@@ -70,9 +70,11 @@ One channel per list and per section, plus `general` (`service/chat.py`, `api/ch
   `docs/collaboration.md`, "Members-only chat".
 - **Make a task.** `chat.make_task` (`POST /messages/{id}/task`, MCP `slate_chat task`) files one
   item (rule 1) in `list_id`, else the channel's own list (General, section and agent chats
-  need a `list_id`); its body quotes the message and names the channel and author, the
-  message's files are copied onto it as attachments, and the message gets `item_id`
-  (`message.task_created`). A message already made into a live task is refused (422).
+  need a `list_id`); its body quotes the message with a navigable link back to the exact chat
+  message/thread (`/#/chat/<key>?thread=<root>&message=<id>`), `ItemOut.source_chat` exposes that
+  link only to readers authorized to read the source message, the message's files are copied onto
+  it as attachments, and the message gets `item_id` (`message.task_created`). A message already
+  made into a live task is refused (422).
 - **Mentions name only accounts the writer can see.** `comments.mentions_in` (chat, card
   comments, doc threads and page bodies) keeps an `@handle` only when it is one of the caller's
   `access.participant_ids` when the caller is restricted, so a guest's `@someone` never confirms

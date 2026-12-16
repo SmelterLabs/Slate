@@ -9,6 +9,7 @@ import { toggleReaction } from './activity';
 import {
   TURN_EVENTS,
   applyTurnEvent,
+  dismissTurn as dropTurn,
   EXPOSE_BATCH_MS,
   exposureBatches,
   mentionsIn,
@@ -72,8 +73,31 @@ class Chat {
     return this.channels.find((c) => c.key === key);
   }
 
+  isMuted(key: string): boolean {
+    const ch = this.channel(key);
+    if (ch?.muted !== undefined) return ch.muted;
+    return (board.prefs.muted_channels ?? []).includes(key);
+  }
+
+  async toggleMute(key: string): Promise<boolean> {
+    const currentlyMuted = this.isMuted(key);
+    const nextMuted = !currentlyMuted;
+    const currentList = board.prefs.muted_channels ?? [];
+    const nextList = nextMuted
+      ? [...new Set([...currentList, key])]
+      : currentList.filter((k) => k !== key);
+    const ok = await board.setPrefs({ muted_channels: nextList.length ? nextList : null });
+    if (ok) {
+      const ch = this.channel(key);
+      if (ch) ch.muted = nextMuted;
+      const label = ch ? (ch.kind === 'agent' ? ch.name : `#${ch.name}`) : key;
+      board.flash(nextMuted ? `Muted ${label}` : `Unmuted ${label}`);
+    }
+    return ok;
+  }
+
   get unread(): number {
-    return this.channels.reduce((n, c) => n + c.unread, 0);
+    return this.channels.reduce((n, c) => n + (this.isMuted(c.key) ? c.mentions : c.unread), 0);
   }
 
   get mentions(): number {
@@ -421,6 +445,30 @@ class Chat {
       board.flash(e instanceof Error ? e.message : String(e));
       return false;
     }
+  }
+
+  /** Dismiss a local `unable` or `unsupported` turn notice in a channel or thread. */
+  dismissTurn(channel: string, threadId: string | null, agentId: string) {
+    const cur = this.turns[channel];
+    if (!cur?.length) return;
+    const next = dropTurn(cur, agentId, threadId);
+    if (next !== cur) this.turns[channel] = next;
+  }
+
+  /** Retry an agent's failed or expired turn: clears an expired lease first, then re-mentions. */
+  async retryTurn(
+    channel: string,
+    threadId: string | null,
+    agent: { id: string; handle: string },
+    expired: boolean,
+  ): Promise<boolean> {
+    if (expired) {
+      const ok = await this.clearTurn(channel, threadId, agent.id);
+      if (!ok) return false;
+    } else {
+      this.dismissTurn(channel, threadId, agent.id);
+    }
+    return this.send(channel, `@${agent.handle} Please try again.`, threadId);
   }
 
   /** Turn a message into a task; opens it so it can be finished off. */

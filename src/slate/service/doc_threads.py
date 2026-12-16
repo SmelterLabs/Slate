@@ -127,7 +127,7 @@ def views(session: Session, doc: Doc, comments: Sequence[DocComment]) -> list[di
                 "current_revision": now,
             }
         )
-    return out
+    return access.scrub(session, out)
 
 
 def view(session: Session, c: DocComment) -> dict[str, Any]:
@@ -641,7 +641,7 @@ def compare(
         for rev in (old, new):
             if rev.tables_json is None:
                 out["message"] = NOT_INDEXED.format(no=rev.revision_no)
-                return out
+                return access.scrub(session, out)
         before = [(str(n), r) for n, r in old.tables_json]
         after = [(str(n), r) for n, r in new.tables_json]
         names = [n for n, _ in after] + [n for n, _ in before if n not in {x for x, _ in after}]
@@ -656,13 +656,13 @@ def compare(
         out.update(kind="table", sheets=sheets)
         out["added"] = sum(len(s["changed"]) + len(s["added_rows"]) for s in sheets)
         out["removed"] = sum(len(s["removed_rows"]) for s in sheets)
-        return out
+        return access.scrub(session, out)
     if kind_old != "none" and kind_new != "none":
         for rev in (old, new):
             if rev.text is None:
                 # Unknown text is not evidence of identical files.
                 out["message"] = NOT_INDEXED.format(no=rev.revision_no)
-                return out
+                return access.scrub(session, out)
         diff, added, removed = doc_pages.unified(
             old.text, new.text, f"rev{old.revision_no or 0}", f"rev{new.revision_no or 0}"
         )
@@ -673,4 +673,4 @@ def compare(
             added=added,
             removed=removed,
         )
-    return out
+    return access.scrub(session, out)

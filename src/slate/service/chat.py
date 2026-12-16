@@ -271,13 +271,13 @@ def message_views(session: Session, msgs: Sequence[Message]) -> list[dict[str, A
                 "author_id": m.author_id,
                 "body_md": m.body_md,
                 "mentions": list(m.mentions_json or []),
-                "item_id": m.item_id,
+                "item_id": m.item_id if (m.item_id and m.item_id in linked) else None,
                 "created_at": m.created_at,
                 "edited_at": m.edited_at,
                 "deleted_at": m.deleted_at,
                 "members_only": bool(m.members_only),
                 "reactions": [
-                    {"emoji": e, "account_ids": a} for e, a in reactions.get(m.id, {}).items()
+                    {"emoji": e, "account_ids": a} for e, a in reactions.get(m.id, {}).items() if a
                 ],
                 "reply_count": rep["count"] if rep else 0,
                 "last_reply_at": last_at.get(rep["last"]) if rep else None,
@@ -290,7 +290,10 @@ def message_views(session: Session, msgs: Sequence[Message]) -> list[dict[str, A
                 "files": files.get(m.id, []),
             }
         )
-    return out
+    scrubbed = access.scrub(session, out)
+    for row in scrubbed:
+        row["reactions"] = [r for r in row["reactions"] if r["account_ids"]]
+    return scrubbed
 
 
 def messages(
@@ -880,8 +883,14 @@ def make_task(
         raise Invalid(f"#{ch.name} is not a list's channel: say which list_id the task goes in")
     author = session.get(Account, msg.author_id)
     quote = "\n".join(f"> {line}" for line in msg.body_md.splitlines())
-    who = author.display_name if author else "someone"
-    body = f"{quote}\n\nFrom #{ch.name} chat, posted by {who}.".strip()
+    thread_id = msg.parent_id or msg.id
+    chat_url = f"/#/chat/{msg.channel}?thread={thread_id}&message={msg.id}"
+    if guests.workspace_agent(author):
+        source_line = f"From [#{ch.name} chat]({chat_url})."
+    else:
+        who = author.display_name if author else "someone"
+        source_line = f"From [#{ch.name} chat]({chat_url}), posted by {who}."
+    body = f"{quote}\n\n{source_line}".strip()
     copies = [
         attachments.Pasted(f.filename, f.content_type, f.data)
         for f in session.scalars(
@@ -900,7 +909,13 @@ def make_task(
             "message.task_created",
             item_id=item.id,
             subject_id=msg.id,
-            after={"message_id": msg.id, "channel": msg.channel, "item_id": item.id},
+            after={
+                "message_id": msg.id,
+                "channel": msg.channel,
+                "thread_id": thread_id,
+                "item_id": item.id,
+                "url": chat_url,
+            },
             covers=[msg],
         )
     return item

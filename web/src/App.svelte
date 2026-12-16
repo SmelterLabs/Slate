@@ -67,8 +67,10 @@
   let settingsCategory = $state(settingsCategoryOf(location.hash));
   let chatChannel = $state<string | null>(chatChannelOf(location.hash));
   let chatThread = $state<string | null>(threadOf(location.hash));
-  /** A list or section on its Channel tab (`#/list/<id>/chat`). */
+  /** A list or section on its Chat tab (`#/list/<id>/chat`). */
   let scopeChat = $state(parseRoute(location.hash).chat ?? false);
+  /** A section or list on its Docs tab (`#/section/<id>/docs`). */
+  let scopeDocs = $state(parseRoute(location.hash).docs ?? false);
   let lastRouteWithoutTask = '';
 
   // The URL names the scope and view: it survives a reload, and the back button works.
@@ -90,6 +92,7 @@
     chatChannel = chatChannelOf(location.hash);
     chatThread = threadOf(location.hash);
     scopeChat = r.chat ?? false;
+    scopeDocs = r.docs ?? false;
     // `?chat=<key>` on any page opens the chat panel there (a link from an agent or a message);
     // a narrow window shows the Chat page instead, since the panel would cover everything.
     const wantPanel = chatPanelOf(location.hash);
@@ -302,6 +305,7 @@
       taskTitle: openTaskTitle,
       scopeName: where,
       scopeChat,
+      scopeDocs,
       docTitle: openDocTitle,
       chatChannelName: openChatChannel?.name ?? null,
       chatChannelKind: openChatChannel?.kind ?? null,
@@ -640,7 +644,7 @@
       {:else if page === 'inbox' && !kiosk}
         <InboxPage />
       {:else}
-        <ScopePage scope={board.selection} {kiosk} chat={scopeChat && !kiosk} threadId={chatThread} />
+        <ScopePage scope={board.selection} {kiosk} chat={scopeChat && !kiosk} docsTab={scopeDocs && !kiosk} threadId={chatThread} />
       {/if}
     </main>
     {#if board.ready && !kiosk && chatPanel.open && page !== 'chat' && !scopeChat}

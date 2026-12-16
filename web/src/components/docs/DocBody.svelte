@@ -12,7 +12,7 @@
   import { mount, onDestroy, tick, unmount } from 'svelte';
   import { statusColor } from '../../lib/activity';
   import { renderDoc, escape, type Block, type DocCtx } from '../../lib/docmd';
-  import { matchCommands, occurrenceAt, taskIdFromLink, TABLE_BLOCK, titleFrom, topOf, type SlashCommand } from '../../lib/docs';
+  import { matchCommands, occurrenceAt, taskBodyFromSelection, taskIdFromLink, TABLE_BLOCK, titleFrom, topOf, type SlashCommand } from '../../lib/docs';
   import { docs } from '../../lib/docs.svelte';
   import { post } from '../../lib/api';
   import { drawEditor, editorMarkdown, isBlockNode, lockAtoms, normalizeChecklists, type Drawn } from '../../lib/richdoc';
@@ -562,7 +562,7 @@
 
   // --- create task from a selection -------------------------------------------------------
 
-  let taskForm = $state<{ title: string; replace: string | null; occurrence: number; x: number; y: number } | null>(null);
+  let taskForm = $state<{ title: string; body: string; replace: string | null; occurrence: number; x: number; y: number } | null>(null);
   let bubble = $state<{ x: number; y: number; text: string } | null>(null);
 
   const homeList = $derived.by(() => {
@@ -598,7 +598,7 @@
       const before = b ? text.indexOf((b.textContent ?? '').trim().slice(0, 40)) : -1;
       occurrence = before >= 0 ? occurrenceAt(text, replace, before) : 0;
     } else replace = null;
-    taskForm = { title: titleFrom(selected), replace, occurrence, x: anchor.x, y: anchor.y + 44 };
+    taskForm = { title: titleFrom(selected), body: taskBodyFromSelection(selected), replace, occurrence, x: anchor.x, y: anchor.y + 44 };
     bubble = null;
   }
 
@@ -606,11 +606,19 @@
     const form = taskForm;
     if (!form) return;
     if (form.replace) {
-      const item = await docs.createTask(docId, { title, list_id: listId, replace: form.replace, occurrence: form.occurrence });
+      const item = await docs.createTask(docId, {
+        title,
+        body_md: form.body || undefined,
+        list_id: listId,
+        replace: form.replace,
+        occurrence: form.occurrence,
+      });
       if (!item) return;
     } else {
       // "/New task" or no matching text: file it and drop its card at the cursor.
-      const item = await post<Item>('/items', { list_id: listId, title, body_md: `From doc [[doc:${docId}]]` }).catch((e) => {
+      const link = `From doc [[doc:${docId}]]`;
+      const body_md = form.body ? `${form.body}\n\n${link}` : link;
+      const item = await post<Item>('/items', { list_id: listId, title, body_md }).catch((e) => {
         board.flash((e as Error).message);
         return null;
       });
@@ -981,7 +989,7 @@
     }}
     oncreate={(t) => {
       picking = null;
-      taskForm = { title: t, replace: null, occurrence: 0, x: 16, y: 60 };
+      taskForm = { title: t, body: '', replace: null, occurrence: 0, x: 16, y: 60 };
     }}
     createLabel="New task"
   />

@@ -533,12 +533,57 @@ a.nav-heading.active {
   color: var(--text);
   font-weight: 700;
 }
+.list-head {
+  min-height: 48px;
+  box-sizing: border-box;
+}
 .list-head h2 {
   flex: 1;
   min-width: 0;
 }
 .crumb {
   font-weight: 400;
+}
+.project-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  border-bottom: 1px solid var(--line);
+}
+.project-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  text-decoration: none;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.project-tab:hover {
+  color: var(--text);
+  background: var(--card-hover);
+}
+.project-tab.on {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+.project-tab .count {
+  font-size: var(--fs-xs);
+  padding: 0 5px;
+  border-radius: 10px;
+  background: var(--chip);
+  color: var(--muted);
+  font-weight: 600;
+}
+.project-tab .count.hot {
+  background: var(--accent-fill);
+  color: var(--on-accent-fill);
 }
 .view-tabs {
   display: flex;

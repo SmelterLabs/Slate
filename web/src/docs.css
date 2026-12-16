@@ -23,7 +23,9 @@
   flex-direction: column;
   align-items: stretch;
   gap: 10px;
-  padding: var(--sp-4) var(--sp-4) var(--sp-2);
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: var(--sp-3) var(--sp-4) var(--sp-2);
 }
 .docs-side-head h2 {
   margin: 0;
