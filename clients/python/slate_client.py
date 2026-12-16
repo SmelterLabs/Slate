@@ -349,8 +349,13 @@ class Slate:
 
     def stream(self, since: str | None = None, **filters: Any) -> Iterator[dict[str, Any]]:
         """Live events from the SSE stream, replaying everything after `since` first.
-        Reconnect by calling again with the last event's `id`."""
-        query = {k: _param(v) for k, v in {"since": since, **filters}.items() if v is not None}
+        Reconnect by calling again with the last event's `id`. Requests `controls=true` and
+        filters out `ready`/`heartbeat` control frames so callers receive only event payloads."""
+        query = {
+            k: _param(v)
+            for k, v in {"controls": True, "since": since, **filters}.items()
+            if v is not None
+        }
         headers = {**self.headers, "Accept": "text/event-stream"}
         with self.http.stream(
             "GET",
@@ -383,7 +388,11 @@ class Slate:
         you (with `why`); `work` means a task you could take with `next()` just became free;
         `control` carries live mid-run controls (steers, approvals, stop). Replays what you
         missed after `since`; reconnect by calling again with the last `id`."""
-        query = {k: _param(v) for k, v in {"since": since, "pool": pool}.items() if v is not None}
+        query = {
+            k: _param(v)
+            for k, v in {"controls": True, "since": since, "pool": pool}.items()
+            if v is not None
+        }
         headers = {**self.headers, "Accept": "text/event-stream"}
         with self.http.stream(
             "GET",

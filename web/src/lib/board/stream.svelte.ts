@@ -298,6 +298,7 @@ export class BoardStream extends BoardLoad {
   #connect(): Promise<boolean> {
     if (!this.token) return Promise.resolve(false);
     const params = new URLSearchParams(this.token === COOKIE_SESSION ? {} : { token: this.token });
+    params.set('controls', '1');
     if (this.lastEventId) {
       params.set('since', this.lastEventId);
       if (this.dbGeneration) params.set('generation', this.dbGeneration);

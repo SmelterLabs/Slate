@@ -526,7 +526,13 @@ async def test_stream_emits_visible_ready_and_heartbeat_events_without_id(live, 
         first_id = s.scalar(select(Event.id).order_by(Event.id).limit(1))
 
     async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
-        stream = await _open(client, stack, f"{API}/events/stream", headers=_bearer(reader))
+        stream = await _open(
+            client,
+            stack,
+            f"{API}/events/stream",
+            params={"controls": "true"},
+            headers=_bearer(reader),
+        )
         first = await stream.next(timeout=2)
         assert first.event == "ready"
         assert first.id is None
@@ -539,6 +545,60 @@ async def test_stream_emits_visible_ready_and_heartbeat_events_without_id(live, 
         assert hb.id is None
         assert hb.comment is None
         assert hb.data == {"cursor": tip, "generation": first_id}
+
+
+async def test_legacy_stream_without_controls_emits_comments_so_older_clients_only_yield_events(
+    live, monkeypatch
+):
+    """Older copies of slate_client.py parse every `data:` block without checking `event:`.
+    Without `controls=true` (or `generation`), control frames stay `: ready` and `: heartbeat`
+    SSE comments so an older data-only parser never receives `{cursor, generation}` as an event."""
+    monkeypatch.setattr(events_api, "PING_SECONDS", 0.08)
+    reader = live.token("my-agent")
+    live.ping(1)
+
+    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+        resp = await stack.enter_async_context(
+            client.stream("GET", f"{API}/events/stream", headers=_bearer(reader))
+        )
+        assert resp.status_code == 200
+        lines_iter = resp.aiter_lines()
+
+        # Simulate the exact pre-opt-in `Slate.stream()` parser (`if line.startswith("data:")`)
+        # across initial ready, an idle heartbeat tick, and a real event.
+        saw_ready_comment = False
+        saw_heartbeat_comment = False
+        yielded_data: list[dict] = []
+        data_buf: list[str] = []
+
+        async def next_line() -> str:
+            return await asyncio.wait_for(anext(lines_iter), timeout=1.5)
+
+        while not (saw_ready_comment and saw_heartbeat_comment):
+            line = await next_line()
+            if line == ": ready":
+                saw_ready_comment = True
+            elif line == ": heartbeat":
+                saw_heartbeat_comment = True
+            elif line.startswith("data:"):
+                data_buf.append(line[5:].strip())
+            elif not line and data_buf:
+                yielded_data.append(json.loads("\n".join(data_buf)))
+                data_buf = []
+
+        assert yielded_data == []
+        (expected_id,) = live.ping(1, type_="test.legacy_ok")
+        while not yielded_data:
+            line = await next_line()
+            if line.startswith("data:"):
+                data_buf.append(line[5:].strip())
+            elif not line and data_buf:
+                yielded_data.append(json.loads("\n".join(data_buf)))
+                data_buf = []
+
+        assert len(yielded_data) == 1
+        assert yielded_data[0]["id"] == expected_id
+        assert yielded_data[0]["type"] == "test.legacy_ok"
 
 
 async def test_stream_reads_durable_sqlite_log_on_wake_and_out_of_band_commit(live, monkeypatch):
@@ -596,7 +656,7 @@ async def test_stream_resets_cleanly_on_stale_cursor_or_restored_db_generation(
             client,
             stack,
             f"{API}/events/stream",
-            params={"token": reader, "since": "ZZZZZZZZZZZZ"},
+            params={"token": reader, "since": "ZZZZZZZZZZZZ", "controls": "true"},
         )
         assert await stale.ready() == []
         assert stale.last_ready is not None
@@ -606,7 +666,7 @@ async def test_stream_resets_cleanly_on_stale_cursor_or_restored_db_generation(
             "reset": True,
         }
 
-        # 2. Mismatched generation query parameter -> ready(reset=True).
+        # 2. Mismatched generation query parameter -> ready(reset=True) (generation opts in).
         wrong_gen = await _open(
             client,
             stack,
@@ -618,7 +678,13 @@ async def test_stream_resets_cleanly_on_stale_cursor_or_restored_db_generation(
         assert wrong_gen.last_ready.data["reset"] is True
 
         # 3. Live stream open across a post-backup write and subsequent DB restore:
-        active = await _open(client, stack, f"{API}/events/stream", headers=_bearer(reader))
+        active = await _open(
+            client,
+            stack,
+            f"{API}/events/stream",
+            params={"controls": "true"},
+            headers=_bearer(reader),
+        )
         await active.ready()
         (post_backup_id,) = live.ping(1)
         assert (await active.event(timeout=1)).id == post_backup_id

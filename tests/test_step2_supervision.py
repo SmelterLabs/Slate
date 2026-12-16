@@ -320,6 +320,45 @@ def test_per_question_partial_answer_keeps_unanswered_open_and_marks_skipped_on_
     assert by_qid_after["q3"]["status"] == "skipped"
 
 
+def test_typed_reply_to_multi_question_ask_marks_questions_answered_not_skipped(
+    client, alex, todo, make_account
+):
+    _, agent = make_account("my-agent")
+    item = _assign(client, alex, todo, title="Typed multi-question reply", who=("my-agent",))
+    taken = client.post(f"{API}/work/next", json={"item_id": item["id"]}, headers=agent).json()
+    r = client.post(
+        f"{API}/work/{item['id']}/finish",
+        json={
+            "run_id": taken["lease"]["run_id"],
+            "outcome": "ask",
+            "waiting_on": "alex",
+            "questions": [
+                {"question": "Which branch?", "options": ["main", "next"]},
+                {"question": "Notify customers?", "options": ["Yes", "No"]},
+            ],
+        },
+        headers=agent,
+    )
+    assert r.status_code == 200, r.text
+    ask_id = client.get(f"{API}/items/{item['id']}", headers=alex).json()["ask"]["comment_id"]
+
+    # Person answers both questions in one typed comment (the standard free-text reply path).
+    reply = client.post(
+        f"{API}/items/{item['id']}/comments",
+        json={"body_md": "Ship from main and do not notify customers yet."},
+        headers=alex,
+    )
+    assert reply.status_code == 201, reply.text
+
+    comments = client.get(f"{API}/items/{item['id']}/comments", headers=alex).json()
+    ask_comment = next(c for c in comments if c["id"] == ask_id)
+    assert ask_comment["resolved_at"] is not None
+    assert ask_comment["ask"]["answered"] is True
+    for q in ask_comment["ask"]["questions"]:
+        assert q["status"] == "answered"
+        assert q["answer"] is None
+
+
 def test_failed_run_retry_telemetry_and_pause_resume_controls(client, alex, todo, make_account, db):
     _, agent = make_account("my-agent")
     item = _assign(client, alex, todo, title="Flaky upstream", who=("my-agent",))

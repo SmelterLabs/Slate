@@ -505,7 +505,7 @@ class _UpdateEmitter:
                 self._approvals.clear()
                 self._active_approval = None
                 self._approval_retry_at = None
-                if self._progress or self._unconfirmed_seen:
+                if self._unconfirmed_seen:
                     self._activity_cancel.set()
                     self._activities.clear()
                 while len(self._progress) > 1:
@@ -2022,7 +2022,9 @@ class Runner:
 
     def stream(self) -> Any:
         """The agent stream as `{event, id, data}` dicts (SSE, parsed by hand)."""
-        params = {"since": self.cursor()} if self.cursor() else {}
+        params: dict[str, str] = {"controls": "true"}
+        if c := self.cursor():
+            params["since"] = c
         headers = {**self.headers, "Accept": "text/event-stream"}
         with self.http.stream(
             "GET",

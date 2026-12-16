@@ -144,7 +144,7 @@ def _normalize_questions(ask: dict[str, Any], *, resolved: bool = False) -> list
     for idx, q in enumerate(ask.get("questions") or (), 1):
         qid = q.get("id") or f"q{idx}"
         ans = q.get("answer")
-        if ans is not None:
+        if ans is not None or q.get("status") == "answered":
             st = "answered"
         elif resolved:
             st = "skipped"
@@ -176,10 +176,11 @@ def ask_headline(ask: dict[str, Any]) -> str:
 
 def ask_view(ask: dict[str, Any], answered: bool | None = None) -> dict[str, Any]:
     resolved = answered is not None
-    questions = _normalize_questions(ask, resolved=resolved)
-    # Single-question ask answered via free-text reply before per-question storage:
-    if answered is True and len(questions) == 1 and questions[0]["answer"] is None:
-        questions[0] = {**questions[0], "status": "answered"}
+    questions = _normalize_questions(ask, resolved=resolved and not answered)
+    # Single- or multi-question ask answered via free-text reply comment (no per-question answer
+    # strings stored): open questions were answered in the reply, never skipped.
+    if answered is True:
+        questions = [{**q, "status": "answered"} if q["status"] == "open" else q for q in questions]
     out = {
         "questions": questions,
         "question": ask_headline({"questions": questions}),
@@ -316,11 +317,10 @@ def _answered(
                 if first_line:
                     qs[0] = {**qs[0], "answer": first_line, "status": "answered"}
                     ask.ask_json = {"questions": qs}
-            elif len(qs) > 1 and any(q["answer"] is None for q in qs):
+            elif any(q["status"] == "open" for q in qs):
                 ask.ask_json = {
                     "questions": [
-                        {**q, "status": "answered" if q["answer"] is not None else "skipped"}
-                        for q in qs
+                        {**q, "status": "answered"} if q["status"] == "open" else q for q in qs
                     ]
                 }
         _resolve(cx, ask, cx.actor.account_id, "answered")

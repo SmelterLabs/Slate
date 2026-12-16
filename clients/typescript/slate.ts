@@ -331,12 +331,18 @@ export class Slate {
     });
   }
 
-  /** Live events from the SSE stream, replaying everything after `since` first. */
+  /**
+   * Live events from the SSE stream, replaying everything after `since` first. Requests
+   * `controls=true` and skips `ready`/`heartbeat` control frames so callers receive only events.
+   */
   async *stream(since?: string, filters: Params = {}, signal?: AbortSignal): AsyncGenerator<SlateEvent> {
-    const res = await this.#fetch(this.api + '/events/stream' + query({ since, ...filters }), {
-      headers: { ...this.#headers, Accept: 'text/event-stream' },
-      signal,
-    });
+    const res = await this.#fetch(
+      this.api + '/events/stream' + query({ controls: true, since, ...filters }),
+      {
+        headers: { ...this.#headers, Accept: 'text/event-stream' },
+        signal,
+      },
+    );
     if (!res.ok || !res.body) throw new SlateError(res.status, await detail(res));
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let buf = '';
@@ -366,10 +372,13 @@ export class Slate {
    * reconnect with the last message's `id`.
    */
   async *agentStream(since?: string, opts: { pool?: boolean; signal?: AbortSignal } = {}): AsyncGenerator<StreamMessage> {
-    const res = await this.#fetch(this.api + '/checkin/stream' + query({ since, pool: opts.pool }), {
-      headers: { ...this.#headers, Accept: 'text/event-stream' },
-      signal: opts.signal,
-    });
+    const res = await this.#fetch(
+      this.api + '/checkin/stream' + query({ controls: true, since, pool: opts.pool }),
+      {
+        headers: { ...this.#headers, Accept: 'text/event-stream' },
+        signal: opts.signal,
+      },
+    );
     if (!res.ok || !res.body) throw new SlateError(res.status, await detail(res));
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let buf = '';

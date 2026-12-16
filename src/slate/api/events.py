@@ -435,9 +435,12 @@ async def _stream(
     gate: access.EventGate | None = None,
     *,
     generation: str | None = None,
+    controls: bool = False,
 ) -> AsyncIterator[ServerSentEvent]:
     async with streaming(gate):
-        async for message in _stream_events(since, filters, gate, generation=generation):
+        async for message in _stream_events(
+            since, filters, gate, generation=generation, controls=controls
+        ):
             yield message
 
 
@@ -621,20 +624,28 @@ async def _stream_events(
     gate: access.EventGate | None = None,
     *,
     generation: str | None = None,
+    controls: bool = False,
 ) -> AsyncIterator[ServerSentEvent]:
     """Replay uses current read filters; live delivery checks credentials and current reach."""
+    emit_controls = controls or (generation is not None)
     async for item in payloads(since, filters, gate, live=True, expected_generation=generation):
         if isinstance(item, Ready):
-            yield _control_sse(
-                "ready",
-                {"cursor": item.cursor, "generation": item.generation, "reset": item.reset},
-                retry=RETRY_MS,
-            )
+            if emit_controls:
+                yield _control_sse(
+                    "ready",
+                    {"cursor": item.cursor, "generation": item.generation, "reset": item.reset},
+                    retry=RETRY_MS,
+                )
+            else:
+                yield ServerSentEvent(comment="ready", retry=RETRY_MS)
         elif isinstance(item, Heartbeat):
-            yield _control_sse(
-                "heartbeat",
-                {"cursor": item.cursor, "generation": item.generation},
-            )
+            if emit_controls:
+                yield _control_sse(
+                    "heartbeat",
+                    {"cursor": item.cursor, "generation": item.generation},
+                )
+            else:
+                yield ServerSentEvent(comment="heartbeat")
         else:
             yield _sse(item)
 
@@ -659,6 +670,14 @@ async def stream_events(
             description="Expected database generation id from a previous ready/heartbeat event.",
         ),
     ] = None,
+    controls: Annotated[
+        bool,
+        Query(
+            description="Emit client-visible ready and heartbeat SSE control events carrying "
+            "{cursor, generation}. Automatically enabled when generation is supplied; older "
+            "clients that omit both receive bare : ready and : heartbeat SSE comments.",
+        ),
+    ] = False,
     type: Types = None,
     item_id: ItemId = None,
     actor: Actor = None,
@@ -667,9 +686,11 @@ async def stream_events(
     """Live events as SSE (`id` = event id, `event` = type, `data` = payload JSON).
 
     Catch-up: `Last-Event-ID` (sent by EventSource on reconnect) or `since` replays every
-    event after that id first. Client-visible `ready` and periodic `heartbeat` events carry
-    `{cursor, generation}` (and `reset: true` on `ready` when a cursor is stale or the database
-    generation changed). One token holds at most 10 open streams (429 beyond that).
+    event after that id first. With `controls=true` (or `generation`), client-visible `ready` and
+    periodic `heartbeat` events carry `{cursor, generation}` (and `reset: true` on `ready` when a
+    cursor is stale or the database generation changed); without either, control frames are sent
+    as `: ready` and `: heartbeat` SSE comments so older event-only clients see only event data.
+    One token holds at most 10 open streams (429 beyond that).
     """
     actor_id = await run_in_threadpool(_actor_id, actor) if actor else None
     return EventSourceResponse(
@@ -678,6 +699,7 @@ async def stream_events(
             Filters.parse(type, item_id, actor_id),
             gate,
             generation=generation,
+            controls=controls or (generation is not None),
         ),
         ping=0,
         send_timeout=30,

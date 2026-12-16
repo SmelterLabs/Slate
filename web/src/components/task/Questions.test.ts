@@ -175,6 +175,26 @@ describe('the question block on a comment', () => {
     expect(el.querySelector('[data-question-id="q3"]')?.getAttribute('data-question-status')).toBe('skipped');
     expect(text(el.querySelector('[data-question-id="q3"] .aq-qpill'))).toBe('Skipped');
   });
+
+  it('does not show Skipped pills when a multi-question ask was answered in a typed reply', () => {
+    const typedReplyAsk: CommentAsk = {
+      question: THREE.question,
+      options: [],
+      answered: true,
+      questions: [
+        { id: 'q1', question: 'Which branch should I ship?', options: ['main', 'next'], status: 'answered', answer: null },
+        { id: 'q2', question: 'Tell the customer today?', options: ['Yes', 'No'], status: 'answered', answer: null },
+      ],
+    };
+    const el = show(AskQuestions, {
+      comment: askComment({ ask: typedReplyAsk, resolved_at: '2026-10-29T10:05:00Z' }),
+    });
+    expect(text(el.querySelector('.aq-head'))).toContain('Answered');
+    expect(el.querySelector('[data-question-id="q1"]')?.getAttribute('data-question-status')).toBe('answered');
+    expect(el.querySelector('[data-question-id="q2"]')?.getAttribute('data-question-status')).toBe('answered');
+    expect(el.querySelector('.aq-qpill')).toBeNull();
+    expect(text(el)).not.toContain('Skipped');
+  });
 });
 
 describe('the waiting banner with several questions', () => {

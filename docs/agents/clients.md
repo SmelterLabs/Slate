@@ -44,8 +44,8 @@ slate.work_forever(handle)  # or let it run the loop; see its docstring
 | `claim`, `progress`, `block`, `review`, `done` | `report` with that state (`claim=True` for claim) |
 | `ask(id, question, options, waiting_on=)` | `report` `blocked` with one question for a person (several: `report(id, "blocked", questions=[...])`) |
 | `batch(ops, atomic=True, views="final")` | `POST /batch` |
-| `agent_stream(since, pool=False)` | `GET /checkin/stream`: `news`, `work` and `control` messages |
-| `events(since, **filters)`, `stream(since, **filters)` | `GET /events`, the SSE stream |
+| `agent_stream(since, pool=False)` | `GET /checkin/stream`: `news`, `work` and `control` messages (sends `controls=true` and filters out `ready`/`heartbeat` frames) |
+| `events(since, **filters)`, `stream(since, **filters)` | `GET /events`, the SSE stream (`stream()` sends `controls=true` and filters out `ready`/`heartbeat` control frames so callers receive only events) |
 | `work_forever(handle, wait=30, lease_seconds=900, once=False, on_message=None)` | the work loop with idempotent `claim_id`, heartbeats, steering `messages` (`seen` receipts) and cooperative `stop` handling (`stopped` finishes `answered` instead of closing the card) |
 | `run_forever(handle, interval=30, once=False, on_message=None)` | the work loop with a plain `handle(item)` (or `(item, ctx)`); `on_news` sees each check-in news entry |
 

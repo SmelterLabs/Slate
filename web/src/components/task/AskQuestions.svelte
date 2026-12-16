@@ -70,7 +70,7 @@
               <span class="aq-qpill answered">Answered</span>
               <strong>{q.answer}</strong>
             </div>
-          {:else if answeredCount > 0 || (!open && questions.length > 1)}
+          {:else if st !== 'answered' && (answeredCount > 0 || (!open && questions.length > 1))}
             <div class="aq-answer-row">
               <span class="aq-qpill {st}">{st === 'skipped' ? 'Skipped' : 'Open'}</span>
             </div>

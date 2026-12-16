@@ -11,18 +11,22 @@ Module: `src/slate/api/events.py`, mounted from `app.py` by `events.install(app)
 
 - **`GET /api/v1/events/stream`** (SSE, `sse-starlette`). One message per event: `id` = event id,
   `event` = event type, `data` = `core.event_payload()` as JSON. Query: `since` (event id; `0` =
-  everything), `generation` (expected genesis event id from a previous `ready` or `heartbeat`
-  frame), `type` (comma list, exact match), `item_id`, `actor` (handle or ID). The `Last-Event-ID`
-  header, sent by EventSource on reconnect, beats `since` (the reconnect URL still carries the old
-  `since`). Once subscribed and after any replay, the server sends a client-visible `event: ready`
-  frame (`retry: 2000`, no `id`, `data` = `{"cursor", "generation", "reset"}`); while idle it sends
-  a client-visible `event: heartbeat` frame every 15 s (`data` = `{"cursor", "generation"}`, no
-  `id`) and checks the SQLite `events` table for out-of-band commits or database restores. When a
-  supplied `since` cursor is missing from `events` or `generation` does not match, `ready` carries
-  `reset: true` at the current database cursor instead of replaying from a stale timeline. The
-  replay and live reads enforce the caller's own access, bound for every caller (unrestricted ones
-  too), so they show exactly what `GET /events` shows: no other account's personal events, webhook
-  addresses masked. `send_timeout=30` drops a client whose socket stops draining.
+  everything), `controls` (`true` opts into client-visible `ready` and `heartbeat` control events),
+  `generation` (expected genesis event id from a previous `ready` or `heartbeat` frame; also
+  enables `controls`), `type` (comma list, exact match), `item_id`, `actor` (handle or ID). The
+  `Last-Event-ID` header, sent by EventSource on reconnect, beats `since` (the reconnect URL still
+  carries the old `since`). With `controls=true` (or `generation`), once subscribed and after any
+  replay the server sends a client-visible `event: ready` frame (`retry: 2000`, no `id`, `data` =
+  `{"cursor", "generation", "reset"}`) and while idle sends a client-visible `event: heartbeat`
+  frame every 15 s (`data` = `{"cursor", "generation"}`, no `id`); without `controls` or
+  `generation`, those frames are sent as `: ready` and `: heartbeat` SSE comments so older
+  event-only clients never receive control payloads as events. Every heartbeat tick checks the
+  SQLite `events` table for out-of-band commits or database restores. When a supplied `since`
+  cursor is missing from `events` or `generation` does not match, `ready` carries `reset: true` at
+  the current database cursor instead of replaying from a stale timeline. The replay and live reads
+  enforce the caller's own access, bound for every caller (unrestricted ones too), so they show
+  exactly what `GET /events` shows: no other account's personal events, webhook addresses masked.
+  `send_timeout=30` drops a client whose socket stops draining.
 - **`GET /api/v1/events`** (polling fallback): `since`, `type`, `item_id`, `actor`, `actor_kind` (`person` or `agent`), `limit` (default 100,
   1–1000). Returns `{events, next_since, has_more}`; pass `next_since` back as `since`. Use bearer or browser-session authentication, not a query token. `tail=true` returns the newest page in chronological order with `has_more=false`; use ordinary forward paging for catch-up.
 
