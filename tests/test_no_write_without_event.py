@@ -87,7 +87,7 @@ READS = {
         "view",
     },
     "slate.service.connections": {"view", "list_connections"},
-    "slate.service.collaboration": {"whiteboard_url", "project"},
+    "slate.service.collaboration": {"whiteboard_url", "project", "send_invite_email"},
     "slate.service.guests": {
         "workspace_agent",
         "is_guest",
@@ -108,6 +108,10 @@ READS = {
         "hash_token",
         "get_prefs",
         "list_tokens",
+        "list_sessions",
+        "init_bootstrap_secret",
+        "current_bootstrap_secret",
+        "clear_bootstrap_secret",
         "require_self_or_admin",
         "usage",
         # Writes only Token.last_used_at, the one listed bookkeeping exemption (core.BOOKKEEPING).
@@ -115,6 +119,18 @@ READS = {
         "authenticate",
         "touch_token",
         "needs_touch",
+    },
+    "slate.service.human_auth": {
+        "normalize_email",
+        "hash_password",
+        "verify_password",
+        "send_magic_link_email",
+        "oidc_enabled",
+        "oidc_provider_label",
+        "oidc_start",
+    },
+    "slate.service.oauth_server": {
+        "list_clients",
     },
     "slate.service.sections": {
         "get_section",
@@ -141,9 +157,11 @@ READS = {
         "active_run_count",
         "clear_cache",
         "format_version",
+        "poll",
         "require_admin_person",
         "channel",
         "status",
+        "validate_ref",
         "apply_update",
     },
     "slate.service.links": {"links_of", "blocked_item_ids"},
@@ -734,6 +752,22 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         "extend": None,
         "reissue": _reissue_invitation,
     },
+    "slate.service.human_auth": {
+        # Tested end-to-end with event attribution in tests/test_human_auth_and_security.py.
+        "set_password": None,
+        "set_email": None,
+        "login_with_password": None,
+        "request_magic_link": None,
+        "verify_magic_link": None,
+        "oidc_complete": None,
+    },
+    "slate.service.oauth_server": {
+        # Tested end-to-end with event attribution in tests/test_human_auth_and_security.py.
+        "register_client": None,
+        "revoke_client": None,
+        "authorize": None,
+        "exchange_code": None,
+    },
     "slate.service.sessions": {
         # Records as the `slate` system agent from the scheduler: tests/test_guest_sessions.py.
         "notify_expiring": None,
@@ -893,7 +927,24 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
     "slate.service.accounts": {
         "create_account": _create_account,
         "create_token": _create_token,
+        "create_browser_session": lambda db, a, p: accounts.create_browser_session(
+            db, a, account_id=a.account_id
+        ),
         "revoke_token": _revoke_token,
+        "revoke_all_sessions": lambda db, a, p: (
+            accounts.create_browser_session(db, a, account_id=a.account_id),
+            accounts.revoke_all_sessions(db, a, account_id=a.account_id, by=p),
+        ),
+        "delete_account": lambda db, a, p: accounts.delete_account(
+            db,
+            a,
+            account_id=accounts.create_account(
+                db, a, handle="tempuser", display_name="Temp", kind="person"
+            ).id,
+            by=p,
+        ),
+        # CLI recovery writes as owner with source `system` (test_human_auth_and_security.py).
+        "reset_owner": None,
         "set_prefs": lambda db, a, p: accounts.set_prefs(db, a, {"theme": "dark"}),
         "update_account": lambda db, a, p: accounts.update_account(
             db,

@@ -307,13 +307,37 @@ route's query parameters); (7) to expose it to agents, bind the handler as an ac
 ## Auth
 
 - Token plaintext `slate_<token id>_<secret>` (secret = 32 random bytes, urlsafe). Stored:
-  `sha256(plaintext)` hex only. The plaintext appears in a response body only from
-  `POST /bootstrap`, `POST /accounts/{id}/tokens` and `POST /agent-connections/exchange`; an
-  accepted invitation sets it as the HttpOnly `slate_session` cookie instead.
+  `sha256(plaintext)` hex only. API and agent tokens accept an optional UTC `expires_at`. The
+  plaintext appears in a response body only from `POST /bootstrap`, `POST /accounts/{id}/tokens`,
+  `POST /agent-connections/exchange`, and `POST /oauth/token`; browser sign-ins (password,
+  magic link, OIDC, or an accepted invitation) set an HttpOnly, `SameSite=Strict` `slate_session`
+  cookie instead.
 - `resolve_token()` parses the id, loads that row, constant-time compares the hash, and rejects
   malformed, expired and revoked tokens and disabled accounts. `authenticate()` wraps it for every
   door (REST, the live stream, MCP) and accepts a credential from the `slate_session` cookie only
-  if it is a browser-session token.
+  if it is a browser-session token. For human browser sessions without a token limit, effective
+  scopes always match the person's current workspace role (`owner`/`admin` → `admin`; `member` →
+  `write`).
+- **Device sessions:** `GET /sessions` lists active browser sessions for the caller,
+  `DELETE /sessions/{id}` revokes one, and `POST /sessions/revoke-all` signs out every device
+  (optionally keeping the current session).
+- **Human sign-in (`service/human_auth.py`, `api/auth_human.py`):** local Argon2id passwords
+  (`POST /auth/login`, `PUT /auth/password`, `PUT /auth/email`), optional 15-minute single-use
+  emailed magic links when SMTP is configured (`POST /auth/magic-link`,
+  `POST /auth/magic-link/verify`), optional OIDC + PKCE sign-in (`GET /auth/oidc/start`,
+  `GET /auth/oidc/callback`), and unified member/admin/guest invite links (`POST /invitations`,
+  `POST /invitations/accept`).
+- **OAuth 2.1 PKCE (`service/oauth_server.py`, `api/oauth.py`):** `GET /.well-known/oauth-authorization-server`,
+  admin client registration (`/oauth/clients`), `S256`-only authorization codes
+  (`POST /oauth/authorize`), and code exchange for expiring scoped bearer tokens
+  (`POST /oauth/token`).
+- **First-run secret key & locked bootstrap:** when `SLATE_SECRET_KEY` is unset on a file-backed
+  database, `crypto.ensure_secret_key()` generates and persists a 256-bit key in `.secret_key`
+  next to the SQLite file. On an unbootstrapped database, startup generates a one-time setup
+  secret printed to server logs; `POST /api/v1/bootstrap` requires it on non-loopback or proxied
+  requests (and on loopback when `SLATE_BOOTSTRAP_SECRET` is set). `slate reset-owner` recovers
+  owner access from the host CLI, and `DELETE /me` / `DELETE /accounts/{id}` erase and anonymize
+  non-owner accounts.
 - **Scopes are ranked** `read < write < admin` (`accounts.SCOPE_RANK`); a token's effective level
   is its highest scope, except that `admin` counts only on an owner or admin account and never on
   a list-limited token (such a token works as `write`). `require("read")` accepts write and admin

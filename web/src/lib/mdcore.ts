@@ -47,7 +47,7 @@ const FILE_URL = /^\/api\/v1\/doc-files\/([0-9A-Za-z]{12})$/;
 export { FILE_URL };
 
 function safeUrl(url: string, internal: boolean): { url: string; external: boolean } | null {
-  if (/^(https?:|mailto:|obsidian:)/i.test(url)) return { url, external: true };
+  if (/^(https?:|mailto:)/i.test(url)) return { url, external: true };
   if (internal && (/^#\//.test(url) || FILE_URL.test(url))) return { url, external: false };
   return null;
 }

@@ -62,9 +62,12 @@ describe('inline', () => {
     expect(inline('[[doc:BBBBBBBBBBBB]]', ctx)).toBe('<a class="doc-link" href="#/docs/BBBBBBBBBBBB" data-doc="BBBBBBBBBBBB">🧭 Plan</a>');
   });
 
-  it('turns uploaded images into token-fetched images', () => {
+  it('turns uploaded images into token-fetched images and remote https images into click-to-load links', () => {
     expect(inline('![shot](/api/v1/doc-files/DDDDDDDDDDDD)', ctx)).toBe(
       '<img class="doc-img" data-file="DDDDDDDDDDDD" alt="shot" loading="lazy">',
+    );
+    expect(inline('![chart](https://cdn.example.com/a.png)', ctx)).toBe(
+      '<a class="doc-img-remote" href="https://cdn.example.com/a.png" target="_blank" rel="noopener noreferrer">Load remote image: chart</a>',
     );
     expect(inline('![x](http://insecure.example/a.png)', ctx)).toBe('x');
   });

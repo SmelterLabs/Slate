@@ -18,6 +18,9 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 | `account.digest` | The daily digest was sent to an account (`after` = its summary). Check-in news `digest`. |
 | `account.disabled` | An account was disabled: its tokens stop working at once. |
 | `account.enabled` | A disabled account was enabled again. |
+| `account.erased` | An account was erased and anonymized; its tokens and personal subscriptions were removed. |
+| `account.oidc_linked` | An OIDC provider identity was linked to a person account. |
+| `account.password_changed` | A person account's local password was set or changed (never carries the hash). |
 | `account.prefs_changed` | Board prefs changed (theme, style, folded columns). Reaches the account's other devices live. |
 | `account.role_changed` | An account's role changed (`field` = `role`: owner, admin, member, guest). Its access changes at once; a stream recomputes it. |
 | `account.updated` | An account was renamed (`field` = `display_name`). |
@@ -30,6 +33,13 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 | `agent.connection_connected` | Single-use pairing exchanged for a scoped credential. |
 | `agent.connection_created` | A manager issued an expiring code; history carries no secret. |
 | `agent.connection_revoked` | Connection credential revoked, not proof of remote termination. |
+
+## auth
+
+| Type | Meaning |
+|---|---|
+| `auth.magic_link_created` | A 15-minute single-use emailed sign-in link was issued (no secret). |
+| `auth.magic_link_used` | A single-use emailed sign-in link was consumed. |
 
 ## automation
 
@@ -197,6 +207,15 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 | `message.reacted` | An emoji reaction was added to a chat message. |
 | `message.task_created` | A chat message was turned into a task (`item_id` = the new task). |
 | `message.unreacted` | An emoji reaction was removed from a chat message. |
+
+## oauth
+
+| Type | Meaning |
+|---|---|
+| `oauth.client_created` | An OAuth 2.1 PKCE client was registered. |
+| `oauth.client_revoked` | An OAuth 2.1 PKCE client was revoked. |
+| `oauth.code_issued` | A 5-minute single-use OAuth 2.1 PKCE authorization code was issued (no secret). |
+| `oauth.code_used` | An OAuth 2.1 PKCE authorization code was exchanged for a scoped bearer token. |
 
 ## push
 

@@ -12,16 +12,18 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from slate import (
     __version__,
     api,
+    crypto,
     fastlane,
     mcp_server,
     monitor,
@@ -34,7 +36,7 @@ from slate.api import uploads
 from slate.build import build_info
 from slate.db import SessionLocal, engine
 from slate.models import utcnow
-from slate.service import health
+from slate.service import accounts, health
 from slate.settings import settings
 
 log = logging.getLogger(__name__)
@@ -49,7 +51,7 @@ BOARD_CSP = "; ".join(
         "default-src 'self'",
         "script-src 'self'",
         "style-src 'self' 'unsafe-inline'",
-        "img-src 'self' data: blob: https: http:",
+        "img-src 'self' data: blob:",
         "media-src 'self' blob: https: http:",
         "font-src 'self' data:",
         "connect-src 'self'",
@@ -62,6 +64,7 @@ BOARD_CSP = "; ".join(
         "frame-ancestors 'none'",
     ]
 )
+HSTS_VALUE = "max-age=31536000; includeSubDomains"
 BOARD_HEADERS = {
     "Content-Security-Policy": BOARD_CSP,
     "X-Content-Type-Options": "nosniff",
@@ -70,6 +73,28 @@ BOARD_HEADERS = {
     # The board needs none of these; a page that tried to use them gets nothing.
     "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
 }
+
+
+class HstsMiddleware:
+    """Attach Strict-Transport-Security to every response served over HTTPS."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope.get("scheme") != "https":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_hsts(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers") or [])
+                if not any(k.lower() == b"strict-transport-security" for k, _ in headers):
+                    headers.append((b"strict-transport-security", HSTS_VALUE.encode("ascii")))
+                    message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_hsts)
 
 
 class BoardFiles(StaticFiles):
@@ -125,6 +150,17 @@ def _warm_items() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    crypto.ensure_secret_key()
+    try:
+        with SessionLocal() as session:
+            setup_secret = accounts.init_bootstrap_secret(session)
+        if setup_secret:
+            log.warning(
+                "Slate is not bootstrapped yet. First-run setup secret (use once to claim): %s",
+                setup_secret,
+            )
+    except Exception:  # noqa: BLE001 (e.g. unmigrated DB during tests)
+        log.debug("bootstrap secret check skipped at startup", exc_info=True)
     # Start the MCP task group, scheduler and event-log engines. Stop them in reverse.
     async with app.state.mcp_manager.run():  # MCP at /mcp needs its task group running
         if settings.scheduler_enabled:
@@ -256,12 +292,27 @@ def create_app() -> FastAPI:
         body = _health_body()
         return JSONResponse(body, status_code=503 if body["status"] == "fail" else 200)
 
+    @app.get("/.well-known/oauth-authorization-server", include_in_schema=False)
+    def oauth_metadata(request: Request) -> dict:
+        base = (settings.public_url.strip() or str(request.base_url)).rstrip("/")
+        return {
+            "issuer": base,
+            "authorization_endpoint": f"{base}/api/v1/oauth/authorize",
+            "token_endpoint": f"{base}/api/v1/oauth/token",
+            "response_types_supported": ["code"],
+            "grant_types_supported": ["authorization_code"],
+            "code_challenge_methods_supported": ["S256"],
+            "scopes_supported": ["read", "write", "admin"],
+            "token_endpoint_auth_methods_supported": ["none"],
+        }
+
     api.install(app)
     events_api.install(app)
     recurrences_api.install(app)
     mcp_server.install(app)
     fastlane.install(app)
     runner_compat.install(app)
+    app.add_middleware(HstsMiddleware)
     uploads.install(app)  # outermost: the body cap sees every request first
 
     if settings.static_dir and settings.static_dir.is_dir():

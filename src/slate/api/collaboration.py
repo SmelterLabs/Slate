@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
+from slate import mailer
 from slate.api.auth import AdminAuth, DbSession, ReadAuth, check_browser_write
 from slate.models import Invitation, Token
 from slate.service import accounts, collaboration, permissions
@@ -22,17 +23,29 @@ COOKIE = "slate_session"
 
 class InviteIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    section_id: str = Field(min_length=12, max_length=12)
+    section_id: str | None = Field(default=None, min_length=12, max_length=12)
     handle: str = Field(pattern=accounts.HANDLE_RE.pattern)
     display_name: str = Field(min_length=1, max_length=100)
-    # The only values there are: an invitation makes a guest with edit on the section. Kept as
-    # fields so a client that states them (the board does) is checked, not refused.
-    role: Literal["guest"] = Field(default="guest", description="Always `guest`")
-    level: Literal["edit"] = Field(default="edit", description="Always `edit`")
+    role: Literal["guest", "member", "admin"] = Field(
+        default="guest", description="`guest` (requires a private section), `member`, or `admin`"
+    )
+    level: Literal["edit"] = Field(default="edit", description="Always `edit` for guest invites")
+    email: str | None = Field(
+        default=None, max_length=254, description="Optional email address to associate and email"
+    )
+    send_email: bool = Field(
+        default=False, description="When true and SMTP is configured, email the invite link"
+    )
 
 
 class AcceptIn(BaseModel):
     secret: str = Field(max_length=100)
+    password: str | None = Field(
+        default=None,
+        min_length=10,
+        max_length=128,
+        description="Optional local password to set while accepting the invitation",
+    )
 
 
 class Attempts:
@@ -82,7 +95,7 @@ def set_session_cookie(response: Response, request: Request, plaintext: str) -> 
 
 @router.post("/invitations", status_code=201)
 def issue(body: InviteIn, auth: AdminAuth, session: DbSession, response: Response) -> dict:
-    """Invite a guest person to edit one active private section; secret returned only once."""
+    """Invite a person (guest on a private section, member, or admin); secret returned once."""
     row, secret = collaboration.issue(
         session,
         auth.actor,
@@ -90,9 +103,21 @@ def issue(body: InviteIn, auth: AdminAuth, session: DbSession, response: Respons
         section_id=body.section_id,
         handle=body.handle,
         display_name=body.display_name,
+        role=body.role,
+        email=body.email,
     )
+    emailed = False
+    if body.send_email and row.email and mailer.enabled():
+        collaboration.send_invite_email(row.email, secret, role=row.role.value)
+        emailed = True
     response.headers["Cache-Control"] = "no-store"
-    return {**snapshot(row), "secret": secret, "role": "guest", "level": "edit"}
+    return {
+        **snapshot(row),
+        "secret": secret,
+        "role": row.role.value,
+        "level": "edit" if row.role.value == "guest" else None,
+        "emailed": emailed,
+    }
 
 
 def _row(session, row: Invitation) -> dict:
@@ -106,18 +131,13 @@ def _row(session, row: Invitation) -> dict:
 
 
 @router.get("/invitations")
-def invitations(auth: AdminAuth, session: DbSession, section_id: str) -> list[dict]:
-    """Invitation lifecycle for a section (admin only), never credentials or hashes. Each row
-    carries `session_expires_at` / `session_revoked_at` of the browser session it issued."""
+def invitations(auth: AdminAuth, session: DbSession, section_id: str | None = None) -> list[dict]:
+    """Invitation lifecycle (admin only), optionally filtered to one section."""
     permissions._require_manager(auth.principal)
-    return [
-        _row(session, row)
-        for row in session.scalars(
-            select(Invitation)
-            .where(Invitation.section_id == section_id)
-            .order_by(Invitation.created_at.desc())
-        )
-    ]
+    q = select(Invitation).order_by(Invitation.created_at.desc())
+    if section_id is not None:
+        q = q.where(Invitation.section_id == section_id)
+    return [_row(session, row) for row in session.scalars(q)]
 
 
 @router.post("/invitations/{invitation_id}/extend")
@@ -131,19 +151,29 @@ def extend(invitation_id: str, auth: AdminAuth, session: DbSession) -> dict:
 
 
 @router.post("/invitations/{invitation_id}/reissue", status_code=201)
-def reissue(invitation_id: str, auth: AdminAuth, session: DbSession, response: Response) -> dict:
-    """A fresh single-use link for the same guest and section, for another device or a link
-    opened in the wrong app; the original stays valid. Secret returned only once."""
+def reissue(
+    invitation_id: str,
+    auth: AdminAuth,
+    session: DbSession,
+    response: Response,
+    send_email: bool = False,
+) -> dict:
+    """A fresh single-use link for the same person; optionally re-emails when SMTP is set."""
     row, secret = collaboration.reissue(
         session, auth.actor, by=auth.principal, invitation_id=invitation_id
     )
+    emailed = False
+    if send_email and row.email and mailer.enabled():
+        collaboration.send_invite_email(row.email, secret, role=row.role.value)
+        emailed = True
     response.headers["Cache-Control"] = "no-store"
     return {
         **snapshot(row),
         "secret": secret,
-        "role": "guest",
-        "level": "edit",
+        "role": row.role.value,
+        "level": "edit" if row.role.value == "guest" else None,
         "reissued_from": invitation_id,
+        "emailed": emailed,
     }
 
 
@@ -156,17 +186,22 @@ def revoke(invitation_id: str, auth: AdminAuth, session: DbSession) -> Response:
 
 @router.post("/invitations/accept")
 def accept(body: AcceptIn, request: Request, response: Response, session: DbSession) -> dict:
-    """Consume a single-use link; sign in this browser for thirty days. Not email verification."""
+    """Consume a single-use invite link; sign in this browser with an HttpOnly cookie."""
     check_browser_write(request)
     attempts.take(request.client.host if request.client else "unknown")
     named = collaboration.INVITE_RE.fullmatch(body.secret)
     if named:
         invite_attempts.take(named[1])
-    row, plaintext = collaboration.accept(session, body.secret)
+    row, plaintext = collaboration.accept(
+        session,
+        body.secret,
+        password=body.password,
+        user_agent=request.headers.get("user-agent"),
+    )
     set_session_cookie(response, request, plaintext)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
-    return {"section_id": row.section_id, "account_id": row.account_id}
+    return {"section_id": row.section_id, "account_id": row.account_id, "role": row.role.value}
 
 
 @router.post("/session/logout", status_code=204)
