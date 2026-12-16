@@ -61,7 +61,7 @@
   let palette = $state(false);
   /** My Work or Inbox, when the hash names one; otherwise the scope page. */
   let page = $state<Page | null>(pageOf(location.hash));
-  const kiosk = isKiosk(location.search, location.hash);
+  const kiosk = $derived(isKiosk(location.search, location.hash) && board.prefs.features?.kiosk !== false);
   let docId = $state<string | null>(docOf(location.hash));
   let settingsCategory = $state(settingsCategoryOf(location.hash));
   let chatChannel = $state<string | null>(chatChannelOf(location.hash));
@@ -462,8 +462,13 @@
           document.getElementById('view-search')?.focus();
         }
         return;
-      case 'c':
-        return focus('quick-add');
+      case 'c': {
+        const qa = document.getElementById('quick-add');
+        if (qa) return focus('quick-add');
+        e.preventDefault();
+        document.getElementById('quick-add-trigger')?.click();
+        return;
+      }
       case 'b':
         board.setConfig({ layout: board.active.config.layout === 'board' ? 'list' : 'board' });
         return;
@@ -514,7 +519,17 @@
           ><Icon name="bell" size={18} />{#if inbox.unread}<span class="badge">{inbox.unread > 99 ? '99+' : inbox.unread}</span>{/if}</a
         >
       </header>
-      <FavoritesBar />
+      {#if board.ready}
+        <div class="page-search-row" class:has-favs={board.featureEnabled('favorites') && board.favorites.length > 0}>
+          {#if board.featureEnabled('favorites')}<FavoritesBar inline />{/if}
+          <SearchBar onsearch={() => (palette = true)} />
+          <div class="page-search-row-right">
+            <UpdateButton mode="desktop" />
+            <WaitingBell />
+            <AgentChatButton />
+          </div>
+        </div>
+      {/if}
       <Nav onpick={() => (navOpen = false)} {page} {docId} />
       <button class="scrim" aria-label="Close menu" tabindex="-1" onclick={() => (navOpen = false)}
       ></button>
@@ -530,16 +545,6 @@
       {:else if board.conn === 'reconnecting'}
         <div class="banner" role="status">
           <Icon name="wifiOff" />Reconnecting… other people's changes will catch up when the line is back.
-        </div>
-      {/if}
-      {#if board.ready && !kiosk}
-        <div class="page-search-row">
-          <SearchBar onsearch={() => (palette = true)} />
-          <div class="page-search-row-right">
-            <UpdateButton mode="desktop" />
-            <WaitingBell />
-            <AgentChatButton />
-          </div>
         </div>
       {/if}
       {#if !board.ready && slow}

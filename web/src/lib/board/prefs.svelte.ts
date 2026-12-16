@@ -5,7 +5,7 @@
 import { patch } from '../api';
 import { withStorage } from '../storage';
 import { applyStyle, applyTheme, asStyle, asTheme, type Style, type Theme } from '../theme';
-import type { Prefs } from '../types';
+import type { FeatureKey, Prefs } from '../types';
 import { hiddenAsFinished } from '../format';
 import { alsoShowLists, alsoShowMatches, type AlsoShowSetting, type Scope } from '../views';
 import { BoardState } from './state.svelte';
@@ -80,6 +80,51 @@ export abstract class BoardPrefs extends BoardState {
     void this.setPrefs({ style: style === 'classic' ? null : style }).then((saved) => {
       if (!saved) applyStyle(asStyle(this.prefs.style));
     });
+  }
+
+  /**
+   * Progressive disclosure: new workspaces get a calm default with power features hidden until
+   * enabled; existing workspaces that already use a feature keep it enabled automatically unless
+   * explicitly turned off in `prefs.features`.
+   */
+  featureEnabled(key: FeatureKey): boolean {
+    const explicit = this.prefs.features?.[key];
+    if (typeof explicit === 'boolean') return explicit;
+    switch (key) {
+      case 'favorites':
+        return this.favorites.length > 0;
+      case 'also_show':
+        return Object.keys(this.prefs.also_show ?? {}).length > 0;
+      case 'reference_lists':
+        return Object.values(this.lists).some((l) => !!l.reference);
+      case 'later':
+        return (
+          (typeof this.prefs.lead_days === 'number' && this.prefs.lead_days > 0) ||
+          this.plainItems.some((i) => !!i.later) ||
+          Object.values(this.items).some((i) => !!i.later)
+        );
+      case 'decide':
+        return typeof this.prefs.sweep_weekday === 'number';
+      case 'kiosk':
+        return false;
+    }
+  }
+
+  setFeature(key: FeatureKey, on: boolean) {
+    const next = { ...(this.prefs.features ?? {}), [key]: on };
+    void this.setPrefs({ features: next });
+  }
+
+  setAllFeatures(on: boolean) {
+    const next: Record<FeatureKey, boolean> = {
+      decide: on,
+      later: on,
+      reference_lists: on,
+      also_show: on,
+      favorites: on,
+      kiosk: on,
+    };
+    void this.setPrefs({ features: next });
   }
 
   collapsedFor(viewKey: string): Record<string, boolean> {

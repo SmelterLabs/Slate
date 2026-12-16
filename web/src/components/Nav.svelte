@@ -7,7 +7,8 @@
   import { inbox } from '../lib/inbox.svelte';
   import { badge } from '../lib/chat';
   import { chat } from '../lib/chat.svelte';
-  import { build } from '../lib/build.svelte';
+  import { updates } from '../lib/updates.svelte';
+  import { SECTION_SWATCHES } from '../lib/structure';
   import { chatPanel } from '../lib/chatpanel.svelte';
   import type { Page } from '../lib/route';
   import type { List, Section } from '../lib/types';
@@ -72,13 +73,11 @@
     finally { savingOrder = false; }
   }
 
-  const AUDIENCES: Section['audience'][] = ['personal', 'work', 'ai', 'family'];
-
   // One inline editor at a time: renaming a section or list, adding a list, a new section, or
   // confirming an archive. `key` is "section:<id>" / "list:<id>" / "add:<sectionId>" / "new".
   let editing = $state<string | null>(null);
   let draft = $state('');
-  let audience = $state<Section['audience']>('personal');
+  let newColor = $state<string | null>(null);
   let confirming = $state<string | null>(null);
   /** Which ⋯ menu is open ("section:<id>" / "list:<id>"); right-click opens it too. */
   let menuFor = $state<string | null>(null);
@@ -120,12 +119,14 @@
   function start(key: string, value = '') {
     editing = key;
     draft = value;
+    newColor = null;
     confirming = null;
   }
 
   function cancel() {
     editing = null;
     draft = '';
+    newColor = null;
   }
 
   /** Focus and select an inline input as it appears. */
@@ -153,7 +154,9 @@
         onpick();
       }
     } else if (kind === 'new') {
-      await board.createSection(name, audience);
+      const color = newColor;
+      newColor = null;
+      await board.createSection(name, 'personal', color);
     }
   }
 
@@ -272,19 +275,21 @@
 </script>
 
 {#snippet star(kind: 'list' | 'section', id: string, name: string)}
-  {@const on = !!board.favoriteOf(kind, id)}
-  <button
-    class="nav-star"
-    class:on
-    aria-pressed={on}
-    aria-label={on ? `Remove ${name} from favorites` : `Add ${name} to favorites`}
-    title={on ? 'Remove from favorites' : 'Add to favorites'}
-    onclick={(e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      void board.toggleFavorite(kind, id);
-    }}><Icon name="star" fill={on} size={13} /></button
-  >
+  {#if board.featureEnabled('favorites')}
+    {@const on = !!board.favoriteOf(kind, id)}
+    <button
+      class="nav-star"
+      class:on
+      aria-pressed={on}
+      aria-label={on ? `Remove ${name} from favorites` : `Add ${name} to favorites`}
+      title={on ? 'Remove from favorites' : 'Add to favorites'}
+      onclick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        void board.toggleFavorite(kind, id);
+      }}><Icon name="star" fill={on} size={13} /></button
+    >
+  {/if}
 {/snippet}
 
 {#snippet chatBadge(kind: 'list', id: string, name: string)}
@@ -351,17 +356,13 @@
   <div class="nav-brand">
     <span class="logo" aria-hidden="true">S</span>
     <span class="brand-name">Slate</span>
-    {#if build.label}
-      {#if board.canManage}
-        <a
-          class="brand-rev"
-          href="#/settings/updates"
-          title="Slate {build.fullLabel} — click for version & updates"
-          onclick={onpick}>{build.label}</a
-        >
-      {:else}
-        <span class="brand-rev" title="Slate {build.fullLabel}">{build.label}</span>
-      {/if}
+    {#if board.canManage && updates.status?.available}
+      <a
+        class="brand-update"
+        href="#/settings/updates"
+        title="Update available — open Settings → Updates"
+        onclick={onpick}>Update</a
+      >
     {/if}
     <span class="conn-dot conn-{board.conn}" title={board.conn === 'live' ? 'Live' : 'Reconnecting'}></span>
   </div>
@@ -621,9 +622,20 @@
           }
         }}
       />
-      <select aria-label="Audience" bind:value={audience}>
-        {#each AUDIENCES as a (a)}<option value={a}>{a === 'ai' ? 'AI' : a[0].toUpperCase() + a.slice(1)}</option>{/each}
-      </select>
+      <div class="nav-new-swatches" role="group" aria-label="Section colour (optional)">
+        {#each SECTION_SWATCHES as [cname, hex] (hex)}
+          <button
+            type="button"
+            class="swatch"
+            class:on={newColor === hex}
+            style:background={safeColor(hex)}
+            aria-label={cname}
+            title={cname}
+            aria-pressed={newColor === hex}
+            onclick={() => (newColor = newColor === hex ? null : hex)}
+          ></button>
+        {/each}
+      </div>
       <span class="inline">
         <button class="primary" type="submit" disabled={!draft.trim()}>Add section</button>
         <button class="link" type="button" onclick={cancel}>Cancel</button>
@@ -678,5 +690,29 @@
   .nav-next-none {
     color: var(--danger-ink);
     font-weight: 600;
+  }
+  .brand-update {
+    margin-left: 2px;
+    padding: 1px 7px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-fill);
+    color: var(--on-accent-fill);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    line-height: 1.4;
+    text-decoration: none;
+  }
+  .brand-update:hover {
+    background: var(--accent-fill-hover);
+  }
+  .nav-new-swatches {
+    display: grid;
+    grid-template-columns: repeat(6, 18px);
+    gap: 6px;
+    padding: 2px 0;
+  }
+  .nav-new-swatches button {
+    padding: 0;
+    cursor: pointer;
   }
 </style>

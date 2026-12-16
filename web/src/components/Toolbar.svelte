@@ -323,7 +323,7 @@
           /></label
         >
       {/if}
-      {#if alsoShowListId && alsoShowOptions.length}
+      {#if board.featureEnabled('also_show') && alsoShowListId && alsoShowOptions.length}
         <div class="cz-head">Cross-section cards</div>
         <div class="cz-chips" role="group" aria-label="Cross-section cards">
           {#each alsoShowOptions as { section, count } (section.id)}

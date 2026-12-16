@@ -1,13 +1,16 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { matchList, noteHelp, parseQuickAdd } from '../lib/quickadd';
   import { priorityLabel } from '../lib/priority';
   import { draftKey } from '../lib/drafts';
   import { persisted } from '../lib/drafts.svelte';
   import { describeRrule, shortDate } from '../lib/format';
+  import { trapFocus } from '../lib/focustrap';
   import { board } from '../lib/store.svelte';
   import { share } from '../lib/share.svelte';
   import type { Scope } from '../lib/views';
   import AiToggle from './AiToggle.svelte';
+  import Icon from './Icon.svelte';
 
   // When AI add is on, a list page defaults to locking AI to that list (while keeping Auto
   // selectable); wide scopes default to Auto (Claude routes across all editable lists).
@@ -20,6 +23,7 @@
   let aiPicked = $state<string | null>(null);
   let submitError = $state<string | null>(null);
   let narrow = $state(typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 760px)').matches);
+  let sheetOpen = $state(false);
   const aiLocked = $derived(aiPicked ?? (scope.kind === 'list' ? scope.id : ''));
   const ai = $derived(board.aiAddOn && board.aiReady);
   const parsed = $derived(parseQuickAdd(ai ? '' : draft.value));
@@ -85,11 +89,20 @@
   // A share from the phone's share sheet: the title lands in the box once, the link (and any
   // text) rides along as the description until the item is filed or the chip is dropped.
   let input = $state<HTMLInputElement>();
+  async function openSheet() {
+    sheetOpen = true;
+    await tick();
+    input?.focus();
+  }
   $effect(() => {
     if (share.line === null) return;
     draft.value = share.line;
     share.line = null;
-    input?.focus();
+    if (narrow) void openSheet();
+    else input?.focus();
+  });
+  $effect(() => {
+    if (!narrow) sheetOpen = false;
   });
   const shareNote = $derived(share.body?.split('\n')[0] ?? '');
 
@@ -112,6 +125,7 @@
       if (await board.aiAdd(target, text, {}, { route: !target })) {
         draft.value = '';
         share.body = null;
+        sheetOpen = false;
       }
       busy = false;
       return;
@@ -128,12 +142,14 @@
     if (await board.quickAdd(listId, parsed, extra)) {
       draft.value = '';
       share.body = null;
+      sheetOpen = false;
     }
     busy = false;
   }
 </script>
 
-<form class="quick-add" class:wide={ai || scope.kind !== 'list'} onsubmit={submit}>
+{#snippet formBody(inSheet: boolean)}
+<form class="quick-add" class:wide={ai || scope.kind !== 'list'} class:in-sheet={inSheet} onsubmit={submit}>
   <div class="qa-row">
     {#if ai}
       <select
@@ -211,4 +227,113 @@
       {/if}
     </div>
   {/if}
+  {#if inSheet}
+    <div class="qa-sheet-actions">
+      <button type="button" class="secondary" onclick={() => (sheetOpen = false)}>Cancel</button>
+      <button type="submit" class="primary" disabled={busy || !draft.value.trim()}>
+        {busy ? 'Adding…' : 'Add task'}
+      </button>
+    </div>
+  {/if}
 </form>
+{/snippet}
+
+{#if narrow}
+  <div class="qa-mobile-bar">
+    <button
+      id="quick-add-trigger"
+      type="button"
+      class="qa-mobile-trigger"
+      onclick={() => void openSheet()}
+    >
+      <Icon name="plus" size={15} />
+      <span>{draft.value.trim() ? 'Resume task draft…' : 'Task'}</span>
+    </button>
+  </div>
+  {#if sheetOpen}
+    <div
+      class="qa-sheet-scrim"
+      role="presentation"
+      onclick={() => (sheetOpen = false)}
+    ></div>
+    <div
+      class="qa-sheet"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Add task"
+      tabindex="-1"
+      use:trapFocus={{ onescape: () => (sheetOpen = false) }}
+    >
+      <div class="qa-sheet-head">
+        <strong>New task</strong>
+        <button type="button" class="icon" aria-label="Close" onclick={() => (sheetOpen = false)}>
+          <Icon name="x" size={16} />
+        </button>
+      </div>
+      {@render formBody(true)}
+    </div>
+  {/if}
+{:else}
+  {@render formBody(false)}
+{/if}
+
+<style>
+  .qa-mobile-bar {
+    display: flex;
+    align-items: center;
+  }
+  .qa-mobile-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 14px;
+    min-height: 36px;
+    border-radius: var(--radius-pill);
+    background: var(--accent-fill);
+    color: var(--on-accent-fill);
+    font-weight: 600;
+    font-size: var(--fs-sm);
+    box-shadow: var(--shadow-sm);
+  }
+  .qa-sheet-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--z-sheet) - 1);
+    background: var(--scrim);
+  }
+  .qa-sheet {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: var(--z-sheet);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+    background: var(--surface-float);
+    -webkit-backdrop-filter: var(--surface-float-blur);
+    backdrop-filter: var(--surface-float-blur);
+    border-top: var(--border-card);
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    box-shadow: var(--shadow-float-modal);
+  }
+  .qa-sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .qa-sheet-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .quick-add.in-sheet .qa-row {
+    flex-wrap: wrap;
+  }
+  .quick-add.in-sheet .qa-row select {
+    max-width: 100%;
+    flex: 1 1 100%;
+  }
+</style>

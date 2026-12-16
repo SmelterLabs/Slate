@@ -33,6 +33,7 @@
   import { taskWindow } from '../../lib/taskwindow.svelte';
   import { clampActivity, DOCK_LABELS, DOCKS, STACK_BELOW, windowWidth, type Dock } from '../../lib/taskwindow';
   import type { Item, LinkKind, Priority } from '../../lib/types';
+  import Skeleton from '../Skeleton.svelte';
   import AgentBadge from '../AgentBadge.svelte';
   import StalledBadge from '../StalledBadge.svelte';
   import StandingLine from '../StandingLine.svelte';
@@ -569,7 +570,7 @@
   </header>
 
   {#if !d}
-    <p class="muted loading">Loading…</p>
+    <Skeleton variant="task" />
   {:else}
     <div class="tw-body" class:agent-first={agentOn}>
       <div class="main">
@@ -1143,9 +1144,6 @@
   .main {
     overflow-y: auto;
     padding: 20px 32px 40px;
-  }
-  .loading {
-    padding: 32px;
   }
   .banner {
     background: color-mix(in srgb, var(--prio-high) 15%, transparent);

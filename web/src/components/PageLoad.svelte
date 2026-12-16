@@ -3,6 +3,7 @@
   // first moment, so a quick load doesn't flash, then a quiet "Loading…". If the load fails
   // (offline, or a deploy replaced the file) it says so and offers to try again.
   import type { LazyPage } from '../lib/lazy.svelte';
+  import Skeleton from './Skeleton.svelte';
 
   let { page, dialog = false }: { page: LazyPage; dialog?: boolean } = $props();
   let slow = $state(false);
@@ -23,7 +24,7 @@
     </div>
   </div>
 {:else if slow && !dialog}
-  <div class="page-load" role="status" aria-live="polite"><span class="muted">Loading…</span></div>
+  <div class="page-load-skeleton"><Skeleton variant="settings" /></div>
 {/if}
 
 <style>

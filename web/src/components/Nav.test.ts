@@ -225,3 +225,23 @@ it('archive alertdialog traps Tab, dismisses on Escape without leaking, and retu
     rects.mockRestore();
   }
 });
+
+it('omits the build revision and Audience selector, and offers optional section colours on New section', async () => {
+  const [{ default: Nav }, { flushSync, mount, unmount }] = await Promise.all([
+    import('./Nav.svelte'),
+    import('svelte'),
+  ]);
+  const nav = mount(Nav, { target });
+  mounted.push(() => unmount(nav));
+  flushSync();
+
+  expect(target.querySelector('.nav-brand .brand-rev')).toBeNull();
+
+  const newBtn = target.querySelector<HTMLButtonElement>('.nav-new-button')!;
+  newBtn.click();
+  flushSync();
+
+  expect(target.querySelector('select[aria-label="Audience"]')).toBeNull();
+  const swatches = target.querySelectorAll('[aria-label="Section colour (optional)"] .swatch');
+  expect(swatches.length).toBe(12);
+});

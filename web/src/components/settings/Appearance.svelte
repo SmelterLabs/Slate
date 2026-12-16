@@ -5,6 +5,16 @@
   // picture has to show a style the board is not wearing.
   import { board } from '../../lib/store.svelte';
   import type { Style, Theme } from '../../lib/theme';
+  import type { FeatureKey } from '../../lib/types';
+
+  const FEATURES: { key: FeatureKey; name: string; about: string }[] = [
+    { key: 'favorites', name: 'Favorites bar', about: 'Pin lists, sections, views and tasks into the top header bar.' },
+    { key: 'also_show', name: 'Cross-section cards (Also show)', about: 'Pull cards from other sections onto a list board.' },
+    { key: 'decide', name: 'Weekly Decide sweep', about: 'Review aging overdue tasks on My Work with a weekly sweep panel.' },
+    { key: 'later', name: 'Later group', about: 'Fold far-out tasks into a separate Later group on boards and lists.' },
+    { key: 'reference_lists', name: 'Reference lists', about: 'Mark lists as non-work reference material excluded from open/overdue counts.' },
+    { key: 'kiosk', name: 'Monitor (kiosk) mode', about: 'Read-only wallboard mode (?kiosk=1) available from the command palette.' },
+  ];
 
   const THEMES: [Theme, string][] = [
     ['auto', 'Auto'],
@@ -59,6 +69,35 @@
       {/each}
     </div>
   </div>
+  <div class="set-group">
+    <div class="feat-head">
+      <div>
+        <h2>Workspace features</h2>
+        <p class="muted small">Keep the board calm by default, or turn on power workflows as you need them.</p>
+      </div>
+      <div class="feat-bulk">
+        <button type="button" class="link small" onclick={() => board.setAllFeatures(true)}>Enable all</button>
+        <button type="button" class="link small" onclick={() => board.setAllFeatures(false)}>Calm defaults</button>
+      </div>
+    </div>
+    <div class="feat-list" role="group" aria-label="Workspace features">
+      {#each FEATURES as f (f.key)}
+        {@const on = board.featureEnabled(f.key)}
+        <label class="feat-row" data-feature={f.key}>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={on}
+            onchange={(e) => board.setFeature(f.key, e.currentTarget.checked)}
+          />
+          <span class="feat-text">
+            <span class="feat-name">{f.name}</span>
+            <span class="muted small">{f.about}</span>
+          </span>
+        </label>
+      {/each}
+    </div>
+  </div>
 </section>
 
 <style>
@@ -103,6 +142,47 @@
     border-color: var(--accent);
   }
   .style-name {
+    font-weight: 600;
+  }
+  .feat-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .feat-bulk {
+    display: inline-flex;
+    gap: 10px;
+    align-items: center;
+  }
+  .feat-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+  }
+  .feat-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border: var(--border-card);
+    border-radius: var(--radius);
+    background: var(--surface-card);
+    cursor: pointer;
+  }
+  .feat-row input {
+    margin-top: 2px;
+    flex: none;
+  }
+  .feat-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .feat-name {
     font-weight: 600;
   }
 

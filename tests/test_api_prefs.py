@@ -128,3 +128,30 @@ def test_bad_also_show_is_refused(client, alex, bad):
     assert r.status_code == 422, r.text
     assert "also_show" in r.json()["detail"]
     assert client.get(f"{API}/me", headers=alex).json()["prefs"] == {}
+
+
+def test_features_round_trips_and_validates(client, alex):
+    features = {
+        "decide": True,
+        "later": False,
+        "reference_lists": True,
+        "also_show": True,
+        "favorites": False,
+        "kiosk": True,
+    }
+    r = client.patch(f"{API}/me/prefs", json={"features": features}, headers=alex)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"features": features}
+    assert client.get(f"{API}/me", headers=alex).json()["prefs"] == {"features": features}
+
+    for bad in (
+        [],
+        {"unknown": True},
+        {"decide": "yes"},
+        {"favorites": 1},
+    ):
+        err = client.patch(f"{API}/me/prefs", json={"features": bad}, headers=alex)
+        assert err.status_code == 422, err.text
+        assert "features" in err.json()["detail"]
+
+    assert client.patch(f"{API}/me/prefs", json={"features": None}, headers=alex).json() == {}

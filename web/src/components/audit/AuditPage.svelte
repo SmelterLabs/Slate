@@ -13,6 +13,7 @@
   import type { AuditActor, AuditEntry, AuditPage } from '../../lib/types';
   import EmptyState from '../EmptyState.svelte';
   import Icon from '../Icon.svelte';
+  import Skeleton from '../Skeleton.svelte';
 
   const PAGE = 60;
   const TYPE_GROUPS: { value: string; label: string }[] = [
@@ -239,7 +240,7 @@
   {/if}
 
   {#if entries === null}
-    <p class="muted pad-row">Loading…</p>
+    <Skeleton variant="rows" />
   {:else if !entries.length}
     <EmptyState icon="history" title={nFilters ? 'Nothing matches' : 'No history yet'} hint={nFilters ? 'Loosen a filter or clear them.' : 'Every change anyone makes shows up here.'} />
   {:else}

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './support';
 
-test('the sidebar shows the running version and links an admin to updates', async ({ page, request }) => {
+test('Settings → Updates shows the running build revision and keeps the sidebar brand clean', async ({ page, request }) => {
   const response = await request.get('/healthz');
   expect(response.ok()).toBe(true);
   const { rev, version, commit, commits_ahead: ahead } = await response.json();
@@ -16,8 +16,8 @@ test('the sidebar shows the running version and links an admin to updates', asyn
   const full = ahead && commit ? `${label} · ${commit}` : label;
   await signIn(page);
   await page.goto('/#/home');
-  const badge = page.locator('.nav-brand .brand-rev');
-  await expect(badge).toHaveText(label);
-  await expect(badge).toHaveAttribute('title', `Slate ${full} — click for version & updates`);
-  await expect(badge).toHaveAttribute('href', '#/settings/updates');
+  await expect(page.locator('.nav-brand .brand-rev')).toHaveCount(0);
+  await page.goto('/#/settings/updates');
+  const revEl = page.locator('[data-build-rev]');
+  await expect(revEl).toContainText(`Slate ${full}`);
 });

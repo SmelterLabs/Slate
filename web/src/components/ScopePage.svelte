@@ -148,7 +148,7 @@
   {#if !kiosk}
     <ViewTabs />
     <Toolbar {canAdd} />
-    {#if scope.kind === 'list' && board.lists[scope.id]}
+    {#if scope.kind === 'list' && board.lists[scope.id] && board.featureEnabled('also_show')}
       {@const listId = scope.id}
       <AlsoShow
         options={board.alsoShowOptions(listId)}

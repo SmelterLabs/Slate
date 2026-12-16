@@ -229,17 +229,30 @@ button.ghost:hover {
   min-width: 0;
 }
 .page-search-row {
+  grid-column: 2;
+  grid-row: 2;
   position: relative;
   display: flex;
-  justify-content: center;
   align-items: center;
-  gap: 12px;
-  padding: 6px 16px 0;
+  gap: 10px;
+  min-height: 44px;
+  max-height: 48px;
+  padding: 4px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  min-width: 0;
 }
 .page-search-row > .universal-search {
   margin-inline: auto;
   flex: 1 1 0;
   min-width: 0;
+  padding: 5px 12px;
+  font-size: var(--fs-sm);
+}
+.page-search-row.has-favs > .universal-search {
+  margin-inline: 0;
+  flex: 0 1 340px;
+  max-width: 340px;
 }
 .page-search-row-right {
   flex: none;
@@ -259,8 +272,20 @@ button.ghost:hover {
   }
 }
 @media (max-width: 760px) {
-  .list-head-center,
+  .list-head-center {
+    display: none;
+  }
   .page-search-row {
+    grid-column: 1 / -1;
+    min-height: 0;
+    max-height: 40px;
+    padding: 3px 10px;
+  }
+  .page-search-row:not(.has-favs) {
+    display: none;
+  }
+  .page-search-row > .universal-search,
+  .page-search-row-right {
     display: none;
   }
 }
@@ -2924,7 +2949,7 @@ a.nav-heading,
   color: var(--text);
 }
 
-/* --- favorites bar: the top bar of the main column --- */
+/* --- favorites bar: inline inside the global header bar (or standalone) --- */
 .favbar {
   grid-column: 2;
   grid-row: 2;
@@ -2935,11 +2960,21 @@ a.nav-heading,
   overflow-y: hidden;
   white-space: nowrap;
   scrollbar-width: thin;
-  min-height: 52px;
-  padding: 6px 16px;
+  min-height: 44px;
+  padding: 4px 16px;
   gap: 4px;
   background: var(--bg);
   font-size: var(--fs-sm);
+}
+.favbar.inline {
+  grid-column: auto;
+  grid-row: auto;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border-bottom: 0;
+  background: transparent;
 }
 @media (max-width: 760px) {
   .favbar {

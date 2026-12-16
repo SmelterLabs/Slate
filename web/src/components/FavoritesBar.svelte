@@ -7,6 +7,8 @@
   import { board } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
 
+  let { inline = false }: { inline?: boolean } = $props();
+
   const LIST_DRAG = 'application/x-slate-list';
   const FAV_DRAG = 'application/x-slate-favorite';
 
@@ -74,6 +76,7 @@
 {#if chips.length}
   <div
     class="favbar"
+    class:inline
     role="toolbar"
     aria-label="Favorites"
     tabindex="-1"

@@ -24,7 +24,8 @@ export class BoardViews extends BoardPrefs {
       accounts: this.accounts,
       me: this.me?.account ?? null,
       q: this.q,
-      alsoShow: this.selection.kind === 'list' ? this.alsoShowFor(this.selection.id) : undefined,
+      alsoShow: this.selection.kind === 'list' && this.featureEnabled('also_show') ? this.alsoShowFor(this.selection.id) : undefined,
+      showLater: this.featureEnabled('later'),
     }) as Ctx;
   }
 

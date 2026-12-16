@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { statusInk } from '../lib/activity';
 import { TAG_PALETTE, textOn } from '../lib/cards';
-import { SWATCHES } from '../lib/structure';
+import { SECTION_SWATCHES, SWATCHES } from '../lib/structure';
 
 const SRC_DIR = fileURLToPath(new URL('..', import.meta.url));
 const read = (rel: string) => readFileSync(join(SRC_DIR, rel), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -254,6 +254,51 @@ describe('Status pill contrast (default kinds and custom SWATCHES)', () => {
       expect(contrast(fg, bg), `SWATCHES ${hex} with ${statusInk({ kind: 'open', color: hex })}`).toBeGreaterThanOrEqual(4.5);
     }
   });
+});
+
+describe('Section-tint card contrast (all 12 SECTION_SWATCHES at rest and hover)', () => {
+  const boardCss = read('board.css');
+  const glassCss = read('themes/glass.css');
+
+  const mixSrgb = (fg: Rgba, p: number, bg: Rgba): Rgba => [
+    fg[0] * p + bg[0] * (1 - p),
+    fg[1] * p + bg[1] * (1 - p),
+    fg[2] * p + bg[2] * (1 - p),
+    fg[3] * p + bg[3] * (1 - p),
+  ];
+
+  it('keeps section-tint washes within 6-8% in board.css and glass.css', () => {
+    const restMatch = /\.card\.cu\.section-tint[\s\S]*?color-mix\(in srgb,\s*var\(--section-color\)\s+(\d+)%/.exec(boardCss);
+    const hoverMatch = /\.card\.cu\.section-tint:hover[\s\S]*?color-mix\(in srgb,\s*var\(--section-color\)\s+(\d+)%/.exec(boardCss);
+    expect(Number(restMatch?.[1])).toBeLessThanOrEqual(8);
+    expect(Number(hoverMatch?.[1])).toBeLessThanOrEqual(8);
+
+    const glassRest = /:is\(\.card\.cu,\s*\.row\)\.section-tint\s*\{[\s\S]*?color-mix\(in srgb,\s*var\(--section-color\)\s+(\d+)%/.exec(glassCss);
+    const glassHover = /:is\(\.card\.cu,\s*\.row\)\.section-tint:hover\s*\{[\s\S]*?color-mix\(in srgb,\s*var\(--section-color\)\s+(\d+)%/.exec(glassCss);
+    expect(Number(glassRest?.[1])).toBeLessThanOrEqual(8);
+    expect(Number(glassHover?.[1])).toBeLessThanOrEqual(8);
+  });
+
+  for (const [name, t] of Object.entries(themes)) {
+    const c = (tok: string) => parseColor(`var(${tok})`, t);
+    const bg = c('--bg');
+    const restBase = name.startsWith('glass-') ? c('--glass-card') : c('--card');
+    const hoverBase = name.startsWith('glass-') ? c('--glass-card-hover') : c('--card');
+
+    it(`${name}: all 12 section tint presets reach >= 4.5:1 WCAG AA for --text and --muted at rest (6%) and hover (7%)`, () => {
+      expect(SECTION_SWATCHES).toHaveLength(12);
+      for (const [label, hex] of SECTION_SWATCHES) {
+        const hue = parseColor(hex, {});
+        const restSurface = over(mixSrgb(hue, 0.06, restBase), bg);
+        const hoverSurface = over(mixSrgb(hue, 0.07, hoverBase), bg);
+        for (const ink of ['--text', '--muted'] as const) {
+          const fg = c(ink);
+          expect(contrast(fg, restSurface), `${name} ${label} (${hex}) rest ${ink}`).toBeGreaterThanOrEqual(4.5);
+          expect(contrast(fg, hoverSurface), `${name} ${label} (${hex}) hover ${ink}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    });
+  }
 });
 
 interface ParsedRule {

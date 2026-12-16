@@ -122,6 +122,8 @@ export interface Ctx {
   /** Free-text search from the toolbar: not part of the saved view. */
   q?: string;
   alsoShow?: AlsoShowSetting;
+  /** Separate `item.later` tasks into a folded Later group (default true). */
+  showLater?: boolean;
 }
 
 /** What dropping a card on a group does. `null` means the group is not a drop target. */
@@ -865,7 +867,7 @@ export function runView(all: Iterable<Item>, scope: Scope, config: ViewConfig, c
   const extra: Group[] = [];
   const laterItems: Item[] = [];
   for (const item of sorted) {
-    if (config.layout !== 'table' && item.later && !isClosed(item) && !ctx.lists[item.list_id]?.reference) {
+    if (ctx.showLater !== false && config.layout !== 'table' && item.later && !isClosed(item) && !ctx.lists[item.list_id]?.reference) {
       laterItems.push(item);
       continue;
     }

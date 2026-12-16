@@ -13,6 +13,7 @@
   import type { Account, Level, Member, Role } from '../../lib/types';
   import EmptyState from '../EmptyState.svelte';
   import Icon from '../Icon.svelte';
+  import Skeleton from '../Skeleton.svelte';
   import MemberAccess from './MemberAccess.svelte';
 
   const HANDLE_PATTERN = '[a-z][a-z0-9_\\-]{1,31}';
@@ -258,7 +259,7 @@
   </div>
 
   {#if members === null}
-    <p class="muted pad-row">Loading…</p>
+    <Skeleton variant="rows" />
   {:else if !shown.length}
     <EmptyState icon="users" title={q ? 'Nobody matches' : 'Nobody here yet'} hint={q ? 'Try another name.' : 'Invite a person, or connect an agent from the Agents page.'} />
   {:else}

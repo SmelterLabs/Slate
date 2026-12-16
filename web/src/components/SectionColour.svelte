@@ -4,25 +4,11 @@
   // Escape closes. Tab moves between swatches, Enter picks.
   import { safeColor } from '../lib/mdcore';
   import { board } from '../lib/store.svelte';
+  import { SECTION_SWATCHES } from '../lib/structure';
   import type { Section } from '../lib/types';
 
   let { section, onclose }: { section: Section; onclose: () => void } = $props();
 
-  // Mid-tone hues that read as a dot and as a soft wash on the dark and the light theme.
-  const SWATCHES = [
-    ['Red', '#e5484d'],
-    ['Orange', '#f76b15'],
-    ['Gold', '#d69e2e'],
-    ['Lime', '#65a30d'],
-    ['Green', '#30a46c'],
-    ['Teal', '#12a594'],
-    ['Cyan', '#00a2c7'],
-    ['Blue', '#0090ff'],
-    ['Indigo', '#3e63dd'],
-    ['Violet', '#8e4ec6'],
-    ['Pink', '#d6409f'],
-    ['Brown', '#ad7f58'],
-  ];
   const current = $derived(section.color?.toLowerCase() || null);
 
   function pick(color: string | null) {
@@ -48,7 +34,7 @@
   use:start
 >
   <div class="colour-grid">
-    {#each SWATCHES as [name, hex] (hex)}
+    {#each SECTION_SWATCHES as [name, hex] (hex)}
       <button
         class="swatch"
         class:on={current === hex}

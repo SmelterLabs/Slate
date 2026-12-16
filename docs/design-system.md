@@ -40,14 +40,13 @@ One look across every screen, ClickUp-style, with a violet brand.
   for solid stars). Use this component in the task window too. Add a path
   here rather than an emoji or text glyph (the `↻` on Make recurring is the one kept, since tests
   name that button by it).
-- **Section colour** (`Section.color`, optional; one of twelve presets picked from the section's
-  ⋯ → **Colour…**, `components/SectionColour.svelte`, an inline panel under the section heading
-  that reuses the global `.swatch`). It fills the section's letter mark in the nav
-  (`.space-mark`, `--space`) in place of the audience colour, and its "Also show" switch. On every
+- **Section colour** (`Section.color`, optional; one of twelve presets in `lib/structure.ts SECTION_SWATCHES`, picked from the section's
+  ⋯ → **Colour…**, `components/SectionColour.svelte`, or directly in the New Section form). It fills the section's letter mark in the nav
+  (`.space-mark`, `--space`) and its "Also show" switch. On every
   page, a card or list row whose section has a colour (`BoardState.sectionColours`) gets
   `.section-tint` and `--section-color`: a flat, translucent wash of the colour across the whole
-  card or row (`13%` `color-mix` into `--card`, `17%` into `--card-hover` on hover; `board.css`,
-  end of file), while the opaque 3px left edge keeps its priority or overdue colour. On a page that mixes sections (Everything, or a list
+  card or row (`6%` `color-mix` into `--card`, `7%` into `--card` on hover; `board.css`,
+  end of file) so every preset passes WCAG AA contrast (`themes/tokens.test.ts`), while the opaque 3px left edge keeps its priority or overdue colour. On a page that mixes sections (Everything, or a list
   page with another section switched on in "Also show"), its `.section-pill` (a `.pill.muted-pill`
   holding a `.section-dot` and the section's name) shows when the `list` card field is on, and always on a card a list
   page brings in from another section, colour or not. Whether the page mixes, and each section's
@@ -76,15 +75,15 @@ One look across every screen, ClickUp-style, with a violet brand.
   media viewer, the palette, the shortcut sheet, the task window, the selection, the phone nav. A
   text field that has focus also loses it. The task title, the view filter box and a table cell
   being renamed stop Escape themselves so it only undoes or leaves that field.
-- **Shared pieces**: `Skeleton.svelte` (first load), `EmptyState.svelte` (icon, title, hint,
+- **Shared pieces**: `Skeleton.svelte` (variants `board`, `rows`, `task`, `cards`, `settings` for the first load, task window, Inbox, Agents, Archive, and settings subpages), `EmptyState.svelte` (icon, title, hint,
   optional action buttons as children). ScopePage shows "No tasks match" when a search or filter
   hides everything, and "Nothing here yet" for empty list and table layouts (the board keeps its
   own empty columns). `PageLoad.svelte` stands in for an on-demand page while it loads (see
   `docs/board.md`).
-- **Build identity** (`src/slate/build.py`, `web/src/lib/build.svelte.ts`): the sidebar shows
-  `vX.Y.Z` from `/healthz` and adds `+N` when `commits_ahead` is positive. In that case the
-  tooltip also shows the short commit when known. For owners and admins the badge opens
-  **Settings → Updates**. `rev` is a separate checkout commit count or `dev`, not the label.
+- **Build identity** (`src/slate/build.py`, `web/src/lib/build.svelte.ts`): **Settings → Updates**
+  shows `vX.Y.Z` from `/healthz`, adds `+N` when `commits_ahead` is positive, and shows the short
+  commit and build revision. The sidebar brand header stays clean, showing only an admin-only
+  `Update` badge when an update is available. `rev` is a separate checkout commit count or `dev`, not the label.
   `SLATE_REV` selects environment metadata (`SLATE_COMMIT` and `SLATE_COMMITS_AHEAD`);
   otherwise Slate reads `src/slate/build.json`, then tries Git. The Docker build writes the
   file with `scripts/build_metadata.py` using build arguments or repository history. Use a
@@ -95,10 +94,17 @@ One look across every screen, ClickUp-style, with a violet brand.
   entry script with `board`, the served bundle path. When both are known and differ, it
   defers a reload while a visible tab has an active editor. See `tests/test_build.py`,
   `tests/test_portable_package.py`, `web/e2e/build.spec.ts` and `web/e2e/freshness.spec.ts`.
-- **Shell**: the nav runs the full height on the left (`grid-row: 2 / 4`); the favorites bar sits
-  over the main column (`grid-column: 2`, full width on phones). The nav has a brand header with the
-  live/reconnecting dot, sections as spaces with a coloured initial by audience
-  (`.space-mark.aud-*`), and a footer with the person's avatar and one gear, a link named Settings.
+- **Shell**: the nav runs the full height on the left (`grid-row: 2 / 4`); one slim 44–48 px
+  global header bar (`.page-search-row`) sits over the main column (`grid-column: 2`, `grid-row: 2`)
+  combining the inline favorites strip (when enabled and populated), universal search, and utility
+  controls. On phones (`<= 760px`), `QuickAddBar` collapses into a compact `+ Task` trigger that
+  opens a bottom quick-add sheet. The nav has a brand header with the live/reconnecting dot (plus
+  an admin-only Update badge when an update is ready), sections as spaces with optional colours,
+  and a footer with the person's avatar and one gear, a link named Settings.
+- **Progressive disclosure** (`prefs.features` in `accounts.prefs_json`, toggled in **Settings → Appearance → Workspace features**):
+  optional power workflows (`decide`, `later`, `reference_lists`, `also_show`, `favorites`, `kiosk`)
+  stay off by default on new workspaces for an uncluttered board, while existing workspaces that
+  already use any of them keep those features enabled automatically unless explicitly turned off.
 - **Settings** (`components/settings/SettingsPage.svelte`, `#/settings[/<category>]`): the one home
   for anything that is a setting, so nothing of the kind is added to the sidebar, its footer or a
   toolbar menu. A category list on the left (`lib/route.ts SETTINGS_CATEGORIES`, read by

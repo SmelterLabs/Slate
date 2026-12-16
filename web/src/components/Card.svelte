@@ -95,6 +95,25 @@
       (show.has('checklist') && !!item.checklist_total) ||
       (show.has('attachments') && !!item.attachment_count),
   );
+  const showRunNow = $derived(
+    (pickup || item.id in board.runRequested) &&
+      item.agent?.state !== 'working' &&
+      item.agent?.state !== 'failed' &&
+      !item.stalled,
+  );
+  // Prioritized status slot (Band 2): one signal at a time so cards scan cleanly in 3 bands
+  // (Title, Status slot, Compact footer): Needs you/Ask > Agent working/blocked/review > Parked > StandingLine.
+  const statusSlot = $derived<'needs' | 'agent' | 'parked' | 'standing' | null>(
+    waitsOnMe || askedMe > 0
+      ? 'needs'
+      : item.agent || item.stalled || showRunNow
+        ? 'agent'
+        : item.parked_until && item.parked_note
+          ? 'parked'
+          : standing
+            ? 'standing'
+            : null,
+  );
 
   let copied = $state(false);
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
@@ -161,31 +180,36 @@
 
   <span class="card-title" class:clamped={config.title_lines > 0}>{item.title}</span>
 
-  {#if standing}<span class="card-standing"><StandingLine {standing} /></span>{/if}
-  {#if item.parked_until && item.parked_note}
-    <span class="card-parked" data-parked>Waiting on {item.parked_note} until {shortDate(item.parked_until, board.now)}</span>
+  {#if statusSlot}
+    <div class="card-status-slot" data-status-slot={statusSlot}>
+      {#if statusSlot === 'needs'}
+        {#if waitsOnMe}<span class="card-needs" title="This card is waiting on you: open it to answer" data-waits-on-me
+            ><Icon name="hourglass" size={11} />{waitingOn(board.me?.account.display_name)}</span
+          >{/if}
+        {#if askedMe}<span class="card-ask" title="{askedMe} open question{askedMe > 1 ? 's' : ''} for you" data-asks={askedMe}
+            >?&nbsp;{askedMe}</span
+          >{/if}
+        {#if standing && item.ask && item.waiting_on_account_id === board.me?.account.id}<span class="card-standing"><StandingLine {standing} /></span>{/if}
+      {:else if statusSlot === 'agent'}
+        {#if item.agent}<span class="card-agent"><AgentBadge flag={item.agent} {item} /></span>{/if}
+        {#if item.stalled}
+          <span class="card-agent"><StalledBadge {item} /></span>
+          {#if standing}<span class="card-standing"><StandingLine {standing} /></span>{/if}
+        {/if}
+        {#if showRunNow}<span class="card-agent"><RunNow {item} /></span>{/if}
+      {:else if statusSlot === 'parked' && item.parked_until && item.parked_note}
+        <span class="card-parked" data-parked>Waiting on {item.parked_note} until {shortDate(item.parked_until, board.now)}</span>
+      {:else if statusSlot === 'standing' && standing}
+        <span class="card-standing"><StandingLine {standing} /></span>
+      {/if}
+    </div>
   {/if}
 
-  {#if item.agent}<span class="card-agent"><AgentBadge flag={item.agent} {item} /></span>{/if}
-  {#if item.stalled}<span class="card-agent"><StalledBadge {item} /></span>{/if}
-  {#if (pickup || item.id in board.runRequested) && item.agent?.state !== 'working' && item.agent?.state !== 'failed' && !item.stalled}<span class="card-agent"
-      ><RunNow {item} /></span
-    >{/if}
-
-  {#if itemHasDraft(item.id)}<span class="card-draft" title="You started typing on this card and didn't send it"
-      ><Icon name="edit" size={11} />Draft</span
-    >{/if}
-
-  {#if waitsOnMe}<span class="card-needs" title="This card is waiting on you: open it to answer" data-waits-on-me
-      ><Icon name="hourglass" size={11} />{waitingOn(board.me?.account.display_name)}</span
-    >{/if}
-
-  {#if askedMe}<span class="card-ask" title="{askedMe} open question{askedMe > 1 ? 's' : ''} for you" data-asks={askedMe}
-      >?&nbsp;{askedMe}</span
-    >{/if}
-
-  {#if counts}
+  {#if counts || itemHasDraft(item.id)}
     <span class="card-counts">
+      {#if itemHasDraft(item.id)}<span class="card-draft" title="You started typing on this card and didn't send it"
+          ><Icon name="edit" size={11} />Draft</span
+        >{/if}
       {#if show.has('description') && hasBody}<span class="count-ic" title="Has a description"
           ><Icon name="lines" /></span
         >{/if}

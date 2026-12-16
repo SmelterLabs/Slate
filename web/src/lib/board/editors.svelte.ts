@@ -21,8 +21,14 @@ export class BoardEditors extends BoardRun {
   // Every write here is one REST call; the stream then confirms it to every other board.
   // Structure writes also reload the nav at once, so this board does not wait for the echo.
 
-  async createSection(name: string, audience: Section['audience']): Promise<Section | null> {
-    const s = await this.attempt(() => post<Section>('/sections', { name, audience }));
+  async createSection(
+    name: string,
+    audience: Section['audience'] = 'personal',
+    color?: string | null,
+  ): Promise<Section | null> {
+    const body: Record<string, unknown> = { name, audience };
+    if (color) body.color = color;
+    const s = await this.attempt(() => post<Section>('/sections', body));
     if (s) await this.reloadStructure();
     return s;
   }

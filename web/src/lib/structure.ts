@@ -127,3 +127,19 @@ export const SWATCHES = [
   '#3ecf8e',
   '#ff5c5c',
 ];
+
+/** Section colours offered in the nav colour picker and section creation. */
+export const SECTION_SWATCHES: readonly (readonly [string, string])[] = [
+  ['Red', '#e5484d'],
+  ['Orange', '#f76b15'],
+  ['Gold', '#d69e2e'],
+  ['Lime', '#65a30d'],
+  ['Green', '#30a46c'],
+  ['Teal', '#12a594'],
+  ['Cyan', '#00a2c7'],
+  ['Blue', '#0090ff'],
+  ['Indigo', '#3e63dd'],
+  ['Violet', '#8e4ec6'],
+  ['Pink', '#d6409f'],
+  ['Brown', '#ad7f58'],
+];

@@ -71,8 +71,15 @@ function type(selector: string, value: string) {
 }
 
 describe('ListSettings', () => {
+  it('hides the Reference list option on a fresh workspace when reference_lists is not enabled', () => {
+    open();
+    expect(target.querySelector('[aria-label="Reference list: not counted as work"]')).toBeNull();
+  });
+
   it('shows the four fields and saves them through the list patch in one round trip', async () => {
     open();
+    board.me = { ...board.me!, prefs: { features: { reference_lists: true } } };
+    flushSync();
 
     const note = target.querySelector<HTMLTextAreaElement>('[aria-label="What belongs here"]');
     expect(note?.value).toBe('Reading links worth keeping');

@@ -98,7 +98,23 @@ describe('Toolbar compact chrome and gating', () => {
     target.remove();
   });
 
-  it('offers Cross-section cards in Customize on list scopes and counts it in the badge when enabled', async () => {
+  it('hides Cross-section cards in Customize by default on a fresh workspace', async () => {
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(Toolbar, { target, props: { canAdd: true } });
+
+    const customizeBtn = target.querySelector<HTMLButtonElement>('button[title="Customize"]')!;
+    customizeBtn.click();
+    flushSync();
+
+    expect(document.querySelector('[aria-label="Cross-section cards"]')).toBeNull();
+
+    await unmount(app);
+    target.remove();
+  });
+
+  it('offers Cross-section cards in Customize on list scopes when also_show is enabled and counts it in the badge', async () => {
+    board.me = { ...board.me!, prefs: { features: { also_show: true } } };
     const target = document.createElement('div');
     document.body.appendChild(target);
     const app = mount(Toolbar, { target, props: { canAdd: true } });

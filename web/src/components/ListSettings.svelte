@@ -177,7 +177,7 @@
     <TagEditor tags={defaultTags} maxTags={5} onchange={(t) => { defaultTags = t; }} />
   </div>
 
-  {#if list.kind !== 'drawer'}
+  {#if list.kind !== 'drawer' && (board.featureEnabled('reference_lists') || list.reference)}
     <label class="field ref-check">
       <input type="checkbox" aria-label="Reference list: not counted as work" bind:checked={reference} />
       <span>Reference list: not counted as work</span>

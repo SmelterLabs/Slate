@@ -27,6 +27,7 @@
   import { board } from '../../lib/store.svelte';
   import EmptyState from '../EmptyState.svelte';
   import Icon from '../Icon.svelte';
+  import Skeleton from '../Skeleton.svelte';
 
   const THROTTLE_MS = 15_000;
   const LAG_LABEL: Record<string, string> = {
@@ -94,7 +95,7 @@
   {:else if error && !report}
     <EmptyState icon="alert" title="Could not read Slate's health" hint={error} />
   {:else if !report}
-    <p class="muted pad-row">Loading…</p>
+    <Skeleton variant="cards" />
   {:else}
     <div class="health-verdict" data-status={report.status} role="status">
       <span class="health-dot big" data-status={report.status} aria-hidden="true"></span>

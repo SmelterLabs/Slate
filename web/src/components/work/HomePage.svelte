@@ -93,9 +93,9 @@
     {/each}
   </div>
 
-  {#if sweepToday}<DecidePanel />{/if}
+  {#if board.featureEnabled('decide') && sweepToday}<DecidePanel />{/if}
   <NeedsPanel layout="groups" />
-  {#if !sweepToday}<DecidePanel />{/if}
+  {#if board.featureEnabled('decide') && !sweepToday}<DecidePanel />{/if}
 
   <div class="work-cols">
     <div class="work-main">

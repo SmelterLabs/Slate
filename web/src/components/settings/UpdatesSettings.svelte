@@ -1,10 +1,12 @@
 <script lang="ts">
   // Settings > Updates: choose Stable releases vs Main branch, check for updates, and apply
   // one-click updates when the host updater helper is configured.
+  import { build } from '../../lib/build.svelte';
   import { copyText } from '../../lib/clipboard';
   import { board } from '../../lib/store.svelte';
   import { stageLabel, updates, type UpdateChannel } from '../../lib/updates.svelte';
   import Icon from '../Icon.svelte';
+  import Skeleton from '../Skeleton.svelte';
 
   let copied = $state(false);
 
@@ -30,7 +32,7 @@
 
 <div class="upd-settings">
   {#if updates.loading && !updates.status}
-    <p class="muted">Checking update status…</p>
+    <Skeleton variant="settings" />
   {:else if updates.status}
     {@const s = updates.status}
 
@@ -39,11 +41,18 @@
         <div>
           <div class="upd-k">Installed version</div>
           <div class="upd-v">
-            <strong>Slate {s.display_version}</strong>
+            <strong data-build-rev>{build.fullLabel ? `Slate ${build.fullLabel}` : `Slate ${s.display_version}`}</strong>
             <span class="muted small">
               · {s.channel === 'main' ? 'Main channel' : 'Stable channel'}
             </span>
           </div>
+          {#if build.commit || build.rev}
+            <div class="muted small" data-build-meta>
+              {#if build.commit}Commit <code>{build.commit}</code>{/if}
+              {#if build.commit && build.rev} · {/if}
+              {#if build.rev}Build rev <code>{build.rev}</code>{/if}
+            </div>
+          {/if}
         </div>
         <button
           type="button"

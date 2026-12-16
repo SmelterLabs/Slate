@@ -171,7 +171,10 @@
       },
       { kind: 'action', id: 'monitor', label: 'Open monitor mode', keywords: 'kiosk tv wall', run: () => window.open(`${location.pathname}?kiosk=1${location.hash}`, '_blank') },
     ];
-    const hidden = new Set(board.canManage ? [] : ['go-members', 'go-health']);
+    const hidden = new Set([
+      ...(board.canManage ? [] : ['go-members', 'go-health']),
+      ...(board.featureEnabled('kiosk') ? [] : ['monitor']),
+    ]);
     for (let i = out.length - 1; i >= 0; i--) if (hidden.has(out[i].id)) out.splice(i, 1);
     if (openId && board.items[openId]) {
       const it = board.items[openId];

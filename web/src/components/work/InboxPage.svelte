@@ -4,6 +4,7 @@
   import { ago } from '../../lib/format';
   import { board } from '../../lib/store.svelte';
   import Icon, { type IconName } from '../Icon.svelte';
+  import Skeleton from '../Skeleton.svelte';
   import NeedsPanel from './NeedsPanel.svelte';
   import { waitingOn } from '../../lib/words';
 
@@ -92,7 +93,7 @@
   </div>
 
   {#if !inbox.loaded}
-    <p class="muted pad-row">Loading…</p>
+    <Skeleton variant="rows" />
   {:else if !groups.length}
     <div class="inbox-empty">
       <div class="big">✓</div>

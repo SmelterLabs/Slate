@@ -412,6 +412,54 @@ kbd {
   background: var(--card);
   box-shadow: var(--shadow-sm);
 }
+.skeleton-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0;
+}
+.skeleton-row-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--card);
+}
+.skeleton-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+  padding: 8px 0;
+}
+.skeleton-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 640px;
+  padding: 8px 0;
+}
+.skeleton-task {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(220px, 0.9fr);
+  gap: 20px;
+  padding: 18px 20px;
+}
+.skeleton-task-main,
+.skeleton-task-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.skeleton-task-main .sk-row {
+  display: flex;
+  gap: 8px;
+}
+@media (max-width: 760px) {
+  .skeleton-task {
+    grid-template-columns: 1fr;
+  }
+}
 
 /* --- empty states --- */
 .empty-state {

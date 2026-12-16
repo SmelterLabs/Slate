@@ -448,11 +448,16 @@ export interface Tag {
   item_count?: number | null;
 }
 
+export type FeatureKey = 'decide' | 'later' | 'reference_lists' | 'also_show' | 'favorites' | 'kiosk';
+export type FeatureFlags = Partial<Record<FeatureKey, boolean>>;
+
 /** Board looks that follow the account to every device (PATCH /me/prefs). */
 export interface Prefs {
   theme?: 'auto' | 'light' | 'dark';
   /** Classic, or Quiet glass. Absent is Classic. */
   style?: 'classic' | 'glass';
+  /** Progressive-disclosure toggles for optional power workflows. */
+  features?: FeatureFlags;
   /** Per view key: column key -> folded (true) or open (false), where the viewer flipped it. */
   collapsed?: Record<string, Record<string, boolean>>;
   /** Task ids most recently opened from the command palette, newest first. */

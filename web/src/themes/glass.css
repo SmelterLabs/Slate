@@ -93,7 +93,7 @@
   background: var(--glass-wash-hover);
 }
 /* Surfaces that painted the page colour let the lit page through instead. */
-:root[data-style='glass'] :is(.favbar, .chat-view, .search-box, .tb-view-search, .token-screen) {
+:root[data-style='glass'] :is(.favbar, .page-search-row, .chat-view, .search-box, .tb-view-search, .token-screen) {
   background: transparent;
 }
 
@@ -221,7 +221,7 @@
   backdrop-filter: var(--g-frost);
   border: 0;
 }
-:root[data-style='glass'] :is(.topbar, .favbar) {
+:root[data-style='glass'] :is(.topbar, .favbar, .page-search-row) {
   border-bottom: 0;
 }
 :root[data-style='glass'] :is(.nav-item, .nav-list, .nav-doc, .nav-chat) {
@@ -286,12 +286,12 @@
   background: var(--glass-card-hover);
   box-shadow: var(--g-pane);
 }
-/* A section's colour still washes its cards and rows (board.css --tint), over the glass pane. */
+/* A section's colour still washes its cards and rows (6% rest / 7% hover), over the glass pane. */
 :root[data-style='glass'] :is(.card.cu, .row).section-tint {
-  background: var(--tint);
+  background: color-mix(in srgb, var(--section-color) 6%, var(--glass-card));
 }
 :root[data-style='glass'] :is(.card.cu, .row).section-tint:hover {
-  background: color-mix(in srgb, var(--section-color) 17%, var(--glass-card-hover));
+  background: color-mix(in srgb, var(--section-color) 7%, var(--glass-card-hover));
 }
 :root[data-style='glass'] :is(.row.selected, .card.cu.selected) {
   background: var(--glass-selected);

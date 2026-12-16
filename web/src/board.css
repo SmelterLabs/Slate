@@ -10,7 +10,6 @@
   flex-direction: column;
   min-height: 0;
 }
-.main > .page-search-row,
 .main > .banner {
   flex: none;
 }
@@ -1331,16 +1330,23 @@
 }
 
 /* --- section colour: worn on cards and list rows when a section has one --- */
-/* A flat, translucent wash of the card's section colour across the whole card; the 3px priority
-   and overdue left borders are opaque, so they stay crisp. */
+/* A flat, subtle translucent wash (6% rest / 7% hover) so every colour preset stays WCAG AA
+   readable with --text and --muted; the 3px priority and overdue left borders stay crisp. */
 .card.cu.section-tint,
 .row.section-tint {
-  --tint: color-mix(in srgb, var(--section-color) 13%, var(--card));
+  --tint: color-mix(in srgb, var(--section-color) 6%, var(--card));
   background-color: var(--tint);
 }
 .card.cu.section-tint:hover,
 .row.section-tint:hover {
-  background-color: color-mix(in srgb, var(--section-color) 17%, var(--card-hover));
+  background-color: color-mix(in srgb, var(--section-color) 7%, var(--card));
+}
+.card-status-slot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
 }
 .card.cu.section-tint:not(.closed) .card-tools {
   background: var(--tint);

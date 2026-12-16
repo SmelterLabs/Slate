@@ -33,6 +33,8 @@ TOKEN_RE = re.compile(r"^slate_([0-9A-Za-z]{12})_([A-Za-z0-9_-]{20,})$")
 THEMES = ("auto", "light", "dark")
 # How the board is drawn: Classic, or Quiet glass. Absent is Classic.
 STYLES = ("classic", "glass")
+# Optional power features controlled by progressive disclosure in Settings → Appearance.
+FEATURE_KEYS = ("decide", "later", "reference_lists", "also_show", "favorites", "kiosk")
 # Inbox reasons a person can choose to get as phone/desktop notifications (service/push.py).
 PUSH_REASONS = (
     "mention",
@@ -652,6 +654,12 @@ def _validate_prefs(prefs: dict[str, Any]) -> None:
         or not 0 <= sweep_weekday <= 6
     ):
         raise Invalid("sweep_weekday must be 0 (Monday) to 6 (Sunday)")
+    features = prefs.get("features")
+    if features is not None and not (
+        isinstance(features, dict)
+        and all(k in FEATURE_KEYS and isinstance(v, bool) for k, v in features.items())
+    ):
+        raise Invalid(f"features must map {', '.join(FEATURE_KEYS)} to true or false")
     if len(json.dumps(prefs)) > PREFS_MAX_BYTES:
         raise Invalid(f"prefs are limited to {PREFS_MAX_BYTES} bytes")
 

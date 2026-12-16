@@ -221,3 +221,62 @@ describe('touch (hover: none) immediate CardMenu arming', () => {
   });
 });
 
+describe('prioritized card status slot', () => {
+  const renderCard = (over: Partial<ReturnType<typeof item>>) => {
+    const target = document.createElement('div');
+    const app = mount(Card, { target, props: { item: item(over), config: defaultConfig({ kind: 'list', id: 'L1' }) } });
+    return { target, done: () => unmount(app) };
+  };
+
+  it('prioritizes Needs you/Ask over Agent, Parked, and StandingLine', async () => {
+    const { target, done } = renderCard({
+      waiting_on_account_id: 'me',
+      open_asks: ['me'],
+      agent: { state: 'working', note: 'Running', at: '2026-10-29T11:00:00Z', by: 'A1' },
+      parked_until: '2026-11-10',
+      parked_note: 'vendor',
+      standing: { line: 'Standing text', by_id: 'A1', at: '2026-10-29T11:00:00Z', move_id: 'me' },
+    });
+    const slot = target.querySelector('[data-status-slot]');
+    expect(slot?.getAttribute('data-status-slot')).toBe('needs');
+    expect(slot?.querySelector('[data-asks="1"]')).not.toBeNull();
+    expect(target.querySelector('.card-agent')).toBeNull();
+    expect(target.querySelector('[data-parked]')).toBeNull();
+    expect(target.querySelector('.card-standing')).toBeNull();
+    await done();
+  });
+
+  it('prioritizes Agent over Parked and StandingLine when nothing needs the viewer', async () => {
+    const { target, done } = renderCard({
+      agent: { state: 'working', note: 'Drafting', at: '2026-10-29T11:00:00Z', by: 'A1' },
+      parked_until: '2026-11-10',
+      parked_note: 'vendor',
+      standing: { line: 'Standing text', by_id: 'A1', at: '2026-10-29T11:00:00Z', move_id: 'A1' },
+    });
+    const slot = target.querySelector('[data-status-slot]');
+    expect(slot?.getAttribute('data-status-slot')).toBe('agent');
+    expect(slot?.querySelector('.card-agent')).not.toBeNull();
+    expect(target.querySelector('[data-parked]')).toBeNull();
+    expect(target.querySelector('.card-standing')).toBeNull();
+    await done();
+  });
+
+  it('prioritizes Parked over StandingLine and falls back to StandingLine alone', async () => {
+    const parked = renderCard({
+      parked_until: '2026-11-10',
+      parked_note: 'vendor',
+      standing: { line: 'Standing text', by_id: 'A1', at: '2026-10-29T11:00:00Z', move_id: null },
+    });
+    expect(parked.target.querySelector('[data-status-slot]')?.getAttribute('data-status-slot')).toBe('parked');
+    expect(parked.target.querySelector('.card-standing')).toBeNull();
+    await parked.done();
+
+    const standingOnly = renderCard({
+      standing: { line: 'Ready for review', by_id: 'A1', at: '2026-10-29T11:00:00Z', move_id: null },
+    });
+    expect(standingOnly.target.querySelector('[data-status-slot]')?.getAttribute('data-status-slot')).toBe('standing');
+    expect(standingOnly.target.querySelector('.card-standing')).not.toBeNull();
+    await standingOnly.done();
+  });
+});
+

@@ -178,4 +178,36 @@ describe('QuickAddBar list note help and AI routing', () => {
     await unmount(app);
     target.remove();
   });
+
+  it('collapses to a compact + Task trigger on phone viewports and opens the quick-add sheet', async () => {
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn(() => ({
+        matches: true,
+        media: '(max-width: 760px)',
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    );
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(QuickAddBar, { target, props: { scope: { kind: 'list', id: 'L1' }, viewKey: 'list:L1' } });
+    try {
+      const trigger = target.querySelector<HTMLButtonElement>('#quick-add-trigger');
+      expect(trigger).not.toBeNull();
+      expect(trigger?.textContent).toContain('Task');
+      expect(target.querySelector('#quick-add')).toBeNull();
+
+      trigger!.click();
+      flushSync();
+
+      const sheet = target.querySelector<HTMLElement>('[role="dialog"][aria-label="Add task"]');
+      expect(sheet).not.toBeNull();
+      expect(sheet?.querySelector('#quick-add')).not.toBeNull();
+    } finally {
+      await unmount(app);
+      target.remove();
+      vi.unstubAllGlobals();
+    }
+  });
 });

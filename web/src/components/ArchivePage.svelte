@@ -12,6 +12,7 @@
   import type { Item } from '../lib/types';
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
+  import Skeleton from './Skeleton.svelte';
   import { LEAVES } from '../lib/words';
 
   type Tab = 'done' | 'archived' | 'lists' | 'trash';
@@ -232,7 +233,7 @@
       {/if}
     </div>
     {#if rows === null}
-      <p class="muted pad-row">Loading…</p>
+      <Skeleton variant="rows" />
     {:else if !shown.length}
       <EmptyState
         icon={tab === 'trash' ? 'trash' : tab === 'done' ? 'check' : 'archive'}

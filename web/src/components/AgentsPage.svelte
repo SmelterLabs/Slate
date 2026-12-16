@@ -17,6 +17,7 @@
   import { waitingOn } from '../lib/words';
   import type { AgentEntry, SlateEvent } from '../lib/types';
   import Icon from './Icon.svelte';
+  import Skeleton from './Skeleton.svelte';
   import AgentManage from './agents/AgentManage.svelte';
   import AgentWake from './agents/AgentWake.svelte';
   import AgentConnections from './agents/AgentConnections.svelte';
@@ -148,7 +149,7 @@
   {#if agents.error && !agents.loaded}
     <p class="muted pad">Could not load agents: {agents.error}</p>
   {:else if !agents.loaded}
-    <p class="muted pad">Loading…</p>
+    <Skeleton variant="cards" />
   {:else}
     <div class="ag-body">
       <div class="roster">
@@ -267,7 +268,7 @@
       <section class="next-up" aria-label="Next up" data-next-up>
         <h2>Next up <span class="muted">· the next 24 h</span></h2>
         {#if plan === null}
-          <p class="muted">Loading…</p>
+          <Skeleton variant="rows" rows={4} />
         {:else if !upcoming.length}
           <p class="muted">Nothing is due to run for any agent in the next day.</p>
         {:else}
