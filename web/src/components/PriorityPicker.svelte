@@ -46,7 +46,7 @@
       {current ?? emptyLabel}
     </button>
     {#if open}
-      <ul class="menu prio-list" role="listbox" aria-label="Priorities" use:popover={{ close: () => (open = false), trigger, root }}>
+      <ul class="prio-list" role="listbox" aria-label="Priorities" use:popover={{ close: () => (open = false), trigger, root }}>
         {#each PRIORITIES as p (p)}
           <li role="option" aria-selected={p === value}>
             <button onclick={() => pick(p)}>
@@ -66,6 +66,10 @@
 <style>
   .prio {
     position: relative;
+    /* Override board.css's global `.prio { opacity: 0.85 }` for card pills; opacity < 1 creates a
+       stacking context and backdrop root that traps `.prio-list` behind the description and strips
+       its backdrop-filter. */
+    opacity: 1;
   }
   .value {
     display: inline-flex;

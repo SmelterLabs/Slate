@@ -236,6 +236,9 @@
     display: flex;
     align-items: center;
     gap: 4px;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
     padding: 0 4px 0 8px;
     border: 1px solid var(--line);
     border-radius: 6px;
@@ -251,7 +254,8 @@
     flex: none;
   }
   .time-input {
-    flex: 1 1 90px;
+    flex: 1 1 0;
+    width: 0;
     min-width: 0;
     border: 0;
     padding: 4px 2px;
