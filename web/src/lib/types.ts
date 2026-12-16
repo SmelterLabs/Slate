@@ -150,6 +150,14 @@ export interface AuditPage {
   has_more: boolean;
 }
 
+export interface ChatSource {
+  channel: string;
+  channel_name: string;
+  thread_id: string;
+  message_id: string;
+  url: string;
+}
+
 export interface TaskSource {
   kind: 'doc' | 'chat';
   doc_id?: string | null;
@@ -169,6 +177,7 @@ export interface Item {
   title: string;
   body_md: string;
   source?: TaskSource | null;
+  source_chat?: ChatSource | null;
   status: Status | null;
   priority: Priority | null;
   start_at: string | null;

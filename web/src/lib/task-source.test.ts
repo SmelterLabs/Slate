@@ -94,6 +94,63 @@ describe('extractTaskSources', () => {
       },
     ]);
   });
+
+  it('extracts chat origin from server source_chat even when description link is removed', () => {
+    const fromServer = extractTaskSources(
+      {
+        body_md: 'Edited description with no chat link',
+        source_chat: {
+          channel: 'list:L1',
+          channel_name: 'Todo',
+          thread_id: 'M42',
+          message_id: 'M43',
+          url: '/#/chat/list:L1?thread=M42&message=M43',
+        },
+      },
+      { docsById, channels },
+    );
+    expect(fromServer).toEqual([
+      {
+        kind: 'chat',
+        label: '#Todo · thread',
+        href: '#/chat/list:L1?thread=M42',
+        channel: 'list:L1',
+        threadId: 'M42',
+      },
+    ]);
+
+    // Deduplicates when body_md also carries the generated chat link.
+    const deduped = extractTaskSources(
+      {
+        body_md: '> Check this\n\nFrom [#Todo chat](/#/chat/list:L1?thread=M42&message=M43), posted by alex.',
+        source_chat: {
+          channel: 'list:L1',
+          channel_name: 'Todo',
+          thread_id: 'M42',
+          message_id: 'M43',
+          url: '/#/chat/list:L1?thread=M42&message=M43',
+        },
+      },
+      { docsById, channels },
+    );
+    expect(deduped).toHaveLength(1);
+
+    // Omits inaccessible channels.
+    const hidden = extractTaskSources(
+      {
+        body_md: 'No link',
+        source_chat: {
+          channel: 'section:PrivateSec',
+          channel_name: 'Private',
+          thread_id: 'M1',
+          message_id: 'M1',
+          url: '/#/chat/section:PrivateSec?thread=M1&message=M1',
+        },
+      },
+      { docsById, channels },
+    );
+    expect(hidden).toEqual([]);
+  });
 });
 
 describe('chat markdown ref token', () => {

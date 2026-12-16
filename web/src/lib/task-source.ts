@@ -35,7 +35,7 @@ function docHref(id: string, quote?: string | null): string {
 }
 
 export function extractTaskSources(
-  item: Pick<Item, 'body_md' | 'source'>,
+  item: Pick<Item, 'body_md' | 'source' | 'source_chat'>,
   ctx: TaskSourceContext,
 ): TaskSourceLink[] {
   const out: TaskSourceLink[] = [];
@@ -78,6 +78,12 @@ export function extractTaskSources(
     addDoc(item.source.doc_id, item.source.quote);
   } else if (item.source?.kind === 'chat' && item.source.channel) {
     addChat(item.source.channel, item.source.thread_id ?? item.source.message_id ?? null);
+  }
+  if (item.source_chat?.channel) {
+    addChat(
+      item.source_chat.channel,
+      item.source_chat.thread_id ?? item.source_chat.message_id ?? null,
+    );
   }
 
   // 2. Access-filtered docs embedding this task (`GET /docs?embeds=<id>`)

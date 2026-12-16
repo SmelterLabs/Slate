@@ -1134,11 +1134,7 @@ def _scrubbed(value: Any, ids: frozenset[str], handles: frozenset[str]) -> Any:
             and not (isinstance(v, dict) and (v.get("id") in ids or v.get("account_id") in ids))
         ]
     if isinstance(value, dict):
-        return {
-            k: _scrubbed(v, ids, handles)
-            for k, v in value.items()
-            if not (isinstance(k, str) and (k in ids or k in handles))
-        }
+        return {k: _scrubbed(v, ids, handles) for k, v in value.items()}
     return value
 
 
@@ -1797,27 +1793,40 @@ def _escalation_source(session: Session, after: Any) -> Event | None:
     )
 
 
-def _scrub_mention_excerpt(
-    type_: str, after: Any, handles: frozenset[str]
-) -> Any:
-    """When a mixed `doc.mentioned` / `doc.mentioned_agent` event carried a workspace agent's
-    handle in its top-level `excerpt`, replace it with the first remaining visible handle's
-    excerpt so a guest never sees the hidden handle."""
+def _scrub_mention_excerpt(type_: str, after: Any, handles: frozenset[str]) -> Any:
+    """Drop hidden workspace-agent entries from the per-handle `excerpts` / `anchors` maps of
+    `doc.mentioned` / `doc.mentioned_agent` events, and replace the top-level `excerpt` when it
+    carried a hidden handle so a guest never sees a workspace agent."""
     if (
         type_ not in ("doc.mentioned", "doc.mentioned_agent")
         or not handles
         or not isinstance(after, dict)
     ):
         return after
-    excerpt = after.get("excerpt")
-    if not isinstance(excerpt, str):
-        return after
-    low = excerpt.lower()
-    if any(f"@{h.lower()}" in low for h in handles):
-        excerpts = after.get("excerpts")
-        replacement = next(iter(excerpts.values()), "") if isinstance(excerpts, dict) else ""
-        return {**after, "excerpt": replacement}
-    return after
+    low_handles = {h.lower() for h in handles}
+    out = dict(after)
+    changed = False
+    for key in ("excerpts", "anchors"):
+        mapping = out.get(key)
+        if isinstance(mapping, dict):
+            filtered = {
+                k: v
+                for k, v in mapping.items()
+                if not (isinstance(k, str) and k.lower() in low_handles)
+            }
+            if len(filtered) != len(mapping):
+                out[key] = filtered
+                changed = True
+    excerpt = out.get("excerpt")
+    if isinstance(excerpt, str):
+        low = excerpt.lower()
+        if any(f"@{h}" in low for h in low_handles):
+            excerpts = out.get("excerpts")
+            out["excerpt"] = (
+                next(iter(excerpts.values()), "") if isinstance(excerpts, dict) else ""
+            )
+            changed = True
+    return out if changed else after
 
 
 def event_snapshots(session: Session | None, ev: Event) -> tuple[Any, Any]:

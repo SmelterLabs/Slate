@@ -1587,3 +1587,98 @@ def test_guest_docs_files_drawers_and_chat_hardening(client, alex, db, world):
     assert mixed is not None
     assert _leaks(str(mixed), agent) == []
     assert mixed["after"]["excerpt"] == "@guest visible"
+    assert set(mixed["after"]["excerpts"]) == {"guest"}
+
+
+def test_guest_scrub_preserves_fields_matching_workspace_agent_handles(client, alex, db, world):
+    """A workspace agent whose handle equals a payload field name (e.g. `reactions`, `status`,
+    `title`) must never strip those fields from guest views or crash chat with KeyError, while
+    still stripping the hidden handle from per-handle `excerpts`/`anchors` maps."""
+    gh = world["guests"]["guest"]
+    alex_id = _ok(client.get(f"{API}/me", headers=alex))["account"]["id"]
+    key = world["ids"]["key"][0]
+    card_id = world["ids"]["item_id"][0]
+    _, shared_page_id, _ = world["ids"]["doc_id"]
+
+    reactions_agent, reactions_hdrs = _account(client, alex, "reactions", "agent", "member")
+    status_agent, _ = _account(client, alex, "status", "agent", "member")
+    title_agent, _ = _account(client, alex, "title", "agent", "member")
+    (sec_id,) = world["ids"]["section_id"]
+    _ok(
+        client.put(
+            f"{API}/shares",
+            json={
+                "account_id": reactions_agent["id"],
+                "scope_kind": "section",
+                "scope_id": sec_id,
+                "level": "edit",
+            },
+            headers=alex,
+        )
+    )
+
+    # Workspace agent `@reactions` reacts to a guest-visible chat message.
+    msg_id = world["ids"]["message_id"][0]
+    _ok(
+        client.post(
+            f"{API}/messages/{msg_id}/reactions",
+            json={"emoji": "👀"},
+            headers=reactions_hdrs,
+        )
+    )
+
+    # Guest opening chat must succeed (200), keep the `reactions` field, and hide the agent.
+    msgs_r = client.get(f"{API}/channels/{key}/messages", headers=gh)
+    assert msgs_r.status_code == 200, msgs_r.text
+    msgs = msgs_r.json()
+    q_msg = next(m for m in msgs if m["id"] == msg_id)
+    assert "reactions" in q_msg and q_msg["reactions"] == []
+    assert reactions_agent["id"] not in str(msgs)
+
+    # Guest reading items and docs must keep `status` and `title` fields intact.
+    item = _ok(client.get(f"{API}/items/{card_id}", headers=gh))
+    assert "title" in item and item["title"]
+    assert "status" in item
+    doc = _ok(client.get(f"{API}/docs/{shared_page_id}", headers=gh))
+    assert "title" in doc and doc["title"]
+
+    # Mixed `doc.mentioned` event still strips hidden handles from `excerpts` and `anchors`
+    # while preserving top-level fields (`title`, etc.) and visible handles' entries.
+    guest_acct = _ok(client.get(f"{API}/me", headers=gh))["account"]
+    gate = access.EventGate(guest_acct["id"])
+    gate.load(db)
+    mixed = gate.project(
+        db,
+        {
+            "id": "ev-doc-mention-field-collision",
+            "type": "doc.mentioned",
+            "subject_id": shared_page_id,
+            "actor_id": alex_id,
+            "after": {
+                "doc_id": shared_page_id,
+                "title": "Shared Plan",
+                "mentions": ["title", "status", "guest"],
+                "excerpt": "@title check this",
+                "excerpts": {
+                    "title": "@title check this",
+                    "status": "@status check this",
+                    "guest": "@guest please review",
+                },
+                "anchors": {
+                    "title": {"heading": "H1", "excerpt": "@title check this"},
+                    "status": {"heading": "H1", "excerpt": "@status check this"},
+                    "guest": {"heading": "H2", "excerpt": "@guest please review"},
+                },
+            },
+        },
+    )
+    assert mixed is not None
+    assert mixed["after"]["title"] == "Shared Plan"
+    assert mixed["after"]["mentions"] == ["guest"]
+    assert mixed["after"]["excerpt"] == "@guest please review"
+    assert mixed["after"]["excerpts"] == {"guest": "@guest please review"}
+    assert mixed["after"]["anchors"] == {
+        "guest": {"heading": "H2", "excerpt": "@guest please review"}
+    }
+    for hidden in (reactions_agent, status_agent, title_agent):
+        assert hidden["id"] not in str(mixed)
