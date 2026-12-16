@@ -20,8 +20,8 @@ One look across every screen, ClickUp-style, with a violet brand.
   and a raw colour is one it cannot reach. A label on `--accent-fill` uses `--on-accent-fill`
   (white in Classic, dark on Quiet glass's softer dark-scheme violet). Base type is 14 px.
 - **`web/src/design.css`** holds the tokens and what spans components. `main.ts` imports the
-  global sheets in this order: `app.css`, `board.css`, `subtasks.css`, `design.css`, `work.css`,
-  `docs.css`, `chat.css`, `members.css`, then the bundled Inter and the three Quiet glass sheets
+  global sheets in this order: `design.css`, `app.css`, `board.css`, `subtasks.css`, `work.css`,
+  `docs.css`, `chat.css`, `members.css`, then the bundled Inter (`@fontsource-variable/inter`) and the three Quiet glass sheets
   (`themes/glass.css`, `glass-dark.css`, `glass-light.css`). Custom properties resolve at use, so
   the order matters only for a class two sheets style (see "One class name" below). `design.css`
   covers focus and selection, scrollbars, hover and press feedback, menu and window
@@ -123,7 +123,7 @@ touched by it: every Quiet glass rule is scoped to `<html data-style="glass">`.
   `/me` and from each `account.prefs_changed` event. localStorage `slate.style` only serves the
   first paint.
 - **Shape and colour are split.** `web/src/themes/glass.css` holds the shape: radii, the pane edge,
-  ghost buttons, rounded rows, cursor-only text focus, which things are frosted. It contains no
+  ghost buttons, rounded rows, visible keyboard focus rings (2 px accent outline on buttons and selects, inset accent ring on text fields and wrappers), which things are frosted. It contains no
   colour. `themes/glass-dark.css` and `themes/glass-light.css` are palettes only, each keyed on
   `[data-style='glass'][data-scheme=…]`. A palette fills the fixed set of roles the shape reads
   (`--glass-ambient` the page's glow, `--glass-wash`/`-hover`/`-active`, `--glass-bar`/`-hover`
@@ -155,7 +155,7 @@ touched by it: every Quiet glass rule is scoped to `<html data-style="glass">`.
   `--tag` on the pill (`TagPill.svelte`, `Card.svelte`) because the pill's inline style would
   otherwise win. A section colour still washes its cards (`--tint`, re-applied over the pane).
 - **Type and icons**: Inter is bundled (`@fontsource-variable/inter`, the `Inter Variable` family,
-  which Classic never names, so Classic's font is unchanged); icons draw at a 1.6 stroke.
+  used by both Classic and Quiet glass with `cv11`/`ss01`); icons draw at a 1.6 stroke.
 - **Gotchas.** A new component that draws a bordered box or a coloured edge looks Classic inside
   Quiet glass until it is added to the matching list in `glass.css`. `backdrop-filter` makes an
   element the containing block of its `position: fixed` children, so a pop-up inside a frosted

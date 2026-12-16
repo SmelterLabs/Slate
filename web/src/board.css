@@ -352,17 +352,6 @@
 .card.cu.subtask .card-select {
   left: -4px;
 }
-/* Touch screens get a 44px box: sit it statically at the top of the card so it never clips or covers the title. */
-@media (pointer: coarse) {
-  .card-select,
-  .card.cu.subtask .card-select {
-    position: static;
-    align-self: flex-start;
-    padding: 0;
-    background: transparent;
-    box-shadow: none;
-  }
-}
 .card.cu:hover .card-tools,
 .card.cu:focus-within .card-tools,
 .card.cu.menu-open .card-tools,
@@ -1381,21 +1370,12 @@ input[type='checkbox'][role='switch']:checked::after {
   font-weight: 600;
 }
 
-/* --- touch / no-hover: static footer action strip and always-visible column tools --- */
+/* --- touch / no-hover: compact always-visible card & column tools (Copy ID lives in CardMenu / TaskModal) --- */
 @media (hover: none) {
   .col-tools {
     opacity: 1;
   }
-  .card-actions {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    margin-top: 4px;
-    padding-top: 6px;
-    border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
-  }
   .card-tools {
-    position: static;
     opacity: 1;
     pointer-events: auto;
     box-shadow: none;
@@ -1410,16 +1390,15 @@ input[type='checkbox'][role='switch']:checked::after {
     display: inline-block;
   }
   .card-copy {
-    position: static;
-    margin-left: auto;
-    opacity: 1;
-    pointer-events: auto;
+    display: none;
   }
   .card.cu .card-title,
-  .card.cu .card-parent,
+  .card.cu .card-parent {
+    padding-right: 60px;
+  }
   .card.cu:has(.card-run) .card-title,
   .card.cu:has(.card-run) .card-parent {
-    padding-right: 4px;
+    padding-right: 88px;
   }
   .card.cu .pills:has(> *)::after {
     display: none;
@@ -1427,25 +1406,24 @@ input[type='checkbox'][role='switch']:checked::after {
   .card.cu:not(:has(.pills > *)) {
     min-height: 0;
   }
-  .card-dot {
-    top: 10px;
-    bottom: auto;
-    right: 10px;
-  }
-  .card-dot.dot-agent {
-    top: 11px;
-    bottom: auto;
-    right: 11px;
-  }
 }
 
 @media (pointer: coarse) {
-  /* Explicit 44x44px touch targets for 1:1 visual-to-hit-area alignment. */
-  .card-tools .check,
+  /* Keep .check visually 22px (its ::after expands the hit target to 44x44px in app.css). */
+  .card-tools .check {
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    min-height: 22px;
+    border-radius: 50%;
+    color: var(--muted);
+  }
+  .card-tools .check.done {
+    color: var(--on-bright);
+  }
   .card-tools .card-run,
   .card-more,
   .card-tools .dd-btn.icon,
-  .card-copy,
   .col-tools .icon,
   .col-tools .dd-btn.icon {
     width: 44px;
@@ -1453,13 +1431,6 @@ input[type='checkbox'][role='switch']:checked::after {
     min-width: 44px;
     min-height: 44px;
     border-radius: var(--radius);
-  }
-  .card-tools .check {
-    border-radius: 50%;
-    color: var(--muted);
-  }
-  .card-tools .check.done {
-    color: var(--on-bright);
   }
   .col-add-btn {
     min-height: 44px;
