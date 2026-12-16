@@ -245,6 +245,9 @@ def like_pattern(q: str) -> str:
 MAX_QUERY = 200  # characters a text search may look for
 _FTS_TOKEN_RE = re.compile(r"[^\W_]+", flags=re.UNICODE)
 _PLAIN_WORD_RE = re.compile(r"^[^\W_]+$", flags=re.UNICODE)
+# CJK scripts (Hiragana, Katakana, Han, Hangul) are indexed as unbroken runs by unicode61, so
+# substring queries inside them bypass FTS5 and use `contains_all` directly.
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]")
 
 
 def _check_query_length(q: str) -> None:
@@ -261,15 +264,27 @@ def contains(column: ColumnElement, q: str) -> ColumnElement[bool]:
     return func.ulower(column).like(like_pattern(q), escape="\\")
 
 
+def contains_all(columns: Sequence[ColumnElement], q: str) -> ColumnElement[bool]:
+    """Match rows where every whitespace-separated term in `q` appears in at least one of
+    `columns` (Unicode case-insensitive substring match; `%` and `_` stay literal)."""
+    _check_query_length(q)
+    terms = q.split() or [q]
+    clauses = [or_(*(contains(col, term) for col in columns)) for term in terms]
+    return and_(*clauses) if len(clauses) > 1 else clauses[0]
+
+
 def fts_query(q: str, *, column: str | None = None) -> str | None:
     """Build a safe SQLite FTS5 `MATCH` expression from user text `q`.
 
     Every Unicode word token is double-quoted with a prefix wildcard (`"word"*`) and combined
     with FTS5's implicit AND, so `northstar invoice` matches `Invoice for Northstar` in any word
     order without allowing FTS5 operator injection. Returns `None` when `q` contains no indexable
-    tokens (e.g. `%` or `_`), in which case callers fall back to `contains()`.
+    tokens (e.g. `%` or `_`) or contains CJK characters (which `unicode61` does not segment), in
+    which case callers fall back to `contains_all()`.
     """
     _check_query_length(q)
+    if _CJK_RE.search(q):
+        return None
     tokens = _FTS_TOKEN_RE.findall(q)
     if not tokens:
         return None
@@ -293,23 +308,19 @@ def fts_match(
     fts_column: str | None = None,
 ) -> ColumnElement[bool]:
     """Match `base_table` rows against `q` using SQLite FTS5 (`fts_table`), falling back to
-    `contains()` for punctuation-only queries and verifying any literal punctuation terms."""
+    `contains_all()` for punctuation-only or CJK queries and verifying literal punctuation terms."""
     expr = fts_query(q, column=fts_column)
-    clauses: list[ColumnElement[bool]] = []
-    if expr is not None:
-        param = bindparam("fts_q", value=expr, unique=True)
-        sub = (
-            select(literal_column("rowid"))
-            .select_from(text(fts_table))
-            .where(text(f"{fts_table} MATCH :fts_q").bindparams(param))
-        )
-        clauses.append(literal_column(f"{base_table}.rowid").in_(sub))
-        for term in punctuation_terms(q):
-            clauses.append(or_(*(contains(col, term) for col in columns)))
-    else:
-        terms = q.split() or [q]
-        for term in terms:
-            clauses.append(or_(*(contains(col, term) for col in columns)))
+    if expr is None:
+        return contains_all(columns, q)
+    param = bindparam("fts_q", value=expr, unique=True)
+    sub = (
+        select(literal_column("rowid"))
+        .select_from(text(fts_table))
+        .where(text(f"{fts_table} MATCH :fts_q").bindparams(param))
+    )
+    clauses: list[ColumnElement[bool]] = [literal_column(f"{base_table}.rowid").in_(sub)]
+    for term in punctuation_terms(q):
+        clauses.append(or_(*(contains(col, term) for col in columns)))
     return and_(*clauses) if len(clauses) > 1 else clauses[0]
 
 

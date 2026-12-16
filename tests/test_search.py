@@ -522,3 +522,39 @@ def test_fts5_operator_injection_and_sync_on_update_and_delete(client, alex, tod
     assert [h["id"] for h in _search(client, alex, "quasar")] == [item["id"]]
     client.delete(f"{API}/comments/{c['id']}", headers=alex)
     assert _search(client, alex, "quasar") == []
+
+
+def test_substring_fallback_and_cjk_search(client, alex, todo):
+    # Mid-word substring falls back to contains_all when FTS5 prefix matching returns no hits.
+    task = _item(client, alex, todo["id"], "Dashboard redesign")
+    comment_task = _item(client, alex, todo["id"], "Quarterly review")
+    client.post(
+        f"{API}/items/{comment_task['id']}/comments",
+        json={"body_md": "Updated the scoreboard metrics"},
+        headers=alex,
+    )
+    page = _doc(client, alex, title="Analytics", body_md="See the main dashboard layout")
+    msg = _say(client, alex, f"list:{todo['id']}", "Check the leaderboard today")
+
+    hits = _search(client, alex, "board")
+    assert {h["id"] for h in hits} == {task["id"], comment_task["id"], page["id"], msg["id"]}
+    assert [
+        i["id"] for i in client.get(f"{API}/items", params={"q": "board"}, headers=alex).json()
+    ] == [task["id"]]
+    docs_resp = client.get(f"{API}/docs", params={"q": "board"}, headers=alex).json()
+    docs_rows = docs_resp["docs"] if isinstance(docs_resp, dict) else docs_resp
+    assert [d["id"] for d in docs_rows] == [page["id"]]
+
+    # CJK substrings inside unbroken runs bypass unicode61 tokenization and match everywhere.
+    cjk_task = _item(client, alex, todo["id"], "新製品計画書の作成")
+    cjk_doc = _doc(client, alex, title="資料", body_md="来月の新製品計画書を確認")
+    cjk_msg = _say(client, alex, f"list:{todo['id']}", "新製品計画書を共有しました")
+
+    cjk_hits = _search(client, alex, "計画")
+    assert {h["id"] for h in cjk_hits} == {cjk_task["id"], cjk_doc["id"], cjk_msg["id"]}
+    assert [
+        i["id"] for i in client.get(f"{API}/items", params={"q": "計画"}, headers=alex).json()
+    ] == [cjk_task["id"]]
+    cjk_docs = client.get(f"{API}/docs", params={"q": "計画"}, headers=alex).json()
+    cjk_doc_rows = cjk_docs["docs"] if isinstance(cjk_docs, dict) else cjk_docs
+    assert [d["id"] for d in cjk_doc_rows] == [cjk_doc["id"]]

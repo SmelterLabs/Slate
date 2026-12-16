@@ -523,6 +523,11 @@ export function matchRule(item: Item, rule: FilterRule, ctx: Ctx, today: string)
       const ids = strs.map((s) => accountIdOf(s, ctx));
       return !!item.waiting_on_account_id && ids.includes(item.waiting_on_account_id);
     }
+    case 'created_by': {
+      const ids = strs.map((s) => accountIdOf(s, ctx));
+      const hit = !!item.created_by && ids.includes(item.created_by);
+      return rule.cmp === 'is_not' ? !hit : hit;
+    }
     case 'created':
     case 'updated': {
       const at = rule.field === 'created' ? item.created_at : item.updated_at;

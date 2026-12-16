@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from slate.models import FTS_INDEXES, TRIGGERS, fts_trigger_ddl
+from slate.models import FTS_INDEXES, TRIGGERS, ensure_fts_sync, fts_trigger_ddl
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -102,6 +102,86 @@ def test_upgrade_backfills_fts5_and_updates_agenda(tmp_path):
         assert len(cfg["filter"]["rules"]) == 3
     down = _alembic(db, "downgrade", "7c1e5a2b9d40")
     assert down.returncode == 0, down.stderr
+
+
+def test_ensure_fts_sync_recovers_after_batch_table_rebuild(tmp_path):
+    """A SQLite batch alter drops a table's triggers and reassigns implicit rowids;
+    `ensure_fts_sync` (run by `alembic/env.py` after migrations) restores triggers and rebuilds."""
+    from sqlalchemy import create_engine
+
+    db = tmp_path / "slate.db"
+    up = _alembic(db, "upgrade", "head")
+    assert up.returncode == 0, up.stderr
+
+    with sqlite3.connect(db) as conn:
+        _row(conn, "accounts", id="alex00000001", handle="alex", kind="person", role="owner")
+        _row(conn, "sections", id="sec000000001", slug="home", audience="personal")
+        _row(conn, "lists", id="lst000000001", section_id="sec000000001", slug="todo")
+        _row(
+            conn,
+            "items",
+            id="itm000000001",
+            list_id="lst000000001",
+            kind="task",
+            title="Transient item",
+            created_by="alex00000001",
+        )
+        _row(
+            conn,
+            "items",
+            id="itm000000002",
+            list_id="lst000000001",
+            kind="task",
+            title="Surviving lighthouse",
+            created_by="alex00000001",
+        )
+        # Delete rowid 1 so the surviving row has rowid 2 before the batch rebuild.
+        conn.execute("DELETE FROM items WHERE id = 'itm000000001'")
+        # Simulate render_as_batch recreating `items`: drops triggers and compacts rowids to 1.
+        create_sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='items'"
+        ).fetchone()[0]
+        conn.execute("PRAGMA foreign_keys=OFF")
+        conn.execute(
+            re.sub(
+                r'CREATE TABLE\s+"?items"?', "CREATE TABLE _alembic_tmp_items", create_sql, count=1
+            )
+        )
+        conn.execute("INSERT INTO _alembic_tmp_items SELECT * FROM items")
+        conn.execute("DROP TABLE items")
+        conn.execute("ALTER TABLE _alembic_tmp_items RENAME TO items")
+
+    eng = create_engine(f"sqlite:///{db}")
+    try:
+        with eng.begin() as conn:
+            assert ensure_fts_sync(conn) == ["items_fts"]
+            # Second pass is a no-op once triggers and rowids match.
+            assert ensure_fts_sync(conn) == []
+    finally:
+        eng.dispose()
+
+    with sqlite3.connect(db) as conn:
+        # Triggers restored and FTS index matches the compacted rowid.
+        conn.execute("INSERT INTO items_fts(items_fts) VALUES('integrity-check')")
+        matched = conn.execute(
+            "SELECT i.id FROM items i WHERE i.rowid IN "
+            "(SELECT rowid FROM items_fts WHERE items_fts MATCH '\"lighthouse\"*')"
+        ).fetchall()
+        assert matched == [("itm000000002",)]
+        # Subsequent inserts are synced by the restored triggers.
+        _row(
+            conn,
+            "items",
+            id="itm000000003",
+            list_id="lst000000001",
+            kind="task",
+            title="Fresh beacon",
+            created_by="alex00000001",
+        )
+        assert conn.execute(
+            "SELECT i.id FROM items i WHERE i.rowid IN "
+            "(SELECT rowid FROM items_fts WHERE items_fts MATCH '\"beacon\"*')"
+        ).fetchall() == [("itm000000003",)]
 
 
 def test_upgrade_wraps_existing_structured_asks(tmp_path):

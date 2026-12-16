@@ -12,7 +12,7 @@ from typing import Any
 from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.orm import Session, load_only, undefer
 
-from slate.db import contains, fts_match, text_matches_all
+from slate.db import contains, contains_all, fts_match, fts_query, text_matches_all
 from slate.ids import new_id
 from slate.models import (
     DOC_TITLE_MAX,
@@ -1174,7 +1174,16 @@ def list_docs(
         tagged = set(session.scalars(select(DocTag.doc_id).where(DocTag.tag_id == tag_row.id)))
         pool = [d for d in pool if d.id in tagged]
     if q or embeds:
-        stmt = select(Doc.id)
+        base = select(Doc.id)
+        if embeds:
+            base = base.where(
+                Doc.id.in_(
+                    select(DocLink.doc_id).where(
+                        DocLink.target_id == embeds, DocLink.target_kind.in_(("task", "doc"))
+                    )
+                )
+            )
+        stmt = base
         if q:
             # A file matches on its current revision's name and text, the ones a hit quotes.
             newest = (
@@ -1197,16 +1206,12 @@ def list_docs(
             stmt = stmt.where(
                 or_(fts_match("docs", "docs_fts", (Doc.title, Doc.body_md), q), Doc.id.in_(named))
             )
-        if embeds:
-            stmt = stmt.where(
-                Doc.id.in_(
-                    select(DocLink.doc_id).where(
-                        DocLink.target_id == embeds, DocLink.target_kind.in_(("task", "doc"))
-                    )
-                )
-            )
         hits = set(session.scalars(stmt))
-        pool = [d for d in pool if d.id in hits]
+        matched = [d for d in pool if d.id in hits]
+        if not matched and q and fts_query(q) is not None:
+            fb_hits = set(session.scalars(base.where(contains_all((Doc.title, Doc.body_md), q))))
+            matched = [d for d in pool if d.id in fb_hits]
+        pool = matched
     ordered = tree_order(pool)
     if q:
         ordered.sort(key=lambda d: 0 if text_matches_all(d.title, q) else 1)

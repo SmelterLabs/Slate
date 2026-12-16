@@ -422,18 +422,22 @@ names it, `#Todo`), `section` (section name when in one), `at`, `list_id` on tas
 - **Three queries backed by SQLite FTS5.** External-content FTS5 virtual tables (`items_fts`,
   `comments_fts`, `docs_fts`, `messages_fts`, `tokenize='unicode61'`) stay in sync via SQLite
   `AFTER INSERT/UPDATE/DELETE` triggers (`models.FTS_INDEXES`), with zero external services.
-  Tasks match exact card IDs (with or without `#`, including closed and archived cards), titles,
-  descriptions and comments (hiding workspace-agent comments from guests); docs match exact doc
-  IDs, titles, page text and extracted file text (`docs.list_docs(q=)` + `summaries`); chat
-  matches `messages.body_md` (deleted messages skipped). All three go through the session's read
-  criteria (`access.read_criteria`) and `access.scrub`, so a guest only finds what its shares
-  reach; `tests/test_search.py` checks it.
-- **Multi-word matching with literal punctuation** (`db.fts_match`, `db.fts_query`,
-  `db.contains`): every Unicode word token is quoted with a prefix wildcard (`"word"*`) and
-  ANDed in FTS5, so `northstar invoice` matches `Invoice for Northstar` in any word order without exposing
-  FTS5 operator syntax. Terms containing punctuation (`%`, `_`, `-`) are additionally verified
-  with `db.contains` (`ulower(column) LIKE pattern` with backslash escape), and punctuation-only
-  queries (`%`, `_`) fall back to `db.contains`.
+  `alembic/env.py` runs `models.ensure_fts_sync` after online migrations so any future SQLite
+  `render_as_batch` table rebuild restores dropped triggers and rebuilds the FTS index when
+  `rowid`s shift. Tasks match exact card IDs (with or without `#`, including closed and archived
+  cards), titles, descriptions and comments (hiding workspace-agent comments from guests); docs
+  match exact doc IDs, titles, page text and extracted file text (`docs.list_docs(q=)` +
+  `summaries`); chat matches `messages.body_md` (deleted messages skipped). All three go through
+  the session's read criteria (`access.read_criteria`) and `access.scrub`, so a guest only finds
+  what its shares reach; `tests/test_search.py` checks it.
+- **Multi-word matching with literal punctuation and substring fallback** (`db.fts_match`,
+  `db.fts_query`, `db.contains`, `db.contains_all`): every Unicode word token is quoted with a
+  prefix wildcard (`"word"*`) and ANDed in FTS5, so `northstar invoice` matches `Invoice for
+  Northstar` in any word order without exposing FTS5 operator syntax. Terms containing punctuation
+  (`%`, `_`, `-`) are additionally verified with `db.contains` (`ulower(column) LIKE pattern` with
+  backslash escape). Punctuation-only and CJK queries bypass `unicode61` and use `db.contains_all`
+  directly, and when FTS5 prefix matching returns no hits, callers fall back to `db.contains_all`
+  so mid-word substrings (such as `board` matching `Dashboard`) still match.
 - **Order and cap.** Tasks first (exact ID, then open, then closed, then archived; within each
   tier title matches rank ahead of body matches ahead of comment-only matches, then newest
   updated first), then docs (title matches ahead of body matches), then messages (newest first).

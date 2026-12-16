@@ -365,6 +365,14 @@ describe('filters', () => {
     expect(m(item({ waiting_on_account_id: 'A_alex' }), f([{ field: 'waiting_on', cmp: 'is', value: 'me' }]))).toBe(true);
     expect(m(item({ waiting_on_account_id: 'A_agent' }), f([{ field: 'waiting_on', cmp: 'is', value: 'me' }]))).toBe(false);
     expect(m(item({ waiting_on_account_id: 'A_agent' }), f([{ field: 'waiting_on', cmp: 'is', value: 'agent' }]))).toBe(true);
+    expect(m(item({ created_by: 'A_alex' }), f([{ field: 'created_by', cmp: 'is', value: 'me' }]))).toBe(true);
+    expect(m(item({ created_by: 'A_agent' }), f([{ field: 'created_by', cmp: 'is', value: 'me' }]))).toBe(false);
+    expect(m(item({ created_by: 'A_agent' }), f([{ field: 'created_by', cmp: 'is', value: ['agent'] }]))).toBe(true);
+    expect(m(item({ created_by: 'A_agent' }), f([{ field: 'created_by', cmp: 'is', value: 'A_agent' }]))).toBe(true);
+    expect(m(item({ created_by: 'A_agent' }), f([{ field: 'created_by', cmp: 'is_not', value: 'me' }]))).toBe(true);
+    expect(m(item({ created_by: 'A_alex' }), f([{ field: 'created_by', cmp: 'is_not', value: 'me' }]))).toBe(false);
+    expect(m(item({ created_by: null }), f([{ field: 'created_by', cmp: 'is', value: 'me' }]))).toBe(false);
+    expect(m(item({ created_by: null }), f([{ field: 'created_by', cmp: 'is_not', value: 'me' }]))).toBe(true);
     expect(m(item({ created_at: '2026-10-20T00:00:00Z' }), f([{ field: 'created', cmp: 'within_days', value: 7 }]))).toBe(true);
     expect(m(item({ updated_at: '2026-10-01T00:00:00Z' }), f([{ field: 'updated', cmp: 'within_days', value: 7 }]))).toBe(false);
   });
@@ -409,17 +417,29 @@ describe('filters', () => {
     expect(ruleCount(node)).toBe(3);
   });
 
-  it('the seeded Agenda filter: due today or earlier, or waiting on me', () => {
+  it('the seeded Agenda filter: assigned to me, unassigned created by me, or waiting on me', () => {
     const agenda = f(
       [
-        { field: 'due', cmp: 'today_or_earlier', value: null },
+        f([
+          { field: 'due', cmp: 'today_or_earlier', value: null },
+          { field: 'assignee', cmp: 'is', value: 'me' },
+        ]),
+        f([
+          { field: 'due', cmp: 'today_or_earlier', value: null },
+          { field: 'assignee', cmp: 'empty', value: null },
+          { field: 'created_by', cmp: 'is', value: 'me' },
+        ]),
         { field: 'waiting_on', cmp: 'is', value: 'me' },
       ],
       'or',
     );
-    expect(m(item({ due_at: '2026-10-21T22:00:00Z' }), agenda)).toBe(true);
-    expect(m(item({ waiting_on_account_id: 'A_alex' }), agenda)).toBe(true);
-    expect(m(item({ due_at: '2026-10-28T22:00:00Z' }), agenda)).toBe(false);
+    expect(m(item({ due_at: '2026-10-21T22:00:00Z', assignees: [ALEX], created_by: 'A_agent' }), agenda)).toBe(true);
+    expect(m(item({ due_at: '2026-10-21T22:00:00Z', assignees: [], created_by: 'A_alex' }), agenda)).toBe(true);
+    // Unassigned overdue task created by someone else must not match when scope is toggled to All.
+    expect(m(item({ due_at: '2026-10-21T22:00:00Z', assignees: [], created_by: 'A_agent' }), agenda)).toBe(false);
+    expect(m(item({ due_at: '2026-10-21T22:00:00Z', assignees: [AGENT], created_by: 'A_alex' }), agenda)).toBe(false);
+    expect(m(item({ waiting_on_account_id: 'A_alex', created_by: 'A_agent' }), agenda)).toBe(true);
+    expect(m(item({ due_at: '2026-10-28T22:00:00Z', assignees: [ALEX], created_by: 'A_alex' }), agenda)).toBe(false);
   });
 });
 

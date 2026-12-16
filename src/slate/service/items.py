@@ -18,7 +18,7 @@ from sqlalchemy import and_, func, or_, select, type_coerce
 from sqlalchemy.orm import Session, aliased
 
 from slate.dates import is_date_only_input, parse_when
-from slate.db import fts_match
+from slate.db import contains_all, fts_match, fts_query
 from slate.ids import new_id
 from slate.models import (
     ITEM_TITLE_MAX,
@@ -625,8 +625,6 @@ def query_items(
         stmt = stmt.where(Item.due_at < parse_when(due_before))
     if due_after is not None:
         stmt = stmt.where(Item.due_at > parse_when(due_after))
-    if q:
-        stmt = stmt.where(fts_match("items", "items_fts", (Item.title, Item.body_md), q.strip()))
     if kind is not None:
         stmt = stmt.where(Item.kind == _kind(kind))
     if blocked is not None:
@@ -696,9 +694,21 @@ def query_items(
         stmt = stmt.offset(offset)
     if limit is not None:
         stmt = stmt.limit(limit)
-    if only_ids:
-        return list(session.scalars(stmt.with_only_columns(Item.id)))
-    return list(session.scalars(stmt))
+
+    def _exec(query_stmt: Any) -> list[Any]:
+        if only_ids:
+            return list(session.scalars(query_stmt.with_only_columns(Item.id)))
+        return list(session.scalars(query_stmt))
+
+    if q:
+        q_text = q.strip()
+        rows = _exec(
+            stmt.where(fts_match("items", "items_fts", (Item.title, Item.body_md), q_text))
+        )
+        if not rows and fts_query(q_text) is not None:
+            rows = _exec(stmt.where(contains_all((Item.title, Item.body_md), q_text)))
+        return rows
+    return _exec(stmt)
 
 
 def priority_sort_key(view_or_item: Any) -> tuple:
