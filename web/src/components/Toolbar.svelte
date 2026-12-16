@@ -83,19 +83,12 @@
     { label: 'Labels', fields: ['priority', 'tags', 'status', 'list'] },
     { label: 'Counts and marks', fields: ['description', 'subtasks', 'comments', 'checklist', 'attachments', 'blocked'] },
   ];
-  // "Me": a top-level "assignee is me" rule, toggled from one button as in ClickUp.
+  // "Me": local view lens ("assignee is me"), toggled without dirtying the saved view.
   const isMeRule = (r: FilterRule | (typeof config.filter.rules)[number]) =>
     !isGroup(r) && r.field === 'assignee' && r.cmp === 'is' && JSON.stringify(r.value) === '["me"]';
   const meOn = $derived(config.filter.rules.some(isMeRule));
   function toggleMe() {
-    const rest = config.filter.rules.filter((r) => !isMeRule(r));
-    board.setConfig({
-      filter: {
-        ...config.filter,
-        op: meOn ? config.filter.op : 'and',
-        rules: meOn ? rest : [...rest, { field: 'assignee', cmp: 'is', value: ['me'] }],
-      },
-    });
+    board.setLens({ me: !meOn });
   }
 
   function setSort(i: number, key: SortKey | null) {
@@ -119,13 +112,13 @@
 
 <div class="toolbar cu-bar" role="toolbar" aria-label="View options">
   <div class="seg" role="group" aria-label="Layout">
-    <button class:on={config.layout === 'board'} onclick={() => board.setConfig({ layout: 'board' })} title="Board (b)"
+    <button class:on={config.layout === 'board'} onclick={() => board.setLens({ layout: 'board' })} title="Board (b)"
       >Board</button
     >
-    <button class:on={config.layout === 'list'} onclick={() => board.setConfig({ layout: 'list' })} title="List (b)"
+    <button class:on={config.layout === 'list'} onclick={() => board.setLens({ layout: 'list' })} title="List (b)"
       >List</button
     >
-    <button class:on={config.layout === 'table'} onclick={() => board.setConfig({ layout: 'table' })} title="Table"
+    <button class:on={config.layout === 'table'} onclick={() => board.setLens({ layout: 'table' })} title="Table"
       >Table</button
     >
   </div>
@@ -140,7 +133,7 @@
             class:on={config.layout === l}
             onclick={() => {
               layoutOpen = false;
-              board.setConfig({ layout: l });
+              board.setLens({ layout: l });
             }}
           >
             <span><Icon name={LAYOUT_META[l].icon} /> {LAYOUT_META[l].label}</span>
@@ -298,7 +291,7 @@
           type="checkbox"
           role="switch"
           checked={config.show_closed}
-          onchange={(e) => board.setConfig({ show_closed: e.currentTarget.checked })}
+          onchange={(e) => board.setLens({ show_closed: e.currentTarget.checked })}
         /></label
       >
       <label class="switch-row"
@@ -366,12 +359,21 @@
         <button
           class="x"
           aria-label="Remove filter"
-          onclick={() => board.setConfig({ filter: { ...config.filter, rules: config.filter.rules.filter((_, j) => j !== i) } })}
+          onclick={() => {
+            if (isMeRule(rule)) board.setLens({ me: false });
+            else board.setConfig({ filter: { ...config.filter, rules: config.filter.rules.filter((_, j) => j !== i) } });
+          }}
           ><Icon name="x" size={11} /></button
         >
       </span>
       {#if visibleIndex < activeRules.length - 1}<span class="muted small">{config.filter.op}</span>{/if}
     {/each}
-    <button class="link small" onclick={() => board.setConfig({ filter: { op: 'and', rules: [] } })}>Clear filters</button>
+    <button
+      class="link small"
+      onclick={() => {
+        board.setLens({ me: false });
+        board.setConfig({ filter: { op: 'and', rules: [] } });
+      }}>Clear filters</button
+    >
   </div>
 {/if}

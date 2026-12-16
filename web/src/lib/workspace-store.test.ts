@@ -57,7 +57,7 @@ it('invalidates cached sidebar day counts when the workspace zone changes', asyn
   vi.mocked(get).mockImplementation(async (path) => {
     if (path === '/me') return me('Asia/Tokyo');
     if (path === '/lists') return [{ id: 'list', statuses: [] }];
-    if (path === '/items') return [{ id: 'item', list_id: 'list', assignees: [], status: { kind: 'open' }, due_at: '2030-01-02T10:00:00Z' }];
+    if (path === '/items') return [{ id: 'item', list_id: 'list', assignees: [{ id: 'person' }], status: { kind: 'open' }, due_at: '2030-01-02T10:00:00Z' }];
     return [];
   });
   await board.start();

@@ -576,7 +576,7 @@ describe('layouts', () => {
     expect(normalizeConfig(null, EVERYTHING).layout).toBe('board');
   });
 
-  it('collects later open items into one Later group at the bottom for list and board, not table', () => {
+  it('collects later open items into one Later group at the bottom for list, board and table', () => {
     const nowItem = item({ id: 'a', title: 'Now' });
     const laterItem = item({ id: 'b', title: 'Far out', later: true });
     const listGroups = runView(
@@ -587,6 +587,7 @@ describe('layouts', () => {
     );
     expect(listGroups.map((g) => g.key)).toEqual(['all', 'done', 'later']);
     expect(listGroups.at(-1)?.items.map((i) => i.id)).toEqual(['b']);
+    expect(listGroups.at(-1)?.hint).toBe('Deferred');
 
     const boardGroups = runView(
       [nowItem, laterItem],
@@ -603,7 +604,17 @@ describe('layouts', () => {
       { ...defaultConfig(EVERYTHING), layout: 'table', group_by: 'none' },
       ctx(),
     );
-    expect(tableGroups.map((g) => g.key)).toEqual(['all', 'done']);
-    expect(tableGroups[0].items.map((i) => i.id)).toEqual(['a', 'b']);
+    expect(tableGroups.map((g) => g.key)).toEqual(['all', 'done', 'later']);
+    expect(tableGroups.at(-1)?.items.map((i) => i.id)).toEqual(['b']);
+  });
+
+  it('scopes Everything to personal work when personalScope is enabled', () => {
+    const mine = item({ id: 'm1', title: 'Mine', assignees: [{ id: 'me', handle: 'alex', display_name: 'Alex', kind: 'person' }] });
+    const createdUnassigned = item({ id: 'm2', title: 'Created by me', created_by: 'me', assignees: [] });
+    const waiting = item({ id: 'm3', title: 'Waiting on me', waiting_on_account_id: 'me', assignees: [{ id: 'ag', handle: 'my-agent', display_name: 'My Agent', kind: 'agent' }] });
+    const other = item({ id: 'o1', title: 'Other', created_by: 'other', assignees: [{ id: 'other', handle: 'other-agent', display_name: 'Other Agent', kind: 'agent' }] });
+    const c = { ...ctx(), me: { id: 'me', handle: 'alex', display_name: 'Alex', kind: 'person' as const }, personalScope: true };
+    const groups = runView([mine, createdUnassigned, waiting, other], EVERYTHING, { ...defaultConfig(EVERYTHING), group_by: 'none' }, c);
+    expect(groups[0].items.map((i) => i.id)).toEqual(['m1', 'm2', 'm3']);
   });
 });

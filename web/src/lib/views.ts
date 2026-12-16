@@ -122,6 +122,8 @@ export interface Ctx {
   /** Free-text search from the toolbar: not part of the saved view. */
   q?: string;
   alsoShow?: AlsoShowSetting;
+  /** When true in `everything` scope, limits items to the viewer's own work (assigned, unassigned created by me, or waiting on me). */
+  personalScope?: boolean;
 }
 
 /** What dropping a card on a group does. `null` means the group is not a drop target. */
@@ -834,12 +836,20 @@ export function runView(all: Iterable<Item>, scope: Scope, config: ViewConfig, c
   }
   // The list's own cards step aside only while something else is brought in to look at.
   const hideOwn = !!setting?.hide_own && !!sourceLists?.size;
+  const personal = !!ctx.personalScope && scope.kind === 'everything' && !!ctx.me;
+  const meId = ctx.me?.id ?? '';
   const shown: Item[] = [];
   for (const item of all) {
     if (item.archived_at) continue;
     if (item.parent_id && !config.show_subtasks) continue;
     if (inScope(item, scope, ctx.lists) ? hideOwn
         : !(sourceLists?.has(item.list_id) && alsoShowMatches(item, everyone, ctx.me))) continue;
+    if (
+      personal &&
+      !item.assignees.some((a) => a.id === meId) &&
+      !(item.assignees.length === 0 && item.created_by === meId) &&
+      item.waiting_on_account_id !== meId
+    ) continue;
     if (!config.show_closed && isClosed(item) && finishedBefore(item, today)) continue;
     const qId = q.startsWith('#') ? q.slice(1) : q;
     if (
@@ -865,7 +875,7 @@ export function runView(all: Iterable<Item>, scope: Scope, config: ViewConfig, c
   const extra: Group[] = [];
   const laterItems: Item[] = [];
   for (const item of sorted) {
-    if (config.layout !== 'table' && item.later && !isClosed(item) && !ctx.lists[item.list_id]?.reference) {
+    if (item.later && !isClosed(item) && !ctx.lists[item.list_id]?.reference) {
       laterItems.push(item);
       continue;
     }
@@ -900,9 +910,10 @@ export function runView(all: Iterable<Item>, scope: Scope, config: ViewConfig, c
     out.push({
       key: 'later',
       title: 'Later',
+      hint: 'Deferred',
       items: laterItems,
       drop: null,
-      refuse: 'Later holds cards scheduled for later.',
+      refuse: 'Later holds deferred cards scheduled for a future start or beyond your lead window.',
     });
   }
 

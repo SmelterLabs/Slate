@@ -190,16 +190,17 @@ Board side:
 - Reducer: `checklist.*` and `item.attachment_*` refetch the item (its counts);
   `item.mentioned|watched|unwatched` change nothing on cards. The event names are in
   `EVENT_TYPES`.
-- **Agent cards put the thread first.** `TaskModal` splits its left
-  column into `.tw-head` (banners, agent badge, status, thread links, title) and `.tw-rest` (fields,
-  panels, description, subtasks...). `agentOn` (agent flag, agent threads, or an agent assignee)
-  folds the field grid and the panels into a **Details** button whose summary is `refSummary` once
-  any reference field is set (`refsOpen` is decided once per opened task, never saved: it is not a
-  view setting). On the phone (`max-width: 760px`) an agent card's `.tw-body.agent-first` is a flex
-  column, `.main` is `display: contents`, and `order` puts head, then `ActivityPanel`, then rest.
-  Run now and Hand off are not under the status: `TaskModal` passes them to `ActivityPanel` as
-  the `actions` snippet, rendered above the `Composer` (whose Ask picker is already there), so the
-  three ways the next turn starts sit together. Cards with no agent keep the open grid.
+- **Visible field bar and agent-first layout.** `TaskModal` splits its left
+  column into `.tw-head` (banners, agent badge, status, thread links, title) and `.tw-rest` (the
+  `.prop-strip` field bar, description, Details drawer, subtasks...). Assignees, Priority, Start/Due
+  dates, Tags, **Reminders** and **Repeats** sit directly on `.prop-strip` so they are always
+  visible. Waiting on / Park until and Dependencies fold into the **Details** toggle whose summary
+  is `refSummary` once any of those fields is set (`refsOpen` is decided once per opened task, never
+  saved: it is not a view setting). On the phone (`max-width: 760px`) an agent card's
+  `.tw-body.agent-first` is a flex column, `.main` is `display: contents`, and `order` puts head,
+  then `ActivityPanel`, then rest. Run now and Hand off are not under the status: `TaskModal` passes
+  them to `ActivityPanel` as the `actions` snippet, rendered above the `Composer` (whose Ask picker
+  is already there), so the three ways the next turn starts sit together.
 - **Size and place:** the window is resizable and dockable, and remembers
   both per device. Pure parts in `lib/taskwindow.ts` (`WindowState {dock, width, height,
   activity}`, clamps, `windowWidth`, `stacks`, `readState`/`writeState` on localStorage
@@ -393,18 +394,18 @@ selection").
 - **Keys** (`App.svelte` `onKey`; the list people see is `components/Shortcuts.svelte`, shown by
   `?` and Settings → Shortcuts): Ctrl/Cmd+K opens or closes the palette; Ctrl/Cmd+Z undoes (not
   while typing). Single keys act only outside text fields and without modifiers: `j`/`k` move a
-  cursor over the visible `main [data-item]` elements in DOM order (`.kb-focus`), Enter opens the
-  cursor's card when focus is on the page body, `e` toggles complete, `x` toggles selection, `s`
-  stars, `/` focuses the view's text filter (opening the Filter menu first), `c` focuses quick
-  add, `b` flips Board and List (from Table it goes to Board), `f` opens the Filter menu, `?` the
-  shortcut sheet, and `g` then `h`/`i`/`e`/`p`/`m` within 1.2 s goes to My Work, Inbox,
-  Everything, Docs or Chat. `e`, `x`, `s` and Enter act on the open task, else on
-  `board.focusId`: the card or row last hovered or focused (`lib/itemrow.ts`, `TableRow`,
-  `WorkRow`) or moved to with `j`/`k`. While a task is open only `e`, `s`, `g` and `?` act (the
-  guard also lets `t` through, which has no action). Escape closes one thing per press: the media
-  viewer, else the palette, else the shortcut sheet, else the task window, else the selection,
-  else the phone nav; `Dropdown` and `Menu` catch it first in the capture phase. In monitor mode
-  (`?kiosk=1`) the palette, undo and every single key are off. The styles are in
+  cursor over the visible `main [data-item]` elements in DOM order (`.kb-focus`), or step to the
+  next/previous task while `TaskModal` is open; Enter opens the cursor's card when focus is on the
+  page body; `e` toggles complete on the open task or a keyboard-focused card (never a resting
+  pointer hover); `x` toggles selection; `s` stars; `/` focuses the view's text filter (opening the
+  Filter menu first); `c` opens the global Quick Add modal (`QuickAddModal.svelte`) from any page;
+  `b` flips Board and List as a local lens (from Table it goes to Board); `f` opens the Filter menu;
+  `?` opens the shortcut sheet; and `g` then `h`/`i`/`e`/`p`/`m` within 1.2 s goes to My Work,
+  Inbox, Everything, Docs or Chat. Inside an open `TaskModal`, `j`/`k` step next/prev and
+  `d`/`a`/`p`/`m` open Due, Assignees, Priority and Move. Escape closes one thing per press: the
+  media viewer, else quick add, else the palette, else the shortcut sheet, else the task window,
+  else the selection, else the phone nav; `Dropdown` and `Menu` catch it first in the capture phase.
+  In monitor mode (`?kiosk=1`) the palette, undo and every single key are off. The styles are in
   `web/src/work.css` (tokens only).
 
 ## One search

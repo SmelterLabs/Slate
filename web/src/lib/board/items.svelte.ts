@@ -183,10 +183,22 @@ export class BoardItems extends BoardStream {
     }
   }
 
-  async addSubtask(parentId: string, title: string) {
+  async addSubtask(parentId: string, input: string | QuickAdd, opts: { refresh?: boolean } = {}) {
+    const body: Record<string, unknown> =
+      typeof input === 'string'
+        ? { parent_id: parentId, title: input }
+        : {
+            parent_id: parentId,
+            title: input.title,
+            ...(input.tags.length ? { tags: input.tags } : {}),
+            ...(input.assignees.length ? { assignees: input.assignees } : {}),
+            ...(input.priority ? { priority: input.priority } : {}),
+            ...(input.due ? { due_at: input.due } : {}),
+            ...(input.start ? { start_at: input.start } : {}),
+          };
     try {
-      await post<Item>('/items', { parent_id: parentId, title });
-      await this.refreshDetail();
+      await post<Item>('/items', body);
+      if (opts.refresh !== false) await this.refreshDetail();
     } catch (e) {
       this.flash(e instanceof Error ? e.message : String(e));
     }

@@ -34,20 +34,29 @@
   let limits = $state<Record<string, number>>({});
   let dragOver = $state<string | null>(null);
 
+  const isCollapsed = (key: string) => collapsed[key] ?? key === 'later';
+  function toggleGroup(key: string) {
+    collapsed[key] = !isCollapsed(key);
+  }
+
   const columns: Column[] = $derived.by(() => {
     const show = new Set<string>(config.card_fields);
     const cols: Column[] = [];
     if (scope.kind !== 'list' && show.has('list')) cols.push({ key: 'list', kind: 'list', label: 'List', sort: null });
     cols.push({ key: 'status', kind: 'status', label: 'Status', sort: null });
     if (show.has('assignees')) cols.push({ key: 'assignees', kind: 'assignees', label: 'Assignees', sort: null });
-    if (show.has('due')) {
-      cols.push({ key: 'due', kind: 'due', label: 'Due date', sort: 'due' });
-      cols.push({ key: 'start', kind: 'start', label: 'Start date', sort: 'start' });
-    }
+    if (show.has('due')) cols.push({ key: 'due', kind: 'due', label: 'Due date', sort: 'due' });
+    if (show.has('start')) cols.push({ key: 'start', kind: 'start', label: 'Start date', sort: 'start' });
     if (show.has('priority')) cols.push({ key: 'priority', kind: 'priority', label: 'Priority', sort: 'priority' });
     if (show.has('tags')) cols.push({ key: 'tags', kind: 'tags', label: 'Tags', sort: null });
     return cols;
   });
+
+  function sortDir(field: SortField): 'ascending' | 'descending' | 'none' {
+    const first = config.sort[0];
+    if (first?.field !== field) return 'none';
+    return first.dir === 'asc' ? 'ascending' : 'descending';
+  }
 
   function sortBy(field: SortField) {
     const first = config.sort[0];
@@ -70,13 +79,13 @@
   <table class="grid-table" aria-label="Items table" ondragstart={markSourceGroup}>
     <thead>
       <tr>
-        <th class="t-title">
+        <th class="t-title" aria-sort={sortDir('title')}>
           <button class="plain" onclick={() => sortBy('title')}
             >Name{#if config.sort[0]?.field === 'title'}{config.sort[0].dir === 'asc' ? ' ↑' : ' ↓'}{/if}</button
           >
         </th>
         {#each columns as c (c.key)}
-          <th class="t-{c.kind}" data-col={c.key}>
+          <th class="t-{c.kind}" data-col={c.key} aria-sort={c.sort ? sortDir(c.sort) : undefined}>
             {#if c.sort}
               {@const s = c.sort}
               <button class="plain" onclick={() => sortBy(s)}
@@ -90,15 +99,16 @@
     {#each groups as g (g.key)}
       {@const limit = limits[g.key] ?? PAGE}
       <tbody data-group={g.key}>
-        {#if config.group_by !== 'none'}
+        {#if config.group_by !== 'none' || g.key === 'later'}
+          {@const folded = isCollapsed(g.key)}
           <tr class="t-group">
             <th colspan={columns.length + 1}>
               <button
                 class="group-head"
                 class:over={dragOver === g.key}
                 class:hot={g.hot && g.items.length > 0}
-                aria-expanded={!collapsed[g.key]}
-                onclick={() => (collapsed[g.key] = !collapsed[g.key])}
+                aria-expanded={!folded}
+                onclick={() => toggleGroup(g.key)}
                 ondragover={(e) => {
                   // A group that can't take it still accepts, so the drop can say why.
                   e.preventDefault();
@@ -107,7 +117,7 @@
                 ondragleave={() => (dragOver = null)}
                 ondrop={(e) => onDrop(e, g)}
               >
-                <span class="caret"><Icon name={collapsed[g.key] ? 'chevronRight' : 'down'} size={12} /></span>
+                <span class="caret"><Icon name={folded ? 'chevronRight' : 'down'} size={12} /></span>
                 {#if g.color}<span class="dot" style:background={g.color}></span>{/if}
                 <span>{g.title}</span>
                 {#if g.hint && g.hint !== g.title}<span class="muted small">{g.hint}</span>{/if}
@@ -116,7 +126,7 @@
             </th>
           </tr>
         {/if}
-        {#if !collapsed[g.key]}
+        {#if !isCollapsed(g.key)}
           {#each g.items.slice(0, limit) as item (item.id)}
             <TableRow {item} {columns} />
           {/each}
