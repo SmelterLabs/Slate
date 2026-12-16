@@ -573,6 +573,31 @@ export function ruleCount(node: FilterGroup): number {
   return node.rules.reduce((n, r) => n + (isGroup(r) ? ruleCount(r) : Number(isActiveRule(r))), 0);
 }
 
+/** True when a rule is the top-level "assignee is me" filter toggled by the Me button. */
+export function isMeRule(r: FilterRule | FilterGroup): boolean {
+  return !isGroup(r) && r.field === 'assignee' && r.cmp === 'is' && JSON.stringify(r.value) === '["me"]';
+}
+
+/**
+ * Toggle the "Me" filter rule on a filter root without corrupting an existing OR group:
+ * - Toggling on with an OR root wraps it as `{ op: 'and', rules: [filter, meRule] }`.
+ * - Toggling off removes the top-level Me rule and unwraps `{ op: 'and', rules: [innerGroup] }` back to `innerGroup`.
+ */
+export function toggleMeFilter(filter: FilterGroup): FilterGroup {
+  if (filter.rules.some(isMeRule)) {
+    const rest = filter.rules.filter((r) => !isMeRule(r));
+    if (filter.op === 'and' && rest.length === 1 && isGroup(rest[0])) {
+      return rest[0];
+    }
+    return { ...filter, rules: rest };
+  }
+  const meRule: FilterRule = { field: 'assignee', cmp: 'is', value: ['me'] };
+  if (filter.op === 'or' && filter.rules.length > 0) {
+    return { op: 'and', rules: [filter, meRule] };
+  }
+  return { ...filter, op: 'and', rules: [...filter.rules, meRule] };
+}
+
 function sortValue(item: Item, field: SortField, ctx?: Ctx): string | number | null {
   switch (field) {
     case 'due':

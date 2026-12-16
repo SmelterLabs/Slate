@@ -443,7 +443,14 @@
 .work-tile.hot .n {
   color: var(--danger-ink);
 }
-a.work-tile:hover {
+button.work-tile {
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+a.work-tile:hover,
+button.work-tile:hover {
   border-color: var(--accent);
 }
 .work-cols {
@@ -726,6 +733,6 @@ a.work-tile:hover {
   }
   .palette {
     top: max(12px, env(safe-area-inset-top));
-    max-height: calc(100dvh - 24px);
+    max-height: calc(100dvh - 24px - var(--kb, 0px));
   }
 }

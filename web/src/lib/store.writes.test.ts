@@ -388,11 +388,41 @@ describe('bulk, trash and quick add', () => {
     expect(lastWrite()).toEqual({ method: 'DELETE', path: '/items/N1', body: undefined });
   });
 
-  it('a quick add that repeats makes a rule instead of an item', async () => {
+  it('a quick add that repeats makes a rule instead of an item and Undo ends it', async () => {
     routes.set('POST /recurrences', () => ({ id: 'R1' }));
+    routes.set('PATCH /recurrences/R1', () => ({ id: 'R1', ended_at: '2026-11-16T00:00:00Z' }));
     await board.quickAdd('L1', { title: 'Bins out', tags: [], assignees: [], priority: null, due: '2026-11-16', start: null, list: null, rrule: 'FREQ=WEEKLY;BYDAY=MO' });
     expect(writes().map((w) => w.path)).toEqual(['/recurrences']);
     expect(lastWrite()?.body).toEqual({ list_id: 'L1', title_template: 'Bins out', rrule: 'FREQ=WEEKLY;BYDAY=MO', dtstart: '2026-11-16' });
+    expect(board.toastAction?.label).toBe('Undo');
+    board.items.SP1 = item({ id: 'SP1', title: 'Bins out', recurrence_id: 'R1' });
+    await board.undoLast();
+    expect(writes().slice(-2)).toEqual([
+      { method: 'PATCH', path: '/recurrences/R1', body: { ended: true } },
+      { method: 'DELETE', path: '/items/SP1', body: undefined },
+    ]);
+    expect(board.items.SP1).toBeUndefined();
+  });
+
+  it('quickAdd resolves @me to the signed-in account handle', async () => {
+    board.me = {
+      account: { id: 'me1', handle: 'alex', display_name: 'Alex', kind: 'person', role: 'owner' },
+      scopes: ['admin'],
+      token_id: 't1',
+      prefs: {},
+    };
+    routes.set('POST /items', () => item({ id: 'N2', title: 'Check inbox' }));
+    await board.quickAdd('L1', {
+      title: 'Check inbox',
+      tags: [],
+      assignees: ['me', 'alex', 'my-agent'],
+      priority: null,
+      due: null,
+      start: null,
+      list: null,
+      rrule: null,
+    });
+    expect(lastWrite()?.body).toMatchObject({ assignees: ['alex', 'my-agent'] });
   });
 
   it('repeating quick add preserves shared body_md, column due_at and start date', async () => {

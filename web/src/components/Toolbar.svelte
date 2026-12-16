@@ -11,11 +11,10 @@
     GROUP_NAMES,
     SORT_NAMES,
     isActiveFilter,
-    isGroup,
+    isMeRule,
     keyName,
     ruleCount,
     type CardField,
-    type FilterRule,
     type GroupBy,
     type Layout,
     type SortField,
@@ -84,8 +83,6 @@
     { label: 'Counts and marks', fields: ['description', 'subtasks', 'comments', 'checklist', 'attachments', 'blocked'] },
   ];
   // "Me": local view lens ("assignee is me"), toggled without dirtying the saved view.
-  const isMeRule = (r: FilterRule | (typeof config.filter.rules)[number]) =>
-    !isGroup(r) && r.field === 'assignee' && r.cmp === 'is' && JSON.stringify(r.value) === '["me"]';
   const meOn = $derived(config.filter.rules.some(isMeRule));
   function toggleMe() {
     board.setLens({ me: !meOn });

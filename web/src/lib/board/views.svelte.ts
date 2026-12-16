@@ -7,12 +7,11 @@ import { MAX_LAST_VIEWS, MAX_VIEW_DRAFTS, applyDiff, draftDiff, withEntry } from
 import type { Prefs, SavedView } from '../types';
 import {
   defaultConfig,
-  isGroup,
+  isMeRule,
   normalizeConfig,
   sameConfig,
+  toggleMeFilter,
   type Ctx,
-  type FilterGroup,
-  type FilterRule,
   type Layout,
   type Scope,
   type ViewConfig,
@@ -27,9 +26,6 @@ export interface ViewLens {
   layout?: Layout;
 }
 
-const isMeRule = (r: FilterRule | FilterGroup) =>
-  !isGroup(r) && r.field === 'assignee' && r.cmp === 'is' && JSON.stringify(r.value) === '["me"]';
-
 function applyLens(config: ViewConfig, lens: ViewLens | undefined): ViewConfig {
   if (!lens) return config;
   let next = config;
@@ -41,23 +37,8 @@ function applyLens(config: ViewConfig, lens: ViewLens | undefined): ViewConfig {
   }
   if (lens.me !== undefined) {
     const hasMe = next.filter.rules.some(isMeRule);
-    if (lens.me && !hasMe) {
-      next = {
-        ...next,
-        filter: {
-          ...next.filter,
-          op: 'and',
-          rules: [...next.filter.rules, { field: 'assignee', cmp: 'is', value: ['me'] }],
-        },
-      };
-    } else if (!lens.me && hasMe) {
-      next = {
-        ...next,
-        filter: {
-          ...next.filter,
-          rules: next.filter.rules.filter((r) => !isMeRule(r)),
-        },
-      };
+    if (lens.me !== hasMe) {
+      next = { ...next, filter: toggleMeFilter(next.filter) };
     }
   }
   return next;

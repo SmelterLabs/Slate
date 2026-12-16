@@ -36,7 +36,7 @@
   let syntaxOpen = $state(false);
   const aiLocked = $derived(aiPicked ?? (scope.kind === 'list' ? scope.id : ''));
   const ai = $derived(board.aiAddOn && board.aiReady);
-  const parsed = $derived(parseQuickAdd(ai ? '' : draft.value));
+  const parsed = $derived(parseQuickAdd(ai ? '' : draft.value, new Date(), board.me?.account.handle));
   // "~bills" sends the item to that list in plain quick add, whatever the picker says.
   const named = $derived(parsed.list ? matchList(parsed.list, Object.values(board.lists)) : null);
   const listId = $derived(named?.id ?? picked ?? board.quickAddList(viewKey, scope));
