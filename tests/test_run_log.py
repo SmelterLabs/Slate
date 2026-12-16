@@ -11,11 +11,12 @@ from test_assigned_comments import _item
 from test_work import _finish, _next
 
 
-def _say(client, headers, item_id, *lines):
+def _say(client, headers, item_id, *lines, ephemeral: bool = False):
+    extra = {"ephemeral": True} if ephemeral else {}
     r = client.post(
         f"{API}/work/{item_id}/activity",
         headers=headers,
-        json=run_fields(client, headers, item_id, lines=list(lines)),
+        json=run_fields(client, headers, item_id, lines=list(lines), **extra),
     )
     assert r.status_code == 204, r.text
 
@@ -102,3 +103,52 @@ def test_each_run_keeps_its_own_log_and_deleting_the_answer_drops_it(
 
     assert client.delete(f"{API}/comments/{one['id']}", headers=alex).status_code == 204
     assert client.get(f"{API}/comments/{one['id']}/run", headers=alex).status_code == 404
+
+
+def test_ephemeral_activity_shows_live_but_is_not_persisted(client, alex, todo, make_account):
+    liveactivity.live.reset()
+    _, ch = make_account("agent")
+    item = _item(client, alex, todo["id"], title="Mixed", assignees=["agent"])
+    _next(client, ch)
+    _say(client, ch, item["id"], "kept step")
+    _say(client, ch, item["id"], "transient progress", ephemeral=True)
+
+    # Both lines appear live while the run is active.
+    live_box = client.get(f"{API}/work/{item['id']}/activity", headers=alex).json()
+    assert [line["text"] for line in live_box["lines"]] == ["kept step", "transient progress"]
+
+    # Only non-ephemeral lines persist to the comment's run log.
+    _finish(
+        client,
+        ch,
+        item["id"],
+        outcome="review",
+        status="Check the result",
+        reply="Done.",
+    )
+    [answer] = _comments(client, alex, item["id"])
+    assert answer["run_steps"] == 1
+    log = client.get(f"{API}/comments/{answer['id']}/run", headers=alex).json()
+    assert [line["text"] for line in log["lines"]] == ["kept step"]
+
+    # A run with only ephemeral lines persists no run log at all.
+    only_ephemeral = _item(client, alex, todo["id"], title="Ephemeral only", assignees=["agent"])
+    _next(client, ch)
+    _say(client, ch, only_ephemeral["id"], "heartbeat tick", ephemeral=True)
+    assert [
+        line["text"]
+        for line in client.get(f"{API}/work/{only_ephemeral['id']}/activity", headers=alex).json()[
+            "lines"
+        ]
+    ] == ["heartbeat tick"]
+    _finish(
+        client,
+        ch,
+        only_ephemeral["id"],
+        outcome="review",
+        status="Check the result",
+        reply="Finished quietly.",
+    )
+    [ans2] = _comments(client, alex, only_ephemeral["id"])
+    assert ans2["run_steps"] is None
+    assert client.get(f"{API}/comments/{ans2['id']}/run", headers=alex).status_code == 404

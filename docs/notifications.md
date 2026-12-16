@@ -29,7 +29,7 @@ Reminders and before-due alerts, the daily digest, Web Push (VAPID key, the push
 - **Daily digest**: hook `reminders.send_digests()`. Once per day, on the first tick at or after
   the account's prefs `digest_hour` in the workspace timezone (default 7; prefs `digest` defaults
   on for people, off for agents) it records `account.digest` with what is overdue and due today
-  (assigned to you; later, parked, reference-list, and stale >14d-overdue cards excluded) and
+  (assigned to you, or unassigned tasks you created; later, parked, reference-list, and stale >14d-overdue cards excluded) and
   waiting on you. On the account's sweep day (prefs `sweep_weekday`, 0 = Monday .. 6 = Sunday,
   default 4 Friday), stale cards appear under `decide` oldest first. Project sections the account
   manages that currently have no `next_step` appear under `projects_without_next_step`. `agents`
@@ -84,19 +84,23 @@ Reminders and before-due alerts, the daily digest, Web Push (VAPID key, the push
 |---|---:|---:|
 | Waiting, reminder, health | 3 | 3 |
 | Mention | 3 | 2 |
-| Chat | 3 | 1 |
-| Reply, comment, assigned | 2 | 1 |
+| Chat (direct agent chat) | 3 | 3 |
+| Chat (thread reply) | 3 | 2 |
+| Chat (ambient channel) | 1 | 1 |
+| Reply (task or doc), comment, assigned | 2 | 1 |
 | Due, failed, stalled, unblocked, nudge, access | 2 | 2 |
-| Digest | 1 | 1 |
-| Watching, status, update and other reasons | 0 | 0 |
+| Digest, watching, status, update | 1 | 1 |
+| Other reasons | 0 | 0 |
 | No next step and Decide | 0 | 0 |
 
-An urgent card adds one, capped at 4. No next step and Decide stay at level 0 even for urgent
-work. Level-0 inbox entries do not release an alert. Push levels 1 and 2
+An urgent card adds one, capped at 4. No next step, Decide, and an agent's `working` report stay
+at level 0 even for urgent work. Level-0 inbox entries do not release an alert. Push levels 1 and 2
 are silent, and levels 3 and 4 have sound. Email requires at least level 3 and five minutes
 unseen. The optional alert bridge (`integrations/push/bridge.py`) relays levels 2 to 4 with the
 level as the broker's `severity`; the broker decides how each level is presented.
-Per-channel reason filters still apply at every level.
+Per-channel reason filters still apply at every level. Muted channels (`prefs.muted_channels`,
+managed through `PUT /channels/{key}/mute` or `PATCH /me/prefs`) suppress non-mention chat
+notifications (`chat` and `reply`) while direct `@mentions` still alert.
 
 When a person receives entries from an agent's leased run, the card's alerts wait
 until the lease ends. The loudest eligible entry is sent, and a question bypasses the hold.
@@ -123,10 +127,10 @@ push and email are off; with the scheduler and both engines off, nothing is rele
 save by the same author on the same item within ten minutes of the last (`cursors.EDIT_QUIET`).
 
 The scheduler records a recipient-only `inbox.escalated` event once per original entry.
-An open task question with the card still waiting on its recipient, or an unread chat message or
+An open task question with the card still waiting on its recipient, or an unread
 explicit mention (chat, task comment or doc) written by a person, reaches level 4 after
-`escalate_after_minutes` (120 by default, 0 to disable). The escalation keeps its original
-reason and begins "Still waiting: ".
+`escalate_after_minutes` (120 by default, 0 to disable). Non-mention channel chat does not
+escalate. The escalation keeps its original reason and begins "Still waiting: ".
 
 `item.due` and `item.overdue` on a card with no person assignee name its person creator, else
 the workspace owner, in `after.notify`, so someone still hears.
