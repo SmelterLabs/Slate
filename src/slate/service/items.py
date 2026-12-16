@@ -285,7 +285,24 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
             )
             for item_id, actor_id in rows:
                 stall_actors.setdefault(item_id, actor_id)
+    from slate.models import WorkLease
     from slate.service import today as today_svc
+    from slate.service import work as work_svc
+
+    quarantined_ids: set[str] = set()
+    blocked_ids = [
+        item.id for item in items if item.agent_state == AgentState.blocked and item.agent_state_by
+    ]
+    if blocked_ids:
+        quarantined_ids = set(
+            session.scalars(
+                select(WorkLease.item_id).where(
+                    WorkLease.item_id.in_(blocked_ids),
+                    WorkLease.quarantined.is_(True),
+                )
+            )
+        )
+    retries_by_id = work_svc.retry_info(session, items)
 
     caller = access.caller(session)
     lead_days = today_svc.lead_days_for(
@@ -297,6 +314,7 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
     for item in items:
         st = statuses.get(item.status_id)
         is_open = st is None or st.kind not in (StatusKind.done, StatusKind.cancelled)
+        retry = retries_by_id.get(item.id)
         out.append(
             {
                 "id": item.id,
@@ -357,6 +375,15 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
                         "progress": item.agent_progress,
                         "url": item.agent_url,
                         "finished": item.agent_finished,
+                        "reconciliation_required": item.id in quarantined_ids,
+                        "attempts": retry["attempts"] if retry else None,
+                        "last_error": retry["last_error"] if retry else None,
+                        "next_retry_at": (
+                            retry["next_retry_at"]
+                            if retry and is_open and item.list_id not in references
+                            else None
+                        ),
+                        "retries_paused": retry["retries_paused"] if retry else False,
                     }
                     if item.agent_state
                     else None

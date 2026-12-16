@@ -99,7 +99,8 @@ READS = {
         "reachable_handles",
     },
     "slate.service.permissions": {"list_shares", "effective", "who_can_see", "members"},
-    "slate.service.audit": {"page", "facets", "export_csv"},
+    "slate.service.audit": {"page", "facets", "export_csv", "external_effects_of"},
+    "slate.service.revert": {"is_reversible_event", "preview_run"},
     "slate.service.accounts": {
         "list_accounts",
         "get_account",
@@ -246,6 +247,8 @@ READS = {
         "lease_state",
         "context",
         "held_by",
+        "attempts_by",
+        "retry_info",
         "holds",
         "live_activity",
         "as_event",
@@ -255,7 +258,14 @@ READS = {
     },
     "slate.service.agents": {"roster", "plan"},
     "slate.service.search": {"search"},
-    "slate.service.turns": {"live", "lease_view", "remaining", "state", "section_around"},
+    "slate.service.turns": {
+        "live",
+        "lease_view",
+        "remaining",
+        "state",
+        "section_around",
+        "held_by",
+    },
     "slate.service.brief": {"brief", "closing_line", "default_ask", "files_note"},
     "slate.service.checkin": {"checkin", "queue", "why"},
     "slate.service.activity": {"activity"},
@@ -499,8 +509,8 @@ INFRASTRUCTURE = {
     "slate.service.lists": {"move_item_to_status"},
     # Runs inside the change that marks an instance done (move_item_to_status).
     "slate.service.recurrences": {"on_item_done"},
-    # Runs inside a person's status change (move_item_to_status), recording item.reported.
-    "slate.service.reports": {"clear_flag"},
+    # Runs inside a status change (move_item_to_status), recording item.reported.
+    "slate.service.reports": {"clear_flag", "hold_agent_close"},
     # Runs at the end of every apply_change(), adding item.blocked / item.unblocked to it.
     "slate.service.links": {"settle"},
     # Engine cursors, poison-event quarantine and bookkeeping replays/outbox delivery.
@@ -1031,6 +1041,7 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         "take": None,
         "finish": None,
         "reconcile": None,
+        "retain_late_result": None,
         "expire": None,
         "clear": None,
     },
@@ -1066,6 +1077,7 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         # The inverse change's event carries `session_ref` `revert:<event id>`, not the
         # caller's; tests/test_revert.py checks the actor, source and ref of that event.
         "revert_event": None,
+        "revert_run": None,
     },
     "slate.service.work": {
         "take": lambda db, a, p: work.take(db, a, _item(db, a).id),
@@ -1091,6 +1103,28 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
             run_id=lease.run_id,
             state="stopped",
             evidence="test control confirmed",
+        ),
+        "retain_late_result": lambda db, a, p: work.retain_late_result(
+            db,
+            a,
+            (lease := work.take(db, a, _item(db, a).id)).item_id,
+            run_id=lease.run_id,
+            outcome="review",
+            status="Late check",
+            reply="Late reply",
+        ),
+        "set_retries": lambda db, a, p: work.set_retries(
+            db,
+            a,
+            work.finish(
+                db,
+                a,
+                (lease := work.take(db, a, _item(db, a).id)).item_id,
+                outcome="failed",
+                note="boom",
+                run_id=lease.run_id,
+            ).id,
+            paused=True,
         ),
         "expire_leases": None,  # scheduler hook: writes as `slate` (tests/test_work.py)
         # Needs an agent's take first (events by the agent): tests/test_mid_run.py checks the

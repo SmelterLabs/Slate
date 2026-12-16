@@ -33,7 +33,7 @@ slate.work_forever(handle)  # or let it run the loop; see its docstring
 | `next(wait=0, **opts)` | `POST /work/next`: take your best free task |
 | `heartbeat(id, run_id=..., **kw)` | `POST /work/{id}/heartbeat` (`Conflict`: you lost it, or no proof) |
 | `finish(id, outcome, note, run_id=..., **kw)` | `POST /work/{id}/finish` (then call `next` separately) |
-| `held()` | `GET /work` |
+| `held()` / `attempts()` | `GET /work` (task leases), `GET /work/attempts` (task, chat and doc attempts with `run_digest`) |
 | `checkin(limit=50)` | `GET /checkin?since=` (follows `has_more`, keeps `since`) |
 | `agents()` | `GET /agents` |
 | `items(**filters)`, `item(id)` | `GET /items`, `GET /items/{id}` |
@@ -46,8 +46,8 @@ slate.work_forever(handle)  # or let it run the loop; see its docstring
 | `batch(ops, atomic=True, views="final")` | `POST /batch` |
 | `agent_stream(since, pool=False)` | `GET /checkin/stream`: `news`, `work` and `control` messages |
 | `events(since, **filters)`, `stream(since, **filters)` | `GET /events`, the SSE stream |
-| `work_forever(handle, wait=30, lease_seconds=900, once=False)` | the work loop, heartbeats and run proof included; `handle` returning finishes `done`, raising finishes `failed` |
-| `run_forever(handle, interval=30, once=False)` | the work loop with a plain `handle(item)`; `on_news` sees each check-in news entry |
+| `work_forever(handle, wait=30, lease_seconds=900, once=False, on_message=None)` | the work loop with idempotent `claim_id`, heartbeats, steering `messages` (`seen` receipts) and cooperative `stop` handling (`stopped` finishes `answered` instead of closing the card) |
+| `run_forever(handle, interval=30, once=False, on_message=None)` | the work loop with a plain `handle(item)` (or `(item, ctx)`); `on_news` sees each check-in news entry |
 
 It keeps one keep-alive connection, sends `X-Slate-Session-Ref`, caches `ETag`s (a `304`
 returns the remembered body), retries `429` after `Retry-After`, and raises `NotFound`,

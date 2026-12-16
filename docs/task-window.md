@@ -154,11 +154,14 @@ Board side:
   also lists the doc pages that embed or link the task ("In docs"). Styles are component-scoped and use the `:root` tokens only, so a theme that
   redefines the tokens restyles the window. Under 760 px it fills the screen (safe-area padding) and
   the activity column stacks under the task.
-- **The typing line** (`ActivityPanel.svelte`): while the agent holds the card
-  (`pendingAgent().picked`) the line carries **Stop** (`board.stopRun` -> `POST
-  /items/{id}/stop`); `conversation.runNow(events, agent)` finds the run's `item.work_started`
-  and whether an `item.stop_requested` followed it, and the line then reads "is stopping…" with
-  the button disabled until the agent's finish removes it. A comment addressed to that agent
+- **The live status line** (`ActivityPanel.svelte`): an unpicked Ask shows **Sent** (without
+  typing dots); once the agent holds the card (`pendingAgent().picked`), it shows **Working** (or
+  **Waiting for approval** when a command approval is pending) with **Stop** (`board.stopRun` ->
+  `POST /items/{id}/stop`); `conversation.runNow(events, agent)` finds the run's `item.work_started`
+  and whether an `item.stop_requested` followed it, and the line then reads **Stop requested** until
+  confirmed termination or reconciliation hold. When a lease expires or a stop could not confirm
+  remote termination (`item.agent.reconciliation_required`), the panel and badge read **Connection
+  lost** and offer **Confirm stopped** (`task.clearAgentFlag`). A comment addressed to that agent
   after the run began shows "Sending to <agent>…" (`conversation.unreadMidRun`) until its `seen_at`
   arrives ("<agent> got this mid-run"). E2E: `web/e2e/mid-run.spec.ts`.
 - **Steps on an agent's answer**: a comment with `run_steps` shows a small "N steps" pill in
@@ -347,11 +350,11 @@ selection").
   banner's heading, "My Agent asks", one button per option, **Answer** and **Not waiting on me**.
   With several questions the heading is "My Agent needs 3 answers from you"; each question is
   numbered with its options as single-select chips and a line to type an answer (typing wins
-  over a chip); **Send answers**, enabled once one question has an answer, posts one ordinary
-  comment, a numbered list with each answer in bold after its question and "(no answer)" after
-  a question left blank, which is the answer the
-  server takes (`POST /comments/{id}/answer` refuses an ask with several questions). A review
-  whose `standing.move_id` is the viewer opens with an amber banner (`data-banner="review"`): the
+  over a chip); **Send answers**, enabled once one question has an answer, calls
+  `POST /comments/{id}/answer` with `{answers: {question_id: text}}` (`task.answerQuestions`),
+  recording answers per question ID so unanswered questions remain `open` (and become `skipped`
+  only when the Ask is later resolved or the card closes) rather than fabricating "(no answer)".
+  A review whose `standing.move_id` is the viewer opens with an amber banner (`data-banner="review"`): the
   standing line (what to check) as its heading, "My Agent finished and asks you to check", the
   flag's age and **Open ↗**, and **✓ Mark reviewed** (clears the flag); the badge is left out and
   the reply's first line is not shown. Any other viewer keeps the review badge.
@@ -476,7 +479,12 @@ a PATCH.
   lists `revert_event` as a mutation whose scenario is `None` because its event carries
   `revert:<id>` instead of the walk's `session_ref`.
 - **Board.** `lib/revert.ts` (`canRevert`: supported type or field, not the viewer's own change, not
-  itself a revert; `revertQuestion`; `revertEvent`). `ActivityPanel` (History tab) and `AuditPage`
-  show **Revert** on such rows, ask with `window.confirm`, call the route, toast the outcome, and
-  after a 409 leave the row disabled as "Changed since" with the server's sentence as its title. The
-  detail and the audit page refresh from the stream as for any event.
+  itself a revert; `revertQuestion`; `revertEvent`; `previewRunRevert`; `revertRun`).
+  `ActivityPanel` (History tab) and `AuditPage` show **Revert** on individual rows, ask with
+  `window.confirm`, call the route, toast the outcome, and after a 409 leave the row disabled as
+  "Changed since" with the server's sentence as its title. `AuditPage` also groups entries by
+  agent run/session (`run_key`, from `session_ref` or `item.work_started`..`item.work_finished`
+  windows), labels each entry's reversibility (`Reversible` vs `External · irreversible` when a
+  webhook, email or push notification was queued/sent), and offers **Preview revert**
+  (`POST /audit/revert-preview`) and atomic run-level revert (`POST /audit/revert-run`, MCP
+  `slate_audit revert_preview` and `slate_item revert_run`).

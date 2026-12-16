@@ -443,10 +443,24 @@ def run(item_id: str, auth: WriteAuth, session: DbSession) -> Any:
 def stop(item_id: str, auth: WriteAuth, session: DbSession) -> Any:
     """Stop: ask the agent working on the item to stop what it is doing. Records
     `item.stop_requested` (`after.for` = the account running it), which reaches its runner at
-    once; the run ends when the agent finishes it (answered, saying where it stopped), and
-    a reply or Run now carries on. Pressing it again during the same run returns
-    the first request. 409 when no agent is working on the item."""
+    once; the run ends when the agent confirms termination (answered, saying where it stopped),
+    or enters reconciliation hold if remote termination could not be verified. Pressing it again
+    during the same run returns the first request. 409 when no agent is working on the item."""
     return event_payload(work.request_stop(session, auth.actor, item_id))
+
+
+class RetriesIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    paused: bool = Field(description="True pauses automatic retries on a failed run; false resumes")
+
+
+@router.post("/items/{item_id}/retries", response_model=ItemOut)
+def set_retries(item_id: str, body: RetriesIn, auth: WriteAuth, session: DbSession) -> dict:
+    """Pause or resume automatic retries on an item whose last agent run failed. Records
+    `item.retries_paused` or `item.retries_resumed`. Pressing Run now also clears a retry pause.
+    409 when the item has no failed agent run."""
+    item = work.set_retries(session, auth.actor, item_id, paused=body.paused)
+    return items.views(session, [item])[0]
 
 
 class ApprovalDecisionIn(BaseModel):

@@ -1794,8 +1794,6 @@ def task_result(reply: str) -> dict[str, Any]:
     if found is not None:
         outcome, who, body, questions, standing = found
         standing = (standing or "").strip()[:140]
-        if outcome == "review" and not standing:
-            outcome = "done"
         out: dict[str, Any] = {"outcome": outcome}
         if body:
             out["reply"] = body[:REPLY_MAX]

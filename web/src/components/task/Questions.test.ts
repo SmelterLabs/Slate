@@ -16,6 +16,7 @@ const { board, task, answeringMap } = vi.hoisted(() => {
       return answeringMap.current ? Object.fromEntries(answeringMap.current.entries()) : {};
     },
     answer: vi.fn(async (_id: string, _option: string) => true),
+    answerQuestions: vi.fn(async (_id: string, _answers: Record<string, string>) => true),
     comment: vi.fn(async (_itemId: string, _body: string) => true),
     reveal: vi.fn(),
     clearAgentFlag: vi.fn(async () => true),
@@ -41,9 +42,9 @@ const THREE: CommentAsk = {
   question: '3 questions: Which branch should I ship?',
   options: [],
   questions: [
-    { question: 'Which branch should I ship?', options: ['main', 'next'] },
-    { question: 'Tell the customer today?', options: ['Yes', 'No'] },
-    { question: 'Who signs off the invoice?', options: [] },
+    { id: 'q1', question: 'Which branch should I ship?', options: ['main', 'next'], status: 'open', answer: null },
+    { id: 'q2', question: 'Tell the customer today?', options: ['Yes', 'No'], status: 'open', answer: null },
+    { id: 'q3', question: 'Who signs off the invoice?', options: [], status: 'open', answer: null },
   ],
 };
 const ONE: CommentAsk = { question: 'Start the import now?', options: ['Yes', 'No'], questions: [{ question: 'Start the import now?', options: ['Yes', 'No'] }] };
@@ -80,6 +81,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   answeringMap.current = new SvelteMap();
   task.answer.mockResolvedValue(true);
+  task.answerQuestions.mockResolvedValue(true);
 });
 afterEach(() => {
   close?.();
@@ -153,13 +155,33 @@ describe('the question block on a comment', () => {
     expect(buttons.map((b) => b.disabled)).toEqual([false, false]);
   });
 
+  it('shows per-question Answered, Open and Skipped statuses on partial and resolved asks', () => {
+    const partialAsk: CommentAsk = {
+      question: THREE.question,
+      options: [],
+      answered: null,
+      questions: [
+        { id: 'q1', question: 'Which branch should I ship?', options: ['main', 'next'], status: 'answered', answer: 'main' },
+        { id: 'q2', question: 'Tell the customer today?', options: ['Yes', 'No'], status: 'open', answer: null },
+        { id: 'q3', question: 'Who signs off the invoice?', options: [], status: 'skipped', answer: null },
+      ],
+    };
+    const el = show(AskQuestions, { comment: askComment({ ask: partialAsk }) });
+    expect(text(el.querySelector('.aq-head'))).toContain('1/3 answered');
+    expect(el.querySelector('[data-question-id="q1"]')?.getAttribute('data-question-status')).toBe('answered');
+    expect(text(el.querySelector('[data-question-answer="q1"]'))).toBe('Answered main');
+    expect(el.querySelector('[data-question-id="q2"]')?.getAttribute('data-question-status')).toBe('open');
+    expect(text(el.querySelector('[data-question-id="q2"] .aq-qpill'))).toBe('Open');
+    expect(el.querySelector('[data-question-id="q3"]')?.getAttribute('data-question-status')).toBe('skipped');
+    expect(text(el.querySelector('[data-question-id="q3"] .aq-qpill'))).toBe('Skipped');
+  });
 });
 
 describe('the waiting banner with several questions', () => {
   const flag: AgentFlag = { state: 'blocked', by: 'sc', at: '2026-10-29T10:00:00Z', url: 'https://example.com/s/1' };
   const wait = { structured: true, by: 'sc', commentId: 'C1', question: THREE.question, questions: THREE.questions };
 
-  it('sends every answer as one comment', async () => {
+  it('sends every answer structured by question id', async () => {
     const el = show(TurnBanner, { itemId: 'I1', wait, review: null, flag });
     const banner = el.querySelector('[data-banner="waiting"]')!;
     expect(text(banner.querySelector('.wq-heading'))).toBe('My Agent needs 3 answers from you');
@@ -191,15 +213,17 @@ describe('the waiting banner with several questions', () => {
     typeIn(2, 'Alex');
 
     send.click();
-    await vi.waitFor(() => expect(task.comment).toHaveBeenCalledTimes(1));
-    expect(task.comment).toHaveBeenCalledWith(
-      'I1',
-      '1. Which branch should I ship? **main**\n2. Tell the customer today? **Not until Friday**\n3. Who signs off the invoice? **Alex**',
-    );
+    await vi.waitFor(() => expect(task.answerQuestions).toHaveBeenCalledTimes(1));
+    expect(task.answerQuestions).toHaveBeenCalledWith('C1', {
+      q1: 'main',
+      q2: 'Not until Friday',
+      q3: 'Alex',
+    });
+    expect(task.comment).not.toHaveBeenCalled();
     expect(task.answer).not.toHaveBeenCalled();
   });
 
-  it('sends as soon as one question is answered and marks the rest unanswered', async () => {
+  it('sends partial answers by question id without fabricating (no answer) for unanswered items', async () => {
     const el = show(TurnBanner, { itemId: 'I1', wait, review: null, flag });
     const send = el.querySelector<HTMLButtonElement>('[data-send-answers]')!;
     expect(text(el.querySelector('.wq-sub'))).toContain('Answer what you can, then send');
@@ -213,15 +237,14 @@ describe('the waiting banner with several questions', () => {
     flushSync();
     expect(send.disabled).toBe(false);
     send.click();
-    await vi.waitFor(() => expect(task.comment).toHaveBeenCalledTimes(1));
-    expect(task.comment).toHaveBeenCalledWith(
-      'I1',
-      '1. Which branch should I ship? (no answer)\n2. Tell the customer today? **Not until Friday**\n3. Who signs off the invoice? (no answer)',
-    );
+    await vi.waitFor(() => expect(task.answerQuestions).toHaveBeenCalledTimes(1));
+    expect(task.answerQuestions).toHaveBeenCalledWith('C1', { q2: 'Not until Friday' });
+    expect(task.comment).not.toHaveBeenCalled();
   });
 
-  it('renders punctuation in typed answers literally inside bold text', async () => {
-    const el = show(TurnBanner, { itemId: 'I1', wait, review: null, flag });
+  it('renders punctuation in typed answers literally inside bold text when falling back to a plain comment', async () => {
+    const commentlessWait = { ...wait, commentId: null };
+    const el = show(TurnBanner, { itemId: 'I1', wait: commentlessWait, review: null, flag });
     const answers = ['A*B', '_draft_', '[Plan](https://example.com)'];
     el.querySelectorAll<HTMLInputElement>('.wq-type').forEach((input, i) => {
       input.value = answers[i];

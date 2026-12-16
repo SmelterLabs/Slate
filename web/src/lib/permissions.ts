@@ -2,7 +2,7 @@
 // (service/access.py) decides what anyone can do; these only decide what the board offers.
 
 import { workspaceDate, workspaceFormatter } from './timezone';
-import type { Account, AuditEntry, Level, Me, MyAccess, Role, SlateEvent } from './types';
+import type { Account, AuditActor, AuditEntry, Level, Me, MyAccess, Role, SlateEvent } from './types';
 
 export const ROLES: Role[] = ['owner', 'admin', 'member', 'guest'];
 export const LEVELS: Level[] = ['view', 'comment', 'edit'];
@@ -171,6 +171,60 @@ export function byDay(entries: AuditEntry[], now = new Date()): { day: string; l
     group.entries.push(e);
   }
   return out;
+}
+
+export interface AuditRunGroup {
+  kind: 'run';
+  runKey: string;
+  runLabel: string;
+  actor: AuditActor;
+  source: string;
+  newestAt: string;
+  oldestAt: string;
+  entries: AuditEntry[];
+  reversibleCount: number;
+  externalIrreversibleCount: number;
+}
+
+export type AuditUnit = { kind: 'entry'; entry: AuditEntry } | AuditRunGroup;
+
+/** Within one day's entries (newest first), coalesce entries sharing a `run_key` into a run group
+ * anchored at the run's newest entry on that day. */
+export function groupByRun(entries: AuditEntry[]): AuditUnit[] {
+  const units: AuditUnit[] = [];
+  const byRun = new Map<string, AuditRunGroup>();
+  for (const e of entries) {
+    const rk = e.run_key ?? null;
+    if (!rk) {
+      units.push({ kind: 'entry', entry: e });
+      continue;
+    }
+    let grp = byRun.get(rk);
+    if (!grp) {
+      grp = {
+        kind: 'run',
+        runKey: rk,
+        runLabel: e.run_label || e.session_ref || rk,
+        actor: e.actor,
+        source: e.source,
+        newestAt: e.at,
+        oldestAt: e.at,
+        entries: [],
+        reversibleCount: 0,
+        externalIrreversibleCount: 0,
+      };
+      byRun.set(rk, grp);
+      units.push(grp);
+    }
+    grp.entries.push(e);
+    if (e.at < grp.oldestAt) grp.oldestAt = e.at;
+    if (e.at > grp.newestAt) grp.newestAt = e.at;
+    if (e.reversibility === 'reversible') grp.reversibleCount += 1;
+    if (e.reversibility === 'external_irreversible' || (e.external_effects?.length ?? 0) > 0) {
+      grp.externalIrreversibleCount += 1;
+    }
+  }
+  return units;
 }
 
 /** The kind of change, for the colored dot in the log: create, delete, access, or change. */

@@ -2,7 +2,7 @@
 // button, and the call. The server writes the inverse as a new event; nothing is edited.
 
 import { post } from './api';
-import type { Item } from './types';
+import type { Item, RunRevertPreview, RunRevertResult } from './types';
 
 /** `item.updated` fields the server can put back (service/revert.py FIELDS). */
 export const REVERTABLE_FIELDS = new Set([
@@ -53,4 +53,16 @@ export function revertQuestion(ev: Revertable, who: string): string {
 
 export function revertEvent(eventId: string): Promise<Item> {
   return post<Item>(`/events/${eventId}/revert`);
+}
+
+export function previewRunRevert(
+  target: { run_key?: string; event_ids?: string[] },
+): Promise<RunRevertPreview> {
+  return post<RunRevertPreview>('/audit/revert-preview', target);
+}
+
+export function revertRun(
+  target: { run_key?: string; event_ids?: string[]; skip_conflicts?: boolean },
+): Promise<RunRevertResult> {
+  return post<RunRevertResult>('/audit/revert-run', target);
 }

@@ -347,7 +347,7 @@ def emit_due_events(session: Session, *, now: datetime) -> int:
 def retry_failed_runs(session: Session, *, now: datetime) -> int:
     """Ask the agent of each failed run whose retry time has come to run the card again (module
     docstring). Returns how many were asked."""
-    from slate.service.work import RETRY_AFTER, SLOW_RETRY, nudge_fields
+    from slate.service.work import nudge_fields, retry_info
 
     failed = session.scalars(
         select(Item)
@@ -364,24 +364,18 @@ def retry_failed_runs(session: Session, *, now: datetime) -> int:
             or_(Status.id.is_(None), Status.kind.not_in([StatusKind.done, StatusKind.cancelled])),
         )
     ).all()
+    info_by_id = retry_info(session, failed)
     actor: Actor | None = None
     asked = 0
     for item in failed:
-        last = session.scalar(
-            select(Event.after_json)
-            .where(
-                Event.item_id == item.id,
-                Event.actor_id == item.agent_state_by,
-                Event.type == "item.work_finished",
-            )
-            .order_by(Event.id.desc())
-            .limit(1)
-        )
-        failures = (last or {}).get("failures") if (last or {}).get("outcome") == "failed" else 0
-        if not isinstance(failures, int) or failures < 1:
-            continue  # a failed badge no finish set: Run now starts it over
-        wait = RETRY_AFTER[failures - 1] if failures <= len(RETRY_AFTER) else SLOW_RETRY
-        if item.agent_state_at + wait > now:
+        info = info_by_id.get(item.id)
+        if (
+            info is None
+            or info["retries_paused"]
+            or info["attempts"] < 1
+            or info["next_retry_at"] is None
+            or info["next_retry_at"] > now
+        ):
             continue
         agent = item.agent_state_by
         actor = actor or system_actor(session)
@@ -389,6 +383,9 @@ def retry_failed_runs(session: Session, *, now: datetime) -> int:
         with apply_change(session, actor) as cx:
             session.refresh(item)
             if item.parked_until is not None or not on_work_list(session, item.id):
+                continue
+            fresh_info = retry_info(session, [item]).get(item.id)
+            if fresh_info is None or fresh_info["retries_paused"]:
                 continue
             before = item.run_requested_at
             item.run_requested_at = now

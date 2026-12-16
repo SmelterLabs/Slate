@@ -21,6 +21,7 @@ from slate.models import (
     Item,
     List,
     Section,
+    Source,
     Status,
     StatusKind,
     WorkspaceSetting,
@@ -128,7 +129,9 @@ def _set_completion(cx: Change, item: Item, status: Status) -> None:
 def move_item_to_status(cx: Change, item: Item, status: Status) -> None:
     """Shared by items.update and set_statuses: status change plus completed_at bookkeeping.
     An agent in a turn it took only to answer an Ask, on a card not assigned to it, cannot
-    close the card."""
+    close the card. When the workspace holds agent completions (`reports.holds_done`), any
+    agent-owned move into a `done` status on an open card holds the card open in `review`
+    marked `finished` for a person's OK."""
     if status.list_id != item.list_id:
         raise Invalid(f"status '{status.name}' does not belong to list {item.list_id}")
     closing = status.kind in (StatusKind.done, StatusKind.cancelled)
@@ -136,6 +139,22 @@ def move_item_to_status(cx: Change, item: Item, status: Status) -> None:
         from slate.service.work import refuse_asked_close  # work imports this module
 
         refuse_asked_close(cx.session, item, cx.actor.account_id, "close")
+        if status.kind == StatusKind.done:
+            current = cx.session.get(Status, item.status_id) if item.status_id else None
+            is_open = current is None or current.kind not in CLOSED_KINDS
+            mover = cx.session.get(Account, cx.actor.account_id)
+            by_agent = (
+                mover is not None
+                and mover.kind == AccountKind.agent
+                and mover.handle != SYSTEM_HANDLE
+                and cx.actor.source != Source.system
+            )
+            if is_open and by_agent:
+                from slate.service import reports  # reports imports items, which imports this
+
+                if reports.holds_done(cx.session):
+                    reports.hold_agent_close(cx, item)
+                    return
     if cx.set(item, "status_id", status.id, "item.status_changed"):
         _set_completion(cx, item, status)
         if status.kind in (StatusKind.done, StatusKind.cancelled):

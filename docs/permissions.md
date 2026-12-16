@@ -117,9 +117,13 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   handles, so watch/assign/reminder references cannot enumerate accounts. `GET /stats` is gated like
   `/health` (`health.require_viewer`): it names the database file and counts accounts.
 - **Audit log.** `GET /audit` (filters: actor, actor_kind, source, type with `prefix.`,
-  item/list/section, since/until, q; cursor `before`), `/audit/facets`, `/audit.csv` (50,000 rows).
+  item/list/section, since/until, q; cursor `before`), `/audit/facets`, `/audit.csv` (50,000 rows),
+  `POST /audit/revert-preview` and `POST /audit/revert-run`.
   It reads the events table through the same filter, so non-admins see their lists' history plus
-  their own actions. `audit.VERBS` turns event types into the one-line summary. The `source`
+  their own actions. `audit.VERBS` turns event types into the one-line summary; `audit._rows`
+  attaches `run_key` / `run_label` (from `session_ref` or agent work windows) and `reversibility` /
+  `external_effects` (`webhook`, `email`, `push`, omitted for guests and never exposing URLs or
+  addresses). The `source`
   filter separates the board from agents: `api/auth.py` `request_source` records `ui` only when a
   REST call carries both `X-Slate-Client: browser` and `X-Slate-Source: ui` (the board's
   `authHeaders`, cookie guests included); every other REST call is `api`, and no header can claim

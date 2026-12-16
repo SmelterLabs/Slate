@@ -459,21 +459,22 @@ def test_runner_maps_each_ending_and_never_invents_who_is_waited_on(client, make
     assert sent["reply"] == "No due time is still to come." and "waiting_on" not in sent
 
 
-def test_runner_sends_a_standing_line_and_review_without_one_as_done(
+def test_runner_sends_a_standing_line_and_keeps_review_without_one_in_review(
     client, make_account, tmp_path
 ):
-    """`status` is the one-line standing. `review` with none is `done`. `ask` carries no status."""
+    """`status` is the one-line standing. `review` with none stays `review` so Slate can ask for
+    clarification rather than auto-completing. `ask` carries no status."""
     _, h = make_account("worker")
     runner = _runner(client, h, tmp_path)
     task = {"item": {"assignees": []}}
 
     bare = runner._result(task, 0, {"outcome": "review", "reply": "Draft."}, "", "")
-    assert bare["outcome"] == "done" and bare["reply"] == "Draft." and "status" not in bare
+    assert bare["outcome"] == "review" and bare["reply"] == "Draft." and "status" not in bare
 
     blank = runner._result(
         task, 0, {"outcome": "review", "reply": "Draft.", "status": "  "}, "", ""
     )
-    assert blank["outcome"] == "done" and "status" not in blank
+    assert blank["outcome"] == "review" and "status" not in blank
 
     named = runner._result(
         task,

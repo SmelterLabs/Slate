@@ -21,8 +21,8 @@ from fastapi import APIRouter, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from slate.api.accounts import AccountOut
-from slate.api.auth import AdminAuth, DbSession, ReadAuth
-from slate.service import accounts, audit, permissions
+from slate.api.auth import AdminAuth, DbSession, ReadAuth, WriteAuth
+from slate.service import accounts, audit, permissions, revert
 
 router = APIRouter(tags=["permissions"])
 
@@ -103,11 +103,74 @@ class AuditEntry(BaseModel):
     after: Any
     source: str
     session_ref: str | None
+    run_key: str | None = None
+    run_label: str | None = None
+    reversibility: Literal["reversible", "external_irreversible", "not_reversible"] = (
+        "not_reversible"
+    )
+    external_effects: list[Literal["webhook", "email", "push"]] = Field(default_factory=list)
     actor: AuditActor
     item_id: str | None
     subject_id: str | None
     item: AuditItem | None
     summary: str
+
+
+class RunRevertPreviewIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_key: str | None = Field(
+        default=None,
+        max_length=260,
+        description="Run key from an audit entry (`session:<actor>:<ref>` or `work:<event_id>`)",
+    )
+    event_ids: list[str] | None = Field(
+        default=None,
+        max_length=500,
+        description="Explicit event ids from the run to preview instead of a run_key",
+    )
+
+
+class RunRevertIn(RunRevertPreviewIn):
+    skip_conflicts: bool = Field(
+        default=False,
+        description="When true, skip fields modified since the run instead of refusing with 409",
+    )
+
+
+class RunRevertStepOut(BaseModel):
+    event_id: str
+    at: datetime
+    type: str
+    field: str | None
+    item_id: str | None
+    item_title: str | None
+    summary: str
+    status: Literal["ready", "conflict", "external_irreversible", "not_reversible"]
+    board_reversible: bool
+    before: Any
+    after: Any
+    current: Any
+    external_effects: list[Literal["webhook", "email", "push"]]
+    reason: str | None
+
+
+class RunRevertPreviewOut(BaseModel):
+    run_key: str | None
+    reversible_count: int
+    conflict_count: int
+    external_irreversible_count: int
+    not_reversible_count: int
+    can_revert: bool
+    can_revert_partial: bool
+    steps: list[RunRevertStepOut]
+
+
+class RunRevertOut(BaseModel):
+    reverted: int
+    skipped_conflicts: int
+    external_irreversible_count: int
+    item_ids: list[str]
 
 
 class AuditPage(BaseModel):
@@ -261,6 +324,28 @@ def audit_log(
 def audit_facets(_: ReadAuth, session: DbSession) -> dict:
     """Event types and actors that appear in the log you can see, for filter menus."""
     return audit.facets(session)
+
+
+@router.post("/audit/revert-preview", response_model=RunRevertPreviewOut)
+def preview_run_revert(body: RunRevertPreviewIn, _: ReadAuth, session: DbSession) -> dict:
+    """Preview reverting an agent run or session (`run_key` or `event_ids`): shows which board
+    changes can be put back, which conflicted because a field changed since, and which triggered
+    external deliveries (`webhook`, `email`, `push`) that Slate cannot undo."""
+    return revert.preview_run(session, run_key=body.run_key, event_ids=body.event_ids)
+
+
+@router.post("/audit/revert-run", response_model=RunRevertOut)
+def revert_run(body: RunRevertIn, auth: WriteAuth, session: DbSession) -> dict:
+    """Revert the reversible item changes of an agent run or session newest-to-oldest in one
+    atomic write (`session_ref` `revert:<run>`). 409 when any field changed since unless
+    `skip_conflicts` is true."""
+    return revert.revert_run(
+        session,
+        auth.actor,
+        run_key=body.run_key,
+        event_ids=body.event_ids,
+        skip_conflicts=body.skip_conflicts,
+    )
 
 
 @router.get(

@@ -12,6 +12,7 @@ import {
   canStopRun,
   changeLine,
   changesAgentRules,
+  groupByRun,
   hasWriteScope,
   isWorkspaceAgent,
   listLevel,
@@ -167,6 +168,37 @@ describe('audit helpers', () => {
     expect(reachLabel({ all: true, sections: {}, lists: {} })).toBe('Everything');
     expect(reachLabel({ all: false, sections: {}, lists: {} })).toBe('Nothing shared yet');
     expect(reachLabel({ all: false, sections: { a: 1 }, lists: { b: 1, c: 1 } })).toBe('1 section, 2 lists');
+  });
+
+  it('groups entries by run_key while keeping standalone entries and counting reversible vs external-irreversible changes', () => {
+    const agent = { id: 'ag1', handle: 'my-agent', display_name: 'My Agent', kind: 'agent' as const };
+    const units = groupByRun([
+      entry('2026-10-24T12:05:00Z', {
+        id: 'E4',
+        actor: agent,
+        run_key: 'session:ag1:run-42',
+        run_label: 'run-42',
+        reversibility: 'external_irreversible',
+        external_effects: ['webhook'],
+      }),
+      entry('2026-10-24T12:04:00Z', { id: 'E3', run_key: null }),
+      entry('2026-10-24T12:03:00Z', {
+        id: 'E2',
+        actor: agent,
+        run_key: 'session:ag1:run-42',
+        run_label: 'run-42',
+        reversibility: 'reversible',
+      }),
+    ]);
+    expect(units).toHaveLength(2);
+    expect(units[0].kind).toBe('run');
+    if (units[0].kind === 'run') {
+      expect(units[0].runKey).toBe('session:ag1:run-42');
+      expect(units[0].entries.map((e) => e.id)).toEqual(['E4', 'E2']);
+      expect(units[0].reversibleCount).toBe(1);
+      expect(units[0].externalIrreversibleCount).toBe(1);
+    }
+    expect(units[1]).toEqual({ kind: 'entry', entry: expect.objectContaining({ id: 'E3' }) });
   });
 });
 

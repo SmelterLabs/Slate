@@ -187,7 +187,8 @@ def require(scope: str) -> Callable[..., Auth]:
                     "X-RateLimit-Remaining": "0",
                 },
             )
-        await run_in_threadpool(_bind_and_release, session, principal, request.state)
+        snap_state = request.state if request.method in ("GET", "HEAD") else None
+        await run_in_threadpool(_bind_and_release, session, principal, snap_state)
         presence.seen(principal.account.id, "api")
         actor = Actor(
             account_id=principal.account.id,

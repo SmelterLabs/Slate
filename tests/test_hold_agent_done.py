@@ -167,3 +167,37 @@ def test_a_persons_done_and_an_already_closed_card_are_not_held(client, alex, to
     assert view["completed_at"] is not None and view["agent"] is None
     view = _report(client, agent, item["id"], state="done", note="Nothing left")
     assert view["completed_at"] is not None and view["agent"] is None
+
+
+def test_direct_status_patch_bulk_close_and_closing_comment_by_agent_are_held(
+    client, alex, todo, make_account
+):
+    _, agent = make_account("my-agent")
+    _hold(client, alex)
+
+    # 1. Direct PATCH /items/{id} {"status": "Done"} by an agent stays open in review (finished).
+    patched_item = _item(client, alex, todo["id"], title="Patch close", assignees=["my-agent"])
+    r = client.patch(f"{API}/items/{patched_item['id']}", json={"status": "Done"}, headers=agent)
+    assert r.status_code == 200, r.text
+    view = r.json()
+    assert view["completed_at"] is None
+    assert view["status"]["kind"] != "done"
+    assert view["agent"]["state"] == "review" and view["agent"]["finished"] is True
+
+    # 2. Bulk update status_kind="done" by an agent is also held open for a person's OK.
+    bulk_item = _item(client, alex, todo["id"], title="Bulk close", assignees=["my-agent"])
+    r = client.post(
+        f"{API}/items/bulk",
+        json={"ids": [bulk_item["id"]], "changes": {"status_kind": "done"}},
+        headers=agent,
+    )
+    assert r.status_code == 200, r.text
+    bulk_view = r.json()[0]
+    assert bulk_view["completed_at"] is None
+    assert bulk_view["status"]["kind"] != "done"
+    assert bulk_view["agent"]["state"] == "review" and bulk_view["agent"]["finished"] is True
+
+    # 3. A person's direct PATCH closes the held card cleanly.
+    ok = client.patch(f"{API}/items/{patched_item['id']}", json={"status": "Done"}, headers=alex)
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["completed_at"] is not None and ok.json()["agent"] is None

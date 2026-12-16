@@ -2,17 +2,17 @@
 
 # REST reference
 
-253 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+260 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
 - [accounts](#accounts) (10)
 - [agent connections](#agent-connections) (5)
 - [collaboration](#collaboration) (8)
-- [permissions](#permissions) (11)
+- [permissions](#permissions) (13)
 - [sections](#sections) (4)
 - [lists](#lists) (5)
-- [items](#items) (25)
+- [items](#items) (26)
 - [comments](#comments) (11)
 - [checklists](#checklists) (7)
 - [attachments](#attachments) (5)
@@ -27,7 +27,7 @@
 - [batch](#batch) (1)
 - [agents](#agents) (2)
 - [checkin](#checkin) (2)
-- [work](#work) (16)
+- [work](#work) (20)
 - [automations](#automations) (10)
 - [reminders](#reminders) (12)
 - [docs](#docs) (40)
@@ -327,6 +327,24 @@ Event types and actors that appear in the log you can see, for filter menus.
 
 - Returns: `200` [AuditFacets](#auditfacets)
 
+### `POST /audit/revert-preview`
+
+Scope: `read` · MCP: `slate_audit revert_preview`
+
+Preview reverting an agent run or session (`run_key` or `event_ids`): shows which board changes can be put back, which conflicted because a field changed since, and which triggered external deliveries (`webhook`, `email`, `push`) that Slate cannot undo.
+
+- Body: `RunRevertPreviewIn`: `run_key`, `event_ids`
+- Returns: `200` [RunRevertPreviewOut](#runrevertpreviewout)
+
+### `POST /audit/revert-run`
+
+Scope: `write` · MCP: `slate_item revert_run`
+
+Revert the reversible item changes of an agent run or session newest-to-oldest in one atomic write (`session_ref` `revert:<run>`). 409 when any field changed since unless `skip_conflicts` is true.
+
+- Body: `RunRevertIn`: `run_key`, `event_ids`, `skip_conflicts`
+- Returns: `200` [RunRevertOut](#runrevertout)
+
 ### `GET /audit.csv`
 
 Scope: `read`
@@ -612,9 +630,18 @@ Run now: ask the item's agent assignees to start on it now instead of at its run
 
 Scope: `write` · MCP: `slate_item stop`
 
-Stop: ask the agent working on the item to stop what it is doing. Records `item.stop_requested` (`after.for` = the account running it), which reaches its runner at once; the run ends when the agent finishes it (answered, saying where it stopped), and a reply or Run now carries on. Pressing it again during the same run returns the first request. 409 when no agent is working on the item.
+Stop: ask the agent working on the item to stop what it is doing. Records `item.stop_requested` (`after.for` = the account running it), which reaches its runner at once; the run ends when the agent confirms termination (answered, saying where it stopped), or enters reconciliation hold if remote termination could not be verified. Pressing it again during the same run returns the first request. 409 when no agent is working on the item.
 
 - Returns: `202` [slate__api__schemas__EventOut](#slate__api__schemas__eventout)
+
+### `POST /items/{item_id}/retries`
+
+Scope: `write` · MCP: `slate_item retries`
+
+Pause or resume automatic retries on an item whose last agent run failed. Records `item.retries_paused` or `item.retries_resumed`. Pressing Run now also clears a retry pause. 409 when the item has no failed agent run.
+
+- Body: `RetriesIn`: `paused`\*
+- Returns: `200` [ItemOut](#itemout)
 
 ### `POST /items/{item_id}/approval`
 
@@ -682,9 +709,9 @@ Close an Ask: for its assignee, its author or an admin. Idempotent.
 
 Scope: `write` · MCP: `slate_comment answer`
 
-Answer an agent's question (a comment with `ask`) with one of its options, for the person asked or an admin: posts your comment whose text is the option, the card stops waiting on the person, the question is resolved (`reason: answered`) and the agent is woken with your reply, as a typed reply does. Returns your new comment. 422 for an option it does not offer or when the ask has several questions (answer them in one comment), 409 when it was already answered.
+Answer an agent's structured ask (`ask`) either with `option` (one-question tap) or `answers` keyed by question id (`q1`, `q2`, ...). Partial submissions record answers only for the answered question ids, leave unanswered questions marked `open` on the ask comment, and hand the card's move back to the agent with your reply.
 
-- Body: `AnswerIn`: `option`\*
+- Body: `AnswerIn`: `option`, `question_id`, `answers`
 - Returns: `200` [CommentOut](#commentout)
 
 ### `GET /comments/{comment_id}/run`
@@ -1279,7 +1306,7 @@ Scope: `write` · MCP: `slate_work next`
 
 Take your next task in one call: the best open task assigned to you or waiting on you (with `pool`, also unassigned ones). Dependencies and existing runs still hold the card. Order: priority, due date, board position. Run now overrides a future start and the assigned agent's due-time gate (06:00 workspace time on a date-only due day, else the due time). `item_id` takes that task or nothing. It is yours (live 'working' badge, assigned) for `lease_seconds`; heartbeat to keep it, finish to report back. With `wait`, holds the request up to that many seconds until a task frees up. `item` is null when none is free.
 
-- Body: `NextIn`: `kinds`, `run_id`, `lease_seconds`, `pool`, `list_id`, `section_id`, `tag`, `item_id`, `channel`, `thread_id`, `doc_id`, `resume`, `note`, `context`, `wait`
+- Body: `NextIn`: `kinds`, `run_id`, `claim_id`, `lease_seconds`, `pool`, `list_id`, `section_id`, `tag`, `item_id`, `channel`, `thread_id`, `doc_id`, `resume`, `note`, `context`, `wait`
 - Returns: `200` [NextOut](#nextout)
 
 ### `GET /work`
@@ -1289,6 +1316,14 @@ Scope: `read` · MCP: `slate_work held`
 The tasks you hold now, soonest lease to run out first.
 
 - Returns: `200` [list of LeaseOut](#leaseout)
+
+### `GET /work/attempts`
+
+Scope: `read` · MCP: `slate_work attempts`
+
+Every active or quarantined attempt you currently hold across tasks, chat turns and doc turns, with each attempt's `run_digest` so a runner can sweep records the server has settled.
+
+- Returns: `200` [list of AttemptOut](#attemptout)
 
 ### `POST /work/chat/reconcile`
 
@@ -1330,9 +1365,36 @@ Clear an agent's expired doc turn, the same contract as `/work/chat/clear`: a pe
 
 Scope: `write` · MCP: `slate_work reconcile`
 
-Confirm remote termination with retained run proof; unlock without completing the task.
+Confirm remote termination with retained run proof (`stopped` or `completed` unlocks without completing the task), or put a live run into reconciliation hold (`unknown`) when a local stop could not verify remote termination.
 
 - Body: `ReconcileIn`: `run_id`\*, `state`\*, `evidence`\*
+- Returns: `200`
+
+### `POST /work/{item_id}/late-result`
+
+Scope: `write`
+
+Retain a valid result for review after its lease expired or was settled (409 on finish), without mutating the card's status, assignees or active lease.
+
+- Body: `LateResultIn`: `run_id`\*, `outcome`\*, `reply`, `note`, `status`, `url`, `question`, `options`, `questions`
+- Returns: `200` [LateResultOut](#lateresultout)
+
+### `POST /work/chat/late-result`
+
+Scope: `write`
+
+Durably retain a late chat-turn result in the turn log after 409 without posting live.
+
+- Body: `ChatLateResultIn`: `run_id`\*, `channel`\*, `thread_id`, `outcome`\*, `reply`, `note`
+- Returns: `200`
+
+### `POST /work/doc/late-result`
+
+Scope: `write`
+
+Durably retain a late doc-turn result in the turn log after 409 without posting live.
+
+- Body: `DocLateResultIn`: `run_id`\*, `doc_id`\*, `thread_id`, `outcome`\*, `reply`, `note`
 - Returns: `200`
 
 ### `POST /work/chat/heartbeat`
@@ -2037,7 +2099,7 @@ Read whether an agent's finished card waits for a person's OK.
 
 Scope: `admin`
 
-Choose what an agent's `done` does (owner or admin person only: an agent may not change this, even on an admin token). With `hold`, the card stays open under a `review` flag marked `finished`, for the person who asked this turn, else the owner; that person closing the card is the OK. A status an agent sets directly is not held.
+Choose what an agent's finish does (owner or admin person only: an agent may not change this, even on an admin token). With `hold`, any agent-owned transition into `done` (report, work finish, closing line or direct status update) keeps the card open under a `review` flag marked `finished`, for the person who asked this turn, else the owner; that person closing the card is the OK.
 
 - Body: `AgentDoneSetting`: `hold`\*
 - Returns: `200` [AgentDoneSetting](#agentdonesetting)
@@ -2321,6 +2383,14 @@ The fields of each response above (see `/openapi.json` for types).
 
 `types`: [string], `actors`: [AuditActor], `sections`: [object]
 
+### RunRevertPreviewOut
+
+`run_key`: string?, `reversible_count`: integer, `conflict_count`: integer, `external_irreversible_count`: integer, `not_reversible_count`: integer, `can_revert`: boolean, `can_revert_partial`: boolean, `steps`: [RunRevertStepOut]
+
+### RunRevertOut
+
+`reverted`: integer, `skipped_conflicts`: integer, `external_irreversible_count`: integer, `item_ids`: [string]
+
 ### SectionOut
 
 `id`: string, `name`: string, `slug`: string, `position`: integer, `audience`: `personal` \| `ai` \| `work` \| `family`, `created_at`: date-time, `archived_at`: date-time?, `color`: string?, `private`: boolean, `project`: boolean, `next_step`: NextStepOut?
@@ -2461,9 +2531,17 @@ The fields of each response above (see `/openapi.json` for types).
 
 `run_id`: string?, `item_id`: string, `account_id`: string, `claimed_at`: date-time, `until`: date-time, `state`: `working` \| `expired`
 
+### AttemptOut
+
+`kind`: `task` \| `chat` \| `doc`, `key`: string, `state`: `working` \| `expired`, `run_digest`: string?, `item_id`: string?, `channel`: string?, `doc_id`: string?, `thread_id`: string?, `claimed_at`: date-time?, `until`: date-time?, `reconciliation_required`: boolean
+
 ### ClearOut
 
 `cleared`: boolean, `pending`: boolean
+
+### LateResultOut
+
+`retained`: boolean, `comment_id`: string?
 
 ### ChatLeaseOut
 

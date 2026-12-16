@@ -3,6 +3,7 @@
 
 import type { RunMode, Item } from '../types';
 import { ApiError, get, post } from '../api';
+import { cursorOf } from '../cursor';
 import { agents } from '../agents.svelte';
 import { pickupSince, pickupStatus } from '../pickup';
 import { isClosed } from '../views';
@@ -110,6 +111,28 @@ export class BoardRun extends BoardItems {
       return true;
     } catch (e) {
       this.flash(e instanceof ApiError ? e.message : 'Could not send approval decision');
+      return false;
+    }
+  }
+
+  /** Pause or resume automatic retries on a failed agent run (POST /items/{id}/retries). */
+  async setRetriesPaused(id: string, paused: boolean): Promise<boolean> {
+    const sentAtSeq = this.appliedEventSeq;
+    const writeSeq = ++this.nextWriteSeq;
+    try {
+      const updated = await post<Item>(`/items/${id}/retries`, { paused });
+      if (updated && typeof updated === 'object' && 'id' in updated) {
+        this.storeItem(updated, {
+          cursor: cursorOf(updated),
+          sentAtSeq,
+          writeSeq,
+          writtenFields: ['agent', 'run_requested_at'],
+        });
+      }
+      if (this.openId === id) void this.refreshDetail();
+      return true;
+    } catch (e) {
+      this.flash(e instanceof ApiError ? e.message : 'Could not update retry settings');
       return false;
     }
   }

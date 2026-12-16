@@ -57,6 +57,7 @@ export function badgeLabel(
   nameOf: (id: string) => Parameters<typeof waitingOn>[0],
   labels: Record<string, string>,
 ): string {
+  if (flag.state === 'blocked' && flag.reconciliation_required) return 'Connection lost';
   if (flag.state === 'blocked' && item) {
     if (item.waiting_on_account_id) return waitingOn(nameOf(item.waiting_on_account_id));
     if (item.open_asks?.includes(flag.by)) return 'Answered';

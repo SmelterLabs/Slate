@@ -139,17 +139,50 @@ def authors_of(session: Session, account_ids: Sequence[str]) -> dict[str, tuple[
     return out
 
 
+def _normalize_questions(ask: dict[str, Any], *, resolved: bool = False) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for idx, q in enumerate(ask.get("questions") or (), 1):
+        qid = q.get("id") or f"q{idx}"
+        ans = q.get("answer")
+        if ans is not None:
+            st = "answered"
+        elif resolved:
+            st = "skipped"
+        else:
+            st = q.get("status") if q.get("status") in ("open", "answered", "skipped") else "open"
+        out.append(
+            {
+                "id": qid,
+                "question": q["question"],
+                "options": list(q.get("options") or []),
+                "status": st,
+                "answer": ans,
+            }
+        )
+    return out
+
+
 def ask_headline(ask: dict[str, Any]) -> str:
     questions = ask["questions"]
+    if len(questions) == 1:
+        return questions[0]["question"]
+    open_qs = [q for q in questions if q.get("answer") is None and q.get("status") != "skipped"]
+    if 0 < len(open_qs) < len(questions):
+        first = open_qs[0]["question"]
+        return first if len(open_qs) == 1 else f"{len(open_qs)} open questions: {first}"
     first = questions[0]["question"]
-    return first if len(questions) == 1 else f"{len(questions)} questions: {first}"
+    return f"{len(questions)} questions: {first}"
 
 
 def ask_view(ask: dict[str, Any], answered: bool | None = None) -> dict[str, Any]:
-    questions = ask["questions"]
+    resolved = answered is not None
+    questions = _normalize_questions(ask, resolved=resolved)
+    # Single-question ask answered via free-text reply before per-question storage:
+    if answered is True and len(questions) == 1 and questions[0]["answer"] is None:
+        questions[0] = {**questions[0], "status": "answered"}
     out = {
         "questions": questions,
-        "question": ask_headline(ask),
+        "question": ask_headline({"questions": questions}),
         "options": questions[0]["options"] if len(questions) == 1 else [],
     }
     if answered is not None:  # a resolved ask on a comment: was it answered, or just closed
@@ -252,9 +285,18 @@ def asks_of(session: Session, items: Sequence[Any]) -> dict[str, dict[str, Any]]
     return out
 
 
-def _answered(session: Session, cx: Any, item: Any, person_id: str) -> None:
+def _answered(
+    session: Session,
+    cx: Any,
+    item: Any,
+    person_id: str,
+    *,
+    skip_ask_id: str | None = None,
+    reply_text: str | None = None,
+) -> None:
     """The person answered: the card stops waiting on them and the open asks they were sent
-    on it are resolved (`reason: "answered"`). Inside the caller's change."""
+    on it are resolved (`reason: "answered"`), except a partially-answered multi-question ask
+    (`skip_ask_id`) whose remaining unanswered questions stay open. Inside the caller's change."""
     asks = session.scalars(
         select(Comment).where(
             Comment.item_id == item.id,
@@ -264,6 +306,23 @@ def _answered(session: Session, cx: Any, item: Any, person_id: str) -> None:
         )
     ).all()
     for ask in asks:
+        if skip_ask_id is not None and ask.id == skip_ask_id:
+            continue
+        if ask.ask_json is not None:
+            qs = _normalize_questions(ask.ask_json, resolved=False)
+            if len(qs) == 1 and qs[0]["answer"] is None and reply_text:
+                stripped = reply_text.strip()
+                first_line = stripped.splitlines()[0][:2000] if stripped else None
+                if first_line:
+                    qs[0] = {**qs[0], "answer": first_line, "status": "answered"}
+                    ask.ask_json = {"questions": qs}
+            elif len(qs) > 1 and any(q["answer"] is None for q in qs):
+                ask.ask_json = {
+                    "questions": [
+                        {**q, "status": "answered" if q["answer"] is not None else "skipped"}
+                        for q in qs
+                    ]
+                }
         _resolve(cx, ask, cx.actor.account_id, "answered")
     if item.waiting_on_account_id == person_id:
         from slate.service.items import update_item
@@ -350,6 +409,7 @@ def add_comment(
     closing_line: bool = False,
     ask: dict[str, Any] | None = None,
     _id: str | None = None,
+    _skip_resolve_ask_id: str | None = None,
 ) -> Comment:
     """Post a comment. With `assignee` (a handle or id) it is an Ask for that account.
     Regardless of `keep_open`, leave every Ask open; callers explicitly resolve completed Asks.
@@ -417,7 +477,14 @@ def add_comment(
         attach_pasted(cx, item, pasted)
         if replying is not None:
             _assign(cx, comment, replying, reply=True)
-            _answered(session, cx, item, actor.account_id)
+            _answered(
+                session,
+                cx,
+                item,
+                actor.account_id,
+                skip_ask_id=_skip_resolve_ask_id,
+                reply_text=body,
+            )
         elif target is not None:
             _assign(cx, comment, target, ask=ask is not None)
             if (
@@ -436,14 +503,34 @@ def add_comment(
                 )
                 is not None
             ):
-                _answered(session, cx, item, actor.account_id)
+                _answered(
+                    session,
+                    cx,
+                    item,
+                    actor.account_id,
+                    skip_ask_id=_skip_resolve_ask_id,
+                    reply_text=body,
+                )
     return comment
 
 
-def answer(session: Session, actor: Actor, comment_id: str, *, option: str) -> Comment:
-    """Answer an agent's ask with one of its options: a comment by the caller whose text is
-    the option, addressed to the agent (its next turn, as a typed reply is), and the card
-    stops waiting on the person asked. For that person or an admin. Returns the new comment."""
+def _escape_md_inline(text: str) -> str:
+    return re.sub(r"([\\`*_[\]~:])", r"\\\1", text)
+
+
+def answer(
+    session: Session,
+    actor: Actor,
+    comment_id: str,
+    *,
+    option: str | None = None,
+    question_id: str | None = None,
+    answers: dict[str, str] | None = None,
+) -> Comment:
+    """Answer an agent's structured ask per question ID (or single-question `option` tap).
+    Partial answers record only the answered question IDs and leave unanswered questions
+    marked `open` on the ask comment rather than fabricating `(no answer)`, while passing
+    the card's move back to the agent with the answered subset."""
     ask = get_comment(session, comment_id)
     if ask.ask_json is None:
         raise Invalid("this comment is not an agent's question")
@@ -451,17 +538,80 @@ def answer(session: Session, actor: Actor, comment_id: str, *, option: str) -> C
         raise Conflict("this question was already answered")
     if actor.account_id != ask.assignee_id and not access.is_admin(session, actor.account_id):
         raise Forbidden("only the person asked or an admin can answer it")
-    questions = ask.ask_json["questions"]
-    if len(questions) != 1:
-        raise Invalid("this ask has several questions: answer them in one comment")
-    options = questions[0]["options"]
-    if option not in options:
-        raise Invalid("option must be one of: " + ", ".join(options))
+    questions = _normalize_questions(ask.ask_json, resolved=False)
+    by_id = {q["id"]: q for q in questions}
+    single_tap = answers is None and question_id is None
+    if single_tap:
+        if option is None or not option.strip():
+            raise Invalid("provide option or answers")
+        if len(questions) != 1:
+            raise Invalid("this ask has several questions: answer them in one comment")
+        options = questions[0]["options"]
+        if option not in options:
+            raise Invalid("option must be one of: " + ", ".join(options))
+        given: dict[str, str] = {questions[0]["id"]: option}
+    else:
+        raw_map: dict[str, str] = {}
+        if answers is not None:
+            if not isinstance(answers, dict):
+                raise Invalid("answers must be an object mapping question id to answer")
+            for k, v in answers.items():
+                if not isinstance(k, str) or not isinstance(v, str):
+                    raise Invalid("answers must map question ids to string answers")
+                raw_map[k.strip()] = v.strip()
+        if question_id is not None:
+            if option is None or not option.strip():
+                raise Invalid("option is required with question_id")
+            raw_map[question_id.strip()] = option.strip()
+        unknown = [qid for qid in raw_map if qid not in by_id]
+        if unknown:
+            raise Invalid(f"unknown question id(s): {', '.join(unknown)}")
+        given = {qid: val[:2000] for qid, val in raw_map.items() if val}
+        if not given:
+            raise Invalid("answer at least one question")
+        if question_id is not None and answers is None:
+            q_opts = by_id[question_id.strip()]["options"]
+            if q_opts and given[question_id.strip()] not in q_opts:
+                raise Invalid("option must be one of: " + ", ".join(q_opts))
+
+    updated: list[dict[str, Any]] = []
+    answered_lines: list[str] = []
+    for idx, q in enumerate(questions, 1):
+        qid = q["id"]
+        if qid in given:
+            val = given[qid]
+            updated.append({**q, "answer": val, "status": "answered"})
+            answered_lines.append(f"{idx}. {q['question']} **{_escape_md_inline(val)}**")
+        else:
+            updated.append(q)
+    remaining_open = [q["id"] for q in updated if q["answer"] is None]
+    reply_body = option if single_tap and option is not None else "\n".join(answered_lines)
     item = get_item(session, ask.item_id)
     with apply_change(session, actor) as cx:
-        reply = add_comment(session, actor, item.id, body_md=option, assignee=ask.author_id)
-        if ask.resolved_at is None:  # an admin answering for the person asked
+        ask.ask_json = {"questions": updated}
+        cx.record(
+            "comment.answered",
+            item_id=item.id,
+            subject_id=ask.id,
+            field="ask_json",
+            after={"comment_id": ask.id, "answers": given, "open_ids": remaining_open},
+            covers=[ask],
+        )
+        skip_id = ask.id if remaining_open else None
+        reply = add_comment(
+            session,
+            actor,
+            item.id,
+            body_md=reply_body,
+            assignee=ask.author_id,
+            _skip_resolve_ask_id=skip_id,
+        )
+        if not remaining_open and ask.resolved_at is None:
             _answered(session, cx, item, ask.assignee_id)
+        elif remaining_open and item.waiting_on_account_id == ask.assignee_id:
+            from slate.service.items import update_item
+
+            update_item(session, cx.actor, item.id, {"waiting_on_account_id": None})
     return reply
 
 
@@ -478,9 +628,9 @@ def _apply_closing_line(
         return body, None
     account = session.get(Account, actor.account_id)
     is_agent = account is not None and account.kind == AccountKind.agent
-    # The line's text is the status; without it the comment's first line is (reports.report).
-    said = {"reply": body, "status": reports.standing_line(line.status or "")}
-    outcome = "done" if line.outcome == "review" and not said["status"] else line.outcome
+    # The line's text is the status; without it the review stays in review requesting clarification.
+    said = {"reply": line.body, "status": reports.standing_line(line.status or "")}
+    outcome = line.outcome
     ask = reports.check_ask(questions=line.questions) if is_agent and outcome == "ask" else None
     if not is_agent:
         if outcome == "done":
@@ -546,6 +696,15 @@ def _assign(
 
 
 def _resolve(cx: Any, comment: Comment, by: str, reason: str) -> None:
+    if comment.ask_json is not None and reason != "answered":
+        qs = _normalize_questions(comment.ask_json, resolved=False)
+        if any(q["answer"] is None for q in qs):
+            comment.ask_json = {
+                "questions": [
+                    {**q, "status": "answered" if q["answer"] is not None else "skipped"}
+                    for q in qs
+                ]
+            }
     comment.resolved_at = utcnow()
     comment.resolved_by_id = by
     cx.record(
