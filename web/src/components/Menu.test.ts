@@ -28,7 +28,10 @@ it('moves focus in, navigates enabled items with arrows/Home/End, and restores f
     flushSync();
     await Promise.resolve();
 
-    const items = [...target.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+    const pop = document.body.querySelector<HTMLElement>('.menu-pop.floating')!;
+    expect(pop).not.toBeNull();
+    expect(pop.parentElement).toBe(document.body);
+    const items = [...pop.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
     expect(document.activeElement).toBe(items[0]);
 
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
@@ -42,7 +45,7 @@ it('moves focus in, navigates enabled items with arrows/Home/End, and restores f
 
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     flushSync();
-    expect(target.querySelector('.menu-pop')).toBeNull();
+    expect(document.body.querySelector('.menu-pop')).toBeNull();
     expect(document.activeElement).toBe(trigger);
     expect(behind).not.toHaveBeenCalled();
 
@@ -50,10 +53,10 @@ it('moves focus in, navigates enabled items with arrows/Home/End, and restores f
     trigger.click();
     flushSync();
     await Promise.resolve();
-    target.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click();
+    document.body.querySelector<HTMLButtonElement>('.menu-pop [role="menuitem"]')!.click();
     flushSync();
     expect(first).toHaveBeenCalledTimes(1);
-    expect(target.querySelector('.menu-pop')).toBeNull();
+    expect(document.body.querySelector('.menu-pop')).toBeNull();
     expect(document.activeElement).toBe(trigger);
   } finally {
     window.removeEventListener('keydown', behind);

@@ -16,10 +16,6 @@
   --col-bg: color-mix(in srgb, var(--text) 5%, var(--bg));
   --col-today: color-mix(in srgb, var(--warning) 9%, var(--col-bg));
   --col-overdue: color-mix(in srgb, var(--overdue) 9%, var(--col-bg));
-  --flag-urgent: #e5484d;
-  --flag-high: #f5b400;
-  --flag-normal: #4466ff;
-  --flag-low: #8b929c;
   --card-shadow: var(--shadow-sm);
   --card-shadow-hover: var(--shadow-md);
   color-scheme: dark;
@@ -31,6 +27,14 @@
   --card-hover: #2b2d34;
   --line: #2f3138;
   --line-strong: #3b3e46;
+  /* semantic surfaces & borders: components read these so Quiet Glass restyles them without selector allowlists */
+  --surface-card: var(--card);
+  --surface-panel: var(--panel);
+  --surface-float: var(--raised);
+  --surface-float-blur: none;
+  --border-card: 1px solid var(--line);
+  --shadow-float-pop: var(--shadow-pop);
+  --shadow-float-modal: var(--shadow-modal);
   --text: #e9eaee;
   --muted: #989ba5;
   --faint: #8a8d97;
@@ -79,8 +83,9 @@
   --shadow-modal: 0 28px 72px -12px rgb(0 0 0 / 0.65);
   --scrim: rgb(6 7 10 / 0.6);
   --focus-ring: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
-  /* shape and rhythm */
+  /* shape and rhythm (breakpoints: 760px phone, 1024px tablet, 1280px desktop) */
   --radius-sm: 4px;
+  --radius-md: 6px;
   --radius: 8px;
   --radius-lg: 12px;
   --radius-pill: 999px;
@@ -90,11 +95,22 @@
   --sp-4: 16px;
   --sp-5: 20px;
   --sp-6: 24px;
-  --fs-xs: 0.786rem; /* 11px: nothing on the board is smaller */
-  --fs-sm: 0.857rem;
-  --fs-md: 1rem;
-  --fs-lg: 1.143rem;
-  --fs-xl: 1.43rem;
+  /* 6-step crisp type scale (base 14px; nothing on the board is smaller than 11px) */
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-sub: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  /* z-index layers */
+  --z-base: 1;
+  --z-sticky: 20;
+  --z-drawer: 30;
+  --z-modal: 40;
+  --z-sheet: 45;
+  --z-toast: 50;
+  --z-pop: 60;
+  --z-top: 90;
   /* motion: quick and out of the way; design.css turns it off for reduced motion */
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
@@ -104,7 +120,7 @@
   --nav-w: 248px;
   --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
   font-family:
-    'Inter var',
+    'Inter Variable',
     Inter,
     system-ui,
     -apple-system,
@@ -119,47 +135,7 @@
   background: var(--bg);
 }
 
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme='dark']) {
-    color-scheme: light;
-    --bg: #ffffff;
-    --panel: #f8f9fb;
-    --raised: #ffffff;
-    --card: #ffffff;
-    --card-hover: #f4f5f7;
-    --line: #e3e5e9;
-    --line-strong: #d0d4da;
-    --text: #1f2329;
-    --muted: #656b75;
-    --faint: #6b7079;
-    --accent: #7b68ee;
-    --accent-hover: #6a56e6;
-    --accent-ink: #5b48d6;
-    --danger-ink: #b42318;
-    --review-ink: #954a00;
-    --today-ink: #835a00;
-    --done-ink: #14733d;
-    --accent-soft: color-mix(in srgb, var(--accent) 11%, transparent);
-    --danger: #e5484d;
-    --overdue: #d92d20;
-    --success: #1f9d55;
-    --warning: #c98a00;
-    --chip: #f0f1f4;
-    --prio-urgent-ink: #b91c1c;
-    --prio-high-ink: #9a3412;
-    --prio-normal-ink: #1d4ed8;
-    --prio-low-ink: #525866;
-    --fav-star: #e0a100;
-    --inverse: #24262c;
-    --inverse-text: #f4f5f7;
-    --shadow-sm: 0 1px 2px rgb(16 20 28 / 0.06), 0 0 0 1px rgb(16 20 28 / 0.04);
-    --shadow-md: 0 4px 14px -2px rgb(16 20 28 / 0.12), 0 1px 3px rgb(16 20 28 / 0.06);
-    --shadow-pop: 0 12px 32px -6px rgb(16 20 28 / 0.2), 0 2px 6px rgb(16 20 28 / 0.08);
-    --shadow-modal: 0 24px 64px -12px rgb(16 20 28 / 0.32);
-    --scrim: rgb(20 22 28 / 0.38);
-  }
-}
-:root[data-theme='light'] {
+:root[data-scheme='light'] {
   color-scheme: light;
   --bg: #ffffff;
   --panel: #f8f9fb;
@@ -215,7 +191,7 @@ select,
 textarea {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   padding: 6px 8px;
 }
 textarea {
@@ -237,7 +213,7 @@ h3 {
   margin: 0;
 }
 h3 {
-  font-size: 0.95rem;
+  font-size: var(--fs-sub);
 }
 ::selection {
   background: color-mix(in srgb, var(--accent) 30%, transparent);
@@ -270,6 +246,38 @@ textarea::placeholder {
 input[type='checkbox'],
 input[type='radio'] {
   accent-color: var(--accent);
+}
+/* Canonical toggle switch shared by board customize and share dialogs. */
+input[type='checkbox'][role='switch'] {
+  appearance: none;
+  flex: none;
+  width: 30px;
+  height: 17px;
+  padding: 0;
+  margin: 0;
+  border-radius: var(--radius-pill);
+  border: none;
+  background: color-mix(in srgb, var(--muted) 45%, transparent);
+  position: relative;
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease);
+}
+input[type='checkbox'][role='switch']::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--on-accent-fill);
+  transition: transform var(--dur-1) var(--ease);
+}
+input[type='checkbox'][role='switch']:checked {
+  background: var(--accent-fill);
+}
+input[type='checkbox'][role='switch']:checked::after {
+  transform: translateX(13px);
 }
 button,
 a,

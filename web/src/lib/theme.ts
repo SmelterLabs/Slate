@@ -42,8 +42,30 @@ function cached(key: string): string | null {
   }
 }
 
+const THEME_COLORS: Record<Style, Record<'dark' | 'light', string>> = {
+  classic: { dark: '#1c1d22', light: '#f8f9fb' },
+  glass: { dark: '#15141d', light: '#e9ebf3' },
+};
+
 let theme: Theme = 'auto';
+let currentStyle: Style = 'classic';
 let following = false;
+
+/** Keep the PWA / browser chrome theme-color meta tag aligned with the active style and scheme. */
+function syncThemeColor() {
+  if (typeof document.querySelectorAll !== 'function' || !document.head) return;
+  const color = THEME_COLORS[currentStyle][schemeOf(theme)];
+  const metas = [...document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')];
+  let meta = metas[0];
+  if (!meta) {
+    meta = document.createElement('meta');
+    meta.name = 'theme-color';
+    document.head.appendChild(meta);
+  }
+  meta.removeAttribute('media');
+  meta.content = color;
+  for (let i = 1; i < metas.length; i++) metas[i].remove();
+}
 
 /** Draw `theme` and remember it for the next first paint. */
 export function applyTheme(next: Theme = asTheme(cached(KEY))) {
@@ -53,11 +75,13 @@ export function applyTheme(next: Theme = asTheme(cached(KEY))) {
   else root.dataset.theme = theme;
   root.dataset.scheme = schemeOf(theme);
   remember(KEY, theme === 'auto' ? null : theme);
+  syncThemeColor();
   if (!following) {
-    // 'auto' changes with the system; keep data-scheme in step with what the CSS shows.
+    // 'auto' changes with the system; keep data-scheme and theme-color in step with what the CSS shows.
     following = true;
     matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => {
       document.documentElement.dataset.scheme = schemeOf(theme);
+      syncThemeColor();
     });
   }
 }
@@ -65,9 +89,11 @@ export function applyTheme(next: Theme = asTheme(cached(KEY))) {
 /** Draw `style` and remember it for the next first paint. */
 export function applyStyle(style: Style = asStyle(cached(STYLE_KEY))) {
   const root = document.documentElement;
+  currentStyle = style;
   if (style === 'classic') delete root.dataset.style;
   else root.dataset.style = style;
   remember(STYLE_KEY, style === 'classic' ? null : style);
+  syncThemeColor();
 }
 
 /** Draw the account's theme and style. */

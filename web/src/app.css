@@ -247,7 +247,7 @@ button.ghost:hover {
   align-items: center;
   gap: 8px;
 }
-@media (max-width: 960px) {
+@media (max-width: 1024px) {
   .list-head {
     display: flex;
     flex-wrap: wrap;
@@ -806,6 +806,7 @@ a.nav-heading.active {
 }
 .check {
   flex: none;
+  position: relative;
   width: 24px;
   height: 24px;
   min-width: 24px;
@@ -847,7 +848,7 @@ a.nav-heading.active {
   opacity: 0;
   cursor: pointer;
 }
-.select::after {
+.select::before {
   content: '';
   width: 6px;
   height: 11px;
@@ -860,7 +861,7 @@ a.nav-heading.active {
   background: var(--accent-fill);
   border-color: var(--accent-fill);
 }
-.select:checked::after {
+.select:checked::before {
   opacity: 1;
 }
 .select:focus-visible {
@@ -1176,7 +1177,7 @@ a.nav-heading.active {
   padding: 5px 8px;
 }
 /* Narrow screens: icons only, so the bar still fits on one or two rows. */
-@media (max-width: 900px) {
+@media (max-width: 1024px) {
   .bulk-bar .bb-text {
     display: none;
   }
@@ -1280,9 +1281,6 @@ a.nav-heading.active {
 @media (max-width: 760px) {
   .view-actions {
     margin-left: 0;
-  }
-  .select {
-    opacity: 1;
   }
 }
 
@@ -1464,9 +1462,9 @@ a.nav-heading.active {
   position: absolute;
   right: 0;
   top: 100%;
-  z-index: 40;
+  z-index: var(--z-modal);
   min-width: 160px;
-  border: 1px solid var(--line);
+  border: var(--border-card);
   padding: 4px;
   display: grid;
 }
@@ -1489,23 +1487,26 @@ a.nav-heading.active {
 /* list settings */
 .settings {
   position: fixed;
-  z-index: 31;
+  z-index: calc(var(--z-drawer) + 1);
   top: 8vh;
   left: 50%;
   transform: translateX(-50%);
   width: min(560px, calc(100vw - 16px));
   max-height: 84vh;
   overflow-y: auto;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 12px;
+  background: var(--surface-float);
+  -webkit-backdrop-filter: var(--surface-float-blur);
+  backdrop-filter: var(--surface-float-blur);
+  border: var(--border-card);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float-modal);
   padding: 14px 18px 18px;
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 .drawer-scrim:has(+ .settings) {
-  z-index: 30;
+  z-index: var(--z-drawer);
 }
 .field {
   display: grid;
@@ -1671,37 +1672,50 @@ a.nav-heading.active {
 .assignee-picker {
   position: relative;
 }
-.assignee-picker .picker-pop {
+.assignee-picker .picker-pop,
+.picker-pop.assignee-picker-pop {
   position: absolute;
   top: 100%;
   left: 0;
-  z-index: 30;
+  z-index: var(--z-drawer);
   width: 340px;
   max-width: calc(100vw - 32px);
-  background: var(--panel);
-  box-shadow: var(--shadow-pop);
+  margin-top: 0;
+  background: var(--surface-float);
+  -webkit-backdrop-filter: var(--surface-float-blur);
+  backdrop-filter: var(--surface-float-blur);
+  border: var(--border-card);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float-pop);
 }
-.assignee-picker .picker-pop > input {
+.assignee-picker .picker-pop > input,
+.picker-pop.assignee-picker-pop > input {
   width: 100%;
 }
-.assignee-picker .picker-list label {
+.assignee-picker .picker-list label,
+.picker-pop.assignee-picker-pop .picker-list label {
   display: grid;
   grid-template-columns: auto auto minmax(0, 1fr) auto;
   column-gap: 10px;
   padding: 5px 8px;
 }
-.assignee-picker .picker-list .avatars {
+.assignee-picker .picker-list .avatars,
+.picker-pop.assignee-picker-pop .picker-list .avatars {
   margin-left: 0;
 }
 .assignee-picker .ap-name,
-.assignee-picker .ap-meta {
+.assignee-picker .ap-meta,
+.picker-pop.assignee-picker-pop .ap-name,
+.picker-pop.assignee-picker-pop .ap-meta {
   white-space: nowrap;
 }
-.assignee-picker .ap-name {
+.assignee-picker .ap-name,
+.picker-pop.assignee-picker-pop .ap-name {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.assignee-picker .picker-list > li.muted {
+.assignee-picker .picker-list > li.muted,
+.picker-pop.assignee-picker-pop .picker-list > li.muted {
   padding: 5px 8px;
 }
 /* In a table cell the scroll box would clip a floating popover, so it opens in the row. */
@@ -1919,6 +1933,7 @@ a.nav-heading.active {
   overflow-x: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius);
+  background: var(--bg);
 }
 .grid-table {
   border-collapse: collapse;
@@ -2073,8 +2088,18 @@ a.nav-heading.active {
 .row .card-more.on {
   opacity: 1;
 }
+.t-row {
+  cursor: pointer;
+}
 .t-row:hover td {
   background: var(--card-hover);
+}
+.t-row.kb-focus td,
+.t-row:focus-visible td {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.t-row:focus-visible {
+  outline: none;
 }
 .t-row.closed .t-title-text {
   text-decoration: line-through;
@@ -2125,6 +2150,53 @@ a.nav-heading.active {
   border-bottom: 2px solid var(--line);
   font-variant-numeric: tabular-nums;
 }
+.qa-help-btn {
+  flex: none;
+  font-weight: 600;
+  color: var(--muted);
+}
+.qa-syntax {
+  min-width: 240px;
+  font-size: 0.82rem;
+}
+.qa-syntax-title {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.qa-syntax-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+}
+.qa-syntax-list code {
+  color: var(--text);
+}
+.view-lock {
+  display: inline-flex;
+  margin-right: 4px;
+  color: var(--muted);
+  vertical-align: -1px;
+}
+.view-save-form {
+  gap: 6px;
+}
+.view-vis {
+  font-size: 0.78rem;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+}
+.sub-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
 
 /* --- phone and installed app (PWA) ---
    Shared rules for touch screens and the home-screen app (manifest + service worker in public/).
@@ -2152,7 +2224,8 @@ html {
 }
 
 /* iOS zooms into any text field under 16px when it gets focus.
-   Coarse pointers get explicit 44x44px control boxes for 1:1 visual-to-touch sizing. */
+   Small checkboxes and completion circles keep their compact 22px look on touch screens
+   and expand their hit target to 44x44px via ::after (DESIGN.md). */
 @media (pointer: coarse) {
   input:not([type='checkbox'], [type='radio']),
   select,
@@ -2160,22 +2233,23 @@ html {
     font-size: 16px;
   }
   .select {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
-    border-radius: var(--radius);
-  }
-  .select::after {
-    width: 9px;
-    height: 16px;
-    border-width: 0 2.5px 2.5px 0;
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    min-height: 22px;
+    border-radius: var(--radius-sm);
   }
   .check {
-    width: 44px;
-    height: 44px;
-    min-width: 44px;
-    min-height: 44px;
+    width: 22px;
+    height: 22px;
+    min-width: 22px;
+    min-height: 22px;
+  }
+  .select::after,
+  .check::after {
+    content: '';
+    position: absolute;
+    inset: -11px;
   }
   .t-rename,
   .t-row .card-more,
@@ -2227,9 +2301,32 @@ html {
     min-height: 40px;
   }
   .topbar .where {
+    flex: 1 1 auto;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .topbar .agent-chat-label {
+    display: none;
+  }
+  .topbar .dd-btn.agent-chat {
+    position: relative;
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0 8px;
+    gap: 0;
+    justify-content: center;
+  }
+  .topbar .agent-chat-badge {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    font-size: var(--fs-xs);
+    line-height: 16px;
   }
   .shell > .nav {
     padding-top: max(12px, env(safe-area-inset-top));
@@ -2283,7 +2380,9 @@ html {
   .dd .dd-panel,
   .dd-panel.floating,
   .menu .menu-pop,
-  .assignee-picker .picker-pop {
+  .menu-pop.floating,
+  .assignee-picker .picker-pop,
+  .picker-pop.floating {
     position: fixed;
     top: auto;
     left: max(8px, env(safe-area-inset-left));
@@ -2292,7 +2391,7 @@ html {
     min-width: 0;
     max-height: 70dvh;
     overflow-y: auto;
-    z-index: 45;
+    z-index: var(--z-pop);
     border-radius: 14px;
     /* The huge spread dims the page behind the sheet; a tap there closes it. */
     box-shadow:
@@ -2300,24 +2399,29 @@ html {
       0 -4px 32px rgb(0 0 0 / 0.45);
     animation: sheet-up 140ms var(--ease, ease-out);
   }
-  .menu .menu-pop button {
+  .menu .menu-pop button,
+  .menu-pop.floating button {
     min-height: 44px;
     font-size: 1rem;
   }
 
   /* Task fields: the value column may shrink, so pickers and editors wrap instead of overflowing. */
-  .tw .picker-pop input:not([type='checkbox']) {
+  .tw .picker-pop input:not([type='checkbox']),
+  .picker-pop.floating input:not([type='checkbox']) {
     width: 100%;
   }
-  .tw .picker-list label {
+  .tw .picker-list label,
+  .picker-pop.floating .picker-list label {
     min-height: 40px;
   }
   /* The assignee sheet scrolls as a whole, so its list need not scroll on its own. */
-  .assignee-picker .picker-pop {
+  .assignee-picker .picker-pop,
+  .picker-pop.assignee-picker-pop {
     width: auto;
     max-width: none;
   }
-  .assignee-picker .picker-list {
+  .assignee-picker .picker-list,
+  .picker-pop.assignee-picker-pop .picker-list {
     max-height: none;
   }
 
@@ -2498,17 +2602,21 @@ html.touch-dragging .kanban {
   .dd .dd-panel,
   .dd-panel.floating,
   .menu .menu-pop,
-  .assignee-picker .picker-pop {
+  .menu-pop.floating,
+  .assignee-picker .picker-pop,
+  .picker-pop.floating {
     animation: none !important;
   }
 }
 
 .dd-panel,
 .menu-pop {
-  background: var(--raised);
-  border-color: var(--line);
-  border-radius: 10px;
-  box-shadow: var(--shadow-pop);
+  background: var(--surface-float);
+  -webkit-backdrop-filter: var(--surface-float-blur);
+  backdrop-filter: var(--surface-float-blur);
+  border: var(--border-card);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float-pop);
   transform-origin: top left;
   animation: pop-in var(--dur-2) var(--ease);
 }
@@ -3137,14 +3245,15 @@ a.nav-heading,
 .token-card {
   width: min(420px, 100%);
   box-sizing: border-box;
-  border: 1px solid var(--line);
+  border: var(--border-card);
   display: grid;
-  background: var(--raised);
-  border-color: var(--line);
-  border-radius: 16px;
+  background: var(--surface-card);
+  -webkit-backdrop-filter: var(--surface-float-blur);
+  backdrop-filter: var(--surface-float-blur);
+  border-radius: var(--radius-lg);
   padding: 32px;
   gap: 12px;
-  box-shadow: var(--shadow-modal);
+  box-shadow: var(--shadow-float-modal);
   animation: rise-in var(--dur-3) var(--ease);
 }
 .token-card .logo {
@@ -3342,6 +3451,20 @@ button.x {
   min-height: 24px;
 }
 
+/* Small phones: keep the page title visible alongside the compact icon-only agent button. */
+@media (max-width: 400px) {
+  .shell > .topbar {
+    gap: 4px;
+    padding-inline: max(4px, env(safe-area-inset-left)) max(4px, env(safe-area-inset-right));
+  }
+  .topbar .brand {
+    font-size: 0; /* the Slate tile remains; give the page title and controls room */
+  }
+  .topbar .dd-btn.agent-chat {
+    padding: 0 6px;
+  }
+}
+
 /* Fingers: explicit 44px minimum touch targets. */
 @media (pointer: coarse) {
   .topbar .menu,
@@ -3373,9 +3496,9 @@ button.x {
     min-width: 44px;
     min-height: 44px;
   }
-  .grid-table :is(button, select, input:not([type='hidden'])),
-  .tw :is(button, select, input:not([type='hidden'])),
-  .agents-page :is(button, a[href], select, input:not([type='hidden'])) {
+  .grid-table :is(button, select, input:not([type='hidden'], [type='checkbox'], [type='radio'])),
+  .tw :is(button, select, input:not([type='hidden'], [type='checkbox'], [type='radio'])),
+  .agents-page :is(button, a[href], select, input:not([type='hidden'], [type='checkbox'], [type='radio'])) {
     min-width: 44px;
     min-height: 44px;
   }

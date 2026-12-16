@@ -79,6 +79,7 @@ Channels for general, a list, a section or an agent, with threads and mentions.
 | `task` | `write` | `list_id`, `title`, `due_at`, `priority`, `status`, `assignees`, `tags`, `id`\* | `POST /messages/{message_id}/task` | turn a message into one task (in the channel's list unless list_id) |
 | `read` | `write` | `through`, `message_ids`, `channel`\* | `POST /channels/{key}/read` | mark a channel read up to through (default its newest message) |
 | `read_all` | `write` | — | `POST /channels/read-all` | mark every channel read |
+| `mute` | `write` | `muted`\*, `channel`\* | `PUT /channels/{key}/mute` | mute or unmute a channel for yourself (direct @mentions still alert) |
 
 ## `slate_checklist`
 
@@ -249,7 +250,7 @@ Take a task, keep the lease while you work, and finish it.
 | `doc_reconcile` | `write` | `run_id`\*, `state`\*, `evidence`\*, `doc_id`\*, `thread_id` | `POST /work/doc/reconcile` | confirm remote doc-turn termination with run proof and actual runtime evidence |
 | `next` | `write` | `kinds`, `run_id`, `lease_seconds`, `pool`, `list_id`, `section_id`, `tag`, `item_id`, `channel`, `thread_id`, `doc_id`, `note`, `context`, `wait` | `POST /work/next` | take your next task: the best open one assigned to you or waiting on you (pool: also unassigned ones) that is not blocked, not held by another agent and not waiting on a person; priority order, then due date. It is yours for lease_seconds; item is null when none is free (wait: long-poll for one) |
 | `heartbeat` | `write` | `run_id`, `lease_seconds`, `note`, `progress`, `url`, `thread`, `seen`, `item_id`\* | `POST /work/{item_id}/heartbeat` | keep holding the task (the lease runs lease_seconds from now); note/progress update the badge. The answer carries messages (Asks sent to you since the take: read them, then heartbeat with seen: [ids]) and stop (someone asked you to stop: finish answered, saying where you stopped). An error saying you do not hold it means stop: another agent has it |
-| `activity` | `write` | `run_id`, `lines`\*, `item_id`\* | `POST /work/{item_id}/activity` | say what you are doing on a task you hold, as it happens (lines: short strings); shown live in the task window, never stored |
+| `activity` | `write` | `run_id`, `lines`\*, `ephemeral`, `item_id`\* | `POST /work/{item_id}/activity` | say what you are doing on a task you hold, as it happens (lines: short strings); up to 400 lines are buffered in memory and persisted as the run log with your finish comment unless ephemeral is true (no event row is written) |
 | `finish` | `write` | `run_id`, `outcome`\*, `note`, `progress`, `status`, `hand_to`, `waiting_on`, `question`, `options`, `questions`, `url`, `reply`, `thread`, `seen`, `item_id`\* | `POST /work/{item_id}/finish` | report back (run_id from next's lease). outcome is done, review, later, ask (questions a person must answer or decide), answered (reply), failed (note: what broke), blocked or release. reply is your comment. status says where the card stands in one line (required with review of finished work, which carries no questions). A question written only in your reply is not shown to anyone as a question. Take the next task with next, in its own call |
 | `held` | `read` | — | `GET /work` | the tasks you hold now and when each lease runs out |
 

@@ -43,6 +43,7 @@ export function parseRoute(hash: string): Route {
 export type Page =
   | 'home'
   | 'inbox'
+  | 'rules'
   | 'agents'
   | 'archive'
   | 'docs'
@@ -54,8 +55,10 @@ export type Page =
 
 export function pageOf(hash: string): Page | null {
   const path = hash.replace(/^#/, '').split('?')[0];
+  if (path === '' || path === '/') return 'home';
   if (/^\/home\/?$/.test(path)) return 'home';
   if (/^\/inbox\/?$/.test(path)) return 'inbox';
+  if (/^\/rules\/?$/.test(path)) return 'rules';
   if (/^\/agents\/?$/.test(path)) return 'agents';
   if (/^\/archive\/?$/.test(path)) return 'archive';
   if (/^\/docs(\/[^/]+)?\/?$/.test(path)) return 'docs';
@@ -108,6 +111,7 @@ export function isKiosk(search: string, hash: string): boolean {
 export const PAGE_LABELS: Record<Page, string> = {
   home: 'My Work',
   inbox: 'Inbox',
+  rules: 'Repeating',
   agents: 'Agents',
   archive: 'Archive',
   docs: 'Docs',
@@ -150,7 +154,7 @@ export function withTaskHash(hash: string, taskId: string | null): string {
   const q = new URLSearchParams(idx >= 0 ? hash.slice(idx + 1) : '');
   if (taskId) {
     q.set('task', taskId);
-    const base = !path || path === '#' ? '#/everything' : path;
+    const base = !path || path === '#' ? '#/home' : path;
     return `${base}?${q}`;
   }
   q.delete('task');

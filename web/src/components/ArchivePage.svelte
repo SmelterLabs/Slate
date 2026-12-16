@@ -344,7 +344,7 @@
     white-space: nowrap;
   }
   .arch-purge {
-    font-size: 11px;
+    font-size: var(--fs-xs);
     color: var(--danger-ink);
   }
   .arch-actions {
@@ -374,7 +374,7 @@
     height: 26px;
     padding: 0;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     background: transparent;
     color: var(--muted);
   }
@@ -386,12 +386,12 @@
     border: 1px solid var(--danger);
     background: var(--danger-fill);
     color: #fff;
-    border-radius: 6px;
+    border-radius: var(--radius-md);
     padding: 4px 10px;
     font-weight: 600;
   }
   /* Narrow screens: same pieces, stacked under the title. */
-  @media (max-width: 700px) {
+  @media (max-width: 760px) {
     .arch-row {
       grid-template-columns: 18px minmax(0, 1fr);
     }

@@ -25,7 +25,7 @@ const tokens = {
   dark: { ...block(classic, ':root {'), ...block(palettes.dark, "[data-scheme='dark']") },
   light: {
     ...block(classic, ':root {'),
-    ...block(classic, ":root[data-theme='light']"),
+    ...block(classic, ":root[data-scheme='light']"),
     ...block(palettes.light, "[data-scheme='light']"),
   },
 };
@@ -91,6 +91,31 @@ describe('Quiet glass shape sheet', () => {
       for (const m of css.matchAll(/(?:^|})\s*([^{}@]+)\{/g))
         expect(m[1].trim()).toMatch(/^:root\[data-style='glass'\]\[data-scheme='(dark|light)'\]$/);
     }
+  });
+
+  it('uses a fixed ambient backdrop layer instead of background-attachment: fixed and defines semantic surface tokens', () => {
+    expect(shape).not.toMatch(/background-attachment\s*:\s*fixed/i);
+    expect(shape).toMatch(/:root\[data-style='glass'\]::before\s*\{[\s\S]*?position:\s*fixed;[\s\S]*?z-index:\s*-1;/);
+    const rootGlass = block(shape, ":root[data-style='glass'] {");
+    for (const token of ['--surface-card', '--surface-panel', '--surface-float', '--surface-float-blur', '--border-card']) {
+      expect(rootGlass[token], token).toBeTruthy();
+    }
+  });
+
+  it('preserves visible keyboard focus indicators on selects and text inputs (WCAG 2.4.7)', () => {
+    expect(shape).toMatch(/select:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--accent\)/);
+    expect(shape).toMatch(/textarea,\s*\[contenteditable='true'\]\):focus-visible\s*\{[^}]*box-shadow:\s*inset 0 0 0 2px var\(--accent\)/);
+    expect(shape).toMatch(/\.docs-search\):focus-within\s*\{[^}]*box-shadow:\s*inset 0 0 0 2px var\(--accent\)/);
+  });
+
+  it('shares the bundled Inter Variable font and feature settings with Classic, with design.css imported first', () => {
+    const main = read('../main.ts');
+    const cssImports = [...main.matchAll(/^import '\.\/([\w-]+\.css)';/gm)].map((m) => m[1]);
+    expect(cssImports[0]).toBe('design.css');
+    expect(classic).toContain("'Inter Variable'");
+    expect(classic).not.toContain("'Inter var'");
+    expect(classic).toContain("font-feature-settings: 'cv11', 'ss01'");
+    expect(shape).toContain("font-feature-settings: 'cv11', 'ss01'");
   });
 });
 

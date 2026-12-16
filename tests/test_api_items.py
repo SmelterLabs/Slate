@@ -516,7 +516,16 @@ def test_today_groups_and_sorts(client, alex, todo, make_account):
         archived = _item(client, agent, todo["id"], "gone", due_at="2026-10-22")
         client.post(f"{API}/items/{archived['id']}/archive", headers=agent)
 
-        r = client.get(f"{API}/today", headers=alex)
+        # Default scope=mine excludes unassigned tasks created by someone else, keeping waiting.
+        mine = client.get(f"{API}/today", headers=alex)
+        assert mine.status_code == 200, mine.text
+        mine_view = mine.json()
+        assert mine_view["overdue"] == []
+        assert mine_view["today"] == []
+        assert [i["id"] for i in mine_view["waiting"]] == [waiting["id"]]
+
+        # scope=all returns workspace-wide overdue and due-today tasks regardless of creator.
+        r = client.get(f"{API}/today", params={"scope": "all"}, headers=alex)
         assert r.status_code == 200, r.text
         view = r.json()
     assert view["day_ends_at"] == "2026-10-24T05:00:00Z"

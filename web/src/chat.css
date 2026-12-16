@@ -1373,23 +1373,6 @@
     min-height: 44px;
   }
 }
-/* Keep the labelled agent control and all badges on one row on small phones. */
-@media (max-width: 400px) {
-  .shell > .topbar {
-    gap: 2px;
-    padding-inline: max(2px, env(safe-area-inset-left)) max(2px, env(safe-area-inset-right));
-  }
-  .topbar .where {
-    display: none;
-  }
-  .topbar .brand {
-    font-size: 0; /* the Slate tile remains; give the named controls the room */
-  }
-  .dd-btn.agent-chat {
-    padding: 0 8px;
-    gap: 4px;
-  }
-}
 /* An agent's chat wears the agent's colours in its head and at its start. */
 .chat-head-mark.agent,
 .chat-start-mark.agent {

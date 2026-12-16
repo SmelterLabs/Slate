@@ -4,7 +4,7 @@
   // of the button's box (moved under <body>), so no column, table cell or task window can clip
   // or cover it; it flips up near the bottom.
   import type { Snippet } from 'svelte';
-  import { popover } from '../lib/popover';
+  import { isPhoneViewport, placePopover, popover, portal } from '../lib/popover';
 
   let {
     label,
@@ -30,30 +30,16 @@
   let trigger = $state<HTMLButtonElement>();
   let panel = $state<HTMLElement>();
   let pos = $state<{ top: number; left: number } | null>(null);
-  const waitingPos = $derived(float && open && !pos && !window.matchMedia('(max-width: 760px)').matches);
+  const waitingPos = $derived(float && open && !pos && !isPhoneViewport());
 
   $effect(() => {
     // Phones show every panel as a bottom sheet (app.css), so only wider screens float.
-    if (!float || !open || !root || !panel || window.matchMedia('(max-width: 760px)').matches) {
+    if (!float || !open || !root || !panel) {
       pos = null;
       return;
     }
-    const b = root.getBoundingClientRect();
-    const p = panel.getBoundingClientRect();
-    const below = b.bottom + 4;
-    const top = below + p.height > window.innerHeight - 8 ? Math.max(8, b.top - 4 - p.height) : below;
-    const want = align === 'right' ? b.right - p.width : b.left;
-    pos = { top, left: Math.max(8, Math.min(want, window.innerWidth - p.width - 8)) };
+    pos = placePopover(root, panel, align);
   });
-
-  // A floating panel lives under <body>: a parent that is sticky (table cells), transformed or
-  // translated (the task window), or clips its overflow would otherwise trap it, so it drew
-  // behind later rows or off the window. Out there its clicks no longer pass through the card.
-  function portal(node: HTMLElement, on: boolean) {
-    if (!on) return;
-    document.body.appendChild(node);
-    return { destroy: () => node.remove() };
-  }
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->

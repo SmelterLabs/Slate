@@ -72,7 +72,7 @@
     ></button>
   {/if}
   <header class="chat-panel-head">
-    <Dropdown title="Switch chat" cls="chat-panel-pick" bind:open={picking}>
+    <Dropdown float title="Switch chat" cls="chat-panel-pick" bind:open={picking}>
       {#snippet label()}
         <Icon name={channelIcon(current ?? { key: chatPanel.channel })} size={14} />
         <span class="chat-panel-name">{current?.name ?? 'Chat'}</span>

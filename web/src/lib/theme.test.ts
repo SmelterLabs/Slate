@@ -45,4 +45,29 @@ describe('the board look', () => {
     expect([root().theme, root().style]).toEqual([undefined, undefined]);
     expect(asStyle('neon')).toBe('classic');
   });
+
+  it('syncs the theme-color meta tag across themes, styles, and system scheme changes', () => {
+    document.head.innerHTML =
+      '<meta name="theme-color" content="#1c1d22" media="(prefers-color-scheme: dark)">' +
+      '<meta name="theme-color" content="#f8f9fb" media="(prefers-color-scheme: light)">';
+    const meta = () => document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
+
+    applyLook({ theme: 'light', style: 'classic' });
+    expect(meta().length).toBe(1);
+    expect(meta()[0].getAttribute('media')).toBeNull();
+    expect(meta()[0].content).toBe('#f8f9fb');
+
+    applyStyle('glass');
+    expect(meta()[0].content).toBe('#e9ebf3');
+
+    applyTheme('dark');
+    expect(meta()[0].content).toBe('#15141d');
+
+    applyLook({ theme: 'auto', style: 'classic' });
+    expect(meta()[0].content).toBe('#1c1d22');
+
+    systemLight = true;
+    for (const fn of listeners) fn();
+    expect(meta()[0].content).toBe('#f8f9fb');
+  });
 });

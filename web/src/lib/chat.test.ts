@@ -11,6 +11,7 @@ import {
   chatChannelOf,
   chatHref,
   chatDay,
+  defaultTaskListId,
   exposureBatches,
   hashPicks,
   insertHashPick,
@@ -19,6 +20,7 @@ import {
   pastedName,
   renderBody,
   rows,
+  taskListChoices,
   taskRefAt,
   threadOf,
   turnsIn,
@@ -349,5 +351,33 @@ describe('exposureBatches', () => {
       ['list:L1', ['z']],
     ]);
     expect(exposureBatches(new Map())).toEqual([]);
+  });
+});
+
+describe('MakeTask list picker helpers', () => {
+  const sections = [
+    { id: 'S1', name: 'Docs' },
+    { id: 'S2', name: 'Work' },
+  ];
+  const bySection: Record<string, { id: string; name: string; kind: 'tasks' | 'drawer' }[]> = {
+    S1: [
+      { id: 'D1', name: 'Specs', kind: 'drawer' },
+      { id: 'L1', name: 'Action items', kind: 'tasks' },
+    ],
+    S2: [
+      { id: 'D2', name: 'Runbooks', kind: 'drawer' },
+      { id: 'L2', name: 'Inbox', kind: 'tasks' },
+    ],
+  };
+
+  it('excludes drawers from choices and never defaults to a drawer', () => {
+    const choices = taskListChoices(sections, (id) => bySection[id] ?? []);
+    expect(choices.map((c) => c.l.id)).toEqual(['L1', 'L2']);
+
+    expect(defaultTaskListId('list:L2', choices)).toBe('L2');
+    expect(defaultTaskListId('list:D1', choices)).toBe('L1');
+    expect(defaultTaskListId('section:S2', choices)).toBe('L2');
+    expect(defaultTaskListId('general', choices)).toBe('L1');
+    expect(defaultTaskListId('general', [])).toBe('');
   });
 });

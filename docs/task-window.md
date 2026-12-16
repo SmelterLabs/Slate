@@ -117,12 +117,12 @@ it:
   change also made the item wait on the account (an agent's ask: comment + report +
   `waiting_on`), the follow/watching entries within 2 s are dropped and only `waiting` is told
   (`inbox.waits`/`waiting_covers`, inbox and push). An agent's report that it started
-  (`item.reported` with state `working`) is an inbox entry but is never pushed or emailed
-  (`push.started_work`, checked in `push.wanted`): it follows the watcher's own message by a
-  second, and the report that ends the run is the one that interrupts. Auto-watch events are not
-  check-in news. Push
-  reason `watching` (default on) pushes everything on a watched item, including the follow reasons,
-  through `push.wants()`; push bodies come from `push.watch_verb()`. `inbox.Follows` carries
+  (`item.reported` with state `working`) is an inbox entry at level 0 and is never pushed or
+  emailed (`attention.event_level`): it follows the watcher's own message by a second, and the
+  report that ends the run is the one that alerts. Auto-watch events are not check-in news.
+  Watched-task reasons (`status`, `update`, `watching`) release at quiet level 1 (silent push
+  when enabled in `push_reasons`; `watching` is on by default); push bodies come from
+  `push.notification_for()` and `push.watch_verb()`. `inbox.Follows` carries
   `watched`. UI: `task/WatchersPicker.svelte` (the eye in the Activity header) and the "Watch tasks
   automatically" block in Notifications.
 - **Activity**: `GET /items/{id}/activity?include=all|comments|events&limit=` merges comments (with
@@ -190,16 +190,17 @@ Board side:
 - Reducer: `checklist.*` and `item.attachment_*` refetch the item (its counts);
   `item.mentioned|watched|unwatched` change nothing on cards. The event names are in
   `EVENT_TYPES`.
-- **Agent cards put the thread first.** `TaskModal` splits its left
-  column into `.tw-head` (banners, agent badge, status, thread links, title) and `.tw-rest` (fields,
-  panels, description, subtasks...). `agentOn` (agent flag, agent threads, or an agent assignee)
-  folds the field grid and the panels into a **Details** button whose summary is `refSummary` once
-  any reference field is set (`refsOpen` is decided once per opened task, never saved: it is not a
-  view setting). On the phone (`max-width: 760px`) an agent card's `.tw-body.agent-first` is a flex
-  column, `.main` is `display: contents`, and `order` puts head, then `ActivityPanel`, then rest.
-  Run now and Hand off are not under the status: `TaskModal` passes them to `ActivityPanel` as
-  the `actions` snippet, rendered above the `Composer` (whose Ask picker is already there), so the
-  three ways the next turn starts sit together. Cards with no agent keep the open grid.
+- **Visible field bar and agent-first layout.** `TaskModal` splits its left
+  column into `.tw-head` (banners, agent badge, status, thread links, title) and `.tw-rest` (the
+  `.prop-strip` field bar, description, Details drawer, subtasks...). Assignees, Priority, Start/Due
+  dates, Tags, **Reminders** and **Repeats** sit directly on `.prop-strip` so they are always
+  visible. Waiting on / Park until and Dependencies fold into the **Details** toggle whose summary
+  is `refSummary` once any of those fields is set (`refsOpen` is decided once per opened task, never
+  saved: it is not a view setting). On the phone (`max-width: 760px`) an agent card's
+  `.tw-body.agent-first` is a flex column, `.main` is `display: contents`, and `order` puts head,
+  then `ActivityPanel`, then rest. Run now and Hand off are not under the status: `TaskModal` passes
+  them to `ActivityPanel` as the `actions` snippet, rendered above the `Composer` (whose Ask picker
+  is already there), so the three ways the next turn starts sit together.
 - **Size and place:** the window is resizable and dockable, and remembers
   both per device. Pure parts in `lib/taskwindow.ts` (`WindowState {dock, width, height,
   activity}`, clamps, `windowWidth`, `stacks`, `readState`/`writeState` on localStorage
@@ -393,18 +394,18 @@ selection").
 - **Keys** (`App.svelte` `onKey`; the list people see is `components/Shortcuts.svelte`, shown by
   `?` and Settings → Shortcuts): Ctrl/Cmd+K opens or closes the palette; Ctrl/Cmd+Z undoes (not
   while typing). Single keys act only outside text fields and without modifiers: `j`/`k` move a
-  cursor over the visible `main [data-item]` elements in DOM order (`.kb-focus`), Enter opens the
-  cursor's card when focus is on the page body, `e` toggles complete, `x` toggles selection, `s`
-  stars, `/` focuses the view's text filter (opening the Filter menu first), `c` focuses quick
-  add, `b` flips Board and List (from Table it goes to Board), `f` opens the Filter menu, `?` the
-  shortcut sheet, and `g` then `h`/`i`/`e`/`p`/`m` within 1.2 s goes to My Work, Inbox,
-  Everything, Docs or Chat. `e`, `x`, `s` and Enter act on the open task, else on
-  `board.focusId`: the card or row last hovered or focused (`lib/itemrow.ts`, `TableRow`,
-  `WorkRow`) or moved to with `j`/`k`. While a task is open only `e`, `s`, `g` and `?` act (the
-  guard also lets `t` through, which has no action). Escape closes one thing per press: the media
-  viewer, else the palette, else the shortcut sheet, else the task window, else the selection,
-  else the phone nav; `Dropdown` and `Menu` catch it first in the capture phase. In monitor mode
-  (`?kiosk=1`) the palette, undo and every single key are off. The styles are in
+  cursor over the visible `main [data-item]` elements in DOM order (`.kb-focus`), or step to the
+  next/previous task while `TaskModal` is open; Enter opens the cursor's card when focus is on the
+  page body; `e` toggles complete on the open task or a keyboard-focused card (never a resting
+  pointer hover); `x` toggles selection; `s` stars; `/` focuses the view's text filter (opening the
+  Filter menu first); `c` opens the global Quick Add modal (`QuickAddModal.svelte`) from any page;
+  `b` flips Board and List as a local lens (from Table it goes to Board); `f` opens the Filter menu;
+  `?` opens the shortcut sheet; and `g` then `h`/`i`/`e`/`p`/`m` within 1.2 s goes to My Work,
+  Inbox, Everything, Docs or Chat. Inside an open `TaskModal`, `j`/`k` step next/prev and
+  `d`/`a`/`p`/`m` open Due, Assignees, Priority and Move. Escape closes one thing per press: the
+  media viewer, else quick add, else the palette, else the shortcut sheet, else the task window,
+  else the selection, else the phone nav; `Dropdown` and `Menu` catch it first in the capture phase.
+  In monitor mode (`?kiosk=1`) the palette, undo and every single key are off. The styles are in
   `web/src/work.css` (tokens only).
 
 ## One search
@@ -418,20 +419,31 @@ names it, `#Todo`), `section` (section name when in one), `at`, `list_id` on tas
 `channel`/`thread_id` on message hits, and on task hits `status_name`, `status_kind`,
 `status_color`, `archived`, `assignees` and `matched_in` (`id`, `title`, `body` or `comment`).
 
-- **Three queries, no search index.** Tasks match exact card IDs (with or without `#`, including
-  closed and archived cards), titles, descriptions and comments (hiding workspace-agent comments
-  from guests); docs match exact doc IDs, titles, page text and extracted file text
-  (`docs.list_docs(q=)` + `summaries`); chat is a `LIKE` over `messages.body_md` (deleted messages
-  skipped). All three go through the session's read criteria (`access.read_criteria`), so a guest
-  only finds what its shares reach; `tests/test_search.py` checks it.
-- **Every group matches the same way** (`db.contains`): `ulower(column) LIKE pattern` with a backslash escape.
-  `ulower` is Python's `str.lower` registered on each connection (`db._configure_sqlite`), because
-  SQLite's `lower()` changes only A-Z; `%` and `_` typed by the caller are literal
-  (`db.like_pattern`).
-- **Order and cap.** Tasks first (exact ID, then open, then closed, then archived; newest updated
-  first within each tier), then docs, then messages (newest first). `limit` (default 30, max 200)
-  is shared across the requested groups: each group gets `limit // len(groups)`, and what a short
-  group leaves goes to the next groups in order (`search._share`).
+- **Three queries backed by SQLite FTS5.** External-content FTS5 virtual tables (`items_fts`,
+  `comments_fts`, `docs_fts`, `messages_fts`, `tokenize='unicode61'`) stay in sync via SQLite
+  `AFTER INSERT/UPDATE/DELETE` triggers (`models.FTS_INDEXES`), with zero external services.
+  `alembic/env.py` runs `models.ensure_fts_sync` after online migrations so any future SQLite
+  `render_as_batch` table rebuild restores dropped triggers and rebuilds the FTS index when
+  `rowid`s shift. Tasks match exact card IDs (with or without `#`, including closed and archived
+  cards), titles, descriptions and comments (hiding workspace-agent comments from guests); docs
+  match exact doc IDs, titles, page text and extracted file text (`docs.list_docs(q=)` +
+  `summaries`); chat matches `messages.body_md` (deleted messages skipped). All three go through
+  the session's read criteria (`access.read_criteria`) and `access.scrub`, so a guest only finds
+  what its shares reach; `tests/test_search.py` checks it.
+- **Multi-word matching with literal punctuation and substring fallback** (`db.fts_match`,
+  `db.fts_query`, `db.contains`, `db.contains_all`): every Unicode word token is quoted with a
+  prefix wildcard (`"word"*`) and ANDed in FTS5, so `northstar invoice` matches `Invoice for
+  Northstar` in any word order without exposing FTS5 operator syntax. Terms containing punctuation
+  (`%`, `_`, `-`) are additionally verified with `db.contains` (`ulower(column) LIKE pattern` with
+  backslash escape). Punctuation-only and CJK queries bypass `unicode61` and use `db.contains_all`
+  directly, and when FTS5 prefix matching returns no hits, callers fall back to `db.contains_all`
+  so mid-word substrings (such as `board` matching `Dashboard`) still match.
+- **Order and cap.** Tasks first (exact ID, then open, then closed, then archived; within each
+  tier title matches rank ahead of body matches ahead of comment-only matches, then newest
+  updated first), then docs (title matches ahead of body matches), then messages (newest first).
+  `limit` (default 30, max 200) is shared across the requested groups: each group gets
+  `limit // len(groups)`, and what a short group leaves goes to the next groups in order
+  (`search._share`).
 - **Board.** A prominent Universal Search pill (`SearchBar.svelte`, `#palette-open`, `Ctrl/Cmd+K`)
   sits centered in `App.svelte`'s `.page-search-row` at the top of `<main>` on every page once the
   board is ready (not in monitor mode; the phone top bar has a search icon instead), with the

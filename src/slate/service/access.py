@@ -79,6 +79,7 @@ from slate.models import (
     Message,
     MessageFile,
     MessageReaction,
+    Recurrence,
     Reminder,
     Role,
     ScopeKind,
@@ -841,6 +842,7 @@ class _RestrictedCriteriaCache:
                 lambda c: or_(
                     c.item_id.in_(select(_items.c.id).where(_items.c.list_id.in_(lists))),
                     c.subject_id.in_(lists),
+                    c.subject_id.in_(select(Recurrence.id).where(Recurrence.list_id.in_(lists))),
                     c.subject_id.in_(full_sections),
                     c.subject_id.in_(
                         select(_messages.c.id).where(
@@ -2230,6 +2232,14 @@ class EventGate:
             )
         if type_.startswith("list."):
             return a.list_level(subject) > 0 or a.section_level(after.get("section_id")) > 0
+        if type_.startswith("recurrence."):
+            list_id = after.get("list_id") or before.get("list_id")
+            if not list_id and subject:
+                with unrestricted(session):
+                    list_id = session.scalar(
+                        select(Recurrence.list_id).where(Recurrence.id == subject)
+                    )
+            return a.list_level(list_id) > 0
         if type_.startswith(("section.", "status.")):
             return a.section_level(subject) > 0 or a.list_level(after.get("list_id")) > 0
         if type_.startswith("share."):

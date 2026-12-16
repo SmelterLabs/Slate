@@ -115,6 +115,22 @@
         {#if kiosk}<span class="muted view-name">· {active.name}</span>{/if}
       </h2>
       {#if !inChat && !inDocs}<span class="list-count" title="Tasks currently visible in this view">{shown}</span>{/if}
+      {#if scope.kind === 'everything' && !kiosk}
+        <div class="seg" role="group" aria-label="Everything scope" data-everything-scope>
+          <button
+            class:on={board.everythingScope === 'mine'}
+            aria-pressed={board.everythingScope === 'mine'}
+            onclick={() => (board.everythingScope = 'mine')}
+            title="Tasks assigned to you, created unassigned by you, or waiting on you">Mine</button
+          >
+          <button
+            class:on={board.everythingScope === 'all'}
+            aria-pressed={board.everythingScope === 'all'}
+            onclick={() => (board.everythingScope = 'all')}
+            title="All visible tasks across the workspace">All</button
+          >
+        </div>
+      {/if}
       {#if scope.kind === 'list' && !isDrawer && board.lists[scope.id]?.reference}<span class="ref-mark" data-reference>Reference</span>{/if}
       {#if isPrivate}<span class="private-chip" title="Private: only owners, admins and people it is shared with"
           ><Icon name="lock" size={12} /> Private</span

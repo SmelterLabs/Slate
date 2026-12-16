@@ -40,6 +40,7 @@ from slate.models import (
     AccountKind,
     Event,
     Item,
+    ItemAssignee,
     List,
     Reminder,
     Section,
@@ -308,21 +309,43 @@ def digest_for(
     with access.reading_as(session, caller if caller is not None else account) as effective:
         assigned = set(items_svc.query_items(session, assignee=account.id))
         day = today_svc.today(session, account.id, now=now)
+        candidate_ids = [
+            i.id
+            for i in (*day["overdue"], *day["today"])
+            if i not in assigned and i.created_by == account.id
+        ]
+        has_assignees = (
+            set(
+                session.scalars(
+                    select(ItemAssignee.item_id)
+                    .where(ItemAssignee.item_id.in_(candidate_ids))
+                    .distinct()
+                )
+            )
+            if candidate_ids
+            else set()
+        )
         questions = attention.open_questions(session, account.id, now)
         stale = today_svc.sweep(session, account.id, now=now) if is_sweep_day else []
         projects = sections_svc.list_projects(session, now=now, lead_days=lead_days)
         # Agents today: what each agent runs by the end of the day (the plan's rule).
         _, day_end = local_day_bounds(now)
         crews = agents_svc.plan(session, now=now, until=day_end)
-    # Today's view is everyone's; a digest is about what is yours. Stale cards stay out of
-    # overdue and appear only in `decide` on the person's sweep day.
+    # Today's view is everyone's; a digest is about what is yours (assigned to you, or
+    # unassigned tasks you filed yourself). Stale cards stay out of overdue and appear only in
+    # `decide` on the person's sweep day.
     mine = {
         "overdue": [
             i
             for i in day["overdue"]
-            if i in assigned and not today_svc.is_stale(i, now=now, lead_days=lead_days)
+            if (i in assigned or (i.created_by == account.id and i.id not in has_assignees))
+            and not today_svc.is_stale(i, now=now, lead_days=lead_days)
         ],
-        "today": [i for i in day["today"] if i in assigned],
+        "today": [
+            i
+            for i in day["today"]
+            if i in assigned or (i.created_by == account.id and i.id not in has_assignees)
+        ],
     }
     body: dict[str, Any] = {
         "date": now.astimezone(LOCAL).date().isoformat(),

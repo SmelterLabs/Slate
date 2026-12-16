@@ -27,7 +27,11 @@
 
   // Universal Search & Command Palette (Ctrl/Cmd+K): search tasks (title, description, comments,
   // card IDs, closed & archived), docs & files, chat, lists, sections, views and commands.
-  let { onclose, onshortcuts }: { onclose: () => void; onshortcuts: () => void } = $props();
+  let {
+    onclose,
+    onshortcuts,
+    onquickadd = () => {},
+  }: { onclose: () => void; onshortcuts: () => void; onquickadd?: () => void } = $props();
 
   function readRecent(): string[] {
     return board.prefs.recent_tasks ?? [];
@@ -114,7 +118,8 @@
       { kind: 'action', id: 'go-archive', label: 'Go to Archive', keywords: 'done finished archived trash deleted restore export backup download csv json', run: () => go('#/archive') },
       { kind: 'action', id: 'go-trash', label: 'Open the trash', keywords: 'deleted restore bin', run: () => go('#/archive?tab=trash') },
       { kind: 'action', id: 'go-everything', label: 'Go to Everything', hint: 'g e', keywords: 'all board', run: () => go('#/everything') },
-      { kind: 'action', id: 'new-task', label: 'New task', hint: 'c', keywords: 'add create quick', run: () => focusLater('quick-add') },
+      { kind: 'action', id: 'go-rules', label: 'Go to Repeating rules', keywords: 'recurring repeat schedule rrule', run: () => go('#/rules') },
+      { kind: 'action', id: 'new-task', label: 'New task', hint: 'c', keywords: 'add create quick', run: () => onquickadd() },
       {
         kind: 'action',
         id: 'search-view',
@@ -135,7 +140,7 @@
         label: board.active.config.layout === 'board' ? 'Show as list' : 'Show as board',
         hint: 'b',
         keywords: 'layout kanban toggle',
-        run: () => board.setConfig({ layout: board.active.config.layout === 'board' ? 'list' : 'board' }),
+        run: () => board.setLens({ layout: board.active.config.layout === 'board' ? 'list' : 'board' }),
       },
       { kind: 'action', id: 'go-agents', label: 'Go to Agents', keywords: 'bots ai connect token presence activity', run: () => go('#/agents') },
       { kind: 'action', id: 'go-members', label: 'Go to Members', keywords: 'people roles guests admins invite share permissions', run: () => go('#/members') },
@@ -426,7 +431,7 @@
     const q = query.trim();
     if (!q || q.startsWith('>') || /^#?[0-9A-Za-z]{12}$/.test(q)) return null;
     if (aiOn) return { title: q, tags: [] as string[], assignees: [] as string[], priority: null, due: null, start: null, list: null, rrule: null };
-    const parsed = parseQuickAdd(q);
+    const parsed = parseQuickAdd(q, new Date(), board.me?.account.handle);
     return parsed.title ? parsed : null;
   });
   const createAt = $derived(hits.length + remoteRows.length);
@@ -479,6 +484,9 @@
       e.preventDefault();
       if (!total) return;
       cursor = cursor < 0 ? total - 1 : (cursor - 1 + total) % total;
+    } else if (e.key === 'Enter' && e.shiftKey && create) {
+      e.preventDefault();
+      run(createAt);
     } else if (e.key === 'Enter') {
       e.preventDefault();
       if (cursor >= 0) run(cursor);
@@ -593,6 +601,33 @@
     </div>
   {/if}
 
+  {#if create}
+    <div class="palette-create-pin">
+      <button
+        class="palette-row create"
+        class:active={cursor === createAt}
+        id="palette-{createAt}"
+        role="option"
+        aria-selected={cursor === createAt}
+        data-index={createAt}
+        onmouseenter={() => (cursor = createAt)}
+        onclick={() => run(createAt)}
+      >
+        <span class="palette-kind kind-create">{aiOn ? '✨ AI Create' : '+ Create'}</span>
+        <span class="palette-label">{create.title}</span>
+        <span class="palette-hint">
+          {#if aiOn}
+            Auto · {inboxName} · Shift+Enter
+          {:else}
+            {[create.due && `due ${create.due.replace('T', ' ')}`, create.priority && priorityLabel(create.priority), ...create.tags.map((t) => `#${t}`)]
+              .filter(Boolean)
+              .join(' · ') || (board.lists[targetList() ?? '']?.name ?? '')} · Shift+Enter
+          {/if}
+        </span>
+      </button>
+    </div>
+  {/if}
+
   <div class="palette-results" id="palette-results" role="listbox" bind:this={listEl}>
     {#if !query.trim() && hits.length}
       <div class="palette-section">{kindFilter ? `${KIND[kindFilter]}s` : recent.length ? 'Recent and commands' : 'Commands'}</div>
@@ -702,30 +737,6 @@
         <button type="button" class="link small" onclick={retryRemoteSearch}>Retry</button>
       </div>
     {/if}
-    {#if create}
-      <button
-        class="palette-row create"
-        class:active={cursor === createAt}
-        id="palette-{createAt}"
-        role="option"
-        aria-selected={cursor === createAt}
-        data-index={createAt}
-        onmouseenter={() => (cursor = createAt)}
-        onclick={() => run(createAt)}
-      >
-        <span class="palette-kind kind-create">{aiOn ? '✨ AI Create' : '+ Create'}</span>
-        <span class="palette-label">{create.title}</span>
-        <span class="palette-hint">
-          {#if aiOn}
-            Auto · {inboxName}
-          {:else}
-            {[create.due && `due ${create.due.replace('T', ' ')}`, create.priority && priorityLabel(create.priority), ...create.tags.map((t) => `#${t}`)]
-              .filter(Boolean)
-              .join(' · ') || (board.lists[targetList() ?? '']?.name ?? '')}
-          {/if}
-        </span>
-      </button>
-    {/if}
     {#if !total && remote.status !== 'loading' && remote.status !== 'error'}
       <p class="muted small pad-row">No matches.</p>
     {/if}
@@ -733,6 +744,7 @@
   <div class="palette-foot muted small">
     <span><kbd>↑</kbd><kbd>↓</kbd> move</span>
     <span><kbd>Enter</kbd> open</span>
+    <span><kbd>Shift+Enter</kbd> create task</span>
     <span><kbd>&gt;</kbd> commands</span>
     <span><kbd>#</kbd> tag or card ID</span>
   </div>

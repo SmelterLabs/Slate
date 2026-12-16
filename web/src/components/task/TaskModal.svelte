@@ -159,7 +159,6 @@
   );
 
   let reminders = $state<Reminder[]>([]);
-  const pendingReminders = $derived(reminders.filter((r) => !r.fired));
   const depTotal = $derived.by(() => {
     if (!d) return 0;
     const live = board.items[d.id] ?? d;
@@ -178,8 +177,6 @@
     const out: string[] = [];
     if (d.waiting_on_account_id) out.push(waitingOn(board.accounts[d.waiting_on_account_id]));
     if (d.parked_until) out.push(`Parked until ${shortDate(d.parked_until, board.now)}`);
-    if (pendingReminders.length) out.push(`${pendingReminders.length} reminder${pendingReminders.length > 1 ? 's' : ''}`);
-    if (d.recurrence_id) out.push('Repeats');
     if (depTotal) out.push(`${depTotal} link${depTotal > 1 ? 's' : ''}`);
     return out;
   });
@@ -653,21 +650,31 @@
 
         <div class="tw-rest">
         <div class="prop-strip" data-prop-strip>
-          <div class="prop-item prop-assignees">
+          <div class="prop-item prop-assignees" data-tw-assignees>
             <AssigneePicker assignees={d.assignees} onchange={(handles) => save({ assignees: handles })} />
           </div>
-          <div class="prop-item prop-priority">
+          <div class="prop-item prop-priority" data-tw-priority>
             <PriorityPicker value={d.priority} emptyLabel="Priority" onchange={(p: Priority | null) => save({ priority: p })} />
           </div>
           <div class="prop-item prop-dates">
             <span class="prop-icon"><Icon name="calendar" size={14} /></span>
             <DatePicker label="Start" emptyLabel="Start" value={d.start_at} onchange={(when) => save({ start_at: when })} />
             <span class="muted arrow">→</span>
-            <DatePicker label="Due" emptyLabel="Due" value={d.due_at} dateOnly={d.due_date_only} onchange={(when) => save({ due_at: when })} />
+            <span class="prop-due" data-tw-due>
+              <DatePicker label="Due" emptyLabel="Due" value={d.due_at} dateOnly={d.due_date_only} onchange={(when) => save({ due_at: when })} />
+            </span>
           </div>
           <div class="prop-item prop-tags">
             <TagEditor tags={d.tags} onchange={(tags) => save({ tags })} />
           </div>
+          <div class="prop-item prop-reminders" data-tw-reminders>
+            <Reminders item={d} bind:list={reminders} managed />
+          </div>
+          {#if !d.parent_id || d.recurrence_id}
+            <div class="prop-item prop-repeat" data-tw-repeat>
+              <RecurrenceEditor item={d} {rule} />
+            </div>
+          {/if}
           <button
             type="button"
             class="refs-toggle"
@@ -810,16 +817,6 @@
                 {/if}
               </div>
             </div>
-            <div class="field wide">
-              <span class="label"><Icon name="bell" size={16} /> Reminders</span>
-              <div class="value"><Reminders item={d} bind:list={reminders} managed /></div>
-            </div>
-            {#if !d.parent_id || d.recurrence_id}
-              <div class="field wide">
-                <span class="label"><Icon name="repeat" size={16} /> Repeats</span>
-                <div class="value"><RecurrenceEditor item={d} {rule} /></div>
-              </div>
-            {/if}
           </div>
           <div class="panels">
             <DependenciesPanel item={d} bind:adding={depAdding} />
@@ -1082,7 +1079,7 @@
     border-radius: 5px;
     background: none;
     color: var(--muted);
-    font-size: 11.5px;
+    font-size: var(--fs-xs);
     padding: 1px 6px;
     cursor: copy;
     transition:
@@ -1245,7 +1242,7 @@
     background: transparent;
     padding: 2px 4px;
     border-radius: 4px;
-    font-size: 12.5px;
+    font-size: var(--fs-sub);
     line-height: 1.3;
   }
   .prop-dates :global(.datepick-value:hover) {
@@ -1261,7 +1258,7 @@
     box-shadow: var(--shadow-pop);
   }
   .prop-priority :global(.prio .value) {
-    font-size: 12.5px;
+    font-size: var(--fs-sub);
     padding: 3px 8px;
     border: 1px solid var(--line);
     border-radius: 6px;
@@ -1317,7 +1314,7 @@
     background: none;
     color: var(--muted);
     font: inherit;
-    font-size: 12.5px;
+    font-size: var(--fs-sub);
     cursor: pointer;
   }
   .refs-toggle:hover,
@@ -1352,7 +1349,7 @@
     border-radius: 999px;
     background: var(--chip);
     color: var(--text);
-    font-size: 11.5px;
+    font-size: var(--fs-xs);
     font-weight: 500;
     white-space: nowrap;
   }
@@ -1361,7 +1358,7 @@
     align-items: center;
     gap: 6px;
     margin: 0 0 6px;
-    font-size: 11.5px;
+    font-size: var(--fs-xs);
     font-weight: 600;
     letter-spacing: 0.05em;
     text-transform: uppercase;
@@ -1496,7 +1493,7 @@
   .value {
     min-width: 0;
     padding-top: 2px;
-    font-size: 13.5px;
+    font-size: var(--fs-md);
   }
   .park-row {
     display: flex;
@@ -1539,7 +1536,7 @@
     color: var(--muted);
     border-radius: 6px;
     padding: 5px 10px;
-    font-size: 12.5px;
+    font-size: var(--fs-sub);
   }
   .adders button:hover {
     border-style: solid;
@@ -1564,7 +1561,7 @@
   }
 
   /* Shared by the task window's sections (subtasks, checklists, attachments). */
-  @media (max-width: 1000px) {
+  @media (max-width: 1024px) {
     .fields {
       grid-template-columns: 1fr;
     }

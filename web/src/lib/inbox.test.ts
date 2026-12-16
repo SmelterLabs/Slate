@@ -1,11 +1,25 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { open, post } = vi.hoisted(() => ({ open: vi.fn(), post: vi.fn() }));
-vi.mock('./store.svelte', () => ({ board: { open } }));
+const { open, post, flash, markItemRead, commentDots } = vi.hoisted(() => ({
+  open: vi.fn(),
+  post: vi.fn(),
+  flash: vi.fn(),
+  markItemRead: vi.fn(),
+  commentDots: {} as Record<string, string>,
+}));
+vi.mock('./store.svelte', () => ({ board: { open, flash, markItemRead, commentDots } }));
 vi.mock('./api', () => ({ get: vi.fn(), post }));
 
 import { ev } from './fixtures';
-import { describeEntry, groupEntries, inbox, linkEscalations, type InboxEntry } from './inbox.svelte';
+import {
+  describeEntry,
+  groupEntries,
+  inbox,
+  isActivityEntry,
+  isLoudEntry,
+  linkEscalations,
+  type InboxEntry,
+} from './inbox.svelte';
 
 const entry = (id: string, item: string | null, read = false): InboxEntry => ({
   event: ev({ id, item_id: item, at: `2026-10-23T1${id}:00:00Z` }),
@@ -88,5 +102,46 @@ describe('marking an escalated card group', () => {
   it('marks ordinary cards by item id', async () => {
     await inbox.readItem('b');
     expect(post.mock.calls).toEqual([['/inbox/read', { item_id: 'b' }]]);
+  });
+
+  it('counts only loudness >= 2 on unread badge and classifies level-0 as Activity', () => {
+    const loud = { ...entry('1', 'a'), loudness: 3 };
+    const quiet = { ...entry('2', 'b'), loudness: 1, reason: 'digest' as const };
+    const activity = { ...entry('3', 'c'), loudness: 0, reason: 'watching' as const };
+    expect(isLoudEntry(loud)).toBe(true);
+    expect(isLoudEntry(quiet)).toBe(false);
+    expect(isLoudEntry(activity)).toBe(false);
+    expect(isActivityEntry(activity)).toBe(true);
+    expect(isActivityEntry(loud)).toBe(false);
+  });
+
+  it('clears comment dots when reading an item from Inbox', async () => {
+    commentDots.b = 'human';
+    await inbox.readItem('b');
+    expect(markItemRead).toHaveBeenCalledWith('b');
+    delete commentDots.b;
+  });
+
+  it('supports Undo on clearAll before committing to the server', () => {
+    vi.useFakeTimers();
+    try {
+      inbox.clearAll();
+      expect(inbox.entries).toEqual([]);
+      expect(post).not.toHaveBeenCalled();
+      expect(flash).toHaveBeenCalledWith('Cleared inbox', expect.objectContaining({ label: 'Undo' }));
+
+      // Undo restores entries and cancels the server clear.
+      inbox.undoClearAll();
+      expect(inbox.entries).toHaveLength(3);
+      vi.advanceTimersByTime(10_000);
+      expect(post).not.toHaveBeenCalled();
+
+      // Without Undo, timer commits only the snapshotted event IDs (so newer notifications survive).
+      inbox.clearAll();
+      vi.advanceTimersByTime(8000);
+      expect(post).toHaveBeenCalledWith('/inbox/clear', { event_ids: ['2', '1', '3'] });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

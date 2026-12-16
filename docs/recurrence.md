@@ -168,11 +168,15 @@ repeats on a calendar; the board does not call it. The board loads every rule at
 (`board.loadRules`) for the card label (`lib/rrule.ts` `shortRule`).
 
 **REST** (`/api/v1/recurrences`): `GET` (filters `list_id`, `include_ended`), `POST` (201),
-`PATCH /recurrences/{id}` (any field; `ended: true` ends the rule for good, `false` is 422), `POST /recurrences/{id}/pause`,
-`POST /recurrences/{id}/resume` and `POST /recurrences/{id}/run-now` (the REST path is `run-now` only; the MCP action is named `run_now`).
-Writes need `write`. Every response carries `next_occurrences`: the next
-5 whose due time is still ahead, each `{local, utc, due_at}` (empty once ended). `run_now` returns
-`{recurrence, spawned: [items]}` and is 422 on a paused or ended rule. It materializes the rule
+`PATCH /recurrences/{id}` (any field on an active rule; `ended: true` ends the rule for good,
+`false` or editing fields on an ended rule is 422), `POST /recurrences/{id}/pause`,
+`POST /recurrences/{id}/resume` and `POST /recurrences/{id}/run-now` (the REST path is `run-now`
+only; the MCP action is named `run_now`). Writes require `write` scope and `edit` access on the
+rule's list (enforced upfront, including on idempotent no-op calls); every response carries
+`can_edit` for the current caller and `next_occurrences`: the next 5 whose due time is still ahead,
+each `{local, utc, due_at}` (empty once ended). Live `recurrence.*` events are filtered by list
+access in `access.EventGate`. `run_now` returns `{recurrence, spawned: [items]}` and is 422 on a
+paused or ended rule. It materializes the rule
 exactly as a scheduler tick would, as the caller: it spawns only occurrences that fall inside
 `now + lead_days` and applies the same `missed_policy`, so it can return an empty `spawned` list.
 `GET /recurrences/{id}` exists because the MCP `get` action's stdio binding calls it. `GET

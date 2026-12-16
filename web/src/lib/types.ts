@@ -541,6 +541,7 @@ export interface SavedView {
   position: number;
   owner_id: string;
   shared: boolean;
+  can_edit?: boolean;
   created_at: string;
   updated_at: string;
   archived_at: string | null;

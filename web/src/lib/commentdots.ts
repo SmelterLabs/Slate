@@ -27,8 +27,10 @@ const COMMENT_NEWS = new Set([
 /** Whether `ev` means the dots should be reloaded for account `me`. */
 export function dotsChangedBy(ev: SlateEvent, me: string | undefined): boolean {
   if (!me) return false;
-  // Opening a card on another device (or this one) clears its dot here too.
-  if (ev.type === 'item.read') return ev.subject_id === me;
+  // Opening a card or reading/clearing the inbox on another device clears its dot here too.
+  if (ev.type === 'item.read' || ev.type === 'inbox.read' || ev.type === 'inbox.cleared') {
+    return ev.subject_id === me;
+  }
   // Your own comment is never news to you.
   return COMMENT_NEWS.has(ev.type) && ev.actor_id !== me;
 }

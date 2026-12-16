@@ -123,6 +123,7 @@ class RecurrenceOut(BaseModel):
     skip_weekends: bool
     reopen: bool
     copy_checklists: bool
+    can_edit: bool
     next_occurrences: list[OccurrenceOut] = Field(
         description="The next dates (empty for trigger on_done: they depend on when it is done)"
     )

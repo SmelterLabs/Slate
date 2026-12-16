@@ -84,6 +84,10 @@ One channel per list and per section, plus `general` (`service/chat.py`, `api/ch
   `reply` / check-in `why: reply`. Push (`notification_for`) links to `/#/chat/<key>?thread=<root>`.
   Inbox entries for chat carry `channel` and
   `item_title = "#<channel name>"`.
+- **Per-channel mute.** `PUT /channels/{key}/mute` (`{"muted": true|false}`, MCP `slate_chat mute`)
+  stores muted channel keys in the caller's account prefs (`muted_channels`) and exposes `muted` on
+  `GET /channels` and `GET /channels/{key}`. Muting silences non-mention notifications (`chat` and
+  `reply`) for that channel while direct `@mentions` still alert.
 - **Task links:** `?task=<id>` URLs and `#<id>` in a body become `linked_items` (existing, untrashed
   items only), as does the task made from the message (`item_id`). The board renders `#<id>` as the
   task's title and every linked item as a card.
