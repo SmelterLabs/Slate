@@ -117,7 +117,7 @@
     {/if}
   {/each}
 
-  {#if scope.kind !== 'everything'}
+  {#if scope.kind === 'list'}
     <span class="view-tab channel-tab" class:on={chat || inPanel} role="tab" aria-selected={chat || inPanel}>
       <a href="#/{scope.kind}/{scope.id}/chat" data-view="channel" onclick={openChat}
         ><Icon name="hash" size={13} />Chat{#if channel?.mentions}<span class="count hot" title="Mentions you"
