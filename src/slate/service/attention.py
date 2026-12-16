@@ -9,7 +9,6 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from slate.dates import LOCAL
 from slate.ids import new_event_id, seed_event_clock
 from slate.models import (
     SYSTEM_HANDLE,
@@ -68,18 +67,21 @@ def event_level(session: Session, ev: Event, reason: str) -> int:
 
 
 def quiet_until(account: Account, at: datetime) -> datetime | None:
-    """The UTC end of the workspace-local quiet period containing this instant."""
+    """The UTC end of the account-local (or workspace) quiet period containing this instant."""
     quiet = (account.prefs_json or {}).get("quiet_hours")
     if not quiet:
         return None
+    from slate.service.accounts import account_tz
+
+    tz = account_tz(account)
     begin, end = time.fromisoformat(quiet["from"]), time.fromisoformat(quiet["to"])
-    local = at.astimezone(LOCAL)
+    local = at.astimezone(tz)
     wall = local.time()
     held = begin <= wall < end if begin < end else begin != end and (wall >= begin or wall < end)
     if not held:
         return None
     day = local.date() + timedelta(days=begin > end and wall >= begin)
-    return datetime.combine(day, end, LOCAL).replace(fold=1).astimezone(UTC)
+    return datetime.combine(day, end, tz).replace(fold=1).astimezone(UTC)
 
 
 def open_questions(session: Session, account_id: str, now: datetime) -> list[dict[str, Any]]:

@@ -519,6 +519,15 @@ An owner or admin can select the version by the logo or open **Settings → Upda
    send the instructions to your operator. Have them check the [installation type and image tag](README.md#local-server-with-docker)
    before running a command; the Linux service uses a [different procedure](deploy/server/RUNBOOK.md#updates-from-the-board).
 
+## Templates, CSV import, calendar feeds and timezones
+
+- **Per-account timezone.** Each account can set an optional IANA timezone (for example `America/New_York` or `Europe/London`) via `PATCH /api/v1/me/prefs` or admin account settings. When unset, Slate uses the workspace `SLATE_TIMEZONE`. The account timezone controls Today's due-day buckets, daily digest scheduling and date labels, and quiet hours.
+- **Starter workspace.** First-run setup (`POST /api/v1/bootstrap`) seeds a **Getting Started** section, an **Onboarding** list, and three sample cards by default (`seed_starter: true`). Pass `seed_starter: false` to start with an empty workspace.
+- **Templates.** Save any task (`POST /api/v1/templates/from-item/{item_id}`) or task list (`POST /api/v1/templates/from-list/{list_id}`) as a reusable template, then instantiate new tasks or lists from it (`POST /api/v1/templates/{template_id}/apply`). Templates respect project section and guest boundaries.
+- **CSV import.** Preview (`POST /api/v1/lists/{list_id}/import/csv/preview`) and import (`POST /api/v1/lists/{list_id}/import/csv`) tasks from a UTF-8 CSV (`title`, `description`, `status`, `due_date`, `priority`, `tags`, `assignee`) into any list you can edit, up to 1 MB and 500 rows per import.
+- **Read-only ICS calendar feed.** Create a per-account revocable calendar feed URL (`POST /api/v1/me/calendar-feeds`) to subscribe to your dated open tasks in any calendar app via `/api/v1/feeds/calendar/{token}.ics` (RFC 5545). Pass `?assigned_only=true` to include only tasks assigned to or waiting on you. Revoke a feed token at any time with `DELETE /api/v1/me/calendar-feeds/{feed_id}`.
+- **Opt-in HTTPS with Docker Compose.** By default `compose.yaml` binds Slate to loopback (`127.0.0.1:8000`). To expose Slate with automatic HTTPS for phone PWA install and Web Push, set `SLATE_DOMAIN` and `SLATE_PUBLIC_URL` in `.env` and start with `docker compose --profile https up -d`.
+
 ## Connecting agents
 
 **Start here:** [Connect your own agent](docs/connect-your-agent.md) walks through **Agents → Add my agent**. Choose local execution (a runner on your computer), MCP or API access, or manual hand-off; they are different connections, and a token alone does not make an agent available to run. Check the connection panel to distinguish an unused or expired code, a connected but untested runner, a passed test, an offline computer, a setup problem and a disconnected runner.

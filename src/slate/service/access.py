@@ -56,6 +56,7 @@ from slate.models import (
     Attachment,
     AttachmentBlob,
     Automation,
+    CalendarFeedToken,
     ChannelRead,
     ChatWake,
     Checklist,
@@ -85,6 +86,7 @@ from slate.models import (
     Section,
     Share,
     ShareLevel,
+    Template,
     Token,
     View,
     Watcher,
@@ -504,6 +506,7 @@ _doc_comments = DocComment.__table__
 _events = Event.__table__
 _docs = Doc.__table__
 _views = View.__table__
+_templates = Template.__table__
 _BOUND_CRITERIA_KEY = "slate_bound_criteria"
 _RESTRICTED_CRITERIA_KEY = "slate_restricted_criteria"
 # Events about one account's own settings and bookkeeping: only that account and an admin
@@ -511,6 +514,7 @@ _RESTRICTED_CRITERIA_KEY = "slate_restricted_criteria"
 PERSONAL_PREFIXES = (
     "agent.connection_",
     "favorite.",
+    "feed.",
     "inbox.",
     "push.",
     "session.",
@@ -527,7 +531,12 @@ def is_personal(type_: str) -> bool:
 def _owner_tables() -> list[Any]:
     from slate.models import Favorite, PushSubscription
 
-    return [Token.__table__, Favorite.__table__, PushSubscription.__table__]
+    return [
+        Token.__table__,
+        CalendarFeedToken.__table__,
+        Favorite.__table__,
+        PushSubscription.__table__,
+    ]
 
 
 def _view_events(c: Any, me: str) -> Any:
@@ -535,6 +544,13 @@ def _view_events(c: Any, me: str) -> Any:
     t = View.__table__
     hidden = select(t.c.id).where(t.c.shared.is_(False), t.c.owner_id != me)
     return or_(~c.type.startswith("view."), c.subject_id.not_in(hidden))
+
+
+def _template_events(c: Any, me: str) -> Any:
+    """SQL: the event is not about a template someone else keeps unshared."""
+    t = Template.__table__
+    hidden = select(t.c.id).where(t.c.shared.is_(False), t.c.owner_id != me)
+    return or_(~c.type.startswith("template."), c.subject_id.not_in(hidden))
 
 
 def _owned(c: Any, me: str) -> Any:
@@ -565,6 +581,7 @@ _EXPLICIT_FILTERED_TABLES: frozenset[Table] = frozenset(
         DocTag.__table__,
         DocLink.__table__,
         _views,
+        _templates,
         Automation.__table__,
         ItemLink.__table__,
         CommentReaction.__table__,
@@ -703,18 +720,29 @@ def _bound_criteria(
     view_opt = with_loader_criteria(
         View, lambda c: or_(c.shared.is_(True), c.owner_id == owner), include_aliases=True
     )
+    template_opt = with_loader_criteria(
+        Template, lambda c: or_(c.shared.is_(True), c.owner_id == owner), include_aliases=True
+    )
     event_view_opt = with_loader_criteria(
         Event, lambda c: _view_events(c, owner), include_aliases=True
     )
+    event_template_opt = with_loader_criteria(
+        Event, lambda c: _template_events(c, owner), include_aliases=True
+    )
     if bound.is_admin:
-        event_opts: tuple[Any, ...] = (event_view_opt,)
+        event_opts: tuple[Any, ...] = (event_view_opt, event_template_opt)
     else:
         event_opts = (
             event_view_opt,
+            event_template_opt,
             with_loader_criteria(Event, lambda c: _owned(c, owner), include_aliases=True),
         )
-    by_table: dict[Table, tuple[Any, ...]] = {_views: (view_opt,), _events: event_opts}
-    all_opts: tuple[Any, ...] = (view_opt, *event_opts)
+    by_table: dict[Table, tuple[Any, ...]] = {
+        _views: (view_opt,),
+        _templates: (template_opt,),
+        _events: event_opts,
+    }
+    all_opts: tuple[Any, ...] = (view_opt, template_opt, *event_opts)
     info[_BOUND_CRITERIA_KEY] = (bound, by_table, all_opts)
     return by_table, all_opts
 
@@ -907,6 +935,18 @@ class _RestrictedCriteriaCache:
                 ),
                 include_aliases=True,
             )
+        elif table is _templates:
+            # A template belongs to its owner, to a project section the caller sees, or to the
+            # whole workspace (General: never visible to guests or limited tokens).
+            opt = with_loader_criteria(
+                Template,
+                lambda c: or_(
+                    c.owner_id == me,
+                    and_(c.section_id.is_not(None), c.section_id.in_(full_sections)),
+                    and_(c.section_id.is_(None), ws),
+                ),
+                include_aliases=True,
+            )
         elif table is Automation.__table__:
             # A rule scoped to a section the caller sees, or to a list; one for the whole
             # workspace (and its webhook URL) is General's.
@@ -1066,10 +1106,12 @@ def read_criteria(state: ORMExecuteState) -> None:
     if bound is not None:
         if tables is None:
             opts.extend(_bound_criteria(info, bound)[1])
-        elif _views in tables or _events in tables:
+        elif _views in tables or _templates in tables or _events in tables:
             by_table = _bound_criteria(info, bound)[0]
             if _views in tables:
                 opts.extend(by_table[_views])
+            if _templates in tables:
+                opts.extend(by_table[_templates])
             if _events in tables:
                 opts.extend(by_table[_events])
     if restricted:
@@ -1438,6 +1480,19 @@ def check_object(
         return  # Exact bound credential is enforced by the connection service.
     if isinstance(obj, Token) and obj.account_id == access.account_id:
         return  # revoking your own token is always allowed, even with a read token
+    if isinstance(obj, CalendarFeedToken):
+        if obj.account_id != access.account_id and not access.is_admin:
+            raise Forbidden("only the account itself or an admin can manage its calendar feeds")
+        return
+    if isinstance(obj, Template):
+        if obj.section_id is not None:
+            if access.section_level(obj.section_id) < EDIT:
+                raise _deny(EDIT, "change templates in this section")
+        elif obj.shared and not access.general:
+            raise Forbidden("guests and limited tokens cannot manage workspace templates")
+        if field_name is not None and obj.owner_id != access.account_id and not access.is_admin:
+            raise Forbidden("only the template owner or an admin can change this template")
+        return
     need = _need(obj)
     if access.cap < need:
         raise Forbidden(f"this token can only {LEVEL_NAME[access.cap]}")
@@ -2082,6 +2137,10 @@ class EventGate:
             return self._owns(session, payload)
         if type_.startswith("view.") and not self._sees_view(session, payload.get("subject_id")):
             return False
+        if type_.startswith("template.") and not self._sees_template(
+            session, payload.get("subject_id")
+        ):
+            return False
         a = self.access
         if a is None or a.lists is None:
             return True
@@ -2141,6 +2200,14 @@ class EventGate:
                 return True
             row = session.get(Share, subject) if subject else None
             return bool(row and row.account_id == a.account_id)
+        if type_.startswith("template."):
+            snap = after or before
+            if snap.get("owner_id") == a.account_id:
+                return True
+            sec_id = snap.get("section_id")
+            if sec_id:
+                return a.section_level(sec_id) > 0
+            return a.general
         if type_.startswith("tag."):
             return a.general
         if type_.startswith("account."):
@@ -2153,6 +2220,14 @@ class EventGate:
             return True
         t = View.__table__
         row = session.execute(select(t.c.shared, t.c.owner_id).where(t.c.id == view_id)).first()
+        return row is None or bool(row.shared) or row.owner_id == self.account_id
+
+    def _sees_template(self, session: Session, template_id: Any) -> bool:
+        """A template that is not shared is its owner's alone."""
+        if not template_id:
+            return True
+        t = Template.__table__
+        row = session.execute(select(t.c.shared, t.c.owner_id).where(t.c.id == template_id)).first()
         return row is None or bool(row.shared) or row.owner_id == self.account_id
 
     def _owns(self, session: Session, payload: dict[str, Any]) -> bool:

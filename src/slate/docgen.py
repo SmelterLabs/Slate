@@ -263,6 +263,12 @@ EVENT_DOCS: dict[str, str] = {
     "view.updated": "A saved view's filters, grouping or layout changed.",
     "view.archived": "A saved view was archived.",
     "view.unarchived": "A saved view was restored.",
+    "template.created": "A reusable task or list template was created.",
+    "template.updated": "A reusable task or list template was updated.",
+    "template.deleted": "A reusable task or list template was deleted.",
+    "feed.created": "A per-account revocable ICS calendar feed token was created "
+    "(never carries the secret).",
+    "feed.revoked": "A per-account ICS calendar feed token was revoked.",
     "favorite.added": "Something was pinned to the favorites bar.",
     "favorite.moved": "The favorites bar was reordered.",
     "favorite.removed": "A favorite was unpinned.",

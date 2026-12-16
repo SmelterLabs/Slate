@@ -1,0 +1,10 @@
+# Opt-in automatic HTTPS reverse proxy for Slate (`docker compose --profile https up -d`).
+# Set SLATE_DOMAIN (for example slate.example.com) in .env before starting.
+{$SLATE_DOMAIN} {
+	encode zstd gzip
+
+	reverse_proxy slate:8000 {
+		# Flush SSE streams (/api/v1/events/stream, /api/v1/checkin/stream) immediately.
+		flush_interval -1
+	}
+}

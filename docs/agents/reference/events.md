@@ -106,6 +106,13 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 | `favorite.moved` | The favorites bar was reordered. |
 | `favorite.removed` | A favorite was unpinned. |
 
+## feed
+
+| Type | Meaning |
+|---|---|
+| `feed.created` | A per-account revocable ICS calendar feed token was created (never carries the secret). |
+| `feed.revoked` | A per-account ICS calendar feed token was revoked. |
+
 ## health
 
 | Type | Meaning |
@@ -260,6 +267,14 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 | `tag.created` | A tag was created (also when first used on an item). |
 | `tag.deleted` | A tag was deleted (and taken off every item). |
 | `tag.updated` | A tag was renamed or recoloured. |
+
+## template
+
+| Type | Meaning |
+|---|---|
+| `template.created` | A reusable task or list template was created. |
+| `template.deleted` | A reusable task or list template was deleted. |
+| `template.updated` | A reusable task or list template was updated. |
 
 ## token
 

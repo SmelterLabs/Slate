@@ -73,6 +73,11 @@ class AccountOut(BaseModel):
         description="How an agent is woken for a task: push (a runner; Run now), pull (its own "
         "product's scheduler polls Slate; Nudge), manual (a person carries it; Copy brief)",
     )
+    timezone: str | None = Field(
+        default=None,
+        description="Optional IANA timezone override (e.g. America/New_York); "
+        "null uses workspace SLATE_TIMEZONE",
+    )
 
 
 class Prefs(BaseModel):
@@ -127,6 +132,12 @@ class Prefs(BaseModel):
         le=6,
         description="Weekly sweep day: 0 = Monday .. 6 = Sunday (default 4, Friday)",
     )
+    timezone: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Optional IANA timezone for your due-day buckets, digests and quiet hours; "
+        "null falls back to workspace SLATE_TIMEZONE",
+    )
 
 
 class MeOut(BaseModel):
@@ -147,7 +158,11 @@ class MeOut(BaseModel):
         description="Email notifications are set up (SLATE_SMTP_HOST); the board shows the "
         "Email column in Notifications",
     )
-    timezone: str = Field(default="UTC", description="Workspace IANA timezone (SLATE_TIMEZONE)")
+    timezone: str = Field(
+        default="UTC",
+        description="Effective IANA timezone: the account's timezone if set, "
+        "else workspace SLATE_TIMEZONE",
+    )
     link_schemes: list[str] = Field(
         default=["http", "https"],
         description="URL schemes accepted for an agent's url and thread.url (the badge's Open "
@@ -184,6 +199,12 @@ class AccountIn(BaseModel):
         default="push",
         description="Agents: push (a runner), pull (its own scheduler polls Slate), manual",
     )
+    timezone: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Optional IANA timezone (e.g. America/New_York); "
+        "null uses workspace SLATE_TIMEZONE",
+    )
     initial_shares: InitialShares | None = Field(
         default=None,
         description="Optional list shares granted atomically with the account; a guest agent "
@@ -194,6 +215,11 @@ class AccountIn(BaseModel):
 class BootstrapIn(BaseModel):
     handle: str = Field(pattern=HANDLE_PATTERN)
     display_name: str = Field(min_length=1, max_length=100)
+    seed_starter: StrictBool = Field(
+        default=True,
+        description="Seed a starter section, list, and three sample onboarding cards "
+        "(default true)",
+    )
 
 
 class TokenIn(BaseModel):
@@ -249,6 +275,11 @@ class AccountPatch(BaseModel):
     )
     wake: Literal["push", "pull", "manual"] | None = Field(
         default=None, description="Agents: how it is woken for a task (push, pull, manual)"
+    )
+    timezone: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Optional IANA timezone (e.g. America/New_York); null clears the override",
     )
 
 
@@ -329,7 +360,10 @@ def bootstrap(body: BootstrapIn, session: DbSession) -> BootstrapOut:
     Unauthenticated. Returns 410 Gone once any account exists.
     """
     account, token, plaintext = accounts.bootstrap(
-        session, handle=body.handle, display_name=body.display_name
+        session,
+        handle=body.handle,
+        display_name=body.display_name,
+        seed_starter=body.seed_starter,
     )
     return BootstrapOut(
         account=AccountOut.model_validate(account),
@@ -372,7 +406,7 @@ def me_view(session, principal: accounts.Principal) -> MeOut:
         inbox_list_id=visible_inbox,
         email=mailer.enabled(),
         link_schemes=safe_link_schemes(settings.link_schemes),
-        timezone=settings.timezone,
+        timezone=principal.account.timezone or settings.timezone,
         session_expires_at=token.expires_at if token and token.browser_session else None,
     )
 
@@ -422,6 +456,7 @@ def create_account(
         kind=body.kind,
         role=body.role,
         wake=body.wake,
+        timezone=body.timezone,
         initial_shares=body.initial_shares.model_dump() if body.initial_shares else None,
     )
 

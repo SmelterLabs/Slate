@@ -159,6 +159,13 @@ class RecurTrigger(enum.StrEnum):
     on_done = "on_done"
 
 
+class TemplateKind(enum.StrEnum):
+    """Whether a reusable template captures a task or a list structure."""
+
+    task = "task"
+    list = "list"
+
+
 class SendState(enum.StrEnum):
     """One push or email notification for one event (`push_deliveries.state`,
     `email_deliveries.state`): `pending` until it is `sent`, `failed` (out of attempts or
@@ -205,6 +212,8 @@ class Account(Base):
     # its stream: Run now sends a hint), `pull` (its own product's scheduler polls Slate: Run
     # now nudges its owner), `manual` (a person carries it: Copy brief). Only the board reads it.
     wake: Mapped[str] = mapped_column(String(8), default="push", server_default="push")
+    # Optional IANA timezone (e.g. `America/New_York`). Null falls back to workspace SLATE_TIMEZONE.
+    timezone: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class Token(Base):
@@ -1287,3 +1296,35 @@ class WorkspaceSetting(Base):
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     value_json: Mapped[Any] = mapped_column(JSON)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class Template(Base):
+    """A reusable task or list template (`service/templates.py`)."""
+
+    __tablename__ = "templates"
+
+    id: Mapped[str] = _pk()
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[TemplateKind] = mapped_column(_enum(TemplateKind, "template_kind"))
+    description: Mapped[str | None] = mapped_column(Text)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), index=True)
+    section_id: Mapped[str | None] = mapped_column(ForeignKey("sections.id"), index=True)
+    shared: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("1"))
+    data_json: Mapped[Any] = mapped_column(JSON)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class CalendarFeedToken(Base):
+    """A per-account revocable token for a read-only ICS calendar feed (`service/feeds.py`).
+    Only `sha256(plaintext)` is stored; `last_used_at` is bookkeeping (`core.BOOKKEEPING`)."""
+
+    __tablename__ = "calendar_feed_tokens"
+
+    id: Mapped[str] = _pk()
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    label: Mapped[str | None] = mapped_column(String(100))
+    created_at: Mapped[datetime] = _created()
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime)

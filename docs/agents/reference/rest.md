@@ -2,7 +2,7 @@
 
 # REST reference
 
-252 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+266 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
@@ -17,9 +17,12 @@
 - [checklists](#checklists) (7)
 - [attachments](#attachments) (5)
 - [tags](#tags) (5)
+- [templates](#templates) (8)
 - [today](#today) (2)
 - [views](#views) (6)
 - [favorites](#favorites) (4)
+- [feeds](#feeds) (4)
+- [import](#import) (2)
 - [inbox](#inbox) (5)
 - [chat](#chat) (17)
 - [links](#links) (3)
@@ -46,7 +49,7 @@ Scope: `none`
 
 First run only (no accounts yet): create the first person with an admin token.
 
-- Body: `BootstrapIn`: `handle`\*, `display_name`\*
+- Body: `BootstrapIn`: `handle`\*, `display_name`\*, `seed_starter`
 - Returns: `201` [BootstrapOut](#bootstrapout)
 
 ### `GET /me`
@@ -63,7 +66,7 @@ Scope: `write`
 
 Merge into your board prefs (a key sent as null is removed) and return them all. The change reaches your other devices live as `account.prefs_changed`.
 
-- Body: `Prefs`: `theme`, `style`, `collapsed`, `last_view`, `quiet_hours`, `escalate_after_minutes`, `email_to`, `email_reasons`, `view_drafts`, `lead_days`, `sweep_weekday`
+- Body: `Prefs`: `theme`, `style`, `collapsed`, `last_view`, `quiet_hours`, `escalate_after_minutes`, `email_to`, `email_reasons`, `view_drafts`, `lead_days`, `sweep_weekday`, `timezone`
 - Returns: `200`
 
 ### `GET /accounts`
@@ -80,7 +83,7 @@ Scope: `admin` · MCP: `slate_account create`
 
 Create a person or agent, optionally granting `initial_shares` in the same transaction. `role` defaults to member; a guest sees only what is shared with it (and a guest agent works in one project only); only the owner creates admins.
 
-- Body: `AccountIn`: `handle`\*, `display_name`\*, `kind`\*, `role`, `wake`, `initial_shares`
+- Body: `AccountIn`: `handle`\*, `display_name`\*, `kind`\*, `role`, `wake`, `timezone`, `initial_shares`
 - Returns: `201` [AccountOut](#accountout)
 
 ### `PATCH /accounts/{account_id}`
@@ -89,7 +92,7 @@ Scope: `admin` · MCP: `slate_account update`
 
 Rename an account, or disable it (`disabled: true`): its tokens stop working at once, it leaves the roster, its history and assignments stay. `disabled: false` re-enables it. You cannot disable yourself. `wake` sets how an agent is woken: `push` (a runner), `pull` (its own product polls; Run now nudges its owner) or `manual` (Copy brief). The `slate` account is Slate's own (due dates, reminders and automations are recorded as it, source `system`) and cannot be changed: 422.
 
-- Body: `AccountPatch`: `display_name`, `disabled`, `wake`
+- Body: `AccountPatch`: `display_name`, `disabled`, `wake`, `timezone`
 - Returns: `200` [AccountOut](#accountout)
 
 ### `GET /accounts/{account_id}/tokens`
@@ -881,6 +884,78 @@ Remove the tag from every item and rule, then delete it. One event per item. Own
 
 - Returns: `204`
 
+## templates
+
+### `GET /templates`
+
+Scope: `read`
+
+List reusable task and list templates visible to the caller.
+
+- Query: `kind`, `section_id`
+- Returns: `200` [list of TemplateOut](#templateout)
+
+### `GET /templates/{template_id}`
+
+Scope: `read`
+
+Read one template.
+
+- Returns: `200` [TemplateOut](#templateout)
+
+### `POST /templates`
+
+Scope: `write`
+
+Create a reusable task or list template from an explicit definition.
+
+- Body: `TemplateIn`: `name`\*, `kind`\*, `description`, `section_id`, `shared`, `data`\*
+- Returns: `201` [TemplateOut](#templateout)
+
+### `POST /templates/from-item/{item_id}`
+
+Scope: `write`
+
+Save an existing task (its fields, tags, checklists and subtasks) as a reusable template.
+
+- Body: `SaveAsTemplateIn`: `name`, `description`, `section_id`, `shared`, `include_items`
+- Returns: `201` [TemplateOut](#templateout)
+
+### `POST /templates/from-list/{list_id}`
+
+Scope: `write`
+
+Save an existing task list (statuses, defaults and open items) as a reusable template.
+
+- Body: `SaveAsTemplateIn`: `name`, `description`, `section_id`, `shared`, `include_items`
+- Returns: `201` [TemplateOut](#templateout)
+
+### `PATCH /templates/{template_id}`
+
+Scope: `write`
+
+Update a template (owner or admin).
+
+- Body: `TemplatePatch`: `name`, `description`, `shared`, `data`
+- Returns: `200` [TemplateOut](#templateout)
+
+### `DELETE /templates/{template_id}`
+
+Scope: `write`
+
+Delete a template (owner or admin).
+
+- Returns: `204`
+
+### `POST /templates/{template_id}/apply`
+
+Scope: `write`
+
+Create a new task (into `list_id`) or a new list (into `section_id`) from a template.
+
+- Body: `TemplateApplyIn`: `list_id`, `section_id`, `title`, `name`, `status_id`, `due_at`, `assignees`, `include_subtasks`, `include_items`
+- Returns: `201` [TemplateApplyOut](#templateapplyout)
+
 ## today
 
 ### `GET /today`
@@ -988,6 +1063,63 @@ Scope: `write` · MCP: `slate_favorite remove`
 Remove Favorite
 
 - Returns: `204`
+
+## feeds
+
+### `GET /me/calendar-feeds`
+
+Scope: `read`
+
+List your revocable ICS calendar feed tokens (never the secret).
+
+- Query: `include_revoked`
+- Returns: `200` [list of CalendarFeedOut](#calendarfeedout)
+
+### `POST /me/calendar-feeds`
+
+Scope: `write`
+
+Create a revocable read-only ICS calendar feed URL for your dated tasks.
+
+- Body: `CalendarFeedIn`: `label`
+- Returns: `201` [CalendarFeedCreatedOut](#calendarfeedcreatedout)
+
+### `DELETE /me/calendar-feeds/{feed_id}`
+
+Scope: `write`
+
+Revoke a calendar feed token so its `.ics` URL stops working immediately.
+
+- Returns: `204`
+
+### `GET /feeds/calendar/{token}.ics`
+
+Scope: `none`
+
+Read-only RFC 5545 `.ics` calendar feed authenticated by its revocable token URL.
+
+- Query: `assigned_only`
+- Returns: `200`
+
+## import
+
+### `POST /lists/{list_id}/import/csv/preview`
+
+Scope: `write`
+
+Validate a CSV against the target list and return up to 50 preview rows without writing.
+
+- Body: `CsvImportIn`: `csv`\*, `skip_invalid`
+- Returns: `200` [CsvPreviewOut](#csvpreviewout)
+
+### `POST /lists/{list_id}/import/csv`
+
+Scope: `write`
+
+Import tasks from a CSV into `list_id` (requires edit access on the list).
+
+- Body: `CsvImportIn`: `csv`\*, `skip_invalid`
+- Returns: `201` [CsvImportOut](#csvimportout)
 
 ## inbox
 
@@ -2274,7 +2406,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### AccountOut
 
-`id`: string, `handle`: string, `display_name`: string, `kind`: `person` \| `agent`, `role`: `owner` \| `admin` \| `member` \| `guest`, `created_at`: date-time, `disabled_at`: date-time?, `wake`: `push` \| `pull` \| `manual`
+`id`: string, `handle`: string, `display_name`: string, `kind`: `person` \| `agent`, `role`: `owner` \| `admin` \| `member` \| `guest`, `created_at`: date-time, `disabled_at`: date-time?, `wake`: `push` \| `pull` \| `manual`, `timezone`: string?
 
 ### TokenOut
 
@@ -2372,6 +2504,14 @@ The fields of each response above (see `/openapi.json` for types).
 
 `id`: string, `name`: string, `color`: string?, `item_count`: integer?
 
+### TemplateOut
+
+`id`: string, `name`: string, `kind`: `task` \| `list`, `description`: string?, `owner_id`: string?, `section_id`: string?, `shared`: boolean, `data`: object, `created_at`: date-time, `updated_at`: date-time
+
+### TemplateApplyOut
+
+`kind`: `task` \| `list`, `item_id`: string?, `subtask_ids`: [string], `list_id`: string?, `item_ids`: [string]
+
 ### TodayOut
 
 `now`: date-time, `day_ends_at`: date-time, `overdue`: [ItemOut], `today`: [ItemOut], `waiting`: [ItemOut], `asked`: [ItemOut]
@@ -2383,6 +2523,22 @@ The fields of each response above (see `/openapi.json` for types).
 ### FavoriteOut
 
 `id`: string, `kind`: `list` \| `section` \| `view` \| `item` \| `doc`, `target_id`: string, `position`: integer, `created_at`: date-time, `name`: string?, `scope_kind`: `everything` \| `section` \| `list` \| `doc`?, `scope_id`: string?, `available`: boolean
+
+### CalendarFeedOut
+
+`id`: string, `account_id`: string, `label`: string?, `created_at`: date-time, `last_used_at`: date-time?, `revoked_at`: date-time?
+
+### CalendarFeedCreatedOut
+
+`id`: string, `account_id`: string, `label`: string?, `created_at`: date-time, `last_used_at`: date-time?, `revoked_at`: date-time?, `token`: string, `url`: string
+
+### CsvPreviewOut
+
+`total_rows`: integer, `valid_rows`: integer, `error_count`: integer, `columns_detected`: [string], `rows`: [CsvPreviewRowOut], `errors`: [CsvErrorOut]
+
+### CsvImportOut
+
+`created_count`: integer, `skipped_count`: integer, `item_ids`: [string], `errors`: [CsvErrorOut]
 
 ### InboxEntry
 

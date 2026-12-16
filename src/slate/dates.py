@@ -9,12 +9,38 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, date, datetime, time, timedelta
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from slate.service.errors import Invalid
 from slate.settings import settings
 
 LOCAL = ZoneInfo(settings.timezone)
+
+
+def validate_timezone(value: str) -> str:
+    """Validate an IANA timezone name (e.g. `America/New_York`) and return its trimmed form."""
+    if not isinstance(value, str):
+        raise Invalid("timezone must be an IANA timezone name (e.g. America/New_York)")
+    name = value.strip()
+    if not name or len(name) > 64:
+        raise Invalid("timezone must be a valid IANA timezone name (e.g. America/New_York)")
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError, KeyError):
+        raise Invalid(f"'{value}' is not a valid IANA timezone") from None
+    return name
+
+
+def tz_for(tz_name: str | None) -> ZoneInfo:
+    """Return `ZoneInfo(tz_name)` when set and valid, else the workspace `LOCAL` timezone."""
+    if not tz_name:
+        return LOCAL
+    try:
+        return ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError, KeyError):
+        return LOCAL
+
+
 DATE_ONLY_AT = time(17, 0)
 # An agent's task with a date-only due date runs at 06:00 local time that morning, so "due
 # today" means done by the time you look. A due date with a time runs at that time.
@@ -68,11 +94,12 @@ def local_today(now: datetime | None = None) -> date:
     return (now or datetime.now(UTC)).astimezone(LOCAL).date()
 
 
-def local_day_bounds(now: datetime) -> tuple[datetime, datetime]:
-    """[start, end) of the workspace-timezone calendar day containing `now`, in UTC."""
-    local = now.astimezone(LOCAL).date()
-    start = datetime.combine(local, time(0), tzinfo=LOCAL)
-    end = datetime.combine(local + timedelta(days=1), time(0), tzinfo=LOCAL)
+def local_day_bounds(now: datetime, tz: ZoneInfo | None = None) -> tuple[datetime, datetime]:
+    """[start, end) of the calendar day for `now` in `tz` (default `LOCAL`), in UTC."""
+    zone = tz or LOCAL
+    local = now.astimezone(zone).date()
+    start = datetime.combine(local, time(0), tzinfo=zone)
+    end = datetime.combine(local + timedelta(days=1), time(0), tzinfo=zone)
     return start.astimezone(UTC), end.astimezone(UTC)
 
 

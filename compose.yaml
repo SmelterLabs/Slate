@@ -1,4 +1,8 @@
 # Portable local installation. A server deployment (systemd, backups) is in deploy/server/.
+# Default: loopback-only on http://127.0.0.1:8000.
+# Opt-in automatic HTTPS (for phone PWA install and Web Push):
+#   Set SLATE_DOMAIN (and SLATE_PUBLIC_URL=https://<domain>) in .env, then run:
+#   docker compose --profile https up -d
 name: slate-portable
 services:
   slate:
@@ -21,15 +25,45 @@ services:
       - "127.0.0.1:${SLATE_PORT:-8000}:8000"
     volumes:
       - slate-data:/data
+    env_file:
+      - path: .env
+        required: false
     environment:
       SLATE_DATABASE_PATH: /data/slate.db
       SLATE_TIMEZONE: ${SLATE_TIMEZONE:-UTC}
       SLATE_SECRET_KEY: ${SLATE_SECRET_KEY:?Set SLATE_SECRET_KEY in .env before starting}
-      SLATE_OUTBOUND_PRIVATE_TARGETS: "false"
+      SLATE_OUTBOUND_PRIVATE_TARGETS: ${SLATE_OUTBOUND_PRIVATE_TARGETS:-false}
+      # Trust X-Forwarded-Proto/For from loopback and Docker bridge networks only (e.g. Caddy).
+      FORWARDED_ALLOW_IPS: "127.0.0.1,172.16.0.0/12,192.168.0.0/16"
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
+
+  caddy:
+    profiles: ["https"]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - slate
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      SLATE_DOMAIN: ${SLATE_DOMAIN:?Set SLATE_DOMAIN in .env when using --profile https}
+    volumes:
+      - ./deploy/server/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 volumes:
   slate-data:
+  caddy-data:
+  caddy-config:

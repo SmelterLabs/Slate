@@ -17,11 +17,12 @@ import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from slate.dates import LOCAL
+from slate.dates import LOCAL, tz_for, validate_timezone
 from slate.ids import new_id
 from slate.models import SYSTEM_HANDLE, Account, AccountKind, Event, Role, Source, Token, utcnow
 from slate.service.core import Actor, apply_change
@@ -287,6 +288,18 @@ def _wake(value: str) -> str:
     return value
 
 
+_UNSET: Any = object()
+
+
+def account_tz(account: Account | None) -> ZoneInfo:
+    """The account's IANA timezone when set, else the workspace `SLATE_TIMEZONE`."""
+    return tz_for(account.timezone if account is not None else None)
+
+
+def _validate_tz(value: str | None) -> str | None:
+    return validate_timezone(value) if value is not None else None
+
+
 def create_account(
     session: Session,
     actor: Actor,
@@ -296,6 +309,7 @@ def create_account(
     kind: str,
     role: str = "member",
     wake: str = "push",
+    timezone: str | None = None,
     initial_shares: dict[str, Any] | None = None,
 ) -> Account:
     """Create an account, optionally granting initial list shares in the same transaction.
@@ -313,6 +327,7 @@ def create_account(
         if creator is None or creator.role != Role.owner:
             raise Forbidden("only the owner can create admins")
     account_wake = _wake(wake)
+    account_timezone = _validate_tz(timezone)
     if session.scalar(select(Account.id).where(Account.handle == handle)):
         raise Conflict(f"handle '{handle}' is taken")
     share_list_ids: list[str] = []
@@ -343,6 +358,7 @@ def create_account(
                 kind=account_kind,
                 role=account_role,
                 wake=account_wake,
+                timezone=account_timezone,
             ),
             "account.created",
         )
@@ -487,10 +503,11 @@ def update_account(
     display_name: str | None = None,
     disabled: bool | None = None,
     wake: str | None = None,
+    timezone: Any = _UNSET,
 ) -> Account:
-    """Rename or disable/enable an account, or set an agent's `wake` mode (admin). A disabled
-    account's tokens stop working at once and it drops off the roster; its history and
-    assignments stay. You cannot disable your own account (that is how an admin locks
+    """Rename or disable/enable an account, or set an agent's `wake` mode or account `timezone`
+    (admin). A disabled account's tokens stop working at once and it drops off the roster; its
+    history and assignments stay. You cannot disable your own account (that is how an admin locks
     themselves out)."""
     if not by.is_admin:
         raise Forbidden("only an admin can change an account")
@@ -504,12 +521,15 @@ def update_account(
         raise Invalid("display_name is required")
     if disabled and account.id == by.account.id:
         raise Invalid("you cannot disable your own account")
+    new_tz = _validate_tz(timezone) if timezone is not _UNSET else _UNSET
     _require_outranks(by, account, "rename, disable or enable")
     with apply_change(session, actor) as cx:
         if display_name is not None:
             cx.set(account, "display_name", display_name.strip(), "account.updated")
         if wake is not None:
             cx.set(account, "wake", _wake(wake), "account.updated")
+        if new_tz is not _UNSET:
+            cx.set(account, "timezone", new_tz, "account.updated")
         if disabled is True and account.disabled_at is None:
             cx.set(account, "disabled_at", utcnow(), "account.disabled")
         elif disabled is False and account.disabled_at is not None:
@@ -517,11 +537,44 @@ def update_account(
     return account
 
 
-def bootstrap(session: Session, *, handle: str, display_name: str) -> tuple[Account, Token, str]:
+STARTER_CARDS: tuple[tuple[str, str], ...] = (
+    (
+        "Explore the board and views",
+        "Switch between Board, List, and Table layouts, or open Today to see what is due now.",
+    ),
+    (
+        "Connect an AI agent",
+        "Add an agent account in Settings and connect it over REST, MCP, or a local runner.",
+    ),
+    (
+        "Organize lists and invite collaborators",
+        "Create lists with your own columns, or use a private section to share one project.",
+    ),
+)
+
+
+def _seed_starter_workspace(session: Session, actor: Actor) -> None:
+    """Seed one starter section, list, and three sample onboarding cards on first setup."""
+    from slate.service import items as items_svc
+    from slate.service import lists as lists_svc
+    from slate.service import sections as sections_svc
+
+    section = sections_svc.create_section(
+        session, actor, name="Getting Started", audience="personal"
+    )
+    lst = lists_svc.create_list(session, actor, section_id=section.id, name="Onboarding")
+    for title, body_md in STARTER_CARDS:
+        items_svc.create_item(session, actor, list_id=lst.id, title=title, body_md=body_md)
+
+
+def bootstrap(
+    session: Session, *, handle: str, display_name: str, seed_starter: bool = True
+) -> tuple[Account, Token, str]:
     """First run only: create the first person account with an admin token.
 
     The new account is the actor of its own creation events (there is no one else yet).
-    Raises `Gone` once any account exists.
+    Raises `Gone` once any account exists. When `seed_starter` is true (the default), seeds
+    a clean starter section, list, and three sample onboarding cards.
     """
     _validate_account(handle, display_name, "person")
     if _bootstrapped(session):
@@ -545,6 +598,8 @@ def bootstrap(session: Session, *, handle: str, display_name: str) -> tuple[Acco
     from slate.service import views
 
     views.seed_default_views(session, actor)
+    if seed_starter:
+        _seed_starter_workspace(session, actor)
     return account, token, plaintext
 
 
@@ -661,17 +716,27 @@ def set_prefs(session: Session, actor: Actor, changes: dict[str, Any]) -> dict[s
 
     Prefs follow the account, not the device: the board reads them from /me and the live
     `account.prefs_changed` event, so a theme or a folded column shows the same everywhere.
+    Sending `timezone` updates `Account.timezone` (an IANA name, or null to inherit workspace time).
     """
     account = get_account(session, actor.account_id)
     prefs = get_prefs(account)
+    tz_change = _UNSET
+    prefs_changed = False
     for key, value in changes.items():
         if key == "chat_renudge_minutes":
             continue
+        if key == "timezone":
+            tz_change = _validate_tz(value)
+            continue
+        prefs_changed = True
         if value is None:
             prefs.pop(key, None)
         else:
             prefs[key] = value
     _validate_prefs(prefs)
     with apply_change(session, actor) as cx:
-        cx.set(account, "prefs_json", prefs, "account.prefs_changed")
+        if tz_change is not _UNSET:
+            cx.set(account, "timezone", tz_change, "account.updated")
+        if prefs_changed or tz_change is _UNSET:
+            cx.set(account, "prefs_json", prefs, "account.prefs_changed")
     return prefs

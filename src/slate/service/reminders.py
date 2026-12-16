@@ -297,12 +297,14 @@ def digest_for(
 ) -> dict[str, Any]:
     """What the account's digest says right now (also `GET /me/digest`)."""
     now = now or utcnow()
+    from slate.service import accounts as accounts_svc
     from slate.service import agents as agents_svc  # agents reads work, which reads items
     from slate.service import attention
     from slate.service import sections as sections_svc
 
+    tz = accounts_svc.account_tz(account)
     lead_days = today_svc.lead_days_for(account)
-    is_sweep_day = now.astimezone(LOCAL).weekday() == today_svc.sweep_weekday_for(account)
+    is_sweep_day = now.astimezone(tz).weekday() == today_svc.sweep_weekday_for(account)
     caller = access.caller(session)
     # Scheduler sessions are unrestricted. An assignment is not an access grant.
     with access.reading_as(session, caller if caller is not None else account) as effective:
@@ -312,7 +314,7 @@ def digest_for(
         stale = today_svc.sweep(session, account.id, now=now) if is_sweep_day else []
         projects = sections_svc.list_projects(session, now=now, lead_days=lead_days)
         # Agents today: what each agent runs by the end of the day (the plan's rule).
-        _, day_end = local_day_bounds(now)
+        _, day_end = local_day_bounds(now, tz)
         crews = agents_svc.plan(session, now=now, until=day_end)
     # Today's view is everyone's; a digest is about what is yours. Stale cards stay out of
     # overdue and appear only in `decide` on the person's sweep day.
@@ -325,7 +327,7 @@ def digest_for(
         "today": [i for i in day["today"] if i in assigned],
     }
     body: dict[str, Any] = {
-        "date": now.astimezone(LOCAL).date().isoformat(),
+        "date": now.astimezone(tz).date().isoformat(),
         "counts": {
             "overdue": len(mine["overdue"]),
             "today": len(mine["today"]),
@@ -382,16 +384,17 @@ def _sent_on(session: Session, account_id: str, date: str) -> bool:
 
 def send_digests(session: Session, now: datetime | None = None) -> int:
     """Scheduler hook: one `account.digest` per account per day, at its digest hour."""
+    from slate.service import accounts as accounts_svc
     from slate.service.due import system_actor
 
     now = now or utcnow()
-    local = now.astimezone(LOCAL)
     sent = 0
     accounts = session.scalars(
         select(Account).where(Account.disabled_at.is_(None), Account.handle != SYSTEM_HANDLE)
     ).all()
     for account in accounts:
         on, hour = digest_settings(account)
+        local = now.astimezone(accounts_svc.account_tz(account))
         if not on or local.hour < hour:
             continue
         date = local.date().isoformat()

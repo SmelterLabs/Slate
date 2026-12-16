@@ -105,8 +105,11 @@ def today(
     from slate.service.lists import WORK_LIST
 
     now = now or utcnow()
-    start, end = local_day_bounds(now)
-    lead_days = lead_days_for(session.get(Account, account_id))
+    from slate.service.accounts import account_tz
+
+    account = session.get(Account, account_id)
+    start, end = local_day_bounds(now, account_tz(account))
+    lead_days = lead_days_for(account)
     cols = (
         (Item.id, Item.priority, Item.due_at, Item.start_at, Item.due_date_only)
         if keys_only
