@@ -130,7 +130,7 @@
     >
   </div>
   <div class="layout-dd">
-    <Dropdown title="Layout" cls="chip-btn layout-dd-btn" bind:open={layoutOpen}>
+    <Dropdown float title="Layout" cls="chip-btn layout-dd-btn" bind:open={layoutOpen}>
       {#snippet label()}<Icon name={LAYOUT_META[config.layout].icon} /> {LAYOUT_META[config.layout].label} <Icon name="down" size={12} />{/snippet}
       <div class="menu" role="menu" aria-label="Layout options">
         {#each layoutOptions as l (l)}
@@ -151,7 +151,7 @@
     </Dropdown>
   </div>
 
-  <Dropdown title="Group by" cls="chip-btn {config.group_by !== 'none' ? 'active' : ''}" bind:open={groupOpen}>
+  <Dropdown float title="Group by" cls="chip-btn {config.group_by !== 'none' ? 'active' : ''}" bind:open={groupOpen}>
     {#snippet label()}<Icon name="layers" /> Group: {keyName(config.group_by)}{/snippet}
     <div class="menu" role="menu" aria-label="Group options">
       {#each groupOptions as g (g)}
@@ -170,7 +170,7 @@
 
   <span class="tb-spacer"></span>
 
-  <Dropdown title="Sort" cls="chip-btn {config.sort.length && config.sort[0].field !== 'manual' ? 'active' : ''}" align="right">
+  <Dropdown float title="Sort" cls="chip-btn {config.sort.length && config.sort[0].field !== 'manual' ? 'active' : ''}" align="right">
     {#snippet label()}<Icon name="sort" /> {sortLabel}{/snippet}
     <div class="tb-panel">
       {#each config.sort as key, i (i)}
@@ -197,7 +197,7 @@
     </div>
   </Dropdown>
 
-  <Dropdown title="Filter" id="filter-btn" bind:open={filterOpen} cls="chip-btn {rules + (board.q.trim() ? 1 : 0) ? 'active' : ''}" align="right">
+  <Dropdown float title="Filter" id="filter-btn" bind:open={filterOpen} cls="chip-btn {rules + (board.q.trim() ? 1 : 0) ? 'active' : ''}" align="right">
     {#snippet label()}<Icon name="filter" /> Filter{#if rules + (board.q.trim() ? 1 : 0)}&nbsp;<span class="pill">{rules + (board.q.trim() ? 1 : 0)}</span>{/if}{/snippet}
     <div class="tb-panel wide">
       <label class="tb-view-search">
