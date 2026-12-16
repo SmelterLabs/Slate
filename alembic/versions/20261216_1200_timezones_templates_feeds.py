@@ -18,6 +18,10 @@ depends_on = None
 
 def upgrade() -> None:
     op.add_column("accounts", sa.Column("timezone", sa.String(length=64), nullable=True))
+    op.add_column(
+        "accounts",
+        sa.Column("email_verified", sa.Boolean(), server_default=sa.text("0"), nullable=False),
+    )
 
     op.create_table(
         "templates",
@@ -57,4 +61,5 @@ def downgrade() -> None:
     op.drop_index("ix_templates_owner_id", table_name="templates")
     op.drop_table("templates")
 
+    op.drop_column("accounts", "email_verified")
     op.drop_column("accounts", "timezone")

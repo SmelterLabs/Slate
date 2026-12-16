@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from slate.dates import parse_when
 from slate.models import Account, Priority, Role
 from slate.service import access, guests, items, lists
-from slate.service.core import Actor
+from slate.service.core import Actor, apply_change
 from slate.service.errors import Invalid
 
 MAX_CSV_BYTES = 1_000_000  # 1 MiB
@@ -213,20 +213,21 @@ def import_csv(
             f"row {first['row']} ({first['field']}): {first['message']}"
         )
     created_ids: list[str] = []
-    for row in parsed:
-        item = items.create_item(
-            session,
-            actor,
-            list_id=list_id,
-            title=row["title"],
-            body_md=row["description"],
-            status=row["status"],
-            due_at=row["due_date"],
-            priority=row["priority"],
-            tags=row["tags"] or None,
-            assignees=row["assignees"] or None,
-        )
-        created_ids.append(item.id)
+    with apply_change(session, actor):
+        for row in parsed:
+            item = items.create_item(
+                session,
+                actor,
+                list_id=list_id,
+                title=row["title"],
+                body_md=row["description"],
+                status=row["status"],
+                due_at=row["due_date"],
+                priority=row["priority"],
+                tags=row["tags"] or None,
+                assignees=row["assignees"] or None,
+            )
+            created_ids.append(item.id)
     return {
         "list_id": list_id,
         "total_rows": total,

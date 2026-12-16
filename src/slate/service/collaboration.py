@@ -127,6 +127,7 @@ def issue(
             )
         if email_norm and not account.email:
             cx.set(account, "email", email_norm, "account.updated")
+            cx.set(account, "email_verified", True, "account.updated")
         ident = new_id()
         secret = f"invite_{ident}_{secrets.token_urlsafe(32)}"
         row = cx.create(

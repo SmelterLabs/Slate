@@ -29,9 +29,9 @@ services:
       - path: ${SLATE_HOME:-/opt/slate}/.env
         required: true
     environment:
-      # Trust X-Forwarded-Proto/For from loopback only by default; set SLATE_FORWARDED_ALLOW_IPS
-      # in .env to add a reverse-proxy subnet (RUNBOOK.md, section 3).
-      FORWARDED_ALLOW_IPS: "${SLATE_FORWARDED_ALLOW_IPS:-127.0.0.1}"
+      # Trust X-Forwarded-Proto/For from loopback and Docker bridge networks (host reverse proxy
+      # port-forwarding arrives from 172.16.0.0/12 or 192.168.0.0/16); override in .env if needed.
+      FORWARDED_ALLOW_IPS: "${SLATE_FORWARDED_ALLOW_IPS:-127.0.0.1,172.16.0.0/12,192.168.0.0/16}"
     healthcheck:              # same probe as the Dockerfile HEALTHCHECK
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
       interval: 30s

@@ -182,8 +182,12 @@ def set_email(
         )
         if existing is not None:
             raise Conflict("email address is already in use")
+    verified = bool(
+        cleaned is not None and (by is None or (by.is_admin and by.account.id != account.id))
+    )
     with apply_change(session, actor) as cx:
         cx.set(account, "email", cleaned, "account.updated")
+        cx.set(account, "email_verified", verified, "account.updated")
     return account
 
 
@@ -292,6 +296,8 @@ def verify_magic_link(
             raise Gone("This sign-in link is no longer available.")
         cx.actor = Actor(account.id, Source.ui)
         cx.set(row, "used_at", utcnow(), "auth.magic_link_used")
+        if account.email and not account.email_verified:
+            cx.set(account, "email_verified", True, "account.updated")
         session_token, plaintext = accounts.create_browser_session(
             session,
             cx.actor,
@@ -521,7 +527,9 @@ def oidc_complete(
     )
     linked = False
     if account is None and verified_email:
-        account = session.scalar(select(Account).where(Account.email == verified_email))
+        account = session.scalar(
+            select(Account).where(Account.email == verified_email, Account.email_verified.is_(True))
+        )
         linked = account is not None
     if account is None or account.disabled_at is not None or account.kind != AccountKind.person:
         raise Forbidden("no active Slate account matches this sign-in; ask an admin for an invite")

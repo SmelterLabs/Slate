@@ -221,6 +221,7 @@ class Account(Base):
     # now nudges its owner), `manual` (a person carries it: Copy brief). Only the board reads it.
     wake: Mapped[str] = mapped_column(String(8), default="push", server_default="push")
     email: Mapped[str | None] = mapped_column(String(254))
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
     password_hash: Mapped[str | None] = mapped_column(String(255))
     oidc_issuer: Mapped[str | None] = mapped_column(String(512))
     oidc_sub: Mapped[str | None] = mapped_column(String(255))

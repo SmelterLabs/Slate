@@ -30,6 +30,8 @@ services:
       SLATE_TIMEZONE: ${SLATE_TIMEZONE:-UTC}
       SLATE_SECRET_KEY: ${SLATE_SECRET_KEY:-}
       SLATE_OUTBOUND_PRIVATE_TARGETS: "false"
+      # Trust X-Forwarded-Proto/For from loopback and Docker bridge networks (including --profile https Caddy).
+      FORWARDED_ALLOW_IPS: "${SLATE_FORWARDED_ALLOW_IPS:-127.0.0.1,172.16.0.0/12,192.168.0.0/16}"
     logging:
       driver: json-file
       options:

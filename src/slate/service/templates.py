@@ -243,15 +243,16 @@ def apply_template(
         if not list_id:
             raise Invalid("list_id is required when applying a task template")
         access.require_list_level(session, list_id, access.EDIT, "create a task from a template")
-        item = _materialize_task(
-            session,
-            actor,
-            list_id=list_id,
-            spec=payload,
-            title_override=name,
-            status=status,
-            due_at=due_at,
-        )
+        with apply_change(session, actor):
+            item = _materialize_task(
+                session,
+                actor,
+                list_id=list_id,
+                spec=payload,
+                title_override=name,
+                status=status,
+                due_at=due_at,
+            )
         return {"kind": "task", "item_id": item.id, "list_id": item.list_id, "item_ids": [item.id]}
     if tpl.kind == "list":
         if not section_id:
@@ -261,17 +262,18 @@ def apply_template(
             raise Forbidden("edit access on the target section is required")
         list_name = (name or payload.get("name") or tpl.name).strip()
         statuses = payload.get("statuses") or None
-        lst = lists.create_list(
-            session,
-            actor,
-            section_id=section_id,
-            name=list_name,
-            statuses=statuses,
-        )
         created_ids: list[str] = []
-        for spec in (payload.get("tasks") or [])[:MAX_TEMPLATE_TASKS]:
-            created = _materialize_task(session, actor, list_id=lst.id, spec=spec)
-            created_ids.append(created.id)
+        with apply_change(session, actor):
+            lst = lists.create_list(
+                session,
+                actor,
+                section_id=section_id,
+                name=list_name,
+                statuses=statuses,
+            )
+            for spec in (payload.get("tasks") or [])[:MAX_TEMPLATE_TASKS]:
+                created = _materialize_task(session, actor, list_id=lst.id, spec=spec)
+                created_ids.append(created.id)
         return {"kind": "list", "list_id": lst.id, "item_ids": created_ids}
     raise Invalid(f"unsupported template kind '{tpl.kind}'")
 

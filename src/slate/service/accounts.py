@@ -776,6 +776,7 @@ def bootstrap(
         kind=AccountKind.person,
         role=Role.owner,
         email=email_norm,
+        email_verified=bool(email_norm),
         password_hash=pw_hash,
         timezone=tz_norm,
     )
@@ -895,6 +896,7 @@ def delete_account(session: Session, actor: Actor, *, account_id: str, by: Princ
         account.handle = erased_handle
         account.display_name = "Deleted user"
         account.email = None
+        account.email_verified = False
         account.password_hash = None
         account.oidc_issuer = None
         account.oidc_sub = None

@@ -398,14 +398,32 @@ def _ordered(scopes: frozenset[str]) -> list[str]:
 
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "testclient"})
+_LOOPBACK_HOST_HEADERS = frozenset({"127.0.0.1", "localhost", "::1", "testserver"})
+_PROXY_HEADERS = (
+    "x-forwarded-for",
+    "x-forwarded-proto",
+    "x-forwarded-host",
+    "x-real-ip",
+    "forwarded",
+)
 
 
 def is_loopback_request(request: Request) -> bool:
-    """True only when the direct peer is loopback and no X-Forwarded-For header is present."""
-    if request.headers.get("x-forwarded-for"):
+    """True only when direct peer is loopback, no proxy headers exist, and Host is local."""
+    if any(request.headers.get(h) for h in _PROXY_HEADERS):
         return False
-    host = request.client.host if request.client else ""
-    return host in _LOOPBACK_HOSTS
+    peer = request.client.host if request.client else ""
+    if peer not in _LOOPBACK_HOSTS:
+        return False
+    raw_host = (request.headers.get("host") or "").strip().lower()
+    if raw_host:
+        if raw_host.startswith("["):
+            hostname = raw_host[1:].partition("]")[0]
+        else:
+            hostname = raw_host.partition(":")[0]
+        if hostname not in _LOOPBACK_HOST_HEADERS:
+            return False
+    return True
 
 
 def bootstrap_requires_secret(request: Request) -> bool:

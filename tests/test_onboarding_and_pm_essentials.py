@@ -371,3 +371,51 @@ def test_compose_has_env_file_and_opt_in_https_caddy_profile() -> None:
     assert "caddy:2-alpine" in compose
     assert "flush_interval -1" in caddyfile
     assert "{$SLATE_DOMAIN}" in caddyfile
+
+
+def test_csv_import_and_list_template_apply_are_atomic(
+    client: TestClient, alex: dict[str, str], todo: dict, monkeypatch
+) -> None:
+    from slate.service import items as items_svc
+    from slate.service.errors import Invalid
+
+    # 1. CSV import rolls back earlier rows if a later row fails during create_item
+    orig_create = items_svc.create_item
+    calls = 0
+
+    def fail_on_second(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise Invalid("simulated mid-import failure")
+        return orig_create(*args, **kwargs)
+
+    monkeypatch.setattr(items_svc, "create_item", fail_on_second)
+    r_csv = client.post(
+        f"{API}/lists/{todo['id']}/import/csv",
+        json={"csv": "title\nRow one\nRow two\n"},
+        headers=alex,
+    )
+    assert r_csv.status_code == 422
+    assert client.get(f"{API}/items", params={"list_id": todo["id"]}, headers=alex).json() == []
+
+    # 2. List template apply rolls back the created list and earlier tasks on mid-apply failure
+    monkeypatch.setattr(items_svc, "create_item", orig_create)
+    client.post(f"{API}/items", json={"list_id": todo["id"], "title": "T1"}, headers=alex)
+    client.post(f"{API}/items", json={"list_id": todo["id"], "title": "T2"}, headers=alex)
+    tpl = client.post(
+        f"{API}/templates/from-list/{todo['id']}",
+        json={"name": "Atomic List", "include_tasks": True},
+        headers=alex,
+    ).json()
+
+    lists_before = len(client.get(f"{API}/lists", headers=alex).json())
+    calls = 0
+    monkeypatch.setattr(items_svc, "create_item", fail_on_second)
+    r_apply = client.post(
+        f"{API}/templates/{tpl['id']}/apply",
+        json={"section_id": todo["section_id"], "name": "Should Roll Back"},
+        headers=alex,
+    )
+    assert r_apply.status_code == 422
+    assert len(client.get(f"{API}/lists", headers=alex).json()) == lists_before

@@ -670,13 +670,21 @@ def test_locked_bootstrap_requires_setup_secret_when_proxied_or_configured(
         secret = accounts.init_bootstrap_secret(session)
     assert secret and secret.startswith("setup_")
 
-    # Proxied request (X-Forwarded-For) without secret is refused
-    r_proxied = client.post(
-        f"{API}/bootstrap",
-        json={"handle": "alex", "display_name": "Alex"},
-        headers={"X-Forwarded-For": "203.0.113.5"},
-    )
-    assert r_proxied.status_code == 403
+    # Proxied requests without setup_secret are refused (X-Forwarded-For, X-Real-IP, Forwarded,
+    # X-Forwarded-Proto, or a non-loopback Host header from a plain proxy_pass)
+    for proxy_headers in (
+        {"X-Forwarded-For": "203.0.113.5"},
+        {"X-Real-IP": "203.0.113.5"},
+        {"Forwarded": "for=203.0.113.5;proto=https"},
+        {"X-Forwarded-Proto": "https"},
+        {"Host": "slate.example.com"},
+    ):
+        r_proxied = client.post(
+            f"{API}/bootstrap",
+            json={"handle": "alex", "display_name": "Alex"},
+            headers=proxy_headers,
+        )
+        assert r_proxied.status_code == 403, proxy_headers
 
     # Explicit SLATE_BOOTSTRAP_SECRET is required even on loopback
     monkeypatch.setattr(settings, "bootstrap_secret", "explicit-first-run-secret")
@@ -912,3 +920,124 @@ def test_updates_ref_validation_and_step_up_auth(
         headers=admin_bearer,
     )
     assert r_stepup.status_code == 200, r_stepup.text
+
+
+def test_https_forwarded_origin_passes_browser_write_and_compose_trusts_bridge() -> None:
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    for rel in ("compose.yaml", "deploy/server/compose.yml"):
+        text = (root / rel).read_text(encoding="utf-8")
+        assert "FORWARDED_ALLOW_IPS" in text
+        assert "172.16.0.0/12" in text
+        assert "192.168.0.0/16" in text
+
+    app = create_app()
+    https_client = TestClient(app, base_url="https://slate.example.com")
+    # Bootstrap with setup secret over HTTPS
+    with db.SessionLocal() as session:
+        secret = accounts.init_bootstrap_secret(session)
+    r_boot = https_client.post(
+        f"{API}/bootstrap",
+        json={
+            "handle": "alex",
+            "display_name": "Alex",
+            "password": "correct-horse-battery-staple",
+            "setup_secret": secret,
+            "seed_starter": False,
+        },
+        headers={**BROWSER, "Origin": "https://slate.example.com"},
+    )
+    assert r_boot.status_code == 201, r_boot.text
+
+    # Password login over HTTPS with matching Origin succeeds, sets Secure cookie + HSTS
+    c2 = TestClient(app, base_url="https://slate.example.com")
+    r_login = c2.post(
+        f"{API}/auth/login",
+        json={"identifier": "alex", "password": "correct-horse-battery-staple"},
+        headers={**BROWSER, "Origin": "https://slate.example.com"},
+    )
+    assert r_login.status_code == 200, r_login.text
+    assert "Secure" in r_login.headers.get("set-cookie", "")
+    assert r_login.headers.get("strict-transport-security") == HSTS_VALUE
+
+
+def test_oidc_refuses_autolink_on_self_asserted_unverified_email(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    boot = _bootstrap(client)
+    admin = _bearer(boot["token"])
+
+    # Create a member with no email; member self-sets a colleague's email via PUT /auth/email
+    member = client.post(
+        f"{API}/accounts",
+        json={"handle": "jamie", "display_name": "Jamie", "kind": "person", "role": "member"},
+        headers=admin,
+    ).json()
+    m_tok = client.post(
+        f"{API}/accounts/{member['id']}/tokens",
+        json={"scopes": ["write"], "label": "t"},
+        headers=admin,
+    ).json()["token"]
+    r_em = client.put(
+        f"{API}/auth/email",
+        json={"email": "colleague@example.com"},
+        headers=_bearer(m_tok),
+    )
+    assert r_em.status_code == 204
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk_dict = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(private_key.public_key()))
+    jwk_dict["kid"] = "test-kid-unver"
+    jwk_dict["use"] = "sig"
+    jwk_dict["alg"] = "RS256"
+
+    issuer = "https://idp-unver.example.com"
+    monkeypatch.setattr(settings, "oidc_issuer", issuer)
+    monkeypatch.setattr(settings, "oidc_client_id", "slate-client-unver")
+    human_auth._oidc_discovery_cache.clear()
+    issued_nonce: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/.well-known/openid-configuration":
+            return httpx.Response(
+                200,
+                json={
+                    "issuer": issuer,
+                    "authorization_endpoint": f"{issuer}/authorize",
+                    "token_endpoint": f"{issuer}/token",
+                    "jwks_uri": f"{issuer}/jwks.json",
+                },
+            )
+        if request.url.path == "/jwks.json":
+            return httpx.Response(200, json={"keys": [jwk_dict]})
+        if request.url.path == "/token":
+            id_token = jwt.encode(
+                {
+                    "iss": issuer,
+                    "aud": "slate-client-unver",
+                    "sub": "colleague-oidc-sub",
+                    "email": "colleague@example.com",
+                    "email_verified": True,
+                    "nonce": issued_nonce["nonce"],
+                    "exp": int((utcnow() + timedelta(minutes=5)).timestamp()),
+                },
+                private_key,
+                algorithm="RS256",
+                headers={"kid": "test-kid-unver"},
+            )
+            return httpx.Response(200, json={"id_token": id_token})
+        return httpx.Response(404)
+
+    monkeypatch.setattr(human_auth, "oidc_transport", httpx.MockTransport(handler))
+
+    # OIDC sign-in as colleague@example.com must NOT link to Jamie's unverified email
+    start = client.get(f"{API}/auth/oidc/start")
+    qs = parse_qs(urlsplit(start.json()["authorize_url"]).query)
+    issued_nonce["nonce"] = qs["nonce"][0]
+    cb = client.get(
+        f"{API}/auth/oidc/callback",
+        params={"code": "code-1", "state": qs["state"][0]},
+        follow_redirects=False,
+    )
+    assert cb.status_code == 403
