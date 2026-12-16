@@ -1262,7 +1262,7 @@
     left: 0;
     z-index: 30;
     min-width: 248px;
-    background: var(--panel);
+    background: var(--raised);
     box-shadow: var(--shadow-pop);
   }
   .prop-priority :global(.prio .value) {

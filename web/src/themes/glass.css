@@ -29,7 +29,7 @@
   --g-card-radius: 13px;
   --g-row-radius: 8px;
   --g-float-radius: 14px;
-  --g-blur: blur(22px) saturate(1.6);
+  --g-blur: blur(30px) saturate(1.4);
   /* Task window: a deeper frost so coloured cards behind the modal diffuse into a soft wash. */
   --g-window-blur: blur(30px) saturate(1.4);
   /* Sticky headers over the lit page: a plain blur, so the glow behind them does not deepen. */
@@ -339,7 +339,7 @@
   border-left: 0;
   background: var(--glass-wash);
 }
-:root[data-style='glass'] .tw :is(.refs-toggle, .rows, .comment, .composer) {
+:root[data-style='glass'] .tw :is(.refs-toggle, .rows, .comment, .composer, .rule-editor) {
   border-color: transparent;
   background: var(--glass-wash);
   border-radius: var(--g-card-radius);
@@ -458,8 +458,11 @@
 
 /* ---------- Floating things: the only frosted glass ---------- */
 
+/* `body` lifts specificity above component-scoped rules (e.g. TaskModal's `.prop-dates .datepick-pop`)
+   so every floating menu, picker and popover keeps its frosted surface regardless of CSS chunk order. */
 :root[data-style='glass']
-  :is(.sheet, .picker, .suggest, .time-list, .mentions, .react-pop, .dd-people, .palette, .chat-dialog, .chat-pick, .chat-react-pop, .nb-pop, .watch-pop, .slash-menu, .doc-linkform, .doc-newtask, .icon-grid, .doc-bubble, .bulk-bar, .wb-menu, .agent-chat-menu, .page-load.dialog, .chat-panel, .upd-modal) {
+  body
+  :is(.menu-pop, .dd-panel, .sheet, .settings, .picker, .suggest, .picker-pop, .datepick-pop, .prio-list, .status-menu, .mentions, .react-pop, .dd-people, .palette, .chat-dialog, .chat-pick, .chat-react-pop, .nb-pop, .watch-pop, .slash-menu, .doc-linkform, .doc-newtask, .icon-grid, .doc-bubble, .bulk-bar, .page-load.dialog, .chat-panel, .upd-modal, .ai-receipt, .ptr) {
   background: var(--glass-float);
   -webkit-backdrop-filter: var(--g-blur);
   backdrop-filter: var(--g-blur);
@@ -467,24 +470,45 @@
   border-radius: var(--g-float-radius);
   box-shadow: var(--g-pane), var(--shadow-pop);
 }
-:root[data-style='glass'] :is(.sheet, .picker, .palette, .chat-dialog, .page-load.dialog, .upd-modal) {
+:root[data-style='glass'] body .ptr {
+  border-radius: var(--radius-pill);
+}
+:root[data-style='glass'] body .time-list {
+  background: var(--glass-wash);
+  border: 0;
+  border-radius: var(--g-row-radius);
+  box-shadow: none;
+}
+:root[data-style='glass'] body :is(.sheet, .settings, .picker, .palette, .chat-dialog, .page-load.dialog, .upd-modal) {
   box-shadow: var(--g-pane), var(--shadow-modal);
 }
-/* The task window is a reading surface: a shade less transparent and more frosted than a menu so
-   coloured cards behind it stay soft instead of bleeding through the text, while .activity keeps
-   its subtle tonal step (--glass-wash) on top. */
+/* The task window is a reading surface: its frosted backdrop lives on `::before` instead of `.tw`
+   itself so Chromium's nested backdrop-filter limitation does not strip blur from popovers opened
+   inside the modal (.datepick-pop, .prio-list, .status-menu, .picker-pop, .watch-pop, .suggest,
+   .mentions, .react-pop). */
 :root[data-style='glass'] .tw {
+  background: transparent;
+  isolation: isolate;
+  border: 0;
+  border-radius: var(--g-float-radius);
+  box-shadow: var(--shadow-modal);
+}
+:root[data-style='glass'] .tw::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
   background: var(--glass-window);
   -webkit-backdrop-filter: var(--g-window-blur);
   backdrop-filter: var(--g-window-blur);
-  border: 0;
-  border-radius: var(--g-float-radius);
-  box-shadow: var(--g-pane), var(--shadow-modal);
+  box-shadow: var(--g-pane);
+  pointer-events: none;
 }
-:root[data-style='glass'] :is(.menu-pop, .dd-panel, .suggest, .picker-pop, .slash-menu) :is(button, [role='menuitem'], [role='option'], li > a) {
+:root[data-style='glass'] :is(.menu-pop, .dd-panel, .suggest, .picker-pop, .prio-list, .slash-menu) :is(button, [role='menuitem'], [role='option'], li > a) {
   border-radius: 7px;
 }
-:root[data-style='glass'] :is(.menu-pop, .dd-panel, .suggest, .picker-pop, .slash-menu) :is(button, [role='menuitem'], [role='option']):hover:not(:disabled) {
+:root[data-style='glass'] :is(.menu-pop, .dd-panel, .suggest, .picker-pop, .prio-list, .slash-menu) :is(button, [role='menuitem'], [role='option']):hover:not(:disabled) {
   background: var(--glass-wash-hover);
 }
 :root[data-style='glass'] .toast.soft {
