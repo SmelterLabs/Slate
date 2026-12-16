@@ -690,23 +690,27 @@ def query_items(
         stmt = stmt.order_by(newest[order].desc().nulls_last(), Item.id.desc())
     else:
         raise Invalid(f"order must be one of position, {', '.join(newest)}")
-    if offset:
-        stmt = stmt.offset(offset)
-    if limit is not None:
-        stmt = stmt.limit(limit)
 
     def _exec(query_stmt: Any) -> list[Any]:
+        if offset:
+            query_stmt = query_stmt.offset(offset)
+        if limit is not None:
+            query_stmt = query_stmt.limit(limit)
         if only_ids:
             return list(session.scalars(query_stmt.with_only_columns(Item.id)))
         return list(session.scalars(query_stmt))
 
     if q:
         q_text = q.strip()
-        rows = _exec(
-            stmt.where(fts_match("items", "items_fts", (Item.title, Item.body_md), q_text))
-        )
-        if not rows and fts_query(q_text) is not None:
-            rows = _exec(stmt.where(contains_all((Item.title, Item.body_md), q_text)))
+        fts_stmt = stmt.where(fts_match("items", "items_fts", (Item.title, Item.body_md), q_text))
+        rows = _exec(fts_stmt)
+        if not rows and limit != 0 and fts_query(q_text) is not None:
+            has_fts_hit = (
+                bool(offset)
+                and session.scalar(fts_stmt.with_only_columns(Item.id).limit(1)) is not None
+            )
+            if not has_fts_hit:
+                rows = _exec(stmt.where(contains_all((Item.title, Item.body_md), q_text)))
         return rows
     return _exec(stmt)
 

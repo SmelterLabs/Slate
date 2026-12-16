@@ -558,3 +558,30 @@ def test_substring_fallback_and_cjk_search(client, alex, todo):
     cjk_docs = client.get(f"{API}/docs", params={"q": "計画"}, headers=alex).json()
     cjk_doc_rows = cjk_docs["docs"] if isinstance(cjk_docs, dict) else cjk_docs
     assert [d["id"] for d in cjk_doc_rows] == [cjk_doc["id"]]
+
+
+def test_paginated_items_q_keeps_consistent_result_set(client, alex, todo):
+    # Pure substring hits paginate cleanly across pages.
+    sub1 = _item(client, alex, todo["id"], "Dashboard alpha")
+    sub2 = _item(client, alex, todo["id"], "Scoreboard beta")
+    sub3 = _item(client, alex, todo["id"], "Leaderboard gamma")
+
+    p1 = client.get(
+        f"{API}/items", params={"q": "board", "limit": 2, "offset": 0}, headers=alex
+    ).json()
+    p2 = client.get(
+        f"{API}/items", params={"q": "board", "limit": 2, "offset": 2}, headers=alex
+    ).json()
+    assert [i["id"] for i in p1] == [sub1["id"], sub2["id"]]
+    assert [i["id"] for i in p2] == [sub3["id"]]
+
+    # Once an FTS hit exists, paging past it must NOT fall back to substring matches.
+    fts_hit = _item(client, alex, todo["id"], "Board meeting")
+    page1 = client.get(
+        f"{API}/items", params={"q": "board", "limit": 2, "offset": 0}, headers=alex
+    ).json()
+    page2 = client.get(
+        f"{API}/items", params={"q": "board", "limit": 2, "offset": 2}, headers=alex
+    ).json()
+    assert [i["id"] for i in page1] == [fts_hit["id"]]
+    assert page2 == []
