@@ -187,6 +187,142 @@ def test_runner_take_retries_transport_timeout_with_same_claim_id_and_sweeps_set
     retained_keys = {entry["key"] for entry in runner._retained}
     assert {c_key, d_key} <= retained_keys
 
+    # Both late chat and doc turn results must also be durably saved in the server turn log.
+    turn_events = client.get(
+        f"{API}/events",
+        params={"type": "message.agent_turn,doc.agent_turn", "limit": 200},
+        headers=alex,
+    ).json()["events"]
+    chat_late = [
+        e
+        for e in turn_events
+        if e["type"] == "message.agent_turn" and e["after"].get("late_result")
+    ]
+    doc_late = [
+        e for e in turn_events if e["type"] == "doc.agent_turn" and e["after"].get("late_result")
+    ]
+    assert len(chat_late) == 1 and chat_late[0]["after"]["reply"] == "Late chat reply"
+    assert len(doc_late) == 1 and doc_late[0]["after"]["reply"] == "Late doc reply"
+
+
+def test_chat_and_doc_late_result_endpoints_save_to_turn_log_and_replay_idempotently(
+    client, alex, todo, make_account
+):
+    agent_acc, agent = make_account("my-agent")
+    client.patch(f"{API}/accounts/{agent_acc['id']}", json={"wake": "push"}, headers=alex)
+
+    # 1. Chat turn late-result endpoint (`/work/chat/late-result` before `{item_id}`).
+    client.post(
+        f"{API}/channels/general/messages",
+        json={"body_md": "Status check @my-agent"},
+        headers=alex,
+    )
+    chat_turn = client.post(f"{API}/work/next", json={"channel": "general"}, headers=agent).json()
+    chat_run_id = chat_turn["chat"]["lease"]["run_id"]
+    client.post(
+        f"{API}/work/chat/reconcile",
+        json={
+            "channel": "general",
+            "thread_id": None,
+            "run_id": chat_run_id,
+            "state": "stopped",
+            "evidence": "lease expired before reply arrived",
+        },
+        headers=agent,
+    )
+    chat_payload = {
+        "run_id": chat_run_id,
+        "channel": "general",
+        "thread_id": None,
+        "outcome": "done",
+        "reply": "Retained chat answer",
+        "note": "arrived after reconcile",
+    }
+    r_chat = client.post(f"{API}/work/chat/late-result", json=chat_payload, headers=agent)
+    assert r_chat.status_code == 200, r_chat.text
+    assert r_chat.json() == {"retained": True}
+    # Idempotent replay succeeds; conflicting payload returns 409.
+    assert (
+        client.post(f"{API}/work/chat/late-result", json=chat_payload, headers=agent).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"{API}/work/chat/late-result",
+            json={**chat_payload, "reply": "Different chat answer"},
+            headers=agent,
+        ).status_code
+        == 409
+    )
+    # Not posted live into the channel, but durably recorded in `message.agent_turn`.
+    msgs = client.get(f"{API}/channels/general/messages", headers=alex).json()
+    assert not any("Retained chat answer" in m["body_md"] for m in msgs)
+
+    # 2. Doc turn late-result endpoint (`/work/doc/late-result` before `{item_id}`).
+    doc = client.post(
+        f"{API}/docs",
+        json={"title": "Runbook", "body_md": "Review @my-agent", "list_id": todo["id"]},
+        headers=alex,
+    ).json()
+    doc_turn = client.post(
+        f"{API}/work/next", json={"doc_id": doc["id"], "thread_id": None}, headers=agent
+    ).json()
+    doc_run_id = doc_turn["doc"]["lease"]["run_id"]
+    client.post(
+        f"{API}/work/doc/reconcile",
+        json={
+            "doc_id": doc["id"],
+            "thread_id": None,
+            "run_id": doc_run_id,
+            "state": "stopped",
+            "evidence": "lease expired before reply arrived",
+        },
+        headers=agent,
+    )
+    doc_payload = {
+        "run_id": doc_run_id,
+        "doc_id": doc["id"],
+        "thread_id": None,
+        "outcome": "done",
+        "reply": "Retained doc answer",
+        "note": "arrived after reconcile",
+    }
+    r_doc = client.post(f"{API}/work/doc/late-result", json=doc_payload, headers=agent)
+    assert r_doc.status_code == 200, r_doc.text
+    assert r_doc.json() == {"retained": True}
+    assert (
+        client.post(f"{API}/work/doc/late-result", json=doc_payload, headers=agent).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            f"{API}/work/doc/late-result",
+            json={**doc_payload, "reply": "Different doc answer"},
+            headers=agent,
+        ).status_code
+        == 409
+    )
+    doc_comments = client.get(f"{API}/docs/{doc['id']}/comments", headers=alex).json()
+    assert not any("Retained doc answer" in c["body_md"] for c in doc_comments)
+
+    turn_events = client.get(
+        f"{API}/events",
+        params={"type": "message.agent_turn,doc.agent_turn", "limit": 200},
+        headers=alex,
+    ).json()["events"]
+    assert any(
+        e["type"] == "message.agent_turn"
+        and e["after"].get("late_result") is True
+        and e["after"].get("reply") == "Retained chat answer"
+        for e in turn_events
+    )
+    assert any(
+        e["type"] == "doc.agent_turn"
+        and e["after"].get("late_result") is True
+        and e["after"].get("reply") == "Retained doc answer"
+        for e in turn_events
+    )
+
 
 def test_late_valid_task_result_is_retained_for_review_on_409_instead_of_dropped(
     client, alex, todo, make_account, tmp_path

@@ -1553,15 +1553,6 @@ Confirm remote termination with retained run proof (`stopped` or `completed` unl
 - Body: `ReconcileIn`: `run_id`\*, `state`\*, `evidence`\*
 - Returns: `200`
 
-### `POST /work/{item_id}/late-result`
-
-Scope: `write`
-
-Retain a valid result for review after its lease expired or was settled (409 on finish), without mutating the card's status, assignees or active lease.
-
-- Body: `LateResultIn`: `run_id`\*, `outcome`\*, `reply`, `note`, `status`, `url`, `question`, `options`, `questions`
-- Returns: `200` [LateResultOut](#lateresultout)
-
 ### `POST /work/chat/late-result`
 
 Scope: `write`
@@ -1579,6 +1570,15 @@ Durably retain a late doc-turn result in the turn log after 409 without posting 
 
 - Body: `DocLateResultIn`: `run_id`\*, `doc_id`\*, `thread_id`, `outcome`\*, `reply`, `note`
 - Returns: `200`
+
+### `POST /work/{item_id}/late-result`
+
+Scope: `write`
+
+Retain a valid result for review after its lease expired or was settled (409 on finish), without mutating the card's status, assignees or active lease.
+
+- Body: `LateResultIn`: `run_id`\*, `outcome`\*, `reply`, `note`, `status`, `url`, `question`, `options`, `questions`
+- Returns: `200` [LateResultOut](#lateresultout)
 
 ### `POST /work/chat/heartbeat`
 

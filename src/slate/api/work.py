@@ -738,15 +738,6 @@ class DocLateResultIn(BaseModel):
     note: str | None = Field(default=None, max_length=4000)
 
 
-@router.post("/work/{item_id}/late-result", response_model=LateResultOut)
-def retain_late_result(
-    item_id: str, body: LateResultIn, auth: WriteAuth, session: DbSession
-) -> dict:
-    """Retain a valid result for review after its lease expired or was settled (409 on finish),
-    without mutating the card's status, assignees or active lease."""
-    return work.retain_late_result(session, auth.actor, item_id, **body.model_dump())
-
-
 @router.post("/work/chat/late-result")
 def chat_late_result(body: ChatLateResultIn, auth: WriteAuth, session: DbSession) -> dict:
     """Durably retain a late chat-turn result in the turn log after 409 without posting live."""
@@ -777,6 +768,15 @@ def doc_late_result(body: DocLateResultIn, auth: WriteAuth, session: DbSession) 
         reply=body.reply,
         note=body.note,
     )
+
+
+@router.post("/work/{item_id}/late-result", response_model=LateResultOut)
+def retain_late_result(
+    item_id: str, body: LateResultIn, auth: WriteAuth, session: DbSession
+) -> dict:
+    """Retain a valid result for review after its lease expired or was settled (409 on finish),
+    without mutating the card's status, assignees or active lease."""
+    return work.retain_late_result(session, auth.actor, item_id, **body.model_dump())
 
 
 @router.post("/work/chat/heartbeat", response_model=ChatLeaseOut)
