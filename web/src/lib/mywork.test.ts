@@ -85,4 +85,21 @@ describe('myWork', () => {
     expect(w.buckets.later).toEqual([]);
     expect(w.openCount).toBe(1);
   });
+
+  it('includes creator-owned unassigned tasks in My Work without pulling in others’ unassigned tasks', () => {
+    const items = [
+      item({ id: 'mine_open', assignees: [], status: OPEN, created_by: 'me', due_at: '2026-10-22T22:00:00Z' }),
+      item({ id: 'mine_blocked', assignees: [], status: OPEN, created_by: 'me', blocked: true }),
+      item({ id: 'mine_done', assignees: [], status: DONE, created_by: 'me', completed_at: '2026-10-21T10:00:00Z' }),
+      item({ id: 'other_unassigned', assignees: [], status: OPEN, created_by: 'sc', due_at: '2026-10-22T22:00:00Z' }),
+      item({ id: 'delegated_out', assignees: [OTHER], status: OPEN, created_by: 'me', due_at: '2026-10-22T22:00:00Z' }),
+    ];
+    const w = myWork(items, 'me', NOW);
+    expect(w.buckets.today.map((i) => i.id)).toEqual(['mine_open']);
+    expect(w.buckets.none.map((i) => i.id)).toEqual(['mine_blocked']);
+    expect(w.blocked.map((i) => i.id)).toEqual(['mine_blocked']);
+    expect(w.doneRecently.map((i) => i.id)).toEqual(['mine_done']);
+    expect(w.delegated.map((i) => i.id)).toEqual(['delegated_out']);
+    expect(w.openCount).toBe(2);
+  });
 });

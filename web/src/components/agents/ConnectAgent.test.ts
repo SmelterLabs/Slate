@@ -49,7 +49,9 @@ it('points a newly connected MCP agent to the core work tool', async () => {
     target.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await vi.waitFor(() => expect(target.querySelector('[aria-label="Token"]')).not.toBeNull());
     expect(post).toHaveBeenCalledWith('/accounts/A1/tokens', { label: null, scopes: ['write'] });
-    expect(target.textContent).toContain('check for assigned tasks');
+    expect(target.textContent).toContain('read-only');
+    expect(target.textContent).toContain('Nothing is claimed or completed');
+    expect(target.querySelector('.snippet pre')?.textContent).not.toContain('test-token');
     expect(target.textContent).not.toContain('slate_work next');
     expect(target.textContent).not.toContain('slate_item report');
     expect(target.textContent).not.toContain('docs/agents/quickstart.md');

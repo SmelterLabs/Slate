@@ -16,6 +16,7 @@ import {
   ruleCount,
   runView,
   statusOfKind,
+  toggleMeFilter,
   type Ctx,
   type FilterGroup,
   type Scope,
@@ -605,5 +606,55 @@ describe('layouts', () => {
     );
     expect(tableGroups.map((g) => g.key)).toEqual(['all', 'done']);
     expect(tableGroups[0].items.map((i) => i.id)).toEqual(['a', 'b']);
+  });
+});
+
+describe('toggleMeFilter', () => {
+  const agendaOr: FilterGroup = {
+    op: 'or',
+    rules: [
+      { field: 'due', cmp: 'today_or_earlier' },
+      { field: 'waiting_on', cmp: 'is', value: 'me' },
+    ],
+  };
+
+  it('wraps an existing OR root when toggling Me on and unwraps it cleanly when toggling Me off', () => {
+    const withMe = toggleMeFilter(agendaOr);
+    expect(withMe).toEqual({
+      op: 'and',
+      rules: [agendaOr, { field: 'assignee', cmp: 'is', value: ['me'] }],
+    });
+
+    // Preserves (due<=today OR waiting_on=me) AND assignee=me semantics.
+    const c = ctx();
+    const dueTodayMine = item({ id: 'a', due_at: '2026-10-23T22:00:00Z', assignees: [ALEX] });
+    const waitingMine = item({ id: 'b', due_at: null, waiting_on_account_id: ALEX.id, assignees: [ALEX] });
+    const dueTodayOther = item({ id: 'c', due_at: '2026-10-23T22:00:00Z', assignees: [AGENT] });
+    const futureMine = item({ id: 'd', due_at: '2026-10-29T22:00:00Z', assignees: [ALEX] });
+    expect(matchFilter(dueTodayMine, withMe, c)).toBe(true);
+    expect(matchFilter(waitingMine, withMe, c)).toBe(true);
+    expect(matchFilter(dueTodayOther, withMe, c)).toBe(false);
+    expect(matchFilter(futureMine, withMe, c)).toBe(false);
+
+    // Toggling Me off restores the original OR filter verbatim.
+    expect(toggleMeFilter(withMe)).toEqual(agendaOr);
+  });
+
+  it('appends and removes the Me rule directly on an AND or empty root', () => {
+    const empty: FilterGroup = { op: 'and', rules: [] };
+    const on = toggleMeFilter(empty);
+    expect(on).toEqual({ op: 'and', rules: [{ field: 'assignee', cmp: 'is', value: ['me'] }] });
+    expect(toggleMeFilter(on)).toEqual(empty);
+
+    const andRoot: FilterGroup = { op: 'and', rules: [{ field: 'priority', cmp: 'is', value: ['high'] }] };
+    const andWithMe = toggleMeFilter(andRoot);
+    expect(andWithMe).toEqual({
+      op: 'and',
+      rules: [
+        { field: 'priority', cmp: 'is', value: ['high'] },
+        { field: 'assignee', cmp: 'is', value: ['me'] },
+      ],
+    });
+    expect(toggleMeFilter(andWithMe)).toEqual(andRoot);
   });
 });

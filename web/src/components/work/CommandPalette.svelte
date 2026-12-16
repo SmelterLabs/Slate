@@ -426,7 +426,7 @@
     const q = query.trim();
     if (!q || q.startsWith('>') || /^#?[0-9A-Za-z]{12}$/.test(q)) return null;
     if (aiOn) return { title: q, tags: [] as string[], assignees: [] as string[], priority: null, due: null, start: null, list: null, rrule: null };
-    const parsed = parseQuickAdd(q);
+    const parsed = parseQuickAdd(q, new Date(), board.me?.account.handle);
     return parsed.title ? parsed : null;
   });
   const createAt = $derived(hits.length + remoteRows.length);
