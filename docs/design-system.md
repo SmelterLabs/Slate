@@ -166,8 +166,11 @@ touched by it: every Quiet glass rule is scoped to `<html data-style="glass">`.
   draws a custom bordered box or coloured edge still needs to be listed in `glass.css`.
   `backdrop-filter` makes an element the containing block of its `position: fixed` children, so
   overlays inside frosted or `overflow: hidden` ancestors portal to `document.body` (`portal` and
-  `placePopover` in `lib/popover.ts`, used by `Dropdown float`, `Menu` and `AssigneePicker`). A
-  box that wraps a text field (the
+  `placePopover` in `lib/popover.ts`, used by `Dropdown float`, `Menu` and `AssigneePicker`), and
+  `.tw` paints its frosted backdrop on `.tw::before` (with `isolation: isolate` on `.tw`) so
+  Chromium's nested `backdrop-filter` limitation does not strip blur from inline popovers opened
+  inside the task window (`.datepick-pop`, `.prio-list`, `.status-menu`, `.picker-pop`,
+  `.watch-pop`, `.suggest`, `.mentions`, `.react-pop`). A box that wraps a text field (the
   composer, chat composer, search boxes) is listed in the `:focus-within` rule so it shows no ring.
   A panel that becomes translucent and also
   masks content scrolling under it needs a sticky treatment, not just a wash.
