@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -279,6 +279,13 @@ class UpdateApplyIn(BaseModel):
         max_length=120,
         description="Optional tag or branch to update to (defaults to the channel's latest)",
     )
+    confirm_password: str | None = Field(
+        default=None,
+        max_length=128,
+        description=(
+            "Optional step-up password confirmation when triggering outside a cookie session"
+        ),
+    )
 
 
 class UpdateStatusOut(BaseModel):
@@ -334,10 +341,31 @@ async def check_updates_now(_: AdminAuth, session: DbSession) -> Any:
 
 @router.post("/settings/updates/apply")
 async def apply_update_now(
-    auth: AdminAuth, session: DbSession, body: UpdateApplyIn | None = None
+    request: Request,
+    auth: AdminAuth,
+    session: DbSession,
+    body: UpdateApplyIn | None = None,
 ) -> dict[str, Any]:
-    """Trigger the host-side updater helper to back up, pull and restart Slate (admin person)."""
+    """Trigger the host-side updater helper to back up, pull and restart Slate (admin person).
+
+    Requires non-script-readable auth (an HttpOnly browser session cookie) or a verified
+    `confirm_password` step-up check so a leaked script-readable bearer token cannot trigger host
+    updates.
+    """
+    from slate.service import human_auth
+
     updates.require_admin_person(session, auth.actor)
+    using_cookie = auth.principal.browser_session and not request.headers.get("authorization")
+    if not using_cookie:
+        confirm = body.confirm_password if body else None
+        if not confirm or not human_auth.verify_password(confirm, auth.account.password_hash):
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "applying updates requires an HttpOnly browser session or "
+                    "confirm_password step-up"
+                ),
+            )
     ch = updates.channel(session)
     ref = body.ref if body else None
     release(session)

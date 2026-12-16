@@ -188,6 +188,23 @@ def _finish(session: Any, results: list[dict[str, Any]]) -> list[dict[str, Any]]
     return _fill(results, built)
 
 
+def mutating_op_count(ops: list[Op]) -> int:
+    """How many ops in `ops` require write/admin scope (charged one write rate-limit unit each)."""
+    from slate.mcp_tools import TOOLS, single_action
+
+    count = 0
+    for op in ops:
+        name = op.tool if op.tool.startswith("slate_") else f"slate_{op.tool}"
+        spec = TOOLS.get(name)
+        if spec is None:
+            continue
+        action_name = op.action or (next(iter(spec.actions)) if single_action(spec) else None)
+        action = spec.actions.get(action_name) if action_name else None
+        if action is not None and action.scope != "read":
+            count += 1
+    return count
+
+
 def _prepare(
     session: Any, op: Op, refs: dict[str, Any], principal: Principal
 ) -> tuple[Any, BaseModel]:

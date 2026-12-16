@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import hmac
 from datetime import datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query, Request, Response, status
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from pydantic import (
     AliasChoices,
     BaseModel,
@@ -72,6 +73,10 @@ class AccountOut(BaseModel):
         default="push",
         description="How an agent is woken for a task: push (a runner; Run now), pull (its own "
         "product's scheduler polls Slate; Nudge), manual (a person carries it; Copy brief)",
+    )
+    timezone: str | None = Field(
+        default=None,
+        description="Optional IANA timezone preference; null falls back to SLATE_TIMEZONE",
     )
 
 
@@ -155,8 +160,13 @@ class MeOut(BaseModel):
     )
     session_expires_at: datetime | None = Field(
         default=None,
-        description="When this browser session (an accepted invitation's cookie) ends and the "
-        "guest needs a new link or an extension; null for bearer tokens",
+        description="When this browser session cookie ends; null for bearer tokens",
+    )
+    account_email: str | None = Field(
+        default=None, description="Verified/configured sign-in email address for this account"
+    )
+    has_password: bool = Field(
+        default=False, description="Whether this account has a local password set"
     )
 
 
@@ -194,6 +204,23 @@ class AccountIn(BaseModel):
 class BootstrapIn(BaseModel):
     handle: str = Field(pattern=HANDLE_PATTERN)
     display_name: str = Field(min_length=1, max_length=100)
+    email: str | None = Field(default=None, max_length=254)
+    password: str | None = Field(default=None, min_length=10, max_length=128)
+    timezone: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Optional IANA timezone preference for the owner account",
+    )
+    seed_starter: bool = Field(
+        default=True,
+        description="Seed a starter section, list, and 3 onboarding cards on first setup",
+    )
+    setup_secret: str | None = Field(
+        default=None,
+        max_length=200,
+        description="One-time setup secret printed to server logs on first boot (required for "
+        "non-loopback requests or when SLATE_BOOTSTRAP_SECRET is configured)",
+    )
 
 
 class TokenIn(BaseModel):
@@ -201,6 +228,9 @@ class TokenIn(BaseModel):
     label: str | None = Field(default=None, max_length=100)
     limit: TokenLimit | None = Field(
         default=None, description="Only these sections/lists, at most this level"
+    )
+    expires_at: datetime | None = Field(
+        default=None, description="Optional UTC expiry for API or agent tokens"
     )
 
 
@@ -212,6 +242,8 @@ class TokenCreatedOut(BaseModel):
     scopes: list[Scope]
     label: str | None
     created_at: datetime
+    expires_at: datetime | None = None
+    browser_session: bool = False
     limit: dict | None = None
     token: str
 
@@ -228,6 +260,9 @@ class TokenOut(BaseModel):
     created_at: datetime
     last_used_at: datetime | None = Field(description="Refreshed at most once a minute")
     revoked_at: datetime | None
+    expires_at: datetime | None = None
+    browser_session: bool = False
+    user_agent: str | None = None
     limit: dict | None = Field(
         default=None,
         validation_alias=AliasChoices("limit_json", "limit"),
@@ -240,6 +275,31 @@ class TokenOut(BaseModel):
         return v.split() if isinstance(v, str) else v
 
 
+class SessionOut(BaseModel):
+    """One active browser device session for the current account."""
+
+    id: str
+    label: str | None = None
+    user_agent: str | None = None
+    created_at: datetime
+    last_used_at: datetime | None = None
+    expires_at: datetime | None = None
+    current: bool = False
+
+
+class RevokeSessionsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    keep_current: bool = Field(
+        default=False,
+        description="When true, revoke every other browser session and keep this device signed in",
+    )
+
+
+class RevokeSessionsOut(BaseModel):
+    revoked: int
+
+
 class AccountPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -249,6 +309,19 @@ class AccountPatch(BaseModel):
     )
     wake: Literal["push", "pull", "manual"] | None = Field(
         default=None, description="Agents: how it is woken for a task (push, pull, manual)"
+    )
+    timezone: str | None = Field(
+        default=None, max_length=64, description="Optional IANA timezone preference (null clears)"
+    )
+
+
+class TimezoneUpdateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    timezone: str | None = Field(
+        default=None,
+        max_length=64,
+        description="IANA timezone name (e.g. America/New_York), or null to use workspace default",
     )
 
 
@@ -297,6 +370,8 @@ def _token_out(token: Token, plaintext: str) -> TokenCreatedOut:
         scopes=token.scopes.split(),
         label=token.label,
         created_at=token.created_at,
+        expires_at=token.expires_at,
+        browser_session=bool(token.browser_session),
         limit=token.limit_json,
         token=plaintext,
     )
@@ -322,15 +397,82 @@ def _ordered(scopes: frozenset[str]) -> list[str]:
     return sorted(scopes, key=accounts.SCOPE_RANK.__getitem__)
 
 
-@router.post("/bootstrap", status_code=status.HTTP_201_CREATED, response_model=BootstrapOut)
-def bootstrap(body: BootstrapIn, session: DbSession) -> BootstrapOut:
-    """First run only (no accounts yet): create the first person with an admin token.
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "testclient"})
+_LOOPBACK_HOST_HEADERS = frozenset({"127.0.0.1", "localhost", "::1", "testserver"})
+_PROXY_HEADERS = (
+    "x-forwarded-for",
+    "x-forwarded-proto",
+    "x-forwarded-host",
+    "x-real-ip",
+    "forwarded",
+)
 
-    Unauthenticated. Returns 410 Gone once any account exists.
+
+def is_loopback_request(request: Request) -> bool:
+    """True only when direct peer is loopback, no proxy headers exist, and Host is local."""
+    if any(request.headers.get(h) for h in _PROXY_HEADERS):
+        return False
+    peer = request.client.host if request.client else ""
+    if peer not in _LOOPBACK_HOSTS:
+        return False
+    raw_host = (request.headers.get("host") or "").strip().lower()
+    if raw_host:
+        if raw_host.startswith("["):
+            hostname = raw_host[1:].partition("]")[0]
+        else:
+            hostname = raw_host.partition(":")[0]
+        if hostname not in _LOOPBACK_HOST_HEADERS:
+            return False
+    return True
+
+
+def bootstrap_requires_secret(request: Request) -> bool:
+    """Require the one-time setup secret for non-loopback requests or explicit env config."""
+    return bool(settings.bootstrap_secret.strip()) or not is_loopback_request(request)
+
+
+@router.post("/bootstrap", status_code=status.HTTP_201_CREATED, response_model=BootstrapOut)
+def bootstrap(
+    body: BootstrapIn, request: Request, response: Response, session: DbSession
+) -> BootstrapOut:
+    """First run only (no accounts yet): create the owner account and initial admin token.
+
+    Guarded by the one-time setup secret printed to server logs on first boot (loopback setup
+    wizard without `SLATE_BOOTSTRAP_SECRET` is allowed directly). Browser requests also receive
+    an HttpOnly `slate_session` cookie. Returns 410 Gone once any account exists.
     """
+    supplied = (body.setup_secret or request.headers.get("x-slate-setup-secret") or "").strip()
+    expected = accounts.current_bootstrap_secret()
+    if supplied:
+        if not expected or not hmac.compare_digest(supplied, expected):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, detail="invalid setup secret")
+    elif bootstrap_requires_secret(request):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail="setup_secret is required to claim this Slate server; check the server logs",
+        )
     account, token, plaintext = accounts.bootstrap(
-        session, handle=body.handle, display_name=body.display_name
+        session,
+        handle=body.handle,
+        display_name=body.display_name,
+        email=body.email,
+        password=body.password,
+        timezone=body.timezone,
+        seed_starter=body.seed_starter,
     )
+    if request.headers.get("x-slate-client") == "browser":
+        from slate.models import Source
+        from slate.service.core import Actor
+
+        _, cookie_plaintext = accounts.create_browser_session(
+            session,
+            Actor(account_id=account.id, source=Source.ui),
+            account_id=account.id,
+            label="Setup browser session",
+            user_agent=request.headers.get("user-agent"),
+        )
+        collaboration.set_session_cookie(response, request, cookie_plaintext)
+    response.headers["Cache-Control"] = "no-store"
     return BootstrapOut(
         account=AccountOut.model_validate(account),
         token_id=token.id,
@@ -372,8 +514,10 @@ def me_view(session, principal: accounts.Principal) -> MeOut:
         inbox_list_id=visible_inbox,
         email=mailer.enabled(),
         link_schemes=safe_link_schemes(settings.link_schemes),
-        timezone=settings.timezone,
+        timezone=accounts.timezone_name(principal.account),
         session_expires_at=token.expires_at if token and token.browser_session else None,
+        account_email=principal.account.email,
+        has_password=bool(principal.account.password_hash),
     )
 
 
@@ -398,6 +542,18 @@ def set_my_prefs(body: Prefs, auth: WriteAuth, session: DbSession) -> dict:
     change reaches your other devices live as `account.prefs_changed`."""
     changes = body.model_dump(exclude_unset=True)
     return accounts.set_prefs(session, auth.actor, changes)
+
+
+@router.put("/me/timezone", response_model=AccountOut)
+def set_my_timezone(body: TimezoneUpdateIn, auth: WriteAuth, session: DbSession) -> Account:
+    """Set or clear the signed-in account's IANA timezone preference (null uses workspace zone)."""
+    return accounts.set_timezone(
+        session,
+        auth.actor,
+        account_id=auth.account.id,
+        timezone=body.timezone,
+        by=auth.principal,
+    )
 
 
 @router.get("/accounts", response_model=list[AccountOut])
@@ -490,6 +646,7 @@ def create_token(
         scopes=list(body.scopes),
         label=body.label,
         limit=body.limit.model_dump(exclude_defaults=True) if body.limit else None,
+        expires_at=body.expires_at,
         by=auth.principal,
     )
     return _token_out(token, plaintext)
@@ -504,3 +661,78 @@ def revoke_token(
     """Revoke a token. Admins can revoke any token; any account can revoke its own."""
     accounts.revoke_token(session, auth.actor, token_id=token_id, by=auth.principal)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/sessions", response_model=list[SessionOut])
+def list_my_sessions(auth: ReadAuth, session: DbSession) -> list[SessionOut]:
+    """List active browser device sessions for the current account."""
+    rows = accounts.list_sessions(session, auth.account.id)
+    return [
+        SessionOut(
+            id=t.id,
+            label=t.label,
+            user_agent=t.user_agent,
+            created_at=t.created_at,
+            last_used_at=t.last_used_at,
+            expires_at=t.expires_at,
+            current=t.id == auth.principal.token_id,
+        )
+        for t in rows
+    ]
+
+
+@router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+def revoke_my_session(session_id: str, auth: ReadAuth, session: DbSession) -> Response:
+    """Revoke one browser device session (self or admin)."""
+    accounts.revoke_token(session, auth.actor, token_id=session_id, by=auth.principal)
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    if session_id == auth.principal.token_id:
+        response.delete_cookie(
+            collaboration.COOKIE, path="/api/v1", httponly=True, samesite="strict"
+        )
+    return response
+
+
+@router.post("/sessions/revoke-all", response_model=RevokeSessionsOut)
+def revoke_all_my_sessions(
+    auth: ReadAuth,
+    session: DbSession,
+    response: Response,
+    body: RevokeSessionsIn | None = None,
+) -> RevokeSessionsOut:
+    """Sign out everywhere: revoke all active browser sessions for the current account."""
+    keep_current = bool(body and body.keep_current)
+    revoked = accounts.revoke_all_sessions(
+        session,
+        auth.actor,
+        account_id=auth.account.id,
+        by=auth.principal,
+        keep_token_id=auth.principal.token_id if keep_current else None,
+    )
+    if not keep_current:
+        response.delete_cookie(
+            collaboration.COOKIE, path="/api/v1", httponly=True, samesite="strict"
+        )
+    return RevokeSessionsOut(revoked=revoked)
+
+
+@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
+def erase_my_account(auth: WriteAuth, session: DbSession) -> Response:
+    """Self-service account erasure: anonymize this account, revoke all sessions/tokens, and
+    remove personal subscriptions and shares. The workspace owner must transfer ownership first."""
+    accounts.delete_account(session, auth.actor, account_id=auth.account.id, by=auth.principal)
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    response.delete_cookie(collaboration.COOKIE, path="/api/v1", httponly=True, samesite="strict")
+    return response
+
+
+@router.delete("/accounts/{account_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_account(account_id: str, auth: WriteAuth, session: DbSession) -> Response:
+    """Erase and anonymize an account (self-service or admin). The owner cannot be erased."""
+    accounts.delete_account(session, auth.actor, account_id=account_id, by=auth.principal)
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    if account_id == auth.account.id:
+        response.delete_cookie(
+            collaboration.COOKIE, path="/api/v1", httponly=True, samesite="strict"
+        )
+    return response

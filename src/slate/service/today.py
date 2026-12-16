@@ -119,8 +119,12 @@ def today(
     if scope not in ("mine", "all"):
         raise Invalid("scope must be 'mine' or 'all'")
     now = now or utcnow()
-    start, end = local_day_bounds(now)
-    lead_days = lead_days_for(session.get(Account, account_id))
+    acct = session.get(Account, account_id)
+    from slate.service import accounts as accounts_svc
+
+    tz = accounts_svc.timezone_of(acct)
+    start, end = local_day_bounds(now, tz)
+    lead_days = lead_days_for(acct)
     cols = (
         (Item.id, Item.priority, Item.due_at, Item.start_at, Item.due_date_only)
         if keys_only

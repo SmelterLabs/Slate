@@ -374,6 +374,14 @@
       { label: 'Copy as Markdown', onselect: () => copy(`- [${d.status?.kind === 'done' ? 'x' : ' '}] ${d.title} (${task.link(d.id)})`, 'Markdown') },
       { label: 'Attach files', onselect: () => picker?.click() },
       { label: 'Add checklist', onselect: () => void task.addChecklist(d.id) },
+      {
+        label: 'Save as template',
+        onselect: () => {
+          void api('POST', `/templates/from-item/${d.id}`, { name: d.title, shared: false })
+            .then(() => board.flash(`Saved "${d.title}" as a template`))
+            .catch((e) => board.flash(e instanceof Error ? e.message : String(e)));
+        },
+      },
     ];
     if (canMove) out.push({ label: 'Move to…', onselect: () => (moveOpen = true) });
     if (parent) out.push({ label: 'Open parent task', onselect: () => board.open(parent.id) });

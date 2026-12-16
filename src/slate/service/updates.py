@@ -164,7 +164,7 @@ def _fetch_github(
 
     now_iso = datetime.now(UTC).isoformat()
     try:
-        with httpx.Client(timeout=GITHUB_TIMEOUT, follow_redirects=True) as client:
+        with httpx.Client(timeout=GITHUB_TIMEOUT, follow_redirects=False) as client:
             if ch == "stable":
                 url = f"https://api.github.com/repos/{repo}/releases/latest"
                 resp = client.get(url, headers=_github_headers())
@@ -447,6 +447,20 @@ def poll(session: Session, now: datetime) -> dict[str, Any] | None:
     return {"available": data["available"], "latest_version": data["latest_version"]}
 
 
+_VALID_TAG_RE = re.compile(r"^v?\d+\.\d+\.\d+(?:[-+][A-Za-z0-9.]+)?$")
+_VALID_SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
+
+
+def validate_ref(ref: str) -> str:
+    """Only allow 'main', 'latest', a semver tag, or a 7-40 char hex commit SHA."""
+    cleaned = (ref or "").strip()
+    if cleaned in ("main", "latest"):
+        return cleaned
+    if _VALID_TAG_RE.fullmatch(cleaned) or _VALID_SHA_RE.fullmatch(cleaned):
+        return cleaned
+    raise Invalid("invalid update ref: must be 'main', 'latest', a semver tag, or a commit SHA")
+
+
 def apply_update(ch: Literal["stable", "main"], target_ref: str | None = None) -> dict[str, Any]:
     """Ask the configured host-side updater helper to back up, pull and restart Slate."""
     if not _updater_configured():
@@ -454,9 +468,7 @@ def apply_update(ch: Literal["stable", "main"], target_ref: str | None = None) -
             "One-click updates are not configured on this server. "
             "Update manually with docker compose pull && docker compose up -d."
         )
-    ref = (target_ref or ("main" if ch == "main" else "latest")).strip()
-    if not ref or len(ref) > 120 or not re.match(r"^[A-Za-z0-9._/-]+$", ref):
-        raise Invalid("invalid update ref")
+    ref = validate_ref(target_ref or ("main" if ch == "main" else "latest"))
 
     base = settings.updater_url.rstrip("/")
     try:

@@ -49,12 +49,21 @@ _PRIVATE_SUFFIXES = (".ts.net", ".local", ".internal", ".lan", ".home.arpa")
 # NAT64 prefixes: the address carries an IPv4 address in its last 32 bits, and a NAT64 gateway
 # connects to that address (64:ff9b::7f00:1 reaches 127.0.0.1). Judged by the embedded address.
 _NAT64 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
+# RFC 6598 Shared Address Space (CGNAT / Tailscale 100.64.0.0/10): never a public target.
+_CGNAT = ipaddress.ip_network("100.64.0.0/10")
 
 
 def _is_public(address: str) -> bool:
     ip = ipaddress.ip_address(address)
-    if ip.version == 6 and any(ip in net for net in _NAT64):
-        ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    if ip.version == 6:
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        elif any(ip in net for net in _NAT64):
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    if ip.is_multicast:
+        return False
+    if ip.version == 4 and ip in _CGNAT:
+        return False
     return ip.is_global
 
 

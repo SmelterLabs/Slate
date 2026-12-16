@@ -107,6 +107,15 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_from: str = ""
     public_url: str = ""
+    # First-run bootstrap guard: if set, POST /bootstrap requires this secret even on loopback.
+    # Otherwise a one-time setup secret is generated on first boot and printed to server logs.
+    bootstrap_secret: str = ""
+    # Optional OIDC sign-in (Google, GitHub, or any standard OIDC provider).
+    oidc_issuer: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: str = ""
+    oidc_provider_name: str = ""
+    oidc_scopes: str = "openid email profile"
 
     @field_validator("timezone")
     @classmethod

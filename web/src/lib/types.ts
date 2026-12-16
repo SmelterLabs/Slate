@@ -81,6 +81,7 @@ export interface Account extends Assignee {
   created_at?: string;
   disabled_at?: string | null;
   role?: Role;
+  timezone?: string | null;
 }
 
 /** What this token reaches (GET /me `access`); the server enforces it either way. */
@@ -527,8 +528,78 @@ export interface Me {
   inbox_list_id?: string | null;
   /** Email notifications are set up on the server (SLATE_SMTP_HOST). */
   email?: boolean;
-  /** When this browser session (an accepted invitation) ends; null for a bearer token. */
+  /** When this browser session (an accepted invitation or human sign-in) ends; null for a bearer token. */
   session_expires_at?: string | null;
+  account_email?: string | null;
+  has_password?: boolean;
+}
+
+export interface AuthMethods {
+  bootstrapped: boolean;
+  password: boolean;
+  magic_link: boolean;
+  oidc: boolean;
+  oidc_provider_name: string | null;
+  setup_secret_required: boolean;
+}
+
+export interface DeviceSession {
+  id: string;
+  label: string | null;
+  user_agent: string | null;
+  created_at: string;
+  last_used_at: string | null;
+  expires_at: string | null;
+  current: boolean;
+}
+
+export interface CalendarFeedStatus {
+  active: boolean;
+  id: string | null;
+  created_at: string | null;
+  last_used_at: string | null;
+}
+
+export interface CalendarFeedCreated {
+  id: string;
+  token: string;
+  url: string;
+  created_at: string;
+}
+
+export interface Template {
+  id: string;
+  name: string;
+  kind: 'task' | 'list';
+  description: string | null;
+  payload: Record<string, unknown>;
+  owner_id: string;
+  shared: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CsvRowError {
+  row: number;
+  field: string;
+  message: string;
+}
+
+export interface CsvPreview {
+  list_id: string;
+  total_rows: number;
+  valid_rows: number;
+  errors: CsvRowError[];
+  sample: Record<string, unknown>[];
+}
+
+export interface CsvImportResult {
+  list_id: string;
+  total_rows: number;
+  created: number;
+  skipped: number;
+  item_ids: string[];
+  errors: CsvRowError[];
 }
 
 export interface SavedView {

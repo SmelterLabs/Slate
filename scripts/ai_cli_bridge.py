@@ -68,10 +68,6 @@ CLI_ENV = frozenset(
     {
         "PATH",
         "PATHEXT",
-        "HOME",
-        "USERPROFILE",
-        "APPDATA",
-        "LOCALAPPDATA",
         "SYSTEMROOT",
         "SYSTEMDRIVE",
         "COMSPEC",
@@ -80,12 +76,6 @@ CLI_ENV = frozenset(
         "TMPDIR",
         "LANG",
         "LC_ALL",
-        "XDG_CONFIG_HOME",
-        "XDG_DATA_HOME",
-        "XDG_CACHE_HOME",
-        "XDG_STATE_HOME",
-        "CLAUDE_CONFIG_DIR",
-        "CODEX_HOME",
         "ANTHROPIC_API_KEY",
         "CLAUDE_CODE_OAUTH_TOKEN",
         "OPENAI_API_KEY",
@@ -187,6 +177,9 @@ def _run_cli(cli: str, model: str, system: str, prompt: str, timeout: float) -> 
     cmd.append("-")
     env = {k: v for k, v in os.environ.items() if k.upper() in CLI_ENV}
     with tempfile.TemporaryDirectory(prefix="slate-ai-") as empty:
+        env["CLAUDE_CONFIG_DIR"] = empty
+        env["CODEX_HOME"] = empty
+        env["XDG_CONFIG_HOME"] = empty
         proc = subprocess.run(
             cmd,
             input=f"{system}\n\n---\n\n{prompt}",
