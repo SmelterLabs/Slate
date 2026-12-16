@@ -344,8 +344,10 @@ class Inbox {
     clearTimeout(pending.timer);
     this.#pendingClear = null;
     this.#clearDotsFor(pending.snapshot);
+    const event_ids = pending.snapshot.map((e) => e.event.id);
     try {
-      await post('/inbox/clear', { all: true });
+      await post('/inbox/clear', { event_ids });
+      await this.refresh();
     } catch (e) {
       board.flash(e instanceof Error ? e.message : String(e));
       this.entries = pending.snapshot;

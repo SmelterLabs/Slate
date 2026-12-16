@@ -2001,7 +2001,7 @@ Slate's health, for owners and admins: `status` (ok, warn or fail: the worst of 
 
 Scope: `read` · MCP: `slate_search search`
 
-Find `q` across task IDs, titles, descriptions and comments, doc IDs, titles, page text and file text, and chat messages, in one call. Tasks come first (exact ID, open, closed, then archived), then docs, then messages, each group sharing `limit` (default 30). Only what you can read; `%` and `_` are literal.
+Find `q` across task IDs, titles, descriptions and comments, doc IDs, titles, page text and file text, and chat messages, in one call. Matching is word-prefix based via SQLite FTS5 (all words in any order, with a substring fallback when FTS5 finds no hits, and direct substring matching for CJK and punctuation-only queries). Tasks come first (exact ID, open, closed, then archived), then docs, then messages, each group sharing `limit` (default 30). Only what you can read; `%` and `_` are literal.
 
 - Query: `q`\*, `limit`, `kind`, `assignee`, `list_id`, `section_id`, `include_closed`, `include_archived`
 - Returns: `200` [SearchOut](#searchout)

@@ -107,14 +107,20 @@
   async function submit(e: SubmitEvent) {
     e.preventDefault();
     if (ai) {
-      const text = [draft.value.trim(), share.body ?? ''].filter(Boolean).join('\n\n');
+      const rawDraft = draft.value;
+      const rawShareBody = share.body;
+      const text = [rawDraft.trim(), rawShareBody ?? ''].filter(Boolean).join('\n\n');
       if (!text) return;
       const target = aiLocked || null;
-      // Queue optimistically so typing is never blocked while the model parses.
+      // Queue optimistically so typing is never blocked while the model parses; restore on failure.
       draft.value = '';
       share.body = null;
       onsubmitdone?.();
-      void board.aiAdd(target, text, {}, { route: !target });
+      void board.aiAdd(target, text, {}, { route: !target }).then((ok) => {
+        if (ok) return;
+        if (!draft.value.trim()) draft.value = rawDraft;
+        if (!share.body && rawShareBody) share.body = rawShareBody;
+      });
       return;
     }
     if (parsed.list && !named) {

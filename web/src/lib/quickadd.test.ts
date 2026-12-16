@@ -267,6 +267,22 @@ describe('repeats', () => {
       assignees: ['me'],
     });
   });
+
+  it('keeps ~list and repeat phrases in the title when disabled (subtasks)', () => {
+    expect(
+      parseQuickAdd('Water plants every monday ~ops #home !high', THU, 'alex', {
+        allowList: false,
+        allowRepeat: false,
+      }),
+    ).toMatchObject({
+      title: 'Water plants every monday ~ops',
+      tags: ['home'],
+      priority: 'high',
+      list: null,
+      rrule: null,
+      due: null,
+    });
+  });
 });
 
 describe('workspaceDay', () => {

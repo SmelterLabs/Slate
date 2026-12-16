@@ -458,7 +458,14 @@ export function noteHelp(noteMd: string | null | undefined): string | null {
   return null;
 }
 
-export function parseQuickAdd(text: string, now: Date = new Date(), meHandle?: string | null): QuickAdd {
+export function parseQuickAdd(
+  text: string,
+  now: Date = new Date(),
+  meHandle?: string | null,
+  opts?: { allowList?: boolean; allowRepeat?: boolean },
+): QuickAdd {
+  const allowList = opts?.allowList ?? true;
+  const allowRepeat = opts?.allowRepeat ?? true;
   const out: QuickAdd = {
     title: '',
     tags: [],
@@ -498,7 +505,7 @@ export function parseQuickAdd(text: string, now: Date = new Date(), meHandle?: s
       i++;
       continue;
     }
-    if (word.length > 1 && word.startsWith('~')) {
+    if (allowList && word.length > 1 && word.startsWith('~')) {
       out.list = word.slice(1);
       i++;
       continue;
@@ -527,16 +534,20 @@ export function parseQuickAdd(text: string, now: Date = new Date(), meHandle?: s
     const allowBareCadence = isTrailingCadenceTail(raw.slice(i + 1), lower.slice(i + 1), today, now);
     const rep = readRepeat(lower.slice(i), today, allowBareCadence);
     if (rep) {
+      let end = i + rep.n;
+      // "every monday at 9am"
+      const at = lower[end] === 'at';
+      const t = readTime(lower.slice(end + (at ? 1 : 0)), at);
+      if (t) end += t.n + (at ? 1 : 0);
+      if (!allowRepeat) {
+        words.push(...raw.slice(i, end));
+        i = end;
+        continue;
+      }
       out.rrule = rep.rrule;
       repeatDate = rep.date;
-      i += rep.n;
-      // "every monday at 9am"
-      const at = lower[i] === 'at';
-      const t = readTime(lower.slice(i + (at ? 1 : 0)), at);
-      if (t) {
-        repeatTime = t.time;
-        i += t.n + (at ? 1 : 0);
-      }
+      if (t) repeatTime = t.time;
+      i = end;
       continue;
     }
     const when = readWhen(lower.slice(i), today, now);

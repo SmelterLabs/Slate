@@ -25,14 +25,16 @@
     if (adding) queueMicrotask(() => input?.focus());
   });
 
-  const parsed = $derived(parseQuickAdd(draft.value));
+  const parseSubtask = (line: string) =>
+    parseQuickAdd(line, board.now, board.me?.account.handle, { allowList: false, allowRepeat: false });
+  const parsed = $derived(parseSubtask(draft.value));
 
   async function add(e: SubmitEvent) {
     e.preventDefault();
     const t = draft.value.trim();
     if (!t) return;
     draft.value = '';
-    const q = parseQuickAdd(t);
+    const q = parseSubtask(t);
     await board.addSubtask(item.id, q.title ? q : t);
     input?.focus();
   }
@@ -47,7 +49,7 @@
     if (lines.length <= 1) return;
     e.preventDefault();
     for (const line of lines) {
-      const q = parseQuickAdd(line);
+      const q = parseSubtask(line);
       await board.addSubtask(item.id, q.title ? q : line, { refresh: false });
     }
     await board.refreshDetail();

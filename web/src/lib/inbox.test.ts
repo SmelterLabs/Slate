@@ -136,10 +136,10 @@ describe('marking an escalated card group', () => {
       vi.advanceTimersByTime(10_000);
       expect(post).not.toHaveBeenCalled();
 
-      // Without Undo, timer commits the clear.
+      // Without Undo, timer commits only the snapshotted event IDs (so newer notifications survive).
       inbox.clearAll();
       vi.advanceTimersByTime(8000);
-      expect(post).toHaveBeenCalledWith('/inbox/clear', { all: true });
+      expect(post).toHaveBeenCalledWith('/inbox/clear', { event_ids: ['2', '1', '3'] });
     } finally {
       vi.useRealTimers();
     }
