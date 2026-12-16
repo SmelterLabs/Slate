@@ -43,8 +43,10 @@
 }
 .chat-channels-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
+  min-height: 48px;
+  box-sizing: border-box;
   padding: 0 var(--sp-2);
 }
 .chat-channels-head h1 {
@@ -127,9 +129,17 @@
   display: flex;
   align-items: center;
   gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-4);
+  min-height: 48px;
+  box-sizing: border-box;
+  padding: var(--sp-2) var(--sp-4);
   border-bottom: 1px solid var(--line);
   background: var(--panel);
+}
+.chat-head .mute-btn.muted {
+  color: var(--muted);
+}
+.chat-channel.muted-channel {
+  opacity: 0.72;
 }
 .chat-head-mark,
 .chat-start-mark {

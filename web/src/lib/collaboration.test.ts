@@ -38,10 +38,11 @@ describe('invitation recovery', () => {
 });
 
 describe('project navigation', () => {
-  it('keeps five primary destinations and makes deep links discoverable', () => {
-    expect(primaryDestinations).toEqual(['home', 'inbox', 'docs', 'chat', 'everything']);
-    expect(moreDestination('agents')).toBe(true);
+  it('keeps primary destinations promoted and leaves secondary items under More', () => {
+    expect(primaryDestinations).toEqual(['home', 'inbox', 'docs', 'agents', 'chat', 'everything']);
+    expect(moreDestination('agents')).toBe(false);
     expect(moreDestination('docs')).toBe(false);
+    expect(moreDestination('archive')).toBe(true);
     expect(moreDestination(null)).toBe(false);
   });
   it('permits only credential-free HTTPS whiteboards', () => {

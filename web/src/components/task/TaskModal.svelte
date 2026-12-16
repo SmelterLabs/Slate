@@ -16,8 +16,11 @@
   import { stamp } from '../../lib/activity';
   import { purgeLabel } from '../../lib/archive';
   import { copyText } from '../../lib/clipboard';
+  import { chat } from '../../lib/chat.svelte';
+  import { chatPanel } from '../../lib/chatpanel.svelte';
   import { docs } from '../../lib/docs.svelte';
   import type { DocSummary } from '../../lib/docs';
+  import { extractTaskSources } from '../../lib/task-source';
   import {
     beginTaskHistoryBack,
     isTaskHistoryBackPending,
@@ -199,6 +202,15 @@
   const canPark = $derived(!!parkNote.trim() && !!parkDate && parkDate >= minParkDate);
   // Doc pages that embed or link this task, so a task filed from a meeting note leads back to it.
   let inDocs = $state<DocSummary[]>([]);
+  const taskSources = $derived(
+    d
+      ? extractTaskSources(d, {
+          docsById: docs.byId,
+          inDocs,
+          channels: chat.channels,
+        })
+      : [],
+  );
   const detailId = $derived(d?.id);
   async function loadReminders(id: string) {
     try {
@@ -818,11 +830,27 @@
         {#if canNest || d.subtasks.length}<Subtasks item={d} bind:adding={addingSubtask} canAdd={canNest} />{/if}
         <Checklists item={d} />
         <Attachments item={d} bind:picker />
-        {#if inDocs.length}
-          <p class="task-docs">
-            <span class="muted">In docs</span>
-            {#each inDocs as p (p.id)}
-              <a class="chip" href="#/docs/{p.id}">{p.icon ?? '📄'} {p.title}</a>
+        {#if taskSources.length}
+          <p class="task-docs" data-task-sources>
+            <span class="muted">Origin</span>
+            {#each taskSources as src (src.href)}
+              <a
+                class="chip"
+                href={src.href}
+                title={src.quote ? `“${src.quote}”` : undefined}
+                onclick={(e) => {
+                  if (src.kind === 'chat' && src.channel && chatPanel.fits && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                    e.preventDefault();
+                    chatPanel.show(src.channel, src.threadId ?? null);
+                  }
+                }}
+              >
+                {#if src.kind === 'chat'}
+                  <Icon name="chat" size={12} /> {src.label}
+                {:else}
+                  {src.icon ?? '📄'} {src.label}
+                {/if}
+              </a>
             {/each}
           </p>
         {/if}
