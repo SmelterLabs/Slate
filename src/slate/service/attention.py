@@ -19,6 +19,7 @@ from slate.models import (
     Comment,
     Event,
     Item,
+    Message,
     Priority,
 )
 from slate.service import access, comments, cursors
@@ -48,6 +49,7 @@ BASE = {
 CLIMB_REASONS = ("waiting", "mention")
 DEFAULT_ESCALATE_MINUTES = 120
 ALERT_WINDOW = timedelta(days=1)
+AGENT_CHAT_WINDOW = timedelta(days=1)
 _RELEASE_LOCK = threading.Lock()
 
 
@@ -68,7 +70,31 @@ def _is_muted_chat(account: Account, ev: Event, reason: str) -> bool:
     return isinstance(muted, list) and channel in muted
 
 
-def event_level(session: Session, ev: Event, reason: str) -> int:
+def _in_agent_chat(session: Session, channel: str, account: Account | None, ev: Event) -> bool:
+    if account is None:
+        return False
+    followers = (ev.after_json or {}).get("thread_followers") or []
+    if account.id in followers:
+        return True
+    since = ev.at - AGENT_CHAT_WINDOW
+    return (
+        session.scalar(
+            select(Message.id)
+            .where(
+                Message.channel == channel,
+                Message.author_id == account.id,
+                Message.deleted_at.is_(None),
+                Message.created_at >= since,
+                Message.created_at <= ev.at,
+            )
+            .order_by(Message.id.desc())
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def event_level(session: Session, ev: Event, reason: str, account: Account | None = None) -> int:
     if ev.type == "inbox.escalated":
         return 4
     if ev.type == "item.reported" and (ev.after_json or {}).get("state") == "working":
@@ -77,7 +103,11 @@ def event_level(session: Session, ev: Event, reason: str) -> int:
     actor_kind = actor.kind if actor else None
     if ev.type == "message.posted":
         channel = (ev.after_json or {}).get("channel") or ""
-        if channel.startswith("agent:") and reason in ("chat", "reply"):
+        if (
+            channel.startswith("agent:")
+            and reason in ("chat", "reply")
+            and (reason == "reply" or _in_agent_chat(session, channel, account, ev))
+        ):
             return 3
         if reason == "reply":
             return 3 if actor_kind == AccountKind.person else 2
@@ -293,7 +323,7 @@ def release(session: Session, now: datetime) -> None:
                 if (
                     not why
                     or _is_muted_chat(account, ev, why)
-                    or not event_level(session, ev, why)
+                    or not event_level(session, ev, why, account)
                     or gates[aid].project(session, event_payload(ev)) is None
                 ):
                     continue
@@ -324,7 +354,7 @@ def release(session: Session, now: datetime) -> None:
             account = accounts.get(row.account_id)
             ev = session.get(Event, row.event_id)
             why = inbox.reason_for(ev, account, follows[account.id]) if account and ev else None
-            level = event_level(session, ev, why) if why else 0
+            level = event_level(session, ev, why, account) if why else 0
             if (
                 not level
                 or (account and ev and why and _is_muted_chat(account, ev, why))

@@ -84,9 +84,9 @@ Reminders and before-due alerts, the daily digest, Web Push (VAPID key, the push
 |---|---:|---:|
 | Waiting, reminder, health | 3 | 3 |
 | Mention | 3 | 2 |
-| Chat (direct agent chat) | 3 | 3 |
+| Chat (direct agent chat, participant) | 3 | 3 |
 | Chat (thread reply) | 3 | 2 |
-| Chat (ambient channel) | 1 | 1 |
+| Chat (ambient channel or non-participant agent chat) | 1 | 1 |
 | Reply (task or doc), comment, assigned | 2 | 1 |
 | Due, failed, stalled, unblocked, nudge, access | 2 | 2 |
 | Digest, watching, status, update | 1 | 1 |

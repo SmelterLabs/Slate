@@ -107,15 +107,45 @@ def test_chat_loudness_tiers_and_channel_mute(client, alex, todo, db, make_accou
     assert push.process(db, send) == 1
     assert notes[-1]["reason"] == "reply" and notes[-1]["loudness"] == 3 and not notes[-1]["silent"]
 
-    # 3. Direct agent chat is loudness 3.
+    # 3. Direct agent chat is loudness 3 only for participants; non-participants stay at level 1.
+    person_notes, person_send = _delivery(
+        client, db, person, endpoint="https://push.example.com/send/person"
+    )
     agent_key = f"agent:{agent['id']}"
     client.post(
         f"{API}/channels/{agent_key}/messages",
         json={"body_md": "Ready when you are"},
         headers=agent_h,
     )
-    assert push.process(db, send) == 1
-    assert notes[-1]["reason"] == "chat" and notes[-1]["loudness"] == 3 and not notes[-1]["silent"]
+    assert push.process(db, send) == 2
+    assert notes[-1]["reason"] == "chat" and notes[-1]["loudness"] == 1 and notes[-1]["silent"]
+
+    # Once alex posts in the agent chat, agent replies are loudness 3 for alex,
+    # while person (not taking part) stays at ambient level 1.
+    client.post(
+        f"{API}/channels/{agent_key}/messages",
+        json={"body_md": "Can you check this?"},
+        headers=alex,
+    )
+    assert push.process(db, person_send) == 1
+    assert person_notes[-1]["reason"] == "chat" and person_notes[-1]["loudness"] == 1
+
+    notes.clear()
+    person_notes.clear()
+    client.post(
+        f"{API}/channels/{agent_key}/messages",
+        json={"body_md": "Checked and done"},
+        headers=agent_h,
+    )
+    # Single drain delivers to both alex's and person's subscriptions.
+    delivered = []
+    assert push.process(db, lambda *args: (delivered.append(args[-1]), (201, ""))[1]) == 2
+    by_loudness = sorted((n["loudness"], n["silent"]) for n in delivered)
+    assert by_loudness == [(1, True), (3, False)]
+    alex_alerts = client.get(f"{API}/inbox/alerts", headers=alex, params={"after": "0"}).json()
+    person_alerts = client.get(f"{API}/inbox/alerts", headers=person, params={"after": "0"}).json()
+    assert alex_alerts[-1]["loudness"] == 3
+    assert person_alerts[-1]["loudness"] == 1
 
     # 4. Muting a channel suppresses ambient chat and thread replies, but @mentions still alert.
     r = client.put(f"{API}/channels/{list_key}/mute", json={"muted": True}, headers=alex)
@@ -171,6 +201,7 @@ def test_watched_task_preferences_deliver_quietly_when_opted_in(
         ("status", 1, True),
         ("update", 1, True),
     ]
+    assert notes[0]["title"] == "Alex-Reviewer moved to Done"
 
     # Opting out stops them completely.
     client.patch(f"{API}/me/prefs", json={"push_reasons": ["mention"]}, headers=alex)
@@ -200,9 +231,11 @@ def test_off_switch_applies_even_to_an_urgent_mention(client, alex, db, todo, ma
     assert push.process(db, send) == 0
 
 
-def _delivery(client, db, headers):
+def _delivery(client, db, headers, endpoint="https://push.example.com/send/abc"):
     assert (
-        client.post(f"{API}/push/subscriptions", json=Browser().body(), headers=headers).status_code
+        client.post(
+            f"{API}/push/subscriptions", json=Browser(endpoint).body(), headers=headers
+        ).status_code
         == 201
     )
     notes = []
