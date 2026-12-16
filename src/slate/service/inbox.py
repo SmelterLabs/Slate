@@ -453,7 +453,7 @@ def entries(
         state,
         unread_only=unread_only,
         now=now,
-        include_chat=for_climb or reason == "chat",
+        include_chat=reason == "chat",
     )
     if for_climb:
         q = q.where(

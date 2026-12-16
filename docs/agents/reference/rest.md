@@ -2,7 +2,7 @@
 
 # REST reference
 
-252 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+253 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
@@ -21,7 +21,7 @@
 - [views](#views) (6)
 - [favorites](#favorites) (4)
 - [inbox](#inbox) (5)
-- [chat](#chat) (17)
+- [chat](#chat) (18)
 - [links](#links) (3)
 - [stats](#stats) (1)
 - [batch](#batch) (1)
@@ -1124,6 +1124,15 @@ Read exact `message_ids`, or intentionally read through a cursor (default newest
 - Body: `ReadIn`: `through`, `message_ids`
 - Returns: `200` [ReadOut](#readout)
 
+### `PUT /channels/{key}/mute`
+
+Scope: `write` · MCP: `slate_chat mute`
+
+Mute or unmute a channel for your account. Muted channels suppress non-mention notifications while direct `@mentions` still alert.
+
+- Body: `MuteIn`: `muted`\*
+- Returns: `200` [MuteOut](#muteout)
+
 ### `GET /messages/{message_id}`
 
 Scope: `read`
@@ -1384,9 +1393,9 @@ Keep holding the task: the lease runs `lease_seconds` from now. `note` or `progr
 
 Scope: `write` · MCP: `slate_work activity`
 
-Say what you are doing on a task you hold, as it happens: the task window shows the lines in a small box while you work. They are not stored and not history (no event, no comment); the last 60 of the current run are kept in memory for a board that opens the task mid-run, and a new run starts over. Send a few lines at a time, not one request per line. 409 means you do not hold the task.
+Say what you are doing on a task you hold, as it happens: the task window shows the last 60 lines live while you work (no event row is written). Up to 400 non-ephemeral lines of the current run are buffered in memory and persisted as the run log attached to your finish comment when the run ends with a comment (a restart mid-run, or a finish with no comment, keeps nothing). Pass `ephemeral: true` to stream transient progress live without persisting those lines to the run log. Send a few lines at a time, not one request per line. 409 means you do not hold the task.
 
-- Body: `LiveActivityIn`: `run_id`, `lines`\*
+- Body: `LiveActivityIn`: `run_id`, `lines`\*, `ephemeral`
 - Returns: `204`
 
 ### `POST /work/{item_id}/approval`
@@ -2402,7 +2411,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### ChannelOut
 
-`key`: string, `kind`: `general` \| `list` \| `section` \| `agent`, `name`: string, `list_id`: string?, `section_id`: string?, `account_id`: string?, `mention_required`: boolean, `position`: integer, `unread`: integer, `mentions`: integer, `last_message_id`: string?, `last_message_at`: date-time?, `first_unread_id`: string?, `first_unread_thread_id`: string?, `unread_threads`: object, `agent_turns`: [AgentTurnOut]
+`key`: string, `kind`: `general` \| `list` \| `section` \| `agent`, `name`: string, `list_id`: string?, `section_id`: string?, `account_id`: string?, `mention_required`: boolean, `muted`: boolean, `position`: integer, `unread`: integer, `mentions`: integer, `last_message_id`: string?, `last_message_at`: date-time?, `first_unread_id`: string?, `first_unread_thread_id`: string?, `unread_threads`: object, `agent_turns`: [AgentTurnOut]
 
 ### ReadAllOut
 
@@ -2419,6 +2428,10 @@ The fields of each response above (see `/openapi.json` for types).
 ### ReadOut
 
 `channel`: string, `through`: string?, `changed`: boolean
+
+### MuteOut
+
+`channel`: string, `muted`: boolean
 
 ### LinksOut
 

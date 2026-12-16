@@ -117,12 +117,12 @@ it:
   change also made the item wait on the account (an agent's ask: comment + report +
   `waiting_on`), the follow/watching entries within 2 s are dropped and only `waiting` is told
   (`inbox.waits`/`waiting_covers`, inbox and push). An agent's report that it started
-  (`item.reported` with state `working`) is an inbox entry but is never pushed or emailed
-  (`push.started_work`, checked in `push.wanted`): it follows the watcher's own message by a
-  second, and the report that ends the run is the one that interrupts. Auto-watch events are not
-  check-in news. Push
-  reason `watching` (default on) pushes everything on a watched item, including the follow reasons,
-  through `push.wants()`; push bodies come from `push.watch_verb()`. `inbox.Follows` carries
+  (`item.reported` with state `working`) is an inbox entry at level 0 and is never pushed or
+  emailed (`attention.event_level`): it follows the watcher's own message by a second, and the
+  report that ends the run is the one that alerts. Auto-watch events are not check-in news.
+  Watched-task reasons (`status`, `update`, `watching`) release at quiet level 1 (silent push
+  when enabled in `push_reasons`; `watching` is on by default); push bodies come from
+  `push.notification_for()` and `push.watch_verb()`. `inbox.Follows` carries
   `watched`. UI: `task/WatchersPicker.svelte` (the eye in the Activity header) and the "Watch tasks
   automatically" block in Notifications.
 - **Activity**: `GET /items/{id}/activity?include=all|comments|events&limit=` merges comments (with

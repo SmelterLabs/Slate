@@ -59,8 +59,11 @@ def _clean_approval_text(value: Any, limit: int = APPROVAL_TEXT_MAX) -> str | No
 class LiveActivity:
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        # item id -> (run id, account id, last post, lines)
-        self._runs: dict[str, tuple[str, str, datetime, deque[dict[str, str]]]] = {}
+        # item id -> (run id, account id, last post, live lines, persisted run-log lines)
+        self._runs: dict[
+            str,
+            tuple[str, str, datetime, deque[dict[str, str]], deque[dict[str, str]]],
+        ] = {}
         # item id -> (run id, account id, last post, approval prompt dict)
         self._approvals: dict[str, tuple[str, str, datetime, dict[str, Any]]] = {}
 
@@ -71,8 +74,14 @@ class LiveActivity:
         run_id: str,
         lines: list[str],
         now: datetime | None = None,
+        *,
+        ephemeral: bool = False,
     ) -> list[dict[str, str]]:
-        """Remember the lines and send them to open boards. A new run starts a fresh box."""
+        """Remember the lines and send them to open boards. A new run starts a fresh box.
+
+        When `ephemeral` is true, lines are streamed live and kept in the in-memory live box
+        while the run is active, but excluded from the run log persisted with the finish answer.
+        """
         now = now or utcnow()
         added = [{"at": _stamp(now), "text": text} for text in clean(lines)]
         if not added:
@@ -81,9 +90,15 @@ class LiveActivity:
             for key in [k for k, v in self._runs.items() if now - v[2] > STALE]:
                 del self._runs[key]
             held = self._runs.get(item_id)
-            kept = held[3] if held and held[0] == run_id else deque(maxlen=LOG_KEEP)
-            kept.extend(added)
-            self._runs[item_id] = (run_id, account_id, now, kept)
+            if held and held[0] == run_id:
+                live_kept, log_kept = held[3], held[4]
+            else:
+                live_kept = deque(maxlen=KEEP)
+                log_kept = deque(maxlen=LOG_KEEP)
+            live_kept.extend(added)
+            if not ephemeral:
+                log_kept.extend(added)
+            self._runs[item_id] = (run_id, account_id, now, live_kept, log_kept)
             ap = self._approvals.get(item_id)
             if ap is not None and ap[0] != run_id:
                 del self._approvals[item_id]
@@ -239,14 +254,14 @@ class LiveActivity:
         account_id: str,
         run_id: str | None = None,
     ) -> list[dict[str, str]]:
-        """Every line remembered of the account's run on the task, oldest first."""
+        """Every non-ephemeral line remembered of the account's run on the task, oldest first."""
         with self._lock:
             held = self._runs.get(item_id)
             if held is None or held[1] != account_id:
                 return []
             if run_id is not None and held[0] != run_id:
                 return []
-            return list(held[3])
+            return list(held[4])
 
     def clear(self, item_id: str) -> None:
         with self._lock:

@@ -55,6 +55,10 @@ class ChannelOut(BaseModel):
         description="True for shared project-agent and ordinary channels: explicitly @mention "
         "an agent to address it. False for workspace-agent direct chats (implicit addressing).",
     )
+    muted: bool = Field(
+        default=False,
+        description="True when you have muted non-mention notifications from this channel",
+    )
     position: int = Field(
         description="Board order: General, each agent's chat, then each section and its lists"
     )
@@ -161,6 +165,19 @@ class ReadOut(BaseModel):
 
 class ReadAllOut(BaseModel):
     channels: list[str]
+
+
+class MuteIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    muted: bool = Field(
+        description="True to silence non-mention notifications from this channel; false to unmute"
+    )
+
+
+class MuteOut(BaseModel):
+    channel: str
+    muted: bool
 
 
 class TaskIn(BaseModel):
@@ -315,6 +332,13 @@ def mark_read(key: str, body: ReadIn, auth: WriteAuth, session: DbSession) -> di
     return chat.mark_read(
         session, auth.actor, key, through=body.through, message_ids=body.message_ids
     )
+
+
+@router.put("/channels/{key}/mute", response_model=MuteOut)
+def set_mute(key: str, body: MuteIn, auth: WriteAuth, session: DbSession) -> dict:
+    """Mute or unmute a channel for your account. Muted channels suppress non-mention
+    notifications while direct `@mentions` still alert."""
+    return chat.set_muted(session, auth.actor, key, muted=body.muted)
 
 
 @router.get("/messages/{message_id}", response_model=MessageOut)

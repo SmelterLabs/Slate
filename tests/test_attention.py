@@ -15,7 +15,7 @@ from test_push import Browser
     [
         ("waiting", (3, 3)),
         ("mention", (3, 2)),
-        ("chat", (3, 1)),
+        ("chat", (1, 1)),
         ("reply", (2, 1)),
         ("comment", (2, 1)),
         ("assigned", (2, 1)),
@@ -28,9 +28,9 @@ from test_push import Browser
         ("access", (2, 2)),
         ("health", (3, 3)),
         ("digest", (1, 1)),
-        ("watching", (0, 0)),
-        ("status", (0, 0)),
-        ("update", (0, 0)),
+        ("watching", (1, 1)),
+        ("status", (1, 1)),
+        ("update", (1, 1)),
         ("other", (0, 0)),
     ],
 )
@@ -49,22 +49,133 @@ def test_planning_attention_never_pushes(reason):
     assert loudness(reason, "person") == loudness(reason, "agent", urgent=True) == 0
 
 
-def test_inbox_has_a_level_and_chat_climbs_once(client, alex, db, make_account):
+def test_inbox_has_a_level_and_only_chat_mentions_climb(client, alex, db, make_account):
     from slate.service.attention import escalate
 
-    _, agent = make_account("my-agent", kind="agent")
-    client.patch(f"{API}/me/prefs", json={"escalate_after_minutes": 1}, headers=agent)
-    client.post(f"{API}/channels/general/messages", json={"body_md": "Please review"}, headers=alex)
-    entries = client.get(f"{API}/inbox", headers=agent, params={"reason": "chat"}).json()
-    original = next(e for e in entries if e["reason"] == "chat")
-    assert original["loudness"] == 3
+    _, person = make_account("alex-reviewer", kind="person")
+    client.patch(f"{API}/me/prefs", json={"escalate_after_minutes": 1}, headers=person)
+    # Ambient channel chat is loudness 1 and never climbs to level 4.
+    client.post(f"{API}/channels/general/messages", json={"body_md": "Team update"}, headers=alex)
+    entries = client.get(f"{API}/inbox", headers=person, params={"reason": "chat"}).json()
+    ambient = next(e for e in entries if e["reason"] == "chat")
+    assert ambient["loudness"] == 1
     now = utcnow() + timedelta(minutes=2)
-    assert escalate(db, now) == 1
     assert escalate(db, now) == 0
-    entries = client.get(f"{API}/inbox", headers=agent).json()
+
+    # An explicit @mention in chat is loudness 3 and climbs once to level 4.
+    client.post(
+        f"{API}/channels/general/messages",
+        json={"body_md": "@alex-reviewer Please review"},
+        headers=alex,
+    )
+    entries = client.get(f"{API}/inbox", headers=person).json()
+    original = next(e for e in entries if e["reason"] == "mention")
+    assert original["loudness"] == 3
+    later = utcnow() + timedelta(minutes=2)
+    assert escalate(db, later) == 1
+    assert escalate(db, later) == 0
+    entries = client.get(f"{API}/inbox", headers=person).json()
     climbed = next(e for e in entries if e["event"]["type"] == "inbox.escalated")
-    assert climbed["loudness"] == 4 and climbed["reason"] == "chat"
+    assert climbed["loudness"] == 4 and climbed["reason"] == "mention"
     assert climbed["event"]["after"]["event_id"] == original["event"]["id"]
+
+
+def test_chat_loudness_tiers_and_channel_mute(client, alex, todo, db, make_account):
+    agent, agent_h = make_account("my-agent", kind="agent")
+    _, person = make_account("alex-reviewer", kind="person")
+    notes, send = _delivery(client, db, alex)
+
+    # 1. Ambient list/general chat by a person is loudness 1 (silent push, never loud).
+    list_key = f"list:{todo['id']}"
+    root = client.post(
+        f"{API}/channels/{list_key}/messages", json={"body_md": "Ambient"}, headers=person
+    ).json()
+    assert push.process(db, send) == 1
+    assert notes[-1]["reason"] == "chat" and notes[-1]["loudness"] == 1 and notes[-1]["silent"]
+
+    # 2. Thread reply where alex participates is loudness 3.
+    client.post(
+        f"{API}/channels/{list_key}/messages",
+        json={"body_md": "Joining thread", "parent_id": root["id"]},
+        headers=alex,
+    )
+    client.post(
+        f"{API}/channels/{list_key}/messages",
+        json={"body_md": "Follow-up", "parent_id": root["id"]},
+        headers=person,
+    )
+    assert push.process(db, send) == 1
+    assert notes[-1]["reason"] == "reply" and notes[-1]["loudness"] == 3 and not notes[-1]["silent"]
+
+    # 3. Direct agent chat is loudness 3.
+    agent_key = f"agent:{agent['id']}"
+    client.post(
+        f"{API}/channels/{agent_key}/messages",
+        json={"body_md": "Ready when you are"},
+        headers=agent_h,
+    )
+    assert push.process(db, send) == 1
+    assert notes[-1]["reason"] == "chat" and notes[-1]["loudness"] == 3 and not notes[-1]["silent"]
+
+    # 4. Muting a channel suppresses ambient chat and thread replies, but @mentions still alert.
+    r = client.put(f"{API}/channels/{list_key}/mute", json={"muted": True}, headers=alex)
+    assert r.status_code == 200 and r.json() == {"channel": list_key, "muted": True}
+    ch = client.get(f"{API}/channels/{list_key}", headers=alex).json()
+    assert ch["muted"] is True
+
+    client.post(
+        f"{API}/channels/{list_key}/messages", json={"body_md": "Muted ambient"}, headers=person
+    )
+    client.post(
+        f"{API}/channels/{list_key}/messages",
+        json={"body_md": "Muted reply", "parent_id": root["id"]},
+        headers=person,
+    )
+    assert push.process(db, send) == 0
+
+    client.post(
+        f"{API}/channels/{list_key}/messages",
+        json={"body_md": "@alex urgent ping"},
+        headers=person,
+    )
+    assert push.process(db, send) == 1
+    assert notes[-1]["reason"] == "mention" and notes[-1]["loudness"] == 3
+
+    # Unmuting restores channel notifications.
+    r = client.put(f"{API}/channels/{list_key}/mute", json={"muted": False}, headers=alex)
+    assert r.status_code == 200 and r.json() == {"channel": list_key, "muted": False}
+    client.post(f"{API}/channels/{list_key}/messages", json={"body_md": "Back on"}, headers=person)
+    assert push.process(db, send) == 1
+    assert notes[-1]["reason"] == "chat" and notes[-1]["loudness"] == 1
+
+
+def test_watched_task_preferences_deliver_quietly_when_opted_in(
+    client, alex, todo, db, make_account
+):
+    _, person = make_account("alex-reviewer", kind="person")
+    notes, send = _delivery(client, db, alex)
+    card = client.post(
+        f"{API}/items", json={"list_id": todo["id"], "title": "Watch me"}, headers=alex
+    ).json()
+
+    # Opt in to all three watched-task reasons (the "Anything on tasks I watch" toggle).
+    client.patch(
+        f"{API}/me/prefs",
+        json={"push_reasons": ["status", "update", "watching"]},
+        headers=alex,
+    )
+    client.patch(f"{API}/items/{card['id']}", json={"status": "Done"}, headers=person)
+    client.patch(f"{API}/items/{card['id']}", json={"title": "Watch me now"}, headers=person)
+    assert push.process(db, send) == 2
+    assert [(n["reason"], n["loudness"], n["silent"]) for n in notes] == [
+        ("status", 1, True),
+        ("update", 1, True),
+    ]
+
+    # Opting out stops them completely.
+    client.patch(f"{API}/me/prefs", json={"push_reasons": ["mention"]}, headers=alex)
+    client.patch(f"{API}/items/{card['id']}", json={"title": "Quiet edit"}, headers=person)
+    assert push.process(db, send) == 0
 
 
 def test_off_switch_applies_even_to_an_urgent_mention(client, alex, db, todo, make_account):
