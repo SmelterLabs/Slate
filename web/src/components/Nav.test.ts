@@ -194,7 +194,7 @@ it('archive alertdialog traps Tab, dismisses on Escape without leaking, and retu
     menuBtn.click();
     flushSync();
 
-    const archiveItem = [...target.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) =>
+    const archiveItem = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) =>
       b.textContent?.includes('Archive'),
     )!;
     archiveItem.focus();

@@ -82,7 +82,7 @@
         >
         {#if on && active.dirty}<span class="dirty" title="Unsaved changes"></span>{/if}
         {#if on}
-          <Dropdown title="View menu" cls="icon small" bind:open={menuOpen}>
+          <Dropdown float title="View menu" cls="icon small" bind:open={menuOpen}>
             {#snippet label()}<Icon name="more" size={16} />{/snippet}
             <div class="menu">
               <button onclick={startRename}>Rename</button>

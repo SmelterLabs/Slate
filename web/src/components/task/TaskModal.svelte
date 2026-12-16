@@ -1054,7 +1054,7 @@
     border-radius: 5px;
     background: none;
     color: var(--muted);
-    font-size: 11.5px;
+    font-size: var(--fs-xs);
     padding: 1px 6px;
     cursor: copy;
     transition:
@@ -1217,7 +1217,7 @@
     background: transparent;
     padding: 2px 4px;
     border-radius: 4px;
-    font-size: 12.5px;
+    font-size: var(--fs-sub);
     line-height: 1.3;
   }
   .prop-dates :global(.datepick-value:hover) {
@@ -1233,7 +1233,7 @@
     box-shadow: var(--shadow-pop);
   }
   .prop-priority :global(.prio .value) {
-    font-size: 12.5px;
+    font-size: var(--fs-sub);
     padding: 3px 8px;
     border: 1px solid var(--line);
     border-radius: 6px;
@@ -1289,7 +1289,7 @@
     background: none;
     color: var(--muted);
     font: inherit;
-    font-size: 12.5px;
+    font-size: var(--fs-sub);
     cursor: pointer;
   }
   .refs-toggle:hover,
@@ -1324,7 +1324,7 @@
     border-radius: 999px;
     background: var(--chip);
     color: var(--text);
-    font-size: 11.5px;
+    font-size: var(--fs-xs);
     font-weight: 500;
     white-space: nowrap;
   }
@@ -1333,7 +1333,7 @@
     align-items: center;
     gap: 6px;
     margin: 0 0 6px;
-    font-size: 11.5px;
+    font-size: var(--fs-xs);
     font-weight: 600;
     letter-spacing: 0.05em;
     text-transform: uppercase;
@@ -1468,7 +1468,7 @@
   .value {
     min-width: 0;
     padding-top: 2px;
-    font-size: 13.5px;
+    font-size: var(--fs-md);
   }
   .park-row {
     display: flex;
@@ -1511,7 +1511,7 @@
     color: var(--muted);
     border-radius: 6px;
     padding: 5px 10px;
-    font-size: 12.5px;
+    font-size: var(--fs-sub);
   }
   .adders button:hover {
     border-style: solid;
@@ -1536,7 +1536,7 @@
   }
 
   /* Shared by the task window's sections (subtasks, checklists, attachments). */
-  @media (max-width: 1000px) {
+  @media (max-width: 1024px) {
     .fields {
       grid-template-columns: 1fr;
     }
