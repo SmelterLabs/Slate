@@ -2446,7 +2446,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### NextOut
 
-`item`: ItemOut?, `lease`: LeaseOut?, `brief`: string?, `chat`: ChatTurnOut?, `doc`: DocTurnOut?, `resumed`: boolean, `why`: `assigned` \| `waiting_on_you` \| `asked` \| `pool` \| `mentioned`?, `context`: [ActivityOut], `asks`: [CommentOut], `reply`: CommentOut?, `thread`: AgentThreadOut?, `remaining`: integer
+`kind`: `task` \| `chat` \| `doc`?, `item`: ItemOut?, `lease`: LeaseOut?, `brief`: string?, `chat`: ChatTurnOut?, `doc`: DocTurnOut?, `resumed`: boolean, `why`: `assigned` \| `waiting_on_you` \| `asked` \| `pool` \| `mentioned`?, `context`: [ActivityOut], `asks`: [CommentOut], `reply`: CommentOut?, `thread`: AgentThreadOut?, `remaining`: integer
 
 ### LeaseOut
 

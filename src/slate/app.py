@@ -29,6 +29,7 @@ from slate import (
     scheduler,
 )
 from slate.api import events as events_api
+from slate.api import oauth as oauth_api
 from slate.api import recurrences as recurrences_api
 from slate.api import uploads
 from slate.build import build_info
@@ -259,6 +260,7 @@ def create_app() -> FastAPI:
     api.install(app)
     events_api.install(app)
     recurrences_api.install(app)
+    oauth_api.install(app)
     mcp_server.install(app)
     fastlane.install(app)
     runner_compat.install(app)
