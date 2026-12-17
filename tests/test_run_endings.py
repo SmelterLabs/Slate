@@ -78,7 +78,8 @@ def test_ask_posts_the_question_as_an_ask_and_waits_on_the_person(client, alex, 
     assert last["body_md"] == "Start the import now?"
     assert last["assignee_id"] == me["id"]
     q = {"question": "Start the import now?", "options": ["Yes", "No", "Not yet"]}
-    assert last["ask"] == {**q, "questions": [q], "answered": None}
+    q_stored = {"id": "q1", **q, "status": "open", "answer": None}
+    assert last["ask"] == {**q, "questions": [q_stored], "answered": None}
     assert view["ask"]["comment_id"] == last["id"]
     assert view["ask"]["question"] == "Start the import now?"
     assert view["ask"]["options"] == ["Yes", "No", "Not yet"]
@@ -108,7 +109,8 @@ def test_ask_with_a_reply_posts_the_reply_and_keeps_the_question_on_the_comment(
     last = _comments(client, alex, item["id"])[-1]
     assert last["body_md"].startswith("The file has two price lists")
     q = {"question": "Which list?", "options": []}
-    assert last["ask"] == {**q, "questions": [q], "answered": None}
+    q_stored = {"id": "q1", **q, "status": "open", "answer": None}
+    assert last["ask"] == {**q, "questions": [q_stored], "answered": None}
     assert _view(client, alex, item["id"])["agent"]["note"] == "Which list?"
 
 
@@ -525,8 +527,15 @@ def test_question_and_questions_have_one_storage_and_view_shape(
 ):
     _, token = make_account("my-agent")
     options = ["Yes", "No"]
-    q = {"question": "Start the import?", "options": options}
-    for fields in (q, {"questions": [q]}):
+    q_in = {"question": "Start the import?", "options": options}
+    q_stored = {
+        "id": "q1",
+        "question": "Start the import?",
+        "options": options,
+        "status": "open",
+        "answer": None,
+    }
+    for fields in (q_in, {"questions": [q_in]}):
         item = _item(client, alex, todo["id"])
         response = client.post(
             f"{API}/items/{item['id']}/report", json={"state": "blocked", **fields}, headers=token
@@ -534,9 +543,9 @@ def test_question_and_questions_have_one_storage_and_view_shape(
         assert response.status_code == 200, response.text
         comment = _comments(client, alex, item["id"])[-1]
         db.expire_all()
-        assert db.get(Comment, comment["id"]).ask_json == {"questions": [q]}
-        assert comment["ask"] == {**q, "questions": [q], "answered": None}
-        assert response.json()["ask"]["questions"] == [q]
+        assert db.get(Comment, comment["id"]).ask_json == {"questions": [q_stored]}
+        assert comment["ask"] == {**q_in, "questions": [q_stored], "answered": None}
+        assert response.json()["ask"]["questions"] == [q_stored]
 
 
 def test_empty_option_inputs_are_absent_when_reporting_questions(client, alex, todo, make_account):
@@ -553,8 +562,8 @@ def test_empty_option_inputs_are_absent_when_reporting_questions(client, alex, t
     )
     assert response.status_code == 200, response.text
     assert _view(client, alex, item["id"])["ask"]["questions"] == [
-        {"question": "Which file?", "options": []},
-        {"question": "Send it?", "options": []},
+        {"id": "q1", "question": "Which file?", "options": [], "status": "open", "answer": None},
+        {"id": "q2", "question": "Send it?", "options": [], "status": "open", "answer": None},
     ]
 
 
@@ -582,19 +591,29 @@ def test_multiple_questions_share_a_headline_and_one_typed_answer(
         client, token, item["id"], outcome="ask", questions=questions, reply="Stock is counted."
     )
     assert response.status_code == 200, response.text
+    expected_questions = [
+        {
+            "id": f"q{idx}",
+            "question": q["question"],
+            "options": q["options"],
+            "status": "open",
+            "answer": None,
+        }
+        for idx, q in enumerate(questions, 1)
+    ]
     view = _view(client, alex, item["id"])
     headline = "4 questions: Pick a date?"
     comment = _comments(client, alex, item["id"])[-1]
     assert comment["ask"] == {
-        "questions": questions,
+        "questions": expected_questions,
         "question": headline,
         "options": [],
         "answered": None,
     }
-    assert view["ask"]["questions"] == questions and view["ask"]["options"] == []
+    assert view["ask"]["questions"] == expected_questions and view["ask"]["options"] == []
     assert view["agent"]["note"] == view["standing"]["line"] == headline
     event = _events(client, alex, item["id"], "item.reported")[-1]["after"]
-    assert event["question"] == headline and event["questions"] == questions
+    assert event["question"] == headline and event["questions"] == expected_questions
     assert event["comment_id"] == comment["id"]
     attention.release(db, utcnow())
     alerts = client.get(f"{API}/inbox/alerts", headers=alex, params={"after": "0"}).json()
@@ -633,9 +652,15 @@ def test_an_agent_comment_uses_the_trailing_run_of_ask_lines(client, alex, todo,
     assert response.status_code == 201, response.text
     assert response.json()["body_md"] == "Report.\nSLATE: ask other-agent: Earlier?"
     assert response.json()["ask"]["questions"] == [
-        {"question": "First?", "options": ["Yes", "No"]},
-        {"question": "Second?", "options": []},
-        {"question": "Third?", "options": []},
+        {
+            "id": "q1",
+            "question": "First?",
+            "options": ["Yes", "No"],
+            "status": "open",
+            "answer": None,
+        },
+        {"id": "q2", "question": "Second?", "options": [], "status": "open", "answer": None},
+        {"id": "q3", "question": "Third?", "options": [], "status": "open", "answer": None},
     ]
     assert (
         _events(client, alex, item["id"], "item.reported")[-1]["after"]["comment_id"]

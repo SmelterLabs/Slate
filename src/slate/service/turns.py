@@ -44,6 +44,7 @@ from slate.models import (
     Doc,
     DocComment,
     DocWake,
+    Event,
     Message,
     utcnow,
 )
@@ -167,6 +168,79 @@ def remaining(kind: str, session: Session, account_id: str) -> int:
     return session.scalar(select(func.count()).select_from(sub)) or 0
 
 
+def held_by(
+    kind: str, session: Session, account_id: str, *, now: datetime | None = None
+) -> list[dict[str, Any]]:
+    """Claimed turns of `kind` for `account_id` (working or expired/quarantined). Never exposes
+    `run_id`; carries `run_digest` so a runner can distinguish its own attempt from another's."""
+    k = _KINDS[kind]
+    now = now or utcnow()
+    rows = session.scalars(
+        select(k.model)
+        .where(k.model.account_id == account_id, k.model.claimed_at.is_not(None))
+        .order_by(k.model.claimed_at, getattr(k.model, k.place))
+    ).all()
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        place_val = getattr(row, k.place)
+        thread_val = row.thread_id or None
+        key = f"{kind}:{place_val}|{thread_val or ''}"
+        st = state(row, now)
+        out.append(
+            {
+                "kind": kind,
+                "key": key,
+                "state": st,
+                "run_digest": work._digest(row.run_id) if row.run_id else None,
+                "item_id": None,
+                "channel": place_val if kind == "chat" else None,
+                "doc_id": place_val if kind == "doc" else None,
+                "thread_id": thread_val,
+                "claimed_at": row.claimed_at,
+                "until": row.until,
+                "reconciliation_required": st == "expired",
+            }
+        )
+    return out
+
+
+def _claimed_by_id(
+    k: _Kind,
+    session: Session,
+    account_id: str,
+    claim_id: str,
+    place: str | None,
+    thread_id: str | None,
+    now: datetime,
+) -> Any | None:
+    """Return the live turn row already granted for `claim_id`, if still active."""
+    ev = session.scalar(
+        select(Event)
+        .where(
+            Event.type == k.turn_event,
+            Event.actor_id == account_id,
+            Event.after_json["claim_id"].as_string() == claim_id,
+            Event.after_json["state"].as_string() == "started",
+        )
+        .order_by(Event.id.desc())
+        .limit(1)
+    )
+    if ev is None or not isinstance(ev.after_json, dict):
+        return None
+    row_place = ev.after_json.get(k.place)
+    row_thread = ev.after_json.get("thread_id")
+    if not isinstance(row_place, str) or (place and row_place != place):
+        return None
+    if place and _key(row_thread) != _key(thread_id):
+        return None
+    row = session.get(k.model, (account_id, row_place, _key(row_thread)), populate_existing=True)
+    if row is None or not row.run_id or not live(row, now):
+        return None
+    if ev.after_json.get("run_digest") != work._digest(row.run_id):
+        return None
+    return row
+
+
 # --- take, keep, end ----------------------------------------------------------------------
 
 
@@ -180,10 +254,12 @@ def take(
     thread_id: str | None = None,
     resume: bool = True,
     run_id: str | None = None,
+    claim_id: str | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any] | None:
     """Take the agent's next turn (at `place` and thread, when given): `{<noun>, resumed}`, or
-    None. With `run_id` and `resume`, the turn it already holds comes back, lease renewed."""
+    None. With `run_id` and `resume`, or a repeated `claim_id`, the turn it already holds comes
+    back, lease renewed."""
     k = _KINDS[kind]
     if thread_id and not place:
         raise Invalid(f"thread_id goes with {k.place}")
@@ -196,6 +272,11 @@ def take(
             held = _held(k, session, actor, place, thread_id, now, run_id)
             held.until = now + timedelta(seconds=seconds)
             return {k.noun: k.view(session, held), "resumed": True}
+        if claim_id:
+            existing = _claimed_by_id(k, session, actor.account_id, claim_id, place, thread_id, now)
+            if existing is not None:
+                existing.until = now + timedelta(seconds=seconds)
+                return {k.noun: k.view(session, existing), "resumed": True}
         rows = session.scalars(
             _pending(k, _mine(k, actor.account_id, place, thread_id)).execution_options(
                 populate_existing=True
@@ -221,7 +302,14 @@ def take(
             cx.record(
                 k.turn_event,
                 subject_id=k.subject(row),
-                after=_after(k, row, name, "started"),
+                after=_after(
+                    k,
+                    row,
+                    name,
+                    "started",
+                    run_digest=work._digest(row.run_id),
+                    **({"claim_id": claim_id} if claim_id else {}),
+                ),
                 covers=[row],
             )
             return {k.noun: k.view(session, row), "resumed": False}
@@ -374,11 +462,12 @@ def reconcile(
     state: str,
     evidence: str,
 ) -> dict[str, Any]:
-    """Unlock a quarantined turn only after its agent confirms the remote run's terminal state
-    with the run's proof."""
+    """Unlock a quarantined turn once its agent confirms the remote run's terminal state with
+    its proof (`stopped` or `completed`), or put a live turn straight into reconciliation hold
+    when local stop could not verify remote termination (`unknown`)."""
     k = _KINDS[kind]
-    if state not in ("stopped", "completed") or not evidence.strip():
-        raise Invalid("terminal runtime state and evidence required")
+    if state not in ("stopped", "completed", "unknown") or not evidence.strip():
+        raise Invalid("state ('stopped', 'completed' or 'unknown') and evidence required")
     payload = {
         k.place: place,
         "thread_id": thread_id,
@@ -388,14 +477,36 @@ def reconcile(
     }
     with apply_change(session, actor) as cx:
         k.require(session, place)
-        if work._receipt(session, actor, k.turn_event, run_id, payload):
-            return {"reconciled": True}
+        if state != "unknown":
+            receipt = work._receipt(session, actor, k.turn_event, run_id, payload)
+            if receipt is not None:
+                return {"reconciled": True}
         row = session.get(
             k.model, (actor.account_id, place, _key(thread_id)), populate_existing=True
         )
         if row is None or not row.run_id or not secrets.compare_digest(row.run_id, run_id):
             raise Conflict("current run proof required for reconciliation")
         access.check_object(session, row)
+        if state == "unknown":
+            name = _name(k, session, place)
+            row.until = None
+            cx.record(
+                k.turn_event,
+                subject_id=k.subject(row),
+                after=_after(
+                    k,
+                    row,
+                    name,
+                    "expired",
+                    reconciliation_required=True,
+                    runtime_state="unknown",
+                    evidence=evidence,
+                    run_digest=work._digest(run_id),
+                    hold_request_digest=work._digest(payload),
+                ),
+                covers=[row],
+            )
+            return {"reconciled": False, "reconciliation_required": True}
         end(
             kind,
             cx,
@@ -409,6 +520,94 @@ def reconcile(
             request_digest=work._digest(payload),
         )
     return {"reconciled": True}
+
+
+def retain_late_result(
+    kind: str,
+    session: Session,
+    actor: Actor,
+    place: str,
+    thread_id: str | None,
+    *,
+    run_id: str,
+    outcome: str,
+    reply: str | None = None,
+    note: str | None = None,
+) -> dict[str, Any]:
+    """Durably retain a late turn result after its lease expired or was settled (409 on finish),
+    without posting unreviewed text into the live channel or doc."""
+    k = _KINDS[kind]
+    if outcome not in OUTCOMES:
+        raise Invalid(f"outcome must be one of {', '.join(OUTCOMES)}")
+    reply_clean = (reply or "").strip() or None
+    note_clean = (note or "").strip() or None
+    digest = work._digest(run_id)
+    payload = {
+        k.place: place,
+        "thread_id": thread_id,
+        "outcome": outcome,
+        "reply": reply_clean,
+        "note": note_clean,
+        "late_result": True,
+    }
+    with apply_change(session, actor) as cx:
+        k.require(session, place)
+        started = session.scalar(
+            select(Event)
+            .where(
+                Event.type == k.turn_event,
+                Event.actor_id == actor.account_id,
+                Event.after_json["state"].as_string() == "started",
+                Event.after_json["run_digest"].as_string() == digest,
+            )
+            .order_by(Event.id.desc())
+            .limit(1)
+        )
+        row = session.get(
+            k.model, (actor.account_id, place, _key(thread_id)), populate_existing=True
+        )
+        matches_row = (
+            row is not None and bool(row.run_id) and secrets.compare_digest(row.run_id, run_id)
+        )
+        if started is None and not matches_row:
+            raise Conflict("run proof does not match any turn started by this account")
+        existing = session.scalar(
+            select(Event)
+            .where(
+                Event.type == k.turn_event,
+                Event.actor_id == actor.account_id,
+                Event.after_json["run_digest"].as_string() == digest,
+                Event.after_json["late_result"].as_boolean().is_(True),
+            )
+            .order_by(Event.id.desc())
+            .limit(1)
+        )
+        if existing is not None:
+            if (existing.after_json or {}).get("late_request_digest") != work._digest(payload):
+                raise Conflict("late result already retained with a different payload")
+            return {"retained": True}
+        name = _name(k, session, place)
+        subject = (
+            k.subject(row)
+            if row is not None
+            else (started.subject_id if started is not None else place)
+        )
+        after = {
+            k.place: place,
+            f"{k.place}_name" if kind == "chat" else "title": name,
+            "thread_id": thread_id or None,
+            "agent": actor.account_id,
+            "state": "released",
+            "pending": _waiting(k, row) if matches_row else False,
+            "late_result": True,
+            "outcome": outcome,
+            **({"reply": reply_clean} if reply_clean else {}),
+            **({"note": note_clean} if note_clean else {}),
+            "run_digest": digest,
+            "late_request_digest": work._digest(payload),
+        }
+        cx.record(k.turn_event, subject_id=subject, after=after)
+    return {"retained": True}
 
 
 def clear(
@@ -714,8 +913,9 @@ def on_doc_mentioned(
     per_handle = {h: (excerpts or {}).get(h, short_excerpt)[:200] for h in handles}
     handle_by_id = (
         dict(
-            session.execute(select(Account.id, Account.handle).where(Account.handle.in_(handles)))
-            .all()
+            session.execute(
+                select(Account.id, Account.handle).where(Account.handle.in_(handles))
+            ).all()
         )
         if handles
         else {}

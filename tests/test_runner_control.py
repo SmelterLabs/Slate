@@ -120,11 +120,16 @@ def test_a_command_that_ignores_stop_is_ended_and_the_card_says_who_stopped_it(
     assert client.post(f"{API}/items/{item['id']}/stop", headers=alex).status_code == 202
     _control(runner, item["id"], "item.stop_requested")
     thread.join(30)
-    assert done[0] == 1
-    saved = runner._records[item["id"]]["result"]
-    assert saved["outcome"] == "answered"
-    assert saved["reply"].startswith("Stopped at @alex's request")
-    assert "waiting_on" not in saved
+    # Killing a local process without remote confirmation never fabricates an `answered` finish:
+    # the attempt enters reconciliation hold (outcome unknown) until confirmed stopped.
+    assert done[0] == 3
+    view = client.get(f"{API}/items/{item['id']}", headers=alex).json()
+    assert view["agent"]["state"] == "blocked"
+    assert view["agent"]["reconciliation_required"] is True
+    assert "Stop requested — outcome unknown" in view["agent"]["note"]
+    assert view["waiting_on_account_id"] is None
+    comments = client.get(f"{API}/items/{item['id']}/comments", headers=alex).json()
+    assert not any("Stopped at" in c["body_md"] for c in comments)
 
 
 def test_delayed_watch_control_409_heartbeat_does_not_kill_followup_run(

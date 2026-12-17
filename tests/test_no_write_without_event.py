@@ -99,7 +99,8 @@ READS = {
         "reachable_handles",
     },
     "slate.service.permissions": {"list_shares", "effective", "who_can_see", "members"},
-    "slate.service.audit": {"page", "facets", "export_csv"},
+    "slate.service.audit": {"page", "facets", "export_csv", "external_effects_of"},
+    "slate.service.revert": {"is_reversible_event", "preview_run"},
     "slate.service.accounts": {
         "list_accounts",
         "get_account",
@@ -279,6 +280,8 @@ READS = {
         "lease_state",
         "context",
         "held_by",
+        "attempts_by",
+        "retry_info",
         "holds",
         "live_activity",
         "as_event",
@@ -288,7 +291,14 @@ READS = {
     },
     "slate.service.agents": {"roster", "plan"},
     "slate.service.search": {"search"},
-    "slate.service.turns": {"live", "lease_view", "remaining", "state", "section_around"},
+    "slate.service.turns": {
+        "live",
+        "lease_view",
+        "remaining",
+        "state",
+        "section_around",
+        "held_by",
+    },
     "slate.service.brief": {"brief", "closing_line", "default_ask", "files_note"},
     "slate.service.checkin": {"checkin", "queue", "why"},
     "slate.service.activity": {"activity"},
@@ -302,6 +312,7 @@ READS = {
         "pending",
         "released",
         "latest_cursor",
+        "collect_event",
     },
     "slate.service.inbox": {
         "entry_view",
@@ -333,6 +344,7 @@ READS = {
         "backup_to",
     },
     "slate.service.views": {
+        "can_edit",
         "validate_config",
         "view_out",
         "get_view",
@@ -446,6 +458,7 @@ READS = {
     },
     "slate.service.email": {"address", "compose", "reasons_for", "seen"},
     "slate.service.recurrences": {
+        "can_edit",
         "get_recurrence",
         "list_recurrences",
         "occurrences",
@@ -531,17 +544,27 @@ INFRASTRUCTURE = {
     "slate.service.lists": {"move_item_to_status"},
     # Runs inside the change that marks an instance done (move_item_to_status).
     "slate.service.recurrences": {"on_item_done"},
-    # Runs inside a person's status change (move_item_to_status), recording item.reported.
-    "slate.service.reports": {"clear_flag"},
+    # Runs inside a status change (move_item_to_status), recording item.reported.
+    "slate.service.reports": {"clear_flag", "hold_agent_close"},
     # Runs at the end of every apply_change(), adding item.blocked / item.unblocked to it.
     "slate.service.links": {"settle"},
-    # Engine cursors and the rows a walk queues are bookkeeping (no events).
-    "slate.service.cursors": {"engine_cursor", "follow"},
+    # Engine cursors, poison-event quarantine and bookkeeping replays/outbox delivery.
+    "slate.service.cursors": {
+        "engine_cursor",
+        "follow",
+        "quarantine_event",
+        "list_quarantined",
+        "replay_quarantined",
+    },
+    "slate.service.automations": {"drain_webhook_outbox"},
+    "slate.service.health": {"replay_quarantined"},
 }
 
 
 def _setup(db):
-    account, _, plaintext = accounts.bootstrap(db, handle="alex", display_name="Alex")
+    account, _, plaintext = accounts.bootstrap(
+        db, handle="alex", display_name="Alex", seed_starter=False
+    )
     actor = Actor(account_id=account.id, source=Source.api, session_ref="walk")
     return actor, accounts.resolve_token(db, plaintext)
 
@@ -894,6 +917,10 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         "archive_doc": lambda db, a, p: _archived_doc(db, a),
         "unarchive_doc": lambda db, a, p: doc_pages.unarchive_doc(db, a, _archived_doc(db, a).id),
         "delete_doc": lambda db, a, p: doc_pages.delete_doc(db, a, _archived_doc(db, a).id),
+        "ask_again": lambda db, a, p: (
+            _create_account(db, a, p),
+            doc_pages.ask_again(db, a, _doc(db, a, body_md="Check @agent").id, "agent"),
+        ),
     },
     "slate.service.doc_threads": {
         "add_comment": lambda db, a, p: _doc_comment(db, a),
@@ -1109,6 +1136,7 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         "take": None,
         "finish": None,
         "reconcile": None,
+        "retain_late_result": None,
         "expire": None,
         "clear": None,
     },
@@ -1144,6 +1172,7 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         # The inverse change's event carries `session_ref` `revert:<event id>`, not the
         # caller's; tests/test_revert.py checks the actor, source and ref of that event.
         "revert_event": None,
+        "revert_run": None,
     },
     "slate.service.work": {
         "take": lambda db, a, p: work.take(db, a, _item(db, a).id),
@@ -1169,6 +1198,28 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
             run_id=lease.run_id,
             state="stopped",
             evidence="test control confirmed",
+        ),
+        "retain_late_result": lambda db, a, p: work.retain_late_result(
+            db,
+            a,
+            (lease := work.take(db, a, _item(db, a).id)).item_id,
+            run_id=lease.run_id,
+            outcome="review",
+            status="Late check",
+            reply="Late reply",
+        ),
+        "set_retries": lambda db, a, p: work.set_retries(
+            db,
+            a,
+            work.finish(
+                db,
+                a,
+                (lease := work.take(db, a, _item(db, a).id)).item_id,
+                outcome="failed",
+                note="boom",
+                run_id=lease.run_id,
+            ).id,
+            paused=True,
         ),
         "expire_leases": None,  # scheduler hook: writes as `slate` (tests/test_work.py)
         # Needs an agent's take first (events by the agent): tests/test_mid_run.py checks the
@@ -1279,7 +1330,7 @@ def test_every_mutation_writes_an_event_with_its_actor(db, module, name, scenari
 def test_bootstrap_writes_events_attributed_to_the_new_account(db):
     account, _, _ = accounts.bootstrap(db, handle="alex", display_name="Alex")
     events = list(db.scalars(select(Event)))
-    assert len(events) == 4  # account, token, two seeded views
+    assert len(events) == 14  # account, token, two seeded views, starter workspace
     assert {e.actor_id for e in events} == {account.id}
 
 

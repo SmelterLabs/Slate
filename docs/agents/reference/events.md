@@ -80,11 +80,12 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 
 | Type | Meaning |
 |---|---|
+| `comment.answered` | One or more structured questions on an agent's Ask were answered by question id (`after.comment_id`, `by`, `answered`, `open_ids`, `questions`). Unanswered questions stay `open` (`resolved_at` remains null) while the card stops waiting on the person and wakes the agent with the answered items. |
 | `comment.assigned` | A comment was addressed to an account: an Ask, open until resolved (`after.assignee` handle, `assignee_id`, `comment_id`; `assignee` null when taken off; `reply` true when it is the waited-on person's answer to an agent that reported the item blocked on them; `ask` true when it is an agent's question to a person, told to them as `waiting`, not a mention). Check-in news `asked`, Today `asked`, and a `work` hint for an agent (with `comment_id`, and `reply`). |
 | `comment.deleted` | A comment was deleted for good, by its author or an admin (`before` = the comment, with `reactions`). Inboxes and check-in news drop every entry about it. |
 | `comment.edited` | A comment's text changed. |
 | `comment.reacted` | An emoji reaction was added to a comment. |
-| `comment.resolved` | An Ask was closed (`after.comment_id`, `by`, `ask` true when it was an agent's question to a person, `reason`: `resolved`, or `answered` when the person answered an agent's question or an agent's `answered` finish settled it). A plain reply resolves only an agent's question to its author. |
+| `comment.resolved` | An Ask was closed (`after.comment_id`, `by`, `ask` true when it was an agent's question to a person, `reason`: `resolved`, or `answered` when the person answered all of an agent's questions or an agent's `answered` finish settled it). Any unanswered structured questions are marked `skipped` on close. |
 | `comment.seen` | An Ask sent while its agent was already working on the card was handed to the running agent (`after.comment_id`, `by`; recorded by the run's heartbeat with `seen`). The comment carries `seen_at`; that run's finish settles it. |
 | `comment.unreacted` | An emoji reaction was removed. |
 
@@ -162,6 +163,7 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 | `item.deleted` | An item was deleted for good (`before` = its last state). |
 | `item.due` | Scheduler: the item's due time has arrived. A `work` hint for its agents. |
 | `item.due_soon` | Scheduler: the item is due within the lead time (`after.lead_hours`). |
+| `item.late_result_retained` | A late valid finish from an expired or superseded run was durably retained for review (`after.outcome`, `run_digest`, optional `comment_id`, `status`, `reply`, `note`, `url`, `questions`) without changing the card's status or active lease. |
 | `item.linked` | Two items were linked (blocks, waits on, relates to, duplicate of). |
 | `item.mentioned` | An edit to a comment added `@mentions` (`after` = `{comment_id, mentions}`, only the newly added handles; a new comment's mentions ride on `item.commented`). Check-in news `mentioned`. |
 | `item.moved` | An item moved to another list (`field` = `list_id`). |
@@ -173,7 +175,9 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 | `item.reminder_set` | A reminder was set on an item. |
 | `item.reported` | An agent reported on an item: working, blocked, review, failed, done or idle (`after` = the report, with `url` = where the agent is working; `finished` = true on a review that is a done held open for a person's OK; `thread` = its own session `{ref, url}` when new or changed; `waiting_on` = who a blocked report waits on, `again` true when it already waited on them, which makes this report their inbox `waiting` entry; `questions` is the structured list for an ask of a person, `question` its headline, `options` the choices for a single question, and `comment_id` the new Ask comment when one is posted; `status` = the card's new standing line, on an agent's report other than working; `reason` `stale` when Slate cleared a working badge nothing ran behind). Drives the live badge. A `failed` or `stale` report is nobody's inbox entry. |
 | `item.restored` | An item came back from the trash (archived again if it was before). |
-| `item.run_failed` | Slate gave up running the item: its agent's run failed three times in a row (`after.agent_id`, `failures`, `note` = the last failure's words, `notify` = who is told: the card's person assignees and watchers, else the owners, as inbox and push reason `failed`). No retry follows; Run now starts the count over. |
+| `item.retries_paused` | Automatic retries were paused on a failed agent run (`after.paused` = true, `after.agent_id`). Scheduler retries skip the item until resumed or Run now is pressed. |
+| `item.retries_resumed` | Automatic retries were resumed on a failed agent run (`after.paused` = false, `after.agent_id`). |
+| `item.run_failed` | Slate gave up fast retries on the item: its agent's run failed three times in a row (`after.agent_id`, `failures`, `note` = the last failure's words, `notify` = who is told: the card's person assignees and watchers, else the owners, as inbox and push reason `failed`). Slow retries continue unless paused; Run now starts the count over. |
 | `item.run_requested` | Run now: the item's agent assignees are asked to start on it now (`after.for` = their account ids, `after.reason` = `now` when someone pressed Run now, `due` when the scheduler reached the run time of an agent's task: 06:00 workspace time on the day for a date-only due date, else the due time; `retry` when it offers a failed run to its agent again, 5 and then 30 minutes after it failed; `stalled` when its agent last finished the open card `answered` four hours ago and Slate runs it once more, for that agent only). A `work` hint on each agent's stream; a runner takes it with `POST /work/next {item_id}`. |
 | `item.split` | Subtasks were made from an item (`after` = the new ids). |
 | `item.stalled` | The item's agent stopped without finishing: Slate ran the open card again after it ended `answered`, and that run ended `answered` too (`after.agent_id`). Inbox and push reason `stalled` for the card's people who can see it, else the owners. The item's `stalled` is true until Run now, a new Ask for the agent, or a finish other than answered. |

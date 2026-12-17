@@ -719,15 +719,21 @@ ITEM_ACTIONS = {
     "stop": bind(
         items_api.stop,
         "Stop: ask the agent working on the item to stop (records item.stop_requested; its "
-        "runner ends the run, which finishes answered, saying where it stopped). Refused when "
-        "no agent is working on it",
+        "runner ends the run once confirmed, or enters reconciliation hold if unconfirmed). "
+        "Refused when no agent is working on it",
         ItemRef,
+    ),
+    "retries": bind(
+        items_api.set_retries,
+        "pause (paused: true) or resume (paused: false) automatic retries on a failed agent run",
+        with_id(items_api.RetriesIn, "id", "Item id"),
     ),
     "brief": bind(
         items_api.get_brief,
         "a prompt with the card, recent comments, its list's filing note and closing-line "
         "instructions. An agent can put standing text after the second colon, as in "
-        "SLATE: review: Check the totals. A bare SLATE: review is treated as done",
+        "SLATE: review: Check the totals. A bare SLATE: review keeps the card in review and "
+        "asks for clarification",
         query_model(items_api.get_brief, id=ITEM_ID),
     ),
     "bulk_update": bind(
@@ -824,8 +830,15 @@ ITEM_ACTIONS = {
         events_api.revert_event,
         "undo one change from the history (an item.updated field, item.status_changed, "
         "item.assigned or item.moved event) by issuing its inverse as you: a new event, "
-        "session_ref revert:<event_id>. Refused when the field has changed again since",
+        "session_ref revert:<event_id>. Refused when the field has changed since",
         EventRef,
+    ),
+    "revert_run": bind(
+        permissions_api.revert_run,
+        "undo every reversible item change from an agent run or session (`run_key` or "
+        "`event_ids`) newest-to-oldest in one atomic write (`session_ref` `revert:<run>`). "
+        "Preview first with slate_audit revert_preview",
+        strict(permissions_api.RunRevertIn),
     ),
 }
 
@@ -1027,6 +1040,12 @@ AUDIT_ACTIONS = {
         "pass next_before back as before",
     ),
     "facets": bind(permissions_api.audit_facets, "event types and actors in the log you can see"),
+    "revert_preview": bind(
+        permissions_api.preview_run_revert,
+        "preview reverting an agent run or session (`run_key` or `event_ids`): ready board "
+        "changes, conflicts modified since, and external-irreversible deliveries",
+        strict(permissions_api.RunRevertPreviewIn),
+    ),
 }
 
 # Today, check-in, work, health, agents, events ----------------------------------------------
@@ -1189,6 +1208,11 @@ WORK_ACTIONS = {
         local=_work_finish,
     ),
     "held": bind(work_api.my_leases, "the tasks you hold now and when each lease runs out"),
+    "attempts": bind(
+        work_api.my_attempts,
+        "every active or quarantined attempt you hold across tasks, chat turns and doc turns "
+        "(with run_digest proof)",
+    ),
 }
 
 HEALTH_ACTIONS = {
@@ -1280,9 +1304,10 @@ COMMENT_ACTIONS = {
     ),
     "answer": bind(
         comments_api.answer,
-        "answer an agent's question (a comment with ask) with one of its options: posts your "
-        "reply, the card stops waiting on you and the agent is woken (id is the comment id; "
-        "the person asked or an admin). This action is refused on an ask with several questions",
+        "answer an agent's question (a comment with ask): pass `answers` (`{question_id: text}`) "
+        "or `question_id` + `option` to answer per question (unanswered questions stay open), or "
+        "`option` alone for a single question (bare `option` is refused on an ask with several "
+        "questions)",
         with_id(comments_api.AnswerIn, "id", "The question's comment id"),
     ),
     "edit": bind(

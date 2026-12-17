@@ -168,7 +168,7 @@ def _configure_sqlite(dbapi_connection, _record) -> None:  # noqa: ANN001
     cursor = dbapi_connection.cursor()
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.execute("PRAGMA journal_mode=WAL")
-    cursor.execute("PRAGMA synchronous=NORMAL")
+    cursor.execute(f"PRAGMA synchronous={settings.sqlite_synchronous}")
     cursor.execute("PRAGMA busy_timeout=5000")
     cursor.close()
 
@@ -202,11 +202,21 @@ def make_engine(url: str | None = None) -> Engine:
 _session_of: weakref.WeakKeyDictionary[Connection, weakref.ref[Session]] = (
     weakref.WeakKeyDictionary()
 )
+SNAPSHOT_STATE_KEY = "slate.snapshot_state"
 
 
 @event.listens_for(Session, "after_begin")
 def _remember_session(session, _transaction, connection) -> None:  # noqa: ANN001
     _session_of[connection] = weakref.ref(session)
+    state = session.info.get(SNAPSHOT_STATE_KEY)
+    if state is not None:
+        # pysqlite's default isolation_level="" does not emit BEGIN on SELECT; start an explicit
+        # transaction so all queries in this request share one pinned SQLite WAL read snapshot.
+        driver_conn = connection.connection.driver_connection
+        if driver_conn is not None and not driver_conn.in_transaction:
+            connection.exec_driver_sql("BEGIN")
+        row = connection.exec_driver_sql("SELECT max(id) FROM events").fetchone()
+        state.snapshot_cursor = (row[0] if row else None) or "0"
 
 
 def _guard_cursor(conn, _cursor, statement, *_rest) -> None:  # noqa: ANN001, ANN002

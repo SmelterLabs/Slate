@@ -31,6 +31,7 @@ tables are themselves the delivery logs, so a retry is a row, never an event.
 from __future__ import annotations
 
 import enum
+import logging
 import threading
 import time
 from collections import deque
@@ -44,10 +45,12 @@ from sqlalchemy import event, inspect
 from sqlalchemy.orm import ORMExecuteState, Session, object_session
 
 from slate.connection_models import AgentConnection
+from slate.db import SNAPSHOT_STATE_KEY
 from slate.ids import new_id
 from slate.models import (
     ISO_FORMAT,
     AttentionAlert,
+    AutomationActionReceipt,
     AutomationRun,
     CalendarFeed,
     ChatWake,
@@ -57,10 +60,12 @@ from slate.models import (
     EngineCursor,
     Event,
     Item,
+    PoisonEvent,
     PushDelivery,
     PushSubscription,
     Source,
     Token,
+    WebhookOutbox,
     WorkLease,
 )
 from slate.service import access, agent_rules
@@ -68,6 +73,7 @@ from slate.service.bus import bus
 from slate.service.item_cache import cache as item_views
 
 _SCOPE_KEY = "slate.change"
+log = logging.getLogger(__name__)
 write_lock = threading.RLock()
 # (waited, held) seconds of the last LOCK_SAMPLES outermost changes: write contention, for /stats.
 LOCK_SAMPLES = 2000
@@ -89,7 +95,18 @@ BOOKKEEPING: frozenset[tuple[type, str]] = frozenset(
 # Tables whose rows are operational logs, not changes to anything a person or an agent owns.
 # `doc_links` is an index of what a page's body embeds; the body's event is the record.
 BOOKKEEPING_MODELS: frozenset[type] = frozenset(
-    {AttentionAlert, PushDelivery, EmailDelivery, AutomationRun, EngineCursor, WorkLease, DocLink}
+    {
+        AttentionAlert,
+        PushDelivery,
+        EmailDelivery,
+        AutomationRun,
+        AutomationActionReceipt,
+        WebhookOutbox,
+        EngineCursor,
+        PoisonEvent,
+        WorkLease,
+        DocLink,
+    }
 )
 
 # Columns never copied into an event payload.
@@ -340,6 +357,16 @@ def apply_change(session: Session, actor: Actor) -> Iterator[Change]:
     asked = time.perf_counter()
     with write_lock:
         got = time.perf_counter()
+        if (
+            session.in_transaction()
+            and not session.new
+            and not session.dirty
+            and not session.deleted
+            and not session.in_nested_transaction()
+        ):
+            # End any pre-lock read snapshot (keeping loaded objects un-expired via
+            # expire_on_commit=False) so queries inside the write lock read the latest WAL state.
+            session.commit()
         session.info[_SCOPE_KEY] = change
         try:
             yield change
@@ -369,13 +396,26 @@ def apply_change(session: Session, actor: Actor) -> Iterator[Change]:
             session.info.pop(_SCOPE_KEY, None)
 
         if change.events:
+            state = session.info.get(SNAPSHOT_STATE_KEY)
+            if state is not None:
+                state.snapshot_cursor = change.events[-1].id
             # Before publishing: a board told about a change must never read the old view.
-            item_views.invalidate(session, change.events)
+            try:
+                item_views.invalidate(session, change.events)
+            except Exception:
+                log.exception("item_cache invalidation failed after commit; clearing cache")
+                item_views.clear()
 
-        # The bus carries the whole event; each listener's gate decides what its reader sees.
-        with access.unrestricted(session):
-            for ev in change.events:
-                bus.publish(event_payload(ev))
+        # The durable record is already committed in SQLite; the bus wakes live streams and
+        # engines. If building a payload fails after commit, wake subscribers anyway so they
+        # catch up directly from the events table.
+        try:
+            with access.unrestricted(session):
+                for ev in change.events:
+                    bus.publish(event_payload(ev))
+        except Exception:
+            log.exception("event bus publish failed after commit; waking subscribers from SQLite")
+            bus.wake()
         _lock_times.append((got - asked, time.perf_counter() - got))
 
 

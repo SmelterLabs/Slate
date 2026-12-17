@@ -50,6 +50,13 @@ class NextIn(BaseModel):
         max_length=64,
         description="Proof from the original take; required to resume a specific item or chat turn",
     )
+    claim_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        description="Client-generated idempotency token for this claim request: a retry with "
+        "the same claim_id returns the active grant already minted for it",
+    )
 
     lease_seconds: int = Field(
         default=work.DEFAULT_LEASE,
@@ -390,6 +397,7 @@ def take_next(session: Session, actor: Actor, body: NextIn) -> dict[str, Any] | 
             resume=body.resume,
             note=body.note,
             run_id=body.run_id,
+            claim_id=body.claim_id,
             tag=body.tag,
             item_id=body.item_id,
             **scope,
@@ -408,6 +416,7 @@ def take_next(session: Session, actor: Actor, body: NextIn) -> dict[str, Any] | 
                 thread_id=body.thread_id,
                 resume=body.resume,
                 run_id=body.run_id,
+                claim_id=body.claim_id,
             )
         if turn is None and not body.channel and "doc" in body.kinds:
             turn = turns.take(
@@ -419,6 +428,7 @@ def take_next(session: Session, actor: Actor, body: NextIn) -> dict[str, Any] | 
                 thread_id=body.thread_id,
                 resume=body.resume,
                 run_id=body.run_id,
+                claim_id=body.claim_id,
             )
         if turn is None:
             return None
@@ -559,16 +569,42 @@ async def next_task(body: NextIn, auth: WriteAuth, session: DbSession) -> dict[s
     return got or nothing()
 
 
+class AttemptOut(BaseModel):
+    kind: Literal["task", "chat", "doc"]
+    key: str = Field(
+        description="Runner attempt key: item_id, chat:<channel>|[<thread_id>] or "
+        "doc:<doc_id>|[<thread_id>]"
+    )
+    state: Literal["working", "expired"]
+    run_digest: str | None = Field(
+        default=None, description="SHA-256 digest of the attempt's run_id proof (never run_id)"
+    )
+    item_id: str | None = None
+    channel: str | None = None
+    doc_id: str | None = None
+    thread_id: str | None = None
+    claimed_at: datetime | None = None
+    until: datetime | None = None
+    reconciliation_required: bool = False
+
+
 @router.get("/work", response_model=list[LeaseOut])
 def my_leases(auth: ReadAuth, session: DbSession) -> list[dict]:
     """The tasks you hold now, soonest lease to run out first."""
     return work.held_by(session, auth.account.id)
 
 
+@router.get("/work/attempts", response_model=list[AttemptOut])
+def my_attempts(auth: ReadAuth, session: DbSession) -> list[dict]:
+    """Every active or quarantined attempt you currently hold across tasks, chat turns and doc
+    turns, with each attempt's `run_digest` so a runner can sweep records the server has settled."""
+    return work.attempts_by(session, auth.account.id)
+
+
 class ReconcileIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     run_id: str = Field(min_length=1, max_length=64)
-    state: Literal["stopped", "completed"]
+    state: Literal["stopped", "completed", "unknown"]
     evidence: str = Field(min_length=1, max_length=2000)
 
 
@@ -658,8 +694,89 @@ def doc_clear(body: DocClearIn, auth: WriteAuth, session: DbSession) -> dict:
 
 @router.post("/work/{item_id}/reconcile")
 def reconcile(item_id: str, body: ReconcileIn, auth: WriteAuth, session: DbSession) -> dict:
-    """Confirm remote termination with retained run proof; unlock without completing the task."""
+    """Confirm remote termination with retained run proof (`stopped` or `completed` unlocks
+    without completing the task), or put a live run into reconciliation hold (`unknown`) when a
+    local stop could not verify remote termination."""
     return work.reconcile(session, auth.actor, item_id, **body.model_dump())
+
+
+class LateResultIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    run_id: str = Field(min_length=1, max_length=64)
+    outcome: Literal["done", "review", "later", "ask", "answered", "failed", "blocked", "release"]
+    reply: str | None = REPLY_FIELD
+    note: str | None = Field(default=None, max_length=4000)
+    status: Status | None = STATUS_FIELD
+    url: str | None = Field(default=None, max_length=2000)
+    question: str | None = QUESTION_FIELD
+    options: list[AskOption] | None = OPTIONS_FIELD
+    questions: list[dict[str, Any]] | None = QUESTIONS_FIELD
+
+
+class LateResultOut(BaseModel):
+    retained: bool
+    comment_id: str | None = None
+
+
+class ChatLateResultIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    run_id: str = Field(min_length=1, max_length=64)
+    channel: str
+    thread_id: str | None = None
+    outcome: Literal["done", "release"]
+    reply: str | None = Field(default=None, max_length=20_000)
+    note: str | None = Field(default=None, max_length=4000)
+
+
+class DocLateResultIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    run_id: str = Field(min_length=1, max_length=64)
+    doc_id: str
+    thread_id: str | None = None
+    outcome: Literal["done", "release"]
+    reply: str | None = Field(default=None, max_length=20_000)
+    note: str | None = Field(default=None, max_length=4000)
+
+
+@router.post("/work/chat/late-result")
+def chat_late_result(body: ChatLateResultIn, auth: WriteAuth, session: DbSession) -> dict:
+    """Durably retain a late chat-turn result in the turn log after 409 without posting live."""
+    return turns.retain_late_result(
+        "chat",
+        session,
+        auth.actor,
+        body.channel,
+        body.thread_id,
+        run_id=body.run_id,
+        outcome=body.outcome,
+        reply=body.reply,
+        note=body.note,
+    )
+
+
+@router.post("/work/doc/late-result")
+def doc_late_result(body: DocLateResultIn, auth: WriteAuth, session: DbSession) -> dict:
+    """Durably retain a late doc-turn result in the turn log after 409 without posting live."""
+    return turns.retain_late_result(
+        "doc",
+        session,
+        auth.actor,
+        body.doc_id,
+        body.thread_id,
+        run_id=body.run_id,
+        outcome=body.outcome,
+        reply=body.reply,
+        note=body.note,
+    )
+
+
+@router.post("/work/{item_id}/late-result", response_model=LateResultOut)
+def retain_late_result(
+    item_id: str, body: LateResultIn, auth: WriteAuth, session: DbSession
+) -> dict:
+    """Retain a valid result for review after its lease expired or was settled (409 on finish),
+    without mutating the card's status, assignees or active lease."""
+    return work.retain_late_result(session, auth.actor, item_id, **body.model_dump())
 
 
 @router.post("/work/chat/heartbeat", response_model=ChatLeaseOut)

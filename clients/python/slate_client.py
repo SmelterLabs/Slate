@@ -286,7 +286,7 @@ class Slate:
         140 characters. Left out, the note's first line is used."""
         if status is None:
             status = (note.strip().splitlines() or [""])[0][:140]
-        return self.report(item_id, "review", note, status, **kw)
+        return self.report(item_id, "review", note, status or None, **kw)
 
     def done(self, item_id: str, note: str | None = None, **kw: Any) -> dict[str, Any]:
         """Clear your badge and move the item to its list's done status."""
@@ -331,6 +331,10 @@ class Slate:
         """The tasks you hold now, with their leases."""
         return self.request("GET", "/work", cache=False)
 
+    def attempts(self) -> list[dict[str, Any]]:
+        """Every active or quarantined attempt you hold across tasks, chat turns and doc turns."""
+        return self.request("GET", "/work/attempts", cache=False)
+
     # --- batch and events ---------------------------------------------------------------
 
     def batch(
@@ -345,8 +349,13 @@ class Slate:
 
     def stream(self, since: str | None = None, **filters: Any) -> Iterator[dict[str, Any]]:
         """Live events from the SSE stream, replaying everything after `since` first.
-        Reconnect by calling again with the last event's `id`."""
-        query = {k: _param(v) for k, v in {"since": since, **filters}.items() if v is not None}
+        Reconnect by calling again with the last event's `id`. Requests `controls=true` and
+        filters out `ready`/`heartbeat` control frames so callers receive only event payloads."""
+        query = {
+            k: _param(v)
+            for k, v in {"controls": True, "since": since, **filters}.items()
+            if v is not None
+        }
         headers = {**self.headers, "Accept": "text/event-stream"}
         with self.http.stream(
             "GET",
@@ -358,12 +367,17 @@ class Slate:
             if r.status_code >= 400:
                 r.read()
                 raise _ERRORS.get(r.status_code, SlateError)(r.status_code, _detail(r))
+            event_name: str | None = None
             data: list[str] = []
             for line in r.iter_lines():
-                if line.startswith("data:"):
+                if line.startswith("event:"):
+                    event_name = line[6:].strip()
+                elif line.startswith("data:"):
                     data.append(line[5:].strip())
-                elif not line and data:
-                    yield json.loads("\n".join(data))
+                elif not line:
+                    if data and event_name not in ("ready", "heartbeat"):
+                        yield json.loads("\n".join(data))
+                    event_name = None
                     data = []
 
     def agent_stream(
@@ -374,7 +388,11 @@ class Slate:
         you (with `why`); `work` means a task you could take with `next()` just became free;
         `control` carries live mid-run controls (steers, approvals, stop). Replays what you
         missed after `since`; reconnect by calling again with the last `id`."""
-        query = {k: _param(v) for k, v in {"since": since, "pool": pool}.items() if v is not None}
+        query = {
+            k: _param(v)
+            for k, v in {"controls": True, "since": since, "pool": pool}.items()
+            if v is not None
+        }
         headers = {**self.headers, "Accept": "text/event-stream"}
         with self.http.stream(
             "GET",
@@ -392,11 +410,13 @@ class Slate:
                     key, _, value = line.partition(":")
                     fields[key] = fields.get(key, "") + value.removeprefix(" ")
                 elif not line and "data" in fields:
-                    yield {
-                        "event": fields.get("event", "message"),
-                        "id": fields.get("id"),
-                        "data": json.loads(fields["data"]),
-                    }
+                    ev_name = fields.get("event", "message")
+                    if ev_name not in ("ready", "heartbeat"):
+                        yield {
+                            "event": ev_name,
+                            "id": fields.get("id"),
+                            "data": json.loads(fields["data"]),
+                        }
                     fields = {}
 
     # --- the whole loop -----------------------------------------------------------------
@@ -408,59 +428,172 @@ class Slate:
         wait: int = 30,
         lease_seconds: int = 900,
         once: bool = False,
+        on_message: Callable[[dict[str, Any]], None] | None = None,
+        heartbeat_interval: float | None = None,
         **scope: Any,
     ) -> None:
         """The work loop: take a task, call `handle(task)`, report back, take the next one.
 
-        `task` is what `next()` returns (`task["item"]`, `task["context"]`). `handle` returns
-        an optional result note: the task is then finished `done` with it, and the same call
-        takes the next task. If it raises, the task is finished `failed` with the error. While
-        `handle` runs, a heartbeat keeps the lease every `lease_seconds / 3`. With nothing to
-        do, each `next()` waits up to `wait` seconds for work. scope: pool, list_id, tag...
-        `once=True` stops when no task is free (for cron jobs and tests).
+        `task` is what `next()` returns (`task["item"]`, `task["context"]`), augmented with
+        `task["cancelled"]` (`threading.Event`), `task["stop"]` (set when someone presses Stop),
+        `task["messages"]` (mid-run steering Asks delivered on heartbeats), and
+        `task["mark_seen"](comment_id)`. `on_message`, when provided, is called for each newly
+        delivered steering message and automatically marks it seen once the callback returns.
+        When `stop` is requested and `handle` exits cleanly, the turn finishes `answered` (not
+        `done`).
         """
+        import secrets as _secrets
+
         opts = {"lease_seconds": lease_seconds, "kinds": ["task"], **scope}
-        task = self.next(wait=wait, **opts)
+        beat_every = heartbeat_interval if heartbeat_interval is not None else (lease_seconds / 3)
+
+        def claim() -> dict[str, Any]:
+            cid = _secrets.token_urlsafe(16)
+            try:
+                return self.next(wait=wait, claim_id=cid, **opts)
+            except httpx.TransportError:
+                return self.next(wait=wait, claim_id=cid, **opts)
+
+        task = claim()
         while True:
             item = task.get("item")
             if not item:
                 if once:
                     return
-                task = self.next(wait=wait, **opts)
+                task = claim()
                 continue
-            proof = (task.get("lease") or {}).get("run_id")
-            if not proof:
-                raise SlateError(426, "server lacks execution fencing proof")
-            stop, cancelled = threading.Event(), threading.Event()
-            lost: list[Exception] = []
-            # Cooperative cancellation: a Python callback cannot be forcibly stopped safely.
-            # Handlers must observe this event before external side effects.
-            task["cancelled"] = cancelled
+            self._work_one(
+                task,
+                handle,
+                lease_seconds=lease_seconds,
+                beat_every=beat_every,
+                on_message=on_message,
+            )
+            task = claim()
 
-            def beat_loop(stop=stop, item=item, proof=proof, lost=lost, cancelled=cancelled):
-                while not stop.wait(lease_seconds / 3):
-                    try:
-                        self.heartbeat(item["id"], run_id=proof, lease_seconds=lease_seconds)
-                    except (SlateError, httpx.HTTPError) as exc:
-                        lost.append(exc)
-                        cancelled.set()
-                        return
+    def _work_one(
+        self,
+        task: dict[str, Any],
+        handle: Callable[[dict[str, Any]], str | None],
+        *,
+        lease_seconds: int,
+        beat_every: float,
+        on_message: Callable[[dict[str, Any]], None] | None,
+    ) -> None:
+        item = task["item"]
+        proof = (task.get("lease") or {}).get("run_id")
+        if not proof:
+            raise SlateError(426, "server lacks execution fencing proof")
+        stop, cancelled = threading.Event(), threading.Event()
+        lost: list[Exception] = []
+        messages: list[dict[str, Any]] = []
+        delivered_ids: set[str] = set()
+        seen_ids: list[str] = []
+        unconfirmed_seen: list[str] = []
+        state_lock = threading.Lock()
+        stop_info: dict[str, Any] = {}
 
-            beat = threading.Thread(target=beat_loop, daemon=True)
-            beat.start()
-            outcome, result = "done", None
-            try:
-                result = handle(task)
-            except Exception as exc:  # noqa: BLE001 - report only with current execution proof
-                outcome, result = "failed", f"Failed: {exc}"[:4000]
-            finally:
-                stop.set()
-                beat.join()
-            if lost:
-                raise lost[0]
-            self.heartbeat(item["id"], run_id=proof, lease_seconds=lease_seconds)
-            self.finish(item["id"], outcome, result, run_id=proof)
-            task = self.next(wait=wait, **opts)
+        def mark_seen(comment_id: str) -> None:
+            if not comment_id:
+                return
+            with state_lock:
+                if comment_id not in seen_ids:
+                    seen_ids.append(comment_id)
+                    unconfirmed_seen.append(comment_id)
+
+        # Cooperative cancellation: a Python callback cannot be forcibly stopped safely.
+        # Handlers must observe this event before external side effects.
+        task["cancelled"] = cancelled
+        task["messages"] = messages
+        task["stop"] = None
+        task["mark_seen"] = mark_seen
+
+        def apply_control(hb: Any) -> None:
+            if not isinstance(hb, dict):
+                return
+            new_msgs: list[dict[str, Any]] = []
+            with state_lock:
+                for msg in hb.get("messages") or []:
+                    mid = msg.get("id") if isinstance(msg, dict) else None
+                    if mid and mid not in delivered_ids:
+                        delivered_ids.add(mid)
+                        messages.append(msg)
+                        new_msgs.append(msg)
+                st = hb.get("stop")
+                if isinstance(st, dict) and not stop_info:
+                    stop_info.update(st)
+                    task["stop"] = dict(st)
+                    cancelled.set()
+            if on_message is not None:
+                for msg in new_msgs:
+                    on_message(msg)
+                    mark_seen(str(msg.get("id") or ""))
+
+        def beat_once() -> None:
+            with state_lock:
+                to_ack = list(unconfirmed_seen)
+            hb = self.heartbeat(
+                item["id"],
+                run_id=proof,
+                lease_seconds=lease_seconds,
+                **({"seen": to_ack} if to_ack else {}),
+            )
+            if to_ack:
+                with state_lock:
+                    ack_set = set(to_ack)
+                    unconfirmed_seen[:] = [x for x in unconfirmed_seen if x not in ack_set]
+            apply_control(hb)
+
+        def beat_loop() -> None:
+            while not stop.wait(beat_every):
+                try:
+                    beat_once()
+                except (SlateError, httpx.HTTPError) as exc:
+                    lost.append(exc)
+                    cancelled.set()
+                    return
+
+        beat = threading.Thread(target=beat_loop, daemon=True)
+        beat.start()
+        outcome, result = "done", None
+        raised_exc: Exception | None = None
+        try:
+            result = handle(task)
+        except Exception as exc:  # noqa: BLE001 - report only with current execution proof
+            raised_exc = exc
+            outcome, result = "failed", f"Failed: {exc}"[:4000]
+        finally:
+            stop.set()
+            beat.join()
+        if lost:
+            raise lost[0]
+        beat_once()
+        with state_lock:
+            stopped_by = dict(stop_info) if stop_info else None
+            final_seen = list(seen_ids)
+        if stopped_by is not None and (
+            raised_exc is None or isinstance(raised_exc, InterruptedError)
+        ):
+            who = stopped_by.get("by")
+            reply = (result or "").strip() or (
+                (f"Stopped at @{who}'s request" if who else "Stopped on request")
+                + " before it finished."
+            )
+            self.finish(
+                item["id"],
+                "answered",
+                run_id=proof,
+                reply=reply[:4000],
+                **({"seen": final_seen} if final_seen else {}),
+            )
+        else:
+            self.finish(
+                item["id"],
+                outcome,
+                result,
+                run_id=proof,
+                **({"seen": final_seen} if final_seen and outcome != "failed" else {}),
+            )
 
     def run_forever(
         self,
@@ -468,23 +601,33 @@ class Slate:
         *,
         interval: float = 30.0,
         on_news: Callable[[dict[str, Any]], None] | None = None,
+        on_message: Callable[[dict[str, Any]], None] | None = None,
+        heartbeat_interval: float | None = None,
         once: bool = False,
     ) -> None:
-        """Check in every `interval` seconds; claim each queue item and call `handle(item)`.
+        """Check in every `interval` seconds; claim each queue item and call `handle(item)`."""
 
-        `handle` returns an optional result comment; when it returns, the item is reported
-        `done`. If it raises, the item is finished `failed` with the error; Slate offers it
-        again after 5 and 30 minutes. Items another agent holds are skipped. `on_news` sees
-        each news entry. `once=True` does a single pass (for cron jobs and tests).
-        """
-
-        def handler(task):
+        def handler(task: dict[str, Any]) -> str | None:
             if on_news:
                 for entry in self.checkin().news:
                     on_news(entry)
-            return handle({**task["item"], "cancelled": task["cancelled"]})
+            return handle(
+                {
+                    **task["item"],
+                    "cancelled": task["cancelled"],
+                    "stop": task["stop"],
+                    "messages": task["messages"],
+                    "mark_seen": task["mark_seen"],
+                }
+            )
 
-        self.work_forever(handler, wait=0 if once else min(60, max(0, int(interval))), once=once)
+        self.work_forever(
+            handler,
+            wait=0 if once else min(60, max(0, int(interval))),
+            once=once,
+            on_message=on_message,
+            heartbeat_interval=heartbeat_interval,
+        )
 
 
 def _param(value: Any) -> Any:

@@ -70,7 +70,7 @@ test('a run reads as a conversation on the card', async ({ page }) => {
   await expect(tw.locator('[data-chat="person"] [data-ask="open"]')).toHaveCount(1);
   await expect(tw.locator('.agent-badge')).toHaveAttribute('data-agent-label', 'Answered');
   // Dots under the thread until the agent answers: sent, then working once it takes it.
-  await expect(tw.locator('[data-agent-pending="sent"]')).toContainText('Agent is typing');
+  await expect(tw.locator('[data-agent-pending="sent"]')).toContainText('Agent · Sent');
 
   // The agent takes the answer as its next turn, verifies and closes; the first exchange collapses.
   const next = await api<{ lease: { run_id: string }; reply: { body_md: string } | null; thread: { ref: string } | null }>(
@@ -81,7 +81,7 @@ test('a run reads as a conversation on the card', async ({ page }) => {
   );
   expect(next.reply?.body_md).toBe('done');
   expect(next.thread?.ref).toBe('sess_1');
-  await expect(tw.locator('[data-agent-pending="working"]')).toContainText('Agent is typing');
+  await expect(tw.locator('[data-agent-pending="working"]')).toContainText('Agent · Working');
   await api('POST', `/work/${item.id}/finish`, { run_id: next.lease.run_id, outcome: 'done', reply: 'Verified: signed in.' }, agent);
   await expect(tw.locator('[data-chat="agent"]', { hasText: 'Verified: signed in.' })).toBeVisible();
   await expect(tw.locator('[data-agent-pending]')).toHaveCount(0);
@@ -191,7 +191,7 @@ test('an Ask no agent takes says it was not picked up instead of typing forever'
   const tw = page.locator('.tw');
   await tw.getByLabel('Add comment').fill('go');
   await tw.getByRole('button', { name: /Ask Agent/ }).click();
-  await expect(tw.locator('[data-agent-pending="sent"]')).toContainText('Agent is typing');
+  await expect(tw.locator('[data-agent-pending="sent"]')).toContainText('Agent · Sent');
 
   // Nobody takes it: after the pickup wait the thread stops claiming the agent is typing.
   await page.clock.fastForward(3 * 60_000);

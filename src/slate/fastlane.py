@@ -11,8 +11,8 @@ Three pure-ASGI middlewares, installed by `install()` (outermost first):
   `text/event-stream` alone.
 - `Conditional` gives the cacheable reads (`CACHEABLE`) a weak `ETag` and answers a matching
   `If-None-Match` with `304` before the route runs (after verifying the bearer token). Every
-  authenticated successful API `GET` also carries `X-Slate-Cursor`: the newest event id when the
-  request began.
+  authenticated successful API response also carries `X-Slate-Cursor`: the newest event id in
+  the database snapshot that produced the response.
 
 Why an ETag can be this cheap: every change to anything a read shows is an event (AGENTS.md
 rule 3), and event ids are time-ordered, so `max(events.id)` names the state of the whole
@@ -21,9 +21,9 @@ account). Reads that also depend on the clock (`/today`, `stale=true`, recurrenc
 on bookkeeping rows written without an event (token `last_used_at`, notification deliveries) are not
 in `CACHEABLE`, and a long-poll (`wait=`) is never tagged.
 
-The cursor is read *before* the route runs, so a snapshot read with cursor C plus
-`GET /events?since=C` (or the SSE stream with `since=C`) misses nothing; at worst an event
-written during the read is seen twice.
+The cursor is bound directly to the route's SQLite WAL read transaction (`db.SNAPSHOT_STATE_KEY`),
+so a snapshot read with cursor C plus `GET /events?since=C` (or the SSE stream with `since=C`)
+neither misses changes committed during the read nor regresses behind a later read.
 """
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ from collections import defaultdict, deque
 from typing import Any
 
 from sqlalchemy import func, select
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -191,26 +192,30 @@ class Timing:
 _MAX_EVENT_ID = select(func.max(Event.id))
 
 
-_cursor_conn: sqlite3.Connection | None = None
+_cursor_local = threading.local()
 
 
 def current_cursor() -> str:
     """The newest event id, or `0` on an empty log.
 
-    Called on the event loop, not in the threadpool: it is one read of the end of the primary
-    key index (~20 us), and in WAL mode a read never waits for a writer, so a thread round trip
-    would cost more than the query. It has its own plain connection, outside `db`'s statement
-    lock, so the loop never waits behind another thread's big read.
+    Runs in a worker thread via `run_in_threadpool` from ASGI middleware so sync SQLite I/O
+    never blocks the asyncio event loop. Each worker thread reuses its own lightweight
+    autocommit connection, outside `db`'s statement lock.
     """
-    global _cursor_conn
-    if str(settings.database_path) == ":memory:":  # tests: one shared connection
+    db_path = str(settings.database_path)
+    if db_path == ":memory:":  # tests: one shared connection
         with db.engine.connect() as conn:
             return conn.scalar(_MAX_EVENT_ID) or "0"
-    if _cursor_conn is None:
-        _cursor_conn = sqlite3.connect(
-            settings.database_path, check_same_thread=False, isolation_level=None
-        )
-    row = _cursor_conn.execute("SELECT max(id) FROM events").fetchone()
+    conn: sqlite3.Connection | None = getattr(_cursor_local, "conn", None)
+    cached_path: str | None = getattr(_cursor_local, "path", None)
+    if conn is None or cached_path != db_path:
+        if conn is not None:
+            conn.close()
+        conn = sqlite3.connect(db_path, check_same_thread=False, isolation_level=None)
+        conn.execute("PRAGMA busy_timeout=5000")
+        _cursor_local.conn = conn
+        _cursor_local.path = db_path
+    row = conn.execute("SELECT max(id) FROM events").fetchone()
     return (row[0] if row else None) or "0"
 
 
@@ -239,47 +244,49 @@ class Conditional:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if (
-            scope["type"] != "http"
-            or scope["method"] != "GET"
-            or not scope["path"].startswith("/api/v1/")
-        ):
+        if scope["type"] != "http" or not scope["path"].startswith("/api/v1/"):
             await self.app(scope, receive, send)
             return
-        cursor = current_cursor()
+        is_get = scope["method"] == "GET"
+        cacheable = is_get and bool(CACHEABLE.match(scope["path"]))
         headers = Headers(scope=scope)
-        etag = None
-        if CACHEABLE.match(scope["path"]):
-            authorization = headers.get("authorization", "")
-            etag = etag_for(cursor, scope, authorization)
+        authorization = headers.get("authorization", "") if cacheable else ""
+        if cacheable:
             inm = headers.get("if-none-match")
             # Only an active bearer token can short-circuit with 304: validate before answering so
             # expired, revoked, or disabled credentials fall through to api.auth.require for 401.
-            if inm and authorization and _matches(inm, etag) and _valid_bearer(authorization):
-                await send(
-                    {
-                        "type": "http.response.start",
-                        "status": 304,
-                        "headers": [
-                            (b"etag", etag.encode()),
-                            (CURSOR_HEADER.lower().encode(), cursor.encode()),
-                        ],
-                    }
-                )
-                await send({"type": "http.response.body", "body": b""})
-                return
+            if inm and authorization:
+                pre_cursor = await run_in_threadpool(current_cursor)
+                pre_etag = etag_for(pre_cursor, scope, authorization)
+                if _matches(inm, pre_etag) and await run_in_threadpool(
+                    _valid_bearer, authorization
+                ):
+                    await send(
+                        {
+                            "type": "http.response.start",
+                            "status": 304,
+                            "headers": [
+                                (b"etag", pre_etag.encode()),
+                                (CURSOR_HEADER.lower().encode(), pre_cursor.encode()),
+                            ],
+                        }
+                    )
+                    await send({"type": "http.response.body", "body": b""})
+                    return
 
         async def tagged_send(message: Message) -> None:
             if message["type"] == "http.response.start":
                 h = MutableHeaders(scope=message)
-                if (
-                    message["status"] < 400
-                    and (scope.get("state") or {}).get("caller") is not None
-                    and CURSOR_HEADER not in h
-                ):
-                    h[CURSOR_HEADER] = cursor
-                if etag and message["status"] == 200:
-                    h["ETag"] = etag
+                state = scope.get("state") or {}
+                is_sse = h.get("content-type", "").startswith("text/event-stream")
+                if message["status"] < 400 and state.get("caller") is not None and not is_sse:
+                    snap_cursor = state.get("snapshot_cursor")
+                    if snap_cursor is None:
+                        snap_cursor = await run_in_threadpool(current_cursor)
+                    if CURSOR_HEADER not in h:
+                        h[CURSOR_HEADER] = snap_cursor
+                    if cacheable and message["status"] == 200:
+                        h["ETag"] = etag_for(snap_cursor, scope, authorization)
             await send(message)
 
         await self.app(scope, receive, tagged_send)

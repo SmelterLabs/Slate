@@ -13,11 +13,18 @@ def _replay(client, headers) -> list[dict]:
     out = []
     with client.stream("GET", f"{API}/events/stream", params={"since": "0"}, headers=headers) as r:
         assert r.status_code == 200
+        event_name = None
         for line in r.iter_lines():
             if line.startswith(": ready"):
                 break
-            if line.startswith("data:"):
+            if line.startswith("event:"):
+                event_name = line[6:].strip()
+                if event_name == "ready":
+                    break
+            elif line.startswith("data:") and event_name not in ("ready", "heartbeat"):
                 out.append(json.loads(line[5:]))
+            elif not line:
+                event_name = None
     return out
 
 

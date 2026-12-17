@@ -188,7 +188,8 @@ long in a file or a note and link it. Put the `SLATE:` line or trailing ask line
 `done` and `review` both mean the work is finished; background work you started must report
 back before you answer. An answer with no `SLATE:` line is `answered`: the text is the
 comment and nobody is waited on. The words after the colon are the status, one line of
-where the card stands. Review needs them; without them the line is `done`. The lines are
+where the card stands. Review expects them; without them the card stays open in `review` and asks
+for a clarification summary rather than closing. The lines are
 `SLATE: done: Sent the invoice. Nothing needed from you.`,
 `SLATE: review: Check the draft linked above.`,
 `SLATE: later: Runs Friday at 9.`,
@@ -225,9 +226,11 @@ named in env `SLATE_CONTROL`:
   running agent prints `{"seen": ["<comment id>"]}`. The card then shows that the agent got
   the message mid-run, and this run's finish settles it.
 - `{"stop": {"by": "alex", "at": "..."}}`: someone pressed Stop. The command ends its agent's
-  run and prints its result line. A command still running 30 seconds later is stopped by the
-  runner. Either way the task finishes `answered`: the reply is posted and nobody is waited
-  on. A reply or Run now carries on.
+  run and prints its result line (`answered`, saying where it stopped). A command still running 30
+  seconds later is terminated locally by the runner; because killing a local wrapper does not
+  verify that a remote execution stopped, an unconfirmed stop enters reconciliation hold
+  (`reconcile` with `state="unknown"`, **Connection lost** + **Confirm stopped** on the card)
+  instead of fabricating an `answered` finish.
 - `{"approval": {"request_id": "...", "choice": "once|session|deny", "by": "alex", ...}}`: a
   workspace member decided the approval prompt this command published (below). Pass the
   choice to the runtime's own approval control for that exact request; then print
@@ -363,8 +366,8 @@ released.
 `outcome` is one of:
 
 - `done`: the work is finished. `status`, when set, is one line of where the card stands.
-- `review`: finished, and a person should check `status` (required, one line). A `review`
-  with no `status` is sent as `done`.
+- `review`: finished, and a person should check `status` (one line). A `review` with no `status`
+  stays in `review` and requests clarification rather than auto-completing as `done`.
 - `later`: you did what you can now and already have any go you need; the rest runs at the
   task's due time, which must still be to come. No badge, nobody waited on, you stay assigned.
   A `later` with no due time still to come is sent as `answered`. The runner reads the card's
@@ -441,14 +444,14 @@ card, the next heartbeat is refused and the runner stops the command; the server
 lease when it runs out, with no badge, and the record is then forgotten as below. When the agent closes its own card through the API or MCP, the run goes on and its
 result line is delivered as usual.
 
-**A settled attempt is forgotten.** Once a minute the live loop asks `GET /work` which tasks the
-account still holds. A task record that is `reconciliation_required` or undelivered is kept
-while the server still holds its lease (live, or expired and waiting for a reconcile or a
-Clear), because the record carries the run proof. When the server no longer lists the task,
-the attempt is settled and the record is dropped with a log line, whether or not the card is
-ever granted again: a finished card leaves no record behind to block the drained receipt, and
-a result the server will never accept stops being resent. Chat and doc turn records are not
-leases and are not checked.
+**A settled attempt is swept across tasks, chat and docs.** Once a minute the live loop asks
+`GET /work/attempts` which task leases, chat turns and doc turns the account still holds (matched
+by `run_digest`). A record that is `reconciliation_required` or undelivered is kept while the
+server still holds that exact attempt. When the server no longer lists the attempt, the runner
+retains any valid late result for review (`POST /work/{id}/late-result`, `/work/chat/late-result`
+or `/work/doc/late-result`) instead of dropping it silently on 409, then marks the local record
+drained so finished or cleared chat/doc turns never block a runner drain receipt. Each claim also
+sends an idempotent `claim_id`, so a retry after a transport timeout replays the same lease.
 
 For a noninterrupting upgrade, create each runner state path with suffix `.drain`, then wait
 for its `.status.json` with matching current pid, fresh timestamp, admission_closed=true and

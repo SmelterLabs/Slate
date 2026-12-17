@@ -9,6 +9,7 @@
   import { agents, STATE_LABEL } from '../lib/agents.svelte';
   import { badgeLabel, safeAgentUrl, shortAge, shownProgress } from '../lib/conversation';
   import { ago } from '../lib/format';
+  import { canStopRun } from '../lib/permissions';
   import { WORK_FRESH_MS } from '../lib/pickup';
   import { board } from '../lib/store.svelte';
   import { task } from '../lib/task.svelte';
@@ -38,8 +39,31 @@
   // A desktop app's link (myapp://...) is handed to the OS in this tab; a web link opens a new one.
   const newTab = $derived(!!safeUrl && /^https?:/i.test(safeUrl));
   // The full task-window review badge says what to check.
-  const note = $derived((full && flag.state === 'review' && item?.standing?.line) || flag.note);
-  const tip = $derived(`${who}: ${label}${pct != null ? ` (${pct}%)` : ''} · ${when}` + (note ? `\n${note}` : ''));
+  const note = $derived(
+    (full && flag.state === 'review' && item?.standing?.line) ||
+      (flag.state === 'failed' && flag.last_error) ||
+      flag.note,
+  );
+  const attempts = $derived(flag.state === 'failed' && (flag.attempts ?? 0) > 0 ? flag.attempts! : null);
+  const nextRetry = $derived.by(() => {
+    if (flag.state !== 'failed') return null;
+    if (flag.retries_paused) return 'Retries paused';
+    if (!flag.next_retry_at) return null;
+    const ms = new Date(flag.next_retry_at).getTime() - board.now.getTime();
+    if (!Number.isFinite(ms)) return null;
+    if (ms <= 0) return 'Next retry due now';
+    const mins = Math.max(1, Math.round(ms / 60_000));
+    return mins < 60 ? `Next retry in ${mins} min` : `Next retry in ${Math.round(mins / 60)} h`;
+  });
+  const canControl = $derived(
+    !!item &&
+      canStopRun(board.me, item.list_id, board.accounts[flag.by] ?? agents.entry(flag.by)?.account ?? null),
+  );
+  const tip = $derived(
+    `${who}: ${label}${attempts != null ? ` (attempt ${attempts})` : ''}${pct != null ? ` (${pct}%)` : ''} · ${when}` +
+      (nextRetry ? ` · ${nextRetry}` : '') +
+      (note ? `\n${note}` : ''),
+  );
 </script>
 
 <span
@@ -58,6 +82,8 @@
     <span class="who">{who}</span>
     <span class="sep">·</span>
     <span class="what">{label}{#if pct != null}&nbsp;{pct}%{/if}</span>
+    {#if attempts != null}<span class="sep">·</span><span class="when" data-retry-attempts>Attempt {attempts}</span>{/if}
+    {#if full && nextRetry}<span class="sep">·</span><span class="when" data-next-retry>{nextRetry}</span>{/if}
     {#if full}<span class="sep">·</span><span class="when">{when}</span>{:else if flag.state === 'working'}<span
         class="sep">·</span><span class="when" data-agent-age>{shortAge(flag.at, board.now)}</span>{/if}
     {#if safeUrl}<span class="sep">·</span><a
@@ -69,7 +95,8 @@
         onclick={(e) => e.stopPropagation()}>Open ↗</a
       >{/if}
   </span>
-  {#if full && note}<span class="note">{note}</span>{/if}
+  {#if full && note}<span class="note" data-last-error={flag.state === 'failed' ? '' : null}>{note}</span>{/if}
+  {#if !full && nextRetry}<span class="when small" data-next-retry>{nextRetry}</span>{/if}
   {#if full && item && flag.state === 'review' && flag.finished}
     <button
       class="reviewed"
@@ -92,23 +119,54 @@
     >
   {/if}
   {#if full && item && flag.state === 'blocked'}
-    <button
-      class="reviewed"
-      data-clear-blocked
-      title="Take {who}'s blocked badge off this card. On an expired run this confirms the run stopped, so {who} can pick the card up again. It does not change who the card waits on."
-      onclick={(e) => {
-        e.stopPropagation();
-        void task.clearAgentFlag(item.id);
-      }}>✕ Clear</button
-    >
-  {/if}
-  {#if full && item && flag.state === 'blocked' && !item.waiting_on_account_id}
-    <!-- Blocked and waiting on nobody (it stopped at a step limit): the next move is a run. -->
-    <span class="again" data-blocked-run><RunNow {item} /></span>
+    {#if flag.reconciliation_required}
+      {#if canControl && board.me?.account.kind === 'person'}
+        <button
+          class="reviewed"
+          data-confirm-stopped
+          data-clear-blocked
+          title="Confirm {who} stopped working on this card so it can be run again."
+          onclick={(e) => {
+            e.stopPropagation();
+            void task.clearAgentFlag(item.id);
+          }}>Confirm stopped</button
+        >
+      {/if}
+    {:else}
+      <button
+        class="reviewed"
+        data-clear-blocked
+        title="Take {who}'s blocked badge off this card. It does not change who the card waits on."
+        onclick={(e) => {
+          e.stopPropagation();
+          void task.clearAgentFlag(item.id);
+        }}>✕ Clear</button
+      >
+      {#if !item.waiting_on_account_id}
+        <!-- Blocked and waiting on nobody (it stopped at a step limit): the next move is a run. -->
+        <span class="again" data-blocked-run><RunNow {item} /></span>
+      {/if}
+    {/if}
   {/if}
   {#if item && flag.state === 'failed'}
-    <!-- Could not run: nobody is asked anything; the next move is a run. -->
-    <span class="again" data-failed-run><RunNow {item} /></span>
+    <!-- Could not run: nobody is asked anything; retry automatically unless paused, or run now. -->
+    <span class="ab-actions">
+      <span class="again" data-failed-run><RunNow {item} /></span>
+      {#if full && canControl && (attempts != null || flag.retries_paused)}
+        <button
+          class="reviewed"
+          data-pause-retries={flag.retries_paused ? null : ''}
+          data-resume-retries={flag.retries_paused ? '' : null}
+          title={flag.retries_paused
+            ? 'Resume automatic retries for this failed run'
+            : 'Pause automatic retries until you resume them or press Run now'}
+          onclick={(e) => {
+            e.stopPropagation();
+            void board.setRetriesPaused(item.id, !flag.retries_paused);
+          }}>{flag.retries_paused ? 'Resume retries' : 'Pause retries'}</button
+        >
+      {/if}
+    </span>
   {/if}
   {#if pct != null}
     <span class="bar" aria-hidden="true"><span style:width="{pct}%"></span></span>
@@ -248,6 +306,15 @@
   }
   .reviewed:hover {
     background: color-mix(in srgb, var(--tone) 30%, transparent);
+  }
+  .ab-actions {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .ab-actions .reviewed {
+    margin-top: 0;
   }
   .note {
     color: var(--muted);

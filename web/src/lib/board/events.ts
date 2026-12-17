@@ -1,5 +1,10 @@
 import type { SlateEvent } from '../types';
 
+/** Max wait for the initial `ready` frame once an EventSource opens (half-open connect guard). */
+export const STREAM_READY_TIMEOUT_MS = 15_000;
+/** Max silence without a `heartbeat` or event before tearing down a half-open stream (3x 15 s). */
+export const STREAM_STALL_MS = 45_000;
+
 export function changesReference(ev: SlateEvent): boolean {
   return ev.type === 'list.updated' && ev.field === 'reference';
 }
@@ -28,6 +33,7 @@ export const EVENT_TYPES = [
   'comment.edited',
   'comment.deleted',
   'comment.assigned',
+  'comment.answered',
   'comment.resolved',
   'comment.seen',
   'comment.reacted',
@@ -130,6 +136,9 @@ export const EVENT_TYPES = [
   'item.work_finished',
   'item.run_requested',
   'item.run_failed',
+  'item.retries_paused',
+  'item.retries_resumed',
+  'item.late_result_retained',
   'item.stalled',
   'item.stop_requested',
   'item.approval_decided',

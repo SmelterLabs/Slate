@@ -121,6 +121,18 @@ class TaskWindow {
     }
   }
 
+  /** Record per-question answers keyed by question id; unanswered questions remain open. */
+  async answerQuestions(id: string, answers: Record<string, string>): Promise<boolean> {
+    if (!id || id in this.answering) return false;
+    this.answering = { ...this.answering, [id]: '__multi__' };
+    try {
+      return (await this.#write(() => post<Comment>(`/comments/${id}/answer`, { answers }))) !== null;
+    } finally {
+      const { [id]: _, ...rest } = this.answering;
+      this.answering = rest;
+    }
+  }
+
   /** Close an Ask (its assignee, its author or an admin). */
   async resolveComment(id: string): Promise<boolean> {
     return (await this.#write(() => post<Comment>(`/comments/${id}/resolve`))) !== null;

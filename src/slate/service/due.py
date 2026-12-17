@@ -268,14 +268,45 @@ def emit_due_events(session: Session, *, now: datetime) -> int:
             if not todo:
                 continue
         actor = actor or system_actor(session)
-        nudge = nudge_fields(session, run.after["for"]) if run else {}
+        committed_stages: list[Any] = []
         with apply_change(session, actor) as cx:
-            session.refresh(item)
-            if item.parked_until is not None or not on_work_list(session, item.id):
+            fresh = session.get(Item, item.id, populate_existing=True)
+            if (
+                fresh is None
+                or fresh.archived_at is not None
+                or fresh.parked_until is not None
+                or fresh.due_at is None
+                or not on_work_list(session, fresh.id)
+            ):
                 continue
+            if fresh.status_id is not None:
+                st = session.get(Status, fresh.status_id)
+                if st is not None and st.kind in (StatusKind.done, StatusKind.cancelled):
+                    continue
+            # Revalidate every due decision against the fresh row under the write lock.
+            todo = pending_stages(
+                fresh.due_at,
+                fresh.last_due_event,
+                now,
+                agent_assignees(session, fresh.id),
+                fresh.due_date_only,
+            )
+            if not todo:
+                continue
+            if today_svc.is_stale(fresh, now=now) and _has_person_assignee(session, fresh.id):
+                todo = [s for s in todo if s.type not in _DUE_ALERT_TYPES]
+                if not todo:
+                    continue
+            run = next((s for s in todo if s.key == "run"), None)
+            if run and _skip_due_run(fresh, run, now):
+                todo = [s for s in todo if s is not run]
+                run = None
+                if not todo:
+                    continue
+            nudge = nudge_fields(session, run.after["for"]) if run else {}
             session.execute(
                 update(Item)
-                .where(Item.id == item.id)
+                .where(Item.id == fresh.id)
                 .values(last_due_event=todo[-1].key, updated_at=Item.updated_at)
                 .execution_options(synchronize_session=False)
             )
@@ -283,16 +314,19 @@ def emit_due_events(session: Session, *, now: datetime) -> int:
                 if stage.key == "run":
                     # The same event as Run now, so one path wakes the agent (service/work.py).
                     after = {**stage.after, **nudge}
-                    cx.record(stage.type, item_id=item.id, field="run_requested_at", after=after)
+                    cx.record(stage.type, item_id=fresh.id, field="run_requested_at", after=after)
                 else:
                     after = stage.after
                     if stage.key in ("due", "overdue") and not session.scalar(
                         select(Account.id)
                         .join(ItemAssignee, ItemAssignee.account_id == Account.id)
-                        .where(ItemAssignee.item_id == item.id, Account.kind == AccountKind.person)
+                        .where(
+                            ItemAssignee.item_id == fresh.id,
+                            Account.kind == AccountKind.person,
+                        )
                         .limit(1)
                     ):
-                        creator = session.get(Account, item.created_by)
+                        creator = session.get(Account, fresh.created_by)
                         recipient = (
                             creator.id
                             if creator and creator.kind == AccountKind.person
@@ -302,16 +336,18 @@ def emit_due_events(session: Session, *, now: datetime) -> int:
                         )
                         if recipient:
                             after = {**after, "notify": [recipient]}
-                    cx.record(stage.type, item_id=item.id, field="due_at", after=after)
-        set_committed_value(item, "last_due_event", todo[-1].key)
-        emitted += len(todo)
+                    cx.record(stage.type, item_id=fresh.id, field="due_at", after=after)
+            committed_stages = todo
+        if committed_stages:
+            set_committed_value(item, "last_due_event", committed_stages[-1].key)
+            emitted += len(committed_stages)
     return emitted
 
 
 def retry_failed_runs(session: Session, *, now: datetime) -> int:
     """Ask the agent of each failed run whose retry time has come to run the card again (module
     docstring). Returns how many were asked."""
-    from slate.service.work import RETRY_AFTER, SLOW_RETRY, nudge_fields
+    from slate.service.work import nudge_fields, retry_info
 
     failed = session.scalars(
         select(Item)
@@ -328,24 +364,18 @@ def retry_failed_runs(session: Session, *, now: datetime) -> int:
             or_(Status.id.is_(None), Status.kind.not_in([StatusKind.done, StatusKind.cancelled])),
         )
     ).all()
+    info_by_id = retry_info(session, failed)
     actor: Actor | None = None
     asked = 0
     for item in failed:
-        last = session.scalar(
-            select(Event.after_json)
-            .where(
-                Event.item_id == item.id,
-                Event.actor_id == item.agent_state_by,
-                Event.type == "item.work_finished",
-            )
-            .order_by(Event.id.desc())
-            .limit(1)
-        )
-        failures = (last or {}).get("failures") if (last or {}).get("outcome") == "failed" else 0
-        if not isinstance(failures, int) or failures < 1:
-            continue  # a failed badge no finish set: Run now starts it over
-        wait = RETRY_AFTER[failures - 1] if failures <= len(RETRY_AFTER) else SLOW_RETRY
-        if item.agent_state_at + wait > now:
+        info = info_by_id.get(item.id)
+        if (
+            info is None
+            or info["retries_paused"]
+            or info["attempts"] < 1
+            or info["next_retry_at"] is None
+            or info["next_retry_at"] > now
+        ):
             continue
         agent = item.agent_state_by
         actor = actor or system_actor(session)
@@ -353,6 +383,9 @@ def retry_failed_runs(session: Session, *, now: datetime) -> int:
         with apply_change(session, actor) as cx:
             session.refresh(item)
             if item.parked_until is not None or not on_work_list(session, item.id):
+                continue
+            fresh_info = retry_info(session, [item]).get(item.id)
+            if fresh_info is None or fresh_info["retries_paused"]:
                 continue
             before = item.run_requested_at
             item.run_requested_at = now

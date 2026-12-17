@@ -299,6 +299,43 @@ def escalate(session: Session, now: datetime) -> int:
     return sent
 
 
+def collect_event(
+    session: Session, ev: Event, *, now: datetime | None = None
+) -> list[AttentionAlert]:
+    """Collect `AttentionAlert` rows for one event (used when replaying a quarantined event)."""
+    from slate.service import inbox
+
+    accounts = {
+        a.id: a
+        for a in session.scalars(
+            select(Account).where(
+                Account.disabled_at.is_(None),
+                Account.handle != SYSTEM_HANDLE,
+            )
+        )
+    }
+    gates = {a: access.EventGate(a) for a in accounts}
+    for gate in gates.values():
+        gate.load(session)
+    follows = {a: inbox.follows(session, a) for a in accounts}
+    rows: list[AttentionAlert] = []
+    for aid, account in accounts.items():
+        why = inbox.reason_for(ev, account, follows[aid])
+        if (
+            not why
+            or not event_level(session, ev, why)
+            or gates[aid].project(session, event_payload(ev)) is None
+        ):
+            continue
+        if why in inbox.FOLLOW_REASONS and inbox.waiting_covers(
+            ev, why, inbox.waits(session, aid, [ev.item_id or ""])
+        ):
+            continue
+        if session.get(AttentionAlert, (aid, ev.id)) is None:
+            rows.append(AttentionAlert(account_id=aid, event_id=ev.id, source_at=ev.at))
+    return rows
+
+
 def release(session: Session, now: datetime) -> None:
     """Collect new account entries and release the eligible ones once for all channels."""
     from slate.service import inbox

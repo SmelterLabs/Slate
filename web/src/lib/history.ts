@@ -134,6 +134,12 @@ export function verb(ev: SlateEvent, ctx: HistoryContext): string {
       const tries = Number(gave.failures ?? 0);
       return `could not run${tries > 1 ? ` after ${tries} tries` : ''}${why(gave.note)}`;
     }
+    case 'item.retries_paused':
+      return 'paused automatic retries';
+    case 'item.retries_resumed':
+      return 'resumed automatic retries';
+    case 'item.late_result_retained':
+      return 'retained a late result for review';
     case 'item.stalled':
       return 'stopped without finishing';
     case 'item.work_started':
@@ -156,6 +162,8 @@ export function verb(ev: SlateEvent, ctx: HistoryContext): string {
       const to = obj(ev.after).assignee_id;
       return to ? `asked ${ctx.name(to) ?? 'someone'}` : 'took an Ask off a comment';
     }
+    case 'comment.answered':
+      return 'answered part of an Ask';
     case 'comment.resolved': {
       const how = obj(ev.after) as { reason?: string; ask?: unknown };
       if (how.reason === 'answered') return 'answered an Ask';
@@ -374,6 +382,9 @@ const EVENT_TYPE_LABELS: Record<string, string> = {
   'item.work_finished': 'finished runs',
   'item.run_requested': 'run requests',
   'item.run_failed': 'failed runs',
+  'item.retries_paused': 'paused retries',
+  'item.retries_resumed': 'resumed retries',
+  'item.late_result_retained': 'retained late results',
   'item.stalled': 'stalled runs',
   'item.stop_requested': 'stop requests',
   'item.approval_decided': 'command approvals',
@@ -388,6 +399,7 @@ const EVENT_TYPE_LABELS: Record<string, string> = {
   'item.reminder': 'reminders sent',
   'item.unparked': 'unparked tasks',
   'comment.assigned': 'questions asked',
+  'comment.answered': 'questions answered',
   'comment.resolved': 'questions resolved',
   'comment.deleted': 'deleted comments',
   'comment.seen': 'comments read',

@@ -144,6 +144,12 @@
   });
   const liveLines = $derived(workingBy ? (liveActivity.lines[item.id] ?? []) : []);
   const liveApproval = $derived(workingBy ? (liveActivity.approvals[item.id] ?? null) : null);
+  const connectionLost = $derived(item.agent?.reconciliation_required ? item.agent : null);
+  const canConfirmStopped = $derived(
+    !!connectionLost &&
+      board.me?.account.kind === 'person' &&
+      canStopRun(board.me, item.list_id, board.accounts[connectionLost.by]),
+  );
   // Who the Ask picker starts on (the card's agent, else the one you asked last).
   const askDefault = $derived(defaultAsk(item, allComments, board.pickable, lastAsk(), board.projectAgents(item.list_id)));
 
@@ -557,7 +563,31 @@
     {:else}
       <p class="empty muted">No {task.filter === 'comments' ? 'comments' : 'activity'} yet.</p>
     {/each}
-    {#if pending && unpicked && task.filter !== 'events'}
+    {#if connectionLost && task.filter !== 'events'}
+      <div
+        class="typing unpicked"
+        role="status"
+        aria-live="polite"
+        data-agent-pending="lost"
+        title={connectionLost.note ?? 'Connection lost — confirm the run stopped before retrying.'}
+      >
+        <div class="typing-head">
+          <span>
+            <strong>{board.accountName(connectionLost.by) ?? 'The agent'}</strong> · Connection lost
+          </span>
+          {#if canConfirmStopped}
+            <button
+              class="stop"
+              data-confirm-stopped
+              title="Confirm {board.accountName(connectionLost.by) ?? 'the agent'} stopped so the card can run again"
+              onclick={() => void task.clearAgentFlag(item.id)}
+            >
+              Confirm stopped
+            </button>
+          {/if}
+        </div>
+      </div>
+    {:else if pending && unpicked && task.filter !== 'events'}
       <div class="typing unpicked" role="status" aria-live="polite" data-agent-pending="unpicked"
         title="No run has started for this Ask. The agent may have no runner connected; open Agents to check, or assign the card to an agent that runs.">
         <span>
@@ -568,16 +598,24 @@
     {:else if pending && task.filter !== 'events'}
       <div class="typing" class:has-lines={liveLines.length > 0 || !!liveApproval} data-agent-pending={pending.picked ? 'working' : 'sent'}>
         <div class="typing-head" role="status" aria-live="polite">
-          <span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>
+          {#if pending.picked}
+            <span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>
+          {/if}
           <span>
             <strong>{board.accountName(pending.id) ?? 'The agent'}</strong>
-            {stopping ? 'is stopping…' : liveApproval && !liveApproval.decided ? 'is waiting for approval…' : 'is typing…'}
+            · {pending.picked
+              ? stopping
+                ? 'Stop requested'
+                : liveApproval && !liveApproval.decided
+                  ? 'Waiting for approval'
+                  : 'Working'
+              : 'Sent'}
           </span>
           {#if canStop}
             <button class="stop" data-stop-run disabled={stopping}
-              title={stopping ? 'Stop was sent; waiting for the agent to end its run' : 'Stop what the agent is doing on this task'}
+              title={stopping ? 'Stop was sent; waiting for verified stop confirmation' : 'Stop what the agent is doing on this task'}
               onclick={stop}>
-              <span class="stop-square" aria-hidden="true"></span>{stopping ? 'Stopping' : 'Stop'}
+              <span class="stop-square" aria-hidden="true"></span>{stopping ? 'Stop requested' : 'Stop'}
             </button>
           {/if}
         </div>

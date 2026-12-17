@@ -119,34 +119,36 @@ def upload(
     """Upload a file to a channel, to send with a message (`chat.post(file_ids=[...])`)."""
     from slate.service import chat  # noqa: PLC0415 (chat reads this module)
 
-    ch = chat.writable(session, key)
     name, ctype = attachments.clean(filename, data, content_type)
-    stale = list(
-        session.scalars(
-            select(MessageFile).where(
-                MessageFile.uploaded_by == actor.account_id,
-                MessageFile.message_id.is_(None),
-                MessageFile.created_at < utcnow() - UNSENT_KEEP,
+    with apply_change(session, actor) as cx:
+        ch = chat.writable(session, key)
+        stale = list(
+            session.scalars(
+                select(MessageFile).where(
+                    MessageFile.uploaded_by == actor.account_id,
+                    MessageFile.message_id.is_(None),
+                    MessageFile.created_at < utcnow() - UNSENT_KEEP,
+                )
             )
         )
-    )
-    gone = {old.id for old in stale}
-    count, size = session.execute(
-        select(func.count(), func.coalesce(func.sum(MessageFile.size), 0)).where(
-            MessageFile.uploaded_by == actor.account_id,
-            MessageFile.message_id.is_(None),
-            MessageFile.id.not_in(gone),
-        )
-    ).one()
-    if count >= MAX_UNSENT_FILES or size + len(data) > MAX_UNSENT_BYTES:
-        raise Invalid(
-            f"you have {count} unsent uploads; send or take back some first (at most "
-            f"{MAX_UNSENT_FILES} files and {MAX_UNSENT_BYTES // 2**20} MB wait to be sent)"
-        )
-    attachments.check_storage(session, actor.account_id, len(data))
-    with apply_change(session, actor) as cx:
+        gone = {old.id for old in stale}
+        count, size = session.execute(
+            select(func.count(), func.coalesce(func.sum(MessageFile.size), 0)).where(
+                MessageFile.uploaded_by == actor.account_id,
+                MessageFile.message_id.is_(None),
+                MessageFile.id.not_in(gone),
+            )
+        ).one()
+        if count >= MAX_UNSENT_FILES or size + len(data) > MAX_UNSENT_BYTES:
+            raise Invalid(
+                f"you have {count} unsent uploads; send or take back some first (at most "
+                f"{MAX_UNSENT_FILES} files and {MAX_UNSENT_BYTES // 2**20} MB wait to be sent)"
+            )
         for old in stale:
             _discard(cx, old)
+        if stale:
+            session.flush()
+        attachments.check_storage(session, actor.account_id, len(data))
         f = MessageFile(
             id=new_id(),
             channel=ch.key,

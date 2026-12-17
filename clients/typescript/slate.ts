@@ -49,11 +49,28 @@ export type ReportOptions = AskOptions & {
   status?: string;
 };
 export type Lease = { run_id: string | null; item_id: string; account_id: string; claimed_at: string; until: string };
+export type Attempt = {
+  kind: 'task' | 'chat' | 'doc';
+  key: string;
+  state: 'working' | 'expired';
+  run_digest: string | null;
+  item_id: string | null;
+  channel: string | null;
+  doc_id: string | null;
+  thread_id: string | null;
+  claimed_at: string | null;
+  until: string | null;
+  reconciliation_required: boolean;
+};
+export type StopSignal = { by: string | null; by_id?: string; at: string };
+export type SteeringMessage = { id: string; body_md?: string; [key: string]: unknown };
 export type NextOptions = {
-  kinds?: ('task' | 'chat')[];
+  kinds?: ('task' | 'chat' | 'doc')[];
   run_id?: string;
+  claim_id?: string;
   item_id?: string;
   channel?: string;
+  doc_id?: string;
   thread_id?: string;
   wait?: number;
   lease_seconds?: number;
@@ -89,8 +106,10 @@ export type FinishOptions = AskOptions & {
   reply?: string;
   /** The session this work ran in, in your runtime: `{ ref, url? }`. */
   thread?: { ref: string; url?: string };
+  /** Mid-run steering message ids read before finishing. */
+  seen?: string[];
 };
-export type StreamMessage = { event: 'news' | 'work'; id: string; data: Record<string, unknown> };
+export type StreamMessage = { event: 'news' | 'work' | 'control'; id: string | null; data: Record<string, unknown> };
 export type BatchOp = { tool: string; action?: string; params?: Record<string, unknown>; ref?: string };
 type Params = Record<string, string | number | boolean | string[] | null | undefined>;
 
@@ -261,7 +280,8 @@ export class Slate {
   /** Ready for review. `status` is the one line the reviewer reads: what to check, 1 to 140
    * characters. Left out, the note's first line is used. */
   review(id: string, note: string, status?: string) {
-    return this.report(id, 'review', note, { status: status ?? (note.trim().split('\n')[0] ?? '').slice(0, 140) });
+    const line = (status ?? (note.trim().split('\n')[0] ?? '')).trim().slice(0, 140);
+    return this.report(id, 'review', note, line ? { status: line } : {});
   }
   /** Clear your badge and move the item to its list's done status. */
   done(id: string, note?: string, opts: ReportOptions = {}) {
@@ -278,7 +298,7 @@ export class Slate {
    * `messages` (Asks sent to you since the take: read them, then pass their ids as `seen`) and
    * `stop` (someone asked this run to stop). */
   heartbeat(id: string, opts: { run_id?: string; lease_seconds?: number; note?: string; progress?: number; seen?: string[] } = {}) {
-    return this.post<Lease & { stop?: { by: string | null; at: string } | null; messages?: Record<string, unknown>[] }>(`/work/${encodeURIComponent(id)}/heartbeat`, opts);
+    return this.post<Lease & { stop?: StopSignal | null; messages?: SteeringMessage[] }>(`/work/${encodeURIComponent(id)}/heartbeat`, opts);
   }
   /** Report back (outcome, note as a comment, hand_to...). Take more work with a separate next(). */
   finish(id: string, outcome: Outcome = 'done', note?: string, opts: FinishOptions = {}) {
@@ -291,6 +311,10 @@ export class Slate {
   /** The tasks you hold now, with their leases. */
   held() {
     return this.get<Lease[]>('/work');
+  }
+  /** Every active or quarantined attempt you hold across tasks, chat turns and doc turns. */
+  attempts() {
+    return this.get<Attempt[]>('/work/attempts');
   }
 
   // --- batch and events -----------------------------------------------------------------
@@ -307,12 +331,18 @@ export class Slate {
     });
   }
 
-  /** Live events from the SSE stream, replaying everything after `since` first. */
+  /**
+   * Live events from the SSE stream, replaying everything after `since` first. Requests
+   * `controls=true` and skips `ready`/`heartbeat` control frames so callers receive only events.
+   */
   async *stream(since?: string, filters: Params = {}, signal?: AbortSignal): AsyncGenerator<SlateEvent> {
-    const res = await this.#fetch(this.api + '/events/stream' + query({ since, ...filters }), {
-      headers: { ...this.#headers, Accept: 'text/event-stream' },
-      signal,
-    });
+    const res = await this.#fetch(
+      this.api + '/events/stream' + query({ controls: true, since, ...filters }),
+      {
+        headers: { ...this.#headers, Accept: 'text/event-stream' },
+        signal,
+      },
+    );
     if (!res.ok || !res.body) throw new SlateError(res.status, await detail(res));
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let buf = '';
@@ -324,8 +354,11 @@ export class Slate {
       while ((end = buf.indexOf('\n\n')) >= 0) {
         const block = buf.slice(0, end);
         buf = buf.slice(end + 2);
-        const data = block
-          .split('\n')
+        const lines = block.split('\n');
+        const eventLine = lines.find((l) => l.startsWith('event:'));
+        const eventName = eventLine ? eventLine.slice(6).trim() : '';
+        if (eventName === 'ready' || eventName === 'heartbeat') continue;
+        const data = lines
           .filter((l) => l.startsWith('data:'))
           .map((l) => l.slice(5).trim());
         if (data.length) yield JSON.parse(data.join('\n')) as SlateEvent;
@@ -339,10 +372,13 @@ export class Slate {
    * reconnect with the last message's `id`.
    */
   async *agentStream(since?: string, opts: { pool?: boolean; signal?: AbortSignal } = {}): AsyncGenerator<StreamMessage> {
-    const res = await this.#fetch(this.api + '/checkin/stream' + query({ since, pool: opts.pool }), {
-      headers: { ...this.#headers, Accept: 'text/event-stream' },
-      signal: opts.signal,
-    });
+    const res = await this.#fetch(
+      this.api + '/checkin/stream' + query({ controls: true, since, pool: opts.pool }),
+      {
+        headers: { ...this.#headers, Accept: 'text/event-stream' },
+        signal: opts.signal,
+      },
+    );
     if (!res.ok || !res.body) throw new SlateError(res.status, await detail(res));
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let buf = '';
@@ -361,7 +397,7 @@ export class Slate {
           const key = at < 0 ? line : line.slice(0, at);
           fields[key] = (fields[key] ?? '') + (at < 0 ? '' : line.slice(at + 1).replace(/^ /, ''));
         }
-        if (fields.data) {
+        if (fields.data && fields.event !== 'ready' && fields.event !== 'heartbeat') {
           yield { event: fields.event as StreamMessage['event'], id: fields.id, data: JSON.parse(fields.data) };
         }
       }
@@ -378,16 +414,38 @@ export class Slate {
    * up to `wait` seconds. `once` stops when no task is free. Stop the loop with `signal`.
    */
   async workForever(
-    handle: (task: Task & { item: Item; signal: AbortSignal }) => Promise<string | void> | string | void,
-    opts: NextOptions & { once?: boolean; signal?: AbortSignal } = {},
+    handle: (
+      task: Task & {
+        item: Item;
+        signal: AbortSignal;
+        stop: StopSignal | null;
+        messages: SteeringMessage[];
+        markSeen: (commentId: string) => void;
+      },
+    ) => Promise<string | void> | string | void,
+    opts: NextOptions & {
+      once?: boolean;
+      signal?: AbortSignal;
+      heartbeatMs?: number;
+      onMessage?: (message: SteeringMessage) => Promise<void> | void;
+    } = {},
   ): Promise<void> {
-    const { once, signal, ...rest } = opts;
+    const { once, signal, heartbeatMs, onMessage, ...rest } = opts;
     const nextOpts: NextOptions = { wait: 30, lease_seconds: 900, kinds: ['task'], ...rest };
-    let task: Task | null = await this.next(nextOpts);
+    const claim = async (): Promise<Task | null> => {
+      const claim_id = globalThis.crypto?.randomUUID?.() ?? `claim-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      try {
+        return await this.next({ ...nextOpts, claim_id });
+      } catch (err) {
+        if (err instanceof SlateError) throw err;
+        return await this.next({ ...nextOpts, claim_id });
+      }
+    };
+    let task: Task | null = await claim();
     while (!signal?.aborted) {
       if (!task?.item) {
         if (once) return;
-        task = await this.next(nextOpts);
+        task = await claim();
         continue;
       }
       const id: string = task.item.id;
@@ -396,19 +454,82 @@ export class Slate {
       const control = new AbortController();
       let lost: unknown;
       let pending: Promise<unknown> | undefined;
+      let stoppedBy: StopSignal | null = null;
+      const stopReason = new DOMException('Stop requested', 'AbortError');
+      const messages: SteeringMessage[] = [];
+      const delivered = new Set<string>();
+      const seenIds: string[] = [];
+      let unconfirmedSeen: string[] = [];
+      const markSeen = (commentId: string) => {
+        if (!commentId || seenIds.includes(commentId)) return;
+        seenIds.push(commentId);
+        unconfirmedSeen.push(commentId);
+      };
+      const liveTask = {
+        ...task,
+        item: task.item,
+        signal: control.signal,
+        stop: null as StopSignal | null,
+        messages,
+        markSeen,
+      };
+      const applyControl = async (hb: { stop?: StopSignal | null; messages?: SteeringMessage[] }) => {
+        const fresh: SteeringMessage[] = [];
+        for (const msg of hb.messages ?? []) {
+          if (msg?.id && !delivered.has(msg.id)) {
+            delivered.add(msg.id);
+            messages.push(msg);
+            fresh.push(msg);
+          }
+        }
+        if (hb.stop && !stoppedBy) {
+          stoppedBy = hb.stop;
+          liveTask.stop = hb.stop;
+          control.abort(stopReason);
+        }
+        if (onMessage) {
+          for (const msg of fresh) {
+            await onMessage(msg);
+            markSeen(msg.id);
+          }
+        }
+      };
+      const beatOnce = async () => {
+        const toAck = [...unconfirmedSeen];
+        const hb = await this.heartbeat(id, {
+          run_id,
+          lease_seconds: nextOpts.lease_seconds,
+          ...(toAck.length ? { seen: toAck } : {}),
+        });
+        if (toAck.length) {
+          const ackSet = new Set(toAck);
+          unconfirmedSeen = unconfirmedSeen.filter((sid) => !ackSet.has(sid));
+        }
+        await applyControl(hb);
+      };
       const abort = () => control.abort(signal?.reason);
-      signal?.addEventListener('abort', abort, {once: true});
+      signal?.addEventListener('abort', abort, { once: true });
+      const intervalMs = heartbeatMs ?? (nextOpts.lease_seconds! * 1000) / 3;
       const beat = setInterval(() => {
-        if (pending || control.signal.aborted) return;
-        pending = this.heartbeat(id, { run_id, lease_seconds: nextOpts.lease_seconds })
-          .catch(e => { lost = e; control.abort(e); })
-          .finally(() => { pending = undefined; });
-      }, (nextOpts.lease_seconds! * 1000) / 3);
+        if (pending || (control.signal.aborted && !stoppedBy)) return;
+        pending = beatOnce()
+          .catch((e) => {
+            lost = e;
+            control.abort(e);
+          })
+          .finally(() => {
+            pending = undefined;
+          });
+      }, intervalMs);
       let outcome: Outcome = 'done';
       let note: string | undefined;
+      let caught: unknown;
+      let didThrow = false;
       try {
-        note = (await handle({...task, item: task.item, signal: control.signal})) || undefined;
+        note = (await handle(liveTask)) || undefined;
       } catch (e) {
+        caught = e;
+        didThrow = true;
         outcome = 'failed';
         note = `Failed: ${e instanceof Error ? e.message : String(e)}`.slice(0, 4000);
       } finally {
@@ -417,29 +538,72 @@ export class Slate {
         signal?.removeEventListener('abort', abort);
       }
       if (lost) throw lost;
-      if (control.signal.aborted) throw control.signal.reason;
-      await this.heartbeat(id, {run_id, lease_seconds: nextOpts.lease_seconds});
-      await this.finish(id, outcome, note, {run_id});
-      task = await this.next(nextOpts);
+      if (signal?.aborted) throw signal.reason;
+      await beatOnce();
+      const stoppedCooperatively =
+        stoppedBy !== null &&
+        (!didThrow || caught === stopReason || (caught instanceof Error && caught.name === 'AbortError'));
+      if (stoppedCooperatively && stoppedBy) {
+        const who = (stoppedBy as StopSignal).by;
+        const reply =
+          (!didThrow && note?.trim()) ||
+          `${who ? `Stopped at @${who}'s request` : 'Stopped on request'} before it finished.`;
+        await this.finish(id, 'answered', undefined, {
+          run_id,
+          reply: reply.slice(0, 4000),
+          ...(seenIds.length ? { seen: seenIds } : {}),
+        });
+      } else {
+        await this.finish(id, outcome, note, {
+          run_id,
+          ...(seenIds.length && outcome !== 'failed' ? { seen: seenIds } : {}),
+        });
+      }
+      task = await claim();
     }
   }
 
   /**
    * The older item-shaped loop, now `workForever` underneath: takes each task with
    * `POST /work/next` (long-polling up to `intervalMs`, at most 60 s) and calls `handle(item)`.
-   * When it resolves (optionally to a result comment) the task is finished done; if it throws,
-   * it is finished failed with the error and nobody is waited on. `onNews` gets the check-in
-   * news before each task. `once` does a single pass. Stop the loop with `signal`.
    */
   async runForever(
-    handle: (item: Item) => Promise<string | void> | string | void,
-    opts: { intervalMs?: number; once?: boolean; onNews?: (n: News) => void; signal?: AbortSignal } = {},
+    handle: (
+      item: Item & {
+        signal?: AbortSignal;
+        stop?: StopSignal | null;
+        messages?: SteeringMessage[];
+        markSeen?: (commentId: string) => void;
+      },
+    ) => Promise<string | void> | string | void,
+    opts: {
+      intervalMs?: number;
+      heartbeatMs?: number;
+      once?: boolean;
+      onNews?: (n: News) => void;
+      onMessage?: (message: SteeringMessage) => Promise<void> | void;
+      signal?: AbortSignal;
+    } = {},
   ): Promise<void> {
-    await this.workForever(async task => {
-      if (opts.onNews) (await this.checkin()).news.forEach(opts.onNews);
-      return handle({...task.item, signal: task.signal});
-    }, {once: opts.once, signal: opts.signal,
-        wait: opts.once ? 0 : Math.min(60, Math.max(0, Math.floor((opts.intervalMs ?? 30000) / 1000)))});
+    await this.workForever(
+      async (task) => {
+        if (opts.onNews) (await this.checkin()).news.forEach(opts.onNews);
+        return handle({
+          ...task.item,
+          signal: task.signal,
+          stop: task.stop,
+          messages: task.messages,
+          markSeen: task.markSeen,
+        });
+      },
+      {
+        once: opts.once,
+        signal: opts.signal,
+        heartbeatMs: opts.heartbeatMs,
+        onMessage: opts.onMessage,
+        wait: opts.once ? 0 : Math.min(60, Math.max(0, Math.floor((opts.intervalMs ?? 30000) / 1000))),
+      },
+    );
   }
 }
 

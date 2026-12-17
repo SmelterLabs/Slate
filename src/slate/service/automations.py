@@ -55,6 +55,7 @@ from slate.ids import new_id
 from slate.models import (
     Account,
     Automation,
+    AutomationActionReceipt,
     AutomationRun,
     EngineCursor,
     Event,
@@ -64,6 +65,7 @@ from slate.models import (
     Section,
     Status,
     StatusKind,
+    WebhookOutbox,
     utcnow,
 )
 from slate.service import access, cursors, reports
@@ -881,6 +883,145 @@ def _do(
     raise Invalid(f"unknown action {kind}")
 
 
+_AMBIGUOUS_ERRORS = (
+    httpx.ReadTimeout,
+    httpx.WriteTimeout,
+    httpx.RemoteProtocolError,
+    httpx.ReadError,
+    httpx.WriteError,
+)
+_AMBIGUOUS_PREFIXES = (
+    "ReadTimeout:",
+    "WriteTimeout:",
+    "RemoteProtocolError:",
+    "ReadError:",
+    "WriteError:",
+)
+
+
+def _is_ambiguous_exc(exc: Exception) -> bool:
+    if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
+        return False
+    return isinstance(exc, _AMBIGUOUS_ERRORS)
+
+
+def _idempotency_key(rule_id: str, event_id: str | None, action_index: int) -> str:
+    if event_id is not None:
+        return f"auto:{rule_id}:{event_id}:{action_index}"
+    return f"manual:{rule_id}:{new_id()}:{action_index}"
+
+
+def _get_receipt(
+    session: Session, automation_id: str, event_id: str, action_index: int
+) -> AutomationActionReceipt | None:
+    return session.scalar(
+        select(AutomationActionReceipt).where(
+            AutomationActionReceipt.automation_id == automation_id,
+            AutomationActionReceipt.event_id == event_id,
+            AutomationActionReceipt.action_index == action_index,
+        )
+    )
+
+
+def _deliver_outbox(
+    session: Session,
+    outbox: WebhookOutbox,
+    secret: str,
+    sender: Sender,
+    *,
+    receipt: AutomationActionReceipt | None = None,
+) -> tuple[bool, bool, str]:
+    """Deliver one `pending` webhook outbox row outside any write lock.
+
+    Never replays a row that is already `sent`, `failed`, or `uncertain`. Ambiguous transport
+    failures mark the row `uncertain` so operators see it instead of blindly replaying.
+    """
+    if outbox.state != "pending":
+        return (
+            outbox.state == "sent",
+            outbox.state == "uncertain",
+            outbox.last_error or outbox.state,
+        )
+    ok = False
+    uncertain = False
+    detail = ""
+    if sender is send:
+        ok, uncertain, detail = _send_classified(
+            outbox.url, outbox.payload_json, secret, idempotency_key=outbox.idempotency_key
+        )
+    else:
+        try:
+            ok, detail = sender(outbox.url, outbox.payload_json, secret)
+            if not ok and detail.startswith(_AMBIGUOUS_PREFIXES):
+                uncertain = True
+        except Exception as exc:  # noqa: BLE001
+            uncertain = _is_ambiguous_exc(exc)
+            detail = f"{type(exc).__name__}: {exc}"[:300]
+
+    now = utcnow()
+    outbox.attempts = (outbox.attempts or 0) + 1
+    outbox.updated_at = now
+    if ok:
+        outbox.state = "sent"
+        outbox.delivered_at = now
+        outbox.last_error = None
+    elif uncertain:
+        outbox.state = "uncertain"
+        outbox.last_error = f"uncertain delivery ({detail})"[:500]
+        detail = outbox.last_error
+    else:
+        outbox.state = "failed"
+        outbox.last_error = detail[:500]
+
+    if receipt is not None:
+        receipt.status = "ok" if ok else ("uncertain" if uncertain else "failed")
+        receipt.detail = detail[:500]
+        receipt.at = now
+    session.commit()
+    return ok, uncertain, detail
+
+
+def drain_webhook_outbox(session: Session, *, sender: Sender) -> int:
+    """Deliver any `pending` webhook outbox rows left by an interrupted run. Never replays
+    `uncertain` or terminal rows."""
+    pending = list(
+        session.scalars(
+            select(WebhookOutbox)
+            .where(WebhookOutbox.state == "pending")
+            .order_by(WebhookOutbox.created_at)
+            .limit(100)
+        )
+    )
+    delivered = 0
+    for row in pending:
+        rule = session.get(Automation, row.automation_id)
+        if rule is None:
+            row.state = "failed"
+            row.last_error = "automation rule was deleted"
+            row.updated_at = utcnow()
+            session.commit()
+            continue
+        receipt = (
+            _get_receipt(session, row.automation_id, row.event_id, row.action_index)
+            if row.event_id
+            else None
+        )
+        try:
+            secret = signing_secret(rule)
+        except ServiceError as exc:
+            row.state = "failed"
+            row.last_error = str(exc)[:500]
+            row.updated_at = utcnow()
+            if receipt is not None:
+                receipt.status = "failed"
+                receipt.detail = row.last_error
+            session.commit()
+            continue
+        _deliver_outbox(session, row, secret, sender, receipt=receipt)
+        delivered += 1
+    return delivered
+
+
 def run_rule(
     session: Session,
     rule: Automation,
@@ -891,7 +1032,9 @@ def run_rule(
     send: Sender | None = None,
     caller_rights: bool = False,
 ) -> AutomationRun:
-    """Run every action of `rule` on `item` and log the run. Each action is its own change.
+    """Run every action of `rule` on `item` and log the run. Each local action commits its side
+    effects and its `(rule, event, action_index)` receipt atomically; external webhooks are
+    enqueued in `webhook_outbox` with a stable idempotency key before delivery.
 
     Background runs act with the rule's author's rights as they are now, not as they were when
     it was saved: a disabled author, or one who can no longer see the task (a removed share, a
@@ -924,38 +1067,147 @@ def run_rule(
                 if caller_rights
                 else "the rule's author can no longer see this task"
             )
-        for action in rule.actions_json or []:
+        for idx, action in enumerate(rule.actions_json or []):
             kind = action["type"]
             if refusal is not None:
                 results.append({"action": kind, "ok": False, "detail": refusal})
                 continue
+
+            existing_receipt = (
+                _get_receipt(session, rule.id, event.id, idx) if event is not None else None
+            )
+            if existing_receipt is not None and existing_receipt.status != "queued":
+                entry: dict[str, Any] = {
+                    "action": kind,
+                    "ok": existing_receipt.status == "ok",
+                    "detail": existing_receipt.detail,
+                }
+                if existing_receipt.status == "uncertain":
+                    entry["uncertain"] = True
+                results.append(entry)
+                continue
+
             try:
                 if kind == "webhook":
                     if send is None:
                         raise Invalid(
                             "automation webhook actions are unavailable (engine not running)"
                         )
-                    # What the author can read, not what the engine can (links to lists the
-                    # author cannot see, a workspace agent hidden from a guest author).
-                    payload = jsonable(
-                        {
-                            "automation": {"id": rule.id, "name": rule.name},
-                            "event": event_payload(event) if event is not None else None,
-                            "item": items_svc.views(session, [item])[0],
-                        }
+                    idem_key = _idempotency_key(rule.id, event.id if event else None, idx)
+                    outbox = session.scalar(
+                        select(WebhookOutbox).where(WebhookOutbox.idempotency_key == idem_key)
                     )
-                    ok, detail = send(action["url"], payload, signing_secret(rule))
-                    results.append({"action": kind, "ok": ok, "detail": detail})
+                    if outbox is None:
+                        # What the author can read, not what the engine can (links to lists the
+                        # author cannot see, a workspace agent hidden from a guest author).
+                        payload = jsonable(
+                            {
+                                "automation": {"id": rule.id, "name": rule.name},
+                                "event": event_payload(event) if event is not None else None,
+                                "item": items_svc.views(session, [item])[0],
+                            }
+                        )
+                        now = utcnow()
+                        outbox = WebhookOutbox(
+                            id=new_id(),
+                            idempotency_key=idem_key,
+                            automation_id=rule.id,
+                            event_id=event.id if event is not None else None,
+                            action_index=idx,
+                            url=action["url"],
+                            payload_json=payload,
+                            state="pending",
+                            attempts=0,
+                            created_at=now,
+                            updated_at=now,
+                        )
+                        session.add(outbox)
+                        if event is not None and existing_receipt is None:
+                            existing_receipt = AutomationActionReceipt(
+                                id=new_id(),
+                                automation_id=rule.id,
+                                event_id=event.id,
+                                action_index=idx,
+                                action_type=kind,
+                                status="queued",
+                                detail=idem_key,
+                                at=now,
+                            )
+                            session.add(existing_receipt)
+                        session.commit()
+                    secret = signing_secret(rule)
+                    ok, uncertain, detail = _deliver_outbox(
+                        session, outbox, secret, send, receipt=existing_receipt
+                    )
+                    entry = {"action": kind, "ok": ok, "detail": detail}
+                    if uncertain:
+                        entry["uncertain"] = True
+                        entry["idempotency_key"] = outbox.idempotency_key
+                    results.append(entry)
                     continue
-                note = _do(session, actor, action, item, handle)
-                results.append({"action": kind, "ok": True, "detail": note})
+
+                with apply_change(session, actor):
+                    if event is not None:
+                        again = _get_receipt(session, rule.id, event.id, idx)
+                        if again is not None:
+                            note = again.detail
+                            ok_flag = again.status == "ok"
+                        else:
+                            note = _do(session, actor, action, item, handle)
+                            ok_flag = True
+                            session.add(
+                                AutomationActionReceipt(
+                                    id=new_id(),
+                                    automation_id=rule.id,
+                                    event_id=event.id,
+                                    action_index=idx,
+                                    action_type=kind,
+                                    status="ok",
+                                    detail=note[:500],
+                                    at=utcnow(),
+                                )
+                            )
+                    else:
+                        note = _do(session, actor, action, item, handle)
+                        ok_flag = True
+                results.append({"action": kind, "ok": ok_flag, "detail": note})
             except ServiceError as exc:
                 session.rollback()
-                results.append({"action": kind, "ok": False, "detail": str(exc)})
+                detail = str(exc)
+                if event is not None and _get_receipt(session, rule.id, event.id, idx) is None:
+                    session.add(
+                        AutomationActionReceipt(
+                            id=new_id(),
+                            automation_id=rule.id,
+                            event_id=event.id,
+                            action_index=idx,
+                            action_type=kind,
+                            status="failed",
+                            detail=detail[:500],
+                            at=utcnow(),
+                        )
+                    )
+                    session.commit()
+                results.append({"action": kind, "ok": False, "detail": detail})
             except Exception as exc:  # a bug must not stop the engine; log and keep going
                 session.rollback()
                 log.exception("automation %s action %s crashed", rule.id, kind)
-                results.append({"action": kind, "ok": False, "detail": f"error: {exc}"})
+                detail = f"error: {exc}"
+                if event is not None and _get_receipt(session, rule.id, event.id, idx) is None:
+                    session.add(
+                        AutomationActionReceipt(
+                            id=new_id(),
+                            automation_id=rule.id,
+                            event_id=event.id,
+                            action_index=idx,
+                            action_type=kind,
+                            status="failed",
+                            detail=detail[:500],
+                            at=utcnow(),
+                        )
+                    )
+                    session.commit()
+                results.append({"action": kind, "ok": False, "detail": detail})
             with access.unrestricted(session):
                 session.refresh(item)
     oks = sum(1 for r in results if r["ok"])
@@ -1001,9 +1253,10 @@ TIMEOUT_SECONDS = 5.0
 transport: httpx.BaseTransport | None = None
 
 
-def send(url: str, payload: dict[str, Any], secret: str) -> tuple[bool, str]:
-    """POST one automation webhook, signed with the rule's secret (`outbound.signed_headers`).
-    One bounded attempt through `outbound.post`. The result goes in the run log."""
+def _send_classified(
+    url: str, payload: dict[str, Any], secret: str, *, idempotency_key: str | None = None
+) -> tuple[bool, bool, str]:
+    """POST one automation webhook and classify the outcome as `(ok, uncertain, detail)`."""
     body = json.dumps(payload).encode()
     headers = {
         "Content-Type": "application/json",
@@ -1011,13 +1264,24 @@ def send(url: str, payload: dict[str, Any], secret: str) -> tuple[bool, str]:
         "X-Slate-Automation": payload["automation"]["id"],
         **outbound.signed_headers(secret, body),
     }
+    if idempotency_key:
+        headers["X-Slate-Idempotency-Key"] = idempotency_key
     try:
         status = outbound.post(
             url, body, headers, timeout=TIMEOUT_SECONDS, transport=transport
         ).status
     except Exception as exc:  # noqa: BLE001  # httpx errors and e.g. IDNA errors
-        return False, f"{type(exc).__name__}: {exc}"[:300]
-    return 200 <= status < 300, f"HTTP {status}"
+        return False, _is_ambiguous_exc(exc), f"{type(exc).__name__}: {exc}"[:300]
+    return 200 <= status < 300, False, f"HTTP {status}"
+
+
+def send(
+    url: str, payload: dict[str, Any], secret: str, *, idempotency_key: str | None = None
+) -> tuple[bool, str]:
+    """POST one automation webhook, signed with the rule's secret (`outbound.signed_headers`).
+    One bounded attempt through `outbound.post`. The result goes in the run log."""
+    ok, _uncertain, detail = _send_classified(url, payload, secret, idempotency_key=idempotency_key)
+    return ok, detail
 
 
 def _cursor(session: Session) -> EngineCursor:
@@ -1057,6 +1321,8 @@ def process(session: Session, *, now: datetime | None = None, send: Sender | Non
         runs += count
         return count > 0
 
+    if send is not None:
+        drain_webhook_outbox(session, sender=send)
     cursors.follow(
         session, CURSOR, now=now or utcnow(), window=None, handle=handle, active=bool(rules)
     )
@@ -1126,8 +1392,20 @@ def _was_in_scope(session: Session, rule: Automation, ev: Event) -> bool:
 def _prune(session: Session, now: datetime) -> None:
     # Row by row, not a bulk DELETE: the write guard lets bookkeeping rows through only on
     # flush, and a run log this small never makes that slow.
-    old = list(session.scalars(select(AutomationRun).where(AutomationRun.at < now - RUN_KEEP)))
-    for run in old:
-        session.delete(run)
-    if old:
+    cutoff = now - RUN_KEEP
+    old = list(session.scalars(select(AutomationRun).where(AutomationRun.at < cutoff)))
+    old_receipts = list(
+        session.scalars(select(AutomationActionReceipt).where(AutomationActionReceipt.at < cutoff))
+    )
+    old_outbox = list(
+        session.scalars(
+            select(WebhookOutbox).where(
+                WebhookOutbox.updated_at < cutoff,
+                WebhookOutbox.state.in_(("sent", "failed")),
+            )
+        )
+    )
+    for row in [*old, *old_receipts, *old_outbox]:
+        session.delete(row)
+    if old or old_receipts or old_outbox:
         session.commit()

@@ -160,10 +160,17 @@ EVENT_DOCS: dict[str, str] = {
     "agent's "
     "stream; "
     "a runner takes it with `POST /work/next {item_id}`.",
-    "item.run_failed": "Slate gave up running the item: its agent's run failed three times in "
-    "a row (`after.agent_id`, `failures`, `note` = the last failure's words, `notify` = who is "
-    "told: the card's person assignees and watchers, else the owners, as inbox and push "
-    "reason `failed`). No retry follows; Run now starts the count over.",
+    "item.run_failed": "Slate gave up fast retries on the item: its agent's run failed three "
+    "times in a row (`after.agent_id`, `failures`, `note` = the last failure's words, `notify` = "
+    "who is told: the card's person assignees and watchers, else the owners, as inbox and push "
+    "reason `failed`). Slow retries continue unless paused; Run now starts the count over.",
+    "item.retries_paused": "Automatic retries were paused on a failed agent run (`after.paused` = "
+    "true, `after.agent_id`). Scheduler retries skip the item until resumed or Run now is pressed.",
+    "item.retries_resumed": "Automatic retries were resumed on a failed agent run (`after.paused` "
+    "= false, `after.agent_id`).",
+    "item.late_result_retained": "A late valid finish from an expired or superseded run was "
+    "durably retained for review (`after.outcome`, `run_digest`, optional `comment_id`, `status`, "
+    "`reply`, `note`, `url`, `questions`) without changing the card's status or active lease.",
     "item.stalled": "The item's agent stopped without finishing: Slate ran the open card again "
     "after it ended `answered`, and that run ended `answered` too (`after.agent_id`). Inbox "
     "and push reason `stalled` for the card's people who can see it, else the owners. The "
@@ -223,8 +230,12 @@ EVENT_DOCS: dict[str, str] = {
     "agent (with `comment_id`, and `reply`).",
     "comment.resolved": "An Ask was closed (`after.comment_id`, `by`, `ask` true when it was an "
     "agent's question to a person, `reason`: `resolved`, or "
-    "`answered` when the person answered an agent's question or an agent's `answered` finish "
-    "settled it). A plain reply resolves only an agent's question to its author.",
+    "`answered` when the person answered all of an agent's questions or an agent's `answered` "
+    "finish settled it). Any unanswered structured questions are marked `skipped` on close.",
+    "comment.answered": "One or more structured questions on an agent's Ask were answered by "
+    "question id (`after.comment_id`, `by`, `answered`, `open_ids`, `questions`). Unanswered "
+    "questions stay `open` (`resolved_at` remains null) while the card stops waiting on the "
+    "person and wakes the agent with the answered items.",
     "comment.seen": "An Ask sent while its agent was already working on the card was handed "
     "to the running agent (`after.comment_id`, `by`; recorded by the run's heartbeat with "
     "`seen`). The comment carries `seen_at`; that run's finish settles it.",
@@ -358,6 +369,7 @@ _EVENT_RE = re.compile(r"^[a-z]+(_[a-z]+)*\.[a-z]+(_[a-z]+)*$")
 _NOT_EVENTS = {
     "slate.change",
     "slate.flush_checked",  # core._FLUSH_KEY, a session.info key
+    "slate.snapshot_state",  # db.SNAPSHOT_STATE_KEY, a session.info key
     "http.request",  # an ASGI message type
     "uvicorn.access",
     "alembic.ini",

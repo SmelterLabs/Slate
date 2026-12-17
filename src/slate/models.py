@@ -427,6 +427,8 @@ class Item(Base):
     kind: Mapped[ItemKind] = mapped_column(_enum(ItemKind, "item_kind"), default=ItemKind.task)
     title: Mapped[str] = mapped_column(String(ITEM_TITLE_MAX))
     body_md: Mapped[str] = mapped_column(Text, default="")
+    # Must belong to `list_id` when set (enforced in service/lists.py and DB triggers
+    # `items_status_list_insert` / `items_status_list_update`).
     status_id: Mapped[str | None] = mapped_column(ForeignKey("statuses.id"), index=True)
     priority: Mapped[Priority | None] = mapped_column(_enum(Priority, "priority"))
     start_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
@@ -860,6 +862,58 @@ class AutomationRun(Base):
     at: Mapped[datetime] = _created()
 
 
+class AutomationActionReceipt(Base):
+    """Per-action ledger keyed by `(automation_id, event_id, action_index)`. Committed in the
+    same transaction as a local action's side effects so a crash mid-rule never replays an
+    already-committed action. Bookkeeping (`core.BOOKKEEPING_MODELS`)."""
+
+    __tablename__ = "automation_action_receipts"
+    __table_args__ = (
+        UniqueConstraint(
+            "automation_id",
+            "event_id",
+            "action_index",
+            name="uq_automation_action_receipt",
+        ),
+    )
+
+    id: Mapped[str] = _pk()
+    automation_id: Mapped[str] = mapped_column(
+        ForeignKey("automations.id", ondelete="CASCADE"), index=True
+    )
+    event_id: Mapped[str] = mapped_column(String(12), index=True)
+    action_index: Mapped[int] = mapped_column(Integer)
+    action_type: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(16))  # ok | failed | queued | uncertain
+    detail: Mapped[str] = mapped_column(Text, default="")
+    at: Mapped[datetime] = _created()
+
+
+class WebhookOutbox(Base):
+    """Durable SQLite outbox for automation webhook deliveries, keyed by a stable
+    `idempotency_key` (`X-Slate-Idempotency-Key`). Ambiguous transport failures transition to
+    `uncertain` so they are surfaced rather than blindly replayed. Bookkeeping."""
+
+    __tablename__ = "webhook_outbox"
+
+    id: Mapped[str] = _pk()
+    idempotency_key: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    automation_id: Mapped[str] = mapped_column(
+        ForeignKey("automations.id", ondelete="CASCADE"), index=True
+    )
+    event_id: Mapped[str | None] = mapped_column(String(12), index=True)
+    action_index: Mapped[int] = mapped_column(Integer)
+    url: Mapped[str] = mapped_column(String(2000))
+    payload_json: Mapped[Any] = mapped_column(JSON)
+    # pending | sent | failed | uncertain
+    state: Mapped[str] = mapped_column(String(16), index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+    delivered_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
 class EngineCursor(Base):
     """Where a background engine (the automations runner) has read the event log up to, so a
     restart resumes rather than replays or skips. Bookkeeping, like notification receipts."""
@@ -869,6 +923,24 @@ class EngineCursor(Base):
     name: Mapped[str] = mapped_column(String(40), primary_key=True)
     event_id: Mapped[str | None] = mapped_column(String(12))
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class PoisonEvent(Base):
+    """Durable quarantine for an event that raised a non-SQL handler exception in an event-log
+    engine. Keeps the engine advancing while preserving the failed event for Health visibility
+    and operator replay. Bookkeeping (`core.BOOKKEEPING_MODELS`)."""
+
+    __tablename__ = "poison_events"
+    __table_args__ = (UniqueConstraint("engine", "event_id", name="uq_poison_events_engine_event"),)
+
+    id: Mapped[str] = _pk()
+    engine: Mapped[str] = mapped_column(String(40), index=True)
+    event_id: Mapped[str] = mapped_column(String(12), index=True)
+    error: Mapped[str] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(Integer, default=1)
+    quarantined_at: Mapped[datetime] = _created()
+    last_attempt_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    replayed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class Reminder(Base):
@@ -1286,6 +1358,23 @@ WHEN NEW.parent_id IS NOT NULL AND (
              WHERE c1.parent_id = NEW.id))
 BEGIN SELECT RAISE(ABORT, 'item depth exceeds 4: a cycle, or a tree nesting deeper than four');
 END""",
+        """CREATE TRIGGER items_status_list_insert BEFORE INSERT ON items
+WHEN NEW.status_id IS NOT NULL AND NOT EXISTS (
+  SELECT 1 FROM statuses WHERE id = NEW.status_id AND list_id = NEW.list_id
+)
+BEGIN SELECT RAISE(ABORT, 'item status does not belong to item list'); END""",
+        """CREATE TRIGGER items_status_list_update BEFORE UPDATE OF list_id, status_id ON items
+WHEN NEW.status_id IS NOT NULL AND NOT EXISTS (
+  SELECT 1 FROM statuses WHERE id = NEW.status_id AND list_id = NEW.list_id
+)
+BEGIN SELECT RAISE(ABORT, 'item status does not belong to item list'); END""",
+    ],
+    "statuses": [
+        """CREATE TRIGGER statuses_list_update BEFORE UPDATE OF list_id ON statuses
+WHEN NEW.list_id != OLD.list_id AND EXISTS (
+  SELECT 1 FROM items WHERE status_id = OLD.id AND list_id != NEW.list_id
+)
+BEGIN SELECT RAISE(ABORT, 'cannot move status to another list while items reference it'); END""",
     ],
 }
 

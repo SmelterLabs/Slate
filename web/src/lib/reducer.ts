@@ -131,7 +131,10 @@ export function applyEvent(data: BoardData, ev: SlateEvent): Effects {
     return fx;
   }
   if (
-    (ev.type === 'comment.assigned' || ev.type === 'comment.resolved' || ev.type === 'comment.deleted') &&
+    (ev.type === 'comment.assigned' ||
+      ev.type === 'comment.answered' ||
+      ev.type === 'comment.resolved' ||
+      ev.type === 'comment.deleted') &&
     ev.item_id
   ) {
     // Open Asks and the comment count live on the item row (open_asks: the card's "?" badge).
@@ -237,6 +240,9 @@ export function applyEvent(data: BoardData, ev: SlateEvent): Effects {
         status?: string | null;
         progress?: number | null;
         url?: string | null;
+        finished?: boolean;
+        reconciliation_required?: boolean;
+        clarification_requested?: boolean;
         waiting_on?: string;
         thread?: { ref?: string; url?: string | null } | null;
       };
@@ -275,8 +281,16 @@ export function applyEvent(data: BoardData, ev: SlateEvent): Effects {
               note: r.note ? r.note.slice(0, 280) : null,
               progress: r.progress ?? null,
               url: r.url ?? null,
+              ...(r.finished ? { finished: true } : {}),
+              ...(r.reconciliation_required ? { reconciliation_required: true } : {}),
             }
           : null;
+      if (
+        (r.state === 'failed' || r.reconciliation_required || r.clarification_requested) &&
+        !fx.refetch.includes(id)
+      ) {
+        fx.refetch.push(id);
+      }
       break;
     }
     case 'item.work_finished': {
@@ -300,6 +314,9 @@ export function applyEvent(data: BoardData, ev: SlateEvent): Effects {
       if (it && it.stalled) it.stalled = false;
       break;
     case 'item.run_failed': // the card's failed badge comes from the item view
+    case 'item.retries_paused':
+    case 'item.retries_resumed':
+    case 'item.late_result_retained':
       fx.today = false;
       if (it) fx.refetch.push(id);
       break;

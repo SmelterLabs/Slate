@@ -1852,9 +1852,7 @@ def _scrub_mention_excerpt(type_: str, after: Any, handles: frozenset[str]) -> A
         low = excerpt.lower()
         if any(f"@{h}" in low for h in low_handles):
             excerpts = out.get("excerpts")
-            out["excerpt"] = (
-                next(iter(excerpts.values()), "") if isinstance(excerpts, dict) else ""
-            )
+            out["excerpt"] = next(iter(excerpts.values()), "") if isinstance(excerpts, dict) else ""
             changed = True
     return out if changed else after
 

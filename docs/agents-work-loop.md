@@ -47,23 +47,28 @@ clients, the skill), `docs/chat.md` (chat), `docs/notifications.md` (push).
   assignee; else its first person assignee (assignees by handle); else null. Only accounts
   the viewer may see count: a guest gets no `standing` written by a workspace agent, and a
   move that would name one goes to the next case.
-- **Review needs something to check**: `review` without `status` is refused (`REVIEW_ADVICE`:
-  finish `done`, or say what to check). Its optional `waiting_on` is the person who checks it
-  (default: whoever asked this turn, else the owner); it does not set who the card waits on.
-  A bare closing line `SLATE: review` is `done`. A note is also posted as a comment (`comment=false` to skip); the board's feed
-  folds that echo away (`agents.svelte.ts` `isReportEcho`). A status change settles the flag in
-  the same change (`lists._settle_agent_flag` -> `reports.clear_flag`, recorded as an `idle`
-  report by the mover): a person's move clears a `review` flag, and a move to a done or cancelled
-  status clears a `review`, `blocked` or `failed` flag whoever makes it, an agent included. A `working` flag
-  is never cleared by a status change, and an agent's own move that does not close the card leaves
-  the flag to its next report.
+- **Review summary and clarification**: `review` carries `status` saying in one line what the
+  person should check. When an agent reports or finishes `review` without a `status` (including a
+  bare `SLATE: review` closing line), Slate never converts it to `done`: it keeps the card open in
+  `review` with `CLARIFICATION_STANDING`, sets `clarification_requested: true` on `item.reported`,
+  and adds a clarification prompt to `GET /items/{id}/brief` for the next turn. Its optional
+  `waiting_on` is the person who checks it (default: whoever asked this turn, else the owner); it
+  does not set who the card waits on. A note is also posted as a comment (`comment=false` to skip);
+  the board's feed folds that echo away (`agents.svelte.ts` `isReportEcho`). A status change
+  settles the flag in the same change (`lists._settle_agent_flag` -> `reports.clear_flag`, recorded
+  as an `idle` report by the mover): a person's move clears a `review` flag, and a move to a done
+  or cancelled status clears a `review`, `blocked` or `failed` flag whoever makes it, an agent
+  included. A `working` flag is never cleared by a status change, and an agent's own move that does
+  not close the card leaves the flag to its next report.
 - **Held completions** (`reports.holds_done`, workspace setting `agents.hold_done`, `GET`/`PUT
-  /settings/agent-done`, admin person, off by default): with it on, an agent's `done` that would close
-  the card leaves it open under a `review` flag marked `finished` (`items.agent_finished`; the
-  item view's `agent.finished`), for the person a review would be for. That person's close is
-  the OK. An `answered` finish leaves the hold in place; a person's close, move or Clear, or the
-  agent's next `working`, `review` or `blocked` report, takes it off. A status an agent sets
-  directly is not held. States: `docs/state-machines.md`; tests `tests/test_hold_agent_done.py`.
+  /settings/agent-done`, admin person, off by default): with it on, any agent completion — whether
+  via `report(state="done")`, `/work/{id}/finish` (`outcome="done"`), a `SLATE: done` closing line,
+  or a direct status transition (`PATCH /items/{id}` / `POST /items/bulk` into a `done` status,
+  enforced in `lists.move_item_to_status`) — leaves the card open under a `review` flag marked
+  `finished` (`items.agent_finished`; the item view's `agent.finished`), for the person a review
+  would be for. That person's close is the OK. An `answered` finish leaves the hold in place; a
+  person's close, move or Clear, or the agent's next `working`, `review` or `blocked` report, takes
+  it off. States: `docs/state-machines.md`; tests `tests/test_hold_agent_done.py`.
 - **Presence** (`slate/presence.py`): in memory only. `auth.require()` marks `api`, the MCP local
   backend marks `mcp`, the SSE stream counts open streams per account. After a restart it falls back
   to token `last_used_at`. Never persisted: it is bookkeeping, not a change, so it has no event and
@@ -135,9 +140,14 @@ and it is an active work list. Reference cards stay available through search and
 direct reads. Work offers, queue counts and the daily digest omit them.
 
 - **Work loop** (`service/work.py`, `api/work.py`, MCP `slate_work`): `POST /work/next` takes the
-  best free task for the caller, `POST /work/{id}/heartbeat` keeps it, `POST /work/{id}/finish`
-  reports back, `GET /work` lists what the caller holds, each with its `state` (`working` or
-  `expired`, from `work.lease_state`; `docs/state-machines.md`). A take is an ordinary claim
+  best free task (or chat/doc turn) for the caller (accepting an optional `claim_id` so transport
+  retries replay the same lease idempotently), `POST /work/{id}/heartbeat` keeps it,
+  `POST /work/{id}/finish` reports back, `POST /work/{id}/late-result` (and `/work/chat/late-result`,
+  `/work/doc/late-result`) durably retains a late valid result for review after a 409 without
+  mutating the card's status or active lease, `GET /work` lists held task leases, and
+  `GET /work/attempts` lists active and quarantined attempts across tasks, chat turns and doc turns
+  with `run_digest` proof. Failed runs expose `attempts`, `last_error`, `next_retry_at` and
+  `retries_paused` on `ItemOut.agent`, controllable via `POST /items/{id}/retries`. A take is an ordinary claim
   (`reports.report(state="working", claim=True, comment=False)`), so the board needs nothing extra:
   `item.reported` + `item.assigned` events. On top of it sits a **lease** in `work_leases`
   (one row per held item: account, `until`, `run_id`). The lease is

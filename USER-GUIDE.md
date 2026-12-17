@@ -398,8 +398,9 @@ An open task assigned to a connected runner becomes eligible only when it’s fr
 The agent reports as it goes: working (with how far along), blocked, ready for review, could not run, or done. After the agent reports an outcome, the card shows a standing line with where it stands and whose move it is ("Your move", or a name), in the row, on the card and at the top of the task window; its long reply stays in the conversation. A working badge with no run behind it goes after 30 minutes. The report is a small badge on the card, "🤖 My Agent · Working 40%", and in full at the top of the task window with its note. A working badge pulses and fades if nobody refreshes it for six hours; blocked is red (**Waiting on Alex**, or **Agent blocked** when it named nobody); ready for review is amber. Done clears the badge and completes the task. Reports appear in the card's history. A run's reply appears in the conversation.
 
 - **Waiting for the scheduled run.** When the agent has done what it can and the rest waits for the due time (you already gave it the go), it says so in its comment and leaves no badge: the card is not waiting on you, stays assigned, and the due time runs the agent again.
-- **A run that lost contact.** If the agent stops checking in, Slate does not start the task again blindly: the badge turns blocked with *Execution lease expired*, because the run may still be going. Check that it really stopped, then press **✕ Clear**; the agent can pick the card up again. A card that was closed while the agent worked on it gets no such badge: the agent is told to stop, and the run is settled on its own. An agent that closes its own card can still post its final answer.
-- **Ready for review** clears only when you press **Mark reviewed** or change the card's status yourself; opening and closing the window does not. When the review is yours, the top of the task window says what to check and who finished, with **Mark reviewed**, in place of the badge; anyone else sees the badge, which shows what to check too.
+- **A run that lost contact.** If the agent stops checking in, or if **Stop** had to terminate a local wrapper without confirmation from a remote service, Slate does not start the task again blindly: the badge reads **Connection lost** because the remote outcome is unknown. Check that the agent really stopped, then press **Confirm stopped**; the agent can pick the card up again. A card that was closed while the agent worked on it gets no such badge: the agent is told to stop, and the run is settled on its own.
+- **Failed runs and retry controls.** When a run fails, the **Could not run** badge shows the attempt count, the last error, and when the next automatic retry is scheduled, alongside **Run now** and **Pause retries** (or **Resume retries**).
+- **Ready for review** clears only when you press **Mark reviewed** or change the card's status yourself; opening and closing the window does not. When the review is yours, the top of the task window says what to check and who finished, with **Mark reviewed**, in place of the badge; anyone else sees the badge, which shows what to check too. A review report without a summary stays in review and asks for clarification rather than closing the card. When a workspace turns on holding agent completions for a person's OK, every agent close — reports, finishes, closing lines and direct status changes — waits in **Finished** until a person closes it.
 - **✕ Clear** on a blocked badge takes it off the card; it leaves the card's *Waiting on* field alone.
 - **Open ↗** on the badge goes to where the agent says it is working (its chat, session or pull request). When an agent supplies a supported session link, use **Open My Agent’s session ↗** to return to that conversation. An app link needs the corresponding app on your device.
 
@@ -411,14 +412,16 @@ After a reply, select **N steps** if present to inspect the steps saved with tha
 - **Steer:** send a comment while the agent types. **Sending to My Agent…** means delivery is
   pending. **My Agent got this mid-run** confirms receipt. A runner without that support may
   pick up the message as the next turn instead.
-- **Stop:** select **Stop** on the typing line. “Stopping…” means a request was sent, not proof
-  that a remote operation stopped. Check the result before sending another request. A new
-  message or **Run now** can continue work.
+- **Stop:** select **Stop** on the working line. **Stop requested** means a stop signal was sent;
+  once confirmed, the run ends and says where it stopped. If remote termination cannot be
+  confirmed, the card shows **Connection lost** with **Confirm stopped** before running again.
 - **No pickup:** if nothing takes the question after two minutes, check the connection under
   **More → Agents**. A comment on a finished card can prompt a new answer; asking an agent
   for help does not assign it the card or let it close another owner’s work.
 - **Answer:** an agent can ask up to four questions. Select an offered answer, type a reply or
-  use **Send answers**. **Answered** means the reply is waiting for pickup. See [Needs you](#search-my-work-needs-you-and-inbox).
+  use **Send answers**. You can submit partial answers: answered questions show **Answered**,
+  unanswered ones remain **Open** (or **Skipped** if the question set is later closed), and the
+  agent wakes immediately with what you answered. See [Needs you](#search-my-work-needs-you-and-inbox).
 
 **Command approval is not a comment.** If **Approval required** appears, read the request and
 command. A workspace member with permission can choose **Approve Once** or **Deny**. If the
@@ -493,7 +496,7 @@ pack also has a nightly backup timer; the portable setup does not.
 
 **Audit log** in **Settings** shows changes you’re allowed to see, newest first: who did it (person or agent), when (grouped by the workspace's day, like every other page), through which door (the board, the API, MCP, or Slate itself) and what it touched, with the before and after under **Details**. Filter by person, people or agents, kind of change, door, section or list, dates, or a word in the task title or kind of change; **Export CSV** downloads what the filters show. Nothing in it can be edited or deleted. Owners and admins see everything; others see the history of the lists they can read and their own actions. An account's own settings, devices and tokens are visible only to it and to admins.
 
-**Revert.** A change someone else made to a task (title, a date, priority, description, tags, status, assignees, a move) has **Revert** on its row, here and on the task's History tab. It asks first, then puts the field back as a new change by you; both changes stay in the log. If the field changed again since, Slate refuses and the button reads **Changed since**. Creations, comments and reports have no Revert.
+**Revert and run-level preview.** Entries are grouped by agent run or session by default (switchable to **All entries**), with chips distinguishing **Reversible** board edits from **External · irreversible** changes (webhooks, emails or push notifications already sent). Use **Preview revert** on a run to inspect every ready inversion, any field changed since, and external deliveries that cannot be undone, then revert the run atomically; or use **Revert** on a single row. Both the original changes and your revert stay in the log.
 
 ## Health
 

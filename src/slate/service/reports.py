@@ -117,6 +117,8 @@ REVIEW_ADVICE = (
     "review needs a status: say in one line what the person should check, or finish done "
     "when there is nothing to check"
 )
+CLARIFICATION_STANDING = "Review summary needed — ask the agent to clarify what to check"
+_QUESTION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 # A badge nobody refreshed for this long is abandoned: a claim may take the item over.
 CLAIM_FRESH = timedelta(hours=6)
 
@@ -189,6 +191,53 @@ def clear_flag(cx: Any, item: Item) -> None:
             "progress": None,
             "by": cx.actor.account_id,
             "url": None,
+        },
+        covers=[item],
+    )
+
+
+def hold_agent_close(cx: Any, item: Item) -> None:
+    """Hold an agent-owned closing transition open under a `review` flag marked `finished`,
+    for the person who asked this turn (else the owner), when `holds_done` is active."""
+    before = flag_of(item)
+    reviewer = _asker(cx.session, cx.actor, item.id)
+    now = utcnow()
+    same_agent = item.agent_state_by == cx.actor.account_id
+    standing = (
+        item.standing_line
+        if (item.standing_by == cx.actor.account_id and item.standing_line)
+        else "Finished"
+    )
+    note = item.agent_note if same_agent else None
+    url = item.agent_url if same_agent else None
+    item.agent_state = AgentState.review
+    item.agent_state_by = cx.actor.account_id
+    item.agent_state_at = now
+    item.agent_note = note
+    item.agent_progress = None
+    item.agent_url = url
+    item.agent_finished = True
+    item.review_for = reviewer.id
+    item.standing_line = standing
+    item.standing_by = cx.actor.account_id
+    item.standing_at = now
+    if item.stalled_at is not None:
+        item.stalled_at = None
+    if item.waiting_on_account_id == cx.actor.account_id:
+        cx.set(item, "waiting_on_account_id", None, "item.updated")
+    cx.record(
+        "item.reported",
+        item_id=item.id,
+        field="agent_state",
+        before=before,
+        after={
+            "state": "review",
+            "finished": True,
+            "note": note,
+            "progress": None,
+            "by": cx.actor.account_id,
+            "url": url,
+            "status": standing,
         },
         covers=[item],
     )
@@ -276,9 +325,26 @@ def check_ask(
     if not isinstance(questions, list) or not 1 <= len(questions) <= QUESTIONS_MAX:
         raise Invalid(f"send 1 to {QUESTIONS_MAX} questions")
     checked = []
-    for entry in questions:
-        if not isinstance(entry, dict) or entry.keys() - {"question", "options"}:
+    seen_ids: set[str] = set()
+    for idx, entry in enumerate(questions, 1):
+        if not isinstance(entry, dict) or entry.keys() - {
+            "id",
+            "question",
+            "options",
+            "status",
+            "answer",
+        }:
             raise Invalid("each question must be an object with question and optional options")
+        raw_id = entry.get("id")
+        if raw_id is None:
+            qid = f"q{idx}"
+        elif isinstance(raw_id, str) and _QUESTION_ID_RE.fullmatch(raw_id.strip()):
+            qid = raw_id.strip()
+        else:
+            raise Invalid("question id must be 1 to 32 letters, digits, '_' or '-'")
+        if qid in seen_ids:
+            raise Invalid(f"duplicate question id '{qid}'")
+        seen_ids.add(qid)
         text = entry.get("question")
         text = text.strip() if isinstance(text, str) else ""
         if not text or len(text.splitlines()) != 1 or len(text) > QUESTION_MAX:
@@ -297,7 +363,9 @@ def check_ask(
             or any(len(o.splitlines()) != 1 or len(o) > OPTION_MAX for o in choices)
         ):
             raise Invalid(message)
-        checked.append({"question": text, "options": choices})
+        checked.append(
+            {"id": qid, "question": text, "options": choices, "status": "open", "answer": None}
+        )
     return {"questions": checked}
 
 
@@ -387,8 +455,7 @@ def report(
             raise Invalid("question goes with an ask (state 'blocked')")
         if ask is not None and status is not None:
             raise Invalid("an ask's question is its status: send no status with it")
-        if state == "review" and status is None:
-            raise Invalid(REVIEW_ADVICE)
+        needs_clarification = state == "review" and status is None
         assign_me = (assign_me or claim) and not no_assign
         item = get_item(session, item_id)
         waiting = resolve_account(session, waiting_on) if waiting_on else None
@@ -417,7 +484,12 @@ def report(
     details = comments.ask_view(ask) if ask is not None else None
     ask_comment_id = _ask_comment_id or (new_id() if ask is not None and comment else None)
     headline = details["question"] if details else None
-    badge_note = headline or note or (first_line(reply) if reply else None)
+    badge_note = (
+        headline
+        or note
+        or (first_line(reply) if reply else None)
+        or (CLARIFICATION_STANDING if needs_clarification else None)
+    )
     thread_row = (
         session.get(AgentThread, (item.id, actor.account_id)) if thread is not None else None
     )
@@ -427,9 +499,11 @@ def report(
     waiting_again = waiting is not None and item.waiting_on_account_id == waiting.id
     # Where the card stands: an agent's every report but `working` says it (module docstring).
     standing = None
-    if state != "working" and by_agent:
+    if state != "working" and (by_agent or needs_clarification):
         standing = (
-            (headline if len(headline) <= STATUS_MAX else headline[: STATUS_MAX - 1] + "…")
+            CLARIFICATION_STANDING
+            if needs_clarification
+            else (headline if len(headline) <= STATUS_MAX else headline[: STATUS_MAX - 1] + "…")
             if headline
             else status
             or standing_line(reply or "")
@@ -492,6 +566,7 @@ def report(
         after: dict[str, Any] = {
             "state": flag,
             **({"finished": True} if held_done else {}),
+            **({"clarification_requested": True} if needs_clarification else {}),
             "note": badge_note,
             "progress": progress,
             "by": actor.account_id,

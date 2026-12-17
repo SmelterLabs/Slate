@@ -231,9 +231,12 @@ def test_turn_a_message_into_a_task(client, alex, todo):
         headers=alex,
     ).raise_for_status()
     from_general = r.json()
-    assert client.get(f"{API}/items/{from_general['id']}", headers=alex).json()["source_chat"][
-        "channel"
-    ] == "general"
+    assert (
+        client.get(f"{API}/items/{from_general['id']}", headers=alex).json()["source_chat"][
+            "channel"
+        ]
+        == "general"
+    )
     assert client.get(f"{API}/items/{from_general['id']}", headers=gh).json()["source_chat"] is None
     assert client.get(f"{API}/items/{item['id']}", headers=gh).json()["source_chat"]["url"] == (
         expected_url

@@ -129,6 +129,9 @@ export interface AuditActor {
   kind: 'person' | 'agent' | null;
 }
 
+export type Reversibility = 'reversible' | 'external_irreversible' | 'not_reversible';
+export type ExternalEffect = 'webhook' | 'email' | 'push';
+
 export interface AuditEntry {
   id: string;
   at: string;
@@ -138,11 +141,50 @@ export interface AuditEntry {
   after: unknown;
   source: string;
   session_ref: string | null;
+  run_key?: string | null;
+  run_label?: string | null;
+  reversibility?: Reversibility;
+  external_effects?: ExternalEffect[];
   actor: AuditActor;
   item_id: string | null;
   subject_id: string | null;
   item: { id: string; title: string; list_id: string; list_name: string | null } | null;
   summary: string;
+}
+
+export interface RunRevertStep {
+  event_id: string;
+  at: string;
+  type: string;
+  field: string | null;
+  item_id: string | null;
+  item_title: string | null;
+  summary: string;
+  status: 'ready' | 'conflict' | 'external_irreversible' | 'not_reversible';
+  board_reversible: boolean;
+  before: unknown;
+  after: unknown;
+  current: unknown;
+  external_effects: ExternalEffect[];
+  reason: string | null;
+}
+
+export interface RunRevertPreview {
+  run_key: string | null;
+  reversible_count: number;
+  conflict_count: number;
+  external_irreversible_count: number;
+  not_reversible_count: number;
+  can_revert: boolean;
+  can_revert_partial: boolean;
+  steps: RunRevertStep[];
+}
+
+export interface RunRevertResult {
+  reverted: number;
+  skipped_conflicts: number;
+  external_irreversible_count: number;
+  item_ids: string[];
 }
 
 export interface AuditPage {
@@ -240,10 +282,13 @@ export interface Item {
 
 export type AgentState = 'working' | 'blocked' | 'review' | 'failed';
 
-/** One question in an ask: a line of text and its tap answers (none, or 2 to 4). */
+/** One question in an ask: a stable id, a line of text, its tap answers, and its per-question state. */
 export interface AskQuestion {
+  id?: string;
   question: string;
   options: string[];
+  status?: 'open' | 'answered' | 'skipped';
+  answer?: string | null;
 }
 
 /** The structured ask on the comment that carries an agent's ask: one to four questions.
@@ -283,6 +328,16 @@ export interface AgentFlag {
   url?: string | null;
   /** On a review: the agent finished and the card is held open for a person's OK (closing it). */
   finished?: boolean | null;
+  /** On blocked: connection was lost or Stop could not verify remote termination; confirm stopped. */
+  reconciliation_required?: boolean;
+  /** On failed: consecutive failed attempts since the last manual Run now. */
+  attempts?: number | null;
+  /** On failed: full machine error from the latest failed attempt. */
+  last_error?: string | null;
+  /** On failed: next scheduled retry time (UTC ISO), or null when paused / already queued. */
+  next_retry_at?: string | null;
+  /** On failed: whether automatic retries are currently paused. */
+  retries_paused?: boolean;
 }
 
 /** An agent's own session for a task in its runtime: opaque to Slate. */

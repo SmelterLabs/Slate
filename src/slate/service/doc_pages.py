@@ -1433,9 +1433,7 @@ def _visible_editors(session: Session, rows: list[dict[str, Any]]) -> None:
     for r in rows:
         if r.get("updated_by") in hidden:
             created = r.get("created_by")
-            r["updated_by"] = latest.get(r["id"]) or (
-                created if created not in hidden else None
-            )
+            r["updated_by"] = latest.get(r["id"]) or (created if created not in hidden else None)
 
 
 def _with_counts(session: Session, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

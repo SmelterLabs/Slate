@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Response, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from slate.api.auth import DbSession, ReadAuth, WriteAuth
 from slate.api.schemas import CommentIn, CommentOut, CommentPatch, ReactionIn
@@ -81,18 +81,40 @@ def resolve(comment_id: str, auth: WriteAuth, session: DbSession) -> dict:
 
 
 class AnswerIn(BaseModel):
-    option: str = Field(min_length=1, description="One of the ask's options, exactly")
+    model_config = ConfigDict(extra="forbid")
+    option: str | None = Field(
+        default=None, min_length=1, description="One of the ask's options, exactly"
+    )
+    question_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=32,
+        description="Specific question id when answering one question in an ask",
+    )
+    answers: dict[str, str] | None = Field(
+        default=None,
+        description="Per-question answers keyed by question id (`q1`, `q2`, ...); unanswered "
+        "questions stay open rather than resolving with `(no answer)`",
+    )
 
 
 @router.post("/comments/{comment_id}/answer", response_model=CommentOut)
 def answer(comment_id: str, body: AnswerIn, auth: WriteAuth, session: DbSession) -> dict:
-    """Answer an agent's question (a comment with `ask`) with one of its options, for the
-    person asked or an admin: posts your comment whose text is the option, the card stops
-    waiting on the person, the question is resolved (`reason: answered`) and the agent is
-    woken with your reply, as a typed reply does. Returns your new comment. 422 for an option
-    it does not offer or when the ask has several questions (answer them in one comment),
-    409 when it was already answered."""
-    return _out(session, comments.answer(session, auth.actor, comment_id, option=body.option))
+    """Answer an agent's structured ask (`ask`) either with `option` (one-question tap) or
+    `answers` keyed by question id (`q1`, `q2`, ...). Partial submissions record answers only
+    for the answered question ids, leave unanswered questions marked `open` on the ask comment,
+    and hand the card's move back to the agent with your reply."""
+    return _out(
+        session,
+        comments.answer(
+            session,
+            auth.actor,
+            comment_id,
+            option=body.option,
+            question_id=body.question_id,
+            answers=body.answers,
+        ),
+    )
 
 
 class RunLine(BaseModel):
