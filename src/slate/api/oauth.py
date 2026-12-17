@@ -51,12 +51,15 @@ def _client_key(request: Request) -> str:
 def _authenticate_person(
     request: Request, session: Any, *, form_token: str | None = None
 ) -> Principal | None:
+    """Authenticate the consenting person via `Authorization: Bearer` or the sign-in form token.
+
+    Browser session cookies (`slate_session`) are scoped to `/api/v1` with `SameSite=Strict` and
+    are intentionally not sent to root `/oauth/authorize`, so interactive consent always uses
+    explicit token authentication.
+    """
     bearer = parse_bearer(request.headers.get("authorization"))
     if bearer:
         return accounts.authenticate(session, bearer, cookie=False, touch=False)
-    cookie = request.cookies.get("slate_session", "")
-    if cookie:
-        return accounts.authenticate(session, cookie, cookie=True, touch=False)
     if form_token:
         return accounts.authenticate(session, form_token.strip(), cookie=False, touch=False)
     return None

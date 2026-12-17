@@ -323,7 +323,8 @@ def _runner_module():
         path = Path(__file__).with_name("slate_runner.py")
         if not path.is_file():
             raise SetupError(
-                "Install the slate-runner package in this Python environment."
+                "Install the slate-connect package (uv tool install slate-connect or "
+                "pipx install slate-connect) in this Python environment."
             ) from None
         spec = importlib.util.spec_from_file_location("slate_runner", path)
         module = importlib.util.module_from_spec(spec)
@@ -347,7 +348,8 @@ def _asset(adapter):
         return Path(str(path))
     except (ModuleNotFoundError, FileNotFoundError):
         raise SetupError(
-            "Install the current slate-runner package with adapter assets, then reconnect."
+            "Install the current slate-connect package with adapter assets "
+            "(uv tool install slate-connect or pipx install slate-connect), then reconnect."
         ) from None
 
 
@@ -928,6 +930,47 @@ def _write_private_text(path: Path, text: str) -> None:
             os.close(fd)
 
 
+def _render_launchd_plist(
+    *,
+    label: str,
+    argv: list[str],
+    cwd: str,
+    env_vars: dict[str, str],
+    log_out: str,
+    log_err: str,
+) -> str:
+    args_xml = "\n".join(f"    <string>{_xml_escape(a)}</string>" for a in argv)
+    env_xml = ""
+    if env_vars:
+        pairs = "\n".join(
+            f"    <key>{_xml_escape(k)}</key><string>{_xml_escape(v)}</string>"
+            for k, v in sorted(env_vars.items())
+        )
+        env_xml = f"  <key>EnvironmentVariables</key>\n  <dict>\n{pairs}\n  </dict>"
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+        '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+        '<plist version="1.0">',
+        "<dict>",
+        f"  <key>Label</key><string>{_xml_escape(label)}</string>",
+        "  <key>ProgramArguments</key>",
+        "  <array>",
+        args_xml,
+        "  </array>",
+        f"  <key>WorkingDirectory</key><string>{_xml_escape(cwd)}</string>",
+        *(["", env_xml] if env_xml else []),
+        "  <key>RunAtLoad</key><true/>",
+        "  <key>KeepAlive</key><true/>",
+        f"  <key>StandardOutPath</key><string>{_xml_escape(log_out)}</string>",
+        f"  <key>StandardErrorPath</key><string>{_xml_escape(log_err)}</string>",
+        "</dict>",
+        "</plist>",
+        "",
+    ]
+    return "\n".join(line for line in lines if line != "")
+
+
 def service_spec(
     directory: Path,
     *,
@@ -943,15 +986,26 @@ def service_spec(
     argv = _connect_argv(Path(root).absolute(), name)
     cwd = str(config["cwd"])
     env_vars, secret_env_names = _service_env(config)
-    env_file = str(Path(directory).absolute() / "service.env") if secret_env_names else None
+    env_file = (
+        str(Path(directory).absolute() / "service.env")
+        if secret_env_names and plat != "macos"
+        else None
+    )
     notes: list[str] = []
     if env_vars:
         notes.append(f"Captured runtime environment: {', '.join(sorted(env_vars))}.")
     if secret_env_names:
-        notes.append(
-            f"Secret environment variable(s) ({', '.join(secret_env_names)}) are written "
-            f"to owner-only {env_file} on install and never printed in dry-run output."
-        )
+        if plat == "macos":
+            notes.append(
+                f"Secret environment variable(s) ({', '.join(secret_env_names)}) are written "
+                "directly into the owner-only LaunchAgent plist EnvironmentVariables on install "
+                "and never printed in dry-run output."
+            )
+        else:
+            notes.append(
+                f"Secret environment variable(s) ({', '.join(secret_env_names)}) are written "
+                f"to owner-only {env_file} on install and never printed in dry-run output."
+            )
 
     if plat == "linux":
         unit_name = f"slate-connect-{name}.service"
@@ -1006,55 +1060,21 @@ def service_spec(
         target = Path.home() / "Library/LaunchAgents" / f"{label}.plist"
         log_out = str(directory / "service.out.log")
         log_err = str(directory / "service.err.log")
-        launch_argv = (
-            [
-                "/bin/sh",
-                "-c",
-                'set -a; . "$1"; set +a; shift; exec "$@"',
-                "_",
-                env_file,
-                *argv,
-            ]
-            if env_file
-            else argv
+        content = _render_launchd_plist(
+            label=label,
+            argv=argv,
+            cwd=cwd,
+            env_vars=env_vars,
+            log_out=log_out,
+            log_err=log_err,
         )
-        args_xml = "\n".join(f"    <string>{_xml_escape(a)}</string>" for a in launch_argv)
-        env_xml = ""
-        if env_vars:
-            pairs = "\n".join(
-                f"    <key>{_xml_escape(k)}</key><string>{_xml_escape(v)}</string>"
-                for k, v in sorted(env_vars.items())
-            )
-            env_xml = f"  <key>EnvironmentVariables</key>\n  <dict>\n{pairs}\n  </dict>"
-        lines = [
-            '<?xml version="1.0" encoding="UTF-8"?>',
-            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
-            '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-            '<plist version="1.0">',
-            "<dict>",
-            f"  <key>Label</key><string>{_xml_escape(label)}</string>",
-            "  <key>ProgramArguments</key>",
-            "  <array>",
-            args_xml,
-            "  </array>",
-            f"  <key>WorkingDirectory</key><string>{_xml_escape(cwd)}</string>",
-            *(["", env_xml] if env_xml else []),
-            "  <key>RunAtLoad</key><true/>",
-            "  <key>KeepAlive</key><true/>",
-            f"  <key>StandardOutPath</key><string>{_xml_escape(log_out)}</string>",
-            f"  <key>StandardErrorPath</key><string>{_xml_escape(log_err)}</string>",
-            "</dict>",
-            "</plist>",
-            "",
-        ]
-        content = "\n".join(line for line in lines if line != "")
         return {
             "platform": "macos",
             "manager": "launchd",
             "service_name": label,
             "path": str(target),
             "env": env_vars,
-            "env_file": env_file,
+            "env_file": None,
             "secret_env_names": secret_env_names,
             "notes": notes,
             "content": content,
@@ -1115,23 +1135,36 @@ def install_service(
     spec = service_spec(directory, root=root, platform=platform)
     if dry_run:
         return {**spec, "installed": False, "dry_run": True}
-    if spec["env_file"] and spec["secret_env_names"]:
-        secret_lines = []
-        for var in spec["secret_env_names"]:
-            val = os.environ.get(var)
-            if not val:
-                raise SetupError(
-                    "The explicitly selected runtime credential environment variable is unset."
-                )
-            secret_lines.append(f"{var}={val}")
+    secret_values: dict[str, str] = {}
+    for var in spec["secret_env_names"]:
+        val = os.environ.get(var)
+        if not val:
+            raise SetupError(
+                "The explicitly selected runtime credential environment variable is unset."
+            )
+        secret_values[var] = val
+    if spec["env_file"] and secret_values:
+        secret_lines = [f"{k}={v}" for k, v in secret_values.items()]
         _write_private_text(Path(spec["env_file"]), "\n".join(secret_lines) + "\n")
     if spec["path"]:
         target = Path(spec["path"])
         target.parent.mkdir(parents=True, exist_ok=True)
+        content_to_write = spec["content"]
+        if spec["platform"] == "macos" and secret_values:
+            config, _ = _load(directory)
+            name = config.get("name") or directory.name
+            content_to_write = _render_launchd_plist(
+                label=spec["service_name"],
+                argv=_connect_argv(Path(root).absolute(), name),
+                cwd=str(config["cwd"]),
+                env_vars={**spec["env"], **secret_values},
+                log_out=str(directory / "service.out.log"),
+                log_err=str(directory / "service.err.log"),
+            )
         if spec["platform"] == "windows":
-            _write_private_text(target, spec["content"])
+            _write_private_text(target, content_to_write)
         else:
-            target.write_text(spec["content"], encoding="utf-8")
+            target.write_text(content_to_write, encoding="utf-8")
             if os.name != "nt":
                 os.chmod(target, 0o600)
     for cmd in spec["commands"]:

@@ -882,7 +882,8 @@ def test_install_service_preserves_runtime_env_and_keeps_secrets_out_of_dry_run(
         assert marker in spec["content"]
         assert "PATH" in spec["content"]
 
-    # 2. Hermes gateway with runtime_key_env references owner-only service.env without leaking value
+    # 2. Hermes gateway with runtime_key_env keeps secrets out of dry-run and avoids shell sourcing
+    monkeypatch.setenv("MY_GATEWAY_KEY", "SUPER-SECRET $HOME ; `whoami`")
     with httpx.Client(transport=httpx.MockTransport(fake_server)) as client:
         connect.connect_local(
             client=client,
@@ -901,7 +902,6 @@ def test_install_service_preserves_runtime_env_and_keeps_secrets_out_of_dry_run(
     hermes_dir = tmp_path / "connections/hermes-bot"
     for plat, marker in [
         ("linux", "EnvironmentFile="),
-        ("macos", "service.env"),
         ("windows", "service.env"),
     ]:
         spec = connect.install_service(
@@ -910,6 +910,31 @@ def test_install_service_preserves_runtime_env_and_keeps_secrets_out_of_dry_run(
         assert spec["secret_env_names"] == ["MY_GATEWAY_KEY"]
         assert spec["env_file"] and spec["env_file"].endswith("service.env")
         assert marker in spec["content"]
-        assert "SUPER-SECRET-KEY-VALUE" not in json.dumps(spec)
+        assert "SUPER-SECRET" not in json.dumps(spec)
+
+    mac_spec = connect.install_service(
+        hermes_dir, root=tmp_path / "connections", platform="macos", dry_run=True
+    )
+    assert mac_spec["secret_env_names"] == ["MY_GATEWAY_KEY"]
+    assert mac_spec["env_file"] is None
+    assert "/bin/sh" not in mac_spec["content"]
+    assert "SUPER-SECRET" not in json.dumps(mac_spec)
+
+    # Non-dry-run macOS install writes XML-escaped secret into plist EnvironmentVariables directly
+    fake_home = tmp_path / "mac-home"
+    monkeypatch.setattr(connect.Path, "home", classmethod(lambda cls: fake_home))
+    monkeypatch.setattr(
+        connect.subprocess,
+        "run",
+        lambda cmd, **kw: SimpleNamespace(returncode=0, stdout="", stderr=""),
+    )
+    monkeypatch.setattr(connect, "check_private", lambda path: None)
+    installed = connect.install_service(
+        hermes_dir, root=tmp_path / "connections", platform="macos", dry_run=False
+    )
+    plist_text = Path(installed["path"]).read_text(encoding="utf-8")
+    assert "/bin/sh" not in plist_text
+    assert "<key>MY_GATEWAY_KEY</key><string>SUPER-SECRET $HOME ; `whoami`</string>" in plist_text
+    assert "SUPER-SECRET" not in json.dumps(installed)
 
 
