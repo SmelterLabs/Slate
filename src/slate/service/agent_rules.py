@@ -32,6 +32,8 @@ if TYPE_CHECKING:
     from slate.service.core import Actor
 
 KEY = "agents.denied"
+BYO_KEY = "agents.allow_member_byo"
+BYO_DEFAULT = True
 
 
 @dataclass(frozen=True)
@@ -134,12 +136,42 @@ def denied(session: Session) -> list[str]:
     return _ordered(row.value_json)
 
 
+def allow_member_byo(session: Session) -> bool:
+    """Whether workspace members may register and connect personal agents (default: True)."""
+    with session.no_autoflush:
+        row = session.get(WorkspaceSetting, BYO_KEY)
+    if row is None or not isinstance(row.value_json, bool):
+        return BYO_DEFAULT
+    return row.value_json
+
+
+def owner_denied(session: Session, account_id: str) -> list[str]:
+    """Additional action keys denied by the owning member (or admin) on one agent account."""
+    with session.no_autoflush:
+        account = session.get(Account, account_id)
+    if account is None or not isinstance(account.scope_json, dict):
+        return []
+    raw = account.scope_json.get("denied_actions")
+    if not isinstance(raw, list):
+        return []
+    return _ordered(raw)
+
+
+def effective_denied(session: Session, account_id: str) -> list[str]:
+    """Effective denied action keys for `account_id`: workspace deny-list union account-level
+    denied_actions. People are never limited by agent rules."""
+    if not _is_agent(session, account_id):
+        return []
+    return _ordered(set(denied(session)) | set(owner_denied(session, account_id)))
+
+
 def view(session: Session) -> dict[str, Any]:
     with session.no_autoflush:
         stored = session.get(WorkspaceSetting, KEY) is not None
     return {
         "denied": denied(session),
         "default": not stored,
+        "allow_member_byo": allow_member_byo(session),
         "actions": [{"key": k, "label": r.label} for k, r in ACTIONS.items()],
     }
 
@@ -154,7 +186,9 @@ def _is_agent(session: Session, account_id: str) -> bool:
     )
 
 
-def _refuse(key: str) -> Forbidden:
+def _refuse(key: str, *, owner_rule: bool = False) -> Forbidden:
+    if owner_rule:
+        return Forbidden(f"this personal agent may not {ACTIONS[key].verb} here (owner rule)")
     return Forbidden(f"agents may not {ACTIONS[key].verb} here (workspace rule)")
 
 
@@ -181,6 +215,8 @@ def check(
         return
     if key in denied(session):
         raise _refuse(key)
+    if key in owner_denied(session, actor.account_id):
+        raise _refuse(key, owner_rule=True)
 
 
 def check_read(session: Session, key: str) -> None:
@@ -193,29 +229,62 @@ def check_read(session: Session, key: str) -> None:
         return
     if key in denied(session):
         raise _refuse(key)
+    if key in owner_denied(session, caller.account_id):
+        raise _refuse(key, owner_rule=True)
 
 
-def set_denied(session: Session, actor: Actor, keys: list[str]) -> dict[str, Any]:
-    """Replace the deny-list (owner or admin; never an agent, whatever its role)."""
+def set_denied(
+    session: Session,
+    actor: Actor,
+    keys: list[str] | None = None,
+    *,
+    allow_byo: bool | None = None,
+) -> dict[str, Any]:
+    """Replace the deny-list and/or member-BYO toggle (owner or admin person; never an agent)."""
     from slate.service import access
     from slate.service.core import apply_change
 
-    unknown = sorted(set(keys) - set(ACTIONS))
-    if unknown:
-        raise Invalid(f"unknown action(s): {', '.join(unknown)}; known: {', '.join(ACTIONS)}")
+    if keys is not None:
+        unknown = sorted(set(keys) - set(ACTIONS))
+        if unknown:
+            raise Invalid(f"unknown action(s): {', '.join(unknown)}; known: {', '.join(ACTIONS)}")
     if _is_agent(session, actor.account_id):
         raise Forbidden("agents may not change the agent rules")
     access.require_admin(session, "change the agent rules")
-    new = _ordered(keys)
-    before = denied(session)
     with apply_change(session, actor) as cx:
-        row = session.get(WorkspaceSetting, KEY)
-        if row is None:
-            row = WorkspaceSetting(key=KEY, value_json=new)
-            session.add(row)
-        elif row.value_json != new:
-            row.value_json = new
-        else:
-            return view(session)
-        cx.record("settings.changed", field=KEY, before=before, after=new, covers=[row])
+        if keys is not None:
+            new = _ordered(keys)
+            before = denied(session)
+            row = session.get(WorkspaceSetting, KEY)
+            if row is None:
+                row = WorkspaceSetting(key=KEY, value_json=new)
+                session.add(row)
+                cx.record("settings.changed", field=KEY, before=before, after=new, covers=[row])
+            elif row.value_json != new:
+                row.value_json = new
+                cx.record("settings.changed", field=KEY, before=before, after=new, covers=[row])
+        if allow_byo is not None:
+            before_byo = allow_member_byo(session)
+            new_byo = bool(allow_byo)
+            byo_row = session.get(WorkspaceSetting, BYO_KEY)
+            if byo_row is None:
+                if new_byo != before_byo:
+                    byo_row = WorkspaceSetting(key=BYO_KEY, value_json=new_byo)
+                    session.add(byo_row)
+                    cx.record(
+                        "settings.changed",
+                        field=BYO_KEY,
+                        before=before_byo,
+                        after=new_byo,
+                        covers=[byo_row],
+                    )
+            elif byo_row.value_json != new_byo:
+                byo_row.value_json = new_byo
+                cx.record(
+                    "settings.changed",
+                    field=BYO_KEY,
+                    before=before_byo,
+                    after=new_byo,
+                    covers=[byo_row],
+                )
     return view(session)

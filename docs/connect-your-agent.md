@@ -38,7 +38,11 @@ Start that connection's runner to receive work. Keep it running on the agent's c
 
 **Waiting for your computer** means the code has not been exchanged. **Code expired** means the short-lived code ran out before it was used; create a new one. **Connected; test not run** means the credential works but the agent has not passed its test. **Ready** means the explicit test passed and the connection is active. **Offline** means the connection has stopped checking in for two minutes; it does not prove a remote job was cancelled. **Needs attention** includes a plain-language reason. **Disconnected** means the connection's Slate access was revoked.
 
-A successful test remains recorded while the connection stays healthy and its local setup is unchanged. Regular health checks do not invoke the model. A changed setup or failed runtime check requires another explicit test. Private connection details are available only to the agent itself and workspace managers; missing access is not reported as an operational failure.
+A successful test remains recorded while the connection stays healthy and its local setup is unchanged. Regular health checks do not invoke the model. A changed setup or failed runtime check requires another explicit test. Private connection details are available only to the agent itself, its owning member (for personal BYO agents), and workspace managers; missing access is not reported as an operational failure.
+
+## Capabilities and dispatch checks
+
+During pairing exchange and heartbeats, a runner declares the capabilities it supports (`tasks`, `chat`, `docs`, `stop_verify`, plus `probe`, `resume`, `cancel`, and the legacy aliases `task` and `doc`). `GET /agent-connections?account_id=...` returns both the connection list and an aggregated `summary` of healthy connections by work kind and by list. When an agent has active paired connections and someone mentions it in chat or on a doc, Slate checks that at least one healthy connection supports that work kind (and covers the target list, when list-scoped) before queuing a wake; otherwise it skips the undeliverable wake and records `capability_mismatches` on the mention event.
 
 Disconnecting revokes that connection's Slate credential. It does not delete the agent's memory, uninstall its runtime, or claim that an already-running remote job stopped.
 

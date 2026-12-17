@@ -142,9 +142,52 @@ def list_tokens(session: Session, account_id: str, *, include_revoked: bool = Fa
     return list(session.scalars(q.order_by(Token.created_at.desc(), Token.id.desc())))
 
 
+def is_owner_of(by: Principal, account: Account) -> bool:
+    """True when `by` is the enabled workspace person (member/admin/owner) who owns `account`."""
+    return (
+        account.owner_account_id is not None
+        and account.owner_account_id == by.account.id
+        and by.account.kind == AccountKind.person
+        and by.account.role != Role.guest
+    )
+
+
+def _has_unrestricted_write_token(session: Session, by: Principal) -> bool:
+    token = session.get(Token, by.token_id, populate_existing=True)
+    return bool(
+        token is not None
+        and token.account_id == by.account.id
+        and token.revoked_at is None
+        and (token.expires_at is None or token.expires_at > utcnow())
+        and not token.limit_json
+        and has_scope(by.scopes, "write")
+    )
+
+
 def require_self_or_admin(by: Principal, account_id: str) -> None:
     if not by.is_admin and by.account.id != account_id:
         raise Forbidden("only an admin or the account itself can see this")
+
+
+def require_self_owner_or_admin(session: Session, by: Principal, account_id: str) -> Account:
+    """Allow an admin, the account itself, or the owning member of a personal agent."""
+    account = get_account(session, account_id)
+    if by.is_admin or by.account.id == account.id or is_owner_of(by, account):
+        return account
+    raise Forbidden("only an admin, the owning member or the account itself can see this")
+
+
+def list_personal_agents(session: Session, owner_account_id: str) -> list[Account]:
+    return list(
+        session.scalars(
+            select(Account)
+            .where(
+                Account.owner_account_id == owner_account_id,
+                Account.kind == AccountKind.agent,
+            )
+            .order_by(Account.handle)
+        )
+    )
 
 
 def usage(
@@ -265,10 +308,19 @@ def _lookup(session: Session, plaintext: str) -> Principal | None:
     account = session.get(Account, token.account_id)
     if account is None or account.disabled_at is not None:
         return None
+    if account.owner_account_id is not None:
+        owner = session.get(Account, account.owner_account_id)
+        if owner is None or owner.disabled_at is not None:
+            return None
     scopes = set(token.scopes.split())
-    if account.role not in (Role.owner, Role.admin) or token.limit_json:
+    if (
+        account.role not in (Role.owner, Role.admin)
+        or token.limit_json
+        or account.owner_account_id is not None
+    ):
         # The token's scope never outranks the account's role: admin needs an admin role,
-        # and a list-limited token is never an admin token.
+        # a list-limited token is never an admin token, and a member-owned personal agent
+        # never holds workspace admin scope.
         scopes.discard("admin")
         if not scopes:
             scopes = {"write"}
@@ -360,6 +412,86 @@ def create_account(
         return account
 
 
+def _normalize_agent_scope(
+    session: Session, scope: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """Validate optional account-level boundaries `{section_ids?, list_ids?, level?,
+    denied_actions?}`; None or empty = no extra narrowing beyond the owner and workspace rules."""
+    if not scope:
+        return None
+    from slate.models import List, Section
+    from slate.service import agent_rules
+
+    unknown = set(scope) - {"section_ids", "list_ids", "level", "denied_actions"}
+    if unknown:
+        raise Invalid(f"unknown agent scope keys: {sorted(unknown)}")
+    out: dict[str, Any] = {}
+    for key, model in (("section_ids", Section), ("list_ids", List)):
+        ids = scope.get(key) or []
+        if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+            raise Invalid(f"{key} must be a list of ids")
+        for i in ids:
+            if session.get(model, i) is None:
+                raise Invalid(f"{key}: {i} not found")
+        if ids:
+            out[key] = sorted(set(ids))
+    level = scope.get("level")
+    if level is not None:
+        if level not in ("view", "comment", "edit"):
+            raise Invalid("level must be view, comment or edit")
+        out["level"] = level
+    denied_actions = scope.get("denied_actions") or []
+    if not isinstance(denied_actions, list) or not all(isinstance(k, str) for k in denied_actions):
+        raise Invalid("denied_actions must be a list of action keys")
+    bad_actions = sorted(set(denied_actions) - set(agent_rules.ACTIONS))
+    if bad_actions:
+        known = ", ".join(agent_rules.ACTIONS)
+        raise Invalid(f"unknown denied_actions: {', '.join(bad_actions)}; known: {known}")
+    if denied_actions:
+        out["denied_actions"] = [k for k in agent_rules.ACTIONS if k in set(denied_actions)]
+    return out or None
+
+
+def create_personal_agent(
+    session: Session,
+    actor: Actor,
+    *,
+    by: Principal,
+    handle: str,
+    display_name: str,
+    wake: str = "push",
+    scope: dict[str, Any] | None = None,
+) -> Account:
+    """Register a member-owned BYO personal agent whose effective access is permanently capped
+    by the owning member's access, the narrower `scope` chosen here, and workspace agent rules."""
+    from slate.service import agent_rules
+
+    if by.account.kind != AccountKind.person or by.account.role == Role.guest:
+        raise Forbidden("only a workspace member, admin or owner can register a personal agent")
+    if not _has_unrestricted_write_token(session, by):
+        raise Forbidden("registering a personal agent requires an unrestricted write credential")
+    if not by.is_admin and not agent_rules.allow_member_byo(session):
+        raise Forbidden("workspace policy does not allow members to register personal agents")
+    _validate_account(handle, display_name, "agent")
+    account_wake = _wake(wake)
+    if session.scalar(select(Account.id).where(Account.handle == handle)):
+        raise Conflict(f"handle '{handle}' is taken")
+    scope_json = _normalize_agent_scope(session, scope)
+    with apply_change(session, actor) as cx:
+        return cx.create(
+            Account(
+                handle=handle,
+                display_name=display_name.strip(),
+                kind=AccountKind.agent,
+                role=Role.member,
+                wake=account_wake,
+                owner_account_id=by.account.id,
+                scope_json=scope_json,
+            ),
+            "account.created",
+        )
+
+
 def _normalize_limit(session: Session, limit: dict[str, Any] | None) -> dict[str, Any] | None:
     """Validate a token limit `{section_ids?, list_ids?, level?}`; None or empty = no limit."""
     if not limit:
@@ -409,6 +541,15 @@ def create_token(
     if account.handle == SYSTEM_HANDLE:
         raise Invalid("`slate` is Slate's own account: it takes no tokens")
     if by is not None:
+        if not by.is_admin:
+            from slate.service import agent_rules
+
+            if not (is_owner_of(by, account) and _has_unrestricted_write_token(session, by)):
+                raise Forbidden("only an admin or the agent's owning member can issue tokens")
+            if not agent_rules.allow_member_byo(session):
+                raise Forbidden(
+                    "workspace policy does not allow members to issue tokens for personal agents"
+                )
         _require_outranks(by, account, "issue tokens for")
         if (
             account.kind == AccountKind.person
@@ -426,9 +567,11 @@ def create_token(
         raise Invalid("account is disabled")
     limit_json = _normalize_limit(session, limit)
     if "admin" in scope_str.split() and (
-        limit_json or account.role not in (Role.owner, Role.admin)
+        limit_json
+        or account.role not in (Role.owner, Role.admin)
+        or account.owner_account_id is not None
     ):
-        # Kept for old callers: an admin scope on a member account works as write.
+        # Kept for old callers: an admin scope on a member or personal agent works as write.
         scope_str = _normalize_scopes([s for s in scope_str.split() if s != "admin"] or ["write"])
     token_id = new_id()
     plaintext = f"slate_{token_id}_{secrets.token_urlsafe(32)}"
@@ -457,13 +600,14 @@ def _require_outranks(by: Principal, account: Account, what: str) -> None:
 
 
 def revoke_token(session: Session, actor: Actor, *, token_id: str, by: Principal) -> Token:
-    """Revoke a token. Allowed to an admin, or to the token's own account. Idempotent. The
-    owner's tokens are revoked only by the owner."""
+    """Revoke a token. Allowed to an admin, the owning member of a personal agent, or the
+    token's own account. Idempotent. The owner's tokens are revoked only by the owner."""
     token = session.get(Token, token_id)
     if token is None:
         raise NotFound(f"token {token_id} not found")
-    if not by.is_admin and token.account_id != by.account.id:
-        raise Forbidden("only an admin or the token's own account can revoke it")
+    target = get_account(session, token.account_id)
+    if not by.is_admin and token.account_id != by.account.id and not is_owner_of(by, target):
+        raise Forbidden("only an admin, the owning member or the token's own account can revoke it")
     caller = session.get(Token, by.token_id)
     if (
         caller is not None
@@ -473,11 +617,14 @@ def revoke_token(session: Session, actor: Actor, *, token_id: str, by: Principal
         # A scoped or read-only token revokes only itself: a leaked read token must not be
         # able to sign its account out everywhere.
         raise Forbidden("a scoped or read-only credential can revoke only itself")
-    _require_outranks(by, get_account(session, token.account_id), "revoke tokens of")
+    _require_outranks(by, target, "revoke tokens of")
     if token.revoked_at is None:
         with apply_change(session, actor) as cx:
             cx.set(token, "revoked_at", utcnow(), "token.revoked")
     return token
+
+
+_UNSET: Any = object()
 
 
 def update_account(
@@ -489,14 +636,17 @@ def update_account(
     display_name: str | None = None,
     disabled: bool | None = None,
     wake: str | None = None,
+    scope: Any = _UNSET,
 ) -> Account:
-    """Rename or disable/enable an account, or set an agent's `wake` mode (admin). A disabled
-    account's tokens stop working at once and it drops off the roster; its history and
-    assignments stay. You cannot disable your own account (that is how an admin locks
-    themselves out)."""
-    if not by.is_admin:
-        raise Forbidden("only an admin can change an account")
+    """Rename or disable/enable an account, set an agent's `wake` mode, or narrow an agent's
+    `scope` (admin, or the owning member of a personal agent). A disabled account's tokens stop
+    working at once and it drops off the roster; its history and assignments stay. You cannot
+    disable your own account (that is how an admin locks themselves out)."""
     account = get_account(session, account_id)
+    if not by.is_admin and not (
+        is_owner_of(by, account) and _has_unrestricted_write_token(session, by)
+    ):
+        raise Forbidden("only an admin or the agent's owning member can change this account")
     if account.handle == SYSTEM_HANDLE:
         raise Invalid(
             "`slate` is Slate's own account: due dates, reminders and automations are recorded "
@@ -506,12 +656,17 @@ def update_account(
         raise Invalid("display_name is required")
     if disabled and account.id == by.account.id:
         raise Invalid("you cannot disable your own account")
+    if scope is not _UNSET and account.kind != AccountKind.agent:
+        raise Invalid("scope can only be set on an agent account")
+    scope_json = _normalize_agent_scope(session, scope) if scope is not _UNSET else _UNSET
     _require_outranks(by, account, "rename, disable or enable")
     with apply_change(session, actor) as cx:
         if display_name is not None:
             cx.set(account, "display_name", display_name.strip(), "account.updated")
         if wake is not None:
             cx.set(account, "wake", _wake(wake), "account.updated")
+        if scope_json is not _UNSET:
+            cx.set(account, "scope_json", scope_json, "account.updated")
         if disabled is True and account.disabled_at is None:
             cx.set(account, "disabled_at", utcnow(), "account.disabled")
         elif disabled is False and account.disabled_at is not None:
