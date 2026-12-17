@@ -31,6 +31,10 @@ ALL_ADAPTERS = [
 FAKE_CLAUDE = """\
 import json, os, sys, time
 prompt = sys.stdin.read()
+if os.environ.get("FAKE_NOISY_BYTES"):
+    n = int(os.environ["FAKE_NOISY_BYTES"])
+    sys.stderr.write("x" * n + "\\n")
+    sys.stderr.flush()
 if os.environ.get("FAKE_SLEEP"):
     time.sleep(float(os.environ["FAKE_SLEEP"]))
 if os.environ.get("FAKE_FAIL") == "1":
@@ -60,6 +64,10 @@ out_path = None
 for i, arg in enumerate(sys.argv[1:]):
     if arg == "--output-last-message" and i + 2 < len(sys.argv):
         out_path = Path(sys.argv[i + 2])
+if os.environ.get("FAKE_NOISY_BYTES"):
+    n = int(os.environ["FAKE_NOISY_BYTES"])
+    sys.stderr.write("x" * n + "\\n")
+    sys.stderr.flush()
 if os.environ.get("FAKE_SLEEP"):
     time.sleep(float(os.environ["FAKE_SLEEP"]))
 if os.environ.get("FAKE_FAIL") == "1":
@@ -150,7 +158,27 @@ def test_claude_code_adapter_full_conformance(tmp_path: Path):
         assert doc_tx.result["outcome"] == "done"
         assert "Doc answer from Claude." in doc_tx.result["reply"]
 
+        # Large stderr (> 1 MB) must not deadlock on OS pipe buffers
+        noisy_tx = harness.run_turn(
+            sample_task_payload(),
+            env={**env, "FAKE_NOISY_BYTES": str(1_500_000)},
+            timeout=20.0,
+        )
+        assert noisy_tx.returncode == 0
+        assert noisy_tx.result is not None
+        assert noisy_tx.result["outcome"] == "done"
+
         # Runtime failure -> failed for task, release for chat
+        # Large stderr (> 1 MB) must not deadlock on OS pipe buffers
+        noisy_tx = harness.run_turn(
+            sample_task_payload(),
+            env={**env, "FAKE_NOISY_BYTES": str(1_500_000)},
+            timeout=20.0,
+        )
+        assert noisy_tx.returncode == 0
+        assert noisy_tx.result is not None
+        assert noisy_tx.result["outcome"] == "done"
+
         fail_task = harness.run_turn(sample_task_payload(), env={**env, "FAKE_FAIL": "1"})
         assert fail_task.result is not None
         assert validate_result(fail_task.result, work_kind="task") == []
@@ -219,6 +247,16 @@ def test_codex_adapter_full_conformance(tmp_path: Path):
         assert validate_result(doc_tx.result, work_kind="doc") == []
         assert doc_tx.result["outcome"] == "done"
         assert "Doc answer from Codex." in doc_tx.result["reply"]
+
+        # Large stderr (> 1 MB) must not deadlock on OS pipe buffers
+        noisy_tx = harness.run_turn(
+            sample_task_payload(),
+            env={**env, "FAKE_NOISY_BYTES": str(1_500_000)},
+            timeout=20.0,
+        )
+        assert noisy_tx.returncode == 0
+        assert noisy_tx.result is not None
+        assert noisy_tx.result["outcome"] == "done"
 
         fail_task = harness.run_turn(sample_task_payload(), env={**env, "FAKE_FAIL": "1"})
         assert fail_task.result is not None

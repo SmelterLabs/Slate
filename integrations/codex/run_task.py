@@ -22,6 +22,7 @@ Env:
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -29,6 +30,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -275,6 +277,20 @@ def _terminate(proc: subprocess.Popen[str]) -> None:
             pass
 
 
+def _drain(stream, chunks: list[str]) -> None:
+    try:
+        while True:
+            chunk = stream.read(8192)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    except OSError:
+        pass
+    finally:
+        with contextlib.suppress(OSError):
+            stream.close()
+
+
 def _run_cli(
     prompt: str,
     *,
@@ -282,7 +298,10 @@ def _run_cli(
     timeout: float,
     control_path: Path | None = None,
 ) -> tuple[int, str, str, str | None]:
-    """Run Codex CLI, reading `--output-last-message` (or stdout fallback) and watching Stop."""
+    """Run Codex CLI, reading `--output-last-message` (or stdout fallback) and watching Stop.
+
+    Drains stdout and stderr concurrently so large progress logs never deadlock on pipe buffers.
+    """
     with tempfile.TemporaryDirectory() as tmp:
         output_file = Path(tmp) / "last-message.txt"
         argv = command(env, output_file=output_file)
@@ -298,6 +317,13 @@ def _run_cli(
             cwd=cwd,
             env=env,
         )
+        out_chunks: list[str] = []
+        err_chunks: list[str] = []
+        out_thread = threading.Thread(target=_drain, args=(proc.stdout, out_chunks), daemon=True)
+        err_thread = threading.Thread(target=_drain, args=(proc.stderr, err_chunks), daemon=True)
+        out_thread.start()
+        err_thread.start()
+
         assert proc.stdin is not None
         try:
             proc.stdin.write(prompt)
@@ -310,14 +336,22 @@ def _run_cli(
             stopped_by, offset = _read_stop(control_path, offset)
             if stopped_by is not None:
                 _terminate(proc)
-                stdout, stderr = proc.communicate(timeout=5)
-                return proc.returncode or 0, stdout, stderr, stopped_by
+                out_thread.join(timeout=5)
+                err_thread.join(timeout=5)
+                return proc.returncode or 0, "".join(out_chunks), "".join(err_chunks), stopped_by
             if time.monotonic() >= deadline:
                 _terminate(proc)
-                stdout, stderr = proc.communicate(timeout=5)
-                raise subprocess.TimeoutExpired(argv, timeout, output=stdout, stderr=stderr)
+                out_thread.join(timeout=5)
+                err_thread.join(timeout=5)
+                raise subprocess.TimeoutExpired(
+                    argv, timeout, output="".join(out_chunks), stderr="".join(err_chunks)
+                )
             time.sleep(CONTROL_POLL)
-        stdout, stderr = proc.communicate(timeout=5)
+        proc.wait(timeout=5)
+        out_thread.join(timeout=5)
+        err_thread.join(timeout=5)
+        stdout = "".join(out_chunks)
+        stderr = "".join(err_chunks)
         message = (
             output_file.read_text(encoding="utf-8", errors="replace")
             if output_file.is_file()

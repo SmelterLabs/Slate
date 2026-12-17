@@ -847,3 +847,69 @@ def test_install_service_cli_dry_run(connect, tmp_path, capsys):
     assert out["manager"] == "systemd-user"
     assert "ExecStart=" in out["content"]
 
+
+def test_install_service_preserves_runtime_env_and_keeps_secrets_out_of_dry_run(
+    connect, tmp_path, monkeypatch
+):
+    fake_asset = tmp_path / "hermes.py"
+    fake_asset.write_text("# stub\n", encoding="utf-8")
+    monkeypatch.setattr(connect, "_asset", lambda name: fake_asset)
+    monkeypatch.setenv("PATH", "/custom/bin:/usr/bin")
+    monkeypatch.setenv("CLAUDE_CLI", "/opt/bin/claude-custom")
+    monkeypatch.setenv("MY_GATEWAY_KEY", "SUPER-SECRET-KEY-VALUE")
+
+    # 1. Claude Code connection captures PATH + CLAUDE_CLI across all 3 platforms
+    monkeypatch.setattr(connect.shutil, "which", lambda exe: "/opt/bin/claude-custom")
+    with httpx.Client(transport=httpx.MockTransport(fake_server)) as client:
+        connect.connect_local(
+            client=client,
+            **(
+                options(tmp_path)
+                | {"name": "claude-bot", "adapter": "claude-code", "command": None}
+            ),
+        )
+    claude_dir = tmp_path / "connections/claude-bot"
+    for plat, marker in [
+        ("linux", 'Environment="CLAUDE_CLI=/opt/bin/claude-custom"'),
+        ("macos", "<key>CLAUDE_CLI</key><string>/opt/bin/claude-custom</string>"),
+        ("windows", 'set "CLAUDE_CLI=/opt/bin/claude-custom"'),
+    ]:
+        spec = connect.install_service(
+            claude_dir, root=tmp_path / "connections", platform=plat, dry_run=True
+        )
+        assert spec["env"]["PATH"] == "/custom/bin:/usr/bin"
+        assert spec["env"]["CLAUDE_CLI"] == "/opt/bin/claude-custom"
+        assert marker in spec["content"]
+        assert "PATH" in spec["content"]
+
+    # 2. Hermes gateway with runtime_key_env references owner-only service.env without leaking value
+    with httpx.Client(transport=httpx.MockTransport(fake_server)) as client:
+        connect.connect_local(
+            client=client,
+            **(
+                options(tmp_path)
+                | {
+                    "name": "hermes-bot",
+                    "adapter": "hermes-gateway",
+                    "command": None,
+                    "profile": "default",
+                    "endpoint": "http://127.0.0.1:8642",
+                    "runtime_key_env": "MY_GATEWAY_KEY",
+                }
+            ),
+        )
+    hermes_dir = tmp_path / "connections/hermes-bot"
+    for plat, marker in [
+        ("linux", "EnvironmentFile="),
+        ("macos", "service.env"),
+        ("windows", "service.env"),
+    ]:
+        spec = connect.install_service(
+            hermes_dir, root=tmp_path / "connections", platform=plat, dry_run=True
+        )
+        assert spec["secret_env_names"] == ["MY_GATEWAY_KEY"]
+        assert spec["env_file"] and spec["env_file"].endswith("service.env")
+        assert marker in spec["content"]
+        assert "SUPER-SECRET-KEY-VALUE" not in json.dumps(spec)
+
+

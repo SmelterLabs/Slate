@@ -883,6 +883,51 @@ def _xml_escape(text: str) -> str:
     )
 
 
+def _systemd_escape(value: str) -> str:
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%")
+
+
+def _service_env(config: dict) -> tuple[dict[str, str], list[str]]:
+    """Capture non-secret runtime env (PATH, resolved CLI) and any secret env var names."""
+    env: dict[str, str] = {}
+    if os.environ.get("PATH"):
+        env["PATH"] = os.environ["PATH"]
+    meta = ADAPTER_META.get(config.get("adapter", ""))
+    if meta and meta.get("cli_env"):
+        cli_env = meta["cli_env"]
+        if os.environ.get(cli_env):
+            env[cli_env] = os.environ[cli_env]
+        elif meta.get("default_cli"):
+            resolved = shutil.which(meta["default_cli"])
+            if resolved:
+                env[cli_env] = resolved
+    secret_names: list[str] = []
+    key_env = config.get("runtime_key_env")
+    if key_env:
+        secret_names.append(key_env)
+    return env, secret_names
+
+
+def _write_private_text(path: Path, text: str) -> None:
+    _no_links(path)
+    if path.exists():
+        check_private(path)
+        path.unlink()
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        if os.name == "nt":
+            _windows_security(path, set_private=True)
+        check_private(path)
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            fd = -1
+            out.write(text)
+            out.flush()
+            os.fsync(out.fileno())
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+
 def service_spec(
     directory: Path,
     *,
@@ -897,6 +942,17 @@ def service_spec(
     plat = _detect_platform(platform)
     argv = _connect_argv(Path(root).absolute(), name)
     cwd = str(config["cwd"])
+    env_vars, secret_env_names = _service_env(config)
+    env_file = str(Path(directory).absolute() / "service.env") if secret_env_names else None
+    notes: list[str] = []
+    if env_vars:
+        notes.append(f"Captured runtime environment: {', '.join(sorted(env_vars))}.")
+    if secret_env_names:
+        notes.append(
+            f"Secret environment variable(s) ({', '.join(secret_env_names)}) are written "
+            f"to owner-only {env_file} on install and never printed in dry-run output."
+        )
+
     if plat == "linux":
         unit_name = f"slate-connect-{name}.service"
         target = (
@@ -905,6 +961,11 @@ def service_spec(
             / unit_name
         )
         exec_start = shlex.join(argv)
+        env_lines = [
+            f'Environment="{k}={_systemd_escape(v)}"' for k, v in sorted(env_vars.items())
+        ]
+        if env_file:
+            env_lines.append(f"EnvironmentFile={env_file}")
         content = "\n".join(
             [
                 "[Unit]",
@@ -915,6 +976,7 @@ def service_spec(
                 "[Service]",
                 "Type=simple",
                 f"WorkingDirectory={cwd}",
+                *env_lines,
                 f"ExecStart={exec_start}",
                 "Restart=on-failure",
                 "RestartSec=10",
@@ -929,6 +991,10 @@ def service_spec(
             "manager": "systemd-user",
             "service_name": unit_name,
             "path": str(target),
+            "env": env_vars,
+            "env_file": env_file,
+            "secret_env_names": secret_env_names,
+            "notes": notes,
             "content": content,
             "commands": [
                 ["systemctl", "--user", "daemon-reload"],
@@ -940,47 +1006,86 @@ def service_spec(
         target = Path.home() / "Library/LaunchAgents" / f"{label}.plist"
         log_out = str(directory / "service.out.log")
         log_err = str(directory / "service.err.log")
-        args_xml = "\n".join(f"    <string>{_xml_escape(a)}</string>" for a in argv)
-        content = "\n".join(
+        launch_argv = (
             [
-                '<?xml version="1.0" encoding="UTF-8"?>',
-                '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
-                '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
-                '<plist version="1.0">',
-                "<dict>",
-                f"  <key>Label</key><string>{_xml_escape(label)}</string>",
-                "  <key>ProgramArguments</key>",
-                "  <array>",
-                args_xml,
-                "  </array>",
-                f"  <key>WorkingDirectory</key><string>{_xml_escape(cwd)}</string>",
-                "  <key>RunAtLoad</key><true/>",
-                "  <key>KeepAlive</key><true/>",
-                f"  <key>StandardOutPath</key><string>{_xml_escape(log_out)}</string>",
-                f"  <key>StandardErrorPath</key><string>{_xml_escape(log_err)}</string>",
-                "</dict>",
-                "</plist>",
-                "",
+                "/bin/sh",
+                "-c",
+                'set -a; . "$1"; set +a; shift; exec "$@"',
+                "_",
+                env_file,
+                *argv,
             ]
+            if env_file
+            else argv
         )
+        args_xml = "\n".join(f"    <string>{_xml_escape(a)}</string>" for a in launch_argv)
+        env_xml = ""
+        if env_vars:
+            pairs = "\n".join(
+                f"    <key>{_xml_escape(k)}</key><string>{_xml_escape(v)}</string>"
+                for k, v in sorted(env_vars.items())
+            )
+            env_xml = f"  <key>EnvironmentVariables</key>\n  <dict>\n{pairs}\n  </dict>"
+        lines = [
+            '<?xml version="1.0" encoding="UTF-8"?>',
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+            '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+            '<plist version="1.0">',
+            "<dict>",
+            f"  <key>Label</key><string>{_xml_escape(label)}</string>",
+            "  <key>ProgramArguments</key>",
+            "  <array>",
+            args_xml,
+            "  </array>",
+            f"  <key>WorkingDirectory</key><string>{_xml_escape(cwd)}</string>",
+            *(["", env_xml] if env_xml else []),
+            "  <key>RunAtLoad</key><true/>",
+            "  <key>KeepAlive</key><true/>",
+            f"  <key>StandardOutPath</key><string>{_xml_escape(log_out)}</string>",
+            f"  <key>StandardErrorPath</key><string>{_xml_escape(log_err)}</string>",
+            "</dict>",
+            "</plist>",
+            "",
+        ]
+        content = "\n".join(line for line in lines if line != "")
         return {
             "platform": "macos",
             "manager": "launchd",
             "service_name": label,
             "path": str(target),
+            "env": env_vars,
+            "env_file": env_file,
+            "secret_env_names": secret_env_names,
+            "notes": notes,
             "content": content,
             "commands": [
                 ["launchctl", "load", "-w", str(target)],
             ],
         }
     task_name = f"SlateConnect-{name}"
+    launcher_path = Path(directory).absolute() / "run-service.cmd"
     cmd_line = subprocess.list2cmdline(argv)
+    script_lines = ["@echo off", "setlocal"]
+    for k, v in sorted(env_vars.items()):
+        script_lines.append(f'set "{k}={v}"')
+    if env_file:
+        script_lines.append(
+            f'for /f "usebackq tokens=1,* delims==" %%A in ("{env_file}") do set "%%A=%%B"'
+        )
+    script_lines.append(f'cd /d "{cwd}"')
+    script_lines.append(cmd_line)
+    launcher_content = "\r\n".join(script_lines) + "\r\n"
+    task_cmd = f'cmd.exe /c "{launcher_path}"'
     return {
         "platform": "windows",
         "manager": "task-scheduler",
         "service_name": task_name,
-        "path": None,
-        "content": cmd_line,
+        "path": str(launcher_path),
+        "env": env_vars,
+        "env_file": env_file,
+        "secret_env_names": secret_env_names,
+        "notes": notes,
+        "content": launcher_content,
         "commands": [
             [
                 "schtasks",
@@ -993,7 +1098,7 @@ def service_spec(
                 "/RL",
                 "LIMITED",
                 "/TR",
-                cmd_line,
+                task_cmd,
             ]
         ],
     }
@@ -1010,12 +1115,25 @@ def install_service(
     spec = service_spec(directory, root=root, platform=platform)
     if dry_run:
         return {**spec, "installed": False, "dry_run": True}
+    if spec["env_file"] and spec["secret_env_names"]:
+        secret_lines = []
+        for var in spec["secret_env_names"]:
+            val = os.environ.get(var)
+            if not val:
+                raise SetupError(
+                    "The explicitly selected runtime credential environment variable is unset."
+                )
+            secret_lines.append(f"{var}={val}")
+        _write_private_text(Path(spec["env_file"]), "\n".join(secret_lines) + "\n")
     if spec["path"]:
         target = Path(spec["path"])
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(spec["content"], encoding="utf-8")
-        if os.name != "nt":
-            os.chmod(target, 0o600)
+        if spec["platform"] == "windows":
+            _write_private_text(target, spec["content"])
+        else:
+            target.write_text(spec["content"], encoding="utf-8")
+            if os.name != "nt":
+                os.chmod(target, 0o600)
     for cmd in spec["commands"]:
         try:
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
