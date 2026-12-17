@@ -396,6 +396,7 @@ def create_token(
     label: str | None = None,
     limit: dict[str, Any] | None = None,
     by: Principal | None = None,
+    expires_at: datetime | None = None,
 ) -> tuple[Token, str]:
     """Issue a token. Returns (token row, plaintext); the plaintext is not recoverable later.
 
@@ -438,6 +439,7 @@ def create_token(
         scopes=scope_str,
         label=label,
         limit_json=limit_json,
+        expires_at=expires_at,
     )
     with apply_change(session, actor) as cx:
         cx.create(token, "token.created")

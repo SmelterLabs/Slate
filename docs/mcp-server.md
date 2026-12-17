@@ -17,12 +17,16 @@ schemas, set annotations per tool and build `isError` results ourselves. SDK doc
 of record). Read overdue and due-today work through `slate://today` or REST `GET /today`.
 The MCP resource renders from `TODAY_SPEC`.
 A connection lists the core unless told otherwise: `slate_work`, `slate_item`, `slate_comment`,
-`slate_search`, `slate_list` (`mcp_tools.CORE`). `slate-mcp --tools all` or `SLATE_MCP_TOOLS=all`
-lists every tool. `--tools core,slate_doc,slate_chat` adds the named tools. The flag wins over
-the environment variable. HTTP (`install`) reads `SLATE_MCP_TOOLS` only. An unknown name fails
-at startup. A call to a tool that exists but is not listed is one line naming `--tools all` /
-`SLATE_MCP_TOOLS=all`, not `unknown tool`. Each operation nested in an MCP batch must use a
-tool listed for that connection. The REST batch endpoint uses its own operation and scope rules.
+`slate_search`, `slate_list` (`mcp_tools.CORE`). Named profiles (`mcp_tools.PROFILES`) are
+`core`, `task-worker`, `project-collaborator` (adds `slate_doc`, `slate_chat`, `slate_section`,
+`slate_inbox`, `slate_reminder`), and `full` (alias `all`). `slate-mcp --tools all` or
+`SLATE_MCP_TOOLS=project-collaborator` selects a profile, and comma lists combine profiles and
+tool names (`--tools core,slate_doc,slate_chat`). The flag wins over the environment variable.
+Over HTTP (`/mcp`), callers can also pick a named profile per connection with `?profile=<name>`
+or `X-Slate-MCP-Profile`. An unknown name fails at startup (or returns 400 on HTTP). A call to a
+tool that exists but is not listed is one line naming `--tools all` / `SLATE_MCP_TOOLS=all`, not
+`unknown tool`. Each operation nested in an MCP batch must use a tool listed for that connection.
+The REST batch endpoint uses its own operation and scope rules.
 
 Arguments are `{action, params, session_ref?}`. A single-action tool (`mcp_tools.single_action`:
 `slate_checkin`, `slate_agents`, `slate_health`, `slate_batch`, `slate_events`) takes no `action`. `params` is validated against
@@ -97,14 +101,23 @@ two-route choices (`slate_share who`/`private`, `slate_automation runs`) are wri
 request-model descriptions are what agents see in the tool schemas, so describe a parameter
 there, once.
 
-**Auth over HTTP.** `BearerGate` (ASGI) wraps the session manager: a missing or bad `Authorization:
-Bearer` gets 401 `{"detail"}` with `WWW-Authenticate: Bearer` before MCP parses anything. Each tool
-call then re-resolves the token from `ctx.request.headers` and checks the action's scope. The SDK
-hands low-level handlers the Starlette request on both protocol eras; a contextvar set in middleware
-does *not* reach handlers on the 2025 handshake path, so do not rely on one. `X-Slate-Session-Ref`
-works as on REST; the `session_ref` argument wins. The SDK's OAuth `TokenVerifier` was not used: it
-assumes an external authorization server and would publish OAuth discovery metadata Slate does not
-have.
+**Auth over HTTP and OAuth 2.1.** `BearerGate` (ASGI) wraps the session manager: a missing or
+bad `Authorization: Bearer` gets 401 `{"detail"}` with `WWW-Authenticate: Bearer
+resource_metadata="<origin>/.well-known/oauth-protected-resource"` (RFC 9728) before MCP parses
+anything. Each tool call then re-resolves the token from `ctx.request.headers`, checks the
+action's scope, applies per-token rate limits and binds `access.bind(...)`. The SDK hands
+low-level handlers the Starlette request on both protocol eras; a contextvar set in middleware
+does *not* reach handlers on the 2025 handshake path, so do not rely on one.
+`X-Slate-Session-Ref` works as on REST; the `session_ref` argument wins.
+
+Remote assistants that do not carry a pre-issued bearer token use Slate's built-in OAuth 2.1
+PKCE flow (`service/oauth.py`, `api/oauth.py`): RFC 9728 protected resource metadata
+(`/.well-known/oauth-protected-resource`), RFC 8414 authorization server metadata
+(`/.well-known/oauth-authorization-server`), RFC 7591 dynamic client registration
+(`/oauth/register`), a human consent screen (`/oauth/authorize`) showing the exact project/list
+scope, optional BYO agent choice and active workspace action guardrails, PKCE S256 token
+exchange (`/oauth/token`, minting an expiring Slate `Token` row via `accounts.create_token`),
+and RFC 7009 revocation (`/oauth/revoke`). OAuth tokens never carry `admin` scope.
 
 **Transport settings** (`install()`): stateless (no server-held MCP sessions; every POST stands
 alone) and JSON responses (no SSE on `/mcp`; Slate never sends server-initiated requests).

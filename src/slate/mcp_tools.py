@@ -1152,10 +1152,11 @@ WORK_ACTIONS = {
     ),
     "next": bind(
         work_api.next_task,
-        "take your next task: the best open one assigned to you or waiting on you (pool: also "
-        "unassigned ones) that is not blocked, not held by another agent and not waiting on a "
-        "person; priority order, then due date. It is yours for lease_seconds; "
-        "item is null when none is free (wait: long-poll for one)",
+        "take your next work item: returns discriminated `kind` (`task`, `chat`, `doc`, or "
+        "absent when nothing is free). Tasks take the best open card assigned to you or waiting "
+        "on you (pool: also unassigned ones) in priority then due-date order for lease_seconds; "
+        "chat and doc take @mention turns in channels or pages. Limit with `kinds`, `item_id`, "
+        "`channel` or `doc_id` (wait: long-poll)",
         WorkNext,
         local=lambda lc, p: _dump(NextOut, _take_next(lc, p)),
         local_async=_take_next_async,
@@ -1990,6 +1991,35 @@ TOOLS: dict[str, ToolSpec] = {
 
 # Listed when the server is started with no tool flag and no SLATE_MCP_TOOLS.
 CORE = ("slate_work", "slate_item", "slate_comment", "slate_search", "slate_list")
+
+# Named tool profiles accepted by SLATE_MCP_TOOLS, `--tools`, and `/mcp?profile=<name>`.
+# Every profile includes the core five so server instructions remain valid.
+PROFILES: dict[str, tuple[str, ...]] = {
+    "core": CORE,
+    "task-worker": (
+        "slate_work",
+        "slate_item",
+        "slate_comment",
+        "slate_checklist",
+        "slate_list",
+        "slate_search",
+        "slate_checkin",
+        "slate_batch",
+    ),
+    "project-collaborator": (
+        "slate_work",
+        "slate_item",
+        "slate_comment",
+        "slate_chat",
+        "slate_doc",
+        "slate_list",
+        "slate_section",
+        "slate_search",
+        "slate_inbox",
+        "slate_reminder",
+    ),
+    "full": tuple(TOOLS),
+}
 
 _SESSION_REF = {
     "type": "string",
