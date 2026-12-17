@@ -3,10 +3,10 @@
 // when Slate refuses, and what Undo sends. Only `fetch` and `EventSource` are faked
 // (board/testkit.ts); the api layer, the store and the reducer are real.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { LIST, item } from './fixtures';
+import { LIST, ev, item } from './fixtures';
 import { LEAVES } from './words';
 import type { Favorite, Item, Section } from './types';
-import { calls, deferred, freshBoard, routes, settle, startLive, tearDown, writes, type Board } from './board/testkit';
+import { FakeEventSource, calls, deferred, freshBoard, routes, settle, startLive, tearDown, withCursor, writes, type Board } from './board/testkit';
 
 let board: Board;
 
@@ -388,11 +388,41 @@ describe('bulk, trash and quick add', () => {
     expect(lastWrite()).toEqual({ method: 'DELETE', path: '/items/N1', body: undefined });
   });
 
-  it('a quick add that repeats makes a rule instead of an item', async () => {
+  it('a quick add that repeats makes a rule instead of an item and Undo ends it', async () => {
     routes.set('POST /recurrences', () => ({ id: 'R1' }));
+    routes.set('PATCH /recurrences/R1', () => ({ id: 'R1', ended_at: '2026-11-16T00:00:00Z' }));
     await board.quickAdd('L1', { title: 'Bins out', tags: [], assignees: [], priority: null, due: '2026-11-16', start: null, list: null, rrule: 'FREQ=WEEKLY;BYDAY=MO' });
     expect(writes().map((w) => w.path)).toEqual(['/recurrences']);
     expect(lastWrite()?.body).toEqual({ list_id: 'L1', title_template: 'Bins out', rrule: 'FREQ=WEEKLY;BYDAY=MO', dtstart: '2026-11-16' });
+    expect(board.toastAction?.label).toBe('Undo');
+    board.items.SP1 = item({ id: 'SP1', title: 'Bins out', recurrence_id: 'R1' });
+    await board.undoLast();
+    expect(writes().slice(-2)).toEqual([
+      { method: 'PATCH', path: '/recurrences/R1', body: { ended: true } },
+      { method: 'DELETE', path: '/items/SP1', body: undefined },
+    ]);
+    expect(board.items.SP1).toBeUndefined();
+  });
+
+  it('quickAdd resolves @me to the signed-in account handle', async () => {
+    board.me = {
+      account: { id: 'me1', handle: 'alex', display_name: 'Alex', kind: 'person', role: 'owner' },
+      scopes: ['admin'],
+      token_id: 't1',
+      prefs: {},
+    };
+    routes.set('POST /items', () => item({ id: 'N2', title: 'Check inbox' }));
+    await board.quickAdd('L1', {
+      title: 'Check inbox',
+      tags: [],
+      assignees: ['me', 'alex', 'my-agent'],
+      priority: null,
+      due: null,
+      start: null,
+      list: null,
+      rrule: null,
+    });
+    expect(lastWrite()?.body).toMatchObject({ assignees: ['alex', 'my-agent'] });
   });
 
   it('repeating quick add preserves shared body_md, column due_at and start date', async () => {
@@ -524,5 +554,148 @@ describe('selection', () => {
     expect(board.selected.has('I3')).toBe(false);
     board.clearSelection();
     expect(board.selected.size).toBe(0);
+  });
+});
+
+describe('conflict-safe pending layer, reversed responses and partial reorder failure', () => {
+  it('a failed drag never overwrites a concurrent committed edit from another tab', async () => {
+    const dragPatch = deferred<unknown>();
+    routes.set('PATCH /items/I1', () => dragPatch.promise);
+
+    // Tab 1 drags I1 to Done optimistically.
+    const moving = board.moveToStatus('I1', LIST.statuses[2]);
+    expect(board.items.I1.status?.id).toBe('st_done');
+    expect(plain('I1')?.status?.id).toBe('st_done');
+
+    // Meanwhile Tab 2 commits moving I1 to Ready over SSE.
+    FakeEventSource.last.emit(
+      ev({ id: 'E10', type: 'item.status_changed', item_id: 'I1', field: 'status_id', before: 'st_open', after: 'st_ready' }),
+    );
+    await vi.advanceTimersByTimeAsync(1);
+    // While Tab 1's drag is still pending, Tab 1 continues showing its optimistic target.
+    expect(board.items.I1.status?.id).toBe('st_done');
+
+    // Tab 1's drag is refused: I1 falls back to Tab 2's committed `st_ready`, NOT stale `st_open`!
+    dragPatch.resolve(refuse('Blocked'));
+    await moving;
+    expect(board.items.I1.status?.id).toBe('st_ready');
+    expect(plain('I1')?.status?.id).toBe('st_ready');
+  });
+
+  it('isolates concurrent optimistic edits per field on the same card', async () => {
+    const patchPriority = deferred<unknown>();
+    const patchStatus = deferred<unknown>();
+    routes.set('PATCH /items/I1', (body) => {
+      return 'priority' in (body as Record<string, unknown>) ? patchPriority.promise : patchStatus.promise;
+    });
+
+    const pDone = board.setPriority('I1', 'urgent');
+    const sDone = board.moveToStatus('I1', LIST.statuses[1]);
+    expect(board.items.I1.priority).toBe('urgent');
+    expect(board.items.I1.status?.id).toBe('st_ready');
+
+    // Status change fails while priority is still in flight: only status rolls back!
+    patchStatus.resolve(refuse('Cannot move status'));
+    await sDone;
+    expect(board.items.I1.status?.id).toBe('st_open');
+    expect(board.items.I1.priority).toBe('urgent');
+    expect(plain('I1')?.status?.id).toBe('st_open');
+    expect(plain('I1')?.priority).toBe('urgent');
+
+    // Priority succeeds (even if server snapshot carried st_open): both fields stay truthful,
+    // and Undo of priority restores only priority -> null.
+    patchPriority.resolve(withCursor('E11', item({ id: 'I1', priority: 'urgent', status: LIST.statuses[0] })));
+    await pDone;
+    expect(board.items.I1.priority).toBe('urgent');
+    expect(board.items.I1.status?.id).toBe('st_open');
+    expect(board.undoDepth).toBe(1);
+    acceptBulk();
+    await board.undoLast();
+    expect(lastWrite()?.body).toEqual({ ids: ['I1'], changes: { priority: null } });
+  });
+
+  it('never lets reversed PATCH responses overwrite newer same-field, cross-field or cross-tab edits', async () => {
+    // 1. Same-field reversed responses with X-Slate-Cursor (E21 arrives before E20):
+    const first = deferred<unknown>();
+    const second = deferred<unknown>();
+    const answers = [() => first.promise, () => second.promise];
+    routes.set('PATCH /items/I1', () => (answers.shift() ?? (() => item()))());
+
+    const w1 = board.setPriority('I1', 'low');
+    const w2 = board.setPriority('I1', 'urgent');
+    expect(board.items.I1.priority).toBe('urgent');
+
+    second.resolve(withCursor('E21', item({ id: 'I1', priority: 'urgent' })));
+    await w2;
+    expect(board.items.I1.priority).toBe('urgent');
+
+    first.resolve(withCursor('E20', item({ id: 'I1', priority: 'low' })));
+    await w1;
+    expect(board.items.I1.priority).toBe('urgent');
+    expect(plain('I1')?.priority).toBe('urgent');
+
+    // 2. Tab 1 PATCH response (at E22) delayed behind Tab 2's SSE rename (at E23):
+    const delayed = deferred<unknown>();
+    routes.set('PATCH /items/I1', () => delayed.promise);
+    const w3 = board.setPriority('I1', 'high');
+    FakeEventSource.last.emit(
+      ev({ id: 'E23', item_id: 'I1', field: 'title', before: 'Fix gutter', after: 'Renamed by Tab 2' }),
+    );
+    await vi.advanceTimersByTimeAsync(1);
+    expect(board.items.I1.title).toBe('Renamed by Tab 2');
+
+    delayed.resolve(withCursor('E22', item({ id: 'I1', title: 'Fix gutter', priority: 'high' })));
+    await w3;
+    expect(board.items.I1.title).toBe('Renamed by Tab 2');
+    expect(board.items.I1.priority).toBe('high');
+    expect(plain('I1')?.title).toBe('Renamed by Tab 2');
+    expect(plain('I1')?.priority).toBe('high');
+
+    // 3. Headerless reversed cross-field responses (write 2 resolves before write 1):
+    const h1 = deferred<unknown>();
+    const h2 = deferred<unknown>();
+    const hQueue = [() => h1.promise, () => h2.promise];
+    routes.set('PATCH /items/I2', () => (hQueue.shift() ?? (() => item({ id: 'I2' })))());
+
+    const hw1 = board.update('I2', { title: 'Fence repaired' });
+    const hw2 = board.setPriority('I2', 'low');
+    h2.resolve(item({ id: 'I2', title: 'Paint fence', priority: 'low' }));
+    await hw2;
+    h1.resolve(item({ id: 'I2', title: 'Fence repaired', priority: null }));
+    await hw1;
+    expect(board.items.I2.title).toBe('Fence repaired');
+    expect(board.items.I2.priority).toBe('low');
+  });
+
+  it('refetches server truth and reports accurately when a multi-batch reorder partially fails', async () => {
+    const many = Array.from({ length: 105 }, (_, idx) =>
+      item({ id: `M_${idx}`, title: `Task ${idx}`, position: idx + 1 }),
+    );
+    routes.set('/items', () => many);
+    const refreshing = board.refresh();
+    FakeEventSource.last.open();
+    await refreshing;
+    await vi.waitFor(() => expect(board.items.M_104?.position).toBe(105));
+
+    let batchCalls = 0;
+    routes.set('POST /batch', () => {
+      batchCalls++;
+      if (batchCalls === 1) return { atomic: true, results: [] };
+      return refuse('Permission changed');
+    });
+    // Server truth after batch 1 (first 100) committed and batch 2 (last 5) failed:
+    routes.set('/items', () =>
+      many.map((it, idx) => ({ ...it, position: idx < 100 ? (idx + 1) * 10 : idx + 1 })),
+    );
+
+    const moves = many.map((it, idx) => ({ id: it.id, position: (idx + 1) * 10 }));
+    const ok = await board.reposition(moves);
+    expect(ok).toBe(false);
+    expect(batchCalls).toBe(2);
+    expect(board.toast).toBe('Saved order for 100 of 105 tasks before an error: Permission changed');
+    expect(board.items.M_0.position).toBe(10);
+    expect(board.items.M_99.position).toBe(1000);
+    expect(board.items.M_100.position).toBe(101);
+    expect(board.items.M_104.position).toBe(105);
   });
 });

@@ -13,13 +13,36 @@
 
   const questions = $derived(comment.ask?.questions ?? []);
   const open = $derived(!comment.resolved_at);
+  const answeredCount = $derived(
+    questions.filter((q) => q.answer != null || q.status === 'answered').length,
+  );
+  const partial = $derived(questions.length > 1 && answeredCount > 0 && answeredCount < questions.length);
   // Closed by hand with no answer (resolved or withdrawn) is not "Answered".
-  const state = $derived(open ? 'Open' : comment.ask?.answered === false ? 'Closed' : 'Answered');
+  const state = $derived(
+    open
+      ? partial
+        ? `${answeredCount}/${questions.length} answered`
+        : 'Open'
+      : comment.ask?.answered === false && answeredCount === 0
+        ? 'Closed'
+        : partial
+          ? `${answeredCount}/${questions.length} answered`
+          : 'Answered',
+  );
+  const stateKey = $derived(
+    open ? (partial ? 'partial' : 'open') : comment.ask?.answered === false && answeredCount === 0 ? 'closed' : 'answered',
+  );
   const forMe = $derived(!!comment.assignee_id && comment.assignee_id === task.me);
   const live = $derived(open && forMe && questions.length === 1);
   const forWhom = $derived(
     forMe ? 'you' : (board.accountName(comment.assignee_id ?? '') ?? 'someone'),
   );
+  const qStatus = (q: (typeof questions)[number]) =>
+    q.answer != null || q.status === 'answered'
+      ? 'answered'
+      : !open || q.status === 'skipped'
+        ? 'skipped'
+        : 'open';
 </script>
 
 {#if questions.length}
@@ -27,7 +50,7 @@
     class="aq"
     class:answered={!open}
     data-ask-box
-    data-ask-state={state.toLowerCase()}
+    data-ask-state={stateKey}
     data-open-ask-for-me={open && forMe ? comment.id : undefined}
   >
     <header class="aq-head">
@@ -36,12 +59,23 @@
     </header>
     <ol class="aq-list">
       {#each questions as q, i}
-        <li class="aq-item">
+        {@const st = qStatus(q)}
+        <li class="aq-item" data-question-id={q.id ?? `q${i + 1}`} data-question-status={st}>
           <p class="aq-q">
             {#if questions.length > 1}<span class="aq-n">{i + 1}.</span>{/if}
             <span data-ask-question>{q.question}</span>
           </p>
-          {#if q.options.length}
+          {#if q.answer != null}
+            <div class="aq-answer-row" data-question-answer={q.id ?? `q${i + 1}`}>
+              <span class="aq-qpill answered">Answered</span>
+              <strong>{q.answer}</strong>
+            </div>
+          {:else if st !== 'answered' && (answeredCount > 0 || (!open && questions.length > 1))}
+            <div class="aq-answer-row">
+              <span class="aq-qpill {st}">{st === 'skipped' ? 'Skipped' : 'Open'}</span>
+            </div>
+          {/if}
+          {#if q.options.length && q.answer == null}
             <div class="aq-opts">
               {#each q.options as option}
                 {#if live}
@@ -50,6 +84,12 @@
                     data-answer-option={option}
                     disabled={!!task.answering?.[comment.id]}
                     onclick={() => void task.answer(comment.id, option)}>{option}</button>
+                {:else if open && forMe && answeredCount > 0}
+                  <button
+                    class="aq-opt"
+                    data-answer-option={option}
+                    disabled={!!task.answering?.[comment.id]}
+                    onclick={() => void task.answerQuestions(comment.id, { [q.id ?? `q${i + 1}`]: option })}>{option}</button>
                 {:else}
                   <span class="aq-opt plain" data-ask-option>{option}</span>
                 {/if}
@@ -151,5 +191,27 @@
     color: var(--muted);
     background: none;
     font-weight: 500;
+  }
+  .aq-answer-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 4px;
+    font-size: 12.5px;
+    color: var(--text);
+  }
+  .aq-qpill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--panel);
+  }
+  .aq-qpill.answered {
+    color: var(--text);
   }
 </style>

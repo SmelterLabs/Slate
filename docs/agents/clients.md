@@ -37,7 +37,7 @@ slate.work_forever(handle)  # or let it run the loop; see its docstring
 | `chat_finish(channel, outcome, reply, run_id=..., **kw)` | `POST /work/chat/finish`: post a reply or release a chat turn |
 | `doc_heartbeat(doc_id, run_id=..., **kw)` | `POST /work/doc/heartbeat`: renew a doc turn lease |
 | `doc_finish(doc_id, outcome, reply, run_id=..., **kw)` | `POST /work/doc/finish`: post a reply or release a doc turn |
-| `held()` | `GET /work` |
+| `held()` / `attempts()` | `GET /work` (task leases), `GET /work/attempts` (task, chat and doc attempts with `run_digest`) |
 | `checkin(limit=50)` | `GET /checkin?since=` (follows `has_more`, keeps `since`) |
 | `agents()` | `GET /agents` |
 | `items(**filters)`, `item(id)` | `GET /items`, `GET /items/{id}` |
@@ -48,10 +48,10 @@ slate.work_forever(handle)  # or let it run the loop; see its docstring
 | `claim`, `progress`, `block`, `review`, `done` | `report` with that state (`claim=True` for claim) |
 | `ask(id, question, options, waiting_on=)` | `report` `blocked` with one question for a person (several: `report(id, "blocked", questions=[...])`) |
 | `batch(ops, atomic=True, views="final")` | `POST /batch` |
-| `agent_stream(since, pool=False)` | `GET /checkin/stream`: `news`, `work` and `control` messages |
-| `events(since, **filters)`, `stream(since, **filters)` | `GET /events`, the SSE stream |
-| `work_forever(handle, wait=30, lease_seconds=900, once=False)` | the work loop, heartbeats and run proof included; `handle` returning finishes `done`, raising finishes `failed` |
-| `run_forever(handle, interval=30, once=False)` | the work loop with a plain `handle(item)`; `on_news` sees each check-in news entry |
+| `agent_stream(since, pool=False)` | `GET /checkin/stream`: `news`, `work` and `control` messages (sends `controls=true` and filters out `ready`/`heartbeat` frames) |
+| `events(since, **filters)`, `stream(since, **filters)` | `GET /events`, the SSE stream (`stream()` sends `controls=true` and filters out `ready`/`heartbeat` control frames so callers receive only events) |
+| `work_forever(handle, wait=30, lease_seconds=900, once=False, on_message=None)` | the work loop with idempotent `claim_id`, heartbeats, steering `messages` (`seen` receipts) and cooperative `stop` handling (`stopped` finishes `answered` instead of closing the card) |
+| `run_forever(handle, interval=30, once=False, on_message=None)` | the work loop with a plain `handle(item)` (or `(item, ctx)`); `on_news` sees each check-in news entry |
 
 It keeps one keep-alive connection, sends `X-Slate-Session-Ref`, caches `ETag`s (a `304`
 returns the remembered body), retries `429` after `Retry-After`, and raises `NotFound`,

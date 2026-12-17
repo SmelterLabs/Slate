@@ -1,34 +1,31 @@
-"""OAuth 2.1 PKCE discovery, dynamic registration, consent screen and token endpoints for `/mcp`.
-
-Mounted at the application root via `install(app)`:
-- `GET /.well-known/oauth-protected-resource` (RFC 9728)
-- `GET /.well-known/oauth-protected-resource/mcp` (RFC 9728 path-scoped)
-- `GET /.well-known/oauth-authorization-server` (RFC 8414)
-- `POST /oauth/register` (RFC 7591 dynamic client registration)
-- `GET /oauth/authorize` and `POST /oauth/authorize` (human consent screen)
-- `POST /oauth/token` (authorization_code + PKCE S256 exchange)
-- `POST /oauth/revoke` (RFC 7009 token revocation)
+"""OAuth 2.1 PKCE routes: root-mounted MCP discovery/consent/token endpoints (`install(app)`)
+and `/api/v1/oauth/*` client management and authorization routes (`router`).
 """
 
 from __future__ import annotations
 
 import html
-from typing import Any
+from datetime import datetime
+from typing import Any, Literal
 from urllib.parse import parse_qs
 
-from fastapi import APIRouter, FastAPI, Request
+from fastapi import APIRouter, FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from slate.api.auth import DbSession, parse_bearer
+from slate.api.accounts import Scope
+from slate.api.auth import AdminAuth, DbSession, ReadAuth, parse_bearer
 from slate.api.collaboration import Attempts
-from slate.service import accounts, oauth
+from slate.models import OAuthClient
+from slate.service import accounts, oauth, oauth_server
 from slate.service.accounts import Principal
 from slate.service.errors import Forbidden, Invalid, ServiceError
 
+root_router = APIRouter(tags=["oauth"])
 router = APIRouter(tags=["oauth"])
 _register_attempts = Attempts()
 _token_attempts = Attempts()
+token_attempts = Attempts()
 
 _CONSENT_HEADERS = {
     "Cache-Control": "no-store",
@@ -76,8 +73,8 @@ class RegisterIn(BaseModel):
     scope: str | None = None
 
 
-@router.get("/.well-known/oauth-protected-resource", include_in_schema=False)
-@router.get("/.well-known/oauth-protected-resource/mcp", include_in_schema=False)
+@root_router.get("/.well-known/oauth-protected-resource", include_in_schema=False)
+@root_router.get("/.well-known/oauth-protected-resource/mcp", include_in_schema=False)
 def protected_resource_metadata(request: Request) -> JSONResponse:
     """RFC 9728 protected resource metadata for Slate's Streamable HTTP MCP endpoint."""
     origin = _origin(request)
@@ -92,7 +89,7 @@ def protected_resource_metadata(request: Request) -> JSONResponse:
     )
 
 
-@router.get("/.well-known/oauth-authorization-server", include_in_schema=False)
+@root_router.get("/.well-known/oauth-authorization-server", include_in_schema=False)
 def authorization_server_metadata(request: Request) -> JSONResponse:
     """RFC 8414 OAuth 2.1 authorization server metadata."""
     origin = _origin(request)
@@ -112,7 +109,7 @@ def authorization_server_metadata(request: Request) -> JSONResponse:
     )
 
 
-@router.post("/oauth/register", status_code=201, include_in_schema=False)
+@root_router.post("/oauth/register", status_code=201, include_in_schema=False)
 def register(body: RegisterIn, request: Request) -> JSONResponse:
     """RFC 7591 dynamic registration for public OAuth 2.1 PKCE MCP clients."""
     _register_attempts.take(_client_key(request))
@@ -272,7 +269,7 @@ and can be revoked anytime. Active workspace agent guardrails:</p>
 </form></div></body></html>"""
 
 
-@router.get("/oauth/authorize", include_in_schema=False)
+@root_router.get("/oauth/authorize", include_in_schema=False)
 def authorize_get(
     request: Request,
     session: DbSession,
@@ -345,7 +342,7 @@ def _many(data: dict[str, Any], is_json: bool, key: str) -> list[str]:
     return [str(v) for v in val]
 
 
-@router.post("/oauth/authorize", include_in_schema=False)
+@root_router.post("/oauth/authorize", include_in_schema=False)
 async def authorize_post(request: Request, session: DbSession) -> Any:
     """Process human consent approval or denial and redirect to `redirect_uri`."""
     data, is_json = await _read_form_or_json(request)
@@ -395,7 +392,7 @@ async def authorize_post(request: Request, session: DbSession) -> Any:
     return RedirectResponse(redirect_url, status_code=302, headers=_TOKEN_HEADERS)
 
 
-@router.post("/oauth/token", include_in_schema=False)
+@root_router.post("/oauth/token", include_in_schema=False)
 async def token_endpoint(request: Request, session: DbSession) -> JSONResponse:
     """OAuth 2.1 token endpoint (`authorization_code` + PKCE S256)."""
     _token_attempts.take(_client_key(request))
@@ -419,7 +416,7 @@ async def token_endpoint(request: Request, session: DbSession) -> JSONResponse:
     return JSONResponse(payload, status_code=200, headers=_TOKEN_HEADERS)
 
 
-@router.post("/oauth/revoke", include_in_schema=False)
+@root_router.post("/oauth/revoke", include_in_schema=False)
 async def revoke_endpoint(request: Request, session: DbSession) -> JSONResponse:
     """RFC 7009 token revocation."""
     data, is_json = await _read_form_or_json(request)
@@ -430,4 +427,144 @@ async def revoke_endpoint(request: Request, session: DbSession) -> JSONResponse:
 
 
 def install(app: FastAPI) -> None:
-    app.include_router(router)
+    app.include_router(root_router)
+
+
+class OAuthClientIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=100)
+    redirect_uris: list[str] = Field(min_length=1, max_length=10)
+    scopes: list[Scope] = Field(default_factory=lambda: ["read", "write"])
+
+
+class OAuthClientOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    redirect_uris: list[str]
+    scopes: list[Scope]
+    created_at: datetime
+    revoked_at: datetime | None
+
+
+class OAuthAuthorizeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    client_id: str = Field(min_length=12, max_length=12)
+    redirect_uri: str = Field(min_length=1, max_length=2048)
+    code_challenge: str = Field(min_length=43, max_length=128)
+    code_challenge_method: Literal["S256"] = "S256"
+    scopes: list[Scope] | None = None
+    state: str | None = Field(default=None, max_length=200)
+
+
+class OAuthAuthorizeOut(BaseModel):
+    code: str
+    redirect_uri: str
+    state: str | None = None
+
+
+class OAuthTokenOut(BaseModel):
+    access_token: str
+    token_type: Literal["Bearer"] = "Bearer"
+    expires_in: int
+    scope: str
+
+
+def _client_out(c: OAuthClient) -> OAuthClientOut:
+    return OAuthClientOut(
+        id=c.id,
+        name=c.name,
+        redirect_uris=list(c.redirect_uris_json or []),
+        scopes=c.scopes.split(),
+        created_at=c.created_at,
+        revoked_at=c.revoked_at,
+    )
+
+
+@router.post("/oauth/clients", status_code=status.HTTP_201_CREATED, response_model=OAuthClientOut)
+def register_oauth_client(
+    body: OAuthClientIn, auth: AdminAuth, session: DbSession
+) -> OAuthClientOut:
+    """Register an OAuth 2.1 PKCE client (admin only)."""
+    client = oauth_server.register_client(
+        session,
+        auth.actor,
+        by=auth.principal,
+        name=body.name,
+        redirect_uris=body.redirect_uris,
+        scopes=list(body.scopes),
+    )
+    return _client_out(client)
+
+
+@router.get("/oauth/clients", response_model=list[OAuthClientOut])
+def list_oauth_clients(
+    _: AdminAuth, session: DbSession, include_revoked: bool = False
+) -> list[OAuthClientOut]:
+    """List registered OAuth 2.1 PKCE clients (admin only)."""
+    return [
+        _client_out(c) for c in oauth_server.list_clients(session, include_revoked=include_revoked)
+    ]
+
+
+@router.delete("/oauth/clients/{client_id}", status_code=status.HTTP_204_NO_CONTENT)
+def revoke_oauth_client(client_id: str, auth: AdminAuth, session: DbSession) -> Response:
+    """Revoke an OAuth 2.1 PKCE client (admin only)."""
+    oauth_server.revoke_client(session, auth.actor, by=auth.principal, client_id=client_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/oauth/authorize", response_model=OAuthAuthorizeOut)
+def oauth_authorize(
+    body: OAuthAuthorizeIn, auth: ReadAuth, session: DbSession, response: Response
+) -> OAuthAuthorizeOut:
+    """Approve an OAuth 2.1 PKCE authorization request and issue a 5-minute single-use code."""
+    _, code = oauth_server.authorize(
+        session,
+        auth.actor,
+        by=auth.principal,
+        client_id=body.client_id,
+        redirect_uri=body.redirect_uri,
+        code_challenge=body.code_challenge,
+        code_challenge_method=body.code_challenge_method,
+        scopes=list(body.scopes) if body.scopes else None,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return OAuthAuthorizeOut(code=code, redirect_uri=body.redirect_uri, state=body.state)
+
+
+@router.post("/oauth/token", response_model=OAuthTokenOut)
+async def oauth_token(request: Request, session: DbSession, response: Response) -> OAuthTokenOut:
+    """Exchange an OAuth 2.1 PKCE authorization code for an expiring scoped bearer token.
+
+    Accepts `application/x-www-form-urlencoded` (RFC 6749) or `application/json`.
+    """
+    token_attempts.take(request.client.host if request.client else "unknown")
+    content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+    if content_type == "application/json":
+        data = await request.json()
+    else:
+        form = await request.form()
+        data = dict(form)
+    if data.get("grant_type") != "authorization_code":
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, detail="unsupported_grant_type: only authorization_code"
+        )
+    token, plaintext, expires_in = oauth_server.exchange_code(
+        session,
+        client_id=str(data.get("client_id") or ""),
+        code=str(data.get("code") or ""),
+        redirect_uri=str(data.get("redirect_uri") or ""),
+        code_verifier=str(data.get("code_verifier") or ""),
+    )
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return OAuthTokenOut(
+        access_token=plaintext,
+        token_type="Bearer",
+        expires_in=expires_in,
+        scope=token.scopes,
+    )

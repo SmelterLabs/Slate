@@ -19,7 +19,7 @@ test('Ask Agent, Agent asks back, only explicit Resolve closes the human Ask', a
   await tw.getByRole('button', { name: /Ask Agent/ }).click();
   // A question to an agent stays visibly open as well as showing dispatch progress.
   await expect(tw.locator('[data-ask="open"]')).toHaveCount(1);
-  await expect(tw.locator('[data-agent-pending]')).toContainText('Agent is typing');
+  await expect(tw.locator('[data-agent-pending]')).toContainText('Agent · Sent');
 
   const news = await api<{ news: { why: string }[] }>('GET', `/checkin?since=${since}`, undefined, agent);
   expect(news.news.map((n) => n.why)).toContain('asked');

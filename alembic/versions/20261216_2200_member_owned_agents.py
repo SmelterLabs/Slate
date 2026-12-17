@@ -1,7 +1,7 @@
 """member-owned personal agents
 
 Revision ID: 9e4b2c1a8f10
-Revises: 7c1e5a2b9d40
+Revises: d4f8a1c3e5b7
 Create Date: 2026-12-16 22:00:00.000000
 """
 
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "9e4b2c1a8f10"
-down_revision = "7c1e5a2b9d40"
+down_revision = "d4f8a1c3e5b7"
 branch_labels = None
 depends_on = None
 

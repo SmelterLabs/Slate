@@ -209,7 +209,7 @@ export function agentReadiness(
   };
 }
 
-/** Immediate readiness check for a waiting Chat turn. Non-admins fall back to GET /agents presence. */
+/** Immediate readiness check for a waiting Chat or Doc turn. Non-admins fall back to GET /agents presence. */
 export function chatTurnReadiness(
   turn: AgentTurn,
   entry: AgentEntry | undefined,
@@ -218,6 +218,7 @@ export function chatTurnReadiness(
 ): ChatTurnStatus {
   const base = turnLine(turn, now);
   if (turn.state !== 'waiting' || !entry) return base;
+  if (entry.wake === 'manual') return 'unsupported';
 
   const connLoaded = !!data?.loaded && !data.error;
   const latest = connLoaded ? latestConnection(data.rows, now) : undefined;

@@ -62,7 +62,8 @@ form, and for `failed` it is the machine's words (stored on the finish, not post
 Use `ask` for anything a person must answer or decide, even after finishing the work. Send
 one to four `questions`, or `question` and optional `options` for a single question. The
 headline supplies the standing. `review` is for inspecting finished work and cannot carry
-questions. A `review` with no `status` is sent as `done`. A task that waits on
+questions; a `review` missing `status` stays in `review` and requests clarification rather than
+closing as `done`. A task that waits on
 someone's answer comes back with `reply` (their comment) and `thread` on stdin when they
 answer. An explicit valid result and exit zero are both required for success. A non-zero
 exit, a missing result or an unknown outcome is `failed` with that machine text as `note`
@@ -79,9 +80,10 @@ carries the news:
   Slate returns it). A command that hands it to its running agent prints `{"seen": ["<comment
   id>"]}`; the runner reports that, the card shows the message as seen, and this run's finish
   settles it. A message never marked seen is the agent's next turn, as if sent after the run.
-- `{"stop": {"by": "alex"}}`: someone pressed Stop. The command ends its agent's run and prints
-  its result; one still running after `STOP_WAIT` seconds is stopped locally. Either way the
-  task finishes `answered`: the reply is posted and nobody is waited on.
+- `{"stop": {"by": "alex"}}`: someone pressed Stop. A command that confirms stopping exits 0
+  with a structured result line and finishes `answered`; one still running after `STOP_WAIT`
+  seconds is stopped locally and placed into reconciliation hold (`reconciliation_required`,
+  remote outcome unknown) rather than falsely reported `answered`.
 `SLATE_WORK_KINDS` (a comma list of task, chat, doc; default all three) restricts admission
 before a lease is taken; connection setup must configure this to the adapter's actually
 supported work kinds. A server too old for `doc` refuses it (422): the runner then drops `doc`
@@ -116,9 +118,11 @@ from __future__ import annotations
 import argparse
 import contextlib
 import errno
+import hashlib
 import json
 import os
 import re
+import secrets
 import shlex
 import signal
 import subprocess
@@ -501,7 +505,7 @@ class _UpdateEmitter:
                 self._approvals.clear()
                 self._active_approval = None
                 self._approval_retry_at = None
-                if self._progress or self._unconfirmed_seen:
+                if self._unconfirmed_seen:
                     self._activity_cancel.set()
                     self._activities.clear()
                 while len(self._progress) > 1:
@@ -646,6 +650,12 @@ class _UpdateEmitter:
                     self._cond.notify_all()
 
 
+def _digest_proof(value: str) -> str:
+    return hashlib.sha256(
+        json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
 class Runner:
     def __init__(
         self,
@@ -700,10 +710,12 @@ class Runner:
         self.stopping = threading.Event()
         self._workers = 0
         self._records: dict[str, dict[str, Any]] = {}
+        self._retained: list[dict[str, Any]] = []
         self._cursor: str | None = None
         if self.state_path and self.state_path.exists():
             saved = json.loads(self.state_path.read_text(encoding="utf-8"))
             self._records = saved.get("runs", {})
+            self._retained = list(saved.get("retained") or [])
             self._cursor = saved.get("cursor")
             # A take or a run a dead process left behind: the server keeps that run until it
             # is reconciled or cleared, exactly like one this process stopped (`stop`).
@@ -717,6 +729,9 @@ class Runner:
         self._admission_closed = False
         self._no_activity = False  # set once a server answers that it has no live activity
         self._no_approval = False  # set once a server answers that it has no live approval endpoint
+        self._no_claim_id = False  # set once an older server rejects claim_id on /work/next
+        self._no_attempts = False  # set once an older server lacks GET /work/attempts
+        self._no_late_result = False  # set once an older server lacks /late-result
         self._on_close: bool | None = None
         self._caps_lock = threading.Lock()
 
@@ -790,9 +805,10 @@ class Runner:
         if self.state_path:
             self.state_path.parent.mkdir(parents=True, exist_ok=True)
             tmp = self.state_path.with_suffix(".tmp")
-            tmp.write_text(
-                json.dumps({"cursor": self._cursor, "runs": self._records}), encoding="utf-8"
-            )
+            payload: dict[str, Any] = {"cursor": self._cursor, "runs": self._records}
+            if self._retained:
+                payload["retained"] = self._retained
+            tmp.write_text(json.dumps(payload), encoding="utf-8")
             tmp.chmod(0o600)  # run ids prove this agent's attempts: the owner's eyes only
             swap(tmp, self.state_path)
 
@@ -840,6 +856,8 @@ class Runner:
             "resume": False,
             "kinds": self.work_kinds,
         }
+        if not self._no_claim_id:
+            body["claim_id"] = secrets.token_urlsafe(16)
         ref = turn_ref(item_id) if item_id else None
         if ref is not None:
             if ref[0] not in self.work_kinds:
@@ -858,18 +876,34 @@ class Runner:
                 active = self._claimed | self.running.keys()
                 if item_id in active:
                     return None
+
+            def post_next() -> Any:
+                try:
+                    return self.call("POST", "/work/next", body)
+                except httpx.TransportError:
+                    if "claim_id" not in body:
+                        raise
+                    return self.call("POST", "/work/next", body)
+
             try:
-                got = self.call("POST", "/work/next", body)
+                got = post_next()
             except SlateHTTPError as e:
-                if e.status != 422 or "doc" not in self.work_kinds or len(self.work_kinds) == 1:
+                if e.status == 422 and "claim_id" in body and "claim_id" in str(e.detail):
+                    self._no_claim_id = True
+                    body.pop("claim_id", None)
+                    got = post_next()
+                elif e.status == 422 and "doc" in self.work_kinds and len(self.work_kinds) > 1:
+                    # A server from before doc turns: carry on with the kinds it knows.
+                    self.log(
+                        "this Slate does not hand out doc turns yet; taking task and chat only"
+                    )
+                    self.work_kinds = [k for k in self.work_kinds if k != "doc"]
+                    if "doc_id" in body:
+                        return None
+                    body["kinds"] = self.work_kinds
+                    got = post_next()
+                else:
                     raise
-                # A server from before doc turns: carry on with the kinds it knows.
-                self.log("this Slate does not hand out doc turns yet; taking task and chat only")
-                self.work_kinds = [k for k in self.work_kinds if k != "doc"]
-                if "doc_id" in body:
-                    return None
-                body["kinds"] = self.work_kinds
-                got = self.call("POST", "/work/next", body)
             key = task_key(got)
             if key is None:
                 return None
@@ -880,16 +914,14 @@ class Runner:
                 )
             if key in active:
                 # Never sit on a grant it will not run: an unworked lease expires into a
-                # quarantine that strands the card ("execution lease expired").
+                # quarantine that holds the card ("Connection lost — outcome unknown").
                 self._give_back(key, proof)
                 return None
+            prev_failed: dict[str, Any] | None = None
             with self._state_lock:
                 old = self._records.get(key, {})
                 if old.get("state") == "delivery_failed" and old.get("run_id") != proof:
-                    self.log(
-                        f"{key}: the server settled an earlier run whose result was never "
-                        "delivered; dropping that result and running the new grant"
-                    )
+                    prev_failed = dict(old)
                 if old.get("state") in ("reconciliation_required", "delivery_failed"):
                     del self._records[key]  # settled remotely; start a clean record
                     self._retry.pop(key, None)
@@ -897,6 +929,13 @@ class Runner:
                 # belonged to the attempt that lost it; kept, it would run the new one to
                 # the end and then drop its result.
                 self._interrupted.discard(key)
+            if prev_failed is not None:
+                self._retain_late(
+                    key,
+                    prev_failed.get("path"),
+                    prev_failed.get("result"),
+                    reason="superseded_by_new_grant",
+                )
             self._record(key, run_id=proof, state="taken", remote_state="not_started")
             with self._state_lock:
                 self._claimed.add(key)
@@ -1257,6 +1296,7 @@ class Runner:
         for t in readers:
             t.start()
         normal_exit = False
+        forced_stop = threading.Event()
         control = self._control.get(item_id)
         ended = threading.Event()
         control_watcher: threading.Thread | None = None
@@ -1277,7 +1317,8 @@ class Runner:
 
             def watch_control() -> None:
                 # The stream's doorbell (a new message, Stop): heartbeat now, not at the next
-                # beat. A command still running STOP_WAIT after Stop is ended here.
+                # beat. A command still running STOP_WAIT after Stop is ended locally here,
+                # which transitions the attempt to reconciliation hold (remote outcome unknown).
                 while not ended.is_set():
                     if control["kick"].wait(CONTROL_POLL):
                         control["kick"].clear()
@@ -1287,8 +1328,10 @@ class Runner:
                     deadline = control["stop_deadline"]
                     if deadline is not None and time.monotonic() >= deadline:
                         if not ended.is_set():
+                            forced_stop.set()
                             self.log(
-                                f"{item_id} still running {STOP_WAIT:.0f}s after Stop; ending it"
+                                f"{item_id} still running {STOP_WAIT:.0f}s after Stop; "
+                                "stopping local wrapper (remote outcome unknown)"
                             )
                             self._stop_local(proc)
                         return
@@ -1339,14 +1382,24 @@ class Runner:
             if item_id in self._interrupted:
                 return "reconciliation_required"
         if stop is not None:
-            # A person pressed Stop: the run ends answered, whichever result the command printed.
+            # Verified stop requires clean exit with an explicit structured result from the
+            # command itself. Killing a local wrapper or crashing never proves remote termination.
+            if forced_stop.is_set() or proc.returncode != 0 or result is None:
+                why = (
+                    f"Local command killed after {STOP_WAIT:.0f}s Stop grace without "
+                    "remote stop confirmation"
+                    if forced_stop.is_set()
+                    else f"Command exited ({proc.returncode}) after Stop without "
+                    "structured stop confirmation"
+                )
+                self._quarantine_unknown(item_id, proof, why)
+                return "reconciliation_required"
             body = self._stopped_result(stop)
-            if result is not None and proc.returncode == 0:
-                said = str(result.get("reply") or result.get("note") or "").strip()
-                if said:
-                    body["reply"] = said if len(said) <= REPLY_MAX else said[: REPLY_MAX - 1] + "…"
-                if isinstance(result.get("thread"), dict):
-                    body["thread"] = result["thread"]
+            said = str(result.get("reply") or result.get("note") or "").strip()
+            if said:
+                body["reply"] = said if len(said) <= REPLY_MAX else said[: REPLY_MAX - 1] + "…"
+            if isinstance(result.get("thread"), dict):
+                body["thread"] = result["thread"]
         else:
             body = self._result(task, proc.returncode, result, "".join(plain), "".join(errors))
         body["run_id"] = proof
@@ -1396,6 +1449,90 @@ class Runner:
         if not still:
             return answered, None
         return body, answered
+
+    def _quarantine_unknown(self, key: str, proof: str, evidence: str) -> None:
+        """Place the attempt into reconciliation hold on the server and locally when a local
+        stop or exit cannot prove remote termination."""
+        self._record(key, run_id=proof, state="reconciliation_required", remote_state="unknown")
+        body: dict[str, Any] = {"run_id": proof, "state": "unknown", "evidence": evidence}
+        path = f"/work/{key}/reconcile"
+        ref = turn_ref(key)
+        if ref is not None:
+            body.update(ref[1])
+            path = f"/work/{ref[0]}/reconcile"
+        try:
+            self.call("POST", path, body)
+        except (SlateHTTPError, httpx.HTTPError) as exc:
+            self.log(f"reporting unknown stop outcome for {key} failed: {exc}")
+
+    def _retain_late(self, key: str, path: str | None, body: Any, *, reason: str) -> None:
+        """Retain a valid terminal result that received 409 or whose attempt was settled remotely,
+        both locally in `state_path` and on the server for review."""
+        if not isinstance(body, dict) or "outcome" not in body:
+            return
+        run_id = body.get("run_id")
+        if not isinstance(run_id, str) or not run_id:
+            return
+        # Reconcile payloads and empty releases have nothing for a person to review.
+        has_result = body.get("outcome") != "release" or bool(body.get("reply") or body.get("note"))
+        if not has_result:
+            return
+        with self._state_lock:
+            already = any(r.get("key") == key and r.get("run_id") == run_id for r in self._retained)
+            if not already:
+                self._retained.append(
+                    {
+                        "key": key,
+                        "run_id": run_id,
+                        "path": path,
+                        "result": body,
+                        "reason": reason,
+                        "at": time.time(),
+                    }
+                )
+                if len(self._retained) > 50:
+                    self._retained = self._retained[-50:]
+                self._save_state()
+        if self._no_late_result:
+            return
+        ref = turn_ref(key)
+        if ref is not None:
+            kind, loc = ref
+            late_path = f"/work/{kind}/late-result"
+            late_body: dict[str, Any] = {
+                "run_id": run_id,
+                **loc,
+                "outcome": body["outcome"] if body["outcome"] in ("done", "release") else "release",
+                **({"reply": body["reply"]} if body.get("reply") else {}),
+                **({"note": body["note"]} if body.get("note") else {}),
+            }
+        else:
+            late_path = f"/work/{key}/late-result"
+            late_body = {
+                k: body[k]
+                for k in (
+                    "run_id",
+                    "outcome",
+                    "reply",
+                    "note",
+                    "status",
+                    "url",
+                    "question",
+                    "options",
+                    "questions",
+                )
+                if body.get(k) is not None
+            }
+        try:
+            self.call("POST", late_path, late_body)
+            self.log(f"{key}: retained late result ({body.get('outcome')}) for review")
+        except SlateHTTPError as exc:
+            if _is_unsupported_endpoint(exc):
+                self._no_late_result = True
+            else:
+                self.log(f"{key}: server late-result retention refused: {exc}")
+        except httpx.HTTPError as exc:
+            self.log(f"{key}: server late-result retention failed: {exc}")
 
     def _give_back(self, key: str, proof: str) -> None:
         """Release a grant for a key this runner is still busy with, without touching its
@@ -1467,6 +1604,9 @@ class Runner:
                     refused = refused or self._refused_as_failed(key, body, exc.detail)
                     if refused is not None:
                         return self._deliver(key, path, refused)
+                if isinstance(exc, SlateHTTPError) and exc.status == 409:
+                    self._retain_late(key, path, body, reason=str(exc.detail or "conflict"))
+                    break
                 if isinstance(exc, SlateHTTPError) and exc.status < 500 and exc.status != 429:
                     break
                 if attempt < 2:
@@ -1562,20 +1702,17 @@ class Runner:
         return tried
 
     def settle_released(self) -> list[str]:
-        """Forget every task record whose attempt the server no longer holds. A lost or
-        undelivered attempt is kept for its run proof while the server still holds the lease
-        (live, or quarantined and waiting for `reconcile` or a person's Clear). Once `GET /work`
-        no longer lists the task for this account, the attempt is settled, and a card that is
-        never granted again (it is done) would otherwise keep its record for ever: no drained
-        receipt, and a refused result resent without end. Chat and doc turns are not leases
-        and are left alone. Returns the keys forgotten."""
+        """Forget every task, chat or doc turn record whose attempt the server no longer holds.
+        While the server still holds the attempt (live, or quarantined and waiting for `reconcile`
+        or a person's Clear), the local record is kept for its run proof. Once `GET /work/attempts`
+        no longer lists that attempt for this account, the attempt is settled; any undelivered
+        valid result is retained for review before forgetting the record so drain completes."""
 
-        def stale() -> dict[str, Any]:
+        def stale() -> dict[str, dict[str, Any]]:
             return {
-                k: r.get("run_id")
+                k: dict(r)
                 for k, r in self._records.items()
                 if r.get("state") in ("reconciliation_required", "delivery_failed")
-                and turn_ref(k) is None
                 and k not in self._claimed
                 and k not in self.running
             }
@@ -1584,19 +1721,48 @@ class Runner:
             before = stale()
         if not before:
             return []
-        held = {row.get("item_id") for row in self.call("GET", "/work")}
-        gone = []
+        held_digests: dict[str, set[str | None]] = {}
+        used_attempts = False
+        if not self._no_attempts:
+            try:
+                rows = self.call("GET", "/work/attempts") or []
+                used_attempts = True
+                for row in rows:
+                    k = row.get("key")
+                    if k:
+                        held_digests.setdefault(k, set()).add(row.get("run_digest"))
+            except SlateHTTPError as exc:
+                if _is_unsupported_endpoint(exc):
+                    self._no_attempts = True
+                else:
+                    raise
+        if not used_attempts:
+            for row in self.call("GET", "/work") or []:
+                k = row.get("item_id")
+                if k:
+                    held_digests.setdefault(k, set()).add(None)
+        gone: list[str] = []
+        to_retain: list[tuple[str, dict[str, Any]]] = []
         with self._state_lock:
-            for key, proof in stale().items():
-                # Same attempt as before the question was asked: a grant taken meanwhile
-                # has replaced the record and is not stale.
-                if key in held or key not in before or before[key] != proof:
+            for key, rec in stale().items():
+                proof = rec.get("run_id")
+                if not used_attempts and turn_ref(key) is not None:
                     continue
+                if key not in before or before[key].get("run_id") != proof:
+                    continue
+                digests = held_digests.get(key)
+                proof_digest = _digest_proof(proof) if isinstance(proof, str) and proof else None
+                if digests is not None and (None in digests or proof_digest in digests):
+                    continue
+                if rec.get("state") == "delivery_failed":
+                    to_retain.append((key, rec))
                 del self._records[key]
                 self._retry.pop(key, None)
                 gone.append(key)
             if gone:
                 self._save_state()
+        for key, rec in to_retain:
+            self._retain_late(key, rec.get("path"), rec.get("result"), reason="settled_remotely")
         for key in gone:
             self.log(f"{key}: the server no longer holds that attempt; record forgotten")
         return gone
@@ -1640,8 +1806,6 @@ class Runner:
             body["status"] = standing
         else:
             body.pop("status", None)
-        if body.get("outcome") == "review" and "status" not in body:
-            body["outcome"] = "done"
         return fit_ask(body)
 
     def _chat_result(
@@ -1812,10 +1976,18 @@ class Runner:
 
     def on_message(self, msg: dict[str, Any]) -> None:
         if msg.get("event") == "ready":
+            data = msg.get("data") or {}
+            if data.get("reset") and self.state_path is not None:
+                with self._state_lock:
+                    self._cursor = data.get("cursor") or None
+                    self._save_state()
             # The live subscription is established. Refill after this boundary so work
             # between the initial sweep and subscribing cannot disappear without a cursor.
             for _ in range(self.parallel):
                 self.dispatch(None)
+            return
+        if msg.get("event") == "heartbeat":
+            return
         if msg.get("event") == "work":
             data = msg.get("data") or {}
             key = data.get("item_id")
@@ -1850,7 +2022,9 @@ class Runner:
 
     def stream(self) -> Any:
         """The agent stream as `{event, id, data}` dicts (SSE, parsed by hand)."""
-        params = {"since": self.cursor()} if self.cursor() else {}
+        params: dict[str, str] = {"controls": "true"}
+        if c := self.cursor():
+            params["since"] = c
         headers = {**self.headers, "Accept": "text/event-stream"}
         with self.http.stream(
             "GET",

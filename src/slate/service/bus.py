@@ -59,6 +59,17 @@ class Subscription:
             n += 1
         return n
 
+    async def get(self) -> Message:
+        """Wait for the next wake or live message on this subscription."""
+        return await self._queue.get()
+
+    def take_ready(self) -> list[Message]:
+        """Drain all immediately available messages in arrival order without blocking."""
+        out: list[Message] = []
+        while not self._queue.empty():
+            out.append(self._queue.get_nowait())
+        return out
+
     def __aiter__(self) -> Subscription:
         return self
 
@@ -121,6 +132,17 @@ class EventBus:
             subs = [s for s in self._subs if s.live]
         for sub in subs:
             sub._deliver(message)
+
+    def wake(self) -> None:
+        """Wake every subscriber and engine to re-read the durable SQLite event log."""
+        with self._lock:
+            subs = list(self._subs)
+        sentinel: Message = {"_wake": True}
+        for sub in subs:
+            sub._deliver(sentinel)
+        with self._published:
+            self._seq += 1
+            self._published.notify_all()
 
     def wait_sync(self, seq: int, timeout: float) -> bool:
         """Block this (worker) thread until something is published after `seq`, at most

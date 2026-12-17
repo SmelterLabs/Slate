@@ -1,7 +1,8 @@
 <script lang="ts">
   // Assignees are accounts (AGENTS.md rule 2): people first, then agents (🤖). A searchable
-  // popover; ticking toggles and saves at once (one PATCH of the whole set, by handle). The
-  // popover stays open for several ticks in a row and closes on a click outside or Escape.
+  // portaled popover; ticking toggles and saves at once (one PATCH of the whole set, by handle).
+  // The popover stays open for several ticks in a row and closes on a click outside or Escape.
+  import { isPhoneViewport, placePopover, popover, portal } from '../lib/popover';
   import { board } from '../lib/store.svelte';
   import type { Assignee } from '../lib/types';
   import Avatars from './Avatars.svelte';
@@ -15,7 +16,18 @@
   let q = $state('');
   let root: HTMLDivElement | undefined = $state();
   let trigger: HTMLButtonElement | undefined = $state();
+  let panel: HTMLDivElement | undefined = $state();
   let search: HTMLInputElement | undefined = $state();
+  let pos = $state<{ top: number; left: number } | null>(null);
+  const waitingPos = $derived(open && !pos && !isPhoneViewport());
+
+  $effect(() => {
+    if (!open || !root || !panel) {
+      pos = null;
+      return;
+    }
+    pos = placePopover(root, panel, 'left');
+  });
 
   function show() {
     open = true;
@@ -26,18 +38,6 @@
   function hide() {
     open = false;
     q = '';
-  }
-
-  function outside(e: PointerEvent) {
-    if (open && root && !root.contains(e.target as Node)) hide();
-  }
-
-  function onkey(e: KeyboardEvent) {
-    if (!open || e.key !== 'Escape') return;
-    // Close only the picker, not the task window behind it.
-    e.stopPropagation();
-    hide();
-    trigger?.focus();
   }
 
   const candidates = $derived(
@@ -59,8 +59,6 @@
   }
 </script>
 
-<svelte:document onpointerdown={outside} onkeydown={onkey} />
-
 <div class="assignee-picker" bind:this={root}>
   <div class="inline wrap">
     {#each assignees as a (a.id)}
@@ -75,7 +73,17 @@
     >
   </div>
   {#if open}
-    <div class="picker-pop" role="group" aria-label="Assign">
+    <div
+      class="picker-pop assignee-picker-pop floating"
+      role="group"
+      aria-label="Assign"
+      bind:this={panel}
+      use:portal={true}
+      use:popover={{ close: hide, trigger, root, portal: true, autofocus: false }}
+      style:top={pos ? `${pos.top}px` : undefined}
+      style:left={pos ? `${pos.left}px` : undefined}
+      style:visibility={waitingPos ? 'hidden' : undefined}
+    >
       <input aria-label="Find someone" placeholder="Find a person or agent" bind:this={search} bind:value={q} />
       <ul class="picker-list">
         {#each candidates as a (a.id)}

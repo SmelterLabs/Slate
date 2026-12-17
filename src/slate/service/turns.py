@@ -44,6 +44,7 @@ from slate.models import (
     Doc,
     DocComment,
     DocWake,
+    Event,
     Message,
     utcnow,
 )
@@ -167,6 +168,79 @@ def remaining(kind: str, session: Session, account_id: str) -> int:
     return session.scalar(select(func.count()).select_from(sub)) or 0
 
 
+def held_by(
+    kind: str, session: Session, account_id: str, *, now: datetime | None = None
+) -> list[dict[str, Any]]:
+    """Claimed turns of `kind` for `account_id` (working or expired/quarantined). Never exposes
+    `run_id`; carries `run_digest` so a runner can distinguish its own attempt from another's."""
+    k = _KINDS[kind]
+    now = now or utcnow()
+    rows = session.scalars(
+        select(k.model)
+        .where(k.model.account_id == account_id, k.model.claimed_at.is_not(None))
+        .order_by(k.model.claimed_at, getattr(k.model, k.place))
+    ).all()
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        place_val = getattr(row, k.place)
+        thread_val = row.thread_id or None
+        key = f"{kind}:{place_val}|{thread_val or ''}"
+        st = state(row, now)
+        out.append(
+            {
+                "kind": kind,
+                "key": key,
+                "state": st,
+                "run_digest": work._digest(row.run_id) if row.run_id else None,
+                "item_id": None,
+                "channel": place_val if kind == "chat" else None,
+                "doc_id": place_val if kind == "doc" else None,
+                "thread_id": thread_val,
+                "claimed_at": row.claimed_at,
+                "until": row.until,
+                "reconciliation_required": st == "expired",
+            }
+        )
+    return out
+
+
+def _claimed_by_id(
+    k: _Kind,
+    session: Session,
+    account_id: str,
+    claim_id: str,
+    place: str | None,
+    thread_id: str | None,
+    now: datetime,
+) -> Any | None:
+    """Return the live turn row already granted for `claim_id`, if still active."""
+    ev = session.scalar(
+        select(Event)
+        .where(
+            Event.type == k.turn_event,
+            Event.actor_id == account_id,
+            Event.after_json["claim_id"].as_string() == claim_id,
+            Event.after_json["state"].as_string() == "started",
+        )
+        .order_by(Event.id.desc())
+        .limit(1)
+    )
+    if ev is None or not isinstance(ev.after_json, dict):
+        return None
+    row_place = ev.after_json.get(k.place)
+    row_thread = ev.after_json.get("thread_id")
+    if not isinstance(row_place, str) or (place and row_place != place):
+        return None
+    if place and _key(row_thread) != _key(thread_id):
+        return None
+    row = session.get(k.model, (account_id, row_place, _key(row_thread)), populate_existing=True)
+    if row is None or not row.run_id or not live(row, now):
+        return None
+    if ev.after_json.get("run_digest") != work._digest(row.run_id):
+        return None
+    return row
+
+
 # --- take, keep, end ----------------------------------------------------------------------
 
 
@@ -180,10 +254,12 @@ def take(
     thread_id: str | None = None,
     resume: bool = True,
     run_id: str | None = None,
+    claim_id: str | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any] | None:
     """Take the agent's next turn (at `place` and thread, when given): `{<noun>, resumed}`, or
-    None. With `run_id` and `resume`, the turn it already holds comes back, lease renewed."""
+    None. With `run_id` and `resume`, or a repeated `claim_id`, the turn it already holds comes
+    back, lease renewed."""
     k = _KINDS[kind]
     if thread_id and not place:
         raise Invalid(f"thread_id goes with {k.place}")
@@ -196,6 +272,11 @@ def take(
             held = _held(k, session, actor, place, thread_id, now, run_id)
             held.until = now + timedelta(seconds=seconds)
             return {k.noun: k.view(session, held), "resumed": True}
+        if claim_id:
+            existing = _claimed_by_id(k, session, actor.account_id, claim_id, place, thread_id, now)
+            if existing is not None:
+                existing.until = now + timedelta(seconds=seconds)
+                return {k.noun: k.view(session, existing), "resumed": True}
         rows = session.scalars(
             _pending(k, _mine(k, actor.account_id, place, thread_id)).execution_options(
                 populate_existing=True
@@ -221,7 +302,14 @@ def take(
             cx.record(
                 k.turn_event,
                 subject_id=k.subject(row),
-                after=_after(k, row, name, "started"),
+                after=_after(
+                    k,
+                    row,
+                    name,
+                    "started",
+                    run_digest=work._digest(row.run_id),
+                    **({"claim_id": claim_id} if claim_id else {}),
+                ),
                 covers=[row],
             )
             return {k.noun: k.view(session, row), "resumed": False}
@@ -374,11 +462,12 @@ def reconcile(
     state: str,
     evidence: str,
 ) -> dict[str, Any]:
-    """Unlock a quarantined turn only after its agent confirms the remote run's terminal state
-    with the run's proof."""
+    """Unlock a quarantined turn once its agent confirms the remote run's terminal state with
+    its proof (`stopped` or `completed`), or put a live turn straight into reconciliation hold
+    when local stop could not verify remote termination (`unknown`)."""
     k = _KINDS[kind]
-    if state not in ("stopped", "completed") or not evidence.strip():
-        raise Invalid("terminal runtime state and evidence required")
+    if state not in ("stopped", "completed", "unknown") or not evidence.strip():
+        raise Invalid("state ('stopped', 'completed' or 'unknown') and evidence required")
     payload = {
         k.place: place,
         "thread_id": thread_id,
@@ -388,14 +477,36 @@ def reconcile(
     }
     with apply_change(session, actor) as cx:
         k.require(session, place)
-        if work._receipt(session, actor, k.turn_event, run_id, payload):
-            return {"reconciled": True}
+        if state != "unknown":
+            receipt = work._receipt(session, actor, k.turn_event, run_id, payload)
+            if receipt is not None:
+                return {"reconciled": True}
         row = session.get(
             k.model, (actor.account_id, place, _key(thread_id)), populate_existing=True
         )
         if row is None or not row.run_id or not secrets.compare_digest(row.run_id, run_id):
             raise Conflict("current run proof required for reconciliation")
         access.check_object(session, row)
+        if state == "unknown":
+            name = _name(k, session, place)
+            row.until = None
+            cx.record(
+                k.turn_event,
+                subject_id=k.subject(row),
+                after=_after(
+                    k,
+                    row,
+                    name,
+                    "expired",
+                    reconciliation_required=True,
+                    runtime_state="unknown",
+                    evidence=evidence,
+                    run_digest=work._digest(run_id),
+                    hold_request_digest=work._digest(payload),
+                ),
+                covers=[row],
+            )
+            return {"reconciled": False, "reconciliation_required": True}
         end(
             kind,
             cx,
@@ -409,6 +520,94 @@ def reconcile(
             request_digest=work._digest(payload),
         )
     return {"reconciled": True}
+
+
+def retain_late_result(
+    kind: str,
+    session: Session,
+    actor: Actor,
+    place: str,
+    thread_id: str | None,
+    *,
+    run_id: str,
+    outcome: str,
+    reply: str | None = None,
+    note: str | None = None,
+) -> dict[str, Any]:
+    """Durably retain a late turn result after its lease expired or was settled (409 on finish),
+    without posting unreviewed text into the live channel or doc."""
+    k = _KINDS[kind]
+    if outcome not in OUTCOMES:
+        raise Invalid(f"outcome must be one of {', '.join(OUTCOMES)}")
+    reply_clean = (reply or "").strip() or None
+    note_clean = (note or "").strip() or None
+    digest = work._digest(run_id)
+    payload = {
+        k.place: place,
+        "thread_id": thread_id,
+        "outcome": outcome,
+        "reply": reply_clean,
+        "note": note_clean,
+        "late_result": True,
+    }
+    with apply_change(session, actor) as cx:
+        k.require(session, place)
+        started = session.scalar(
+            select(Event)
+            .where(
+                Event.type == k.turn_event,
+                Event.actor_id == actor.account_id,
+                Event.after_json["state"].as_string() == "started",
+                Event.after_json["run_digest"].as_string() == digest,
+            )
+            .order_by(Event.id.desc())
+            .limit(1)
+        )
+        row = session.get(
+            k.model, (actor.account_id, place, _key(thread_id)), populate_existing=True
+        )
+        matches_row = (
+            row is not None and bool(row.run_id) and secrets.compare_digest(row.run_id, run_id)
+        )
+        if started is None and not matches_row:
+            raise Conflict("run proof does not match any turn started by this account")
+        existing = session.scalar(
+            select(Event)
+            .where(
+                Event.type == k.turn_event,
+                Event.actor_id == actor.account_id,
+                Event.after_json["run_digest"].as_string() == digest,
+                Event.after_json["late_result"].as_boolean().is_(True),
+            )
+            .order_by(Event.id.desc())
+            .limit(1)
+        )
+        if existing is not None:
+            if (existing.after_json or {}).get("late_request_digest") != work._digest(payload):
+                raise Conflict("late result already retained with a different payload")
+            return {"retained": True}
+        name = _name(k, session, place)
+        subject = (
+            k.subject(row)
+            if row is not None
+            else (started.subject_id if started is not None else place)
+        )
+        after = {
+            k.place: place,
+            f"{k.place}_name" if kind == "chat" else "title": name,
+            "thread_id": thread_id or None,
+            "agent": actor.account_id,
+            "state": "released",
+            "pending": _waiting(k, row) if matches_row else False,
+            "late_result": True,
+            "outcome": outcome,
+            **({"reply": reply_clean} if reply_clean else {}),
+            **({"note": note_clean} if note_clean else {}),
+            "run_digest": digest,
+            "late_request_digest": work._digest(payload),
+        }
+        cx.record(k.turn_event, subject_id=subject, after=after)
+    return {"retained": True}
 
 
 def clear(
@@ -722,6 +921,8 @@ def on_doc_mentioned(
     *,
     comment: DocComment | None = None,
     excerpt: str = "",
+    excerpts: dict[str, str] | None = None,
+    anchors: dict[str, dict[str, Any]] | None = None,
 ) -> None:
     """Wake every push agent among `handles` that may comment on `doc`, unless the poster is an
     agent. `comment` is the mentioning comment (None for a mention in the page body). One
@@ -731,10 +932,36 @@ def on_doc_mentioned(
     thread_key = (comment.parent_id or comment.id) if comment is not None else ""
     comment_id = comment.id if comment is not None else None
     short_excerpt = excerpt[:200]
+    per_handle = {h: (excerpts or {}).get(h, short_excerpt)[:200] for h in handles}
+    handle_by_id = (
+        dict(
+            session.execute(
+                select(Account.id, Account.handle).where(Account.handle.in_(handles))
+            ).all()
+        )
+        if handles
+        else {}
+    )
+
+    def _excerpt_for(account_id: str) -> str:
+        h = handle_by_id.get(account_id)
+        return per_handle.get(h, short_excerpt) if h else short_excerpt
 
     def _update(row: DocWake, poster: Account, _joins: bool) -> None:
-        row.comment_id, row.by_id, row.excerpt = comment_id, poster.id, short_excerpt
+        row.comment_id, row.by_id, row.excerpt = comment_id, poster.id, _excerpt_for(row.account_id)
         row.mention_no = (row.mention_no or 0) + 1
+
+    event_after: dict[str, Any] = {
+        "doc_id": doc.id,
+        "title": doc.title,
+        "thread_id": thread_key or None,
+        "comment_id": comment_id,
+        "excerpt": short_excerpt,
+    }
+    if excerpts:
+        event_after["excerpts"] = {h: v[:200] for h, v in excerpts.items() if h in per_handle}
+    if anchors:
+        event_after["anchors"] = {h: v for h, v in anchors.items() if h in per_handle}
 
     wake_mentioned(
         "doc",
@@ -753,18 +980,12 @@ def on_doc_mentioned(
             created_at=now,
             comment_id=comment_id,
             by_id=poster.id,
-            excerpt=short_excerpt,
+            excerpt=_excerpt_for(a.id),
         ),
         update_row=_update,
         event_name="doc.mentioned_agent",
         subject_id=doc.id,
-        after={
-            "doc_id": doc.id,
-            "title": doc.title,
-            "thread_id": thread_key or None,
-            "comment_id": comment_id,
-            "excerpt": short_excerpt,
-        },
+        after=event_after,
         list_id=doc.list_id,
     )
 
@@ -778,8 +999,12 @@ def section_around(body: str, needle: str | None) -> str:
     lines = (body or "").splitlines()
     if not lines:
         return ""
-    low = needle.lower() if needle else None
-    at = next((i for i, ln in enumerate(lines) if low and low in ln.lower()), None)
+    if needle and needle.startswith("@"):
+        pat = re.compile(rf"(?<![\w@]){re.escape(needle)}(?![\w-])", re.IGNORECASE)
+        at = next((i for i, ln in enumerate(lines) if pat.search(ln)), None)
+    else:
+        low = needle.lower() if needle else None
+        at = next((i for i, ln in enumerate(lines) if low and low in ln.lower()), None)
     if at is None:
         return "\n".join(lines)[:SECTION_MAX]
     start, level = 0, 7
@@ -813,6 +1038,103 @@ def _path(session: Session, doc: Doc) -> list[dict[str, Any]]:
     return list(reversed(out))
 
 
+def _file_turn_context(
+    session: Session, doc: Doc, root: DocComment | None
+) -> dict[str, Any] | None:
+    """Revision identity, pinned/current status, file metadata and authorized retrieval
+    instructions for a file-doc turn."""
+    from slate.service import doc_files  # noqa: PLC0415
+
+    if doc.kind != "file":
+        return None
+    revisions = doc_files.revisions_of(session, doc.id)
+    current_rev = revisions[0] if revisions else None
+    pinned_no = doc.pinned_revision_no
+    pinned_rev = next((r for r in revisions if r.revision_no == pinned_no), None)
+    target_no = (
+        root.anchor_revision
+        if root is not None and root.anchor_revision
+        else (pinned_no or (current_rev.revision_no if current_rev else None))
+    )
+    target_rev = next((r for r in revisions if r.revision_no == target_no), None) or current_rev
+    if target_rev is None:
+        return {
+            "revision_id": None,
+            "revision_no": None,
+            "filename": None,
+            "content_type": None,
+            "size": None,
+            "note": None,
+            "has_text": False,
+            "is_current": False,
+            "is_pinned": False,
+            "current_revision_no": None,
+            "current_revision_id": None,
+            "pinned_revision_no": pinned_no,
+            "pinned_revision_id": None,
+            "pinned_note": doc.pinned_note,
+            "url": None,
+            "retrieval": None,
+        }
+    url = f"/api/v1/doc-files/{target_rev.id}"
+    return {
+        "revision_id": target_rev.id,
+        "revision_no": target_rev.revision_no,
+        "filename": target_rev.filename,
+        "content_type": target_rev.content_type,
+        "size": target_rev.size,
+        "note": target_rev.note,
+        "has_text": bool(getattr(target_rev, "has_text", False)),
+        "is_current": current_rev is not None and target_rev.revision_no == current_rev.revision_no,
+        "is_pinned": pinned_no is not None and target_rev.revision_no == pinned_no,
+        "current_revision_no": current_rev.revision_no if current_rev else None,
+        "current_revision_id": current_rev.id if current_rev else None,
+        "pinned_revision_no": pinned_no,
+        "pinned_revision_id": pinned_rev.id if pinned_rev else None,
+        "pinned_note": doc.pinned_note,
+        "url": url,
+        "retrieval": {
+            "endpoint": f"GET {url}",
+            "download_endpoint": f"GET {url}?download=true",
+            "revisions_endpoint": f"GET /api/v1/docs/{doc.id}/revisions",
+            "auth": "Send your agent token in the Authorization: Bearer header",
+        },
+    }
+
+
+def _review_anchor(
+    root: DocComment | None, comments: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """Exact review selection coordinates (page span or file page/x/y spot) for a turn."""
+    if root is None:
+        return None
+    anchor_fields = (
+        "anchor_quote",
+        "anchor_start",
+        "anchor_end",
+        "anchor_page",
+        "anchor_x",
+        "anchor_y",
+    )
+    has_coords = any(getattr(root, f) is not None for f in anchor_fields)
+    if not has_coords:
+        return None
+    root_view = next((c for c in comments if c["id"] == root.id), None)
+    raw = {
+        "surface": root.surface,
+        "quote": root.anchor_quote,
+        "start": root.anchor_start,
+        "end": root.anchor_end,
+        "page": root.anchor_page,
+        "x": root.anchor_x,
+        "y": root.anchor_y,
+        "revision": root.anchor_revision,
+        "page_revision": root.anchor_page_revision,
+        "outdated": root_view.get("outdated") if root_view else None,
+    }
+    return {k: v for k, v in raw.items() if v is not None}
+
+
 def _doc_view(session: Session, row: DocWake) -> dict[str, Any]:
     """What the runner hands the agent: the page, where on it, which mention, the thread's
     comments (oldest first) and what the agent may do there."""
@@ -836,7 +1158,11 @@ def _doc_view(session: Session, row: DocWake) -> dict[str, Any]:
     comments = doc_threads.views(session, doc, thread) if thread else []
     root = thread[0] if thread and thread[0].id == row.thread_id else None
     if doc.kind == "file":
-        section = ""
+        section = (
+            section_around(doc.body_md, f"@{agent.handle}" if agent else None)
+            if row.comment_id is None and doc.body_md
+            else ""
+        )
     elif root is not None and root.anchor_quote:
         section = section_around(doc.body_md, root.anchor_quote)
     else:
@@ -856,6 +1182,8 @@ def _doc_view(session: Session, row: DocWake) -> dict[str, Any]:
             "by_kind": by.kind.value if by else None,
             "comment": next((c for c in comments if c["id"] == row.comment_id), None),
         },
+        "file": _file_turn_context(session, doc, root),
+        "anchor": _review_anchor(root, comments),
         "section_md": section,
         "body_chars": len(doc.body_md or ""),
         "comments": comments,

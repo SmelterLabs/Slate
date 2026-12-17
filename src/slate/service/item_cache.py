@@ -78,7 +78,16 @@ VERIFY = False
 
 
 class _Entry:
-    __slots__ = ("raw", "raw_later", "list_id", "is_open", "start_at", "due_at", "projections")
+    __slots__ = (
+        "raw",
+        "raw_later",
+        "list_id",
+        "is_open",
+        "start_at",
+        "due_at",
+        "seq",
+        "projections",
+    )
 
     def __init__(
         self,
@@ -89,6 +98,7 @@ class _Entry:
         is_open: bool,
         start_at: datetime | None,
         due_at: datetime | None,
+        seq: int = 0,
     ) -> None:
         self.raw = raw
         self.raw_later = raw_later
@@ -96,6 +106,7 @@ class _Entry:
         self.is_open = is_open
         self.start_at = start_at
         self.due_at = due_at
+        self.seq = seq
         self.projections: dict[tuple[frozenset[str], bool], bytes] = {}
 
 
@@ -185,9 +196,15 @@ class ItemCache:
                 self._newest = newest
             return self._seq
 
-    def get_many(self, ids: Sequence[str]) -> tuple[list[_Entry | None], list[str]]:
+    def get_many(
+        self, ids: Sequence[str], max_seq: int | None = None
+    ) -> tuple[list[_Entry | None], list[str]]:
         with self._lock:
-            found = [self._entries.get(i) for i in ids]
+            found = [
+                e if (e is None or max_seq is None or e.seq <= max_seq) else None
+                for i in ids
+                for e in (self._entries.get(i),)
+            ]
         missing = [i for i, e in zip(ids, found, strict=True) if e is None]
         self.hits += len(ids) - len(missing)
         self.misses += len(missing)
@@ -203,6 +220,7 @@ class ItemCache:
             for item_id, entry, near in built:
                 if self._touched.get(item_id, 0) > token:
                     continue
+                entry.seq = token
                 self._entries[item_id] = entry
                 self._near[item_id] = near
                 for n in near:
@@ -241,13 +259,13 @@ def render(
         # same view (links to items it cannot see are absent): neither serve nor store it.
         entries = _build(session, ids, [None] * len(ids), list(ids), views, adapter, None)
         return _finalize(session, entries, wanted, cacheable=False)
-    found, missing = cache.get_many(ids)
+    found, missing = cache.get_many(ids, max_seq=token)
     if VERIFY:
         _verify(session, ids, found, views, adapter)
     if len(missing) > SINGLE_FLIGHT:
         # Four boards opening at once build the views once, not four times over.
         with _building:
-            again, still = cache.get_many(missing)
+            again, still = cache.get_many(missing, max_seq=token)
             filled = dict(zip(missing, again, strict=True))
             found = [e if e is not None else filled[i] for i, e in zip(ids, found, strict=True)]
             entries = _build(session, ids, found, still, views, adapter, token)

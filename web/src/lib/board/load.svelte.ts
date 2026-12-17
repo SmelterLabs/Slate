@@ -3,7 +3,9 @@
 // task's detail (the drawer) with its comment dots.
 
 import { ApiError, get, post } from '../api';
+import { cursorOf } from '../cursor';
 import { agents } from '../agents.svelte';
+import { applyEvent } from '../reducer';
 import type { CommentDot } from '../commentdots';
 import type {
   Account,
@@ -62,6 +64,7 @@ export class BoardLoad extends BoardViews {
     const gen = ++this.#loadGen;
     const structureGen = ++this.#structureGen;
     const accountsGen = existingAccountsGen ?? this.beginAccountsLoad();
+    const sentAtSeq = this.appliedEventSeq;
     if (existingAccountsGen === undefined && this.me?.scopes.includes('admin')) {
       void this.loadAdminAccounts(accountsGen);
     }
@@ -82,12 +85,53 @@ export class BoardLoad extends BoardViews {
     if (gen !== this.#loadGen) return; // a newer load is answering instead
     this.views = Object.fromEntries(views.map((v) => [v.id, v]));
     this.favorites = favorites;
+    const listsCursor = cursorOf(lists);
+    const nextLists = Object.fromEntries(lists.map((l) => [l.id, l]));
+    for (const ev of this.eventsAfter(listsCursor, sentAtSeq)) {
+      if (ev.type.startsWith('list.')) applyEvent({ items: {}, lists: nextLists }, ev);
+    }
     if (structureGen === this.#structureGen) {
       this.sections = sections.sort((a, b) => a.position - b.position);
-      this.lists = Object.fromEntries(lists.map((l) => [l.id, l]));
+      this.lists = nextLists;
     }
-    this.items = Object.fromEntries(structuredClone(items).map((i) => [i.id, i]));
-    this.syncAll(items);
+
+    const itemsCursor = cursorOf(items);
+    const baseMap: Record<string, Item> = {};
+    for (const it of items) {
+      const heldCursor = this.itemCursors.get(it.id);
+      if (itemsCursor && heldCursor && heldCursor > itemsCursor) {
+        const newer = this.committedItem(it.id);
+        if (newer) {
+          baseMap[it.id] = newer;
+          continue;
+        }
+      }
+      baseMap[it.id] = it;
+    }
+    if (itemsCursor) {
+      for (const [id, cur] of this.itemCursors) {
+        if (cur > itemsCursor && !baseMap[id]) {
+          const newer = this.committedItem(id);
+          if (newer) baseMap[id] = newer;
+        }
+      }
+    }
+    const postSnapshotEvents = this.eventsAfter(itemsCursor, sentAtSeq);
+    const replayedRefetches = new Set<string>();
+    for (const ev of postSnapshotEvents) {
+      const fx = applyEvent({ items: baseMap, lists: this.lists }, ev);
+      for (const rid of fx.refetch) replayedRefetches.add(rid);
+    }
+    if (itemsCursor) {
+      const newestApplied = postSnapshotEvents.at(-1)?.id ?? itemsCursor;
+      const effective = newestApplied > itemsCursor ? newestApplied : itemsCursor;
+      for (const id of Object.keys(baseMap)) {
+        const prev = this.itemCursors.get(id);
+        if (!prev || effective >= prev) this.itemCursors.set(id, effective);
+      }
+    }
+    this.installLoadedItems(Object.values(baseMap));
+    if (replayedRefetches.size) void this.refetchItems([...replayedRefetches]);
     void this.loadTags(); // tag colours on chips
     void this.loadCommentDots(); // the dot in a card's corner
     void this.loadRules(); // repeat labels on cards
@@ -182,13 +226,19 @@ export class BoardLoad extends BoardViews {
   protected async loadStructure() {
     const gen = ++this.#structureGen;
     const token = this.token;
+    const sentAtSeq = this.appliedEventSeq;
     const [sections, lists] = await Promise.all([
       get<Section[]>('/sections'),
       get<List[]>('/lists'),
     ]);
     if (gen !== this.#structureGen || token !== this.token) return;
+    const listsCursor = cursorOf(lists);
+    const nextLists = Object.fromEntries(lists.map((l) => [l.id, l]));
+    for (const ev of this.eventsAfter(listsCursor, sentAtSeq)) {
+      if (ev.type.startsWith('list.')) applyEvent({ items: {}, lists: nextLists }, ev);
+    }
     this.sections = sections.sort((a, b) => a.position - b.position);
-    this.lists = Object.fromEntries(lists.map((l) => [l.id, l]));
+    this.lists = nextLists;
   }
 
   async reloadStructure() {
@@ -218,15 +268,21 @@ export class BoardLoad extends BoardViews {
     for (let i = 0; i < ids.length; i += 200) {
       const chunk = ids.slice(i, i + 200);
       const q = new URLSearchParams({ ids: chunk.join(','), include_archived: 'true' });
+      const sentAtSeq = this.appliedEventSeq;
       try {
         const got = await get<Item[]>(`/items?${q}`);
+        const cursor = cursorOf(got);
         const seen = new Set(got.map((it) => it.id));
-        for (const it of got) this.storeItem(it);
+        for (const it of got) this.storeItem(it, { cursor, sentAtSeq });
+        const after = this.eventsAfter(cursor, sentAtSeq);
         for (const id of chunk) {
-          if (!seen.has(id) && this.items[id]) {
-            delete this.items[id];
-            this.sync(id);
+          if (seen.has(id) || !this.items[id]) continue;
+          const heldCursor = this.itemCursors.get(id);
+          if (cursor && heldCursor && heldCursor > cursor) continue;
+          if (after.some((ev) => ev.item_id === id && (ev.type === 'item.created' || ev.type === 'item.restored'))) {
+            continue;
           }
+          this.dropItemLocally(id);
         }
         this.#refetchRetryDelay = REFETCH_RETRY_MS;
       } catch (e) {
@@ -265,15 +321,15 @@ export class BoardLoad extends BoardViews {
   }
 
   async refetchItem(id: string) {
+    const sentAtSeq = this.appliedEventSeq;
     try {
       const d = await get<ItemDetail>(`/items/${id}`);
       const { subtasks: _s, comments: _c, events: _e, checklists: _k, attachments: _a, watchers: _w, ...item } =
         d;
-      this.storeItem(item);
+      this.storeItem(item, { cursor: cursorOf(d), sentAtSeq });
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) {
-        delete this.items[id];
-        this.sync(id);
+        this.dropItemLocally(id);
       } else {
         this.loadFailed('refresh task', e);
       }
@@ -339,6 +395,11 @@ export class BoardLoad extends BoardViews {
     } catch (e) {
       this.loadFailed('refresh unread comments', e);
     }
+  }
+
+  /** Mark a card's comments read (`POST /items/{id}/read`), clearing its comment dot locally. */
+  markItemRead(id: string) {
+    this.#markRead(id);
   }
 
   /** Opening a card clears its dot (`POST /items/{id}/read`; a no-op when nothing is new). */

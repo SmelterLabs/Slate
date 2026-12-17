@@ -38,7 +38,9 @@ vi.mock('../../lib/store.svelte', () => ({
     stopRun: state.stopRun,
   },
 }));
-vi.mock('../../lib/task.svelte', () => ({ task: { me: 'alex', filter: 'all', loadActivity: vi.fn(), answering: {} } }));
+vi.mock('../../lib/task.svelte', () => ({
+  task: { me: 'alex', filter: 'all', loadActivity: vi.fn(), answering: {}, clearAgentFlag: vi.fn(async () => true) },
+}));
 
 beforeEach(() => {
   state.me = {
@@ -206,4 +208,107 @@ it('shows Stop for an authorized workspace member and hides it for read-only, vi
 
   // Guest with write token and edit access still sees Stop for a project guest agent.
   expect(await hasStop('other-agent')).toBe(true);
+});
+
+it('shows honest Sent, Working, Stop requested and Connection lost states without premature typing copy', async () => {
+  // 1. Unpicked Ask: Sent, no fake typing dots or "is typing" copy.
+  const sentTarget = document.createElement('div');
+  const sentApp = mount(ActivityPanel, {
+    target: sentTarget,
+    props: {
+      item: {
+        ...item(),
+        agent: null,
+        subtasks: [],
+        comments: [
+          {
+            id: 'c1',
+            item_id: 'I1',
+            author_id: 'alex',
+            body_md: 'Can you check?',
+            created_at: new Date().toISOString(),
+            edited_at: null,
+            assignee_id: 'my-agent',
+          },
+        ],
+        events: [],
+      },
+      onattach: vi.fn(),
+    },
+  });
+  try {
+    const sent = sentTarget.querySelector('[data-agent-pending="sent"]')!;
+    expect(sent).not.toBeNull();
+    expect(sent.textContent).toContain('Sent');
+    expect(sent.textContent).not.toContain('is typing');
+    expect(sent.querySelector('.dots')).toBeNull();
+  } finally {
+    await unmount(sentApp);
+  }
+
+  // 2. Active run after Stop pressed: Stop requested.
+  const stoppingTarget = document.createElement('div');
+  const baseRun = activeRunItem('my-agent');
+  const stoppingApp = mount(ActivityPanel, {
+    target: stoppingTarget,
+    props: {
+      item: {
+        ...baseRun,
+        events: [
+          ...baseRun.events,
+          {
+            id: '04',
+            item_id: 'I1',
+            subject_id: 'I1',
+            type: 'item.stop_requested',
+            actor_id: 'alex',
+            source: 'ui',
+            at: '2026-10-20T10:00:10Z',
+            field: null,
+            before: null,
+            after: { for: ['my-agent'] },
+            session_ref: null,
+          },
+        ],
+      },
+      onattach: vi.fn(),
+    },
+  });
+  try {
+    const stopRow = stoppingTarget.querySelector('[data-agent-pending="working"]')!;
+    expect(stopRow).not.toBeNull();
+    expect(stopRow.textContent).toContain('Stop requested');
+  } finally {
+    await unmount(stoppingApp);
+  }
+
+  // 3. Quarantined run: Connection lost + Confirm stopped.
+  const lostTarget = document.createElement('div');
+  const lostApp = mount(ActivityPanel, {
+    target: lostTarget,
+    props: {
+      item: {
+        ...item({ id: 'I9', list_id: 'L1' }),
+        agent: {
+          state: 'blocked',
+          by: 'my-agent',
+          at: '2026-10-20T11:50:00Z',
+          note: 'Connection lost — outcome unknown. Confirm stopped before running again.',
+          reconciliation_required: true,
+        },
+        subtasks: [],
+        comments: [],
+        events: [],
+      },
+      onattach: vi.fn(),
+    },
+  });
+  try {
+    const lostRow = lostTarget.querySelector('[data-agent-pending="lost"]')!;
+    expect(lostRow).not.toBeNull();
+    expect(lostRow.textContent).toContain('Connection lost');
+    expect(lostTarget.querySelector('[data-confirm-stopped]')?.textContent).toContain('Confirm stopped');
+  } finally {
+    await unmount(lostApp);
+  }
 });

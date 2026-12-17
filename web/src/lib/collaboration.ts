@@ -1,5 +1,5 @@
 export const COOKIE_SESSION = '@browser-session';
-export const primaryDestinations = ['home', 'inbox', 'docs', 'chat', 'everything'];
+export const primaryDestinations = ['home', 'inbox', 'docs', 'agents', 'chat', 'everything'];
 export const moreDestination = (page: string | null) => !!page && !primaryDestinations.includes(page);
 export function safeWhiteboard(value: string | null | undefined): boolean {
   if (!value || /[\s\\]/.test(value)) return false;

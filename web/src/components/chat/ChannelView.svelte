@@ -34,6 +34,7 @@
   } = $props();
 
   const channel = $derived(chat.channel(channelKey));
+  const muted = $derived(chat.isMuted(channelKey));
   const name = $derived(
     channel?.name ??
       (channelKey === 'general'
@@ -189,6 +190,16 @@
         <h2>{name}</h2>
         <p class="muted small">{about}</p>
       </div>
+      <button
+        type="button"
+        class="icon mute-btn"
+        class:muted
+        data-mute-channel={channelKey}
+        aria-pressed={muted}
+        aria-label={muted ? `Unmute ${label}` : `Mute ${label}`}
+        title={muted ? 'Unmute channel notifications' : 'Mute channel notifications'}
+        onclick={() => void chat.toggleMute(channelKey)}
+      ><Icon name={muted ? 'bellOff' : 'bell'} size={15} /></button>
       {#if boardHref && !embedded && !compact}
         <a class="chip-btn" href={boardHref} title="Open the board"><Icon name="board" size={14} />Board</a>
       {/if}

@@ -16,6 +16,7 @@ import { attention, byList, projectAttention, type Attention, type Need, type Pr
 import { workspaceDay } from '../quickadd';
 import { workingItems } from '../pickup';
 import { listLevel } from '../permissions';
+import { applyEvent } from '../reducer';
 import { safeColor } from '../mdcore';
 import type { CommentDot } from '../commentdots';
 import type {
@@ -29,11 +30,28 @@ import type {
   Recurrence,
   SavedView,
   Section,
+  SlateEvent,
   Tag,
 } from '../types';
 import { dayOf, type Scope, type ViewConfig } from '../views';
 
 export const TOKEN_KEY = 'slate.token';
+const MAX_APPLIED_EVENTS = 4000;
+
+/** Deep-clone plain values and unwrap any Svelte 5 `$state` proxies safely. */
+function cloneVal<T>(value: T): T {
+  const snap = $state.snapshot(value);
+  return (snap === undefined || typeof snap !== 'object' || snap === null
+    ? snap
+    : structuredClone(snap)) as T;
+}
+
+export interface StoreItemOptions {
+  cursor?: string | null;
+  sentAtSeq?: number;
+  writeSeq?: number;
+  writtenFields?: string[];
+}
 
 /** Where the board is looking: everything, one section or one list (a view's scope). */
 export type Selection = Scope;
@@ -109,6 +127,17 @@ export class BoardState {
   #toastTimer: ReturnType<typeof setTimeout> | undefined;
   #receiptTimer: ReturnType<typeof setTimeout> | undefined;
 
+  // Convergence state: server DB generation, recent applied SSE log for post-snapshot replay,
+  // per-item highest snapshot cursor, and isolated per-field pending optimistic mutations.
+  protected dbGeneration = '';
+  protected appliedEventSeq = 0;
+  protected appliedEvents: { seq: number; ev: SlateEvent }[] = [];
+  protected itemCursors = new Map<string, string>();
+  protected nextWriteSeq = 0;
+  protected fieldWriteSeq = new Map<string, Map<string, number>>();
+  #pending = new Map<string, Map<string, { token: symbol; value: unknown }>>();
+  #committed = new Map<string, Map<string, { value: unknown; updated: boolean }>>();
+
   showAiReceipt(receipt: AiReceipt, ms = 7500) {
     this.aiReceipt = receipt;
     clearTimeout(this.#receiptTimer);
@@ -180,6 +209,7 @@ export class BoardState {
 
   // The sidebar's counts, from one pass over the items per change (not one per list per
   // render: 50 lists x 20,000 items on every live event).
+  everythingScope = $state<'mine' | 'all'>('mine');
   #tallyKey = '';
   #open = new Map<string, number>();
   #overdue = 0;
@@ -188,7 +218,8 @@ export class BoardState {
   #tally() {
     void this.rev;
     const now = this.now;
-    const key = `${this.rev}|${now.getTime()}|${workspaceTimezone()}|${Object.keys(this.lists).length}|${[...this.referenceListIds()].join(',')}`;
+    const meId = this.me?.account.id ?? '';
+    const key = `${this.rev}|${now.getTime()}|${workspaceTimezone()}|${Object.keys(this.lists).length}|${[...this.referenceListIds()].join(',')}|${this.everythingScope}|${meId}`;
     if (key === this.#tallyKey) return;
     this.#tallyKey = key;
     const today = workspaceDay(now);
@@ -196,15 +227,24 @@ export class BoardState {
     const open = new Map<string, number>();
     let overdue = 0;
     let due = 0;
+    const personal = this.everythingScope === 'mine' && !!meId;
     for (const i of this.#plain.values()) {
       if (i.archived_at || !isOpen(i)) continue;
       const list = this.lists[i.list_id];
       if (list?.reference || i.later) continue;
       if (!i.parent_id) open.set(i.list_id, (open.get(i.list_id) ?? 0) + 1);
       if (isParked(i)) continue;
+      if (
+        personal &&
+        !i.assignees.some((a) => a.id === meId) &&
+        !(i.assignees.length === 0 && i.created_by === meId) &&
+        i.waiting_on_account_id !== meId
+      ) {
+        continue;
+      }
       if (i.due_at && (i.due_date_only ? dayOf(i.due_at) < today : i.due_at < nowIso)) overdue++;
-      // Everything's badge: open, in a live list, due by the end of today (workspace time). What waits
-      // on me is Needs you's count (My Work's tile, the pill, the title and the app icon), not this.
+      // Everything's badge: open, in a live list, due by the end of today (workspace time),
+      // scoped to the viewer's own work by default (or all workspace tasks when toggled to All).
       const live = list && !list.archived_at;
       if (live && i.due_at && dayOf(i.due_at) <= today) due++;
     }
@@ -312,11 +352,277 @@ export class BoardState {
     return !this.me?.access || this.me.access.manage;
   }
 
-  /** Keep an item from the server (and name its assignees). */
-  protected storeItem(item: Item) {
-    this.items[item.id] = item;
+  /** Keep an item from the server (and name its assignees), dropping stale out-of-order snapshots,
+   * replaying newer SSE events, and preserving active per-field optimistic edits. */
+  protected storeItem(item: Item, opts: StoreItemOptions = {}): string[] {
+    const cursor = opts.cursor || null;
+    if (cursor) {
+      const prev = this.itemCursors.get(item.id);
+      if (prev && cursor < prev) return [];
+    }
+
+    let next = cloneVal(item);
+    if (!cursor && opts.writeSeq !== undefined) {
+      let fMap = this.fieldWriteSeq.get(item.id);
+      if (!fMap) {
+        fMap = new Map();
+        this.fieldWriteSeq.set(item.id, fMap);
+      }
+      const current = this.committedItem(item.id);
+      if (current) {
+        const nextRec = next as unknown as Record<string, unknown>;
+        const curRec = current as unknown as Record<string, unknown>;
+        for (const [field, appliedSeq] of fMap) {
+          if (appliedSeq > opts.writeSeq) nextRec[field] = cloneVal(curRec[field]);
+        }
+      }
+      for (const field of opts.writtenFields ?? []) {
+        if ((fMap.get(field) ?? 0) < opts.writeSeq) fMap.set(field, opts.writeSeq);
+      }
+    }
+
+    const after = this.eventsAfter(cursor, opts.sentAtSeq);
+    const refetch: string[] = [];
+    if (after.length) {
+      const tempItems: Record<string, Item> = { [item.id]: next };
+      for (const ev of after) {
+        const snap = (ev.after ?? ev.before) as { parent_id?: string } | null;
+        if (ev.item_id !== item.id && snap?.parent_id !== item.id) continue;
+        const fx = applyEvent({ items: tempItems, lists: this.lists }, ev);
+        for (const rid of fx.refetch) {
+          if (rid === item.id && !refetch.includes(rid)) refetch.push(rid);
+        }
+      }
+      if (!tempItems[item.id]) {
+        delete this.items[item.id];
+        this.#pending.delete(item.id);
+        this.#committed.delete(item.id);
+        if (cursor) {
+          const lastId = after.at(-1)?.id ?? cursor;
+          this.itemCursors.set(item.id, lastId > cursor ? lastId : cursor);
+        }
+        this.sync(item.id);
+        return refetch;
+      }
+      next = tempItems[item.id];
+    }
+
+    if (cursor) {
+      const lastApplied = this.appliedEvents.at(-1)?.ev.id;
+      const effective = lastApplied && lastApplied > cursor ? lastApplied : cursor;
+      const prev = this.itemCursors.get(item.id);
+      if (!prev || effective >= prev) this.itemCursors.set(item.id, effective);
+    }
+
+    const pMap = this.#pending.get(item.id);
+    if (pMap?.size) {
+      const cMap = this.#committed.get(item.id)!;
+      const rec = next as unknown as Record<string, unknown>;
+      for (const [k, entry] of pMap) {
+        cMap.set(k, { value: cloneVal(rec[k]), updated: true });
+        rec[k] = cloneVal(entry.value);
+      }
+    }
+    this.items[item.id] = next;
     this.sync(item.id);
-    for (const a of item.assignees) this.accounts[a.id] ??= a;
+    for (const a of next.assignees) this.accounts[a.id] ??= a;
+    return refetch;
+  }
+
+  protected recordAppliedEvent(ev: SlateEvent) {
+    const seq = ++this.appliedEventSeq;
+    this.appliedEvents.push({ seq, ev });
+    if (this.appliedEvents.length > MAX_APPLIED_EVENTS + 500) {
+      this.appliedEvents.splice(0, this.appliedEvents.length - MAX_APPLIED_EVENTS);
+    }
+    if (ev.item_id) {
+      if (ev.field) this.fieldWriteSeq.get(ev.item_id)?.delete(ev.field);
+      else this.fieldWriteSeq.delete(ev.item_id);
+    }
+  }
+
+  protected eventsAfter(cursor: string | null | undefined, sentAtSeq?: number): SlateEvent[] {
+    if (cursor) {
+      return this.appliedEvents.filter(({ ev }) => Boolean(ev.id && ev.id > cursor)).map(({ ev }) => ev);
+    }
+    if (sentAtSeq !== undefined) {
+      return this.appliedEvents.filter(({ seq }) => seq > sentAtSeq).map(({ ev }) => ev);
+    }
+    return [];
+  }
+
+  protected hasPending(id: string | null | undefined): boolean {
+    return Boolean(id && this.#pending.get(id)?.size);
+  }
+
+  protected hasPendingToken(id: string, token: symbol | null): boolean {
+    if (!token) return false;
+    const pMap = this.#pending.get(id);
+    if (!pMap) return false;
+    for (const entry of pMap.values()) {
+      if (entry.token === token) return true;
+    }
+    return false;
+  }
+
+  /** Committed snapshot of `id` without any in-flight optimistic field overrides. */
+  protected committedItem(id: string): Item | null {
+    const cur = this.items[id];
+    if (!cur) return null;
+    const snap = $state.snapshot(cur) as Item;
+    const pMap = this.#pending.get(id);
+    const cMap = this.#committed.get(id);
+    if (!pMap?.size || !cMap) return snap;
+    const rec = snap as unknown as Record<string, unknown>;
+    for (const k of pMap.keys()) rec[k] = cloneVal(cMap.get(k)?.value);
+    return snap;
+  }
+
+  protected beginPending(id: string, local: Partial<Item>): symbol | null {
+    const cur = this.items[id];
+    if (!cur) return null;
+    const token = Symbol();
+    let pMap = this.#pending.get(id);
+    if (!pMap) {
+      pMap = new Map();
+      this.#pending.set(id, pMap);
+    }
+    let cMap = this.#committed.get(id);
+    if (!cMap) {
+      cMap = new Map();
+      this.#committed.set(id, cMap);
+    }
+    const rec = cur as unknown as Record<string, unknown>;
+    for (const [k, v] of Object.entries(local)) {
+      if (!pMap.has(k)) cMap.set(k, { value: $state.snapshot(rec[k]), updated: false });
+      pMap.set(k, { token, value: cloneVal(v) });
+      rec[k] = cloneVal(v);
+    }
+    this.sync(id);
+    return token;
+  }
+
+  protected endPending(id: string, token: symbol | null, succeeded = false) {
+    if (!token) return;
+    const pMap = this.#pending.get(id);
+    const cMap = this.#committed.get(id);
+    if (!pMap || !cMap) return;
+    const cur = this.items[id];
+    const rec = cur as unknown as Record<string, unknown> | undefined;
+    let changed = false;
+    for (const [k, entry] of [...pMap.entries()]) {
+      if (entry.token !== token) continue;
+      pMap.delete(k);
+      const cEntry = cMap.get(k);
+      cMap.delete(k);
+      if (rec && !(succeeded && !cEntry?.updated)) {
+        rec[k] = cloneVal(cEntry?.value);
+        changed = true;
+      }
+    }
+    if (!pMap.size) {
+      this.#pending.delete(id);
+      this.#committed.delete(id);
+    }
+    if (changed) this.sync(id);
+  }
+
+  protected supersedePendingField(id: string | null | undefined, field: string) {
+    if (!id) return;
+    const pMap = this.#pending.get(id);
+    const cMap = this.#committed.get(id);
+    if (!pMap?.has(field) || !cMap) return;
+    const cur = this.items[id];
+    if (cur) {
+      const rec = cur as unknown as Record<string, unknown>;
+      rec[field] = cloneVal(cMap.get(field)?.value);
+    }
+    pMap.delete(field);
+    cMap.delete(field);
+    if (!pMap.size) {
+      this.#pending.delete(id);
+      this.#committed.delete(id);
+    }
+  }
+
+  protected swapToCommitted(id: string | null | undefined) {
+    if (!id) return;
+    const cur = this.items[id];
+    const pMap = this.#pending.get(id);
+    const cMap = this.#committed.get(id);
+    if (!cur || !pMap?.size || !cMap) return;
+    const rec = cur as unknown as Record<string, unknown>;
+    for (const k of pMap.keys()) rec[k] = cloneVal(cMap.get(k)?.value);
+  }
+
+  protected reapplyPending(id: string | null | undefined) {
+    if (!id) return;
+    const pMap = this.#pending.get(id);
+    const cMap = this.#committed.get(id);
+    if (!pMap?.size || !cMap) return;
+    const cur = this.items[id];
+    if (!cur) {
+      this.#pending.delete(id);
+      this.#committed.delete(id);
+      return;
+    }
+    const rec = cur as unknown as Record<string, unknown>;
+    for (const [k, entry] of pMap) {
+      cMap.set(k, { value: $state.snapshot(rec[k]), updated: true });
+      rec[k] = cloneVal(entry.value);
+    }
+  }
+
+  protected installLoadedItems(fresh: Item[]) {
+    const freshIds = new Set(fresh.map((i) => i.id));
+    for (const id of [...this.#pending.keys()]) {
+      if (!freshIds.has(id)) {
+        this.#pending.delete(id);
+        this.#committed.delete(id);
+      }
+    }
+    const plainFresh = fresh.map((i) => cloneVal(i));
+    if (!this.#pending.size) {
+      this.items = Object.fromEntries(cloneVal(plainFresh).map((i) => [i.id, i]));
+      this.syncAll(plainFresh);
+      return;
+    }
+    const projectedPlain: Item[] = [];
+    const stateEntries: [string, Item][] = [];
+    for (const it of plainFresh) {
+      const pMap = this.#pending.get(it.id);
+      if (!pMap?.size) {
+        projectedPlain.push(it);
+        stateEntries.push([it.id, cloneVal(it)]);
+      } else {
+        const cMap = this.#committed.get(it.id)!;
+        const plainCopy = cloneVal(it) as unknown as Record<string, unknown>;
+        for (const [k, entry] of pMap) {
+          cMap.set(k, { value: cloneVal(plainCopy[k]), updated: true });
+          plainCopy[k] = cloneVal(entry.value);
+        }
+        const proj = plainCopy as unknown as Item;
+        projectedPlain.push(proj);
+        stateEntries.push([it.id, cloneVal(proj)]);
+      }
+    }
+    this.items = Object.fromEntries(stateEntries);
+    this.syncAll(projectedPlain);
+  }
+
+  protected dropItemLocally(id: string) {
+    delete this.items[id];
+    this.#pending.delete(id);
+    this.#committed.delete(id);
+    this.sync(id);
+  }
+
+  protected resetConvergenceState() {
+    this.#pending.clear();
+    this.#committed.clear();
+    this.itemCursors.clear();
+    this.fieldWriteSeq.clear();
+    this.appliedEvents = [];
   }
 
   // --- toast and refused writes ---------------------------------------------------------

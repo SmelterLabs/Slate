@@ -45,6 +45,7 @@ class ViewOut(BaseModel):
     position: int
     owner_id: str
     shared: bool
+    can_edit: bool
     created_at: datetime
     updated_at: datetime
     archived_at: datetime | None
@@ -52,7 +53,7 @@ class ViewOut(BaseModel):
 
 @router.get("/views", response_model=list[ViewOut])
 def list_views(
-    _: ReadAuth,
+    auth: ReadAuth,
     session: DbSession,
     scope: str | None = None,
     include_archived: bool = False,
@@ -62,34 +63,44 @@ def list_views(
     found = views.list_views(
         session, scope_kind=kind, scope_id=scope_id, include_archived=include_archived
     )
-    return [views.view_out(v) for v in found]
+    return [views.view_out(v, session=session, account_id=auth.account.id) for v in found]
 
 
 @router.get("/views/{view_id}", response_model=ViewOut)
-def get_view(view_id: str, _: ReadAuth, session: DbSession) -> dict:
-    return views.view_out(views.get_view(session, view_id))
+def get_view(view_id: str, auth: ReadAuth, session: DbSession) -> dict:
+    return views.view_out(
+        views.get_view(session, view_id), session=session, account_id=auth.account.id
+    )
 
 
 @router.post("/views", status_code=status.HTTP_201_CREATED, response_model=ViewOut)
 def create_view(body: ViewIn, auth: WriteAuth, session: DbSession) -> dict:
     view = views.create_view(session, auth.actor, **body.model_dump())
-    return views.view_out(view)
+    return views.view_out(view, session=session, account_id=auth.account.id)
 
 
 @router.patch("/views/{view_id}", response_model=ViewOut)
 def update_view(view_id: str, body: ViewPatch, auth: WriteAuth, session: DbSession) -> dict:
     view = views.update_view(session, auth.actor, view_id, body.model_dump(exclude_unset=True))
-    return views.view_out(view)
+    return views.view_out(view, session=session, account_id=auth.account.id)
 
 
 @router.post("/views/{view_id}/archive", response_model=ViewOut)
 def archive_view(view_id: str, auth: WriteAuth, session: DbSession) -> dict:
-    return views.view_out(views.set_archived(session, auth.actor, view_id, archived=True))
+    return views.view_out(
+        views.set_archived(session, auth.actor, view_id, archived=True),
+        session=session,
+        account_id=auth.account.id,
+    )
 
 
 @router.post("/views/{view_id}/unarchive", response_model=ViewOut)
 def unarchive_view(view_id: str, auth: WriteAuth, session: DbSession) -> dict:
-    return views.view_out(views.set_archived(session, auth.actor, view_id, archived=False))
+    return views.view_out(
+        views.set_archived(session, auth.actor, view_id, archived=False),
+        session=session,
+        account_id=auth.account.id,
+    )
 
 
 def _parse_scope(scope: str | None) -> tuple[str | None, str | None]:

@@ -18,11 +18,11 @@ from slate.api import longpoll
 from slate.api.auth import DbSession, ReadAuth
 from slate.api.events import (
     CURSOR_PATTERN,
-    PING_SECONDS,
-    READY,
     RETRY_MS,
     Cursor,
     Filters,
+    Heartbeat,
+    Ready,
     payloads,
     stream_auth,
     streaming,
@@ -354,15 +354,47 @@ def _me(account_id: str) -> Any:
 
 
 async def _agent_stream(
-    since: str | None, gate: access.EventGate, pool: bool
+    since: str | None,
+    gate: access.EventGate,
+    pool: bool,
+    *,
+    generation: str | None = None,
+    controls: bool = False,
 ) -> AsyncIterator[ServerSentEvent]:
     me = await run_in_threadpool(_me, gate.account_id)
     hinted: set[str] = set()  # during the replay, one hint per task is enough
+    emit_controls = controls or (generation is not None)
     async with streaming(gate):
-        async for payload in payloads(since, Filters(), gate):
-            if payload is READY:
+        async for payload in payloads(since, Filters(), gate, expected_generation=generation):
+            if isinstance(payload, Ready):
                 hinted = set()
-                yield ServerSentEvent(comment="ready", retry=RETRY_MS)
+                if emit_controls:
+                    yield ServerSentEvent(
+                        event="ready",
+                        data=json.dumps(
+                            {
+                                "cursor": payload.cursor,
+                                "generation": payload.generation,
+                                "reset": payload.reset,
+                            },
+                            separators=(",", ":"),
+                        ),
+                        retry=RETRY_MS,
+                    )
+                else:
+                    yield ServerSentEvent(comment="ready", retry=RETRY_MS)
+                continue
+            if isinstance(payload, Heartbeat):
+                if emit_controls:
+                    yield ServerSentEvent(
+                        event="heartbeat",
+                        data=json.dumps(
+                            {"cursor": payload.cursor, "generation": payload.generation},
+                            separators=(",", ":"),
+                        ),
+                    )
+                else:
+                    yield ServerSentEvent(comment="heartbeat")
                 continue
             if str(payload["type"]).startswith("account.") and payload["subject_id"] == me.id:
                 me = await run_in_threadpool(_me, me.id)  # a new handle changes mentions
@@ -380,10 +412,26 @@ async def _agent_stream(
 async def checkin_stream(
     gate: Annotated[access.EventGate, Depends(stream_auth)],
     since: Cursor = None,
+    generation: Annotated[
+        str | None,
+        Query(
+            pattern=CURSOR_PATTERN,
+            description="Expected database generation id from a previous ready/heartbeat event.",
+        ),
+    ] = None,
+    controls: Annotated[
+        bool,
+        Query(
+            description="Emit client-visible ready and heartbeat SSE control events carrying "
+            "{cursor, generation}. Automatically enabled when generation or X-Slate-Runner is "
+            "supplied.",
+        ),
+    ] = False,
     pool: Annotated[
         bool, Query(description="Also hint at unassigned tasks you could take (pool)")
     ] = False,
     last_event_id: Annotated[str | None, Header(pattern=CURSOR_PATTERN)] = None,
+    x_slate_runner: Annotated[str | None, Header(include_in_schema=False)] = None,
 ) -> EventSourceResponse:
     """Your check-in, pushed live: react instead of polling. Four SSE event names, all with
     `id` = the event id (your resume cursor; EventSource resends it as `Last-Event-ID`):
@@ -399,9 +447,18 @@ async def checkin_stream(
     and `stop` from the answer; `closed` = a task that carries a saved `thread` for you just
     moved to a closed status, was archived, or was trashed (`{id, item_id, type, thread}`),
     whether you or someone else closed it. With `since` or
-    `Last-Event-ID` it first replays what you missed; a `: ready` comment marks the switch to
-    live. Token in the `Authorization` header (or `?token=`); you only hear about lists you can
-    see."""
+    `Last-Event-ID` it first replays what you missed; with `controls=true` (or `generation`, or
+    from `slate-runner`), client-visible `ready` and periodic `heartbeat` events mark live
+    delivery and liveness (older clients receive `: ready` and `: heartbeat` SSE comments). Token
+    in the `Authorization` header (or `?token=`); you only hear about lists you can see."""
     return EventSourceResponse(
-        _agent_stream(last_event_id or since, gate, pool), ping=PING_SECONDS, send_timeout=30
+        _agent_stream(
+            last_event_id or since,
+            gate,
+            pool,
+            generation=generation,
+            controls=controls or (generation is not None) or bool(x_slate_runner),
+        ),
+        ping=0,
+        send_timeout=30,
     )

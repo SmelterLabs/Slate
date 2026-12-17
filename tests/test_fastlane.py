@@ -278,3 +278,141 @@ def test_cookie_authenticated_request_keeps_cursor_header(client, alex):
     r = client.get(f"{API}/me")
     assert r.status_code == 200
     assert "x-slate-cursor" in r.headers
+
+
+def test_cursor_and_etag_bind_to_route_read_snapshot_not_pre_request_sample(
+    client, alex, todo, monkeypatch
+):
+    """If a write commits after auth finishes and before the route opens its read snapshot,
+    X-Slate-Cursor and ETag reflect the route's actual read snapshot rather than a stale
+    pre-request sample; writes also return their committed X-Slate-Cursor."""
+    from slate import db as slate_db
+    from slate.api import auth as auth_api
+    from slate.models import Source
+    from slate.service import lists as lists_svc
+    from slate.service.core import Actor
+
+    created = _item(client, alex, todo, "Initial")
+    patched = client.patch(f"{API}/items/{created['id']}", json={"title": "Patched"}, headers=alex)
+    assert patched.status_code == 200
+    patch_cursor = patched.headers["x-slate-cursor"]
+    assert patch_cursor > "0"
+
+    me = client.get(f"{API}/me", headers=alex).json()
+    actor = Actor(account_id=me["account"]["id"], source=Source.api)
+    real_bind = auth_api._bind_and_release
+    injected_cursor = None
+
+    def racing_bind(session, principal, state=None):
+        nonlocal injected_cursor
+        real_bind(session, principal, state)
+        if injected_cursor is None:
+            with slate_db.SessionLocal() as writer:
+                lists_svc.update_list(writer, actor, todo["id"], name="Renamed Mid-Flight")
+                from sqlalchemy import func, select
+
+                from slate.models import Event
+
+                injected_cursor = writer.scalar(select(func.max(Event.id)))
+
+    monkeypatch.setattr(auth_api, "_bind_and_release", racing_bind)
+    res = client.get(f"{API}/lists/{todo['id']}", headers=alex)
+    assert res.status_code == 200
+    assert res.json()["name"] == "Renamed Mid-Flight"
+    assert injected_cursor is not None and injected_cursor > patch_cursor
+    assert res.headers["x-slate-cursor"] == injected_cursor
+
+    # Matching If-None-Match with the returned ETag now hits 304 cleanly at `injected_cursor`.
+    recheck = client.get(
+        f"{API}/lists/{todo['id']}",
+        headers={**alex, "If-None-Match": res.headers["etag"]},
+    )
+    assert recheck.status_code == 304
+    assert recheck.headers["x-slate-cursor"] == injected_cursor
+
+
+def test_snapshot_cursor_stays_pinned_to_wal_read_transaction_across_concurrent_writes(
+    tmp_path, monkeypatch
+):
+    """While a GET /items transaction is pinned at WAL snapshot C0, a concurrent commit C1
+    (and another reader warming item_cache at C1) neither leaks C1 views into the C0 read
+    nor advances X-Slate-Cursor past C0."""
+    import threading
+
+    from fastapi.testclient import TestClient
+    from sqlalchemy import func, select
+    from sqlalchemy.orm import sessionmaker
+
+    from slate import db as slate_db
+    from slate.app import create_app
+    from slate.models import Base, Event, Source
+    from slate.service import accounts
+    from slate.service import items as items_svc
+    from slate.service import lists as lists_svc
+    from slate.service import sections as sec_svc
+    from slate.service.core import Actor
+    from slate.settings import settings
+
+    db_file = tmp_path / "snapshot.db"
+    eng = slate_db.make_engine(f"sqlite+pysqlite:///{db_file.as_posix()}")
+    Base.metadata.create_all(eng)
+    Factory = sessionmaker(bind=eng, expire_on_commit=False)
+    monkeypatch.setattr(slate_db, "engine", eng)
+    monkeypatch.setattr(slate_db, "SessionLocal", Factory)
+    monkeypatch.setattr(settings, "database_path", str(db_file))
+    item_cache.cache.clear()
+
+    try:
+        with Factory() as s:
+            owner, _, plain_token = accounts.bootstrap(s, handle="alex", display_name="Alex")
+            actor = Actor(account_id=owner.id, source=Source.api)
+            sec = sec_svc.create_section(s, actor, name="Work", audience="work")
+            lst = lists_svc.create_list(s, actor, section_id=sec.id, name="Tasks")
+            it = items_svc.create_item(s, actor, list_id=lst.id, title="At C0")
+            c0 = s.scalar(select(func.max(Event.id)))
+            item_id = it.id
+
+        headers = {"Authorization": f"Bearer {plain_token}"}
+        real_query = items_svc.query_items
+        c1_box: list[str] = []
+
+        def racing_query(session, **kwargs):
+            ids = real_query(session, **kwargs)
+            if (
+                not c1_box
+                and kwargs.get("only_ids")
+                and session.info.get(slate_db.SNAPSHOT_STATE_KEY) is not None
+            ):
+                # Commit C1 on a separate connection and warm item_cache at C1 while `session`
+                # stays pinned to WAL snapshot C0.
+                def concurrent_writer():
+                    with Factory() as w:
+                        items_svc.update_item(w, actor, item_id, {"title": "At C1"})
+                        c1_box.append(w.scalar(select(func.max(Event.id))))
+                    with Factory() as reader_c1:
+                        tok = item_cache.cache.begin(reader_c1)
+                        from slate.api.items import ITEM_ADAPTER
+
+                        item_cache.render(reader_c1, [item_id], items_svc.views, ITEM_ADAPTER, tok)
+
+                t = threading.Thread(target=concurrent_writer)
+                t.start()
+                t.join(timeout=5)
+            return ids
+
+        monkeypatch.setattr(items_svc, "query_items", racing_query)
+        with TestClient(create_app()) as tc:
+            resp = tc.get(f"{API}/items", headers=headers)
+            assert resp.status_code == 200
+            assert len(c1_box) == 1 and c1_box[0] > c0
+            assert resp.headers["x-slate-cursor"] == c0
+            assert [row["title"] for row in resp.json() if row["id"] == item_id] == ["At C0"]
+
+            delta = tc.get(f"{API}/events?since={resp.headers['x-slate-cursor']}", headers=headers)
+            assert delta.status_code == 200
+            assert [e["after"] for e in delta.json()["events"] if e["field"] == "title"] == [
+                "At C1"
+            ]
+    finally:
+        item_cache.cache.clear()
+        eng.dispose()

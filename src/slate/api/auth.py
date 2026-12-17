@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
@@ -110,6 +110,33 @@ def request_source(request: Request, claimed: str | None) -> Source:
     return Source.api
 
 
+def _authenticate_and_bind(
+    session: Session, token: str, *, cookie: bool
+) -> tuple[accounts.Principal | None, bool]:
+    """Run token lookup and optional `last_used_at` touch in a worker thread, off the event loop."""
+    principal = accounts.authenticate(session, token, cookie=cookie, touch=False)
+    if principal is None:
+        release(session)
+        return None, False
+    touched = False
+    if accounts.needs_touch(session, principal.token_id):
+        accounts.touch_token(session, principal.token_id)
+        touched = True
+    return principal, touched
+
+
+def _bind_and_release(session: Session, principal: accounts.Principal, state: Any = None) -> None:
+    access.bind(session, principal.account, principal.token_id)
+    if state is not None:
+        row = session.connection().exec_driver_sql("SELECT max(id) FROM events").fetchone()
+        state.snapshot_cursor = (row[0] if row else None) or "0"
+    # Hand the connection back before the route runs: a route that then waits (for its
+    # upload body, a long-poll, a threadpool slot) must not hold one (slate.db.POOL_SIZE).
+    release(session)
+    if state is not None:
+        session.info[db.SNAPSHOT_STATE_KEY] = state
+
+
 def require(scope: str) -> Callable[..., Auth]:
     if scope not in accounts.SCOPE_RANK:
         raise ValueError(f"unknown scope {scope!r}")
@@ -121,9 +148,8 @@ def require(scope: str) -> Callable[..., Auth]:
         x_slate_session_ref: Annotated[str | None, Header(max_length=200)] = None,
         x_slate_source: Annotated[str | None, Header(max_length=20)] = None,
     ) -> Auth:
-        # Async on purpose: a sync dependency costs a worker-thread round trip per request.
-        # The lookup is two primary-key reads (no lock in WAL); the once-a-minute
-        # `last_used_at` write goes to the threadpool so a busy writer never stalls the loop.
+        # All synchronous SQLite reads/writes are offloaded via run_in_threadpool so a busy
+        # database or disk I/O never stalls the asyncio event loop.
         scheme, _, token = (authorization or "").partition(" ")
         cookie_auth = not authorization
         if cookie_auth:
@@ -132,14 +158,15 @@ def require(scope: str) -> Callable[..., Auth]:
                 check_browser_write(request)
         elif scheme.lower() != "bearer":
             raise unauthorized("missing bearer token")
-        principal = accounts.authenticate(session, token, cookie=cookie_auth, touch=False)
-        if principal is not None and accounts.needs_touch(session, principal.token_id):
-            await run_in_threadpool(accounts.touch_token, session, principal.token_id)
+        principal, _ = await run_in_threadpool(
+            _authenticate_and_bind, session, token, cookie=cookie_auth
+        )
         if principal is None:
             raise unauthorized("invalid or revoked token")
         # slate.fastlane.Timing counts the call for this token on the Health page.
         request.state.caller = (principal.token_id, principal.account.id)
         if not principal.has(scope):
+            await run_in_threadpool(release, session)
             raise HTTPException(status.HTTP_403_FORBIDDEN, detail=f"token lacks '{scope}' scope")
         # The limiter answers before the access computation below: a runaway loop that is
         # being refused must stay cheap.
@@ -149,6 +176,7 @@ def require(scope: str) -> Callable[..., Auth]:
         # slate.fastlane.Timing copies these onto the response as X-RateLimit-* headers.
         request.state.ratelimit = verdict
         if not verdict.allowed:
+            await run_in_threadpool(release, session)
             raise HTTPException(
                 status.HTTP_429_TOO_MANY_REQUESTS,
                 detail=f"rate limit: {verdict.limit} {'reads' if scope == 'read' else 'writes'} "
@@ -159,16 +187,14 @@ def require(scope: str) -> Callable[..., Auth]:
                     "X-RateLimit-Remaining": "0",
                 },
             )
-        access.bind(session, principal.account, principal.token_id)
+        snap_state = request.state if request.method in ("GET", "HEAD") else None
+        await run_in_threadpool(_bind_and_release, session, principal, snap_state)
         presence.seen(principal.account.id, "api")
         actor = Actor(
             account_id=principal.account.id,
             source=request_source(request, x_slate_source),
             session_ref=x_slate_session_ref,
         )
-        # Hand the connection back before the route runs: a route that then waits (for its
-        # upload body, a long-poll, a threadpool slot) must not hold one (slate.db.POOL_SIZE).
-        release(session)
         return Auth(principal=principal, actor=actor)
 
     dependency.scope = scope  # type: ignore[attr-defined]  # read by slate.mcp_tools.bind

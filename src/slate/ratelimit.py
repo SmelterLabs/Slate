@@ -54,8 +54,17 @@ class Limiter:
         """Requests this token made since the process started, by kind."""
         return {k: self.requests.get((token_id, k), 0) for k in ("read", "write")}
 
-    def take(self, token_id: str, account_id: str, kind: str, now: float | None = None) -> Verdict:
-        """Spend one request of `kind` (`read` or `write`) for this token."""
+    def take(
+        self,
+        token_id: str,
+        account_id: str,
+        kind: str,
+        now: float | None = None,
+        *,
+        cost: int = 1,
+    ) -> Verdict:
+        """Spend `cost` units of `kind` (`read` or `write`) for this token."""
+        units = max(1, int(cost))
         per_minute = (
             settings.rate_limit_writes_per_minute
             if kind == "write"
@@ -63,22 +72,24 @@ class Limiter:
         )
         if not settings.rate_limit_enabled or per_minute <= 0:
             with self._lock:
-                self.requests[(token_id, kind)] += 1
+                self.requests[(token_id, kind)] += units
             return Verdict(True, per_minute)
         now = time.monotonic() if now is None else now
         rate = per_minute / 60.0
         with self._lock:
-            self.requests[(token_id, kind)] += 1
+            self.requests[(token_id, kind)] += units
             b = self._buckets.get((token_id, kind))
             if b is None:
                 b = self._buckets[(token_id, kind)] = _Bucket(float(per_minute), now)
             b.tokens = min(float(per_minute), b.tokens + (now - b.at) * rate)
             b.at = now
-            if b.tokens >= 1:
-                b.tokens -= 1
+            if b.tokens >= units:
+                b.tokens -= units
                 return Verdict(True, per_minute, remaining=int(b.tokens))
             self.throttled[account_id] += 1
-            return Verdict(False, per_minute, max(1, math.ceil((1 - b.tokens) / rate)), remaining=0)
+            return Verdict(
+                False, per_minute, max(1, math.ceil((units - b.tokens) / rate)), remaining=0
+            )
 
 
 limiter = Limiter()

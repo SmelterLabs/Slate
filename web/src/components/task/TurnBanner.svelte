@@ -4,8 +4,8 @@
   // parts (age, Open link, Clear), so the window leaves that badge out.
   //  - One question: the question is the heading, its options answer in one tap.
   //  - Several: each question numbered, with its options as chips and a line to type in; "Send
-  //    answers" posts them as one ordinary comment (a plain comment by the person asked is the
-  //    answer) once one question is answered; a question left blank goes as "(no answer)".
+  //    answers" submits structured per-question answers by question id once at least one question
+  //    is answered; unanswered questions stay marked open rather than sent as "(no answer)".
   //  - A manual wait: who waits on the viewer and a way to reply in the thread.
   //  - A review: what to check is the heading; Mark reviewed clears the flag.
   import { safeAgentUrl } from '../../lib/conversation';
@@ -37,22 +37,43 @@
   const several = $derived(!!wait?.structured && wait.questions.length > 1);
 
   // Several questions: a chip picked or a line typed per question; typing wins over a chip and
-  // picking a chip clears the line. Keyed by the asking comment, so a new ask starts empty.
+  // picking a chip clears the line. Keyed by the asking comment and question id.
   let picked = $state<Record<string, string>>({});
   let typed = $state<Record<string, string>>({});
   let sending = $state(false);
-  const key = (i: number) => `${wait?.commentId}:${i}`;
-  const answerTo = (i: number) => typed[key(i)]?.trim() || picked[key(i)] || '';
-  const ready = $derived(several && wait!.questions.some((_, i) => !!answerTo(i)));
+  const qid = (q: AskQuestion, i: number) => q.id ?? `q${i + 1}`;
+  const key = (q: AskQuestion, i: number) => `${wait?.commentId}:${qid(q, i)}`;
+  const answerTo = (q: AskQuestion, i: number) => typed[key(q, i)]?.trim() || picked[key(q, i)] || '';
+  const openCount = $derived(
+    several ? wait!.questions.filter((q) => !q.answer && q.status !== 'answered').length : 0,
+  );
+  const ready = $derived(
+    several && wait!.questions.some((q, i) => !q.answer && q.status !== 'answered' && !!answerTo(q, i)),
+  );
 
   async function sendAnswers() {
     if (!wait || !ready) return;
-    const body = wait.questions.map((q, i) => {
-      const answer = answerTo(i).replace(/[\\`*_[\]~:]/g, '\\$&');
-      return `${i + 1}. ${q.question} ${answer ? `**${answer}**` : '(no answer)'}`;
-    }).join('\n');
+    const answers: Record<string, string> = {};
+    wait.questions.forEach((q, i) => {
+      if (q.answer || q.status === 'answered') return;
+      const val = answerTo(q, i);
+      if (val) answers[qid(q, i)] = val;
+    });
+    if (!Object.keys(answers).length) return;
     sending = true;
-    if (await task.comment(itemId, body)) {
+    const ok = wait.commentId
+      ? await task.answerQuestions(wait.commentId, answers)
+      : await task.comment(
+          itemId,
+          wait.questions
+            .map((q, i) => {
+              const ans = answers[qid(q, i)];
+              return ans ? `${i + 1}. ${q.question} **${ans.replace(/[\\`*_[\]~:]/g, '\\$&')}**` : null;
+            })
+            .filter(Boolean)
+            .join('\n'),
+        );
+    if (ok) {
       picked = {};
       typed = {};
     }
@@ -77,33 +98,37 @@
 {#if wait}
   <div class="turn waiting" data-banner="waiting">
     {#if several}
-      <p class="wq-heading">{who} needs {wait.questions.length} answers from you</p>
-      <div class="wq-head wq-sub"><Icon name="hourglass" size={13} /><span>Answer what you can, then send</span>{@render meta()}</div>
+      <p class="wq-heading">{who} needs {openCount || wait.questions.length} {(openCount || wait.questions.length) === 1 ? 'answer' : 'answers'} from you</p>
+      <div class="wq-head wq-sub"><Icon name="hourglass" size={13} /><span>Answer what you can, then send — unanswered questions stay open</span>{@render meta()}</div>
       <ol class="wq-list">
         {#each wait.questions as q, i}
-          <li class="wq-item">
+          <li class="wq-item" data-question-id={qid(q, i)} data-question-status={q.answer ? 'answered' : (q.status ?? 'open')}>
             <p class="wq-q"><span>{i + 1}.</span> <span data-ask-question>{q.question}</span></p>
-            {#if q.options.length}
-              <div class="wq-chips">
-                {#each q.options as option}
-                  <button
-                    class="wq-chip"
-                    aria-pressed={picked[key(i)] === option && !typed[key(i)]?.trim()}
-                    data-pick-option={option}
-                    onclick={() => {
-                      picked[key(i)] = option;
-                      typed[key(i)] = '';
-                    }}>{option}</button
-                  >
-                {/each}
-              </div>
+            {#if q.answer}
+              <p class="wq-recorded" data-recorded-answer={qid(q, i)}>Answered: <strong>{q.answer}</strong></p>
+            {:else}
+              {#if q.options.length}
+                <div class="wq-chips">
+                  {#each q.options as option}
+                    <button
+                      class="wq-chip"
+                      aria-pressed={picked[key(q, i)] === option && !typed[key(q, i)]?.trim()}
+                      data-pick-option={option}
+                      onclick={() => {
+                        picked[key(q, i)] = option;
+                        typed[key(q, i)] = '';
+                      }}>{option}</button
+                    >
+                  {/each}
+                </div>
+              {/if}
+              <input
+                class="wq-type"
+                aria-label="Answer to question {i + 1}"
+                placeholder={q.options.length ? 'or type an answer' : 'Type an answer (leave blank to keep open)'}
+                bind:value={() => typed[key(q, i)] ?? '', (v) => (typed[key(q, i)] = v)}
+              />
             {/if}
-            <input
-              class="wq-type"
-              aria-label="Answer to question {i + 1}"
-              placeholder={q.options.length ? 'or type an answer' : 'Type an answer'}
-              bind:value={() => typed[key(i)] ?? '', (v) => (typed[key(i)] = v)}
-            />
           </li>
         {/each}
       </ol>
@@ -128,7 +153,7 @@
         {@const answeringOption = wait.commentId ? task.answering?.[wait.commentId] : undefined}
         {#each wait.questions[0]?.options ?? [] as option}
           <button
-            class="primary"
+            class="secondary"
             data-answer-option={option}
             disabled={!!answeringOption}
             onclick={() => wait.commentId && void task.answer(wait.commentId, option)}>{#if answeringOption === option}<span class="ans-spin" aria-hidden="true"></span>{/if}{option}</button

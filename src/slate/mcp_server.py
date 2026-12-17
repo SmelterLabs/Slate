@@ -100,8 +100,11 @@ class LocalBackend:
         name: str,
         session_ref: str | None,
         *,
+        params: BaseModel | None = None,
         release: bool = False,
     ) -> tuple[Local, str]:
+        from slate import batch
+
         action = spec.actions[name]
         principal = accounts.authenticate(session, self.token)
         if principal is None:
@@ -109,11 +112,21 @@ class LocalBackend:
         if not principal.has(action.scope):
             raise ToolError(f"this token lacks the '{action.scope}' scope for {spec.name} {name}")
         # Before the access computation, as for REST (api.auth.require).
-        verdict = limiter.take(
-            principal.token_id,
-            principal.account.id,
-            "read" if action.scope == "read" else "write",
+        write_cost = (
+            batch.mutating_op_count(params.ops)
+            if spec.name == "slate_batch" and params is not None and hasattr(params, "ops")
+            else 0
         )
+        if write_cost > 0:
+            verdict = limiter.take(
+                principal.token_id, principal.account.id, "write", cost=write_cost
+            )
+        else:
+            verdict = limiter.take(
+                principal.token_id,
+                principal.account.id,
+                "read" if action.scope == "read" else "write",
+            )
         route = f"{spec.name} {name}"
         if not verdict.allowed:
             msg = (
@@ -173,7 +186,7 @@ class LocalBackend:
         action = spec.actions[name]
         assert action.local is not None
         with db.SessionLocal() as session:
-            lc, route = self._setup(session, spec, name, session_ref)
+            lc, route = self._setup(session, spec, name, session_ref, params=params)
             start = time.perf_counter()
             status, error = 200, None
             try:

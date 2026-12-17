@@ -88,6 +88,7 @@ export interface Account extends Assignee {
     level?: Level | null;
     denied_actions?: string[];
   } | null;
+  timezone?: string | null;
 }
 
 export interface EffectiveAccess {
@@ -161,6 +162,9 @@ export interface AuditActor {
   kind: 'person' | 'agent' | null;
 }
 
+export type Reversibility = 'reversible' | 'external_irreversible' | 'not_reversible';
+export type ExternalEffect = 'webhook' | 'email' | 'push';
+
 export interface AuditEntry {
   id: string;
   at: string;
@@ -170,6 +174,10 @@ export interface AuditEntry {
   after: unknown;
   source: string;
   session_ref: string | null;
+  run_key?: string | null;
+  run_label?: string | null;
+  reversibility?: Reversibility;
+  external_effects?: ExternalEffect[];
   actor: AuditActor;
   item_id: string | null;
   subject_id: string | null;
@@ -177,10 +185,64 @@ export interface AuditEntry {
   summary: string;
 }
 
+export interface RunRevertStep {
+  event_id: string;
+  at: string;
+  type: string;
+  field: string | null;
+  item_id: string | null;
+  item_title: string | null;
+  summary: string;
+  status: 'ready' | 'conflict' | 'external_irreversible' | 'not_reversible';
+  board_reversible: boolean;
+  before: unknown;
+  after: unknown;
+  current: unknown;
+  external_effects: ExternalEffect[];
+  reason: string | null;
+}
+
+export interface RunRevertPreview {
+  run_key: string | null;
+  reversible_count: number;
+  conflict_count: number;
+  external_irreversible_count: number;
+  not_reversible_count: number;
+  can_revert: boolean;
+  can_revert_partial: boolean;
+  steps: RunRevertStep[];
+}
+
+export interface RunRevertResult {
+  reverted: number;
+  skipped_conflicts: number;
+  external_irreversible_count: number;
+  item_ids: string[];
+}
+
 export interface AuditPage {
   entries: AuditEntry[];
   next_before: string | null;
   has_more: boolean;
+}
+
+export interface ChatSource {
+  channel: string;
+  channel_name: string;
+  thread_id: string;
+  message_id: string;
+  url: string;
+}
+
+export interface TaskSource {
+  kind: 'doc' | 'chat';
+  doc_id?: string | null;
+  quote?: string | null;
+  start?: number | null;
+  end?: number | null;
+  channel?: string | null;
+  thread_id?: string | null;
+  message_id?: string | null;
 }
 
 export interface Item {
@@ -190,6 +252,8 @@ export interface Item {
   kind: 'task';
   title: string;
   body_md: string;
+  source?: TaskSource | null;
+  source_chat?: ChatSource | null;
   status: Status | null;
   priority: Priority | null;
   start_at: string | null;
@@ -251,10 +315,13 @@ export interface Item {
 
 export type AgentState = 'working' | 'blocked' | 'review' | 'failed';
 
-/** One question in an ask: a line of text and its tap answers (none, or 2 to 4). */
+/** One question in an ask: a stable id, a line of text, its tap answers, and its per-question state. */
 export interface AskQuestion {
+  id?: string;
   question: string;
   options: string[];
+  status?: 'open' | 'answered' | 'skipped';
+  answer?: string | null;
 }
 
 /** The structured ask on the comment that carries an agent's ask: one to four questions.
@@ -294,6 +361,16 @@ export interface AgentFlag {
   url?: string | null;
   /** On a review: the agent finished and the card is held open for a person's OK (closing it). */
   finished?: boolean | null;
+  /** On blocked: connection was lost or Stop could not verify remote termination; confirm stopped. */
+  reconciliation_required?: boolean;
+  /** On failed: consecutive failed attempts since the last manual Run now. */
+  attempts?: number | null;
+  /** On failed: full machine error from the latest failed attempt. */
+  last_error?: string | null;
+  /** On failed: next scheduled retry time (UTC ISO), or null when paused / already queued. */
+  next_retry_at?: string | null;
+  /** On failed: whether automatic retries are currently paused. */
+  retries_paused?: boolean;
 }
 
 /** An agent's own session for a task in its runtime: opaque to Slate. */
@@ -518,6 +595,8 @@ export interface Prefs {
   /** Weekly sweep day for old overdue cards (0 = Monday .. 6 = Sunday; default 4, Friday). */
   sweep_weekday?: number;
   also_show?: Record<string, { sections: string[]; everyone?: boolean; hide_own?: boolean }>;
+  /** Chat channel keys whose non-mention notifications are muted for this account. */
+  muted_channels?: string[];
 }
 
 export interface Me {
@@ -537,10 +616,80 @@ export interface Me {
   inbox_list_id?: string | null;
   /** Email notifications are set up on the server (SLATE_SMTP_HOST). */
   email?: boolean;
-  /** When this browser session (an accepted invitation) ends; null for a bearer token. */
+  /** When this browser session (an accepted invitation or human sign-in) ends; null for a bearer token. */
   session_expires_at?: string | null;
   /** Whether workspace members may register and connect their own personal BYO agents. */
   allow_member_byo?: boolean;
+  account_email?: string | null;
+  has_password?: boolean;
+}
+
+export interface AuthMethods {
+  bootstrapped: boolean;
+  password: boolean;
+  magic_link: boolean;
+  oidc: boolean;
+  oidc_provider_name: string | null;
+  setup_secret_required: boolean;
+}
+
+export interface DeviceSession {
+  id: string;
+  label: string | null;
+  user_agent: string | null;
+  created_at: string;
+  last_used_at: string | null;
+  expires_at: string | null;
+  current: boolean;
+}
+
+export interface CalendarFeedStatus {
+  active: boolean;
+  id: string | null;
+  created_at: string | null;
+  last_used_at: string | null;
+}
+
+export interface CalendarFeedCreated {
+  id: string;
+  token: string;
+  url: string;
+  created_at: string;
+}
+
+export interface Template {
+  id: string;
+  name: string;
+  kind: 'task' | 'list';
+  description: string | null;
+  payload: Record<string, unknown>;
+  owner_id: string;
+  shared: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CsvRowError {
+  row: number;
+  field: string;
+  message: string;
+}
+
+export interface CsvPreview {
+  list_id: string;
+  total_rows: number;
+  valid_rows: number;
+  errors: CsvRowError[];
+  sample: Record<string, unknown>[];
+}
+
+export interface CsvImportResult {
+  list_id: string;
+  total_rows: number;
+  created: number;
+  skipped: number;
+  item_ids: string[];
+  errors: CsvRowError[];
 }
 
 export interface SavedView {
@@ -553,6 +702,7 @@ export interface SavedView {
   position: number;
   owner_id: string;
   shared: boolean;
+  can_edit?: boolean;
   created_at: string;
   updated_at: string;
   archived_at: string | null;

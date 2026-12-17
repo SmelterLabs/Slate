@@ -18,8 +18,9 @@ Read and change tasks: file one, update it, report progress, split or archive it
 | `update` | `write` | `body_md`, `body_note`, `status`, `priority`, `start_at`, `due_at`, `waiting_on_account_id`, `acceptance_md`, `position`, `kind`, `external_ref`, `assignees`, `tags`, `title`, `parked_until`, `parked_note`, `id`\* | `PATCH /items/{item_id}` | patch item fields. status selects a list column. assignees and tags replace their whole sets. When parking a card, send parked_until and parked_note together |
 | `report` | `write` | `run_id`, `state`\*, `note`, `progress`, `comment`, `complete`, `waiting_on`, `question`, `options`, `questions`, `status`, `assign_me`, `url`, `claim`, `reply`, `thread`, `id`\* | `POST /items/{item_id}/report` | say what you are doing on it: working, blocked, review or failed sets a badge; done and idle clear it. Report status is the card's standing line and is required for review. To ask a person, report blocked with questions or one question and optional options. Use slate_work next for a leased take |
 | `run` | `write` | `id`\* | `POST /items/{item_id}/run` | Run now: ask the item's agent assignees to start on it now (records item.run_requested; their runners take it at once). Refused when no agent is assigned or it is done, cancelled or archived |
-| `stop` | `write` | `id`\* | `POST /items/{item_id}/stop` | Stop: ask the agent working on the item to stop (records item.stop_requested; its runner ends the run, which finishes answered, saying where it stopped). Refused when no agent is working on it |
-| `brief` | `read` | `ask`, `id`\* | `GET /items/{item_id}/brief` | a prompt with the card, recent comments, its list's filing note and closing-line instructions. An agent can put standing text after the second colon, as in SLATE: review: Check the totals. A bare SLATE: review is treated as done |
+| `stop` | `write` | `id`\* | `POST /items/{item_id}/stop` | Stop: ask the agent working on the item to stop (records item.stop_requested; its runner ends the run once confirmed, or enters reconciliation hold if unconfirmed). Refused when no agent is working on it |
+| `retries` | `write` | `paused`\*, `id`\* | `POST /items/{item_id}/retries` | pause (paused: true) or resume (paused: false) automatic retries on a failed agent run |
+| `brief` | `read` | `ask`, `id`\* | `GET /items/{item_id}/brief` | a prompt with the card, recent comments, its list's filing note and closing-line instructions. An agent can put standing text after the second colon, as in SLATE: review: Check the totals. A bare SLATE: review keeps the card in review and asks for clarification |
 | `bulk_update` | `write` | `ids`\*, `changes`\* | `POST /items/bulk` | apply one change to many items at once (all or nothing; up to 500) |
 | `archive` | `write` | `id`\* | `POST /items/{item_id}/archive` | hide it and its subtasks (soft; history stays) |
 | `unarchive` | `write` | `id`\* | `POST /items/{item_id}/unarchive` | bring it back |
@@ -41,7 +42,8 @@ Read and change tasks: file one, update it, report progress, split or archive it
 | `promote_attachment` | `write` | `title`, `parent_id`, `list_id`, `section_id`, `note`, `id`\* | `POST /attachments/{attachment_id}/promote` | move an attachment into Docs & Files: a file doc with the bytes as revision 1; the task gets a comment linking it |
 | `history` | `read` | `id`\* | `GET /items/{item_id}/events` | every event on the item, oldest first |
 | `versions` | `read` | `id`\* | `GET /items/{item_id}/versions` | every body version, oldest first |
-| `revert` | `write` | `event_id`\* | `POST /events/{event_id}/revert` | undo one change from the history (an item.updated field, item.status_changed, item.assigned or item.moved event) by issuing its inverse as you: a new event, session_ref revert:<event_id>. Refused when the field has changed again since |
+| `revert` | `write` | `event_id`\* | `POST /events/{event_id}/revert` | undo one change from the history (an item.updated field, item.status_changed, item.assigned or item.moved event) by issuing its inverse as you: a new event, session_ref revert:<event_id>. Refused when the field has changed since |
+| `revert_run` | `write` | `run_key`, `event_ids`, `skip_conflicts` | `POST /audit/revert-run` | undo every reversible item change from an agent run or session (`run_key` or `event_ids`) newest-to-oldest in one atomic write (`session_ref` `revert:<run>`). Preview first with slate_audit revert_preview |
 
 ## `slate_comment`
 
@@ -53,7 +55,7 @@ The conversation on a task. @handle mentions an account.
 | `add` | `write` | `body_md`\*, `assignee`, `keep_open`, `id`\* | `POST /items/{item_id}/comments` | comment on item id; @handle mentions an account; assignee makes it an Ask (open in their queue until explicitly resolved); replies notify earlier participants but do not resolve Asks; keep_open is accepted for compatibility |
 | `assign` | `write` | `id`\*, `assignee`\* | `PATCH /comments/{comment_id}` | address a comment to an account, or take it off with assignee null (id is the comment id; the author or an admin) |
 | `resolve` | `write` | `id`\* | `POST /comments/{comment_id}/resolve` | close an Ask (id is the comment id; its assignee, author or an admin) |
-| `answer` | `write` | `option`\*, `id`\* | `POST /comments/{comment_id}/answer` | answer an agent's question (a comment with ask) with one of its options: posts your reply, the card stops waiting on you and the agent is woken (id is the comment id; the person asked or an admin). This action is refused on an ask with several questions |
+| `answer` | `write` | `option`, `question_id`, `answers`, `id`\* | `POST /comments/{comment_id}/answer` | answer an agent's question (a comment with ask): pass `answers` (`{question_id: text}`) or `question_id` + `option` to answer per question (unanswered questions stay open), or `option` alone for a single question (bare `option` is refused on an ask with several questions) |
 | `edit` | `write` | `id`\*, `body_md`\* | `PATCH /comments/{comment_id}` | edit your own comment (id is the comment id) |
 | `delete` | `write` | `id`\* | `DELETE /comments/{comment_id}` | delete a comment for good (id is the comment id; your own, or anyone's as an admin) |
 | `run` | `read` | `id`\* | `GET /comments/{comment_id}/run` | the run log kept with an agent's answer: what its run did while it worked (id is the comment id; a comment with one carries run_steps) |
@@ -79,6 +81,7 @@ Channels for general, a list, a section or an agent, with threads and mentions.
 | `task` | `write` | `list_id`, `title`, `due_at`, `priority`, `status`, `assignees`, `tags`, `id`\* | `POST /messages/{message_id}/task` | turn a message into one task (in the channel's list unless list_id) |
 | `read` | `write` | `through`, `message_ids`, `channel`\* | `POST /channels/{key}/read` | mark a channel read up to through (default its newest message) |
 | `read_all` | `write` | — | `POST /channels/read-all` | mark every channel read |
+| `mute` | `write` | `muted`\*, `channel`\* | `PUT /channels/{key}/mute` | mute or unmute a channel for yourself (direct @mentions still alert) |
 
 ## `slate_checklist`
 
@@ -216,8 +219,8 @@ People and agents. `me` says who you are; the other actions need an admin token.
 | `me` | `read` | — | `GET /me` | who this token is, and its scopes |
 | `list` | `admin` | — | `GET /accounts` | all accounts (admin) |
 | `create` | `admin` | `handle`\*, `display_name`\*, `kind`\*, `role`, `wake`, `initial_shares` | `POST /accounts` | a person or agent account (admin) |
-| `create_token` | `write` | `scopes`\*, `label`, `limit`, `account_id`\* | `POST /accounts/{account_id}/tokens` | issue a token; its plaintext is shown only in this result (admin) |
-| `update` | `write` | `display_name`, `disabled`, `wake`, `scope`, `account_id`\* | `PATCH /accounts/{account_id}` | rename an account, or disable it (`disabled: true` stops its tokens at once) (admin) |
+| `create_token` | `write` | `scopes`\*, `label`, `limit`, `expires_at`, `account_id`\* | `POST /accounts/{account_id}/tokens` | issue a token; its plaintext is shown only in this result (admin) |
+| `update` | `write` | `display_name`, `disabled`, `wake`, `scope`, `timezone`, `account_id`\* | `PATCH /accounts/{account_id}` | rename an account, or disable it (`disabled: true` stops its tokens at once) (admin) |
 | `tokens` | `read` | `include_revoked`, `account_id`\* | `GET /accounts/{account_id}/tokens` | an account's tokens with last use, never the secret (admin, or your own) |
 | `usage` | `read` | `days`, `account_id`\* | `GET /accounts/{account_id}/usage` | events per day by source, busiest event types, requests per token (admin, or yours) |
 | `revoke_token` | `read` | `token_id`\* | `DELETE /tokens/{token_id}` | revoke a token at once (admin, or your own token) |
@@ -247,11 +250,12 @@ Take a task, keep the lease while you work, and finish it.
 | `doc_heartbeat` | `write` | `run_id`, `doc_id`\*, `thread_id`, `lease_seconds` | `POST /work/doc/heartbeat` | renew a doc turn (a page mention from next) with its run_id proof |
 | `doc_finish` | `write` | `run_id`, `doc_id`\*, `thread_id`, `outcome`\*, `reply`, `note` | `POST /work/doc/finish` | end a doc turn: done with reply posts your comment in the thread (a new discussion thread for a mention in the page body); release posts nothing. Identical retries return its durable receipt |
 | `doc_reconcile` | `write` | `run_id`\*, `state`\*, `evidence`\*, `doc_id`\*, `thread_id` | `POST /work/doc/reconcile` | confirm remote doc-turn termination with run proof and actual runtime evidence |
-| `next` | `write` | `kinds`, `run_id`, `lease_seconds`, `pool`, `list_id`, `section_id`, `tag`, `item_id`, `channel`, `thread_id`, `doc_id`, `note`, `context`, `wait` | `POST /work/next` | take your next work item: returns discriminated `kind` (`task`, `chat`, `doc`, or absent when nothing is free). Tasks take the best open card assigned to you or waiting on you (pool: also unassigned ones) in priority then due-date order for lease_seconds; chat and doc take @mention turns in channels or pages. Limit with `kinds`, `item_id`, `channel` or `doc_id` (wait: long-poll) |
+| `next` | `write` | `kinds`, `run_id`, `claim_id`, `lease_seconds`, `pool`, `list_id`, `section_id`, `tag`, `item_id`, `channel`, `thread_id`, `doc_id`, `note`, `context`, `wait` | `POST /work/next` | take your next work item: returns discriminated `kind` (`task`, `chat`, `doc`, or absent when nothing is free). Tasks take the best open card assigned to you or waiting on you (pool: also unassigned ones) in priority then due-date order for lease_seconds; chat and doc take @mention turns in channels or pages. Limit with `kinds`, `item_id`, `channel` or `doc_id` (wait: long-poll) |
 | `heartbeat` | `write` | `run_id`, `lease_seconds`, `note`, `progress`, `url`, `thread`, `seen`, `item_id`\* | `POST /work/{item_id}/heartbeat` | keep holding the task (the lease runs lease_seconds from now); note/progress update the badge. The answer carries messages (Asks sent to you since the take: read them, then heartbeat with seen: [ids]) and stop (someone asked you to stop: finish answered, saying where you stopped). An error saying you do not hold it means stop: another agent has it |
-| `activity` | `write` | `run_id`, `lines`\*, `item_id`\* | `POST /work/{item_id}/activity` | say what you are doing on a task you hold, as it happens (lines: short strings); shown live in the task window, never stored |
+| `activity` | `write` | `run_id`, `lines`\*, `ephemeral`, `item_id`\* | `POST /work/{item_id}/activity` | say what you are doing on a task you hold, as it happens (lines: short strings); up to 400 lines are buffered in memory and persisted as the run log with your finish comment unless ephemeral is true (no event row is written) |
 | `finish` | `write` | `run_id`, `outcome`\*, `note`, `progress`, `status`, `hand_to`, `waiting_on`, `question`, `options`, `questions`, `url`, `reply`, `thread`, `seen`, `item_id`\* | `POST /work/{item_id}/finish` | report back (run_id from next's lease). outcome is done, review, later, ask (questions a person must answer or decide), answered (reply), failed (note: what broke), blocked or release. reply is your comment. status says where the card stands in one line (required with review of finished work, which carries no questions). A question written only in your reply is not shown to anyone as a question. Take the next task with next, in its own call |
 | `held` | `read` | — | `GET /work` | the tasks you hold now and when each lease runs out |
+| `attempts` | `read` | — | `GET /work/attempts` | every active or quarantined attempt you hold across tasks, chat turns and doc turns (with run_digest proof) |
 
 ## `slate_doc`
 
@@ -274,6 +278,7 @@ Markdown pages and files in a list or section, with history.
 | `diff` | `read` | `from_version`\*, `to_version`, `id`\* | `GET /docs/{doc_id}/diff` | unified diff of the body between two versions (default to: the current text) |
 | `restore` | `write` | `id`\*, `version_no`\* | `POST /docs/{doc_id}/versions/{version_no}/restore` | put an older version's title and body back (as a new version) |
 | `create_task` | `write` | `body_md`, `body_note`, `status`, `priority`, `start_at`, `due_at`, `waiting_on_account_id`, `acceptance_md`, `position`, `kind`, `external_ref`, `assignees`, `tags`, `title`\*, `list_id`, `replace`, `occurrence`, `base_revision`, `id`\* | `POST /docs/{doc_id}/tasks` | file one task from the page: replace names the text that becomes its live card (else the card is added at the end); the task links back. Slate rule: create makes exactly one item; use split for subtasks. |
+| `ask_again` | `write` | `handle`\*, `note`, `id`\* | `POST /docs/{doc_id}/ask-again` | explicitly re-ask a handle already mentioned in the doc body without editing the text |
 | `attach` | `write` | `filename`\*, `content_base64`\*, `content_type`, `id`\* | `POST /docs/{doc_id}/files/base64` | upload an image or file into the page; paste the returned markdown into the body |
 | `remove_file` | `write` | `file_id`\* | `DELETE /doc-files/{file_id}` | remove an uploaded file |
 | `upload` | `write` | `filename`\*, `content_base64`\*, `content_type`, `note`\*, `id`\* | `POST /docs/{doc_id}/revisions/base64` | the next revision of a file doc (a PDF, spreadsheet, photo); the previous revision stays, superseded; note says what changed and is required |
@@ -347,6 +352,7 @@ Who changed what, newest first.
 |---|---|---|---|---|
 | `list` | `read` | `actor`, `actor_kind`, `source`, `type`, `item_id`, `list_id`, `section_id`, `since`, `until`, `q`, `before`, `limit` | `GET /audit` | who (person or agent) did what, when, through which door; newest first, filterable; pass next_before back as before |
 | `facets` | `read` | — | `GET /audit/facets` | event types and actors in the log you can see |
+| `revert_preview` | `read` | `run_key`, `event_ids` | `POST /audit/revert-preview` | preview reverting an agent run or session (`run_key` or `event_ids`): ready board changes, conflicts modified since, and external-irreversible deliveries |
 
 ## `slate_export`
 

@@ -7,6 +7,7 @@
 import { flushSync } from 'svelte';
 import { setWorkspaceTimezone } from '../timezone';
 import { ApiError, api, configure, get, post } from '../api';
+import { cursorOf } from '../cursor';
 import { agents } from '../agents.svelte';
 import { affectsMyAccess } from '../permissions';
 import { applyEvent } from '../reducer';
@@ -22,11 +23,20 @@ import { DEFAULT_LEAD_DAYS, laterTimeCame } from '../format';
 import { withStorage } from '../storage';
 import { TOKEN_KEY } from './state.svelte';
 import { BoardLoad } from './load.svelte';
-import { EVENT_TYPES } from './events';
+import { EVENT_TYPES, STREAM_READY_TIMEOUT_MS, STREAM_STALL_MS } from './events';
+
+export { STREAM_READY_TIMEOUT_MS, STREAM_STALL_MS };
+
+interface StreamControlPayload {
+  cursor?: string;
+  generation?: string;
+  reset?: boolean;
+}
 
 export class BoardStream extends BoardLoad {
   #dotsTimer: ReturnType<typeof setTimeout> | undefined;
   #source: EventSource | null = null;
+  #watchdogTimer: ReturnType<typeof setTimeout> | undefined;
   #buffer: SlateEvent[] | null = null;
   #backoff = 1000;
   #retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -67,9 +77,9 @@ export class BoardStream extends BoardLoad {
     if (secret !== null) {
       // An invitation link (or its secret) pasted into the token box: the installed app has no
       // address bar, so this is how a guest signs it in. Cookie session, like the invite screen.
-      const result = await api<{ section_id: string }>('POST', '/invitations/accept', { secret }, null);
+      const result = await api<{ section_id?: string | null }>('POST', '/invitations/accept', { secret }, null);
       withStorage((storage) => storage.setItem(TOKEN_KEY, COOKIE_SESSION)); // marker only; the credential is HttpOnly
-      location.hash = `#/section/${result.section_id}`;
+      location.hash = result.section_id ? `#/section/${result.section_id}` : '#/home';
       location.reload();
       return;
     }
@@ -78,6 +88,15 @@ export class BoardStream extends BoardLoad {
     withStorage((storage) => storage.setItem(TOKEN_KEY, token));
     this.token = token;
     this.me = me; // App starts the board once it sees the token
+  }
+
+  /** Enter the board using the HttpOnly `slate_session` cookie (no secret in localStorage). */
+  async adoptCookieSession(me?: Me): Promise<void> {
+    const resolved = me ?? (await api<Me>('GET', '/me', undefined, COOKIE_SESSION));
+    setWorkspaceTimezone(resolved.timezone);
+    withStorage((storage) => storage.setItem(TOKEN_KEY, COOKIE_SESSION));
+    this.token = COOKIE_SESSION;
+    this.me = resolved;
   }
 
   async logout() {
@@ -105,6 +124,7 @@ export class BoardStream extends BoardLoad {
     this.me = null;
     this.authenticated = false;
     this.ready = false;
+    this.dbGeneration = '';
     this.#stop();
     this.runRequested = {};
     agents.resetRoster();
@@ -190,12 +210,13 @@ export class BoardStream extends BoardLoad {
     // The buffer is gone but the cursor already moved past what it held (and a pull to refresh
     // closed the old stream before it): with no cursor, the retry is always a full start.
     this.lastEventId = '';
+    this.resetConvergenceState();
+    this.#clearWatchdog();
     this.#source?.close();
     this.#source = null;
     this.conn = 'reconnecting';
     clearTimeout(this.#retryTimer);
-    this.#retryTimer = setTimeout(() => void this.#reconnect(), this.#backoff);
-    this.#backoff = Math.min(this.#backoff * 2, 30_000);
+    this.#retryTimer = setTimeout(() => void this.#reconnect(), this.#nextRetryDelay());
   }
 
   /** Pull to refresh: load everything again behind the live stream (the board stays up). */
@@ -208,6 +229,7 @@ export class BoardStream extends BoardLoad {
   #stop() {
     this.#startGen++;
     this.cancelLoads();
+    this.#clearWatchdog();
     this.#source?.close();
     this.#source = null;
     clearTimeout(this.#retryTimer);
@@ -223,6 +245,7 @@ export class BoardStream extends BoardLoad {
     this.#drainTimer = undefined;
     this.#incoming = [];
     this.lastEventId = '';
+    this.resetConvergenceState();
   }
 
   #reloadTimer: ReturnType<typeof setTimeout> | undefined;
@@ -243,19 +266,105 @@ export class BoardStream extends BoardLoad {
 
   // --- live stream --------------------------------------------------------------------------
 
-  /** Opens the stream. Resolves true once it is open (the server's response has started, so
-   * its subscription is in place), false if it fails first: #drop has scheduled the retry. */
+  #nextRetryDelay(): number {
+    const base = this.#backoff;
+    this.#backoff = Math.min(this.#backoff * 2, 30_000);
+    // Symmetric ±20% jitter so reconnecting tabs do not stampede together after a restart.
+    const factor = 0.8 + Math.random() * 0.4;
+    return Math.min(30_000, Math.max(200, Math.round(base * factor)));
+  }
+
+  #clearWatchdog() {
+    clearTimeout(this.#watchdogTimer);
+    this.#watchdogTimer = undefined;
+  }
+
+  #armWatchdog(source: EventSource, ms: number, onStall?: () => void) {
+    this.#clearWatchdog();
+    this.#watchdogTimer = setTimeout(() => {
+      this.#watchdogTimer = undefined;
+      if (this.#source !== source) return;
+      this.#drop(source);
+      onStall?.();
+    }, ms);
+  }
+
+  #resetForStaleTimeline(nextGeneration: string) {
+    this.dbGeneration = nextGeneration;
+    this.lastEventId = '';
+    this.ready = false;
+    this.items = {};
+    this.syncAll([]);
+    this.resetConvergenceState();
+    this.#clearWatchdog();
+    this.#source?.close();
+    this.#source = null;
+    void this.start();
+  }
+
+  /** Opens the stream. Resolves true once the server's `ready` control event arrives (confirming
+   * the durable log replay and bus subscription are in place), false if it fails or stalls first. */
   #connect(): Promise<boolean> {
     if (!this.token) return Promise.resolve(false);
     const params = new URLSearchParams(this.token === COOKIE_SESSION ? {} : { token: this.token });
-    if (this.lastEventId) params.set('since', this.lastEventId);
+    params.set('controls', '1');
+    if (this.lastEventId) {
+      params.set('since', this.lastEventId);
+      if (this.dbGeneration) params.set('generation', this.dbGeneration);
+    }
     // One stream at a time: a source left open here would keep delivering events twice.
+    this.#clearWatchdog();
     this.#source?.close();
-    const source = new EventSource(`/api/v1/events/stream?${params}`);
+    const qs = params.toString();
+    const source = new EventSource(qs ? `/api/v1/events/stream?${qs}` : '/api/v1/events/stream');
     this.#source = source;
     return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        resolve(ok);
+      };
+      this.#armWatchdog(source, STREAM_READY_TIMEOUT_MS, () => finish(false));
       source.onopen = () => {
+        if (this.#source !== source) return;
+        // Headers arrived; keep the ready-timeout watchdog armed until `ready` confirms the
+        // server's durable log subscription, while allowing initial parallel REST reads to proceed.
+        this.#armWatchdog(source, STREAM_READY_TIMEOUT_MS);
+        finish(true);
+      };
+      source.addEventListener('ready', (m) => {
+        if (this.#source !== source) return;
+        let ctrl: StreamControlPayload = {};
+        try {
+          ctrl = JSON.parse((m as MessageEvent).data || '{}') as StreamControlPayload;
+        } catch {
+          ctrl = {};
+        }
+        const genChanged = Boolean(
+          this.dbGeneration &&
+            typeof ctrl.generation === 'string' &&
+            ctrl.generation !== this.dbGeneration,
+        );
+        const cursorRegressed = Boolean(
+          this.lastEventId &&
+            typeof ctrl.cursor === 'string' &&
+            ctrl.cursor !== '' &&
+            ctrl.cursor < this.lastEventId,
+        );
+        if (ctrl.reset || genChanged || cursorRegressed) {
+          finish(false);
+          this.#resetForStaleTimeline(typeof ctrl.generation === 'string' ? ctrl.generation : '');
+          return;
+        }
+        if (typeof ctrl.generation === 'string' && ctrl.generation) {
+          this.dbGeneration = ctrl.generation;
+        }
+        if (!this.lastEventId && typeof ctrl.cursor === 'string' && ctrl.cursor) {
+          this.lastEventId = ctrl.cursor;
+        }
         this.conn = 'live';
+        this.#armWatchdog(source, STREAM_STALL_MS);
         // A reconnected board is back; a starting one has its REST load still to come, so its
         // backoff only resets once it is ready (a server that answers the stream but fails
         // the load must not be hit every second).
@@ -264,16 +373,43 @@ export class BoardStream extends BoardLoad {
           void agents.refreshRoster((what, e) => this.loadFailed(what, e));
           if (this.openId) void liveActivity.load(this.openId);
         }
-        resolve(true);
-      };
-      source.onmessage = (m) => this.#receive(m);
+        finish(true);
+      });
+      source.addEventListener('heartbeat', (m) => {
+        if (this.#source !== source) return;
+        this.#armWatchdog(source, STREAM_STALL_MS);
+        let ctrl: StreamControlPayload = {};
+        try {
+          ctrl = JSON.parse((m as MessageEvent).data || '{}') as StreamControlPayload;
+        } catch {
+          return;
+        }
+        const genChanged = Boolean(
+          this.dbGeneration &&
+            typeof ctrl.generation === 'string' &&
+            ctrl.generation !== this.dbGeneration,
+        );
+        const cursorRegressed = Boolean(
+          this.lastEventId &&
+            typeof ctrl.cursor === 'string' &&
+            (ctrl.cursor === '' || ctrl.cursor < this.lastEventId),
+        );
+        if (genChanged || cursorRegressed) {
+          this.#resetForStaleTimeline(typeof ctrl.generation === 'string' ? ctrl.generation : '');
+          return;
+        }
+        if (typeof ctrl.generation === 'string' && ctrl.generation) {
+          this.dbGeneration = ctrl.generation;
+        }
+      });
+      source.onmessage = (m) => this.#receive(source, m);
       // Named SSE events (`event: item.updated`) do not reach onmessage; listen by type prefix
       // through a catch-all: EventSource has no wildcard, so the server's types are listed.
-      for (const type of EVENT_TYPES) source.addEventListener(type, (m) => this.#receive(m));
+      for (const type of EVENT_TYPES) source.addEventListener(type, (m) => this.#receive(source, m));
       // Take over from EventSource's own retry: back off, and check the token first.
       source.onerror = () => {
         this.#drop(source);
-        resolve(false);
+        finish(false);
       };
     });
   }
@@ -281,14 +417,14 @@ export class BoardStream extends BoardLoad {
   #drop(source: EventSource) {
     source.close();
     if (this.#source !== source) return;
+    this.#clearWatchdog();
     this.#source = null;
     this.conn = 'reconnecting';
     // Before the board is ready there is no cursor worth resuming from: the load that was
     // under way no longer knows what it missed, so it starts over instead of reconnecting.
     if (!this.ready) return this.#retryStart();
     clearTimeout(this.#retryTimer);
-    this.#retryTimer = setTimeout(() => void this.#reconnect(), this.#backoff);
-    this.#backoff = Math.min(this.#backoff * 2, 30_000);
+    this.#retryTimer = setTimeout(() => void this.#reconnect(), this.#nextRetryDelay());
   }
 
   /** The backoff timer and the browser's `online` event can both ask while an earlier call
@@ -296,8 +432,10 @@ export class BoardStream extends BoardLoad {
    * to start() (which a newer start overtakes), so one stream is left open either way. */
   async #reconnect() {
     if (!this.token) return;
+    let meCursor: string | null = null;
     try {
       const fresh = await get<Me>('/me'); // a 401 signs out instead of retrying forever
+      meCursor = cursorOf(fresh);
       setWorkspaceTimezone(fresh.timezone);
       if (this.token === COOKIE_SESSION && JSON.stringify(fresh.access) !== JSON.stringify(this.me?.access)) {
         location.reload(); // scopes changed while disconnected: discard every content/blob cache
@@ -307,8 +445,12 @@ export class BoardStream extends BoardLoad {
       if (e instanceof ApiError && e.status === 401) return;
       this.loadFailed('check the board connection', e);
       clearTimeout(this.#retryTimer);
-      this.#retryTimer = setTimeout(() => void this.#reconnect(), this.#backoff);
-      this.#backoff = Math.min(this.#backoff * 2, 30_000);
+      this.#retryTimer = setTimeout(() => void this.#reconnect(), this.#nextRetryDelay());
+      return;
+    }
+    if (this.lastEventId && meCursor && (meCursor === '0' || meCursor < this.lastEventId)) {
+      // Server cursor regressed (e.g. restored backup or fresh database): reload from scratch.
+      this.#resetForStaleTimeline('');
       return;
     }
     if (!this.lastEventId || !this.ready) {
@@ -320,7 +462,10 @@ export class BoardStream extends BoardLoad {
     void this.#connect();
   }
 
-  #receive(m: MessageEvent) {
+  #receive(source: EventSource, m: MessageEvent) {
+    if (this.#source === source) {
+      this.#armWatchdog(source, STREAM_STALL_MS);
+    }
     let ev: SlateEvent;
     try {
       ev = JSON.parse(m.data);
@@ -385,6 +530,7 @@ export class BoardStream extends BoardLoad {
   }
 
   #apply(ev: SlateEvent) {
+    this.recordAppliedEvent(ev);
     for (const fn of this.#listeners) fn(ev);
     // This account's board prefs changed, here or on another device: show the same thing.
     if (ev.type === 'account.prefs_changed' && this.me && ev.subject_id === this.me.account.id) {
@@ -442,10 +588,15 @@ export class BoardStream extends BoardLoad {
         (ev.actor_id === this.me?.account.id ? this.me.account.handle : null);
       liveActivity.onApprovalDecided(ev, actorHandle);
     }
-    const before = ev.item_id ? this.items[ev.item_id] : undefined;
+    if (ev.item_id && ev.type === 'item.reported') {
+      this.supersedePendingField(ev.item_id, 'agent');
+    }
+    const before = ev.item_id ? (this.committedItem(ev.item_id) ?? this.items[ev.item_id]) : undefined;
     const parentBefore = before?.parent_id;
     const listBefore = before?.list_id;
+    this.swapToCommitted(ev.item_id);
     const fx = applyEvent(this, ev);
+    this.reapplyPending(ev.item_id);
     if (ev.item_id) {
       this.sync(ev.item_id);
       // Subtask counts live on the parent.

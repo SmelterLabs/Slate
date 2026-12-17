@@ -11,6 +11,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -18,8 +19,19 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from slate.models import Account, AccountKind, Event, Item, List, Section, Source
-from slate.service import agent_rules, guests
+from slate.models import (
+    Account,
+    AccountKind,
+    EmailDelivery,
+    Event,
+    Item,
+    List,
+    PushDelivery,
+    Section,
+    Source,
+    WebhookOutbox,
+)
+from slate.service import access, agent_rules, guests, revert
 from slate.service.access import event_snapshots
 from slate.service.core import jsonable
 from slate.service.errors import Invalid
@@ -114,6 +126,10 @@ VERBS = {
     "item.moved": "moved",
     "item.split": "split",
     "item.reported": "reported on",
+    "item.late_result_retained": "retained a late result on",
+    "item.retries_paused": "paused retries on",
+    "item.retries_resumed": "resumed retries on",
+    "comment.answered": "answered a question on",
     "comment.edited": "edited a comment on",
     "comment.deleted": "deleted a comment on",
     "share.granted": "shared {scope} with {who}",
@@ -183,6 +199,100 @@ def _describe(ev: Event, item: dict | None, names: _Names, *, before: Any, after
     return verb
 
 
+def external_effects_of(session: Session, event_ids: Collection[str]) -> dict[str, list[str]]:
+    """Outbound channels (`webhook`, `email`, `push`) already queued or sent for each event id.
+
+    Never exposes URLs, endpoints or addresses, and returns nothing for guest viewers so
+    workspace automations and notifications remain private."""
+    ids = [eid for eid in event_ids if eid]
+    if not ids or guests.viewer_is_guest(session):
+        return {}
+    found: dict[str, set[str]] = {}
+    with access.unrestricted(session):
+        for eid in session.scalars(
+            select(WebhookOutbox.event_id)
+            .where(
+                WebhookOutbox.event_id.in_(ids),
+                WebhookOutbox.state.in_(("pending", "sent", "uncertain")),
+            )
+            .distinct()
+        ):
+            if eid:
+                found.setdefault(eid, set()).add("webhook")
+        for eid in session.scalars(
+            select(EmailDelivery.event_id)
+            .where(EmailDelivery.event_id.in_(ids), EmailDelivery.state == "sent")
+            .distinct()
+        ):
+            if eid:
+                found.setdefault(eid, set()).add("email")
+        for eid in session.scalars(
+            select(PushDelivery.event_id)
+            .where(PushDelivery.event_id.in_(ids), PushDelivery.state == "sent")
+            .distinct()
+        ):
+            if eid:
+                found.setdefault(eid, set()).add("push")
+    order = ("webhook", "email", "push")
+    return {eid: [k for k in order if k in kinds] for eid, kinds in found.items()}
+
+
+def _work_runs_of(
+    session: Session, events: list[Event], actors: dict[str, dict[str, Any]]
+) -> dict[str, tuple[str, str]]:
+    """Map event.id -> (run_key, run_label) for agent events without a `session_ref` that fall
+    inside an `item.work_started` .. `item.work_finished` attempt window."""
+    candidates = [
+        ev
+        for ev in events
+        if not ev.session_ref
+        and ev.item_id
+        and actors.get(ev.actor_id, {}).get("kind") == AccountKind.agent
+        and actors.get(ev.actor_id, {}).get("handle") != "slate"
+    ]
+    if not candidates:
+        return {}
+    item_ids = {ev.item_id for ev in candidates if ev.item_id}
+    max_id = max(ev.id for ev in candidates)
+    markers = list(
+        session.scalars(
+            select(Event)
+            .where(
+                Event.item_id.in_(item_ids),
+                Event.type.in_(("item.work_started", "item.work_finished")),
+                Event.id <= max_id,
+            )
+            .order_by(Event.id.asc())
+        )
+    )
+    windows: dict[tuple[str, str], list[tuple[str, str | None]]] = {}
+    open_start: dict[tuple[str, str], str] = {}
+    for m in markers:
+        if not m.item_id:
+            continue
+        if m.type == "item.work_started":
+            key = (m.item_id, m.actor_id)
+            if key in open_start:
+                windows.setdefault(key, []).append((open_start[key], m.id))
+            open_start[key] = m.id
+        else:
+            after = m.after_json if isinstance(m.after_json, dict) else {}
+            who = str(after.get("agent_id") or m.actor_id)
+            key = (m.item_id, who)
+            start_id = open_start.pop(key, None)
+            if start_id is not None:
+                windows.setdefault(key, []).append((start_id, m.id))
+    for key, start_id in open_start.items():
+        windows.setdefault(key, []).append((start_id, None))
+    out: dict[str, tuple[str, str]] = {}
+    for ev in candidates:
+        for start_id, end_id in reversed(windows.get((ev.item_id or "", ev.actor_id), ())):
+            if ev.id >= start_id and (end_id is None or ev.id <= end_id):
+                out[ev.id] = (f"work:{start_id}", f"Run {start_id[-6:]}")
+                break
+    return out
+
+
 def _rows(session: Session, events: list[Event]) -> list[dict[str, Any]]:
     actor_ids = {e.actor_id for e in events}
     actors = {
@@ -202,10 +312,32 @@ def _rows(session: Session, events: list[Event]) -> list[dict[str, Any]]:
     if guests.viewer_is_guest(session):
         accounts_q = accounts_q.where(Account.id.not_in(guests.workspace_agents()))
     names = _Names(accounts={a.id: a.handle for a in session.scalars(accounts_q)}, scopes=scopes)
+    effects_by_id = external_effects_of(session, [e.id for e in events])
+    work_runs = _work_runs_of(session, events, actors)
     out = []
     for ev in events:
         item = items.get(ev.item_id) if ev.item_id else None
         before, after = event_snapshots(session, ev)
+        run_key: str | None = None
+        run_label: str | None = None
+        if ev.session_ref and not ev.session_ref.startswith("revert:"):
+            run_key = f"session:{ev.actor_id}:{ev.session_ref}"
+            run_label = ev.session_ref
+        elif ev.id in work_runs:
+            run_key, run_label = work_runs[ev.id]
+        effects = list(effects_by_id.get(ev.id, ()))
+        if (
+            ev.type == "account.digest"
+            and "email" not in effects
+            and not guests.viewer_is_guest(session)
+        ):
+            effects.append("email")
+        if effects:
+            reversibility = "external_irreversible"
+        elif revert.is_reversible_event(ev):
+            reversibility = "reversible"
+        else:
+            reversibility = "not_reversible"
         out.append(
             {
                 "id": ev.id,
@@ -216,6 +348,10 @@ def _rows(session: Session, events: list[Event]) -> list[dict[str, Any]]:
                 "after": after,
                 "source": jsonable(ev.source),
                 "session_ref": ev.session_ref,
+                "run_key": run_key,
+                "run_label": run_label,
+                "reversibility": reversibility,
+                "external_effects": effects,
                 "actor": actors.get(ev.actor_id)
                 or {"id": ev.actor_id, "handle": None, "display_name": None, "kind": None},
                 "item_id": ev.item_id,

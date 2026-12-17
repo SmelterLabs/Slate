@@ -334,6 +334,27 @@ class AgentFlag(BaseModel):
         description="True on a review when the agent finished (done) and the workspace holds "
         "the card open for a person's OK; closing the card is that OK",
     )
+    reconciliation_required: bool = Field(
+        default=False,
+        description="True when connection was lost or Stop could not verify remote termination: "
+        "confirm the run stopped before retrying",
+    )
+    attempts: int | None = Field(
+        default=None,
+        description="On failed: consecutive failed run attempts since the last manual Run now",
+    )
+    last_error: str | None = Field(
+        default=None,
+        description="On failed: full error text from the latest failed run",
+    )
+    next_retry_at: datetime | None = Field(
+        default=None,
+        description="On failed: when Slate will automatically retry next (null when paused)",
+    )
+    retries_paused: bool = Field(
+        default=False,
+        description="On failed: whether automatic retries are paused until resumed or Run now",
+    )
 
 
 # A plain object, not a nested model: it is reused in MCP tool params, where a nested model
@@ -454,8 +475,17 @@ class ReportIn(BaseModel):
 
 
 class AskQuestionOut(BaseModel):
+    id: str = Field(description="Stable question id within this ask (`q1`, `q2`, ...)")
     question: str
     options: list[str]
+    status: Literal["open", "answered", "skipped"] = Field(
+        default="open",
+        description="Per-question resolution state: open, answered, or skipped",
+    )
+    answer: str | None = Field(
+        default=None,
+        description="Recorded answer for this question id when answered, else null",
+    )
 
 
 class AskOut(BaseModel):
@@ -484,6 +514,14 @@ class ItemAskOut(AskOut):
     comment_id: str = Field(description="The ask's comment")
     by_id: str = Field(description="The agent asking")
     at: datetime
+
+
+class ChatSourceOut(BaseModel):
+    channel: str
+    channel_name: str
+    thread_id: str
+    message_id: str
+    url: str
 
 
 class ItemOut(BaseModel):
@@ -575,6 +613,11 @@ class ItemOut(BaseModel):
         default=False,
         description="Its agent stopped without finishing, even after Slate ran it again: Run now, "
         "a new Ask or a finish other than answered clears it",
+    )
+    source_chat: ChatSourceOut | None = Field(
+        default=None,
+        description="Permission-aware link back to the chat message/thread this task was created "
+        "from; null when the task did not come from chat or the caller cannot read that message",
     )
 
 

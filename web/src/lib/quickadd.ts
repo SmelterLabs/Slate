@@ -301,8 +301,57 @@ function dayCode(i: number): Day {
   return DAYS[(i + 6) % 7];
 }
 
-/** daily/weekly/monthly/yearly, or "every …" at w[0]. */
-function readRepeat(w: string[], today: string): Repeat | null {
+/** True when every token after a bare cadence word is metadata, time, or a date/starting phrase. */
+function isTrailingCadenceTail(rawTail: string[], lowerTail: string[], today: string, now: Date): boolean {
+  let k = 0;
+  while (k < rawTail.length) {
+    const word = rawTail[k];
+    const low = lowerTail[k];
+    if (word.length > 1 && (word.startsWith('#') || word.startsWith('@') || word.startsWith('~'))) {
+      k++;
+      continue;
+    }
+    if (word.startsWith('!') && low.slice(1) in PRIORITIES) {
+      k++;
+      continue;
+    }
+    const prefixed = /^(due|start):(.+)$/.exec(low);
+    if (prefixed) {
+      const when = readWhen([prefixed[2], ...lowerTail.slice(k + 1)], today, now, true);
+      if (when) {
+        k += when.n;
+        continue;
+      }
+      return false;
+    }
+    if (low === 'starting' || low === 'from') {
+      const when = readWhen(lowerTail.slice(k + 1), today, now, true);
+      if (when) {
+        k += 1 + when.n;
+        continue;
+      }
+      return false;
+    }
+    if (low === 'at') {
+      const t = readTime(lowerTail.slice(k + 1), true);
+      if (t) {
+        k += 1 + t.n;
+        continue;
+      }
+      return false;
+    }
+    const when = readWhen(lowerTail.slice(k), today, now);
+    if (when) {
+      k += when.n;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
+/** daily/weekly/monthly/yearly (only when trailing), or "every …" at w[0]. */
+function readRepeat(w: string[], today: string, allowBareCadence = true): Repeat | null {
   const [a = '', b = ''] = w;
   const never = { kind: 'never' } as const;
   const simple: Record<string, string> = {
@@ -313,7 +362,7 @@ function readRepeat(w: string[], today: string): Repeat | null {
     annually: 'FREQ=YEARLY',
     weekdays: toRrule({ preset: { kind: 'weekdays' }, ends: never }),
   };
-  if (a in simple && a !== 'weekdays') return { rrule: simple[a], n: 1 };
+  if (allowBareCadence && a in simple && a !== 'weekdays') return { rrule: simple[a], n: 1 };
   if (a !== 'every') return null;
   let i = 1;
   let interval = 1;
@@ -325,6 +374,9 @@ function readRepeat(w: string[], today: string): Repeat | null {
     i = 2;
   }
   const unit = (w[i] ?? '').replace(/s$/, '');
+  if (interval === 1 && unit in simple && unit !== 'weekdays') {
+    return { rrule: simple[unit], n: i + 1 };
+  }
   if (unit === 'day') {
     return { rrule: toRrule({ preset: { kind: 'daily', interval }, ends: never }), n: i + 1 };
   }
@@ -406,7 +458,14 @@ export function noteHelp(noteMd: string | null | undefined): string | null {
   return null;
 }
 
-export function parseQuickAdd(text: string, now: Date = new Date()): QuickAdd {
+export function parseQuickAdd(
+  text: string,
+  now: Date = new Date(),
+  meHandle?: string | null,
+  opts?: { allowList?: boolean; allowRepeat?: boolean },
+): QuickAdd {
+  const allowList = opts?.allowList ?? true;
+  const allowRepeat = opts?.allowRepeat ?? true;
   const out: QuickAdd = {
     title: '',
     tags: [],
@@ -440,12 +499,13 @@ export function parseQuickAdd(text: string, now: Date = new Date()): QuickAdd {
       continue;
     }
     if (word.length > 1 && word.startsWith('@')) {
-      const handle = low.slice(1);
+      const rawHandle = low.slice(1);
+      const handle = rawHandle === 'me' && meHandle ? meHandle.toLowerCase() : rawHandle;
       if (!out.assignees.includes(handle)) out.assignees.push(handle);
       i++;
       continue;
     }
-    if (word.length > 1 && word.startsWith('~')) {
+    if (allowList && word.length > 1 && word.startsWith('~')) {
       out.list = word.slice(1);
       i++;
       continue;
@@ -471,18 +531,23 @@ export function parseQuickAdd(text: string, now: Date = new Date()): QuickAdd {
       i++;
       continue;
     }
-    const rep = readRepeat(lower.slice(i), today);
+    const allowBareCadence = isTrailingCadenceTail(raw.slice(i + 1), lower.slice(i + 1), today, now);
+    const rep = readRepeat(lower.slice(i), today, allowBareCadence);
     if (rep) {
+      let end = i + rep.n;
+      // "every monday at 9am"
+      const at = lower[end] === 'at';
+      const t = readTime(lower.slice(end + (at ? 1 : 0)), at);
+      if (t) end += t.n + (at ? 1 : 0);
+      if (!allowRepeat) {
+        words.push(...raw.slice(i, end));
+        i = end;
+        continue;
+      }
       out.rrule = rep.rrule;
       repeatDate = rep.date;
-      i += rep.n;
-      // "every monday at 9am"
-      const at = lower[i] === 'at';
-      const t = readTime(lower.slice(i + (at ? 1 : 0)), at);
-      if (t) {
-        repeatTime = t.time;
-        i += t.n + (at ? 1 : 0);
-      }
+      if (t) repeatTime = t.time;
+      i = end;
       continue;
     }
     const when = readWhen(lower.slice(i), today, now);

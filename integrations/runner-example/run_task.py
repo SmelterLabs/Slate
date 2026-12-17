@@ -204,8 +204,6 @@ def result(
             return {"outcome": "answered", "reply": reply.strip()[:NOTE_MAX]}
         outcome, who, body, questions, standing = found
         standing = (standing or "").strip()[:140]
-        if outcome == "review" and not standing:
-            outcome = "done"
         out: dict[str, Any] = {"outcome": outcome}
         if body or outcome == "answered":
             out["reply"] = body[:NOTE_MAX] or "Answered."

@@ -7,10 +7,10 @@
   import { onDestroy } from 'svelte';
   import { get, patch, post, put } from '../../lib/api';
   import { ago } from '../../lib/format';
-  import { LEVEL_LABEL, LEVELS, ROLE_HINT, ROLE_LABEL, ROLES } from '../../lib/permissions';
+  import { ROLE_HINT, ROLE_LABEL, ROLES } from '../../lib/permissions';
   import { saveControl } from '../../lib/control';
   import { board } from '../../lib/store.svelte';
-  import type { Account, Level, Member, Role } from '../../lib/types';
+  import type { Account, Member, Role } from '../../lib/types';
   import EmptyState from '../EmptyState.svelte';
   import Icon from '../Icon.svelte';
   import MemberAccess from './MemberAccess.svelte';
@@ -30,14 +30,15 @@
   let accessFor = $state<string | null>(null);
   let inviting = $state(false);
   let busy = $state(false);
-  // Invite form
+  // Invite form (unified invite link for member, admin, or private-section guest)
   let name = $state('');
   let handle = $state('');
   let handleTouched = $state(false);
   let role = $state<Role>('member');
-  let shareList = $state('');
-  let shareLevel = $state<Level>('edit');
-  let minted = $state<{ name: string; token: string } | null>(null);
+  let inviteEmail = $state('');
+  let sendEmail = $state(false);
+  let guestSection = $state('');
+  let minted = $state<{ name: string; link: string; emailed: boolean } | null>(null);
   let copied = $state(false);
 
   const meId = $derived(board.me?.account.id);
@@ -57,7 +58,7 @@
     });
   });
   const selected = $derived(members?.find((m) => m.account.id === accessFor) ?? null);
-  const allLists = $derived(board.sections.flatMap((s) => board.listsOf(s.id).map((l) => ({ ...l, section: s.name }))));
+  const privateSections = $derived(board.sections.filter((s) => s.private && !s.archived_at));
 
   async function load() {
     try {
@@ -132,18 +133,29 @@
     handle = '';
     handleTouched = false;
     role = 'member';
-    shareList = '';
-    shareLevel = 'edit';
+    inviteEmail = '';
+    sendEmail = false;
+    guestSection = '';
   }
 
   async function invite(e: Event) {
     e.preventDefault();
     busy = true;
     try {
-      const a = await post<Account>('/accounts', { handle, display_name: name.trim(), kind: 'person', role });
-      const tok = await post<{ token: string }>(`/accounts/${a.id}/tokens`, { scopes: ['write'], label: 'sign-in' });
-      if (shareList) await put('/shares', { account_id: a.id, scope_kind: 'list', scope_id: shareList, level: shareLevel });
-      minted = { name: a.display_name, token: tok.token };
+      const payload: Record<string, unknown> = {
+        handle,
+        display_name: name.trim(),
+        role,
+        level: 'edit',
+      };
+      if (role === 'guest') payload.section_id = guestSection;
+      if (inviteEmail.trim()) {
+        payload.email = inviteEmail.trim();
+        payload.send_email = sendEmail;
+      }
+      const res = await post<{ secret: string; emailed?: boolean }>('/invitations', payload);
+      const link = `${location.origin}${location.pathname}#/invite?secret=${encodeURIComponent(res.secret)}`;
+      minted = { name: name.trim(), link, emailed: !!res.emailed };
       copied = false;
       resetInvite();
       inviting = false;
@@ -198,12 +210,15 @@
   {#if minted}
     <div class="minted" role="status">
       <div>
-        <strong>{minted.name} can sign in with this token.</strong>
-        <span class="muted small">It is shown once. Send it privately; they paste it on Slate's sign-in screen.</span>
+        <strong>Invitation link for {minted.name}.</strong>
+        <span class="muted small">
+          {minted.emailed ? 'Emailed and shown once here. ' : 'Shown once. '}
+          Single-use, expires in 7 days; accepting sets an HttpOnly browser session.
+        </span>
       </div>
-      <code class="token-box">{minted.token}</code>
+      <code class="token-box">{minted.link}</code>
       <span class="inline">
-        <button class="secondary" onclick={() => copy(minted!.token)}>{copied ? 'Copied' : 'Copy token'}</button>
+        <button class="secondary" onclick={() => copy(minted!.link)}>{copied ? 'Copied' : 'Copy invite link'}</button>
         <button class="link" onclick={() => (minted = null)}>Done</button>
       </span>
     </div>
@@ -220,6 +235,10 @@
         <input aria-label="Handle" bind:value={handle} oninput={() => (handleTouched = true)} pattern={HANDLE_PATTERN} required />
       </label>
       <label class="field">
+        <span class="muted small">Email (optional)</span>
+        <input aria-label="Email" type="email" bind:value={inviteEmail} placeholder="alex@example.com" maxlength="254" />
+      </label>
+      <label class="field">
         <span class="muted small">Role</span>
         <select aria-label="Role" bind:value={role}>
           {#if myRole === 'owner'}<option value="admin">Admin</option>{/if}
@@ -227,21 +246,24 @@
           <option value="guest">Guest</option>
         </select>
       </label>
-      <label class="field">
-        <span class="muted small">Share a list now (optional)</span>
-        <span class="inline">
-          <select aria-label="List to share" bind:value={shareList}>
-            <option value="">None</option>
-            {#each allLists as l (l.id)}<option value={l.id}>{l.section} › {l.name}</option>{/each}
+      {#if role === 'guest'}
+        <label class="field">
+          <span class="muted small">Private project section (required for guests)</span>
+          <select aria-label="Private section" bind:value={guestSection} required>
+            <option value="">Select a private section…</option>
+            {#each privateSections as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
           </select>
-          <select aria-label="Level" bind:value={shareLevel} disabled={!shareList}>
-            {#each LEVELS as l (l)}<option value={l}>{LEVEL_LABEL[l]}</option>{/each}
-          </select>
-        </span>
-      </label>
+        </label>
+      {/if}
+      {#if board.me?.email && inviteEmail.trim()}
+        <label class="inline">
+          <input type="checkbox" bind:checked={sendEmail} />
+          <span class="small">Email invitation link to {inviteEmail.trim()}</span>
+        </label>
+      {/if}
       <p class="muted small invite-hint">{ROLE_HINT[role]}</p>
       <span class="inline invite-actions">
-        <button class="primary" type="submit" disabled={busy || !name.trim() || !handle}>Create and get token</button>
+        <button class="primary" type="submit" disabled={busy || !name.trim() || !handle || (role === 'guest' && !guestSection)}>Create invitation link</button>
         <button class="link" type="button" onclick={() => (inviting = false)}>Cancel</button>
       </span>
     </form>

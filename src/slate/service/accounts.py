@@ -14,14 +14,16 @@ import hmac
 import json
 import re
 import secrets
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from slate.dates import LOCAL
+from slate.dates import LOCAL, validate_timezone, zone_for
 from slate.ids import new_id
 from slate.models import SYSTEM_HANDLE, Account, AccountKind, Event, Role, Source, Token, utcnow
 from slate.service.core import Actor, apply_change
@@ -74,6 +76,7 @@ class Principal:
     account: Account
     scopes: frozenset[str]
     token_id: str
+    browser_session: bool = False
 
     def has(self, scope: str) -> bool:
         return has_scope(self.scopes, scope)
@@ -313,7 +316,14 @@ def _lookup(session: Session, plaintext: str) -> Principal | None:
         if owner is None or owner.disabled_at is not None:
             return None
     scopes = set(token.scopes.split())
-    if (
+    if token.browser_session and account.kind == AccountKind.person and not token.limit_json:
+        # Human browser sessions always match the person's current workspace role.
+        scopes = (
+            {"read", "write", "admin"}
+            if account.role in (Role.owner, Role.admin)
+            else {"read", "write"}
+        )
+    elif (
         account.role not in (Role.owner, Role.admin)
         or token.limit_json
         or account.owner_account_id is not None
@@ -324,7 +334,12 @@ def _lookup(session: Session, plaintext: str) -> Principal | None:
         scopes.discard("admin")
         if not scopes:
             scopes = {"write"}
-    return Principal(account=account, scopes=frozenset(scopes), token_id=token.id)
+    return Principal(
+        account=account,
+        scopes=frozenset(scopes),
+        token_id=token.id,
+        browser_session=bool(token.browser_session),
+    )
 
 
 # --- Writes --------------------------------------------------------------------------------
@@ -527,16 +542,26 @@ def create_token(
     scopes: list[str],
     label: str | None = None,
     limit: dict[str, Any] | None = None,
-    by: Principal | None = None,
     expires_at: datetime | None = None,
+    browser_session: bool = False,
+    user_agent: str | None = None,
+    by: Principal | None = None,
 ) -> tuple[Token, str]:
     """Issue a token. Returns (token row, plaintext); the plaintext is not recoverable later.
 
     `limit` narrows the token below its account's access (service/access.py):
     `{"list_ids": [...], "section_ids": [...], "level": "view|comment|edit"}`. A limited token
-    is never an admin token. `by` is the caller: only the owner mints tokens for the owner
-    account (an admin holding an owner token would be the owner)."""
+    is never an admin token. `expires_at` sets an optional UTC expiry. `by` is the caller: only
+    the owner mints tokens for the owner account (an admin holding an owner token would be the
+    owner)."""
     scope_str = _normalize_scopes(scopes)
+    if expires_at is not None:
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+        else:
+            expires_at = expires_at.astimezone(UTC)
+        if expires_at <= utcnow():
+            raise Invalid("expires_at must be in the future")
     account = get_account(session, account_id)
     if account.handle == SYSTEM_HANDLE:
         raise Invalid("`slate` is Slate's own account: it takes no tokens")
@@ -575,6 +600,7 @@ def create_token(
         scope_str = _normalize_scopes([s for s in scope_str.split() if s != "admin"] or ["write"])
     token_id = new_id()
     plaintext = f"slate_{token_id}_{secrets.token_urlsafe(32)}"
+    ua = (user_agent or "").strip()[:200] or None
     token = Token(
         id=token_id,
         account_id=account.id,
@@ -583,10 +609,99 @@ def create_token(
         label=label,
         limit_json=limit_json,
         expires_at=expires_at,
+        browser_session=browser_session,
+        user_agent=ua,
     )
     with apply_change(session, actor) as cx:
-        cx.create(token, "token.created")
+        cx.create(token, "session.created" if browser_session else "token.created")
     return token, plaintext
+
+
+def create_browser_session(
+    session: Session,
+    actor: Actor,
+    *,
+    account_id: str,
+    label: str | None = None,
+    days: int = 30,
+    user_agent: str | None = None,
+) -> tuple[Token, str]:
+    """Mint an HttpOnly browser-session token for a human account whose power matches its role."""
+    account = get_account(session, account_id)
+    if account.kind != AccountKind.person:
+        raise Invalid("browser sessions are only for person accounts")
+    if account.disabled_at is not None:
+        raise Invalid("account is disabled")
+    if account.role in (Role.owner, Role.admin):
+        scopes = ["admin"]
+        limit = None
+    elif account.role == Role.member:
+        scopes = ["write"]
+        limit = None
+    else:
+        scopes = ["write"]
+        limit = {"level": "edit"}
+    return create_token(
+        session,
+        actor,
+        account_id=account.id,
+        scopes=scopes,
+        label=label or "Browser session",
+        limit=limit,
+        expires_at=utcnow() + timedelta(days=days),
+        browser_session=True,
+        user_agent=user_agent,
+    )
+
+
+def list_sessions(session: Session, account_id: str) -> list[Token]:
+    """Active (non-revoked, non-expired) browser sessions for an account, newest first."""
+    get_account(session, account_id)
+    now = utcnow()
+    q = (
+        select(Token)
+        .where(
+            Token.account_id == account_id,
+            Token.browser_session.is_(True),
+            Token.revoked_at.is_(None),
+        )
+        .order_by(Token.created_at.desc(), Token.id.desc())
+    )
+    return [t for t in session.scalars(q) if t.expires_at is None or t.expires_at > now]
+
+
+def revoke_all_sessions(
+    session: Session,
+    actor: Actor,
+    *,
+    account_id: str,
+    by: Principal,
+    keep_token_id: str | None = None,
+) -> int:
+    """Sign out everywhere: revoke every active browser session for `account_id`."""
+    require_self_or_admin(by, account_id)
+    target = get_account(session, account_id)
+    _require_outranks(by, target, "revoke sessions of")
+    caller = session.get(Token, by.token_id)
+    if (
+        caller is not None
+        and not by.is_admin
+        and (
+            caller.limit_json
+            and not caller.browser_session
+            or not set(caller.scopes.split()) & {"write", "admin"}
+        )
+    ):
+        raise Forbidden("a scoped or read-only credential cannot revoke other sessions")
+    active = list_sessions(session, account_id)
+    to_revoke = [t for t in active if t.id != keep_token_id]
+    if not to_revoke:
+        return 0
+    now = utcnow()
+    with apply_change(session, actor) as cx:
+        for tok in to_revoke:
+            cx.set(tok, "revoked_at", now, "token.revoked")
+    return len(to_revoke)
 
 
 def _require_outranks(by: Principal, account: Account, what: str) -> None:
@@ -627,6 +742,37 @@ def revoke_token(session: Session, actor: Actor, *, token_id: str, by: Principal
 _UNSET: Any = object()
 
 
+def timezone_of(account: Account | None) -> ZoneInfo:
+    """Resolve an account's IANA timezone preference, falling back to the workspace timezone."""
+    return zone_for(account.timezone if account is not None else None)
+
+
+def timezone_name(account: Account | None) -> str:
+    """Effective IANA timezone name for an account (its own preference or workspace default)."""
+    from slate.settings import settings
+
+    if account is not None and account.timezone:
+        return account.timezone
+    return settings.timezone
+
+
+def set_timezone(
+    session: Session,
+    actor: Actor,
+    *,
+    account_id: str,
+    timezone: str | None,
+    by: Principal | None = None,
+) -> Account:
+    """Set or clear an account's IANA timezone preference (null falls back to workspace zone)."""
+    account = get_account(session, account_id)
+    if by is not None:
+        require_self_or_admin(by, account_id)
+        _require_outranks(by, account, "change the timezone of")
+    cleaned = validate_timezone(timezone)
+    with apply_change(session, actor) as cx:
+        cx.set(account, "timezone", cleaned, "account.updated")
+    return account
 def update_account(
     session: Session,
     actor: Actor,
@@ -637,6 +783,7 @@ def update_account(
     disabled: bool | None = None,
     wake: str | None = None,
     scope: Any = _UNSET,
+    timezone: str | None = _UNSET,
 ) -> Account:
     """Rename or disable/enable an account, set an agent's `wake` mode, or narrow an agent's
     `scope` (admin, or the owning member of a personal agent). A disabled account's tokens stop
@@ -667,6 +814,8 @@ def update_account(
             cx.set(account, "wake", _wake(wake), "account.updated")
         if scope_json is not _UNSET:
             cx.set(account, "scope_json", scope_json, "account.updated")
+        if timezone is not _UNSET:
+            cx.set(account, "timezone", validate_timezone(timezone), "account.updated")
         if disabled is True and account.disabled_at is None:
             cx.set(account, "disabled_at", utcnow(), "account.disabled")
         elif disabled is False and account.disabled_at is not None:
@@ -674,13 +823,100 @@ def update_account(
     return account
 
 
-def bootstrap(session: Session, *, handle: str, display_name: str) -> tuple[Account, Token, str]:
+_bootstrap_lock = threading.Lock()
+_bootstrap_secret: str | None = None
+
+
+def init_bootstrap_secret(session: Session) -> str | None:
+    """Ensure a one-time setup secret exists when the database is not yet bootstrapped."""
+    from slate.settings import settings
+
+    global _bootstrap_secret
+    with _bootstrap_lock:
+        if _bootstrapped(session):
+            _bootstrap_secret = None
+            return None
+        if settings.bootstrap_secret.strip():
+            _bootstrap_secret = settings.bootstrap_secret.strip()
+            return _bootstrap_secret
+        if _bootstrap_secret is None:
+            _bootstrap_secret = f"setup_{secrets.token_urlsafe(24)}"
+        return _bootstrap_secret
+
+
+def current_bootstrap_secret() -> str | None:
+    """The active one-time setup secret (env override or first-boot generated)."""
+    from slate.settings import settings
+
+    env_val = settings.bootstrap_secret.strip()
+    if env_val:
+        return env_val
+    with _bootstrap_lock:
+        return _bootstrap_secret
+
+
+def clear_bootstrap_secret() -> None:
+    global _bootstrap_secret
+    with _bootstrap_lock:
+        _bootstrap_secret = None
+
+
+def seed_starter_workspace(session: Session, actor: Actor) -> dict[str, Any]:
+    """Seed a clean starter section, list, and 3 onboarding cards on first setup."""
+    from slate.service import items as items_svc
+    from slate.service import lists as lists_svc
+    from slate.service import sections as sections_svc
+
+    sec = sections_svc.create_section(
+        session, actor, name="Getting Started", audience="personal", color="blue"
+    )
+    lst = lists_svc.create_list(session, actor, section_id=sec.id, name="My First List")
+    starter_cards = (
+        (
+            "Welcome to Slate",
+            "Organize your work across Board, List, and Table views. "
+            "Edit or archive these starter cards anytime.",
+        ),
+        (
+            "Add your first real task",
+            "Use Quick Add or click + Add in any column. "
+            "Set due dates, priorities, tags, and checklists as needed.",
+        ),
+        (
+            "Connect an agent or invite a teammate",
+            "Open Settings to pair an AI agent, invite people to a project, "
+            "or set your personal timezone and calendar feed.",
+        ),
+    )
+    created_ids: list[str] = []
+    for title, body in starter_cards:
+        item = items_svc.create_item(session, actor, list_id=lst.id, title=title, body_md=body)
+        created_ids.append(item.id)
+    return {"section_id": sec.id, "list_id": lst.id, "item_ids": created_ids}
+
+
+def bootstrap(
+    session: Session,
+    *,
+    handle: str,
+    display_name: str,
+    email: str | None = None,
+    password: str | None = None,
+    timezone: str | None = None,
+    seed_starter: bool = True,
+) -> tuple[Account, Token, str]:
     """First run only: create the first person account with an admin token.
 
     The new account is the actor of its own creation events (there is no one else yet).
-    Raises `Gone` once any account exists.
+    Raises `Gone` once any account exists. When `seed_starter` is true, also creates a
+    starter section, list, and 3 onboarding cards.
     """
+    from slate.service import human_auth
+
     _validate_account(handle, display_name, "person")
+    email_norm = human_auth.normalize_email(email)
+    pw_hash = human_auth.hash_password(password) if password is not None else None
+    tz_norm = validate_timezone(timezone)
     if _bootstrapped(session):
         raise Gone("Slate is already bootstrapped")
     account = Account(
@@ -689,6 +925,10 @@ def bootstrap(session: Session, *, handle: str, display_name: str) -> tuple[Acco
         display_name=display_name.strip(),
         kind=AccountKind.person,
         role=Role.owner,
+        email=email_norm,
+        email_verified=bool(email_norm),
+        password_hash=pw_hash,
+        timezone=tz_norm,
     )
     actor = Actor(account_id=account.id, source=Source.api)
     with apply_change(session, actor) as cx:
@@ -699,10 +939,132 @@ def bootstrap(session: Session, *, handle: str, display_name: str) -> tuple[Acco
         token, plaintext = create_token(
             session, actor, account_id=account.id, scopes=["admin"], label="bootstrap"
         )
+    clear_bootstrap_secret()
     from slate.service import views
 
     views.seed_default_views(session, actor)
+    if seed_starter:
+        seed_starter_workspace(session, actor)
     return account, token, plaintext
+
+
+def reset_owner(
+    session: Session,
+    *,
+    handle: str | None = None,
+    new_password: str | None = None,
+    issue_token: bool = False,
+    revoke_sessions: bool = False,
+) -> dict[str, Any]:
+    """CLI owner recovery: re-enable the workspace owner, reset password, revoke sessions,
+    and/or issue a 24-hour admin recovery token."""
+    from slate.service import human_auth
+
+    owner = session.scalar(select(Account).where(Account.role == Role.owner))
+    if owner is None:
+        raise NotFound("no owner account exists; bootstrap Slate first")
+    if handle and owner.handle != handle.strip().lower():
+        raise Invalid(f"account '{handle}' is not the workspace owner (owner is '{owner.handle}')")
+    pw_hash = human_auth.hash_password(new_password) if new_password is not None else None
+    actor = Actor(account_id=owner.id, source=Source.system)
+    plaintext: str | None = None
+    revoked_count = 0
+    with apply_change(session, actor) as cx:
+        if owner.disabled_at is not None:
+            cx.set(owner, "disabled_at", None, "account.enabled")
+        if pw_hash is not None:
+            cx.set(owner, "password_hash", pw_hash, "account.password_changed")
+        if revoke_sessions:
+            now = utcnow()
+            for tok in list_sessions(session, owner.id):
+                cx.set(tok, "revoked_at", now, "token.revoked")
+                revoked_count += 1
+        if issue_token:
+            _, plaintext = create_token(
+                session,
+                actor,
+                account_id=owner.id,
+                scopes=["admin"],
+                label="owner-recovery",
+                expires_at=utcnow() + timedelta(hours=24),
+            )
+    return {"account": owner, "token": plaintext, "revoked_sessions": revoked_count}
+
+
+def delete_account(session: Session, actor: Actor, *, account_id: str, by: Principal) -> Account:
+    """Self-service or admin account erasure: anonymizes identity, revokes all credentials, and
+    removes personal subscriptions/shares while keeping the append-only event log intact."""
+    from slate.models import (
+        CalendarFeed,
+        Favorite,
+        Invitation,
+        ItemRead,
+        MagicLink,
+        PushSubscription,
+        Share,
+        Watcher,
+    )
+
+    require_self_or_admin(by, account_id)
+    account = get_account(session, account_id)
+    if account.handle == SYSTEM_HANDLE:
+        raise Invalid("`slate` is Slate's own account and cannot be erased")
+    if account.role == Role.owner:
+        raise Invalid("transfer workspace ownership before erasing the owner account")
+    _require_outranks(by, account, "erase")
+    now = utcnow()
+    erased_handle = f"deleted_{account.id.lower()}"
+    with apply_change(session, actor) as cx:
+        # Query everything before mutating so SQLAlchemy autoflush sees no uncovered writes.
+        active_tokens = list(
+            session.scalars(
+                select(Token).where(Token.account_id == account.id, Token.revoked_at.is_(None))
+            )
+        )
+        pending_invites = list(
+            session.scalars(
+                select(Invitation).where(
+                    Invitation.account_id == account.id, Invitation.revoked_at.is_(None)
+                )
+            )
+        )
+        personal_rows: list[Any] = []
+        for model in (
+            CalendarFeed,
+            PushSubscription,
+            Favorite,
+            Watcher,
+            ItemRead,
+            Share,
+            MagicLink,
+        ):
+            personal_rows.extend(
+                session.scalars(select(model).where(model.account_id == account.id))
+            )
+
+        covered: list[Any] = [account, *active_tokens, *pending_invites, *personal_rows]
+        account.handle = erased_handle
+        account.display_name = "Deleted user"
+        account.email = None
+        account.email_verified = False
+        account.password_hash = None
+        account.oidc_issuer = None
+        account.oidc_sub = None
+        account.prefs_json = {}
+        account.disabled_at = now
+        for tok in active_tokens:
+            tok.revoked_at = now
+        for inv in pending_invites:
+            inv.revoked_at = now
+        for row in personal_rows:
+            session.delete(row)
+        cx.record(
+            "account.erased",
+            subject_id=account.id,
+            after={"account_id": account.id, "handle": erased_handle},
+            covers=covered,
+        )
+    return account
 
 
 def get_prefs(account: Account) -> dict[str, Any]:
@@ -809,6 +1171,13 @@ def _validate_prefs(prefs: dict[str, Any]) -> None:
         or not 0 <= sweep_weekday <= 6
     ):
         raise Invalid("sweep_weekday must be 0 (Monday) to 6 (Sunday)")
+    muted_channels = prefs.get("muted_channels")
+    if muted_channels is not None and not (
+        isinstance(muted_channels, list)
+        and len(muted_channels) <= 500
+        and all(isinstance(k, str) and 0 < len(k) <= 64 for k in muted_channels)
+    ):
+        raise Invalid("muted_channels must be a list of up to 500 channel keys")
     if len(json.dumps(prefs)) > PREFS_MAX_BYTES:
         raise Invalid(f"prefs are limited to {PREFS_MAX_BYTES} bytes")
 

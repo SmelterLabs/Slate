@@ -129,7 +129,9 @@ API = "/api/v1"
 @pytest.fixture
 def alex(client) -> dict[str, str]:
     """Auth headers for `alex`, the bootstrapped admin."""
-    r = client.post(f"{API}/bootstrap", json={"handle": "alex", "display_name": "Alex"})
+    r = client.post(
+        f"{API}/bootstrap", json={"handle": "alex", "display_name": "Alex", "seed_starter": False}
+    )
     assert r.status_code == 201, r.text
     return {"Authorization": f"Bearer {r.json()['token']}"}
 

@@ -30,7 +30,9 @@ Read: `reports.flag_of(item)`. Shown: the card's badge, `agent` on the item view
 /settings/agent-done`, off unless an admin person turns it on). A held finish is for the person a
 review would be for. An agent's later `idle` (an `answered` finish) leaves it on; a person's
 close, move or Clear, or the agent's next `working`, `review` or `blocked` report, takes it
-off. A status an agent sets directly is not held.
+off. The hold applies across every closing path (`reports.report(state="done")`, `/work/{id}/finish`
+with `outcome="done"`, closing lines, and direct status transitions via `PATCH /items/{id}` or
+`POST /items/bulk`).
 
 A `blocked` report that waits on a person carries a structured ask of one to four questions.
 Its note is the question headline. Waiting on an agent, or on nobody, needs no ask.
@@ -51,8 +53,8 @@ from `POST /work/next`, `GET /work` and `GET /agents/plan`; the Agents page's "h
 | State | Means | Leaves by |
 |---|---|---|
 | (no row) | nobody holds the task | `POST /work/next` takes it: `working` |
-| `working` | a run holds it; `until` is ahead | heartbeat (stays `working`); the holder's finish (row deleted; a plain report never ends a run that has a run proof); `until` passes: `expired`, or the row is deleted when the holder no longer has the card (it was closed, archived, or the holder unassigned: `work._taken_away`) |
-| `expired` | the lease ran out; the run may still be going, so the task stays held | the agent's reconcile with the run's proof, or a person's Clear on the badge (row deleted) |
+| `working` | a run holds it; `until` is ahead | heartbeat (stays `working`); the holder's finish (row deleted; a plain report never ends a run that has a run proof); `reconcile(state="unknown")` when a local stop could not verify remote termination (`expired`); `until` passes: `expired`, or the row is deleted when the holder no longer has the card (it was closed, archived, or the holder unassigned: `work._taken_away`) |
+| `expired` | the lease ran out or entered reconciliation hold; the run may still be going, so the task stays held | the agent's reconcile (`stopped` or `completed`) with the run's proof, or a person's **Confirm stopped** / Clear on the badge (row deleted) |
 
 A lease is `expired` from the moment `until` passes. The scheduler then marks the row
 (`quarantined`) and turns a `working` badge `blocked`, within one scheduler tick. The mark
@@ -69,11 +71,11 @@ A finish names one of `work.OUTCOMES`: `done`, `review`, `later`, `ask`, `answer
 | Outcome | Badge | Who the card waits on | Also |
 |---|---|---|---|
 | `done` | cleared | clears with completion | completes the card unless the agent took it only to answer a question; where the workspace holds completions, the card stays open under a `review` flag marked `finished` (Agent badge, above) |
-| `review` | `review` | unchanged | needs a `status` (what to check); the person it is for is whose move it is |
+| `review` | `review` | unchanged | `status` says what to check (when omitted, the card stays open in `review` requesting a clarification summary); the person it is for is whose move it is |
 | `later` | cleared | unchanged | needs a run time still to come |
-| `ask` | `blocked`, note = the question headline | the person asked | the questions are one Ask to them |
+| `ask` | `blocked`, note = the question headline | the person asked | the questions are one Ask to them, each with its own `id` and `open` / `answered` / `skipped` status |
 | `answered` | cleared | unchanged | the turn's Asks resolve (`answered`); not offered again until a new Ask or Run now |
-| `failed` | `failed`, note = what broke | unchanged | retried at 5 and 30 minutes, then hourly; the third failure is `item.run_failed`, told once |
+| `failed` | `failed`, note = what broke | unchanged | retried at 5 and 30 minutes, then hourly unless paused (`POST /items/{id}/retries`); the third failure is `item.run_failed`, told once |
 | `blocked` | `blocked` | sets an agent if named; otherwise preserves the existing field | use `ask` to wait on a person |
 | `release` | cleared | unchanged | un-assigns the agent |
 
@@ -155,6 +157,12 @@ the due date moves later.
 ## Asks and review threads
 
 - An Ask (`comments.assignee_id` set) is open until `resolved_at` is set, and can be reopened.
+  Structured questions inside an agent's ask (`ask_json.questions[]`) each carry a stable `id`
+  (`q1`..`q4`) and per-question `status` (`open`, `answered`, or `skipped`) plus `answer`. Partial
+  submissions (`POST /comments/{id}/answer {answers: {q2: "..."}}`) record the supplied answers on
+  their question ids, clear `waiting_on_account_id` so the agent wakes with those answers, and
+  keep unanswered questions `open` (`resolved_at` remains null) instead of filling `(no answer)`.
+  When the Ask is resolved or the card closes, any remaining `open` questions move to `skipped`.
   A resolved agent ask's view says how it ended (`ask.answered`: false when it was closed
   without an answer), which the task window shows as Answered or Closed.
   A card moved to a done or cancelled status resolves every open agent ask on it, unanswered

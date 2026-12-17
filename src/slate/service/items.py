@@ -18,7 +18,7 @@ from sqlalchemy import and_, func, or_, select, type_coerce
 from sqlalchemy.orm import Session, aliased
 
 from slate.dates import is_date_only_input, parse_when
-from slate.db import contains
+from slate.db import contains_all, fts_match, fts_query
 from slate.ids import new_id
 from slate.models import (
     ITEM_TITLE_MAX,
@@ -270,6 +270,37 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
             .group_by(Attachment.item_id)
         ).all()
     )
+    from slate.models import Message
+    from slate.service import chat as chat_svc
+
+    chat_sources: dict[str, dict[str, Any]] = {}
+    msg_rows = list(
+        session.scalars(
+            select(Message)
+            .where(Message.item_id.in_(ids), Message.deleted_at.is_(None))
+            .order_by(Message.id)
+        )
+    )
+    if msg_rows:
+        ch_names: dict[str, str] = {}
+        for m in msg_rows:
+            if m.item_id in chat_sources:
+                continue
+            if m.channel not in ch_names:
+                try:
+                    ch_names[m.channel] = chat_svc.parse_channel(session, m.channel).name
+                except (NotFound, Invalid):
+                    ch_names[m.channel] = ""
+            if not ch_names[m.channel]:
+                continue
+            thread_id = m.parent_id or m.id
+            chat_sources[m.item_id] = {
+                "channel": m.channel,
+                "channel_name": ch_names[m.channel],
+                "thread_id": thread_id,
+                "message_id": m.id,
+                "url": f"/#/chat/{m.channel}?thread={thread_id}&message={m.id}",
+            }
 
     # A project's guest sees no trace of a workspace agent (service/guests.py): not its badge,
     # its session link, a wait on it or its name as the card's maker.
@@ -285,7 +316,24 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
             )
             for item_id, actor_id in rows:
                 stall_actors.setdefault(item_id, actor_id)
+    from slate.models import WorkLease
     from slate.service import today as today_svc
+    from slate.service import work as work_svc
+
+    quarantined_ids: set[str] = set()
+    blocked_ids = [
+        item.id for item in items if item.agent_state == AgentState.blocked and item.agent_state_by
+    ]
+    if blocked_ids:
+        quarantined_ids = set(
+            session.scalars(
+                select(WorkLease.item_id).where(
+                    WorkLease.item_id.in_(blocked_ids),
+                    WorkLease.quarantined.is_(True),
+                )
+            )
+        )
+    retries_by_id = work_svc.retry_info(session, items)
 
     caller = access.caller(session)
     lead_days = today_svc.lead_days_for(
@@ -297,6 +345,7 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
     for item in items:
         st = statuses.get(item.status_id)
         is_open = st is None or st.kind not in (StatusKind.done, StatusKind.cancelled)
+        retry = retries_by_id.get(item.id)
         out.append(
             {
                 "id": item.id,
@@ -357,6 +406,15 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
                         "progress": item.agent_progress,
                         "url": item.agent_url,
                         "finished": item.agent_finished,
+                        "reconciliation_required": item.id in quarantined_ids,
+                        "attempts": retry["attempts"] if retry else None,
+                        "last_error": retry["last_error"] if retry else None,
+                        "next_retry_at": (
+                            retry["next_retry_at"]
+                            if retry and is_open and item.list_id not in references
+                            else None
+                        ),
+                        "retries_paused": retry["retries_paused"] if retry else False,
                     }
                     if item.agent_state
                     else None
@@ -377,6 +435,7 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
                 "stalled": item.stalled_at is not None
                 and (st is None or _open(st))
                 and stall_actors.get(item.id) not in hide,
+                "source_chat": chat_sources.get(item.id),
             }
         )
         if hide:
@@ -625,8 +684,6 @@ def query_items(
         stmt = stmt.where(Item.due_at < parse_when(due_before))
     if due_after is not None:
         stmt = stmt.where(Item.due_at > parse_when(due_after))
-    if q:
-        stmt = stmt.where(or_(contains(Item.title, q.strip()), contains(Item.body_md, q.strip())))
     if kind is not None:
         stmt = stmt.where(Item.kind == _kind(kind))
     if blocked is not None:
@@ -692,13 +749,29 @@ def query_items(
         stmt = stmt.order_by(newest[order].desc().nulls_last(), Item.id.desc())
     else:
         raise Invalid(f"order must be one of position, {', '.join(newest)}")
-    if offset:
-        stmt = stmt.offset(offset)
-    if limit is not None:
-        stmt = stmt.limit(limit)
-    if only_ids:
-        return list(session.scalars(stmt.with_only_columns(Item.id)))
-    return list(session.scalars(stmt))
+
+    def _exec(query_stmt: Any) -> list[Any]:
+        if offset:
+            query_stmt = query_stmt.offset(offset)
+        if limit is not None:
+            query_stmt = query_stmt.limit(limit)
+        if only_ids:
+            return list(session.scalars(query_stmt.with_only_columns(Item.id)))
+        return list(session.scalars(query_stmt))
+
+    if q:
+        q_text = q.strip()
+        fts_stmt = stmt.where(fts_match("items", "items_fts", (Item.title, Item.body_md), q_text))
+        rows = _exec(fts_stmt)
+        if not rows and limit != 0 and fts_query(q_text) is not None:
+            has_fts_hit = (
+                bool(offset)
+                and session.scalar(fts_stmt.with_only_columns(Item.id).limit(1)) is not None
+            )
+            if not has_fts_hit:
+                rows = _exec(stmt.where(contains_all((Item.title, Item.body_md), q_text)))
+        return rows
+    return _exec(stmt)
 
 
 def priority_sort_key(view_or_item: Any) -> tuple:
@@ -959,10 +1032,12 @@ def update_item(session: Session, actor: Actor, item_id: str, changes: Mapping[s
     unknown = set(changes) - UPDATABLE
     if unknown:
         raise Invalid(f"unknown field(s): {', '.join(sorted(unknown))}")
-    item = get_item(session, item_id)
-
-    prepared = _prepare_changes(session, item, changes)
+    parsed = _parse_changes(changes, bulk=False)
     with apply_change(session, actor) as cx:
+        item = session.get(Item, item_id, populate_existing=True)
+        if item is None:
+            raise NotFound(f"item {item_id} not found")
+        prepared = _prepare_changes(session, item, changes, parsed=parsed)
         _apply_changes(cx, item, prepared)
     return item
 
@@ -1008,95 +1083,117 @@ def bulk_update(
     if "tags" in changes and ("add_tags" in changes or "remove_tags" in changes):
         raise Invalid("send `tags` (replace) or add_tags/remove_tags, not both")
 
-    found = {i.id: i for i in session.scalars(select(Item).where(Item.id.in_(ids)))}
-    missing = [i for i in ids if i not in found]
-    if missing:
-        raise Invalid(f"no such item(s): {', '.join(missing)}")
-    items = [found[i] for i in ids]
-
     if "trash" in changes:
         if len(changes) > 1:
             raise Invalid("send `trash` on its own, not with other changes")
+        if not isinstance(changes["trash"], bool):
+            raise Invalid("trash must be true or false")
+        found = {i.id: i for i in session.scalars(select(Item).where(Item.id.in_(ids)))}
+        missing = [i for i in ids if i not in found]
+        if missing:
+            raise Invalid(f"no such item(s): {', '.join(missing)}")
+        items = [found[i] for i in ids]
         if changes["trash"] is True:
             return trash_svc.trash_items(session, actor, items)
-        if changes["trash"] is False:
-            return trash_svc.restore_items(session, actor, items)
-        raise Invalid("trash must be true or false")
+        return trash_svc.restore_items(session, actor, items)
 
-    target = None
-    if "list_id" in changes and changes["list_id"]:
-        target = lists_svc.require_tasks(lists_svc.get_list(session, changes["list_id"]))
-    per_item: list[dict[str, Any]] = []
-    no_kind: dict[str, str] = {}
-    tags_now: dict[str, set[str]] = {}
+    add_tag_set: set[str] | None = None
+    remove_tag_set: set[str] | None = None
     if "add_tags" in changes or "remove_tags" in changes:
         for names in ("add_tags", "remove_tags"):
             if not isinstance(changes.get(names) or [], list):
                 raise Invalid(f"{names} must be a list of tag names")
-        tags_now = {i.id: set() for i in items}
-        rows = session.execute(
-            select(ItemTag.item_id, Tag.name)
-            .join(Tag, Tag.id == ItemTag.tag_id)
-            .where(ItemTag.item_id.in_(list(tags_now)))
-        )
-        for item_id, name in rows:
-            tags_now[item_id].add(name)
-    for item in items:
-        one = {k: v for k, v in changes.items() if k in UPDATABLE}
-        if target is not None and target.id != item.list_id:
-            if item.parent_id and item.parent_id not in found:
-                raise Invalid(
-                    f"{item.id} is a subtask; it lives in its parent's list, so move the parent"
-                )
-            one["list_id"] = target.id
-            if "status" not in one:
-                mapped = _status_in(session, item, target)
-                if mapped is not None:
-                    one["status"] = mapped
-        if want_kind is not None:
-            list_id = one.get("list_id", item.list_id)
-            pick = next(
-                (st for st in lists_svc.statuses_of(session, list_id) if st.kind == want_kind), None
-            )
-            if pick is None:
-                no_kind.setdefault(list_id, lists_svc.get_list(session, list_id).name)
-            else:
-                one["status"] = pick.id
-        if "add_tags" in changes or "remove_tags" in changes:
-            have = set(tags_now[item.id])
-            have |= {tags_svc.normalize(n) for n in changes.get("add_tags") or []}
-            have -= {tags_svc.normalize(n) for n in changes.get("remove_tags") or []}
-            one["tags"] = sorted(have)
-        per_item.append(one)
-    if no_kind:
-        names = ", ".join(sorted(no_kind.values()))
-        raise Invalid(f"no {want_kind.value} status in {names}; nothing was changed")
+        add_tag_set = {tags_svc.normalize(n) for n in changes.get("add_tags") or []}
+        remove_tag_set = {tags_svc.normalize(n) for n in changes.get("remove_tags") or []}
 
-    if changes.get("archive") is False and any(i.trashed_at for i in items):
-        raise Invalid("some of these items are in the trash; restore them instead")
-    # Validate every item's changes before writing any of them.
-    prepared = [
-        _prepare_changes(session, item, one, target_list=target, bulk=True)
-        for item, one in zip(items, per_item, strict=True)
-    ]
+    base_changes = {k: v for k, v in changes.items() if k in UPDATABLE}
+    base_parsed = _parse_changes(base_changes, bulk=True)
 
-    # A task's subtasks live in its list, so they move with it, at every depth.
-    riders: list[tuple[Item, dict[str, Any]]] = []
-    if target is not None:
-        for item, one in zip(items, per_item, strict=True):
-            if "list_id" not in one:
-                continue
-            for sub in descendants_of(session, item.id):
-                if sub.id in found or sub.list_id == target.id:
-                    continue
-                ride: dict[str, Any] = {"list_id": target.id}
-                mapped = _status_in(session, sub, target)
-                if mapped is not None:
-                    ride["status"] = mapped
-                riders.append(
-                    (sub, _prepare_changes(session, sub, ride, target_list=target, bulk=True))
-                )
     with apply_change(session, actor) as cx:
+        found = {
+            i.id: i
+            for i in session.scalars(
+                select(Item).where(Item.id.in_(ids)).execution_options(populate_existing=True)
+            )
+        }
+        missing = [i for i in ids if i not in found]
+        if missing:
+            raise Invalid(f"no such item(s): {', '.join(missing)}")
+        items = [found[i] for i in ids]
+
+        target = None
+        if "list_id" in changes and changes["list_id"]:
+            target = lists_svc.require_tasks(lists_svc.get_list(session, changes["list_id"]))
+        per_item: list[dict[str, Any]] = []
+        no_kind: dict[str, str] = {}
+        tags_now: dict[str, set[str]] = {}
+        if add_tag_set is not None or remove_tag_set is not None:
+            tags_now = {i.id: set() for i in items}
+            rows = session.execute(
+                select(ItemTag.item_id, Tag.name)
+                .join(Tag, Tag.id == ItemTag.tag_id)
+                .where(ItemTag.item_id.in_(list(tags_now)))
+            )
+            for item_id, name in rows:
+                tags_now[item_id].add(name)
+        for item in items:
+            one = dict(base_changes)
+            if target is not None and target.id != item.list_id:
+                if item.parent_id and item.parent_id not in found:
+                    raise Invalid(
+                        f"{item.id} is a subtask; it lives in its parent's list, so move the parent"
+                    )
+                one["list_id"] = target.id
+                if "status" not in one:
+                    mapped = _status_in(session, item, target)
+                    if mapped is not None:
+                        one["status"] = mapped
+            if want_kind is not None:
+                list_id = one.get("list_id", item.list_id)
+                pick = next(
+                    (st for st in lists_svc.statuses_of(session, list_id) if st.kind == want_kind),
+                    None,
+                )
+                if pick is None:
+                    no_kind.setdefault(list_id, lists_svc.get_list(session, list_id).name)
+                else:
+                    one["status"] = pick.id
+            if add_tag_set is not None or remove_tag_set is not None:
+                have = set(tags_now[item.id])
+                if add_tag_set:
+                    have |= add_tag_set
+                if remove_tag_set:
+                    have -= remove_tag_set
+                one["tags"] = sorted(have)
+            per_item.append(one)
+        if no_kind:
+            names = ", ".join(sorted(no_kind.values()))
+            raise Invalid(f"no {want_kind.value} status in {names}; nothing was changed")
+
+        if changes.get("archive") is False and any(i.trashed_at for i in items):
+            raise Invalid("some of these items are in the trash; restore them instead")
+        # Validate every item's changes under the write lock before writing any of them.
+        prepared = [
+            _prepare_changes(session, item, one, target_list=target, bulk=True, parsed=base_parsed)
+            for item, one in zip(items, per_item, strict=True)
+        ]
+
+        # A task's subtasks live in its list, so they move with it, at every depth.
+        riders: list[tuple[Item, dict[str, Any]]] = []
+        if target is not None:
+            for item, one in zip(items, per_item, strict=True):
+                if "list_id" not in one:
+                    continue
+                for sub in descendants_of(session, item.id):
+                    if sub.id in found or sub.list_id == target.id:
+                        continue
+                    ride: dict[str, Any] = {"list_id": target.id}
+                    mapped = _status_in(session, sub, target)
+                    if mapped is not None:
+                        ride["status"] = mapped
+                    riders.append(
+                        (sub, _prepare_changes(session, sub, ride, target_list=target, bulk=True))
+                    )
         for item, one in [*zip(items, prepared, strict=True), *riders]:
             _apply_changes(cx, item, one)
         if "archive" in changes:  # the same reach as archive_item: every subtask goes too
@@ -1119,15 +1216,8 @@ def _status_in(session: Session, item: Item, target: Any) -> str | None:
     return target.default_status_id
 
 
-def _prepare_changes(
-    session: Session,
-    item: Item,
-    changes: Mapping[str, Any],
-    *,
-    target_list: List | None = None,
-    bulk: bool = False,
-) -> dict[str, Any]:
-    """Validate before opening the write, keeping each entry point's event order."""
+def _parse_changes(changes: Mapping[str, Any], *, bulk: bool = False) -> dict[str, Any]:
+    """Parse pure scalar/list inputs outside the write lock (no database reads)."""
     values = {
         key: convert(changes[key])
         for key, convert in (
@@ -1144,11 +1234,6 @@ def _prepare_changes(
     if "parked_until" in changes or "parked_note" in changes:
         values["parked_until"] = changes.get("parked_until")
         values["parked_note"] = changes.get("parked_note")
-    waiting = "waiting_on_account_id"
-    if not bulk and waiting in changes:
-        ref = changes[waiting]
-        values[waiting] = resolve_account(session, ref).id if ref else None
-
     if "acceptance_md" in changes:
         values["acceptance_md"] = changes["acceptance_md"]
     if "external_ref" in changes:
@@ -1157,17 +1242,46 @@ def _prepare_changes(
         if changes["position"] is None:
             raise Invalid("position cannot be null")
         values["position"] = int(changes["position"])
-    status_ref = changes.get("status")
-    if "status" in changes and status_ref is None:
+    if "status" in changes and changes.get("status") is None:
         raise Invalid("status cannot be null")
     if bulk:
         for key in ("assignees", "tags"):
             if not isinstance(changes.get(key) or [], list):
                 raise Invalid(f"{key} must be a list")
+        if "due_at" in changes:
+            values["due_date_only"] = _due_date_only(changes)
+    tags = changes.get("tags")
+    return {
+        "values": values,
+        "tags": (
+            [tags_svc.normalize(name) for name in tags] if tags is not None and not bulk else tags
+        ),
+    }
+
+
+def _prepare_changes(
+    session: Session,
+    item: Item,
+    changes: Mapping[str, Any],
+    *,
+    target_list: List | None = None,
+    bulk: bool = False,
+    parsed: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Resolve DB-dependent fields under the write lock against the item's current row."""
+    if parsed is None:
+        parsed = _parse_changes(changes, bulk=bulk)
+    values = dict(parsed["values"])
+    waiting = "waiting_on_account_id"
+    if not bulk and waiting in changes:
+        ref = changes[waiting]
+        values[waiting] = resolve_account(session, ref).id if ref else None
+    status_ref = changes.get("status")
+    if "status" in changes and status_ref is None:
+        raise Invalid("status cannot be null")
+    effective_list_id = changes.get("list_id") or (target_list.id if target_list else item.list_id)
     status = (
-        lists_svc.resolve_status(
-            session, target_list.id if target_list else item.list_id, status_ref
-        )
+        lists_svc.resolve_status(session, effective_list_id, status_ref)
         if status_ref is not None
         else None
     )
@@ -1175,21 +1289,15 @@ def _prepare_changes(
     if assignees is not None:
         for ref in assignees:
             resolve_account(session, ref)
-    if bulk:
-        if waiting in changes and changes[waiting]:
-            resolve_account(session, changes[waiting])
-        if "due_at" in changes:
-            values["due_date_only"] = _due_date_only(changes)
+    if bulk and waiting in changes and changes[waiting]:
+        resolve_account(session, changes[waiting])
 
-    tags = changes.get("tags")
     return {
         "values": values,
         "changes": changes,
         "bulk": bulk,
-        "status": status if not bulk else status_ref,
-        "tags": (
-            [tags_svc.normalize(name) for name in tags] if tags is not None and not bulk else tags
-        ),
+        "status": status,
+        "tags": parsed["tags"] if not bulk else changes.get("tags"),
     }
 
 
@@ -1199,44 +1307,60 @@ def _apply_changes(cx: Change, item: Item, prepared: Mapping[str, Any]) -> None:
     changes = prepared["changes"]
     values = prepared["values"]
     bulk = prepared["bulk"]
-    if "list_id" in changes and changes["list_id"] != item.list_id:
-        cx.set(item, "list_id", changes["list_id"], "item.moved")
-    if "external_ref" in values:
-        _claim_ref(session, values["external_ref"], item.id)
-    for key, value in values.items():
-        cx.set(item, key, value, "item.updated")
-    now = utcnow()
-    if item.parked_until is not None or (
-        not bulk
-        and any(values.get(key) is not None and values[key] > now for key in ("start_at", "due_at"))
-    ):
-        cx.set(item, "stalled_at", None, "item.updated")
-    if bulk and "waiting_on_account_id" in changes:
-        ref = changes["waiting_on_account_id"]
-        waiting = resolve_account(session, ref).id if ref else None
-        cx.set(item, "waiting_on_account_id", waiting, "item.updated")
-    if "body_md" in changes:
-        body = changes["body_md"] or ""
-        # Bulk skips identical input; a single update compares after replacing paste references.
-        if not bulk or body != item.body_md:
-            new_body = _take_pasted(cx, item, body)
-            if bulk or new_body != item.body_md:
-                version = _add_version(session, cx.actor, item, new_body, changes.get("body_note"))
-                before, item.body_md = item.body_md, new_body
-                session.add(version)
-                cx.record(
-                    "item.updated",
-                    item_id=item.id,
-                    field="body_md",
-                    before=before,
-                    after=new_body,
-                    covers=[item, version],
-                )
+    moving_list = "list_id" in changes and changes["list_id"] != item.list_id
     status = prepared["status"]
-    if status is not None:
-        if bulk:
-            status = lists_svc.resolve_status(session, item.list_id, status)
-        lists_svc.move_item_to_status(cx, item, status)
+    if moving_list and status is not None and status.list_id != changes["list_id"]:
+        status = lists_svc.resolve_status(session, changes["list_id"], status.id)
+    # Keep list_id and status_id coherent across any query before status is updated, so
+    # autoflush never sends an intermediate (new_list_id, old_status_id) row to SQLite.
+    with session.no_autoflush:
+        if moving_list:
+            cx.set(item, "list_id", changes["list_id"], "item.moved")
+        if "external_ref" in values:
+            _claim_ref(session, values["external_ref"], item.id)
+        for key, value in values.items():
+            cx.set(item, key, value, "item.updated")
+        now = utcnow()
+        if item.parked_until is not None or (
+            not bulk
+            and any(
+                values.get(key) is not None and values[key] > now for key in ("start_at", "due_at")
+            )
+        ):
+            cx.set(item, "stalled_at", None, "item.updated")
+        if bulk and "waiting_on_account_id" in changes:
+            ref = changes["waiting_on_account_id"]
+            waiting = resolve_account(session, ref).id if ref else None
+            cx.set(item, "waiting_on_account_id", waiting, "item.updated")
+        if "body_md" in changes:
+            body = changes["body_md"] or ""
+            # Bulk skips identical input; a single update compares after replacing paste references.
+            if not bulk or body != item.body_md:
+                new_body = _take_pasted(cx, item, body)
+                if bulk or new_body != item.body_md:
+                    version = _add_version(
+                        session, cx.actor, item, new_body, changes.get("body_note")
+                    )
+                    before, item.body_md = item.body_md, new_body
+                    session.add(version)
+                    cx.record(
+                        "item.updated",
+                        item_id=item.id,
+                        field="body_md",
+                        before=before,
+                        after=new_body,
+                        covers=[item, version],
+                    )
+        if status is not None:
+            lists_svc.move_item_to_status(cx, item, status)
+        elif (
+            moving_list
+            and item.status_id is not None
+            and cx.set(item, "status_id", None, "item.status_changed")
+            and item.completed_at
+        ):
+            # Target list has no statuses/default: clear old list's status to keep DB invariant.
+            cx.set(item, "completed_at", None, "item.updated")
     if "assignees" in changes and (bulk or changes["assignees"] is not None):
         _set_assignees(cx, item, changes["assignees"])
     if "tags" in changes and (bulk or prepared["tags"] is not None):

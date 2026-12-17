@@ -5,8 +5,12 @@ import { item } from '../lib/fixtures';
 
 vi.mock('../lib/store.svelte', () => ({
   board: {
-    accounts: { sc: { id: 'sc', handle: 'my-agent', display_name: 'My Agent', kind: 'agent' } },
-    me: { account: { id: 'me', display_name: 'Alex' }, link_schemes: undefined },
+    accounts: { sc: { id: 'sc', handle: 'my-agent', display_name: 'My Agent', kind: 'agent', role: 'member' } },
+    me: {
+      account: { id: 'me', handle: 'alex', display_name: 'Alex', kind: 'person', role: 'owner' },
+      scopes: ['write'],
+      link_schemes: undefined,
+    },
     now: new Date('2026-10-29T12:00:00Z'),
     canRun: () => true,
     runRequested: {},
@@ -15,6 +19,7 @@ vi.mock('../lib/store.svelte', () => ({
     runLabel: () => 'Run now',
     runAction: vi.fn(),
     toggleComplete: vi.fn(),
+    setRetriesPaused: vi.fn(async () => true),
   },
 }));
 vi.mock('../lib/agents.svelte', () => ({
@@ -24,6 +29,7 @@ vi.mock('../lib/agents.svelte', () => ({
 vi.mock('../lib/task.svelte', () => ({ task: { clearAgentFlag: vi.fn() } }));
 
 import { board } from '../lib/store.svelte';
+import { task } from '../lib/task.svelte';
 import AgentBadge from './AgentBadge.svelte';
 
 describe('AgentBadge finished', () => {
@@ -55,6 +61,70 @@ describe('AgentBadge failed', () => {
     expect(badge?.getAttribute('data-agent-label')).toBe('Could not run');
     expect(badge?.classList.contains('state-failed')).toBe(true);
     expect(target.querySelector('[data-failed-run]')?.textContent).toContain('Run now');
+    await unmount(app);
+  });
+
+  it('shows attempt count, last error, next retry time and Pause/Resume retries controls', async () => {
+    const target = document.createElement('div');
+    const flag = {
+      state: 'failed' as const,
+      by: 'sc',
+      at: '2026-10-29T11:48:00Z',
+      note: 'Upstream gateway timed out',
+      attempts: 2,
+      last_error: 'Upstream gateway timed out: 504 Gateway Timeout on /v1/turns',
+      next_retry_at: '2026-10-29T12:18:00Z',
+      retries_paused: false,
+    };
+    const app = mount(AgentBadge, {
+      target,
+      props: { flag, item: item({ id: 'I2', agent: flag }), full: true },
+    });
+    expect(target.querySelector('[data-retry-attempts]')?.textContent).toBe('Attempt 2');
+    expect(target.querySelector('[data-next-retry]')?.textContent).toBe('Next retry in 18 min');
+    expect(target.querySelector('[data-last-error]')?.textContent).toContain('504 Gateway Timeout');
+    const pause = target.querySelector<HTMLButtonElement>('[data-pause-retries]')!;
+    expect(pause.textContent?.trim()).toBe('Pause retries');
+    pause.click();
+    expect(board.setRetriesPaused).toHaveBeenCalledWith('I2', true);
+    await unmount(app);
+
+    const pausedTarget = document.createElement('div');
+    const pausedFlag = { ...flag, next_retry_at: null, retries_paused: true };
+    const pausedApp = mount(AgentBadge, {
+      target: pausedTarget,
+      props: { flag: pausedFlag, item: item({ id: 'I2', agent: pausedFlag }), full: true },
+    });
+    expect(pausedTarget.querySelector('[data-next-retry]')?.textContent).toBe('Retries paused');
+    const resume = pausedTarget.querySelector<HTMLButtonElement>('[data-resume-retries]')!;
+    expect(resume.textContent?.trim()).toBe('Resume retries');
+    resume.click();
+    expect(board.setRetriesPaused).toHaveBeenCalledWith('I2', false);
+    await unmount(pausedApp);
+  });
+});
+
+describe('AgentBadge reconciliation hold', () => {
+  it('reads Connection lost with Confirm stopped and withholds Run now until confirmed', async () => {
+    const target = document.createElement('div');
+    const flag = {
+      state: 'blocked' as const,
+      by: 'sc',
+      at: '2026-10-29T11:55:00Z',
+      note: 'Connection lost — outcome unknown. Confirm stopped before running again.',
+      reconciliation_required: true,
+    };
+    const app = mount(AgentBadge, {
+      target,
+      props: { flag, item: item({ id: 'I3', agent: flag }), full: true },
+    });
+    const badge = target.querySelector('[data-agent-state="blocked"]');
+    expect(badge?.getAttribute('data-agent-label')).toBe('Connection lost');
+    expect(target.querySelector('[data-blocked-run]')).toBeNull();
+    const confirm = target.querySelector<HTMLButtonElement>('[data-confirm-stopped]')!;
+    expect(confirm.textContent?.trim()).toBe('Confirm stopped');
+    confirm.click();
+    expect(task.clearAgentFlag).toHaveBeenCalledWith('I3');
     await unmount(app);
   });
 });

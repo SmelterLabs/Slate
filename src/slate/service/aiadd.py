@@ -100,10 +100,6 @@ CLI_ENV = frozenset(
     {
         "PATH",
         "PATHEXT",
-        "HOME",
-        "USERPROFILE",
-        "APPDATA",
-        "LOCALAPPDATA",
         "SYSTEMROOT",
         "SYSTEMDRIVE",
         "COMSPEC",
@@ -112,12 +108,6 @@ CLI_ENV = frozenset(
         "TMPDIR",
         "LANG",
         "LC_ALL",
-        "XDG_CONFIG_HOME",
-        "XDG_DATA_HOME",
-        "XDG_CACHE_HOME",
-        "XDG_STATE_HOME",
-        "CLAUDE_CONFIG_DIR",
-        "CODEX_HOME",
         "ANTHROPIC_API_KEY",
         "CLAUDE_CODE_OAUTH_TOKEN",
         "OPENAI_API_KEY",
@@ -324,6 +314,7 @@ class Ask:
     defaults: dict[str, Any] = field(default_factory=dict)
     now: datetime = field(default_factory=utcnow)
     ai_config: ai_settings.ResolvedAI | None = None
+    is_guest: bool = False
 
     def list_by_id(self, list_id: str | None) -> ListOption | None:
         if not list_id:
@@ -483,6 +474,13 @@ def prepare(
     }
     known_tags = [t.name for t in tags_svc.list_tags(session)][:MAX_KNOWN_TAGS]
     me_handle = me.handle if me else "me"
+    from slate.models import Role
+
+    caller = access.current(session)
+    is_guest = bool(
+        (caller is not None and caller.role == Role.guest)
+        or (me is not None and me.role == Role.guest)
+    )
     return Ask(
         text=cleaned,
         me=me_handle,
@@ -494,6 +492,7 @@ def prepare(
         defaults=dict(defaults or {}),
         now=now or utcnow(),
         ai_config=ai_settings.resolve(session),
+        is_guest=is_guest,
     )
 
 
@@ -778,6 +777,9 @@ def _call_cli(
     cmd.append("-")
     env = {k: v for k, v in os.environ.items() if k.upper() in CLI_ENV}
     with tempfile.TemporaryDirectory(prefix="slate-ai-") as empty:
+        env["CLAUDE_CONFIG_DIR"] = empty
+        env["CODEX_HOME"] = empty
+        env["XDG_CONFIG_HOME"] = empty
         proc = subprocess.run(
             cmd,
             input=f"{sys_json}\n\n---\n\n{text}",
@@ -1412,6 +1414,9 @@ def _run_model(a: Ask) -> tuple[dict[str, Any], bool]:
 
     slots = [s for s in (a.ai_config, a.ai_config.backup) if ai_settings.slot_active(s)]
     for idx, slot_cfg in enumerate(slots):
+        if a.is_guest and slot_cfg.provider in ("claude-cli", "codex-cli"):
+            log.warning("ai add: refusing CLI provider %s on guest-written text", slot_cfg.provider)
+            continue
         try:
             raw = _dispatch(sys_prompt, a.text, slot_cfg)
             parsed = clean(a, raw)

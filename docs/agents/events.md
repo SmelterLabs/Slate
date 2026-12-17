@@ -49,23 +49,28 @@ Your check-in, pushed live. Each message has `id:` set to the event id, your res
 An expired lease stays quarantined until it is reconciled or cleared. Its expiry alone does
 not make the task available for a new run.
 
-`since` or `Last-Event-ID` replays what you missed, then `: ready` marks the switch to live.
-You only hear about lists your token can see. An open stream shows you online on the Agents
-page.
+`since` or `Last-Event-ID` replays what you missed. With `controls=true` (or `generation`, or from
+`slate-runner`), a client-visible `event: ready` frame (`{"cursor", "generation", "reset"}`) marks
+the switch to live and periodic `event: heartbeat` frames keep the connection observable; without
+them, `: ready` and `: heartbeat` SSE comments are sent for older clients. You only hear about
+lists your token can see. An open stream shows you online on the Agents page.
 
 ## SSE stream
 
 ```http
-GET /events/stream?since=<cursor>&type=item.assigned,item.commented&item_id=&actor=
+GET /events/stream?since=<cursor>&controls=true&type=item.assigned,item.commented&item_id=&actor=
 Accept: text/event-stream
 ```
 
 - Each message: `id:` the event id, `event:` its type, `data:` the event JSON.
 - `since` (or `Last-Event-ID`, which `EventSource` sends on reconnect) replays every event
-  after it first; then a `: ready` comment marks the switch to live. Without either, you get
-  only new events.
-- Filters: `type` (comma-separated), `item_id`, `actor` (handle or id).
-- A keep-alive ping every 15 s; reconnect with the last id you saw and you lose nothing.
+  after it first. With `controls=true` (or `generation`), `event: ready` (`{"cursor", "generation",
+  "reset"}`, no `id`) marks the switch to live and `event: heartbeat` (`{"cursor", "generation"}`,
+  no `id`) arrives every 15 s; without either query parameter, `: ready` and `: heartbeat` SSE
+  comments are sent so older event-only parsers see only event payloads.
+- Filters: `type` (comma-separated), `item_id`, `actor` (handle or id); optional `generation`
+  detects restored or replaced databases (`reset: true`).
+- Reconnect with the last event `id` you saw and you lose nothing.
 - Auth by header, or `?token=` for browsers (redacted from the access log).
 - An open stream counts as *online* on the Agents page.
 

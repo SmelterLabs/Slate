@@ -271,13 +271,13 @@ def message_views(session: Session, msgs: Sequence[Message]) -> list[dict[str, A
                 "author_id": m.author_id,
                 "body_md": m.body_md,
                 "mentions": list(m.mentions_json or []),
-                "item_id": m.item_id,
+                "item_id": m.item_id if (m.item_id and m.item_id in linked) else None,
                 "created_at": m.created_at,
                 "edited_at": m.edited_at,
                 "deleted_at": m.deleted_at,
                 "members_only": bool(m.members_only),
                 "reactions": [
-                    {"emoji": e, "account_ids": a} for e, a in reactions.get(m.id, {}).items()
+                    {"emoji": e, "account_ids": a} for e, a in reactions.get(m.id, {}).items() if a
                 ],
                 "reply_count": rep["count"] if rep else 0,
                 "last_reply_at": last_at.get(rep["last"]) if rep else None,
@@ -290,7 +290,10 @@ def message_views(session: Session, msgs: Sequence[Message]) -> list[dict[str, A
                 "files": files.get(m.id, []),
             }
         )
-    return out
+    scrubbed = access.scrub(session, out)
+    for row in scrubbed:
+        row["reactions"] = [r for r in row["reactions"] if r["account_ids"]]
+    return scrubbed
 
 
 def messages(
@@ -489,6 +492,29 @@ def agent_turns(session: Session) -> dict[str, list[dict[str, Any]]]:
     return out
 
 
+def muted_channels(account: Account) -> frozenset[str]:
+    """Channel keys whose non-mention notifications this account has muted."""
+    raw = (account.prefs_json or {}).get("muted_channels")
+    return frozenset(k for k in raw if isinstance(k, str)) if isinstance(raw, list) else frozenset()
+
+
+def set_muted(session: Session, actor: Actor, key: str, *, muted: bool) -> dict[str, Any]:
+    """Mute or unmute a channel for the caller; stored in account prefs (`muted_channels`)."""
+    ch = parse_channel(session, key)
+    from slate.service import accounts as accounts_svc  # noqa: PLC0415
+
+    account = accounts_svc.get_account(session, actor.account_id)
+    current = list(dict.fromkeys(muted_channels(account)))
+    if muted:
+        if ch.key not in current:
+            current.append(ch.key)
+            current.sort()
+    else:
+        current = [k for k in current if k != ch.key]
+    accounts_svc.set_prefs(session, actor, {"muted_channels": current or None})
+    return {"channel": ch.key, "muted": muted}
+
+
 def list_channels(
     session: Session, account: Account, only: str | None = None
 ) -> list[dict[str, Any]]:
@@ -502,6 +528,7 @@ def list_channels(
     keys = [ch.key for ch, _ in channels] if only is not None else None
     counts = unread(session, account, keys)
     turns = agent_turns(session)
+    muted = muted_channels(account)
     newest = select(Message.channel, func.max(Message.id)).group_by(Message.channel)
     if keys is not None:
         newest = newest.where(Message.channel.in_(keys))
@@ -524,6 +551,7 @@ def list_channels(
             "account_id": ch.account_id,
             "position": position,
             "mention_required": ch.mention_required,
+            "muted": ch.key in muted,
             "unread": c.get("unread", 0),
             "mentions": c.get("mentions", 0),
             "first_unread_id": c.get("first_unread_id"),
@@ -603,6 +631,7 @@ def channel_view(session: Session, account: Account, key: str) -> dict[str, Any]
         "account_id": ch.account_id,
         "position": -1,
         "mention_required": ch.mention_required,
+        "muted": ch.key in muted_channels(account),
         "unread": 0,
         "mentions": 0,
         "last_message_id": None,
@@ -854,8 +883,14 @@ def make_task(
         raise Invalid(f"#{ch.name} is not a list's channel: say which list_id the task goes in")
     author = session.get(Account, msg.author_id)
     quote = "\n".join(f"> {line}" for line in msg.body_md.splitlines())
-    who = author.display_name if author else "someone"
-    body = f"{quote}\n\nFrom #{ch.name} chat, posted by {who}.".strip()
+    thread_id = msg.parent_id or msg.id
+    chat_url = f"/#/chat/{msg.channel}?thread={thread_id}&message={msg.id}"
+    if guests.workspace_agent(author):
+        source_line = f"From [#{ch.name} chat]({chat_url})."
+    else:
+        who = author.display_name if author else "someone"
+        source_line = f"From [#{ch.name} chat]({chat_url}), posted by {who}."
+    body = f"{quote}\n\n{source_line}".strip()
     copies = [
         attachments.Pasted(f.filename, f.content_type, f.data)
         for f in session.scalars(
@@ -874,7 +909,13 @@ def make_task(
             "message.task_created",
             item_id=item.id,
             subject_id=msg.id,
-            after={"message_id": msg.id, "channel": msg.channel, "item_id": item.id},
+            after={
+                "message_id": msg.id,
+                "channel": msg.channel,
+                "thread_id": thread_id,
+                "item_id": item.id,
+                "url": chat_url,
+            },
             covers=[msg],
         )
     return item

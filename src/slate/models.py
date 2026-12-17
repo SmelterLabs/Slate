@@ -188,6 +188,21 @@ def _created() -> Mapped[datetime]:
 
 class Account(Base):
     __tablename__ = "accounts"
+    __table_args__ = (
+        Index(
+            "ux_accounts_email",
+            "email",
+            unique=True,
+            sqlite_where=text("email IS NOT NULL"),
+        ),
+        Index(
+            "ux_accounts_oidc",
+            "oidc_issuer",
+            "oidc_sub",
+            unique=True,
+            sqlite_where=text("oidc_issuer IS NOT NULL AND oidc_sub IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[str] = _pk()
     handle: Mapped[str] = mapped_column(String(32), unique=True)
@@ -215,6 +230,13 @@ class Account(Base):
     # `{"section_ids": [...], "list_ids": [...], "level": "view|comment|edit",
     #   "denied_actions": [...]}`. Null = no additional account-level narrowing.
     scope_json: Mapped[Any | None] = mapped_column(JSON, default=None)
+    email: Mapped[str | None] = mapped_column(String(254))
+    email_verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    password_hash: Mapped[str | None] = mapped_column(String(255))
+    oidc_issuer: Mapped[str | None] = mapped_column(String(512))
+    oidc_sub: Mapped[str | None] = mapped_column(String(255))
+    # Optional IANA timezone preference (e.g. America/New_York); null falls back to SLATE_TIMEZONE.
+    timezone: Mapped[str | None] = mapped_column(String(64))
 
 
 class Token(Base):
@@ -237,6 +259,7 @@ class Token(Base):
     # When the "your access ends soon" notice went out for the current `expires_at`
     # (service/sessions.py); an extension moves `expires_at` past it, so the notice re-arms.
     expiry_notified_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    user_agent: Mapped[str | None] = mapped_column(String(200))
 
 
 class Invitation(Base):
@@ -244,7 +267,7 @@ class Invitation(Base):
 
     id: Mapped[str] = _pk()
     account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"))
-    section_id: Mapped[str] = mapped_column(ForeignKey("sections.id"))
+    section_id: Mapped[str | None] = mapped_column(ForeignKey("sections.id"))
     secret_hash: Mapped[str] = mapped_column(String(64))
     created_by: Mapped[str] = mapped_column(ForeignKey("accounts.id"))
     created_at: Mapped[datetime] = _created()
@@ -252,6 +275,88 @@ class Invitation(Base):
     accepted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     token_id: Mapped[str | None] = mapped_column(ForeignKey("tokens.id"))
+    role: Mapped[Role] = mapped_column(
+        _enum(Role, "invitation_role"), default=Role.guest, server_default=Role.guest.value
+    )
+    email: Mapped[str | None] = mapped_column(String(254))
+
+
+class MagicLink(Base):
+    """Single-use emailed sign-in link (15-minute expiry, sha256-hashed secret)."""
+
+    __tablename__ = "magic_links"
+
+    id: Mapped[str] = _pk()
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class OAuthClient(Base):
+    """OAuth 2.1 PKCE client registered for Remote MCP or personal assistants."""
+
+    __tablename__ = "oauth_clients"
+
+    id: Mapped[str] = _pk()
+    name: Mapped[str] = mapped_column(String(100))
+    redirect_uris_json: Mapped[Any] = mapped_column(JSON)
+    scopes: Mapped[str] = mapped_column(
+        String(64), default="read write", server_default="read write"
+    )
+    created_by: Mapped[str] = mapped_column(ForeignKey("accounts.id"))
+    created_at: Mapped[datetime] = _created()
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class OAuthAuthCode(Base):
+    """Short-lived single-use OAuth 2.1 PKCE authorization code (S256 required)."""
+
+    __tablename__ = "oauth_auth_codes"
+
+    id: Mapped[str] = _pk()
+    client_id: Mapped[str] = mapped_column(ForeignKey("oauth_clients.id"), index=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), index=True)
+    code_hash: Mapped[str] = mapped_column(String(64))
+    redirect_uri: Mapped[str] = mapped_column(String(2048))
+    scopes: Mapped[str] = mapped_column(String(64))
+    code_challenge: Mapped[str] = mapped_column(String(128))
+    code_challenge_method: Mapped[str] = mapped_column(
+        String(16), default="S256", server_default="S256"
+    )
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    used_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
+class Template(Base):
+    """Reusable task or list template saved by a user."""
+
+    __tablename__ = "templates"
+
+    id: Mapped[str] = _pk()
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(16))  # "task" or "list"
+    description: Mapped[str | None] = mapped_column(String(500))
+    payload_json: Mapped[Any] = mapped_column(JSON)
+    owner_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), index=True)
+    shared: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class CalendarFeed(Base):
+    """Per-account revocable read-only ICS calendar feed credential (sha256-hashed token)."""
+
+    __tablename__ = "calendar_feeds"
+
+    id: Mapped[str] = _pk()
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_at: Mapped[datetime] = _created()
+    revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class Section(Base):
@@ -332,6 +437,8 @@ class Item(Base):
     kind: Mapped[ItemKind] = mapped_column(_enum(ItemKind, "item_kind"), default=ItemKind.task)
     title: Mapped[str] = mapped_column(String(ITEM_TITLE_MAX))
     body_md: Mapped[str] = mapped_column(Text, default="")
+    # Must belong to `list_id` when set (enforced in service/lists.py and DB triggers
+    # `items_status_list_insert` / `items_status_list_update`).
     status_id: Mapped[str | None] = mapped_column(ForeignKey("statuses.id"), index=True)
     priority: Mapped[Priority | None] = mapped_column(_enum(Priority, "priority"))
     start_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
@@ -765,6 +872,58 @@ class AutomationRun(Base):
     at: Mapped[datetime] = _created()
 
 
+class AutomationActionReceipt(Base):
+    """Per-action ledger keyed by `(automation_id, event_id, action_index)`. Committed in the
+    same transaction as a local action's side effects so a crash mid-rule never replays an
+    already-committed action. Bookkeeping (`core.BOOKKEEPING_MODELS`)."""
+
+    __tablename__ = "automation_action_receipts"
+    __table_args__ = (
+        UniqueConstraint(
+            "automation_id",
+            "event_id",
+            "action_index",
+            name="uq_automation_action_receipt",
+        ),
+    )
+
+    id: Mapped[str] = _pk()
+    automation_id: Mapped[str] = mapped_column(
+        ForeignKey("automations.id", ondelete="CASCADE"), index=True
+    )
+    event_id: Mapped[str] = mapped_column(String(12), index=True)
+    action_index: Mapped[int] = mapped_column(Integer)
+    action_type: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(16))  # ok | failed | queued | uncertain
+    detail: Mapped[str] = mapped_column(Text, default="")
+    at: Mapped[datetime] = _created()
+
+
+class WebhookOutbox(Base):
+    """Durable SQLite outbox for automation webhook deliveries, keyed by a stable
+    `idempotency_key` (`X-Slate-Idempotency-Key`). Ambiguous transport failures transition to
+    `uncertain` so they are surfaced rather than blindly replayed. Bookkeeping."""
+
+    __tablename__ = "webhook_outbox"
+
+    id: Mapped[str] = _pk()
+    idempotency_key: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    automation_id: Mapped[str] = mapped_column(
+        ForeignKey("automations.id", ondelete="CASCADE"), index=True
+    )
+    event_id: Mapped[str | None] = mapped_column(String(12), index=True)
+    action_index: Mapped[int] = mapped_column(Integer)
+    url: Mapped[str] = mapped_column(String(2000))
+    payload_json: Mapped[Any] = mapped_column(JSON)
+    # pending | sent | failed | uncertain
+    state: Mapped[str] = mapped_column(String(16), index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+    delivered_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
 class EngineCursor(Base):
     """Where a background engine (the automations runner) has read the event log up to, so a
     restart resumes rather than replays or skips. Bookkeeping, like notification receipts."""
@@ -774,6 +933,24 @@ class EngineCursor(Base):
     name: Mapped[str] = mapped_column(String(40), primary_key=True)
     event_id: Mapped[str | None] = mapped_column(String(12))
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class PoisonEvent(Base):
+    """Durable quarantine for an event that raised a non-SQL handler exception in an event-log
+    engine. Keeps the engine advancing while preserving the failed event for Health visibility
+    and operator replay. Bookkeeping (`core.BOOKKEEPING_MODELS`)."""
+
+    __tablename__ = "poison_events"
+    __table_args__ = (UniqueConstraint("engine", "event_id", name="uq_poison_events_engine_event"),)
+
+    id: Mapped[str] = _pk()
+    engine: Mapped[str] = mapped_column(String(40), index=True)
+    event_id: Mapped[str] = mapped_column(String(12), index=True)
+    error: Mapped[str] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(Integer, default=1)
+    quarantined_at: Mapped[datetime] = _created()
+    last_attempt_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    replayed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class Reminder(Base):
@@ -1191,14 +1368,138 @@ WHEN NEW.parent_id IS NOT NULL AND (
              WHERE c1.parent_id = NEW.id))
 BEGIN SELECT RAISE(ABORT, 'item depth exceeds 4: a cycle, or a tree nesting deeper than four');
 END""",
+        """CREATE TRIGGER items_status_list_insert BEFORE INSERT ON items
+WHEN NEW.status_id IS NOT NULL AND NOT EXISTS (
+  SELECT 1 FROM statuses WHERE id = NEW.status_id AND list_id = NEW.list_id
+)
+BEGIN SELECT RAISE(ABORT, 'item status does not belong to item list'); END""",
+        """CREATE TRIGGER items_status_list_update BEFORE UPDATE OF list_id, status_id ON items
+WHEN NEW.status_id IS NOT NULL AND NOT EXISTS (
+  SELECT 1 FROM statuses WHERE id = NEW.status_id AND list_id = NEW.list_id
+)
+BEGIN SELECT RAISE(ABORT, 'item status does not belong to item list'); END""",
+    ],
+    "statuses": [
+        """CREATE TRIGGER statuses_list_update BEFORE UPDATE OF list_id ON statuses
+WHEN NEW.list_id != OLD.list_id AND EXISTS (
+  SELECT 1 FROM items WHERE status_id = OLD.id AND list_id != NEW.list_id
+)
+BEGIN SELECT RAISE(ABORT, 'cannot move status to another list while items reference it'); END""",
     ],
 }
+
+# SQLite FTS5 external-content virtual tables and their sync triggers.
+# Kept in sync automatically on every INSERT/UPDATE/DELETE (including raw SQL in tests)
+# and dropped before their content table so `Base.metadata.drop_all` leaves a clean database.
+FTS_INDEXES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "items": ("items_fts", ("title", "body_md")),
+    "comments": ("comments_fts", ("body_md",)),
+    "docs": ("docs_fts", ("title", "body_md")),
+    "messages": ("messages_fts", ("body_md",)),
+}
+
+
+def fts_trigger_ddl(table: str, fts_table: str, cols: tuple[str, ...]) -> list[str]:
+    col_list = ", ".join(cols)
+    new_vals = ", ".join(f"new.{c}" for c in cols)
+    old_vals = ", ".join(f"old.{c}" for c in cols)
+    return [
+        f"""CREATE TRIGGER {fts_table}_ai AFTER INSERT ON {table} BEGIN
+    INSERT INTO {fts_table}(rowid, {col_list}) VALUES (new.rowid, {new_vals});
+END""",
+        f"""CREATE TRIGGER {fts_table}_ad AFTER DELETE ON {table} BEGIN
+    INSERT INTO {fts_table}({fts_table}, rowid, {col_list})
+    VALUES ('delete', old.rowid, {old_vals});
+END""",
+        f"""CREATE TRIGGER {fts_table}_au AFTER UPDATE OF {col_list} ON {table} BEGIN
+    INSERT INTO {fts_table}({fts_table}, rowid, {col_list})
+    VALUES ('delete', old.rowid, {old_vals});
+    INSERT INTO {fts_table}(rowid, {col_list}) VALUES (new.rowid, {new_vals});
+END""",
+    ]
+
+
+def fts_ddl(table: str, fts_table: str, cols: tuple[str, ...]) -> list[str]:
+    col_list = ", ".join(cols)
+    return [
+        f"""CREATE VIRTUAL TABLE IF NOT EXISTS {fts_table} USING fts5(
+    {col_list},
+    content='{table}',
+    content_rowid='rowid',
+    tokenize='unicode61'
+)""",
+        *fts_trigger_ddl(table, fts_table, cols),
+    ]
+
+
+def ensure_fts_sync(connection: Any) -> list[str]:
+    """Repair FTS5 sync triggers and rebuild any index left out of sync by a SQLite batch table
+    rebuild (`render_as_batch` drops a table's triggers and reassigns implicit `rowid`s).
+
+    Only touches FTS tables that already exist, so downgrading past the FTS migration is a no-op.
+    Returns the names of FTS tables that were rebuilt.
+    """
+    import sqlite3
+
+    from sqlalchemy.exc import DatabaseError as SADatabaseError
+
+    existing_tables = {
+        r[0]
+        for r in connection.exec_driver_sql(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()
+    }
+    existing_triggers = dict(
+        connection.exec_driver_sql(
+            "SELECT name, sql FROM sqlite_master WHERE type='trigger'"
+        ).fetchall()
+    )
+    rebuilt: list[str] = []
+    for table, (fts_table, cols) in FTS_INDEXES.items():
+        if table not in existing_tables or fts_table not in existing_tables:
+            continue
+        expected = dict(
+            zip(
+                (f"{fts_table}_ai", f"{fts_table}_ad", f"{fts_table}_au"),
+                fts_trigger_ddl(table, fts_table, cols),
+                strict=True,
+            )
+        )
+        needs_rebuild = False
+        for trig_name, trig_sql in expected.items():
+            if existing_triggers.get(trig_name) != trig_sql:
+                connection.exec_driver_sql(f"DROP TRIGGER IF EXISTS {trig_name}")
+                connection.exec_driver_sql(trig_sql)
+                needs_rebuild = True
+        if not needs_rebuild:
+            try:
+                connection.exec_driver_sql(
+                    f"INSERT INTO {fts_table}({fts_table}) VALUES('integrity-check')"
+                )
+            except (sqlite3.DatabaseError, SADatabaseError):
+                needs_rebuild = True
+        if needs_rebuild:
+            connection.exec_driver_sql(f"INSERT INTO {fts_table}({fts_table}) VALUES('rebuild')")
+            rebuilt.append(fts_table)
+    return rebuilt
+
 
 for _table, _statements in TRIGGERS.items():
     for _sql in _statements:
         event.listen(
             Base.metadata.tables[_table], "after_create", DDL(_sql).execute_if(dialect="sqlite")
         )
+
+for _table, (_fts_table, _cols) in FTS_INDEXES.items():
+    for _sql in fts_ddl(_table, _fts_table, _cols):
+        event.listen(
+            Base.metadata.tables[_table], "after_create", DDL(_sql).execute_if(dialect="sqlite")
+        )
+    event.listen(
+        Base.metadata.tables[_table],
+        "before_drop",
+        DDL(f"DROP TABLE IF EXISTS {_fts_table}").execute_if(dialect="sqlite"),
+    )
 
 
 class WorkLease(Base):

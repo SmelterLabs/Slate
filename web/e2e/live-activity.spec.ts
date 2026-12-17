@@ -26,7 +26,7 @@ test('the box under "is typing" shows what the agent is doing and scrolls only i
   await page.locator('.card', { hasText: 'Rebuild the search index' }).getByText('Rebuild the search index').click();
   const tw = page.locator('.tw');
   const typing = tw.locator('[data-agent-pending="working"]');
-  await expect(typing).toContainText('Agent is typing');
+  await expect(typing).toContainText('Agent · Working');
 
   // Opened mid-run: the line posted before the window opened is there.
   const box = typing.locator('[data-live-activity]');

@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="SLATE_", env_file=".env", extra="ignore")
 
     database_path: Path = Path("data/slate.db")
+    # SQLite durability mode (`PRAGMA synchronous`): FULL (default, durable across power loss),
+    # NORMAL (faster WAL commits, safe against process crashes), EXTRA, or OFF.
+    sqlite_synchronous: str = "FULL"
     timezone: str = "UTC"
     static_dir: Path | None = None  # built board; None = not served
     scheduler_enabled: bool = True
@@ -57,6 +60,8 @@ class Settings(BaseSettings):
     # Stored files (attachments, doc files and revisions, chat files) one member, guest or agent
     # may upload in total; owners and admins are not limited. 0 turns the limit off.
     storage_per_account_bytes: int = 2 * 1024**3
+    # Total in-flight upload body bytes allowed across concurrent upload requests (0 = unlimited).
+    upload_max_concurrent_bytes: int = 100 * 1024 * 1024
     rate_limit_enabled: bool = True
     rate_limit_reads_per_minute: int = 1200
     rate_limit_writes_per_minute: int = 300
@@ -107,6 +112,23 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_from: str = ""
     public_url: str = ""
+    # First-run bootstrap guard: if set, POST /bootstrap requires this secret even on loopback.
+    # Otherwise a one-time setup secret is generated on first boot and printed to server logs.
+    bootstrap_secret: str = ""
+    # Optional OIDC sign-in (Google, GitHub, or any standard OIDC provider).
+    oidc_issuer: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: str = ""
+    oidc_provider_name: str = ""
+    oidc_scopes: str = "openid email profile"
+
+    @field_validator("sqlite_synchronous")
+    @classmethod
+    def valid_sqlite_synchronous(cls, value: str) -> str:
+        mode = value.strip().upper()
+        if mode not in {"FULL", "NORMAL", "EXTRA", "OFF"}:
+            raise ValueError("sqlite_synchronous must be one of FULL, NORMAL, EXTRA, OFF")
+        return mode
 
     @field_validator("timezone")
     @classmethod

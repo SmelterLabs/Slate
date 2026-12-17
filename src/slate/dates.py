@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, date, datetime, time, timedelta
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from slate.service.errors import Invalid
 from slate.settings import settings
@@ -63,16 +63,43 @@ def _not_a_date(value: object) -> Invalid:
     )
 
 
-def local_today(now: datetime | None = None) -> date:
-    """The workspace-timezone calendar day containing `now` (default: now)."""
-    return (now or datetime.now(UTC)).astimezone(LOCAL).date()
+def validate_timezone(tz_name: str | None) -> str | None:
+    """Validate an optional IANA timezone name; None or blank clears it."""
+    if tz_name is None:
+        return None
+    cleaned = tz_name.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > 64:
+        raise Invalid("timezone name must be at most 64 characters")
+    try:
+        ZoneInfo(cleaned)
+    except (ZoneInfoNotFoundError, KeyError, ValueError):
+        raise Invalid(f"unknown IANA timezone '{cleaned}'") from None
+    return cleaned
 
 
-def local_day_bounds(now: datetime) -> tuple[datetime, datetime]:
-    """[start, end) of the workspace-timezone calendar day containing `now`, in UTC."""
-    local = now.astimezone(LOCAL).date()
-    start = datetime.combine(local, time(0), tzinfo=LOCAL)
-    end = datetime.combine(local + timedelta(days=1), time(0), tzinfo=LOCAL)
+def zone_for(tz_name: str | None) -> ZoneInfo:
+    """Resolve an optional IANA timezone name, falling back to the workspace `LOCAL` zone."""
+    if not tz_name:
+        return LOCAL
+    try:
+        return ZoneInfo(tz_name.strip())
+    except (ZoneInfoNotFoundError, KeyError, ValueError):
+        return LOCAL
+
+
+def local_today(now: datetime | None = None, tz: ZoneInfo | None = None) -> date:
+    """The calendar day containing `now` in `tz` (default: workspace timezone)."""
+    return (now or datetime.now(UTC)).astimezone(tz or LOCAL).date()
+
+
+def local_day_bounds(now: datetime, tz: ZoneInfo | None = None) -> tuple[datetime, datetime]:
+    """[start, end) of the calendar day containing `now` in `tz` (default: workspace), in UTC."""
+    zone = tz or LOCAL
+    local = now.astimezone(zone).date()
+    start = datetime.combine(local, time(0), tzinfo=zone)
+    end = datetime.combine(local + timedelta(days=1), time(0), tzinfo=zone)
     return start.astimezone(UTC), end.astimezone(UTC)
 
 

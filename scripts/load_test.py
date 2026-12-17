@@ -278,12 +278,17 @@ class Board(threading.Thread):
                     httpx.Client(timeout=None, headers=headers) as sc,
                     sc.stream("GET", f"{API}/events/stream") as r,
                 ):
+                    event_name = None
                     for line in r.iter_lines():
                         if self.closed.is_set():
                             return
                         if line.startswith(": ready"):
                             self.ready.set()
-                        elif line.startswith("data:"):
+                        elif line.startswith("event:"):
+                            event_name = line[6:].strip()
+                            if event_name == "ready":
+                                self.ready.set()
+                        elif line.startswith("data:") and event_name not in ("ready", "heartbeat"):
                             now = time.time()
                             ev = json.loads(line[5:])
                             self.seen[ev["id"]] = (now - parse_at(ev["at"])) * 1000
@@ -292,6 +297,8 @@ class Board(threading.Thread):
                             if ev["type"] in REFETCH_TYPES and ev.get("item_id"):
                                 with self._plock:
                                     self._pending.add(ev["item_id"])
+                        elif not line:
+                            event_name = None
             except httpx.HTTPError:
                 pass
 

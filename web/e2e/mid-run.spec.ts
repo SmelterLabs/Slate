@@ -25,7 +25,7 @@ test('a message sent mid-run is marked seen, and Stop reaches the run', async ({
   await page.locator('.card', { hasText: 'Write the release notes' }).getByText('Write the release notes').click();
   const tw = page.locator('.tw');
   const typing = tw.locator('[data-agent-pending="working"]');
-  await expect(typing).toContainText('Agent is typing');
+  await expect(typing).toContainText('Agent · Working');
   const stop = typing.getByRole('button', { name: 'Stop' });
   await expect(stop).toBeEnabled();
 
@@ -38,11 +38,11 @@ test('a message sent mid-run is marked seen, and Stop reaches the run', async ({
   expect(got.messages.map((m) => m.body_md)).toEqual(['Keep it under one page']);
   await beat({ seen: got.messages.map((m) => m.id) });
   await expect(mine.locator('[data-seen="yes"]')).toContainText('Agent got this mid-run');
-  await expect(typing).toContainText('Agent is typing');
+  await expect(typing).toContainText('Agent · Working');
 
   // Stop: the line says so, the run hears it, and its finish ends the typing line.
   await stop.click();
-  await expect(typing).toContainText('Agent is stopping');
+  await expect(typing).toContainText('Agent · Stop requested');
   await expect(typing.locator('[data-stop-run]')).toBeDisabled();
   expect((await beat()).stop?.by).toBe(me.account.handle);
   await api('POST', `/work/${item.id}/finish`, {

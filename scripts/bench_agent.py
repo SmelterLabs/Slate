@@ -296,11 +296,18 @@ def stream_latency(owner: httpx.Client, agent: httpx.Client, item_id: str, runs:
                 httpx.Client(timeout=None, headers=agent.headers) as c,
                 c.stream("GET", f"{BASE}/api/v1/events/stream", params=params) as r,
             ):
+                event_name = None
                 for line in r.iter_lines():
                     if line.startswith(": ready"):
                         ready.set()
-                    elif line.startswith("data:"):
+                    elif line.startswith("event:"):
+                        event_name = line[6:].strip()
+                        if event_name == "ready":
+                            ready.set()
+                    elif line.startswith("data:") and event_name not in ("ready", "heartbeat"):
                         arrivals.put(time.perf_counter())
+                    elif not line:
+                        event_name = None
         except httpx.HTTPError:
             pass  # the server stops at the end of the run
 

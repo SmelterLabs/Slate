@@ -25,9 +25,10 @@ Server-Sent Events. Primary users are agents; the board is for the people who ow
 ```
 
 - `service/` is the only module allowed to write to the database. Every product change goes through
-  `apply_change()`, which records the `events` row and publishes it to the in-process event bus.
-  The bus feeds the SSE stream and long-poll waits, and wakes the automations, push and
-  email engines, which each read the events table after their own cursor.
+  `apply_change()`, which records the `events` row and publishes a wake notice to the in-process
+  event bus. The bus wakes the SSE streams, long-poll waits, and the automations, push and email
+  engines (which each read durable rows from the `events` table after their own cursor), and
+  delivers id-less transient notices (`item.activity`, `updates.available`).
 - Routers and the MCP server are thin: validate input, call a service function, shape output.
 - Background asyncio tasks start in `lifespan` and are registered with `monitor.track`: the
   scheduler (twelve hooks on one tick: recurrences, due events with failed-run retries,
@@ -47,7 +48,7 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 | `app.py` | `create_app()`: the REST routers, the MCP app at `/mcp`, the middleware (fast lane, runner protocol check, and outermost the request body cap), `BoardFiles` (the built board, security headers), `/healthz`, `GET /health` (cached 10 s), `/docs` (Swagger UI pinned by version and SRI, under its own CSP; no ReDoc), the lifespan (MCP session manager, scheduler, automations, push, email, cache warm-up). |
 | `settings.py` | `Settings` (pydantic-settings, `SLATE_*` env vars; every one is listed in `deploy/server/env.example`, and the root `env.example` is the short starter for a first run). |
 | `db.py` | Engine, `SessionLocal`, `get_session`, the write-guard hooks on every `Session`, `SerialCursor` ([`docs/fast-lane.md`](docs/fast-lane.md)), `SharedConnection` (the tests' one in-memory connection, used by one thread at a time: [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)). |
-| `models.py` | Domain and bookkeeping tables (agent connections are in `connection_models.py`), SQLAlchemy 2 `Mapped` style, `UTCDateTime`, enums, the SQLite triggers (`TRIGGERS`). |
+| `models.py` | Domain and bookkeeping tables (agent connections are in `connection_models.py`), SQLAlchemy 2 `Mapped` style, `UTCDateTime`, enums, the SQLite triggers (`TRIGGERS`) and FTS5 virtual tables (`FTS_INDEXES`). |
 | `ids.py` | `new_id()` 12-char base62 keys; `new_event_id()` time-ordered ids for events and messages. |
 | `dates.py` | `parse_when()` (the date rule), `local_day_bounds()`, `run_at()`, `overdue_at()`, `is_date_only_input()`. |
 | `crypto.py` | AES-GCM for automation signing secrets and saved AI credentials under `SLATE_SECRET_KEY`. |
@@ -64,12 +65,12 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 | `mcp_tools.py`, `mcp_server.py` | The MCP tool table and the server ([`docs/mcp-server.md`](docs/mcp-server.md)). |
 | `docgen.py` | Generates [`docs/agents/reference/`](docs/agents/reference/) (`uv run slate docs`); `EVENT_DOCS`. |
 | `build.py` | The build revision (`rev`, `commit`, `commits_ahead`) on `/healthz`. |
-| `cli.py` | `slate serve`, `migrate`, `docs`, `check-targets`. |
+| `cli.py` | `slate serve`, `migrate`, `backup`, `restore`, `docs`, `check-targets`, `reset-owner`. |
 | `connection_models.py`, `runner_compat.py` | Agent connection rows; the runner protocol floor (426 for old runners). |
 | `service/core.py` | `apply_change()`, `Actor`, the write guard, `BOOKKEEPING`, `event_payload()`. |
 | `service/bus.py` | In-process pub/sub the stream and engines wake on. |
 | `service/errors.py` | `NotFound`/`Conflict`/`Invalid`/`Forbidden`/`Gone`/`Unavailable` → 404/409/422/403/410/503. |
-| `service/accounts.py`, `sessions.py`, `collaboration.py`, `connections.py`, `oauth.py` | Accounts and tokens; guest-session expiry notices; invitations and cookie sign-in; agent pairing; OAuth 2.1 PKCE client registration, consent and code exchange for remote MCP. |
+| `service/accounts.py`, `sessions.py`, `collaboration.py`, `connections.py`, `human_auth.py`, `oauth.py`, `oauth_server.py` | Accounts, expiring tokens, human browser sessions, bootstrap guard and owner recovery; guest-session expiry notices; unified member/guest invitations and cookie sign-in; agent pairing; Argon2id passwords, magic links and OIDC sign-in; OAuth 2.1 PKCE client registration, consent and code exchange for remote MCP and OAuth server primitives. |
 | `service/access.py`, `permissions.py`, `audit.py` | Roles, shares, token limits and the two enforcing hooks; the writes behind them; the audit log ([`docs/permissions.md`](docs/permissions.md)). |
 | `service/agent_rules.py` | The agent deny-list: a fixed vocabulary of actions agent accounts may never do, whatever their token or role (`check`, `check_read`); people are never affected. Served at `GET`/`PUT /settings/agents`. |
 | `service/guests.py` | What a project's guests may do with the workspace's agents: guests reach only their project's agent, never a workspace agent, and do not see members-only chat. |
@@ -77,6 +78,7 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 | `service/aiadd.py` | [AI add](docs/core.md#ai-task-creation): access-scoped context, provider dispatch, local fallback, task creation and adoption into a repeat rule. |
 | `service/sections.py`, `lists.py`, `tags.py`, `views.py`, `favorites.py`, `colors.py` | Structure, project sections and their computed `next_step` (`GET /projects`), statuses (`move_item_to_status` decides `completed_at`), tags, saved views, favorites; the colour check for sections, statuses and tags. |
 | `service/items.py`, `item_cache.py`, `links.py`, `trash.py`, `export.py`, `search.py`, `revert.py` | Items and their views; the cached view JSON; dependencies and the derived blocked state; trash and purge; JSON/CSV export and the owner's whole-database backup copy; one search; revert from the log. |
+| `service/templates.py`, `importer.py`, `feeds.py` | Reusable task and list templates (`POST /templates/from-item/{id}`, `POST /templates/from-list/{id}`, `POST /templates/{id}/apply`); bounded CSV task import with preview/validation (`POST /lists/{id}/import/csv`); per-account revocable read-only RFC 5545 ICS calendar feeds (`/me/calendar-feed`, `/feeds/ics/{token}`). |
 | `service/comments.py`, `checklists.py`, `attachments.py`, `watchers.py`, `activity.py` | The task window's parts ([`docs/task-window.md`](docs/task-window.md)). |
 | `service/item_reads.py` | Comment dots: when each account last opened each item ([`docs/board.md`](docs/board.md)). |
 | `service/attention.py` | Notification loudness, quiet periods and question escalation ([`docs/notifications.md`](docs/notifications.md)). |
@@ -91,7 +93,7 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 | `service/health.py` | The health report. |
 | `service/updates.py` | Self-update checks (`stable` GitHub Releases or `main` branch, cached 20 min), periodic scheduler polling with live admin-only `updates.available` SSE broadcasts, and optional one-click updates through the host updater helper (`scripts/slate_updater.py`). |
 | `api/auth.py`, `api/schemas.py`, `api/uploads.py`, `api/longpoll.py` | `require(scope)` and the `Auth` aliases; the core request/response models and the text-field limits; the app-wide request body cap (`BodyLimit`), counted raw upload bodies, and `file_response`, the safe response every stored file is served with; the long-poll helpers. |
-| `api/*.py` (the rest) | One router per resource: accounts, connections, collaboration, permissions, sections, lists, items, comments, checklists, attachments, tags, today, views, favorites, inbox, chat, links, stats, batch, agents, checkin, work, automations, reminders, docs, doc_comments, data (export, backup, empty trash), health, search, settings (workspace inbox, AI settings, agent rules, finish review and updates); plus `events`, `recurrences` and `oauth`. |
+| `api/*.py` (the rest) | One router per resource: accounts, auth_human, oauth, connections, collaboration, permissions, sections, lists, items, comments, checklists, attachments, tags, today, views, favorites, inbox, chat, links, stats, batch, agents, checkin, work, automations, reminders, docs, doc_comments, templates, importer, feeds, data (export, backup, empty trash), health, search, settings (workspace inbox, AI settings, agent rules, finish review and updates); plus `events` and `recurrences`. |
 
 ## Schema notes
 

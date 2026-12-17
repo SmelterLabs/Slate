@@ -15,15 +15,20 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import logging
 import os
+import secrets
+from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from slate.settings import settings
 
+log = logging.getLogger(__name__)
 MIN_KEY_BYTES = 32
 _PREFIX = "v1:"
+SECRET_KEY_FILENAME = ".secret_key"
 
 
 class SecretKeyError(RuntimeError):
@@ -42,8 +47,43 @@ def _decode(value: str) -> bytes:
         return b""
 
 
+def ensure_secret_key() -> str | None:
+    """Return `SLATE_SECRET_KEY`, auto-generating and persisting one next to the SQLite file when
+    unset so first-run requires no manual key generation. In-memory databases stay unset."""
+    if settings.secret_key:
+        return settings.secret_key
+    if str(settings.database_path) == ":memory:":
+        return None
+    data_dir = Path(settings.database_path).parent
+    key_file = data_dir / SECRET_KEY_FILENAME
+    if key_file.is_file():
+        existing = key_file.read_text(encoding="utf-8").strip()
+        if len(_decode(existing)) >= MIN_KEY_BYTES:
+            settings.secret_key = existing
+            return existing
+    data_dir.mkdir(parents=True, exist_ok=True)
+    generated = secrets.token_hex(32)
+    tmp_file = data_dir / f"{SECRET_KEY_FILENAME}.tmp.{os.getpid()}"
+    try:
+        fd = os.open(tmp_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(generated + "\n")
+        os.replace(tmp_file, key_file)
+        if os.name != "nt":
+            os.chmod(key_file, 0o600)
+    except OSError:
+        if tmp_file.exists():
+            tmp_file.unlink(missing_ok=True)
+        raise
+    settings.secret_key = generated
+    log.info("Generated and persisted Slate secret key at %s", key_file)
+    return generated
+
+
 def require_key() -> bytes:
     """The 32-byte AES key, or `SecretKeyError` if SLATE_SECRET_KEY is unset or too short."""
+    if not settings.secret_key:
+        ensure_secret_key()
     raw = _decode(settings.secret_key or "")
     if len(raw) < MIN_KEY_BYTES:
         raise SecretKeyError(

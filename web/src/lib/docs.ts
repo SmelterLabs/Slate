@@ -86,6 +86,8 @@ export interface Doc extends DocSummary {
   outline: { level: number; text: string; line: number }[];
   /** `key: value` lines of a leading ```facts block (a record page); empty otherwise. */
   facts?: { key: string; value: string }[];
+  /** Open or recent agent turns on this doc (`GET /docs/{id}`), when supplied by the server. */
+  agent_turns?: import('./chat').AgentTurn[];
   tasks: import('./types').Item[];
   missing_tasks: string[];
   docs: DocRef[];
@@ -286,6 +288,11 @@ export function titleFrom(selection: string): string {
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
     .trim()
     .slice(0, 200);
+}
+
+/** Full selection text preserved as the task body on Create Task (normalized line endings). */
+export function taskBodyFromSelection(selection: string): string {
+  return selection.replace(/\r\n?/g, '\n').trim();
 }
 
 /** The page as a Markdown file: "# Title" then the body. */

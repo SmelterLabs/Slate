@@ -79,7 +79,7 @@
     <span class="bb-sep" aria-hidden="true"></span>
 
     <div class="bb-group">
-      <Dropdown title="Set status" cls="bb-btn" bind:open={open.status}>
+      <Dropdown float title="Set status" cls="bb-btn" bind:open={open.status}>
         {#snippet label()}<Icon name="status" size={14} /><span class="bb-text">Status</span>{/snippet}
         <div class="menu card-menu" role="menu">
           {#if list}
@@ -102,7 +102,7 @@
         </div>
       </Dropdown>
 
-      <Dropdown title="Set due date" cls="bb-btn" bind:open={open.due}>
+      <Dropdown float title="Set due date" cls="bb-btn" bind:open={open.due}>
         {#snippet label()}<Icon name="calendar" size={14} /><span class="bb-text">Due</span>{/snippet}
         <div class="menu card-menu" role="menu">
           <div class="menu-row chips">
@@ -132,7 +132,7 @@
         </div>
       </Dropdown>
 
-      <Dropdown title="Set priority" cls="bb-btn" bind:open={open.prio}>
+      <Dropdown float title="Set priority" cls="bb-btn" bind:open={open.prio}>
         {#snippet label()}<Icon name="flag" size={14} /><span class="bb-text">Priority</span>{/snippet}
         <div class="menu card-menu" role="menu">
           <div class="menu-row chips prio-row">
@@ -146,7 +146,7 @@
         </div>
       </Dropdown>
 
-      <Dropdown title="Tags" cls="bb-btn" bind:open={open.tags}>
+      <Dropdown float title="Tags" cls="bb-btn" bind:open={open.tags}>
         {#snippet label()}<Icon name="tag" size={14} /><span class="bb-text">Tags</span>{/snippet}
         <div class="menu card-menu" role="menu">
           <form
@@ -170,7 +170,7 @@
         </div>
       </Dropdown>
 
-      <Dropdown title="Assign" cls="bb-btn" bind:open={open.assign}>
+      <Dropdown float title="Assign" cls="bb-btn" bind:open={open.assign}>
         {#snippet label()}<Icon name="user" size={14} /><span class="bb-text">Assign</span>{/snippet}
         <div class="menu card-menu bb-scroll" role="menu">
           {#each people as a (a.id)}
@@ -182,7 +182,7 @@
         </div>
       </Dropdown>
 
-      <Dropdown title="Move to list" cls="bb-btn" bind:open={open.move}>
+      <Dropdown float title="Move to list" cls="bb-btn" bind:open={open.move}>
         {#snippet label()}<Icon name="folder" size={14} /><span class="bb-text">Move</span>{/snippet}
         <div class="menu card-menu" role="menu">
           <MovePicker current={sameList} onpick={move} />

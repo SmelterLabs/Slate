@@ -251,7 +251,11 @@ def test_a_person_pasting_an_answer(client, alex, todo, make_account):
     assert view["waiting_on_account_id"] is None
     _comment(client, alex, item["id"], "SLATE: review: Check the invite")  # nothing to change
     assert _view(client, alex, item["id"])["completed_at"] is None
-    _comment(client, alex, item["id"], "Agent3: invite sent\nSLATE: review")  # bare: done
+    # A bare review line pasted by a person never auto-completes or fakes an agent report.
+    _comment(client, alex, item["id"], "Agent3: invite sent\nSLATE: review")
+    assert _view(client, alex, item["id"])["completed_at"] is None
+    assert _view(client, alex, item["id"])["agent"] is None
+    _comment(client, alex, item["id"], "Agent3: all set\nSLATE: done")
     assert _view(client, alex, item["id"])["completed_at"] is not None
 
 

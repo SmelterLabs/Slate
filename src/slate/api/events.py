@@ -21,6 +21,7 @@ comes from the table or from the bus. The stream relies on that:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -233,10 +234,13 @@ def stream_auth(
         if scheme.lower() != "bearer" or not header_token:
             raise unauthorized("missing bearer token")
         plaintext = header_token.strip()
+        request.state.deprecated_query_token = False
     elif token:
         plaintext = token
+        request.state.deprecated_query_token = True
     else:
         plaintext = request.cookies.get("slate_session", "")
+        request.state.deprecated_query_token = False
     with db.SessionLocal() as session:
         principal = accounts.authenticate(
             session, plaintext, cookie=not authorization and not token
@@ -329,25 +333,77 @@ def _read_page(since: str, filters: Filters, gate: access.EventGate | None = Non
         return read_events(session, since, filters, REPLAY_PAGE)
 
 
+def _project_with_session(
+    session: Session, gate: access.EventGate, payload: dict[str, Any]
+) -> dict[str, Any] | None:
+    loaded = _gate_loaded.get(gate)
+    if (
+        loaded is None
+        or gate.needs_reload(payload)
+        or loaded[1] != _reach_mark()
+        or time.monotonic() - loaded[0] > GATE_TTL_SECONDS
+    ):
+        mark = _reach_mark()
+        gate.load(session)
+        _fresh(gate, mark)
+    elif _lapsed(session, gate):
+        gate.denied = True
+        return None
+    return gate.project(session, payload)
+
+
 def _gate_check(gate: access.EventGate, payload: dict[str, Any]) -> dict[str, Any] | None:
     """Before every live delivery, in the threadpool: recheck the token and the account (a
     revoked token is cut off at the next event), and recompute the caller's reach when it may
     have changed since the last computation or that is `GATE_TTL_SECONDS` old."""
     with db.SessionLocal() as session:
-        loaded = _gate_loaded.get(gate)
-        if (
-            loaded is None
-            or gate.needs_reload(payload)
-            or loaded[1] != _reach_mark()
-            or time.monotonic() - loaded[0] > GATE_TTL_SECONDS
-        ):
-            mark = _reach_mark()
-            gate.load(session)
-            _fresh(gate, mark)
-        elif _lapsed(session, gate):
-            gate.denied = True
-            return None
-        return gate.project(session, payload)
+        return _project_with_session(session, gate, payload)
+
+
+def _db_state(
+    check_cursor: str | None = None, gate: access.EventGate | None = None
+) -> tuple[str, str, bool, bool]:
+    """Read `(newest_id, generation, cursor_valid, lapsed)` from the durable SQLite event log."""
+    with db.SessionLocal() as session:
+        lapsed = _lapsed(session, gate) if gate is not None else False
+        first_id, newest_id = session.execute(select(func.min(Event.id), func.max(Event.id))).one()
+        generation = first_id or ""
+        newest = newest_id or ""
+        if check_cursor in (None, "", "0"):
+            valid = True
+        else:
+            valid = session.scalar(select(Event.id).where(Event.id == check_cursor)) is not None
+        return newest, generation, valid, lapsed
+
+
+def _read_live_batch(
+    since: str, gate: access.EventGate | None = None
+) -> tuple[list[dict[str, Any]], str, bool, bool]:
+    """Read durable events with `id > since` from SQLite after a bus wake or heartbeat tick.
+
+    Returns `(projected_payloads, next_cursor, has_more, cut_off)`.
+    """
+    with db.SessionLocal() as session:
+        rows = list(
+            session.scalars(
+                select(Event).where(Event.id > since).order_by(Event.id).limit(REPLAY_PAGE)
+            )
+        )
+        if not rows:
+            return [], since, False, False
+        raw_payloads = [event_payload(ev) for ev in rows]
+        next_cursor = rows[-1].id
+        has_more = len(rows) >= REPLAY_PAGE
+        if gate is None:
+            return raw_payloads, next_cursor, has_more, False
+        out: list[dict[str, Any]] = []
+        for raw in raw_payloads:
+            projected = _project_with_session(session, gate, raw)
+            if gate.denied or gate.narrowed:
+                return [], next_cursor, False, True
+            if projected is not None:
+                out.append(projected)
+        return out, next_cursor, has_more, False
 
 
 def _newest_id() -> str:
@@ -377,10 +433,17 @@ async def _replay(
 
 
 async def _stream(
-    since: str | None, filters: Filters, gate: access.EventGate | None = None
+    since: str | None,
+    filters: Filters,
+    gate: access.EventGate | None = None,
+    *,
+    generation: str | None = None,
+    controls: bool = False,
 ) -> AsyncIterator[ServerSentEvent]:
     async with streaming(gate):
-        async for message in _stream_events(since, filters, gate):
+        async for message in _stream_events(
+            since, filters, gate, generation=generation, controls=controls
+        ):
             yield message
 
 
@@ -402,7 +465,24 @@ async def streaming(gate: access.EventGate | None) -> AsyncIterator[None]:
                 del _open_streams[token_id]
 
 
-READY = None  # what `payloads` yields once the replay is over and delivery goes live
+@dataclass(frozen=True)
+class Ready:
+    """Client-visible control frame emitted once subscribed and caught up."""
+
+    cursor: str
+    generation: str
+    reset: bool = False
+
+
+@dataclass(frozen=True)
+class Heartbeat:
+    """Client-visible liveness frame emitted every `PING_SECONDS`."""
+
+    cursor: str
+    generation: str
+
+
+StreamItem = dict[str, Any] | Ready | Heartbeat
 
 
 async def payloads(
@@ -411,51 +491,166 @@ async def payloads(
     gate: access.EventGate | None = None,
     *,
     live: bool = False,
-) -> AsyncIterator[dict[str, Any] | None]:
+    expected_generation: str | None = None,
+) -> AsyncIterator[StreamItem]:
     """Every event after `since` that the caller may see, in id order: the replay from the
-    table, then `READY`, then live ones from the bus. Shared by `/events/stream` and the
-    agent stream (`/checkin/stream`). `live` adds the id-less messages that are not events
-    (`item.activity`): they pass the same gate and filters, and never move the cursor."""
+    SQLite `events` table, then `Ready`, then durable live rows woken by the bus (or caught on
+    periodic `Heartbeat` checks). Shared by `/events/stream` and `/checkin/stream`. `live` adds
+    the id-less transient messages (`item.activity`, `updates.available`): they pass the same
+    gate and filters, and never move the cursor."""
     async with bus.subscribe(live=live) as sub:
         if since is None:
-            cursor = await run_in_threadpool(_newest_id)
+            cursor, generation, _, lapsed = await run_in_threadpool(_db_state, None, gate)
+            if lapsed:
+                return
+            yield Ready(cursor=cursor, generation=generation, reset=False)
         else:
-            cursor = since
-            async for payload in _replay(cursor, filters, gate):
-                cursor = payload["id"]
-                yield payload
-        yield READY
-
-        async for message in sub:
-            if sub.dropped:
-                sub.dropped = 0
+            newest, generation, valid, lapsed = await run_in_threadpool(_db_state, since, gate)
+            if lapsed:
+                return
+            if expected_generation and expected_generation != generation:
+                valid = False
+            if not valid:
+                cursor = newest
+                yield Ready(cursor=cursor, generation=generation, reset=True)
+            else:
+                cursor = since
                 async for payload in _replay(cursor, filters, gate):
+                    if gate is not None and gate.denied:
+                        return
                     cursor = payload["id"]
                     yield payload
-            if message.get("id") is not None:
-                if message["id"] <= cursor:
+                if newest > cursor:
+                    cursor = newest
+                yield Ready(cursor=cursor, generation=generation, reset=False)
+
+        while True:
+            try:
+                first = await asyncio.wait_for(sub.get(), timeout=PING_SECONDS)
+            except TimeoutError:
+                first = None
+
+            if first is None:
+                newest, current_gen, valid, lapsed = await run_in_threadpool(
+                    _db_state, cursor if cursor else None, gate
+                )
+                if lapsed:
+                    return
+                if (generation and current_gen != generation) or (cursor and not valid):
+                    generation = current_gen
+                    cursor = newest
+                    yield Ready(cursor=cursor, generation=generation, reset=True)
                     continue
-                cursor = message["id"]
-            if gate is not None:
-                projected = await run_in_threadpool(_gate_check, gate, message)
-                if gate.denied or gate.narrowed:
-                    return  # reconnect reauthenticates and clears revoked UI caches
-                if projected is None:
-                    continue
-                message = projected  # never mutate the bus payload shared by other viewers
-            if filters.matches(message):
-                yield message
+                if current_gen and not generation:
+                    generation = current_gen
+                while newest > cursor:
+                    batch, cursor, has_more, cut_off = await run_in_threadpool(
+                        _read_live_batch, cursor, gate
+                    )
+                    if cut_off:
+                        return
+                    for msg in batch:
+                        if filters.matches(msg):
+                            yield msg
+                    if not has_more:
+                        break
+                yield Heartbeat(cursor=cursor, generation=generation)
+                continue
+
+            woken = [first, *sub.take_ready()]
+            check_durable = bool(sub.dropped)
+            sub.dropped = 0
+            transient: list[dict[str, Any]] = []
+            for m in woken:
+                if m.get("_wake") or m.get("id") is not None:
+                    check_durable = True
+                elif live and m.get("type"):
+                    transient.append(m)
+
+            if check_durable:
+                saw_any = False
+                while True:
+                    batch, next_cursor, has_more, cut_off = await run_in_threadpool(
+                        _read_live_batch, cursor, gate
+                    )
+                    if cut_off:
+                        return
+                    if next_cursor != cursor:
+                        saw_any = True
+                        cursor = next_cursor
+                    for msg in batch:
+                        if filters.matches(msg):
+                            yield msg
+                    if not has_more:
+                        break
+                if not saw_any:
+                    newest, current_gen, valid, lapsed = await run_in_threadpool(
+                        _db_state, cursor if cursor else None, gate
+                    )
+                    if lapsed:
+                        return
+                    if (generation and current_gen != generation) or (cursor and not valid):
+                        generation = current_gen
+                        cursor = newest
+                        yield Ready(cursor=cursor, generation=generation, reset=True)
+                        continue
+                elif not generation:
+                    _, current_gen, _, _ = await run_in_threadpool(_db_state, None, None)
+                    if current_gen:
+                        generation = current_gen
+
+            for m in transient:
+                if gate is not None:
+                    projected = await run_in_threadpool(_gate_check, gate, m)
+                    if gate.denied or gate.narrowed:
+                        return
+                    if projected is None:
+                        continue
+                    m = projected
+                if filters.matches(m):
+                    yield m
+
+
+def _control_sse(
+    event_name: str, data: dict[str, Any], *, retry: int | None = None
+) -> ServerSentEvent:
+    return ServerSentEvent(
+        event=event_name,
+        data=json.dumps(data, separators=(",", ":")),
+        retry=retry,
+    )
 
 
 async def _stream_events(
-    since: str | None, filters: Filters, gate: access.EventGate | None = None
+    since: str | None,
+    filters: Filters,
+    gate: access.EventGate | None = None,
+    *,
+    generation: str | None = None,
+    controls: bool = False,
 ) -> AsyncIterator[ServerSentEvent]:
     """Replay uses current read filters; live delivery checks credentials and current reach."""
-    async for payload in payloads(since, filters, gate, live=True):
-        if payload is READY:
-            yield ServerSentEvent(comment="ready", retry=RETRY_MS)
+    emit_controls = controls or (generation is not None)
+    async for item in payloads(since, filters, gate, live=True, expected_generation=generation):
+        if isinstance(item, Ready):
+            if emit_controls:
+                yield _control_sse(
+                    "ready",
+                    {"cursor": item.cursor, "generation": item.generation, "reset": item.reset},
+                    retry=RETRY_MS,
+                )
+            else:
+                yield ServerSentEvent(comment="ready", retry=RETRY_MS)
+        elif isinstance(item, Heartbeat):
+            if emit_controls:
+                yield _control_sse(
+                    "heartbeat",
+                    {"cursor": item.cursor, "generation": item.generation},
+                )
+            else:
+                yield ServerSentEvent(comment="heartbeat")
         else:
-            yield _sse(payload)
+            yield _sse(item)
 
 
 def _actor_id(actor: str | None) -> str | None:
@@ -469,8 +664,24 @@ def _actor_id(actor: str | None) -> str | None:
     responses={200: {"content": {"text/event-stream": {}}, "description": "SSE stream"}},
 )
 async def stream_events(
+    request: Request,
     gate: Annotated[access.EventGate, Depends(stream_auth)],
     since: Cursor = None,
+    generation: Annotated[
+        str | None,
+        Query(
+            pattern=CURSOR_PATTERN,
+            description="Expected database generation id from a previous ready/heartbeat event.",
+        ),
+    ] = None,
+    controls: Annotated[
+        bool,
+        Query(
+            description="Emit client-visible ready and heartbeat SSE control events carrying "
+            "{cursor, generation}. Automatically enabled when generation is supplied; older "
+            "clients that omit both receive bare : ready and : heartbeat SSE comments.",
+        ),
+    ] = False,
     type: Types = None,
     item_id: ItemId = None,
     actor: Actor = None,
@@ -478,15 +689,34 @@ async def stream_events(
 ) -> EventSourceResponse:
     """Live events as SSE (`id` = event id, `event` = type, `data` = payload JSON).
 
+    Cookie-backed browser sessions authenticate automatically without `?token=`.
     Catch-up: `Last-Event-ID` (sent by EventSource on reconnect) or `since` replays every
-    event after that id first. A `: ready` comment marks the switch to live delivery. One
-    token holds at most 10 open streams (429 beyond that).
+    event after that id first. With `controls=true` (or `generation`), client-visible `ready` and
+    periodic `heartbeat` events carry `{cursor, generation}` (and `reset: true` on `ready` when a
+    cursor is stale or the database generation changed); without either, control frames are sent
+    as `: ready` and `: heartbeat` SSE comments so older event-only clients see only event data.
+    One token holds at most 10 open streams (429 beyond that).
     """
     actor_id = await run_in_threadpool(_actor_id, actor) if actor else None
+    headers = (
+        {
+            "Deprecation": "true",
+            "Warning": '299 - "Query ?token= is deprecated; use cookie or header"',
+        }
+        if getattr(request.state, "deprecated_query_token", False)
+        else None
+    )
     return EventSourceResponse(
-        _stream(last_event_id or since, Filters.parse(type, item_id, actor_id), gate),
-        ping=PING_SECONDS,
+        _stream(
+            last_event_id or since,
+            Filters.parse(type, item_id, actor_id),
+            gate,
+            generation=generation,
+            controls=controls or (generation is not None),
+        ),
+        ping=0,
         send_timeout=30,
+        headers=headers,
     )
 
 

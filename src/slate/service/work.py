@@ -61,6 +61,8 @@ import hashlib
 import json
 import logging
 import secrets
+from collections import defaultdict
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -863,6 +865,7 @@ def take(
     now: datetime | None = None,
     new_turn: bool = True,
     run_id: str | None = None,
+    claim_id: str | None = None,
 ) -> WorkLease:
     """Claim one item for `actor` with a lease (409 `Conflict` if another account holds it)."""
     seconds = lease_seconds(lease)
@@ -938,6 +941,7 @@ def take(
                     "run_digest": _digest(row.run_id),
                     "asked_only": asked,
                     **({"poke": poke} if poke else {}),
+                    **({"claim_id": claim_id} if claim_id else {}),
                 },
             )
     if new_turn:
@@ -952,6 +956,44 @@ def context(session: Session, item_id: str) -> list[dict[str, Any]]:
     return activity.activity(session, item_id, limit=CONTEXT_ENTRIES)
 
 
+def _claimed_task_by_id(
+    session: Session,
+    actor: Actor,
+    claim_id: str,
+    item_id: str | None,
+    seconds: int,
+    now: datetime,
+) -> dict[str, Any] | None:
+    """Return the active task grant already recorded for `claim_id`, renewing its lease."""
+    ev = session.scalar(
+        select(Event)
+        .where(
+            Event.type == "item.work_started",
+            Event.actor_id == actor.account_id,
+            Event.after_json["claim_id"].as_string() == claim_id,
+        )
+        .order_by(Event.id.desc())
+        .limit(1)
+    )
+    if ev is None or not ev.item_id or (item_id and ev.item_id != item_id):
+        return None
+    with apply_change(session, actor):
+        row = session.get(WorkLease, ev.item_id, populate_existing=True)
+        if (
+            row is None
+            or row.account_id != actor.account_id
+            or not row.run_id
+            or lease_state(row, now) != "working"
+        ):
+            return None
+        if (ev.after_json or {}).get("run_digest") != _digest(row.run_id):
+            return None
+        item = get_item(session, ev.item_id)
+        access.check_object(session, item)
+        row.until = now + timedelta(seconds=seconds)
+    return _taken(session, get_item(session, ev.item_id), row, True)
+
+
 def next_task(
     session: Session,
     actor: Actor,
@@ -963,6 +1005,7 @@ def next_task(
     tag: str | None = None,
     resume: bool = True,
     run_id: str | None = None,
+    claim_id: str | None = None,
     note: str | None = None,
     item_id: str | None = None,
     now: datetime | None = None,
@@ -985,6 +1028,10 @@ def next_task(
             raise Invalid("run_id resume requires resume=true and item_id")
         row = heartbeat(session, actor, item_id, lease=seconds, run_id=run_id, now=now)
         return _taken(session, get_item(session, item_id), row, True)
+    if claim_id:
+        existing = _claimed_task_by_id(session, actor, claim_id, item_id, seconds, now)
+        if existing is not None:
+            return existing
     tried: set[str] = set()
     for _ in range(TRIES):
         q = eligible(session, me, now=now, **scope)
@@ -996,7 +1043,9 @@ def next_task(
         tried.add(item.id)
         why = _why(session, item, me)
         try:
-            row = take(session, actor, item.id, lease=seconds, note=note, now=now)
+            row = take(
+                session, actor, item.id, lease=seconds, note=note, now=now, claim_id=claim_id
+            )
         except Conflict:
             continue  # another agent took it between the read and the lock: try the next one
         return _taken(session, item, row, False, why)
@@ -1079,6 +1128,7 @@ def _receipt(
             Event.type == type_,
             Event.actor_id == actor.account_id,
             Event.after_json["run_digest"].as_string() == _digest(run_id),
+            Event.after_json["request_digest"].as_string().is_not(None),
         )
         .order_by(Event.id.desc())
         .limit(1)
@@ -1108,7 +1158,7 @@ def _holding(
         or row.account_id != actor.account_id
         or lease_state(row, now) == "expired"
     ):
-        raise Conflict("current run_id proof required; execution lease lost or expired")
+        raise Conflict("current run_id proof required; connection lost or run ended")
     access.check_object(session, item)
     ended = _ended(session, item, row)
     if (
@@ -1521,6 +1571,119 @@ def last_failure(session: Session, account_id: str, item_id: str) -> str | None:
     return str(after.get("note") or "").strip() or None
 
 
+def retry_info(session: Session, items: Sequence[Item]) -> dict[str, dict[str, Any]]:
+    """Batched retry telemetry for items in `AgentState.failed`: consecutive attempt count,
+    full last error, next scheduled retry timestamp, and whether automatic retries are paused."""
+    failed = [i for i in items if i.agent_state == AgentState.failed and i.agent_state_by]
+    if not failed:
+        return {}
+    failed_ids = [i.id for i in failed]
+    by_item: dict[str, list[Event]] = defaultdict(list)
+    for ev in session.scalars(
+        select(Event)
+        .where(
+            Event.item_id.in_(failed_ids),
+            Event.type.in_(
+                (
+                    "item.work_finished",
+                    "item.run_requested",
+                    "item.retries_paused",
+                    "item.retries_resumed",
+                )
+            ),
+        )
+        .order_by(Event.id.desc())
+    ):
+        if ev.item_id:
+            by_item[ev.item_id].append(ev)
+    out: dict[str, dict[str, Any]] = {}
+    for item in failed:
+        events = by_item.get(item.id, ())
+        paused: bool | None = None
+        attempts: int | None = None
+        last_error: str | None = None
+        for ev in events:
+            after = ev.after_json if isinstance(ev.after_json, dict) else {}
+            if paused is None:
+                if ev.type == "item.retries_paused":
+                    paused = True
+                elif ev.type == "item.retries_resumed" or (
+                    ev.type == "item.run_requested" and after.get("reason") == "now"
+                ):
+                    paused = False
+            if (
+                attempts is None
+                and ev.type == "item.work_finished"
+                and ev.actor_id == item.agent_state_by
+            ):
+                if after.get("outcome") == "failed":
+                    raw = after.get("failures")
+                    attempts = raw if isinstance(raw, int) and raw >= 1 else 1
+                    err = str(after.get("note") or "").strip()
+                    if err:
+                        last_error = err
+                else:
+                    attempts = 0
+                    if paused is None:
+                        paused = False
+            if paused is not None and attempts is not None:
+                break
+        count = attempts or 0
+        is_paused = bool(paused)
+        next_retry_at: datetime | None = None
+        if (
+            not is_paused
+            and count >= 1
+            and item.archived_at is None
+            and item.completed_at is None
+            and item.parked_until is None
+            and item.agent_state_at is not None
+            and (item.run_requested_at is None or item.run_requested_at < item.agent_state_at)
+        ):
+            wait = RETRY_AFTER[count - 1] if count <= len(RETRY_AFTER) else SLOW_RETRY
+            next_retry_at = item.agent_state_at + wait
+        out[item.id] = {
+            "attempts": count,
+            "last_error": last_error or item.agent_note,
+            "next_retry_at": next_retry_at,
+            "retries_paused": is_paused,
+        }
+    return out
+
+
+def set_retries(session: Session, actor: Actor, item_id: str, *, paused: bool) -> Item:
+    """Pause or resume automatic retries on an item whose last agent run failed."""
+    item = get_item(session, item_id)
+    access.check_object(session, item)
+    if item.agent_state != AgentState.failed or not item.agent_state_by:
+        raise Conflict("this item has no failed agent run")
+    guests.refuse(session, actor.account_id, session.get(Account, item.agent_state_by))
+    current = retry_info(session, [item]).get(item.id)
+    if bool(current and current["retries_paused"]) == paused:
+        return item
+    with apply_change(session, actor) as cx:
+        session.refresh(item)
+        access.check_object(session, item)
+        if item.agent_state != AgentState.failed or not item.agent_state_by:
+            raise Conflict("this item has no failed agent run")
+        if (
+            paused
+            and item.run_requested_at is not None
+            and (item.agent_state_at is None or item.run_requested_at >= item.agent_state_at)
+        ):
+            item.run_requested_at = None
+        cx.record(
+            "item.retries_paused" if paused else "item.retries_resumed",
+            item_id=item.id,
+            field="agent_state",
+            before={"paused": not paused},
+            after={"paused": paused, "agent_id": item.agent_state_by},
+            covers=[item],
+        )
+    session.refresh(item)
+    return item
+
+
 def _failures(session: Session, account_id: str, item: Item) -> int:
     """The account's consecutive `failed` finishes on the item: back to its last other finish,
     or to the last Run now a person pressed (which starts the count over)."""
@@ -1703,7 +1866,9 @@ def request_run(
             raise Invalid("reference lists are not offered as work")
         _refuse_if_working(session, item, now)
         if session.get(WorkLease, item.id) is not None:
-            raise Conflict("execution state is unknown; reconcile the current run before retrying")
+            raise Conflict(
+                "Connection lost — outcome unknown. Confirm stopped before running again."
+            )
         cx.set(item, "parked_until", None, "item.updated")
         cx.set(item, "parked_note", None, "item.updated")
         before = item.run_requested_at
@@ -1779,6 +1944,39 @@ def held_by(session: Session, account_id: str) -> list[dict[str, Any]]:
     return [{**lease_view(r), "run_id": None} for r in rows]
 
 
+def attempts_by(
+    session: Session, account_id: str, *, now: datetime | None = None
+) -> list[dict[str, Any]]:
+    """Every active or quarantined attempt held by `account_id` across tasks, chat turns and
+    doc turns. Carries `run_digest` (never `run_id`) so a runner can sweep settled attempts."""
+    from slate.service import turns  # noqa: PLC0415
+
+    now = now or utcnow()
+    out: list[dict[str, Any]] = []
+    for row in session.scalars(
+        select(WorkLease).where(WorkLease.account_id == account_id).order_by(WorkLease.until)
+    ):
+        st = lease_state(row, now)
+        out.append(
+            {
+                "kind": "task",
+                "key": row.item_id,
+                "state": st,
+                "run_digest": _digest(row.run_id) if row.run_id else None,
+                "item_id": row.item_id,
+                "channel": None,
+                "doc_id": None,
+                "thread_id": None,
+                "claimed_at": row.claimed_at,
+                "until": row.until,
+                "reconciliation_required": st == "expired",
+            }
+        )
+    out.extend(turns.held_by("chat", session, account_id, now=now))
+    out.extend(turns.held_by("doc", session, account_id, now=now))
+    return out
+
+
 def expire_leases(session: Session, now: datetime) -> int:
     """Scheduler hook: quarantine every lease that ran out. Elapsed time does not prove the
     remote run stopped, so the task stays held and its assignees are unchanged; a `working`
@@ -1826,7 +2024,7 @@ def _expire_lease(session: Session, actor: Actor, row: WorkLease, now: datetime)
             if item.agent_state == AgentState.working and item.agent_state_by == row.account_id:
                 item.agent_state = AgentState.blocked
                 item.agent_note = (
-                    "Execution lease expired; confirm the runtime stopped before retrying"
+                    "Connection lost — outcome unknown. Confirm stopped before running again."
                 )
                 item.agent_state_at = now
             cx.record(
@@ -1892,19 +2090,21 @@ def _settle_ended(session: Session, cx: Any, item: Item, row: WorkLease, why: st
 def reconcile(
     session: Session, actor: Actor, item_id: str, *, run_id: str, state: str, evidence: str
 ) -> dict[str, Any]:
-    """Attest that the remote execution is terminal; unlock, but do not complete the task.
+    """Attest that the remote execution is terminal (`stopped` or `completed`: unlock, without
+    completing the task), or put a live run straight into reconciliation hold (`unknown`) when a
+    local stop could not verify remote termination.
 
-    Runtime adapters must supply actual cancellation/status evidence, not local process exit.
-    An owner can use a retained run proof to reconcile a revoked account's attempt.
+    Adapters must supply actual cancellation/status evidence, not local process exit. An owner
+    can use a retained run proof to reconcile a revoked account's attempt.
     """
-    if state not in ("stopped", "completed") or not evidence.strip():
-        raise Invalid("terminal runtime state and evidence are required")
+    if state not in ("stopped", "completed", "unknown") or not evidence.strip():
+        raise Invalid("state ('stopped', 'completed' or 'unknown') and evidence are required")
     payload = dict(item_id=item_id, state=state, evidence=evidence, reconcile=True)
     reconciled_now = False
     with apply_change(session, actor) as cx:
         item = get_item(session, item_id)
         access.check_object(session, item)
-        if _receipt(session, actor, "item.work_finished", run_id, payload):
+        if state != "unknown" and _receipt(session, actor, "item.work_finished", run_id, payload):
             return {"reconciled": True}
         row = session.get(WorkLease, item_id, populate_existing=True)
         account = session.get(Account, actor.account_id)
@@ -1915,12 +2115,44 @@ def reconcile(
             or (
                 row.account_id != actor.account_id
                 and (
-                    account.role not in (Role.owner, Role.admin)
+                    account is None
+                    or account.role not in (Role.owner, Role.admin)
                     or account.kind != AccountKind.person
                 )
             )
         ):
             raise Conflict("current run proof required for reconciliation")
+        if state == "unknown":
+            now = utcnow()
+            before = reports.flag_of(item)
+            row.quarantined = True
+            stop_ev = _stop_of(session, row.account_id, item.id)
+            note = (
+                "Stop requested — outcome unknown. Confirm stopped before running again."
+                if stop_ev is not None
+                else "Connection lost — outcome unknown. Confirm stopped before running again."
+            )
+            if item.agent_state_by in (None, row.account_id):
+                item.agent_state = AgentState.blocked
+                item.agent_state_by = row.account_id
+                item.agent_note = note
+                item.agent_state_at = now
+            cx.record(
+                "item.reported",
+                item_id=item.id,
+                field="agent_state",
+                before=before,
+                after={
+                    **(reports.flag_of(item) or {}),
+                    "reason": "outcome_unknown",
+                    "reconciliation_required": True,
+                    "evidence": evidence,
+                    "run_digest": _digest(run_id),
+                },
+                covers=[item],
+            )
+            liveactivity.live.clear(item_id)
+            return {"reconciled": False, "reconciliation_required": True}
         if item.agent_state_by == row.account_id:
             for field in reports.FLAG_FIELDS:
                 setattr(item, field, None)
@@ -1947,6 +2179,97 @@ def reconcile(
     return {"reconciled": True}
 
 
+def retain_late_result(
+    session: Session,
+    actor: Actor,
+    item_id: str,
+    *,
+    run_id: str,
+    outcome: str,
+    reply: str | None = None,
+    note: str | None = None,
+    status: str | None = None,
+    url: str | None = None,
+    question: str | None = None,
+    options: list[str] | None = None,
+    questions: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Durably retain a late valid result for review after its lease expired or was superseded
+    (409 on `/work/{id}/finish`), without mutating the card's status, assignees or active lease."""
+    if outcome not in OUTCOMES:
+        raise Invalid(f"outcome must be one of {', '.join(OUTCOMES)}")
+    if not (run_id or "").strip():
+        raise Invalid("run_id is required")
+    ask = reports.check_ask(question, options, questions) if (question or questions) else None
+    reply_clean = (reply or "").strip() or None
+    note_clean = (note or "").strip() or None
+    status_clean = reports.standing_line(status or "")
+    url_clean = reports.check_url(url)
+    digest = _digest(run_id)
+    payload = {
+        "item_id": item_id,
+        "outcome": outcome,
+        "reply": reply_clean,
+        "note": note_clean,
+        "status": status_clean,
+        "url": url_clean,
+        "questions": ask["questions"] if ask else None,
+    }
+    with apply_change(session, actor) as cx:
+        item = get_item(session, item_id)
+        access.check_object(session, item)
+        receipt = _receipt(session, actor, "item.late_result_retained", run_id, payload)
+        if receipt is not None:
+            return {"retained": True, "comment_id": receipt.get("comment_id")}
+        started = session.scalar(
+            select(Event.id)
+            .where(
+                Event.item_id == item.id,
+                Event.type == "item.work_started",
+                Event.actor_id == actor.account_id,
+                Event.after_json["run_digest"].as_string() == digest,
+            )
+            .limit(1)
+        )
+        if started is None:
+            raise Conflict("run proof does not match any run started on this item")
+        parts: list[str] = [f"**Late result retained for review** (outcome: `{outcome}`):"]
+        if status_clean:
+            parts.append(f"**Summary:** {status_clean}")
+        if reply_clean:
+            parts.append(reply_clean)
+        elif note_clean and outcome != "failed":
+            parts.append(note_clean)
+        if ask:
+            qs = "\n".join(f"{idx}. {q['question']}" for idx, q in enumerate(ask["questions"], 1))
+            parts.append(f"**Questions:**\n{qs}")
+        if url_clean:
+            parts.append(f"**Link:** {url_clean}")
+        posted = None
+        has_substance = bool(
+            reply_clean or status_clean or ask or (note_clean and outcome != "failed")
+        )
+        if has_substance and item.archived_at is None:
+            parts.append("*(Retained from an earlier run — review before applying.)*")
+            posted = comments.add_comment(session, actor, item.id, body_md="\n\n".join(parts))
+        cx.record(
+            "item.late_result_retained",
+            item_id=item.id,
+            after={
+                "outcome": outcome,
+                "run_digest": digest,
+                "request_digest": _digest(payload),
+                **({"status": status_clean} if status_clean else {}),
+                **({"reply": reply_clean} if reply_clean else {}),
+                **({"note": note_clean} if note_clean else {}),
+                **({"url": url_clean} if url_clean else {}),
+                **({"questions": ask["questions"]} if ask else {}),
+                **({"comment_id": posted.id} if posted is not None else {}),
+            },
+        )
+    return {"retained": True, "comment_id": posted.id if posted is not None else None}
+
+
 def _person_clears_expired(
     session: Session, cx: Any, actor: Actor, item: Item, row: WorkLease
 ) -> bool:
@@ -1962,6 +2285,7 @@ def _person_clears_expired(
     account = session.get(Account, actor.account_id)
     if account is None or account.kind != AccountKind.person:
         return False
+    guests.refuse(session, actor.account_id, session.get(Account, row.account_id))
     access.check_object(session, item)
     cx.record(
         "item.work_finished",

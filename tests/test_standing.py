@@ -197,14 +197,31 @@ def test_move_is_nobody_on_an_open_card_with_no_assignee_or_wait(client, alex, t
 # --- review needs something to check ------------------------------------------------------------
 
 
-def test_review_without_a_status_is_refused(client, alex, todo, make_account):
+def test_review_without_a_status_stays_in_review_and_requests_clarification(
+    client, alex, todo, make_account
+):
+    from slate.service.reports import CLARIFICATION_STANDING
+
     _, ch = make_account("agent")
     item = _taken(client, alex, ch, todo)
     r = _finish(client, ch, item["id"], outcome="review", reply="All done, have a look")
-    assert r.status_code == 422
-    assert "done" in r.json()["detail"] and "check" in r.json()["detail"]
-    r = client.post(f"{API}/items/{item['id']}/report", json={"state": "review"}, headers=ch)
-    assert r.status_code == 422
+    assert r.status_code == 200, r.text
+    view = _view(client, alex, item["id"])
+    assert view["completed_at"] is None
+    assert view["agent"]["state"] == "review"
+    assert view["standing"]["line"] == CLARIFICATION_STANDING
+    reported = _events(client, alex, item["id"], "item.reported")[-1]["after"]
+    assert reported["clarification_requested"] is True
+    brief = client.get(f"{API}/items/{item['id']}/brief", headers=alex).json()["text"]
+    assert "clarify in one line" in brief
+
+    other = _item(client, alex, todo["id"], title="Direct report", assignees=["agent"])
+    r = client.post(f"{API}/items/{other['id']}/report", json={"state": "review"}, headers=ch)
+    assert r.status_code == 200, r.text
+    other_view = r.json()
+    assert other_view["completed_at"] is None
+    assert other_view["agent"]["state"] == "review"
+    assert other_view["standing"]["line"] == CLARIFICATION_STANDING
 
 
 def test_closing_lines_carry_the_status():
@@ -217,9 +234,11 @@ def test_closing_lines_carry_the_status():
     assert ask.questions == [{"question": "Start?", "options": ["Yes", "No"]}]
 
 
-def test_a_bare_review_line_is_done_and_a_review_line_with_text_is_review(
+def test_a_bare_review_line_stays_in_review_and_a_review_line_with_text_sets_standing(
     client, alex, todo, make_account
 ):
+    from slate.service.reports import CLARIFICATION_STANDING
+
     _, ch = make_account("agent")
     item = _item(client, alex, todo["id"], assignees=["agent"])
     client.post(
@@ -227,7 +246,11 @@ def test_a_bare_review_line_is_done_and_a_review_line_with_text_is_review(
         json={"body_md": "Finished.\nSLATE: review"},
         headers=ch,
     )
-    assert _view(client, alex, item["id"])["status"]["kind"] == "done"
+    bare_view = _view(client, alex, item["id"])
+    assert bare_view["completed_at"] is None
+    assert bare_view["status"]["kind"] != "done"
+    assert bare_view["agent"]["state"] == "review"
+    assert bare_view["standing"]["line"] == CLARIFICATION_STANDING
     other = _item(client, alex, todo["id"], title="Draft", assignees=["agent"])
     client.post(
         f"{API}/items/{other['id']}/comments",

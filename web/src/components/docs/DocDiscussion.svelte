@@ -10,6 +10,7 @@
   // type in the box at the bottom for discussion.
   import { tick } from 'svelte';
   import { highlightMentions, stamp } from '../../lib/activity';
+  import { turnsIn } from '../../lib/chat';
   import { anchorLabel, docEventLine, feedRows, threadsOf, type Anchor, type DocComment, type Thread } from '../../lib/docs';
   import { docs } from '../../lib/docs.svelte';
   import { DRAFT_MAX_CHARS, draftKey, readDraft } from '../../lib/drafts';
@@ -19,6 +20,7 @@
   import { isSendKey, MentionPicker } from '../../lib/mentions.svelte';
   import { board } from '../../lib/store.svelte';
   import type { Account } from '../../lib/types';
+  import AgentTurnStatus from '../AgentTurnStatus.svelte';
   import Avatars from '../Avatars.svelte';
   import Icon from '../Icon.svelte';
 
@@ -39,6 +41,7 @@
   const openReview = $derived(review.filter((t) => !t.root.resolved_at));
   const shownReview = $derived(showResolved ? review : openReview);
   const rows = $derived(feedRows(discussion, docs.activity));
+  const docTurns = $derived(turnsIn(docs.turns[docId], null));
   const currentRev = $derived(isFile ? (viewedRevision ?? docs.current?.file?.revision_no ?? 0) : (docs.current?.version_no ?? 1));
 
   // A pending anchor (from a selection or a pin) opens the review tab with the form.
@@ -212,6 +215,12 @@
           {@render thread(r.thread, false)}
         {/if}
       {/each}
+      <AgentTurnStatus
+        turns={docTurns}
+        onclear={(t) => docs.clearTurn(docId, t.thread_id, t.agent_id)}
+        onretry={(t, who) => docs.retryTurn(docId, t.thread_id, who, t.state === 'expired')}
+        ondismiss={(t) => docs.dismissTurn(docId, t.thread_id, t.agent_id)}
+      />
     </div>
     <div class="dd-compose">
       {#if picker.open}
@@ -346,6 +355,12 @@
     {#each t.replies as r (r.id)}
       <div class="dd-reply">{@render comment(r, false)}</div>
     {/each}
+    <AgentTurnStatus
+      turns={turnsIn(docs.turns[docId], t.root.id)}
+      onclear={(turn) => docs.clearTurn(docId, turn.thread_id, turn.agent_id)}
+      onretry={(turn, who) => docs.retryTurn(docId, turn.thread_id, who, turn.state === 'expired')}
+      ondismiss={(turn) => docs.dismissTurn(docId, turn.thread_id, turn.agent_id)}
+    />
     <div class="dd-thread-tools">
       {#if replyTo === t.root.id}
         <!-- svelte-ignore a11y_autofocus -->

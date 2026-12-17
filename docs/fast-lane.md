@@ -12,11 +12,13 @@ README). The internals:
 - **`src/slate/fastlane.py`**, inside the request body and runner-protocol middleware: `Timing` (pure ASGI;
   `Server-Timing: app;dur=` on `/api/v1` and `/mcp`, last 1,000 samples per route template in
   memory, read by `GET /api/v1/stats` in `api/stats.py`), Starlette's GZip at level 1 (min 1 KB; SSE
-  is excluded by Starlette), and `Conditional`: every authenticated successful API `GET` gets
-  `X-Slate-Cursor` (max event id, read on the event loop through `engine.connect()` before the
-  route runs) and the reads matched by `CACHEABLE` get a weak `ETag` = hash(cursor, path, query,
-  Authorization). A matching `If-None-Match` with a verified active bearer token is a `304` before
-  the route runs; expired, revoked or disabled tokens fall through to `api.auth.require` for `401`. This is only
+  is excluded by Starlette), and `Conditional`: every authenticated successful API response (except
+  SSE streams) gets `X-Slate-Cursor` bound directly to the route's SQLite WAL read transaction
+  (`db.SNAPSHOT_STATE_KEY` in `Session` `after_begin`, or the committed event id on mutations), and
+  the `GET` reads matched by `CACHEABLE` get a weak `ETag` = hash(cursor, path, query,
+  Authorization) from that same snapshot cursor. A matching `If-None-Match` with a verified active
+  bearer token is a `304` before the route runs; expired, revoked or disabled tokens fall through
+  to `api.auth.require` for `401`. This is only
   correct because every visible change is an event (rule 3): **a new GET route whose answer depends
   on the clock or on bookkeeping rows (token `last_used_at`, notification receipts) must stay out of
   `CACHEABLE`**; a new event-backed read can join it. Item lists, item detail and check-in
@@ -76,8 +78,9 @@ Measured numbers and the story are in `docs/PERFORMANCE.md`. What a fresh agent 
   names it (blockers, `_near`/`_rev` index); **any other event type clears the whole cache**, so a
   new event type is safe by default and only needs classifying if it is hot. `begin()` returns a
   sequence token and clears the cache when the newest event id moved without passing through
-  `invalidate` (another process wrote, e.g. the CLI); `put()` refuses views built from a snapshot
-  older than an invalidation. Misses build in 2,000-item chunks, single-flight above 200 misses.
+  `invalidate` (another process wrote, e.g. the CLI); `put()` tags stored entries with `token` and
+  refuses views built from a snapshot older than an invalidation, and `get_many(..., max_seq=token)`
+  skips entries built at a newer sequence than the caller's own WAL snapshot. Misses build in 2,000-item chunks, single-flight above 200 misses.
   `app.lifespan` warms it in a background thread. `fields=` reads (`GET /items?fields=`,
   `/checkin?fields=`) use it too: `trim()` loads each cached view and keeps the wanted keys, about
   20x cheaper than rebuilding the view. Tests run with `item_cache.VERIFY = True`

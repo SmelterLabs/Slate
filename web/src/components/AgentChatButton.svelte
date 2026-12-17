@@ -30,7 +30,7 @@
   <Dropdown title={agents.unread ? `Chat with an agent, ${agents.unread} unread` : 'Chat with an agent'} cls="agent-chat {cls}" align="right" float bind:open>
     {#snippet label()}
       <span class="agent-chat-mark" aria-hidden="true"><Icon name="robot" size={19} /></span>
-      <span>Agents</span>
+      <span class="agent-chat-label">Agents</span>
       {#if agents.unread}<span class="agent-chat-badge" aria-hidden="true">{badge(agents.unread)}</span>{/if}
     {/snippet}
     <nav class="menu agent-chat-menu" aria-label="Agents to chat with">

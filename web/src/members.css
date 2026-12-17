@@ -266,34 +266,6 @@
   display: flex;
   flex-direction: column;
 }
-input.switch {
-  appearance: none;
-  width: 36px;
-  height: 20px;
-  border-radius: 999px;
-  background: var(--line-strong);
-  position: relative;
-  cursor: pointer;
-  transition: background 0.15s;
-  margin: 0;
-}
-input.switch::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #fff;
-  transition: transform 0.15s;
-}
-input.switch:checked {
-  background: var(--accent);
-}
-input.switch:checked::after {
-  transform: translateX(16px);
-}
 .share-add {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
@@ -594,8 +566,167 @@ input.switch:checked::after {
   margin: 10px 0 20px;
 }
 
+/* Run-grouped audit cards, reversibility chips & run-level revert preview */
+.rev-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  background: var(--chip);
+  color: var(--muted);
+}
+.rev-ok {
+  background: color-mix(in srgb, var(--success) 15%, transparent);
+  color: var(--done-ink);
+}
+.rev-ext {
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
+  color: var(--today-ink);
+}
+.rev-conflict {
+  background: color-mix(in srgb, var(--danger) 15%, transparent);
+  color: var(--danger-ink);
+}
+.audit-run-group {
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+.audit-run-group:first-child {
+  border-top: 0;
+}
+.audit-run-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--raised);
+}
+.audit-run-head > .avatar {
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  flex: none;
+}
+.audit-run-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.audit-run-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.audit-run-ref {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.audit-run-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.audit-run-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.audit-run-entries {
+  border-top: 1px solid var(--line);
+}
+.audit-revert-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 14px 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+.arp-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.arp-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.arp-warn {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--line));
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  color: var(--text);
+}
+.arp-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.arp-step {
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.arp-step-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.arp-step-summary {
+  font-size: var(--fs-sm);
+  color: var(--text);
+}
+.arp-step-diff code {
+  font-size: var(--fs-xs);
+}
+.arp-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 4px;
+}
+.arp-skip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.arp-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
 /* Narrow screens: same pieces, stacked. */
-@media (max-width: 700px) {
+@media (max-width: 760px) {
   .members-page .work-head .inline {
     flex-wrap: wrap;
   }

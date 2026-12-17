@@ -163,8 +163,72 @@ def world(client, alex):
         )
     )
     _ok(
+        client.post(
+            f"{API}/docs/{doc['id']}/files",
+            params={"filename": "diagram.txt"},
+            content=b"inline",
+            headers={**ah, "content-type": "text/plain"},
+        )
+    )
+    _ok(
         client.post(f"{API}/docs/{doc['id']}/comments", json={"body_md": "Page note"}, headers=alex)
     )
+    # A drawer with a file doc whose revisions were uploaded and compared with a workspace agent,
+    # plus a member page edited by the workspace agent and a review comment resolved by it.
+    drawer = _ok(
+        client.post(
+            f"{API}/lists",
+            json={"section_id": sec["id"], "name": "Files", "kind": "drawer"},
+            headers=alex,
+        )
+    )
+    shared_page = _ok(
+        client.post(
+            f"{API}/docs",
+            json={"list_id": drawer["id"], "title": "Shared spec", "body_md": "Initial by Alex"},
+            headers=alex,
+        )
+    )
+    _ok(
+        client.patch(
+            f"{API}/docs/{shared_page['id']}",
+            json={"body_md": "Initial by Alex\n\nAgent addition"},
+            headers=ah,
+        )
+    )
+    rev_comment = _ok(
+        client.post(
+            f"{API}/docs/{shared_page['id']}/comments",
+            json={"body_md": "Check this", "anchor": {"quote": "Initial by Alex"}},
+            headers=alex,
+        )
+    )
+    _ok(client.post(f"{API}/doc-comments/{rev_comment['id']}/resolve", headers=ah))
+    fdoc = _ok(
+        client.post(
+            f"{API}/docs",
+            json={"list_id": drawer["id"], "title": "Budget.txt", "kind": "file"},
+            headers=alex,
+        )
+    )
+    frev1 = _ok(
+        client.post(
+            f"{API}/docs/{fdoc['id']}/revisions",
+            params={"filename": "budget-v1.txt", "note": "r1"},
+            content=b"line1\nline2\n",
+            headers={**ah, "content-type": "text/plain"},
+        )
+    )
+    frev2 = _ok(
+        client.post(
+            f"{API}/docs/{fdoc['id']}/revisions",
+            params={"filename": "budget-v2.txt", "note": "r2"},
+            content=b"line1\nline3\n",
+            headers={**alex, "content-type": "text/plain"},
+        )
+    )
+    # Workspace agent reacts to a guest-visible chat message and task comment.
+    _ok(client.post(f"{API}/messages/{question['id']}/reactions", json={"emoji": "👍"}, headers=ah))
     _ok(client.patch(f"{API}/sections/{sec['id']}", json={"project": True}, headers=alex))
     _ok(
         client.patch(url, json={"due_at": (utcnow() + timedelta(days=1)).isoformat()}, headers=alex)
@@ -231,11 +295,14 @@ def world(client, alex):
         "agent_headers": ah,
         "hidden_ids": [elsewhere["id"], hidden["id"]],
         "guests": {"guest": gh, "other-agent": hh},
+        "drawer_id": drawer["id"],
         "ids": {
             "item_id": [card["id"], made["id"]],
             "section_id": [sec["id"]],
             "list_id": [todo["id"]],
-            "doc_id": [doc["id"]],
+            "doc_id": [doc["id"], shared_page["id"], fdoc["id"]],
+            "file_id": [frev1["id"], frev2["id"]],
+            "comment_id": [rev_comment["id"]],
             "recurrence_id": [rec["id"]],
             "key": [key, f"agent:{helper['id']}"],
             "message_id": [question["id"]],
@@ -280,7 +347,12 @@ EXTRA = [
 
 
 def test_no_get_route_shows_a_guest_the_workspace_agent(client, world):
-    calls = [*_calls(client, world["ids"]), *EXTRA]
+    calls = [
+        *_calls(client, world["ids"]),
+        *EXTRA,
+        f"/api/v1/lists/{world['drawer_id']}/drawer",
+        f"/api/v1/docs/{world['ids']['doc_id'][2]}/revisions/compare?from=1&to=2",
+    ]
     assert len(calls) > 80
     leaked = []
     for who, headers in world["guests"].items():
@@ -1393,3 +1465,220 @@ def test_event_gate_cache_reset_on_reload_and_immediate_comment_reassignment(
         )
         is None
     )
+
+
+def test_guest_docs_files_drawers_and_chat_hardening(client, alex, db, world):
+    gh = world["guests"]["guest"]
+    agent = world["agent"]
+    alex_id = _ok(client.get(f"{API}/me", headers=alex))["account"]["id"]
+    _, shared_page_id, fdoc_id = world["ids"]["doc_id"]
+    drawer_id = world["drawer_id"]
+    (sec_id,) = world["ids"]["section_id"]
+
+    # 1. Eliminated `edited by Someone` leak: workspace agent edited Alex's page -> guest sees
+    # Alex as updated_by (last visible editor), not null or the workspace agent.
+    _ok(
+        client.patch(
+            f"{API}/docs/{shared_page_id}",
+            json={"body_md": "Initial by Alex\n\nEdited again by agent"},
+            headers=world["agent_headers"],
+        )
+    )
+    guest_page = _ok(client.get(f"{API}/docs/{shared_page_id}", headers=gh))
+    assert guest_page["updated_by"] == alex_id
+    assert _leaks(str(guest_page), agent) == []
+
+    # 2. File revision compare, drawer listing, hub, and doc comments never leak workspace agent.
+    for path in (
+        f"{API}/docs/{fdoc_id}/revisions/compare?from=1&to=2",
+        f"{API}/lists/{drawer_id}/drawer",
+        f"{API}/sections/{sec_id}/documents",
+        f"{API}/docs/{shared_page_id}/comments",
+        f"{API}/docs/{shared_page_id}/activity",
+    ):
+        r = client.get(path, headers=gh)
+        assert r.status_code == 200, (path, r.text)
+        assert _leaks(r.text, agent) == [], (path, r.text)
+
+    # 3. Workspace agent reactions on guest-visible chat messages are hidden from guests.
+    key = world["ids"]["key"][0]
+    msgs = _ok(client.get(f"{API}/channels/{key}/messages", headers=gh))
+    assert _leaks(str(msgs), agent) == []
+    q_msg = next(m for m in msgs if m["id"] == world["ids"]["message_id"][0])
+    assert q_msg["reactions"] == []
+
+    # 4. guests.refuse error message is generic and never reveals workspace agents exist.
+    guest_acct = _ok(client.get(f"{API}/me", headers=gh))["account"]
+    with pytest.raises(Exception) as exc_info:
+        from slate.models import Account
+        from slate.service import guests as guests_svc
+
+        guests_svc.refuse(db, guest_acct["id"], db.get(Account, agent["id"]))
+    msg_text = str(exc_info.value).lower()
+    assert "workspace" not in msg_text and "project's agent" not in msg_text
+
+    # 5. Live SSE EventGate drops workspace-agent doc.updated and workspace-agent-only doc wakes.
+    gate = access.EventGate(guest_acct["id"])
+    gate.load(db)
+    assert (
+        gate.project(
+            db,
+            {
+                "id": "ev-doc-agent-edit",
+                "type": "doc.updated",
+                "subject_id": shared_page_id,
+                "actor_id": agent["id"],
+                "field": "body_md",
+                "after": {"version_no": 3, "chars": 20},
+            },
+        )
+        is None
+    )
+    assert (
+        gate.project(
+            db,
+            {
+                "id": "ev-doc-wake-hidden",
+                "type": "doc.mentioned_agent",
+                "subject_id": shared_page_id,
+                "actor_id": alex_id,
+                "after": {
+                    "doc_id": shared_page_id,
+                    "for": [agent["id"]],
+                    "queued": [],
+                    "excerpt": "@my-agent secret",
+                },
+            },
+        )
+        is None
+    )
+    assert (
+        gate.project(
+            db,
+            {
+                "id": "ev-doc-mention-hidden-only",
+                "type": "doc.mentioned",
+                "subject_id": shared_page_id,
+                "actor_id": alex_id,
+                "after": {
+                    "doc_id": shared_page_id,
+                    "mentions": [agent["handle"]],
+                    "excerpt": "@my-agent secret",
+                },
+            },
+        )
+        is None
+    )
+    mixed = gate.project(
+        db,
+        {
+            "id": "ev-doc-mention-mixed",
+            "type": "doc.mentioned",
+            "subject_id": shared_page_id,
+            "actor_id": alex_id,
+            "after": {
+                "doc_id": shared_page_id,
+                "mentions": [agent["handle"], "guest"],
+                "excerpt": "@my-agent secret",
+                "excerpts": {agent["handle"]: "@my-agent secret", "guest": "@guest visible"},
+            },
+        },
+    )
+    assert mixed is not None
+    assert _leaks(str(mixed), agent) == []
+    assert mixed["after"]["excerpt"] == "@guest visible"
+    assert set(mixed["after"]["excerpts"]) == {"guest"}
+
+
+def test_guest_scrub_preserves_fields_matching_workspace_agent_handles(client, alex, db, world):
+    """A workspace agent whose handle equals a payload field name (e.g. `reactions`, `status`,
+    `title`) must never strip those fields from guest views or crash chat with KeyError, while
+    still stripping the hidden handle from per-handle `excerpts`/`anchors` maps."""
+    gh = world["guests"]["guest"]
+    alex_id = _ok(client.get(f"{API}/me", headers=alex))["account"]["id"]
+    key = world["ids"]["key"][0]
+    card_id = world["ids"]["item_id"][0]
+    _, shared_page_id, _ = world["ids"]["doc_id"]
+
+    reactions_agent, reactions_hdrs = _account(client, alex, "reactions", "agent", "member")
+    status_agent, _ = _account(client, alex, "status", "agent", "member")
+    title_agent, _ = _account(client, alex, "title", "agent", "member")
+    (sec_id,) = world["ids"]["section_id"]
+    _ok(
+        client.put(
+            f"{API}/shares",
+            json={
+                "account_id": reactions_agent["id"],
+                "scope_kind": "section",
+                "scope_id": sec_id,
+                "level": "edit",
+            },
+            headers=alex,
+        )
+    )
+
+    # Workspace agent `@reactions` reacts to a guest-visible chat message.
+    msg_id = world["ids"]["message_id"][0]
+    _ok(
+        client.post(
+            f"{API}/messages/{msg_id}/reactions",
+            json={"emoji": "👀"},
+            headers=reactions_hdrs,
+        )
+    )
+
+    # Guest opening chat must succeed (200), keep the `reactions` field, and hide the agent.
+    msgs_r = client.get(f"{API}/channels/{key}/messages", headers=gh)
+    assert msgs_r.status_code == 200, msgs_r.text
+    msgs = msgs_r.json()
+    q_msg = next(m for m in msgs if m["id"] == msg_id)
+    assert "reactions" in q_msg and q_msg["reactions"] == []
+    assert reactions_agent["id"] not in str(msgs)
+
+    # Guest reading items and docs must keep `status` and `title` fields intact.
+    item = _ok(client.get(f"{API}/items/{card_id}", headers=gh))
+    assert "title" in item and item["title"]
+    assert "status" in item
+    doc = _ok(client.get(f"{API}/docs/{shared_page_id}", headers=gh))
+    assert "title" in doc and doc["title"]
+
+    # Mixed `doc.mentioned` event still strips hidden handles from `excerpts` and `anchors`
+    # while preserving top-level fields (`title`, etc.) and visible handles' entries.
+    guest_acct = _ok(client.get(f"{API}/me", headers=gh))["account"]
+    gate = access.EventGate(guest_acct["id"])
+    gate.load(db)
+    mixed = gate.project(
+        db,
+        {
+            "id": "ev-doc-mention-field-collision",
+            "type": "doc.mentioned",
+            "subject_id": shared_page_id,
+            "actor_id": alex_id,
+            "after": {
+                "doc_id": shared_page_id,
+                "title": "Shared Plan",
+                "mentions": ["title", "status", "guest"],
+                "excerpt": "@title check this",
+                "excerpts": {
+                    "title": "@title check this",
+                    "status": "@status check this",
+                    "guest": "@guest please review",
+                },
+                "anchors": {
+                    "title": {"heading": "H1", "excerpt": "@title check this"},
+                    "status": {"heading": "H1", "excerpt": "@status check this"},
+                    "guest": {"heading": "H2", "excerpt": "@guest please review"},
+                },
+            },
+        },
+    )
+    assert mixed is not None
+    assert mixed["after"]["title"] == "Shared Plan"
+    assert mixed["after"]["mentions"] == ["guest"]
+    assert mixed["after"]["excerpt"] == "@guest please review"
+    assert mixed["after"]["excerpts"] == {"guest": "@guest please review"}
+    assert mixed["after"]["anchors"] == {
+        "guest": {"heading": "H2", "excerpt": "@guest please review"}
+    }
+    for hidden in (reactions_agent, status_agent, title_agent):
+        assert hidden["id"] not in str(mixed)

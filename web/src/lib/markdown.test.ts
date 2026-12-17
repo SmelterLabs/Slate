@@ -47,6 +47,7 @@ describe('renderMarkdown: bare URLs', () => {
     );
     expect(renderMarkdown('`https://x.y/z` and\n\n```\nhttps://x.y/z\n```')).not.toContain('href');
     expect(renderMarkdown('javascript://x and ftp://x')).not.toContain('href');
+    expect(renderMarkdown('[note](obsidian://open?vault=v)')).not.toContain('href');
     // An underscore-heavy URL is not italics, in a bare URL or a markdown link.
     expect(renderMarkdown('[a](https://x.y/_a_) https://x.y/_b_')).not.toContain('<em>');
   });

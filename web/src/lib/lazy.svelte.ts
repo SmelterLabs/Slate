@@ -46,6 +46,7 @@ export class LazyPage<C extends AnyComponent = AnyComponent> {
 }
 
 export const pages = {
+  rules: new LazyPage(() => import('../components/RulesPage.svelte')),
   agents: new LazyPage(() => import('../components/AgentsPage.svelte')),
   docs: new LazyPage(() => import('../components/docs/DocsPage.svelte')),
   archive: new LazyPage(() => import('../components/ArchivePage.svelte')),

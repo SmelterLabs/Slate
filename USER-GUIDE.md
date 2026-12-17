@@ -33,7 +33,7 @@ Open Slate's address (for example `https://slate.example.com`) in a modern brows
 
 **Signing in.** Members sign in with a Slate token: the first visit asks for it. Paste it once; the browser keeps it, also after it is closed, until you press **Sign out** (the gear at the bottom of the left menu, then **Account**). The token is a credential: sign out on shared devices. Use Slate’s copy-link controls to share work; don’t share a token, invitation or network capture. If the token is refused (revoked, mistyped), the board goes back to the token screen. A project guest opens the private invitation link from the project owner and presses **Accept invitation & sign in**; the browser stays signed in for up to 30 days (see *Sharing a private project*).
 
-**The left menu.** Four entries stay at the top: **My Work, Inbox, Chat, Everything**. The other places you work (**Docs & Files**, **Agents**, **Archive**) are under **More**, which remembers whether it is open. Below come your sections, each with its lists, open-item counts and its own pages. At the bottom are your name and a gear, which opens **Settings**. On a phone the menu hides behind ☰.
+**The left menu.** Slate opens on **My Work**. Four entries stay at the top: **My Work, Inbox, Chat, Everything**. The other places you work (**Docs & Files**, **Repeating**, **Agents**, **Archive**) are under **More**, which remembers whether it is open. Below come your sections, each with its lists, open-item counts and its own pages. At the bottom are your name and a gear, which opens **Settings**. On a phone the menu hides behind ☰.
 
 **Settings.** Open the gear and select a category on the left, or use the drop-down on a narrow screen. Under **You**: **Appearance** (theme and style), **Notifications**, **Shortcuts** and **Account** (who is signed in, and Sign out). Under **Workspace**: **Tags** and the **Audit log** for everyone, and for an owner or admin **General** (the default list), **AI task creation**, **Agent rules**, **Members**, **Health** and **Updates**. Each category has its own address, so you can bookmark one. An archived list or section is restored from **Archive → Lists and sections**.
 
@@ -85,7 +85,7 @@ If no card qualifies, the section managers see **No next step** in **Needs you**
 
 ## The board
 
-**Everything** brings your lists together. Its first built-in view, **This week**, is the due board: **Overdue** (red) · **Today** (yellow) · one column per day for the next six days · **Future** · **No due date** · **Done** (finished today). Days with nothing due fold into a thin strip; click one to open it, or use a column's ⋯ → **Collapse column** (remembered per view on your account). Days roll over at midnight workspace time without a reload. The second view, **Agenda**, lists what is overdue, due today and waiting on you, across every section, most urgent first (`#/today` opens it).
+**Everything** brings your lists together, scoped to **Mine** (tasks assigned to you, unassigned tasks you created, or waiting on you) by default with a **Mine / All** toggle in the header; the sidebar badge follows the same scope. Its first built-in view, **This week**, is the due board: **Overdue** (red) · **Today** (yellow) · one column per day for the next six days · **Future** · **No due date** · **Done** (finished today). Days with nothing due fold into a thin strip; click one to open it, or use a column's ⋯ → **Collapse column** (remembered per view on your account). Days roll over at midnight workspace time without a reload. The second view, **Agenda**, lists what is overdue, due today and waiting on you, across every section, most urgent first (`#/today` opens it).
 
 **A list** opens as a board: one column per status. Each card shows:
 
@@ -93,7 +93,7 @@ If no card qualifies, the section managers see **No next step** in **Needs you**
 - small counts: ≡ for a description, subtasks, comments, checklist progress and attachments;
 - pills: the due date ("Today, 4:00 pm", "Sun", "Nov 1"; red once overdue, and past a week "Aug 2 · 82d late"), the priority flag, tags, status, assignees (🤖 and the agent's name for agents), its list (in Everything and sections), who it is waiting on, and **Recurring**.
 
-**Comment dots.** A dot in a card's bottom-right corner means someone commented since you last opened it: **gray** when only agents did, **blue** when a person did, **pulsing blue** when someone mentioned you or asked you a question. Your own comments and field changes never light it. Opening the card clears it on every device; reading the comment in the Inbox does not.
+**Comment dots.** A dot in a card's bottom-right corner means someone commented since you last opened it: **gray** when only agents did, **blue** when a person did, **pulsing blue** when someone mentioned you or asked you a question. Your own comments and field changes never light it. Opening the card or reading/clearing its Inbox notification clears the dot on every device.
 
 **Card tools.** Hover a card: the box at its top left selects it; the circle at the top right completes it (the note at the bottom offers **Undo**); ⋯ (or right-click, or a long press on a phone) has Open, Complete, **Run now** for eligible agent cards, due Today / Tomorrow / a date / clear, priority, select, copy title or ID, **Move to…**, put away and move to trash. The small copy icon in the bottom-right corner copies the task ID. Click the date pill to reschedule and the priority pill to change priority.
 
@@ -103,7 +103,7 @@ If no card qualifies, the section managers see **No next step** in **Needs you**
 
 ### Adding tasks
 
-**Quick add.** The box at the top files one item. Turn **AI** off for the shortcuts below. A repeating phrase creates a rule instead; the first card appears according to its schedule. In Everything or a section, a list picker sits beside it. Type the title with any of these:
+**Quick add.** Press `c` from any page (or choose **New task** in **Ctrl K**) to open Quick add, or use the box at the top of a board or list. Turn **AI** off for the shortcuts below (click `?` beside the box for a syntax reminder). A repeating phrase creates a rule instead; the first card appears according to its schedule. In Everything or a section, a list picker sits beside it. Type the title with any of these:
 
 | Type | Means |
 |---|---|
@@ -123,8 +123,7 @@ Turn it off for plain quick add on this device. You’ll also find it in **Ctrl 
 1. Try “Review the orders every Tuesday at 9 am.” Leave **Auto** selected to let Slate choose
    among lists you can edit, using their **What belongs here** notes. To keep the task in a
    specific list, pick it first or add from that list’s page. Columns on **Everything** and section boards can still use **Auto** unless the column itself is a list.
-2. Wait for **Working…** to finish. In the confirmation, select the title to open the new card,
-   change the list to move it or use **Undo** immediately if you didn’t mean to file it.
+2. Submissions queue in the background so you can keep typing immediately without waiting. When each finishes, the confirmation lets you open the new card, change its list or use **Undo** immediately if you didn’t mean to file it.
 3. Check the owner, due date and repeat. **local** means Slate used its simpler parser. It still
    recognizes common dates, repeats and shortcuts, but may miss details. If a card was created
    without the repeat you wanted, use **Make recurring** on it rather than filing a second card.
@@ -147,14 +146,14 @@ task text, list notes, tags and names. Changing provider or server address may r
 
 Click a card to open it in a large window (full screen on a phone): the task on the left, its activity on the right. Every change saves as you make it. Drag the corner at the bottom right to resize it (double-click to reset), drag the edge between task and activity, or use the window button next to Close to park it on the **right third** or **right quarter** of the screen, where the board beside it stays live. Slate remembers the size and place on this device. The address bar carries `?task=<id>`, so a reload keeps the task open and a copied link opens it for anyone signed in who has access. Escape, ✕ or a click outside closes it.
 
-**On a card an agent is on** (assigned, reporting or has worked it), the conversation comes first: status, title, then the thread and the comment box, with **Ask**, **Run now** and **Hand to an agent** together by the box. Assignees, dates, tags, list, repeats and dependencies fold into one **Details** line ("My Agent · Due Nov 20 · High · #example"); click it to open them. Cards with no agent show the fields in a grid under the title.
+**Card field bar and Details.** Assignees, Priority, Start/Due dates, Tags, **Reminders** and **Repeats** sit directly on the visible field bar under the title. **Details** folds Waiting on / Park until and Dependencies into one summary line until opened. On a card an agent is on (assigned, reporting or has worked it), the conversation comes first on narrow screens, with **Ask**, **Run now** and **Hand to an agent** together by the comment box.
 
 - **Status**: the coloured button at the top. Click it for the list's statuses, each a pill in its own colour (the current one ticked); **›** moves to the next column; the **✓** square completes it. Completing or closing an open task (**✓**, **OK, close**, picking a Done or Cancelled status, or pressing `e`) closes its window off the screen too; open a finished task and click **✓** to reopen it.
 - **Title**: click and type; Enter or clicking away saves.
 - **Assignees, Priority, Dates, Tags, Waiting on, List, Repeats.** Dates have quick picks (**Today**, **Tomorrow**, **Next Mon**, **+1 week**, **Clear**) and an inline time picker (available both in the task window and on the card's due chip) where you can click a quick time (**6 AM**, **9 AM**, **12 PM**, **3 PM**, **5 PM**, **8 PM**), pick from the scrollable list, or type a time such as `930a`, `2:30pm` or `14:30`; date-only cards stay due today until midnight. **+ assign** opens a searchable list of people and agents; each tick saves at once and the list stays open for more. Tags: type to see matching tags, Enter adds what you typed, Backspace on an empty box removes the last one.
 - **Description**: click and type; it saves a second after you stop ("Saving…", then "✓ Saved"). Markdown works: Ctrl+B, Ctrl+I, Ctrl+K for a link, Enter continues a list, `- [ ]` makes a tick box you can tick in place. Headings, nested lists, tables, quotes, dividers, struck text and code render here, in comments and in chat. A pasted web address becomes a link by itself.
 - **Done means** (optional): what has to be true for the task to be finished. An agent reads it as part of its brief.
-- **Subtasks** show as rows with a completion circle, status, assignees, due date and priority, and a progress bar. Click one to open it; its window links back to the parent. Subtasks always live in their parent's list.
+- **Subtasks** show as rows with a completion circle, status, assignees, due date and priority, and a progress bar. The subtask box understands quick-add syntax (`#tag`, `@handle`, `!high`, due dates) and creates one subtask per line when you paste a multi-line list. Click a subtask to open it; its window links back to the parent. Subtasks always live in their parent's list.
 - **Checklists** are tick lists inside the task, not separate tasks. Click a checklist's name to rename it; its ⋯ hides checked items, checks everything or deletes it.
 - **Attachments**: drop, paste or pick files (up to 25 MB each). Images show a thumbnail. Images, videos, PDFs, Word files (.docx), Excel workbooks (.xlsx, the first 2,000 rows of each sheet), CSV and text files open in a near full-screen viewer (← → step through the task's files, ↓ downloads); it is a view, not an editor. HTML, SVG and XML files always download instead of opening, as do old .doc and .xls files, PowerPoint and anything else. An image an agent pastes as a block of base64 text is saved as an attachment and the text says "📎 name (attached)". **Move to Docs & Files** (hover an attachment) turns it into a file document in the task's section; the task keeps a comment linking to it.
 - **Activity** (right): comments as cards, with every change between them in small grey lines ("My Agent changed status from To do to In progress"). **All / Comments / History** filters it: All keeps an agent's run to "started working on this" and how it ended, and History lists every event, with "via MCP" or "via API" for an agent's. Comments that mention you have a blue edge.
@@ -165,12 +164,12 @@ Click a card to open it in a large window (full screen on a phone): the task on 
 
 ## Views, filters and layouts
 
-**Views.** Every page (Everything, a section, a list) has view tabs along the top. A view is a saved way of looking: layout, grouping, sorting, filters and what cards show. Until you save one, a page shows its **Default** (lists: their status columns; Everything and sections: the due board). Change anything in the toolbar and an orange dot appears on the tab with **Save**, **Save as new** and **Revert**. Slate remembers where you left off, on every device, until you Save or Revert. **+ View** saves the current setup under a new name; the tab's ⋯ renames, duplicates or deletes it. A view is changed or deleted only by whoever made it or by an admin; the built-in **This week** and **Agenda** only by an admin. A view an agent saves as not shared is seen by its maker alone. The address bar names the view (`#/everything/v/…`), so a bookmark opens exactly that view.
+**Views.** Every page (Everything, a section, a list) has view tabs along the top. A view is a saved way of looking: layout, grouping, sorting, filters and what cards show. Until you save one, a page shows its **Default** (lists: their status columns; Everything and sections: the due board). Switching **Me**, **Closed** or the layout (**Board** / **List** / **Table**) acts as a local lens without marking a saved view dirty. Change anything else in the toolbar and an orange dot appears on the tab with **Save** (when you can edit that view), **Save as new** and **Revert**. Slate remembers where you left off, on every device, until you Save or Revert. **+ View** saves the current setup under a new name with a **Shared** or **Private** choice; the tab's ⋯ renames, duplicates or deletes it. A view is changed or deleted only by whoever made it or by an admin; the built-in **This week** and **Agenda** only by an admin. Private views show a lock icon and are visible only to their owner. The address bar names the view (`#/everything/v/…`), so a bookmark opens exactly that view.
 
 **Layouts.** A view shows its items as a **Board** (columns), a **List** (rows in collapsible groups) or a **Table**; `b` switches between Board and List.
 
 - In the **List**, click **Title**, **Due** or **Priority** to sort (again to flip). Each row's left edge is its priority colour, red when overdue.
-- The **Table** is a spreadsheet: hover a row and every cell (status, dates, priority, assignees, tags) edits in place. Click a title to open the full item, the pencil beside it to rename it, or a header to sort. Each group ends with an item count.
+- The **Table** is a first-class spreadsheet layout: click any row (or press Enter) to open the task window, click or hover a row to edit status, dates, priority, assignees and tags in place, use the pencil to rename inline, click headers to sort, and collapse or drag between groups (including **Later**). Arrow keys move between rows, and Table follows Light, Dark and Quiet glass themes. Each group ends with an item count.
 - A view saved with a layout Slate no longer has opens as a List, filters and grouping kept.
 
 **Toolbar.**
@@ -190,9 +189,9 @@ On a list page, the **Show cards from** bar below the toolbar says where the car
 
 **Monitor mode.** Add `?kiosk=1` before the `#` (`https://slate.example.com/?kiosk=1#/everything`) for a wall screen: no menu or toolbar, bigger type, every column fitting the screen, a clock and a live dot. The pointer hides after three seconds still.
 
-**Keyboard.** `Ctrl K` (⌘K) search everything · `/` search this view · `c` quick add · `b` board or list · `f` filter · `j`/`k` move between tasks · Enter open · `e` complete · `x` select · `s` star the open task or the card under the pointer · `Ctrl Z` undo · `g` then `h` My Work, `i` Inbox, `e` Everything, `m` Chat, `p` Docs · `Esc` close · `?` lists them all. In any dialog, Tab stays inside it, Esc closes that dialog only (not the task window behind it), and focus goes back to what opened it.
+**Keyboard.** `Ctrl K` (⌘K) search everything · `/` search this view · `c` quick add from any page · `b` board or list · `f` filter · `j`/`k` move between tasks (on the page or inside an open task) · Enter open · `e` complete (open or keyboard-focused task) · `d`/`a`/`p`/`m` inside an open task for Due, Assignees, Priority, Move · `x` select · `s` star the open task or the card under the pointer · `Ctrl Z` undo · `g` then `h` My Work, `i` Inbox, `e` Everything, `m` Chat, `p` Docs · `Esc` close · `?` lists them all. In any dialog, Tab stays inside it, Esc closes that dialog only (not the task window behind it), and focus goes back to what opened it.
 
-Outside text fields, use `j` or `k` to choose a task before pressing `e`, `x`, `s` or Enter. After changing pages, select a visible task first. A shortcut can still act on a task from the previous page. If you complete the wrong one, choose **Undo** in the confirmation. On a finished task `e` reopens it. With a task open, `e`, `s`, the `g` shortcuts and `?` still work.
+Outside text fields, use `j` or `k` (or Tab) to focus a task before pressing `e` — hovering a card with the mouse never triggers `e` by accident. If you complete the wrong one, choose **Undo** in the confirmation. On a finished task `e` reopens it. With a task open, `j`/`k`, `d`/`a`/`p`/`m`, `e`, `s`, the `g` shortcuts and `?` still work.
 
 ## Dependencies, duplicates and tags
 
@@ -208,13 +207,11 @@ The thin bar across the top holds your favorites: one click opens a list, sectio
 
 ## Search, My Work, Needs you and Inbox
 
-**Search everything.** Press **Ctrl K** (⌘K on a Mac), or tap ⌕ on a phone. Type part of a task, list, view or tag. After two letters Slate also searches task descriptions, doc pages, the text inside files, and chat, grouped under **Tasks**, **Docs** and **Chat**: a doc opens on its page, a chat hit opens its thread. Start with `>` for commands (go to Inbox, dark mode, Quiet glass, undo, manage tags, health), `#` for tags. If nothing matches, the last row creates the task.
+**Search everything.** Press **Ctrl K** (⌘K on a Mac), or tap ⌕ on a phone. Type part of a task, list, view or tag. After two letters Slate also searches task descriptions, doc pages, the text inside files, and chat, grouped under **Tasks**, **Docs** and **Chat**: a doc opens on its page, a chat hit opens its thread. Start with `>` for commands (go to Inbox, dark mode, Quiet glass, undo, manage tags, health), `#` for tags. A pinned **Create** row sits at the top of the results (`Shift+Enter`) so you can file a task immediately from any query.
 
 **My Work** (`g h`) says what to do next: **Needs you** first, then your tasks by due date, what depends on another task, what you handed to others, your newest notifications and what you finished this week.
 
-**Later** holds cards with a future start date; a card leaves Later on the board within a minute of its time. It also holds cards without a start date that are
-due more than 14 days away by default. Open **Later** at the end of a board or list to see them. Table keeps them in their usual groups. Under **Notifications**, use **Hide cards due more than N days away** to change the
-window. Setting it to 0 turns off the due-date rule. A future start date still applies.
+**Later** holds deferred cards with a future start date (a card leaves Later within a minute of its time) or cards without a start date that are due more than 14 days away by default. Open **Later** at the end of a board, list or table to see them. (In **My Work**, non-deferred tasks due more than 7 days out appear under **Upcoming**; on due boards, dates past the named-day window appear under **Future**.) Under **Notifications**, use **Hide cards due more than N days away** to change the window. Setting it to 0 turns off the due-date rule. A future start date still applies.
 
 **Parked** cards are waiting for someone outside Slate. Open **Details** if folded. Under **Park until**, enter who or what you are waiting for, choose the return date and press **Park**. Use **Clear** to bring it back early. The
 card stays in its list and returns to work at 6 am on that date, with a reminder. Parked cards
@@ -242,7 +239,7 @@ in Notifications sets when Decide moves to the top and appears in your digest. T
 
 *Depends on*, agents still working and overdue dates are not counted. **The number** on My Work in the menu, the pill (bottom right on a computer, top bar on a phone), the window title (for example **(3) My Work · Slate**) and the installed app's taskbar or dock icon is this same count. Click the pill for the list. Each list in the menu shows a small count when it holds cards that need you. Unread chat has its own badge on **Chat**; overdue and due today are the badge on **Everything**.
 
-**Inbox** (`g i`): mentions, questions, assignments, reminders, due nudges and changes on tasks you are assigned to or watch, from people and agents. Opening a task marks it read; **Clear** removes the notification, not the task. Inbox shows the last 30 days. On a computer, **Messages** at the top right (beside **Agents**) lights up only for unread chats and explicit `@mentions` (`@` with a count for `@mentions`, and a count for unread messages in agent chats or channels); click it to open the chat in the side panel, jump to the `@mention`, or mark them all read.
+**Inbox** (`g i`): mentions, questions, assignments, reminders, due nudges and changes on tasks you are assigned to or watch, from people and agents. The red Inbox badge counts only higher-priority notifications (level 2 and above); quiet level-0 watching and status updates live in the **Activity** tab. Opening a task or reading/clearing its Inbox row marks it read and clears its comment dot; **Clear all** offers **Undo**. Inbox shows the last 30 days. Unread chats and chat `@mentions` live on **Chat** in the sidebar.
 
 **Undo.** **Ctrl Z** puts back the last change you made on the board (status, dates, priority, moves, put away, bulk edits, a task you just added). Completing, putting away, trashing and moving also show **Undo** next to a sentence that says what happened.
 
@@ -260,9 +257,10 @@ have no next step. It includes only work you can still see. If it has planning i
 
 - **Turn on for this device** makes this computer or phone show Slate's news even when Slate is closed (the browser must be running). Tap an alert to open its task, document or chat. Each account can register up to 20 devices. Do it once on each device; **Send a test** checks it. On iPhone this works only in the installed app, on iOS 16.4 or later. On a Mac the browser also needs macOS's own permission: if pushes arrive silently, the panel after a test says where to look (System Settings → Notifications → your browser → Allow; turn off Focus).
 - **Tell me when** groups alerts into nine rows. These cover mentions and questions, messages and comments, assignments, waits and unblocked tasks, failed runs, stalled agents, dates and reminders, watched tasks, and system or project access notices. Choose a channel for each group: **Toast / push** and, when the server has email set up, **Email**. Email boxes stay greyed out until you save your address under the grid; **Send a test email** checks it reaches you. An email goes out only if you still have not seen the thing in Slate five minutes later, and a burst arrives as one email. A plain chat message only notifies; the channel's unread badge is its record. A busy channel replaces its own notification instead of stacking them.
-- **Use quiet hours** (initially 10 pm to 7 am in workspace time) holds push and email notifications and sends a summary afterwards. Escalations and the most urgent questions, mentions and reminders can still come through.
+- **Use quiet hours** (initially 10 pm to 7 am in your account timezone, falling back to workspace time) holds push and email notifications and sends a summary afterwards. Escalations and the most urgent questions, mentions and reminders can still come through.
 - **If I have not answered, alert my phone after** controls when an unanswered question or unread message or mention from a person triggers a single louder alert. The default is 120 minutes; set it to 0 to turn this off.
-- **Daily digest**: on or off, and the hour it comes. **Upcoming reminders** shows the next 20. On the same page, configure **Watch tasks automatically** and use **Planning** for the Later window and weekly sweep.
+- **Daily digest**: on or off, and the hour it comes (in your account timezone when set, else workspace time). **Upcoming reminders** shows the next 20. On the same page, configure **Watch tasks automatically** and use **Planning** for the Later window and weekly sweep.
+- **Personal timezone, templates, CSV import, and calendar feeds**: each account can set an IANA timezone (`PUT /me/timezone`) for Today, daily digests, and quiet hours; save a task or list as a reusable template (`/templates`); import tasks from a CSV into an editable list (`/lists/{id}/import/csv`); and create or revoke a read-only `.ics` calendar feed URL (`/me/calendar-feed`, `/feeds/ics/{token}`). For portable Docker installs that need automatic HTTPS (for phone PWA install and Web Push), set `SLATE_DOMAIN` in `.env` and start with `docker compose --profile https up -d`.
 
 These choices follow your account to every device. While Slate is not the window in front and chat is unread, the window title flips between **(n) Slate** and **New in #Example Project**, so an installed app's taskbar label changes too.
 
@@ -376,7 +374,7 @@ For a scheduled repeat, set **If one is missed** and **Create each one** (days a
 - **If you miss one**: *still create the next one* (the default; the missed one stays overdue), *move it forward* (the missed item's date jumps to the next date), or *skip while one is open*.
 - A repeat without a time is due for the whole day. Check the preview dates and times, especially around daylight saving changes.
 - **Skip weekends** moves a Saturday or Sunday date to the Monday after. **Carry checklists over** (on by default) gives each new item the last one's checklists, unticked. Before-due alerts always carry over.
-- The item you started from stays the current one with its own date; the rule makes the next ones. On an item that repeats, the Repeats line has **Edit** (future items only), **Pause** / **Resume** (resuming starts from today without catching up) and **End** (final; items already made stay).
+- The item you started from stays the current one with its own date; the rule makes the next ones. On an item that repeats, the Repeats control on the field bar (and **More → Repeating** for every rule across your workspace) has **Edit** (future items only), **Pause** / **Resume** (resuming starts from today without catching up) and **End** (final; items already made stay).
 - Cards show what repeats (**↻ Weekly**, **↻ Every 2 weeks**, **↻ Monthly · when done**; hover for the whole rule).
 
 If a scheduled repeat stops appearing, check whether the rule is paused and whether its creator still has permission to file in that list. Restore access before resuming it. For an every-other-week schedule, pick the first date you want to anchor the pattern.
@@ -400,8 +398,9 @@ An open task assigned to a connected runner becomes eligible only when it’s fr
 The agent reports as it goes: working (with how far along), blocked, ready for review, could not run, or done. After the agent reports an outcome, the card shows a standing line with where it stands and whose move it is ("Your move", or a name), in the row, on the card and at the top of the task window; its long reply stays in the conversation. A working badge with no run behind it goes after 30 minutes. The report is a small badge on the card, "🤖 My Agent · Working 40%", and in full at the top of the task window with its note. A working badge pulses and fades if nobody refreshes it for six hours; blocked is red (**Waiting on Alex**, or **Agent blocked** when it named nobody); ready for review is amber. Done clears the badge and completes the task. Reports appear in the card's history. A run's reply appears in the conversation.
 
 - **Waiting for the scheduled run.** When the agent has done what it can and the rest waits for the due time (you already gave it the go), it says so in its comment and leaves no badge: the card is not waiting on you, stays assigned, and the due time runs the agent again.
-- **A run that lost contact.** If the agent stops checking in, Slate does not start the task again blindly: the badge turns blocked with *Execution lease expired*, because the run may still be going. Check that it really stopped, then press **✕ Clear**; the agent can pick the card up again. A card that was closed while the agent worked on it gets no such badge: the agent is told to stop, and the run is settled on its own. An agent that closes its own card can still post its final answer.
-- **Ready for review** clears only when you press **Mark reviewed** or change the card's status yourself; opening and closing the window does not. When the review is yours, the top of the task window says what to check and who finished, with **Mark reviewed**, in place of the badge; anyone else sees the badge, which shows what to check too.
+- **A run that lost contact.** If the agent stops checking in, or if **Stop** had to terminate a local wrapper without confirmation from a remote service, Slate does not start the task again blindly: the badge reads **Connection lost** because the remote outcome is unknown. Check that the agent really stopped, then press **Confirm stopped**; the agent can pick the card up again. A card that was closed while the agent worked on it gets no such badge: the agent is told to stop, and the run is settled on its own.
+- **Failed runs and retry controls.** When a run fails, the **Could not run** badge shows the attempt count, the last error, and when the next automatic retry is scheduled, alongside **Run now** and **Pause retries** (or **Resume retries**).
+- **Ready for review** clears only when you press **Mark reviewed** or change the card's status yourself; opening and closing the window does not. When the review is yours, the top of the task window says what to check and who finished, with **Mark reviewed**, in place of the badge; anyone else sees the badge, which shows what to check too. A review report without a summary stays in review and asks for clarification rather than closing the card. When a workspace turns on holding agent completions for a person's OK, every agent close — reports, finishes, closing lines and direct status changes — waits in **Finished** until a person closes it.
 - **✕ Clear** on a blocked badge takes it off the card; it leaves the card's *Waiting on* field alone.
 - **Open ↗** on the badge goes to where the agent says it is working (its chat, session or pull request). When an agent supplies a supported session link, use **Open My Agent’s session ↗** to return to that conversation. An app link needs the corresponding app on your device.
 
@@ -413,14 +412,16 @@ After a reply, select **N steps** if present to inspect the steps saved with tha
 - **Steer:** send a comment while the agent types. **Sending to My Agent…** means delivery is
   pending. **My Agent got this mid-run** confirms receipt. A runner without that support may
   pick up the message as the next turn instead.
-- **Stop:** select **Stop** on the typing line. “Stopping…” means a request was sent, not proof
-  that a remote operation stopped. Check the result before sending another request. A new
-  message or **Run now** can continue work.
+- **Stop:** select **Stop** on the working line. **Stop requested** means a stop signal was sent;
+  once confirmed, the run ends and says where it stopped. If remote termination cannot be
+  confirmed, the card shows **Connection lost** with **Confirm stopped** before running again.
 - **No pickup:** if nothing takes the question after two minutes, check the connection under
   **More → Agents**. A comment on a finished card can prompt a new answer; asking an agent
   for help does not assign it the card or let it close another owner’s work.
 - **Answer:** an agent can ask up to four questions. Select an offered answer, type a reply or
-  use **Send answers**. **Answered** means the reply is waiting for pickup. See [Needs you](#search-my-work-needs-you-and-inbox).
+  use **Send answers**. You can submit partial answers: answered questions show **Answered**,
+  unanswered ones remain **Open** (or **Skipped** if the question set is later closed), and the
+  agent wakes immediately with what you answered. See [Needs you](#search-my-work-needs-you-and-inbox).
 
 **Command approval is not a comment.** If **Approval required** appears, read the request and
 command. A workspace member with permission can choose **Approve Once** or **Deny**. If the
@@ -495,7 +496,7 @@ pack also has a nightly backup timer; the portable setup does not.
 
 **Audit log** in **Settings** shows changes you’re allowed to see, newest first: who did it (person or agent), when (grouped by the workspace's day, like every other page), through which door (the board, the API, MCP, or Slate itself) and what it touched, with the before and after under **Details**. Filter by person, people or agents, kind of change, door, section or list, dates, or a word in the task title or kind of change; **Export CSV** downloads what the filters show. Nothing in it can be edited or deleted. Owners and admins see everything; others see the history of the lists they can read and their own actions. An account's own settings, devices and tokens are visible only to it and to admins.
 
-**Revert.** A change someone else made to a task (title, a date, priority, description, tags, status, assignees, a move) has **Revert** on its row, here and on the task's History tab. It asks first, then puts the field back as a new change by you; both changes stay in the log. If the field changed again since, Slate refuses and the button reads **Changed since**. Creations, comments and reports have no Revert.
+**Revert and run-level preview.** Entries are grouped by agent run or session by default (switchable to **All entries**), with chips distinguishing **Reversible** board edits from **External · irreversible** changes (webhooks, emails or push notifications already sent). Use **Preview revert** on a run to inspect every ready inversion, any field changed since, and external deliveries that cannot be undone, then revert the run atomically; or use **Revert** on a single row. Both the original changes and your revert stay in the log.
 
 ## Health
 

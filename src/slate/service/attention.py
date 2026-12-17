@@ -9,7 +9,6 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from slate.dates import LOCAL
 from slate.ids import new_event_id, seed_event_clock
 from slate.models import (
     SYSTEM_HANDLE,
@@ -19,6 +18,7 @@ from slate.models import (
     Comment,
     Event,
     Item,
+    Message,
     Priority,
 )
 from slate.service import access, comments, cursors
@@ -28,7 +28,7 @@ PANEL_ONLY = frozenset({"no_next_step", "decide"})
 BASE = {
     "waiting": (3, 3),
     "mention": (3, 2),
-    "chat": (3, 1),
+    "chat": (1, 1),
     "reply": (2, 1),
     "comment": (2, 1),
     "assigned": (2, 1),
@@ -41,10 +41,14 @@ BASE = {
     "access": (2, 2),
     "health": (3, 3),
     "digest": (1, 1),
+    "status": (1, 1),
+    "update": (1, 1),
+    "watching": (1, 1),
 }
-CLIMB_REASONS = ("waiting", "chat", "mention")
+CLIMB_REASONS = ("waiting", "mention")
 DEFAULT_ESCALATE_MINUTES = 120
 ALERT_WINDOW = timedelta(days=1)
+AGENT_CHAT_WINDOW = timedelta(days=1)
 _RELEASE_LOCK = threading.Lock()
 
 
@@ -55,31 +59,81 @@ def loudness(reason: str, actor_kind: str | None, *, urgent: bool = False) -> in
     return min(4, BASE.get(reason, (0, 0))[actor_kind != AccountKind.person] + urgent)
 
 
-def event_level(session: Session, ev: Event, reason: str) -> int:
+def _is_muted_chat(account: Account, ev: Event, reason: str) -> bool:
+    if ev.type != "message.posted" or reason not in ("chat", "reply"):
+        return False
+    channel = (ev.after_json or {}).get("channel")
+    if not isinstance(channel, str):
+        return False
+    muted = (account.prefs_json or {}).get("muted_channels")
+    return isinstance(muted, list) and channel in muted
+
+
+def _in_agent_chat(session: Session, channel: str, account: Account | None, ev: Event) -> bool:
+    if account is None:
+        return False
+    followers = (ev.after_json or {}).get("thread_followers") or []
+    if account.id in followers:
+        return True
+    since = ev.at - AGENT_CHAT_WINDOW
+    return (
+        session.scalar(
+            select(Message.id)
+            .where(
+                Message.channel == channel,
+                Message.author_id == account.id,
+                Message.deleted_at.is_(None),
+                Message.created_at >= since,
+                Message.created_at <= ev.at,
+            )
+            .order_by(Message.id.desc())
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def event_level(session: Session, ev: Event, reason: str, account: Account | None = None) -> int:
     if ev.type == "inbox.escalated":
         return 4
+    if ev.type == "item.reported" and (ev.after_json or {}).get("state") == "working":
+        return 0
     actor = session.get(Account, ev.actor_id) if ev.actor_id else None
+    actor_kind = actor.kind if actor else None
+    if ev.type == "message.posted":
+        channel = (ev.after_json or {}).get("channel") or ""
+        if (
+            channel.startswith("agent:")
+            and reason in ("chat", "reply")
+            and (reason == "reply" or _in_agent_chat(session, channel, account, ev))
+        ):
+            return 3
+        if reason == "reply":
+            return 3 if actor_kind == AccountKind.person else 2
     item = session.get(Item, ev.item_id) if ev.item_id else None
     return loudness(
         reason,
-        actor.kind if actor else None,
+        actor_kind,
         urgent=bool(item and item.priority == Priority.urgent),
     )
 
 
 def quiet_until(account: Account, at: datetime) -> datetime | None:
-    """The UTC end of the workspace-local quiet period containing this instant."""
+    """The UTC end of the account-local (or workspace-local) quiet period containing `at`."""
+    from slate.service import accounts as accounts_svc
+
     quiet = (account.prefs_json or {}).get("quiet_hours")
     if not quiet:
         return None
+    tz = accounts_svc.timezone_of(account)
     begin, end = time.fromisoformat(quiet["from"]), time.fromisoformat(quiet["to"])
-    local = at.astimezone(LOCAL)
+    local = at.astimezone(tz)
     wall = local.time()
     held = begin <= wall < end if begin < end else begin != end and (wall >= begin or wall < end)
     if not held:
         return None
     day = local.date() + timedelta(days=begin > end and wall >= begin)
-    return datetime.combine(day, end, LOCAL).replace(fold=1).astimezone(UTC)
+    return datetime.combine(day, end, tz).replace(fold=1).astimezone(UTC)
 
 
 def open_questions(session: Session, account_id: str, now: datetime) -> list[dict[str, Any]]:
@@ -245,6 +299,43 @@ def escalate(session: Session, now: datetime) -> int:
     return sent
 
 
+def collect_event(
+    session: Session, ev: Event, *, now: datetime | None = None
+) -> list[AttentionAlert]:
+    """Collect `AttentionAlert` rows for one event (used when replaying a quarantined event)."""
+    from slate.service import inbox
+
+    accounts = {
+        a.id: a
+        for a in session.scalars(
+            select(Account).where(
+                Account.disabled_at.is_(None),
+                Account.handle != SYSTEM_HANDLE,
+            )
+        )
+    }
+    gates = {a: access.EventGate(a) for a in accounts}
+    for gate in gates.values():
+        gate.load(session)
+    follows = {a: inbox.follows(session, a) for a in accounts}
+    rows: list[AttentionAlert] = []
+    for aid, account in accounts.items():
+        why = inbox.reason_for(ev, account, follows[aid])
+        if (
+            not why
+            or not event_level(session, ev, why)
+            or gates[aid].project(session, event_payload(ev)) is None
+        ):
+            continue
+        if why in inbox.FOLLOW_REASONS and inbox.waiting_covers(
+            ev, why, inbox.waits(session, aid, [ev.item_id or ""])
+        ):
+            continue
+        if session.get(AttentionAlert, (aid, ev.id)) is None:
+            rows.append(AttentionAlert(account_id=aid, event_id=ev.id, source_at=ev.at))
+    return rows
+
+
 def release(session: Session, now: datetime) -> None:
     """Collect new account entries and release the eligible ones once for all channels."""
     from slate.service import inbox
@@ -270,7 +361,8 @@ def release(session: Session, now: datetime) -> None:
                 why = inbox.reason_for(ev, account, follows[aid])
                 if (
                     not why
-                    or not event_level(session, ev, why)
+                    or _is_muted_chat(account, ev, why)
+                    or not event_level(session, ev, why, account)
                     or gates[aid].project(session, event_payload(ev)) is None
                 ):
                     continue
@@ -301,9 +393,10 @@ def release(session: Session, now: datetime) -> None:
             account = accounts.get(row.account_id)
             ev = session.get(Event, row.event_id)
             why = inbox.reason_for(ev, account, follows[account.id]) if account and ev else None
-            level = event_level(session, ev, why) if why else 0
+            level = event_level(session, ev, why, account) if why else 0
             if (
                 not level
+                or (account and ev and why and _is_muted_chat(account, ev, why))
                 or now >= row.source_at + ALERT_WINDOW
                 or gates[row.account_id].project(session, event_payload(ev)) is None
             ):
@@ -389,7 +482,7 @@ def released(
             notes = []
             for ref in row.quiet_events or [{"id": row.event_id, "reason": row.reason}]:
                 ev = session.scalar(select(Event).where(Event.id == ref["id"]))
-                if ev is None:
+                if ev is None or _is_muted_chat(account, ev, ref["reason"]):
                     continue
                 payload = event_payload(ev)
                 projected = gate.project(session, payload)
