@@ -158,6 +158,31 @@ describe('NeedsPanel ask row', () => {
   });
 });
 
+describe('NeedsPanel project row', () => {
+  const section = { id: 'S1', name: 'Launch', slug: 'launch', position: 0, audience: 'work' as const,
+    created_at: '2026-10-20T00:00:00Z', archived_at: null, project: true, next_step: null };
+
+  it('names the project, says what clears it, and can stop tracking it as a project', async () => {
+    const state = boardState as typeof boardState & { projectNeeds?: unknown; updateSection?: unknown };
+    const updateSection = vi.fn();
+    boardState.needsMe = [];
+    state.projectNeeds = [{ section }];
+    state.updateSection = updateSection;
+    const target = document.createElement('div');
+    const app = mount(NeedsPanel, { target, props: { layout: 'groups' } });
+    const row = target.querySelector('[data-project-need="S1"]');
+    expect(row?.querySelector('.nd-title')?.textContent).toBe('Launch');
+    expect(row?.querySelector('.nd-meta')?.textContent).toContain('owner and a due date');
+    expect(target.querySelector('.nd-group h3')?.textContent).toContain('Project with no next step');
+    // the group heading already says the reason and the count
+    expect(target.querySelector('.nd-legend')).toBeNull();
+    row?.querySelector<HTMLButtonElement>('[data-not-project]')?.click();
+    expect(updateSection).toHaveBeenCalledWith('S1', { project: false });
+    await unmount(app);
+    delete state.projectNeeds;
+  });
+});
+
 describe('NeedsPanel questions and reviews', () => {
   it('shows an ask with several questions by its headline, with Answer → instead of options', async () => {
     const several = {

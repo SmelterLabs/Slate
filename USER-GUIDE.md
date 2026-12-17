@@ -81,7 +81,9 @@ time still fire.
 To set up a project, choose **This is a project** in the section's ⋯ menu. The sidebar shows the
 first eligible card due, with its owner and date. To qualify, a card needs an assignee and a due
 date, and must be open, unblocked, and on a work list. **Later** and **Parked** cards do not count.
-If no card qualifies, the section managers see **No next step** in **Needs you** and their digest.
+If no card qualifies, the section managers see **Project with no next step** in **Needs you** and
+**No next step** in their digest. Give one open card an owner and a due date, or press **Not a
+project** on that row to stop tracking the section as a project.
 
 ## The board
 
@@ -235,7 +237,7 @@ in Notifications sets when Decide moves to the top and appears in your digest. T
   shows **Stalled** and **Run now**. The card's creator and person assignees see it in **Needs you**.
   Person assignees and watchers who can still see the card get an alert. If there are none, the
   owner gets it. Run now, a new question to an agent, or a finish other than a reply clears the mark.
-- **No next step**: a project you manage needs an eligible card with an assignee and a due date.
+- **Project with no next step**: a section you manage is marked as a project and has no open card with an owner and a due date. Give one card both, or press **Not a project**.
 
 *Depends on*, agents still working and overdue dates are not counted. **The number** on My Work in the menu, the pill (bottom right on a computer, top bar on a phone), the window title (for example **(3) My Work · Slate**) and the installed app's taskbar or dock icon is this same count. Click the pill for the list. Each list in the menu shows a small count when it holds cards that need you. Unread chat has its own badge on **Chat**; overdue and due today are the badge on **Everything**.
 

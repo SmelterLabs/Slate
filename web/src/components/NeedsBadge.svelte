@@ -19,7 +19,10 @@
     top === 'waiting' || top === 'blocked' ? 'hot' : top === 'asked' ? 'ask' : top === 'review' ? 'review' : top === 'finished' ? 'finished' : 'stalled',
   );
   const me = $derived(board.me?.account.display_name);
-  const parts = $derived(NEEDS.filter((x) => counts[x.key]).map((x) => `${counts[x.key]} ${needLabel(x.key, me)}`));
+  const parts = $derived([
+    ...NEEDS.filter((x) => counts[x.key]).map((x) => `${counts[x.key]} ${needLabel(x.key, me)}`),
+    ...(projectN ? [`${projectN} project${projectN === 1 ? '' : 's'} with no next step`] : []),
+  ]);
   const tip = $derived(n ? `Needs you: ${parts.join(', ')}` : 'Nothing needs you');
   let open = $state(false);
   let root = $state<HTMLElement | null>(null);

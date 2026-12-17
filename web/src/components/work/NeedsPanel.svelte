@@ -2,7 +2,7 @@
   // "Needs you" on My Work and the Inbox (grouped by reason), and in the bottom-right pill's
   // pop-up (rows): each card that waits on the viewer, colored by why
   // (lib/attention.ts), with the agent's note and the one action that moves it on.
-  import { countBy, needLabel, NEEDS, type Attention, type Need } from '../../lib/attention';
+  import { countBy, needLabel, NEEDS, type Attention, type Need, type ProjectNeed } from '../../lib/attention';
   import { ago } from '../../lib/format';
   import { board } from '../../lib/store.svelte';
   import { task } from '../../lib/task.svelte';
@@ -29,6 +29,7 @@
     e.stopPropagation();
     void board.runAction(a.item);
   }
+  const NO_NEXT = 'Project with no next step';
   const projects = $derived(board.projectNeeds ?? []);
   const total = $derived(list.length + projects.length);
   const groups = $derived(
@@ -110,16 +111,31 @@
   </div>
 {/snippet}
 
+{#snippet projectRow(p: ProjectNeed)}
+  <div class="nd-row need-blocked" role="listitem" data-project-need={p.section.id}>
+    <a class="nd-main" href="#/section/{p.section.id}">
+      <span class="nd-top">
+        <span class="nd-chip"><Icon name="alert" size={11} />{NO_NEXT}</span>
+        <span class="nd-title">{p.section.name}</span>
+      </span>
+      <span class="nd-meta">Give one open card an owner and a due date, or stop tracking this as a project.</span>
+    </a>
+    <button class="nd-act" data-not-project onclick={() => void board.updateSection(p.section.id, { project: false })}>Not a project</button>
+  </div>
+{/snippet}
+
 {#if total}
   <section class="needs layout-{layout}" aria-label="Needs you" data-needs={total}>
     <header class="nd-head">
       <h2><span class="nd-pulse" aria-hidden="true"></span>Needs you <span class="nd-n">{total}</span></h2>
-      <span class="nd-legend">
-        {#each NEEDS as n (n.key)}
-          {#if counts[n.key]}<span class="need-{n.key}"><i></i>{counts[n.key]} {LABEL[n.key]}</span>{/if}
-        {/each}
-        {#if projects.length}<span class="need-blocked"><i></i>{projects.length} No next step</span>{/if}
-      </span>
+      {#if layout === 'rows'}
+        <span class="nd-legend">
+          {#each NEEDS as n (n.key)}
+            {#if counts[n.key]}<span class="need-{n.key}"><i></i>{counts[n.key]} {LABEL[n.key]}</span>{/if}
+          {/each}
+          {#if projects.length}<span class="need-blocked"><i></i>{projects.length} {NO_NEXT}</span>{/if}
+        </span>
+      {/if}
     </header>
 
     {#if layout === 'groups'}
@@ -131,33 +147,14 @@
       {/each}
       {#if projects.length}
         <div class="nd-group need-blocked">
-          <h3><i></i>Projects <span>{projects.length}</span></h3>
-          <div role="list">
-            {#each projects as p (p.section.id)}
-              <div class="nd-row need-blocked" role="listitem" data-project-need={p.section.id}>
-                <a class="nd-main" href="#/section/{p.section.id}">
-                  <span class="nd-top"><span class="nd-title">No next step: {p.section.name}</span></span>
-                </a>
-                <span class="nd-act ghost">Open →</span>
-              </div>
-            {/each}
-          </div>
+          <h3><i></i>{NO_NEXT} <span>{projects.length}</span></h3>
+          <div role="list">{#each projects as p (p.section.id)}{@render projectRow(p)}{/each}</div>
         </div>
       {/if}
     {:else}
       <div role="list">
         {#each list as a (a.item.id)}{@render row(a)}{/each}
-        {#each projects as p (p.section.id)}
-          <div class="nd-row need-blocked" role="listitem" data-project-need={p.section.id}>
-            <a class="nd-main" href="#/section/{p.section.id}">
-              <span class="nd-top">
-                <span class="nd-chip"><Icon name="alert" size={11} />Project</span>
-                <span class="nd-title">No next step: {p.section.name}</span>
-              </span>
-            </a>
-            <span class="nd-act ghost">Open →</span>
-          </div>
-        {/each}
+        {#each projects as p (p.section.id)}{@render projectRow(p)}{/each}
       </div>
     {/if}
   </section>
