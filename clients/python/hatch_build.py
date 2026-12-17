@@ -12,6 +12,8 @@ from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 ADAPTERS = {
     "hermes/run_task.py": "../../integrations/hermes/run_task.py",
     "hermes/run_task_cli.py": "../../integrations/hermes/run_task_cli.py",
+    "claude-code/run_task.py": "../../integrations/claude-code/run_task.py",
+    "codex/run_task.py": "../../integrations/codex/run_task.py",
     "runner-example/run_task.py": "../../integrations/runner-example/run_task.py",
 }
 REQUIRED = {"run_one_example.py": "run_one_example.py"}

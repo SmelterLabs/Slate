@@ -273,7 +273,7 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 
 | Type | Meaning |
 |---|---|
-| `settings.changed` | A workspace setting changed. `field` is its key (`agents.denied`, `agents.hold_done`, `inbox_list_id`, `ai.config`, or `updates.channel`), and `before`/`after` are its values. |
+| `settings.changed` | A workspace setting changed. `field` is its key (`agents.denied`, `agents.allow_member_byo`, `agents.hold_done`, `inbox_list_id`, `ai.config`, or `updates.channel`), and `before`/`after` are its values. |
 
 ## share
 

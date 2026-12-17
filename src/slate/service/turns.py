@@ -698,9 +698,12 @@ def wake_mentioned(
     event_name: str,
     subject_id: str,
     after: dict[str, Any],
+    list_id: str | None = None,
 ) -> None:
     """Wake every reachable push agent among `handles` for `kind` at `(place, thread_key)`,
-    unless the poster is missing or an agent. Reads everything before mutating any wake row."""
+    unless the poster is missing or an agent. Reads everything before mutating any wake row.
+    When an agent has active paired connections that do not support `kind` (or `list_id`),
+    surfaces a `capability_mismatches` entry instead of queuing an undeliverable wake."""
     if not handles:
         return
     poster = session.get(Account, cx.actor.account_id)
@@ -721,21 +724,37 @@ def wake_mentioned(
         return
     agents.sort(key=lambda a: a.id)
     k, now = _KINDS[kind], utcnow()
+    if list_id is None and kind == "chat" and place.startswith("list:"):
+        list_id = place.partition(":")[2] or None
+    from slate.service import connections  # noqa: PLC0415
+
+    deliverable: list[Account] = []
+    mismatches: list[dict[str, Any]] = []
+    for a in agents:
+        mismatch = connections.dispatch_mismatch(session, a.id, kind, list_id=list_id, now=now)
+        if mismatch is not None:
+            mismatches.append({**mismatch, "handle": a.handle})
+        else:
+            deliverable.append(a)
     # Every read first: a query after the first row changes would flush it uncovered.
-    rows = {
-        r.account_id: r
-        for r in session.scalars(
-            select(k.model).where(
-                k.model.account_id.in_([a.id for a in agents]),
-                getattr(k.model, k.place) == place,
-                k.model.thread_id == thread_key,
+    rows = (
+        {
+            r.account_id: r
+            for r in session.scalars(
+                select(k.model).where(
+                    k.model.account_id.in_([a.id for a in deliverable]),
+                    getattr(k.model, k.place) == place,
+                    k.model.thread_id == thread_key,
+                )
             )
-        )
-    }
+        }
+        if deliverable
+        else {}
+    )
     woken: list[str] = []
     queued: list[str] = []
     covers: list[Any] = []
-    for a in agents:
+    for a in deliverable:
         row = rows.get(a.id)
         if row is None:
             row = make_row(a, poster, now)
@@ -746,10 +765,13 @@ def wake_mentioned(
             update_row(row, poster, joins)
             (queued if joins else woken).append(a.id)
         covers.append(row)
+    payload = {**after, "for": woken, "queued": queued}
+    if mismatches:
+        payload["capability_mismatches"] = mismatches
     cx.record(
         event_name,
         subject_id=subject_id,
-        after={**after, "for": woken, "queued": queued},
+        after=payload,
         covers=covers,
     )
 
@@ -964,6 +986,7 @@ def on_doc_mentioned(
         event_name="doc.mentioned_agent",
         subject_id=doc.id,
         after=event_after,
+        list_id=doc.list_id,
     )
 
 

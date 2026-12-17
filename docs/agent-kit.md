@@ -79,11 +79,15 @@ version for a connection-bound token), `GET /agent-connections?account_id=` (the
 `expired`, `connected`, `ready`, `offline` (no beat for `connections.STALE`, 120 s), `problem` or `revoked`;
 `web/src/lib/connections.ts` also renders `Code expired` locally once an unused code passes its time.
 The local half is `clients/python/slate_connect.py` (`slate-connect connect|doctor|run|
-disconnect|list`): it stores each connection under an owner-only folder, reads the code from a
-private prompt or an owner-only `--code-file`, runs the probe only on `doctor --test`, and
-never edits a runtime profile or installs a service. Tests: `tests/test_agent_connections.py`,
+install-service|disconnect|list`, packaged for PyPI as `slate-connect` with bundled `hermes-gateway`,
+`hermes-cli`, `claude-code`, and `codex` adapters speaking Adapter Contract v1): it stores each
+connection under an owner-only folder, reads the code from a private prompt or an owner-only
+`--code-file`, runs the probe only on `doctor --test`, never edits a runtime profile, and installs
+a user background service (systemd user unit, launchd LaunchAgent, or Windows Task Scheduler task)
+only when `slate-connect install-service` is explicitly run. Tests: `tests/test_agent_connections.py`,
 `tests/test_connection_readiness.py`, `tests/test_connection_token_boundary.py`,
-`tests/test_slate_connect.py`, `web/e2e/agent-connections.spec.ts`.
+`tests/test_slate_connect.py`, `tests/test_adapter_conformance.py`,
+`integrations/test_bundled_adapters_conformance.py`, `web/e2e/agent-connections.spec.ts`.
 
 The portable root Compose is independent of `deploy/server`. Server wheels include migration
 resources; the complete board still comes from Docker or a separately built frontend. The

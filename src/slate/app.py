@@ -12,7 +12,7 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.encoders import jsonable_encoder
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -31,6 +31,7 @@ from slate import (
     scheduler,
 )
 from slate.api import events as events_api
+from slate.api import oauth as oauth_api
 from slate.api import recurrences as recurrences_api
 from slate.api import uploads
 from slate.build import build_info
@@ -292,23 +293,10 @@ def create_app() -> FastAPI:
         body = _health_body()
         return JSONResponse(body, status_code=503 if body["status"] == "fail" else 200)
 
-    @app.get("/.well-known/oauth-authorization-server", include_in_schema=False)
-    def oauth_metadata(request: Request) -> dict:
-        base = (settings.public_url.strip() or str(request.base_url)).rstrip("/")
-        return {
-            "issuer": base,
-            "authorization_endpoint": f"{base}/api/v1/oauth/authorize",
-            "token_endpoint": f"{base}/api/v1/oauth/token",
-            "response_types_supported": ["code"],
-            "grant_types_supported": ["authorization_code"],
-            "code_challenge_methods_supported": ["S256"],
-            "scopes_supported": ["read", "write", "admin"],
-            "token_endpoint_auth_methods_supported": ["none"],
-        }
-
     api.install(app)
     events_api.install(app)
     recurrences_api.install(app)
+    oauth_api.install(app)
     mcp_server.install(app)
     fastlane.install(app)
     runner_compat.install(app)

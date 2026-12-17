@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { connectionStatus, connectionExpired, canManageConnections, connectionCommand, pairingExpired } from './connections';
+import {
+  connectionStatus,
+  connectionExpired,
+  canConnectPersonalAgent,
+  canManageAgent,
+  canManageConnections,
+  connectionCommand,
+  pairingExpired,
+} from './connections';
 import type { AgentConnection } from './connections';
 import type { Me } from './types';
 
@@ -40,6 +48,24 @@ describe('truthful connection status', () => {
   });
   it('shows only the origin in the local command, never a code, path, query or credentials', () => {
     expect(connectionCommand('https://slate.example')).toBe('slate-connect connect --url https://slate.example');
+    expect(connectionCommand('https://slate.example', 'claude-code')).toBe(
+      'slate-connect connect --url https://slate.example --adapter claude-code',
+    );
+    expect(connectionCommand('https://slate.example', 'codex')).toBe(
+      'slate-connect connect --url https://slate.example --adapter codex',
+    );
     expect(() => connectionCommand('https://user:secret@slate.example/path?code=secret')).toThrow();
+  });
+  it('allows workspace members to connect and manage their own personal BYO agents when enabled', () => {
+    const member = {
+      account: { id: 'M1', role: 'member', kind: 'person' },
+      scopes: ['read', 'write'],
+      access: { manage: false, limited: false },
+      allow_member_byo: true,
+    } as Me;
+    expect(canConnectPersonalAgent(member)).toBe(true);
+    expect(canConnectPersonalAgent({ ...member, allow_member_byo: false })).toBe(false);
+    expect(canManageAgent(member, { id: 'A1', handle: 'bot', display_name: 'Bot', kind: 'agent', owner_account_id: 'M1' })).toBe(true);
+    expect(canManageAgent(member, { id: 'A2', handle: 'other', display_name: 'Other', kind: 'agent', owner_account_id: 'M2' })).toBe(false);
   });
 });

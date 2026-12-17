@@ -20,31 +20,22 @@
   import AgentManage from './agents/AgentManage.svelte';
   import AgentWake from './agents/AgentWake.svelte';
   import AgentConnections from './agents/AgentConnections.svelte';
+  import EffectiveAccessPreview from './agents/EffectiveAccessPreview.svelte';
   import { agentReadiness } from '../lib/agent-readiness';
   import { connections } from '../lib/connection-data.svelte';
-  import { canManageConnections } from '../lib/connections';
+  import { canConnectPersonalAgent, canManageAgent, canManageConnections } from '../lib/connections';
   import ConnectAgent from './agents/ConnectAgent.svelte';
-
-  interface Stats {
-    routes: { method: string; route: string; count: number; p50_ms: number; p95_ms: number }[];
-    live_streams: number;
-  }
 
   let only = $state<string | null>(null); // filter the feed to one agent
   let connect = $state<{ preset: string | null; intent?: 'local' | 'mcp' | 'manual' | null } | null>(null); // the Connect dialog
   let managing = $state<string | null>(null); // the agent whose usage and tokens are open
+  let accessOpen = $state<string | null>(null); // the agent whose effective-access preview is open
   const admin = $derived(canManageConnections(board.me));
+  const canAddAgent = $derived(admin || canConnectPersonalAgent(board.me));
   const privatePresence = $derived(!!board.me?.access && !board.me.access.all);
-  let stats = $state<Stats | null>(null);
 
   onMount(() => {
     void agents.load();
-    // Owners and admins only, like the Health page: anyone else would only be refused.
-    if (board.canManage) {
-      void get<Stats>('/stats')
-        .then((s) => (stats = s))
-        .catch((e) => board.loadFailed('load agent statistics', e));
-    }
     void loadPlan();
   });
 
@@ -81,12 +72,6 @@
   const inProgress = $derived(busy.filter((w) => w.state === 'working').length);
   const blocked = $derived(busy.filter((w) => w.state === 'blocked').length);
   const review = $derived(busy.filter((w) => w.state === 'review').length);
-  // One number for "how fast is Slate for agents": the median of the busiest routes, weighted.
-  const median = $derived.by(() => {
-    if (!stats?.routes.length) return null;
-    const total = stats.routes.reduce((n, r) => n + r.count, 0);
-    return stats.routes.reduce((ms, r) => ms + (r.p50_ms * r.count) / total, 0);
-  });
   const feed = $derived(only ? agents.feed.filter((e) => e.actor_id === only) : agents.feed);
 
   const ctx = {
@@ -127,7 +112,7 @@
       <h1>Agents</h1>
       <p class="muted">Who is around, what each one is on, and everything they did, live.</p>
     </div>
-    {#if admin}
+    {#if canAddAgent}
       <button class="primary connect" onclick={() => (connect = { preset: null, intent: null })}>
         <Icon name="plus" size={14} /> Add my agent
       </button>
@@ -137,11 +122,6 @@
       <div class="stat"><b>{inProgress}</b><span>in progress</span></div>
       <div class="stat" class:warn={blocked > 0}><b>{blocked}</b><span>blocked</span></div>
       <div class="stat" class:note={review > 0}><b>{review}</b><span>to review</span></div>
-      {#if median != null}
-        <div class="stat" title="Median server time per request since Slate started">
-          <b>{median.toFixed(1)}<small> ms</small></b><span>API median</span>
-        </div>
-      {/if}
     </div>
   </header>
 
@@ -156,14 +136,14 @@
           <div class="empty">
             <p><b>No agent accounts yet.</b></p>
             <p class="muted">
-              {#if admin}
-                <b>Add my agent</b> guides you through connecting a computer, adding Slate to an agent app, or passing tasks by hand.
+              {#if canAddAgent}
+                <b>Add my agent</b> guides you through connecting a personal assistant over Remote MCP or pairing an autonomous background runner.
               {:else}
                 An admin connects agents from this page.
               {/if}
               When an agent reports progress on a task, its status appears here and on the task card.
             </p>
-            {#if admin}
+            {#if canAddAgent}
               <button class="primary" onclick={() => (connect = { preset: null, intent: null })}>Add my agent</button>
             {/if}
           </div>
@@ -171,7 +151,8 @@
         {#each agents.agents as a (a.account.id)}
           {@const p = presence(a)}
           {@const open = managing === a.account.id}
-          {@const allowed = admin || board.me?.account.id === a.account.id}
+          {@const showAccess = accessOpen === a.account.id}
+          {@const allowed = canManageAgent(board.me, a.account) || board.me?.account.id === a.account.id}
           {@const readiness = agentReadiness(a, connections.byAccount[a.account.id], board.now, { allowed })}
           <article class="agent" class:on={p.tone === 'on'} class:picked={only === a.account.id} class:wide={open}>
             <header>
@@ -190,6 +171,12 @@
                   >{only === a.account.id ? 'All' : 'Feed'}</button
                 >
                 {#if allowed}
+                  <button
+                    class="ghost filter"
+                    aria-expanded={showAccess}
+                    title="Effective access preview"
+                    onclick={() => (accessOpen = showAccess ? null : a.account.id)}>{showAccess ? 'Hide access' : 'Access'}</button
+                  >
                   <button
                     class="ghost filter"
                     aria-expanded={open}
@@ -241,6 +228,9 @@
                   {/if}
                 {/snippet}
               </AgentConnections>
+            {/if}
+            {#if showAccess && allowed}
+              <EffectiveAccessPreview accountId={a.account.id} displayName={a.account.display_name} />
             {/if}
             {#if open}
               <AgentManage
@@ -380,11 +370,6 @@
   .stat b {
     font-size: 20px;
     font-variant-numeric: tabular-nums;
-  }
-  .stat small {
-    font-size: 12px;
-    font-weight: 400;
-    color: var(--muted);
   }
   .stat span {
     font-size: 12px;

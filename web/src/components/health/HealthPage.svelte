@@ -250,7 +250,7 @@
     <div class="health-block">
       <h2>Response time <span class="muted small">last {report.latency.samples} requests</span></h2>
       <div class="health-tiles">
-        <div class="health-tile"><span class="muted small">Median</span><strong>{ms(report.latency.p50_ms)}</strong></div>
+        <div class="health-tile"><span class="muted small">API median</span><strong>{ms(report.latency.p50_ms)}</strong></div>
         <div class="health-tile"><span class="muted small">p95</span><strong>{ms(report.latency.p95_ms)}</strong></div>
         <div class="health-tile"><span class="muted small">p99</span><strong>{ms(report.latency.p99_ms)}</strong></div>
         <div class="health-tile"><span class="muted small">Worst</span><strong>{ms(report.latency.max_ms)}</strong></div>

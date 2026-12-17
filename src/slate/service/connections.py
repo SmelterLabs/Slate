@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import hmac
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -27,12 +28,23 @@ from slate.models import (
     utcnow,
 )
 from slate.runner_compat import MIN_RUNNER_PROTOCOL
-from slate.service import access, accounts
+from slate.service import access, accounts, agent_rules
 from slate.service.accounts import Principal
 from slate.service.core import Actor, apply_change
 from slate.service.errors import Forbidden, Gone, Invalid, NotFound
 
-CAPABILITIES = frozenset({"task", "chat", "doc", "resume", "cancel", "probe"})
+CAPABILITIES = frozenset(
+    {"task", "tasks", "chat", "doc", "docs", "resume", "cancel", "probe", "stop_verify"}
+)
+WORK_KINDS = ("tasks", "chat", "docs", "stop_verify")
+_WORK_KIND_ALIASES = {
+    "task": "tasks",
+    "tasks": "tasks",
+    "chat": "chat",
+    "doc": "docs",
+    "docs": "docs",
+    "stop_verify": "stop_verify",
+}
 CHECKS = {
     "connected": "Connected; agent test not run.",
     "ready": "Agent test passed; connection active.",
@@ -61,6 +73,149 @@ def _manager(session: Session, by: Principal) -> bool:
         and (not token.expires_at or token.expires_at > utcnow())
         and access.grants_admin(account.role, token.scopes.split(), token.limit_json)
     )
+
+
+def _can_manage_agent(
+    session: Session, by: Principal, account_id: str, *, for_pairing: bool = False
+) -> bool:
+    """True when `by` is an unrestricted workspace manager OR the owning member of `account_id`
+    (with a live unrestricted write token, and workspace BYO policy enabled when pairing)."""
+    if _manager(session, by):
+        return True
+    agent = session.get(Account, account_id, populate_existing=True)
+    if agent is None or not accounts.is_owner_of(by, agent):
+        return False
+    token = session.get(Token, by.token_id, populate_existing=True)
+    account = session.get(Account, by.account.id, populate_existing=True)
+    if not (
+        token
+        and account
+        and token.account_id == account.id
+        and not account.disabled_at
+        and not token.revoked_at
+        and (not token.expires_at or token.expires_at > utcnow())
+        and not token.limit_json
+        and accounts.has_scope(set(token.scopes.split()), "write")
+    ):
+        return False
+    return not (for_pairing and not agent_rules.allow_member_byo(session))
+
+
+def _canonical_work_kinds(caps: list[str] | set[str]) -> set[str]:
+    return {_WORK_KIND_ALIASES[c] for c in caps if c in _WORK_KIND_ALIASES}
+
+
+def _is_healthy(session: Session, row: AgentConnection, now: datetime) -> bool:
+    if row.revoked_at is not None or row.exchanged_at is None:
+        return False
+    token = session.get(Token, row.token_id) if row.token_id else None
+    if (
+        token is None
+        or token.revoked_at is not None
+        or (token.expires_at is not None and token.expires_at <= now)
+    ):
+        return False
+    if row.last_seen_at is None or now - row.last_seen_at > STALE:
+        return False
+    return row.check not in ("needs_setup", "runtime_unavailable")
+
+
+def capabilities_summary(
+    session: Session, account_id: str, *, now: datetime | None = None
+) -> dict[str, Any]:
+    """Aggregate an agent's healthy connections by work kind (`tasks`, `chat`, `docs`,
+    `stop_verify`) and by list."""
+    now = now or utcnow()
+    with access.unrestricted(session):
+        rows = list(
+            session.scalars(
+                select(AgentConnection)
+                .where(
+                    AgentConnection.account_id == account_id,
+                    AgentConnection.exchanged_at.is_not(None),
+                    AgentConnection.revoked_at.is_(None),
+                )
+                .order_by(AgentConnection.created_at, AgentConnection.id)
+            )
+        )
+        healthy = [r for r in rows if _is_healthy(session, r, now)]
+    by_work_kind: dict[str, dict[str, Any]] = {
+        k: {"supported": False, "connection_ids": [], "list_ids": []} for k in WORK_KINDS
+    }
+    by_list: dict[str, dict[str, Any]] = {}
+    all_caps: set[str] = set()
+    for row in healthy:
+        canonical = _canonical_work_kinds(row.capabilities or [])
+        all_caps.update(canonical)
+        for kind in sorted(canonical):
+            bucket = by_work_kind[kind]
+            bucket["supported"] = True
+            bucket["connection_ids"].append(row.id)
+            bucket["list_ids"] = sorted(set(bucket["list_ids"]) | set(row.list_ids or []))
+        for lid in row.list_ids or []:
+            entry = by_list.setdefault(
+                lid, {"connection_ids": [], "capabilities": [], "work_kinds": []}
+            )
+            entry["connection_ids"].append(row.id)
+            entry["capabilities"] = sorted(set(entry["capabilities"]) | set(row.capabilities or []))
+            entry["work_kinds"] = sorted(set(entry["work_kinds"]) | canonical)
+    return {
+        "account_id": account_id,
+        "has_connections": bool(rows),
+        "healthy_connections": len(healthy),
+        "capabilities": sorted(all_caps),
+        "by_work_kind": by_work_kind,
+        "by_list": by_list,
+    }
+
+
+def dispatch_mismatch(
+    session: Session,
+    account_id: str,
+    work_kind: str,
+    *,
+    list_id: str | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any] | None:
+    """Check whether `account_id` has a healthy paired connection that can handle `work_kind`
+    (and `list_id`, when scoped to a list).
+
+    Returns None when the agent has no active paired connections (legacy/API/MCP runners) or
+    when a healthy connection matches. Returns a structured mismatch dict otherwise so callers
+    can surface why a chat or doc mention was not dispatched."""
+    canonical = _WORK_KIND_ALIASES.get(work_kind, work_kind)
+    summary = capabilities_summary(session, account_id, now=now)
+    if not summary["has_connections"]:
+        return None
+    if summary["healthy_connections"] == 0:
+        return {
+            "account_id": account_id,
+            "required": canonical,
+            "declared": summary["capabilities"],
+            "healthy_connections": 0,
+            "reason": "no_healthy_connection",
+            "detail": f"No healthy connected runner is online to handle {canonical} work.",
+        }
+    kind_info = summary["by_work_kind"].get(canonical)
+    if not kind_info or not kind_info["supported"]:
+        return {
+            "account_id": account_id,
+            "required": canonical,
+            "declared": summary["capabilities"],
+            "healthy_connections": summary["healthy_connections"],
+            "reason": "missing_capability",
+            "detail": f"Connected runner does not declare the '{canonical}' capability.",
+        }
+    if list_id is not None and list_id not in kind_info["list_ids"]:
+        return {
+            "account_id": account_id,
+            "required": canonical,
+            "declared": summary["capabilities"],
+            "healthy_connections": summary["healthy_connections"],
+            "reason": "list_not_connected",
+            "detail": f"Connected runner supporting '{canonical}' is not scoped to this list.",
+        }
+    return None
 
 
 def _agent_scope(session: Session, account_id: str, list_ids: list[str], issuer: Principal):
@@ -173,8 +328,11 @@ def issue(
 ) -> tuple[dict, str]:
     """Create a short-lived pending connection without granting account access."""
     with apply_change(session, actor) as cx:
-        if not _manager(session, by):
-            raise Forbidden("Only an unrestricted owner or admin can connect an agent.")
+        if not _can_manage_agent(session, by, account_id, for_pairing=True):
+            raise Forbidden(
+                "Only an unrestricted owner, admin, or the agent's owning member "
+                "(when BYO is enabled) can connect an agent."
+            )
         if not 60 <= ttl_seconds <= 900:
             raise Invalid("Pairing lifetime must be 60 to 900 seconds.")
         _agent_scope(session, account_id, list_ids, by)
@@ -227,11 +385,20 @@ def exchange(
         ):
             raise Gone("Pairing code is invalid, expired or already used. Create a new connection.")
         issuer = session.get(Account, row.issuer_id, populate_existing=True)
-        by = Principal(issuer, frozenset({"admin"}), row.issuer_token_id)
+        issuer_token = session.get(Token, row.issuer_token_id, populate_existing=True)
+        if (
+            issuer is None
+            or issuer_token is None
+            or issuer_token.account_id != issuer.id
+            or issuer_token.revoked_at is not None
+            or (issuer_token.expires_at is not None and issuer_token.expires_at <= utcnow())
+        ):
+            raise Gone("Pairing authorization changed. Create a new connection.")
+        by = Principal(issuer, frozenset(issuer_token.scopes.split()), issuer_token.id)
         actor = Actor(row.issuer_id, Source.api)
         with apply_change(session, actor) as cx:
             try:
-                if not _manager(session, by):
+                if not _can_manage_agent(session, by, row.account_id, for_pairing=True):
                     raise Invalid("Issuer unavailable")
                 agent = _agent_scope(session, row.account_id, row.list_ids, by)
             except Invalid:
@@ -266,9 +433,11 @@ def exchange(
 
 
 def list_connections(session: Session, *, by: Principal, account_id: str) -> list[dict]:
-    """Only the agent itself or an unrestricted manager sees its local connections."""
-    if by.account.id != account_id and not _manager(session, by):
-        raise Forbidden("Only this account or an unrestricted manager can see connections.")
+    """Only the agent itself, its owning member, or an unrestricted manager sees its connections."""
+    if by.account.id != account_id and not _can_manage_agent(session, by, account_id):
+        raise Forbidden(
+            "Only this account, its owning member, or an unrestricted manager can see connections."
+        )
     return [
         view(session, row)
         for row in session.scalars(
@@ -283,7 +452,7 @@ def _owned(session: Session, by: Principal, connection_id: str, *, manager: bool
     row = session.get(AgentConnection, connection_id, populate_existing=True)
     if not row:
         raise NotFound("Connection not found.")
-    if manager and _manager(session, by):
+    if manager and _can_manage_agent(session, by, row.account_id):
         return row
     token = session.get(Token, by.token_id, populate_existing=True)
     account = session.get(Account, by.account.id, populate_existing=True)

@@ -1,14 +1,19 @@
 # MCP: Slate as tools
 
 Slate is an MCP server with one tool per resource (`slate_item`, `slate_comment`,
-`slate_work`, ...). A fresh connection lists five tools: `slate_work`, `slate_item`,
-`slate_comment`, `slate_search`, `slate_list`. That is enough to take work, file a card,
-comment, and search. Every other tool is listed when the server is started with
-`--tools all` (or `SLATE_MCP_TOOLS=all`), or named: `--tools core,slate_doc,slate_chat`.
-The HTTP server reads `SLATE_MCP_TOOLS` only (`slate serve` has no `--tools` flag). A call
-to a tool that exists but is not listed is a one-line error naming that flag. A name that
-is not a tool at all is `unknown tool`. Every tool called inside `slate_batch` must also be
-listed for that connection.
+`slate_work`, ...). A fresh connection lists five tools (`core`): `slate_work`, `slate_item`,
+`slate_comment`, `slate_search`, `slate_list`. Named profiles select larger sets cleanly:
+
+- `core` (default): `slate_work`, `slate_item`, `slate_comment`, `slate_search`, `slate_list`
+- `task-worker`: core plus `slate_checklist`, `slate_checkin`, `slate_batch`
+- `project-collaborator`: core plus `slate_chat`, `slate_doc`, `slate_section`, `slate_inbox`, `slate_reminder`
+- `full` (alias `all`): every tool
+
+Start with `--tools <profile>` (or `SLATE_MCP_TOOLS=<profile>`), combine profiles and tool names
+(`--tools project-collaborator,slate_batch`), or pass `?profile=<name>` / `X-Slate-MCP-Profile`
+on HTTP `/mcp`. A call to a tool that exists but is not listed is a one-line error naming that
+flag. A name that is not a tool at all is `unknown tool`. Every tool called inside `slate_batch`
+must also be listed for that connection.
 
 Read due work with the `slate://today` resource or REST `GET /today`. Use
 `slate_item update` to set assignees, tags or the list column, and `slate_comment add`
@@ -59,11 +64,20 @@ connected, with the `slate_*` tools.
 The board's **Agents → Add my agent** dialog prints both snippets with the token and this
 board's address filled in.
 
-## Other MCP clients
+## Other MCP clients and OAuth 2.1
 
-Any client that speaks streamable HTTP and can send a header works: URL
-`https://<slate>/mcp`, header `Authorization: Bearer <token>`. A missing or bad token is a
-plain `401` before MCP starts.
+Any client that speaks streamable HTTP works in either of two ways:
+
+- **Bearer token:** URL `https://<slate>/mcp` (optionally `?profile=project-collaborator`),
+  header `Authorization: Bearer <token>`.
+- **OAuth 2.1 PKCE (remote personal assistants):** point the assistant at
+  `https://<slate>/mcp` (or `https://<slate>/mcp?profile=project-collaborator`). A `401`
+  response advertises `/.well-known/oauth-protected-resource` (RFC 9728) and
+  `/.well-known/oauth-authorization-server` (RFC 8414), supports dynamic client registration
+  (`/oauth/register`), opens a human consent screen (`/oauth/authorize`) showing the exact
+  project/list scope, optional BYO agent choice and active workspace action guardrails, and
+  exchanges the PKCE S256 code (`/oauth/token`) for an expiring, revocable Slate bearer token.
+  Every MCP call enforces the authorized account's exact effective access and rate limits.
 
 ## stdio (`slate-mcp`)
 

@@ -37,21 +37,134 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal, TypedDict
 
 import httpx
 
 __all__ = [
+    "ChatLease",
+    "ChatTurn",
+    "ChatWork",
     "Checkin",
     "Conflict",
+    "DocMention",
+    "DocTurn",
+    "DocWork",
+    "EmptyWork",
     "Forbidden",
     "Invalid",
+    "Lease",
     "NotFound",
     "RateLimited",
     "Slate",
     "SlateError",
+    "TaskWork",
     "Unauthorized",
+    "WorkKind",
+    "WorkPayload",
 ]
+
+WorkKind = Literal["task", "chat", "doc"]
+NextWhy = Literal["assigned", "waiting_on_you", "asked", "pool", "mentioned"]
+
+
+class Lease(TypedDict, total=False):
+    run_id: str | None
+    item_id: str
+    account_id: str
+    claimed_at: str
+    until: str
+    state: Literal["working", "expired"]
+
+
+class ChatLease(TypedDict):
+    run_id: str | None
+    account_id: str
+    claimed_at: str | None
+    until: str | None
+
+
+class ChatTurn(TypedDict):
+    channel: str
+    channel_name: str
+    thread_id: str | None
+    message_id: str
+    since_id: str
+    message: dict[str, Any]
+    messages: list[dict[str, Any]]
+    lease: ChatLease
+
+
+class DocMention(TypedDict):
+    excerpt: str
+    by_id: str
+    by_handle: str | None
+    by_kind: str | None
+    comment: dict[str, Any] | None
+
+
+class DocTurn(TypedDict):
+    doc_id: str
+    title: str
+    kind: str
+    path: list[dict[str, Any]]
+    thread_id: str | None
+    comment_id: str | None
+    mention: DocMention
+    section_md: str
+    body_chars: int
+    comments: list[dict[str, Any]]
+    may: dict[str, bool]
+    lease: ChatLease
+
+
+class _WorkBase(TypedDict, total=False):
+    resumed: bool
+    why: NextWhy | None
+    context: list[dict[str, Any]]
+    asks: list[dict[str, Any]]
+    reply: dict[str, Any] | None
+    thread: dict[str, Any] | None
+    remaining: int
+
+
+class TaskWork(_WorkBase):
+    kind: Literal["task"]
+    item: dict[str, Any]
+    lease: Lease
+    brief: str | None
+    chat: None
+    doc: None
+
+
+class ChatWork(_WorkBase):
+    kind: Literal["chat"]
+    item: None
+    lease: None
+    brief: None
+    chat: ChatTurn
+    doc: None
+
+
+class DocWork(_WorkBase):
+    kind: Literal["doc"]
+    item: None
+    lease: None
+    brief: None
+    chat: None
+    doc: DocTurn
+
+
+class EmptyWork(_WorkBase):
+    kind: None
+    item: None
+    lease: None
+    brief: None
+    chat: None
+    doc: None
+
+
+WorkPayload = TaskWork | ChatWork | DocWork | EmptyWork
 
 
 # The server pings every live stream every 15 s. A stream that hears nothing (not even a ping)
@@ -294,11 +407,61 @@ class Slate:
 
     # --- the work loop: next, heartbeat, finish -----------------------------------------
 
-    def next(self, *, wait: int = 0, **opts: Any) -> dict[str, Any]:
-        """Take your best free task (`POST /work/next`): `{item, lease, why, context,
-        remaining}`; `item` is None when none is free (after waiting up to `wait` seconds).
-        opts: lease_seconds, pool, list_id, section_id, tag, resume, note, context."""
+    def next(self, *, wait: int = 0, **opts: Any) -> WorkPayload:
+        """Take your next task, chat turn, or doc turn (`POST /work/next`):
+        `{kind, item, lease, chat, doc, why, context, remaining}`; `kind` is
+        `'task' | 'chat' | 'doc' | None`.
+        opts: kinds, lease_seconds, pool, list_id, section_id, tag, item_id, channel,
+        doc_id, thread_id, resume, note, context."""
         return self.post("/work/next", {"wait": wait, **opts})
+
+    def chat_heartbeat(self, channel: str, *, thread_id: str | None = None, **kw: Any) -> ChatLease:
+        """Renew a chat turn lease with its `run_id` proof."""
+        body: dict[str, Any] = {"channel": channel, **kw}
+        if thread_id is not None:
+            body["thread_id"] = thread_id
+        return self.post("/work/chat/heartbeat", body)
+
+    def chat_finish(
+        self,
+        channel: str,
+        outcome: str = "done",
+        reply: str | None = None,
+        *,
+        thread_id: str | None = None,
+        **kw: Any,
+    ) -> dict[str, Any]:
+        """Finish a chat turn (`done` with `reply`, or `release`)."""
+        body: dict[str, Any] = {"channel": channel, "outcome": outcome, **kw}
+        if reply is not None:
+            body["reply"] = reply
+        if thread_id is not None:
+            body["thread_id"] = thread_id
+        return self.post("/work/chat/finish", body)
+
+    def doc_heartbeat(self, doc_id: str, *, thread_id: str | None = None, **kw: Any) -> ChatLease:
+        """Renew a doc turn lease with its `run_id` proof."""
+        body: dict[str, Any] = {"doc_id": doc_id, **kw}
+        if thread_id is not None:
+            body["thread_id"] = thread_id
+        return self.post("/work/doc/heartbeat", body)
+
+    def doc_finish(
+        self,
+        doc_id: str,
+        outcome: str = "done",
+        reply: str | None = None,
+        *,
+        thread_id: str | None = None,
+        **kw: Any,
+    ) -> dict[str, Any]:
+        """Finish a doc turn (`done` with `reply`, or `release`)."""
+        body: dict[str, Any] = {"doc_id": doc_id, "outcome": outcome, **kw}
+        if reply is not None:
+            body["reply"] = reply
+        if thread_id is not None:
+            body["thread_id"] = thread_id
+        return self.post("/work/doc/finish", body)
 
     def heartbeat(self, item_id: str, **kw: Any) -> dict[str, Any]:
         """Keep holding the task; kw: lease_seconds, note, progress. `Conflict` = you lost it."""

@@ -779,3 +779,162 @@ def test_real_custom_probe_and_ready_heartbeat(connect, tmp_path, client, alex, 
     assert row["state"] == "ready"
     assert row["verified_at"] == proof["verified_at"]
     connect.check_private(directory / "probe-receipt.json")
+
+
+@pytest.mark.parametrize("adapter,cwd_var", [("claude-code", "CLAUDE_CWD"), ("codex", "CODEX_CWD")])
+def test_claude_code_and_codex_adapter_capabilities_and_env(
+    connect, tmp_path, monkeypatch, adapter, cwd_var
+):
+    fake_asset = tmp_path / f"{adapter}.py"
+    fake_asset.write_text("# stub\n", encoding="utf-8")
+    monkeypatch.setattr(connect, "_asset", lambda name: fake_asset)
+    monkeypatch.setattr(connect.shutil, "which", lambda exe: str(fake_asset))
+
+    config = options(tmp_path) | {"adapter": adapter, "command": None}
+    assert connect._work_kinds(config) == ["task", "chat", "doc"]
+    caps = connect._capabilities(config)
+    assert set(caps) == {"task", "chat", "doc", "probe", "stop_verify"}
+    env = connect._environment(config, tmp_path)
+    assert env["SLATE_WORK_KINDS"] == "task,chat,doc"
+    assert env[cwd_var] == str(tmp_path)
+    assert "HERMES_PROFILE" not in env
+
+
+@pytest.mark.parametrize(
+    "plat,manager,expected_fragment",
+    [
+        ("linux", "systemd-user", "[Service]"),
+        ("macos", "launchd", "com.smelterlabs.slate-connect.robot"),
+        ("windows", "task-scheduler", "SlateConnect-robot"),
+    ],
+)
+def test_install_service_dry_run_generates_native_specs(
+    connect, tmp_path, plat, manager, expected_fragment
+):
+    with httpx.Client(transport=httpx.MockTransport(fake_server)) as client:
+        connect.connect_local(client=client, **options(tmp_path))
+    directory = tmp_path / "connections/robot"
+    spec = connect.install_service(
+        directory,
+        root=tmp_path / "connections",
+        platform=plat,
+        dry_run=True,
+    )
+    assert spec["platform"] == plat
+    assert spec["manager"] == manager
+    assert spec["dry_run"] is True
+    assert spec["installed"] is False
+    assert expected_fragment in json.dumps(spec)
+    assert "LOCAL-TEST-SECRET" not in json.dumps(spec)
+
+
+def test_install_service_cli_dry_run(connect, tmp_path, capsys):
+    with httpx.Client(transport=httpx.MockTransport(fake_server)) as client:
+        connect.connect_local(client=client, **options(tmp_path))
+    rc = connect.main(
+        [
+            "--root",
+            str(tmp_path / "connections"),
+            "install-service",
+            "robot",
+            "--platform",
+            "linux",
+            "--dry-run",
+        ]
+    )
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["manager"] == "systemd-user"
+    assert "ExecStart=" in out["content"]
+
+
+def test_install_service_preserves_runtime_env_and_keeps_secrets_out_of_dry_run(
+    connect, tmp_path, monkeypatch
+):
+    fake_asset = tmp_path / "hermes.py"
+    fake_asset.write_text("# stub\n", encoding="utf-8")
+    monkeypatch.setattr(connect, "_asset", lambda name: fake_asset)
+    monkeypatch.setenv("PATH", "/custom/bin:/usr/bin")
+    monkeypatch.setenv("CLAUDE_CLI", "/opt/bin/claude-custom")
+    monkeypatch.setenv("MY_GATEWAY_KEY", "SUPER-SECRET-KEY-VALUE")
+
+    # 1. Claude Code connection captures PATH + CLAUDE_CLI across all 3 platforms
+    monkeypatch.setattr(connect.shutil, "which", lambda exe: "/opt/bin/claude-custom")
+    with httpx.Client(transport=httpx.MockTransport(fake_server)) as client:
+        connect.connect_local(
+            client=client,
+            **(
+                options(tmp_path)
+                | {"name": "claude-bot", "adapter": "claude-code", "command": None}
+            ),
+        )
+    claude_dir = tmp_path / "connections/claude-bot"
+    for plat, marker in [
+        ("linux", 'Environment="CLAUDE_CLI=/opt/bin/claude-custom"'),
+        ("macos", "<key>CLAUDE_CLI</key><string>/opt/bin/claude-custom</string>"),
+        ("windows", 'set "CLAUDE_CLI=/opt/bin/claude-custom"'),
+    ]:
+        spec = connect.install_service(
+            claude_dir, root=tmp_path / "connections", platform=plat, dry_run=True
+        )
+        assert spec["env"]["PATH"] == "/custom/bin:/usr/bin"
+        assert spec["env"]["CLAUDE_CLI"] == "/opt/bin/claude-custom"
+        assert marker in spec["content"]
+        assert "PATH" in spec["content"]
+
+    # 2. Hermes gateway with runtime_key_env keeps secrets out of dry-run and avoids shell sourcing
+    monkeypatch.setenv("MY_GATEWAY_KEY", "SUPER-SECRET $HOME ; `whoami`")
+    with httpx.Client(transport=httpx.MockTransport(fake_server)) as client:
+        connect.connect_local(
+            client=client,
+            **(
+                options(tmp_path)
+                | {
+                    "name": "hermes-bot",
+                    "adapter": "hermes-gateway",
+                    "command": None,
+                    "profile": "default",
+                    "endpoint": "http://127.0.0.1:8642",
+                    "runtime_key_env": "MY_GATEWAY_KEY",
+                }
+            ),
+        )
+    hermes_dir = tmp_path / "connections/hermes-bot"
+    for plat, marker in [
+        ("linux", "EnvironmentFile="),
+        ("windows", "service.env"),
+    ]:
+        spec = connect.install_service(
+            hermes_dir, root=tmp_path / "connections", platform=plat, dry_run=True
+        )
+        assert spec["secret_env_names"] == ["MY_GATEWAY_KEY"]
+        assert spec["env_file"] and spec["env_file"].endswith("service.env")
+        assert marker in spec["content"]
+        assert "SUPER-SECRET" not in json.dumps(spec)
+
+    mac_spec = connect.install_service(
+        hermes_dir, root=tmp_path / "connections", platform="macos", dry_run=True
+    )
+    assert mac_spec["secret_env_names"] == ["MY_GATEWAY_KEY"]
+    assert mac_spec["env_file"] is None
+    assert "/bin/sh" not in mac_spec["content"]
+    assert "SUPER-SECRET" not in json.dumps(mac_spec)
+
+    # Non-dry-run macOS install writes XML-escaped secret into plist EnvironmentVariables directly
+    fake_home = tmp_path / "mac-home"
+    monkeypatch.setattr(connect.Path, "home", classmethod(lambda cls: fake_home))
+    monkeypatch.setattr(
+        connect.subprocess,
+        "run",
+        lambda cmd, **kw: SimpleNamespace(returncode=0, stdout="", stderr=""),
+    )
+    monkeypatch.setattr(connect, "check_private", lambda path: None)
+    installed = connect.install_service(
+        hermes_dir, root=tmp_path / "connections", platform="macos", dry_run=False
+    )
+    plist_text = Path(installed["path"]).read_text(encoding="utf-8")
+    assert "/bin/sh" not in plist_text
+    assert "<key>MY_GATEWAY_KEY</key><string>SUPER-SECRET $HOME ; `whoami`</string>" in plist_text
+    assert "SUPER-SECRET" not in json.dumps(installed)
+
+

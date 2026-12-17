@@ -48,9 +48,55 @@ export type ReportOptions = AskOptions & {
   /** One line of where the card stands, 1 to 140 characters. A working report leaves it. */
   status?: string;
 };
-export type Lease = { run_id: string | null; item_id: string; account_id: string; claimed_at: string; until: string };
+export type WorkKind = 'task' | 'chat' | 'doc';
+export type Lease = {
+  run_id: string | null;
+  item_id: string;
+  account_id: string;
+  claimed_at: string;
+  until: string;
+  state?: 'working' | 'expired';
+};
+export type ChatLease = {
+  run_id: string | null;
+  account_id: string;
+  claimed_at: string | null;
+  until: string | null;
+};
+export type ChatTurn = {
+  channel: string;
+  channel_name: string;
+  thread_id: string | null;
+  message_id: string;
+  since_id: string;
+  message: Record<string, unknown>;
+  messages: Record<string, unknown>[];
+  lease: ChatLease;
+};
+export type DocMention = {
+  excerpt: string;
+  by_id: string;
+  by_handle: string | null;
+  by_kind: 'person' | 'agent' | null;
+  comment: Record<string, unknown> | null;
+};
+export type DocTurn = {
+  doc_id: string;
+  title: string;
+  kind: 'page' | 'file' | string;
+  path: Record<string, unknown>[];
+  thread_id: string | null;
+  comment_id: string | null;
+  mention: DocMention;
+  section_md: string;
+  body_chars: number;
+  comments: Record<string, unknown>[];
+  may: { reply: boolean; edit: boolean };
+  lease: ChatLease;
+};
+export type NextWhy = 'assigned' | 'waiting_on_you' | 'asked' | 'pool' | 'mentioned';
 export type Attempt = {
-  kind: 'task' | 'chat' | 'doc';
+  kind: WorkKind;
   key: string;
   state: 'working' | 'expired';
   run_digest: string | null;
@@ -65,7 +111,7 @@ export type Attempt = {
 export type StopSignal = { by: string | null; by_id?: string; at: string };
 export type SteeringMessage = { id: string; body_md?: string; [key: string]: unknown };
 export type NextOptions = {
-  kinds?: ('task' | 'chat' | 'doc')[];
+  kinds?: WorkKind[];
   run_id?: string;
   claim_id?: string;
   item_id?: string;
@@ -82,15 +128,49 @@ export type NextOptions = {
   note?: string;
   context?: boolean;
 };
-export type Task = {
-  chat?: {channel: string; thread_id: string | null; message_id: string; lease: Omit<Lease, 'item_id'>} | null;
-  item: Item | null;
-  lease: Lease | null;
+type WorkBase = {
   resumed: boolean;
-  why: 'assigned' | 'waiting_on_you' | 'pool' | null;
+  why: NextWhy | null;
   context: unknown[];
+  asks?: Record<string, unknown>[];
+  reply?: Record<string, unknown> | null;
+  thread?: { account_id: string; ref: string; url?: string | null } | null;
   remaining: number;
 };
+export type TaskWork = WorkBase & {
+  kind: 'task';
+  item: Item;
+  lease: Lease;
+  brief?: string | null;
+  chat: null;
+  doc: null;
+};
+export type ChatWork = WorkBase & {
+  kind: 'chat';
+  item: null;
+  lease: null;
+  brief?: null;
+  chat: ChatTurn;
+  doc: null;
+};
+export type DocWork = WorkBase & {
+  kind: 'doc';
+  item: null;
+  lease: null;
+  brief?: null;
+  chat: null;
+  doc: DocTurn;
+};
+export type EmptyWork = WorkBase & {
+  kind: null;
+  item: null;
+  lease: null;
+  brief?: null;
+  chat: null;
+  doc: null;
+};
+export type WorkPayload = TaskWork | ChatWork | DocWork | EmptyWork;
+export type Task = WorkPayload;
 export type Outcome = 'done' | 'review' | 'later' | 'ask' | 'answered' | 'failed' | 'blocked' | 'release';
 export type FinishOptions = AskOptions & {
   run_id?: string;
@@ -290,9 +370,45 @@ export class Slate {
 
   // --- the work loop: next, heartbeat, finish -------------------------------------------
 
-  /** Take your best free task (`item` null when none is free, after waiting `wait` s). */
+  /** Take your next task, chat turn, or doc turn (`kind` is `'task' | 'chat' | 'doc' | null`). */
   next(opts: NextOptions = {}) {
-    return this.post<Task>('/work/next', opts);
+    return this.post<WorkPayload>('/work/next', opts);
+  }
+  /** Renew a chat turn lease with its `run_id` proof. */
+  chatHeartbeat(channel: string, opts: { run_id?: string; thread_id?: string | null; lease_seconds?: number } = {}) {
+    return this.post<ChatLease>('/work/chat/heartbeat', { channel, ...opts });
+  }
+  /** Finish a chat turn (`done` with `reply`, or `release`). */
+  chatFinish(
+    channel: string,
+    outcome: 'done' | 'release' = 'done',
+    reply?: string,
+    opts: { run_id?: string; thread_id?: string | null; note?: string } = {},
+  ) {
+    return this.post<{ message: Record<string, unknown> | null; pending: boolean }>('/work/chat/finish', {
+      channel,
+      outcome,
+      ...(reply === undefined ? {} : { reply }),
+      ...opts,
+    });
+  }
+  /** Renew a doc turn lease with its `run_id` proof. */
+  docHeartbeat(docId: string, opts: { run_id?: string; thread_id?: string | null; lease_seconds?: number } = {}) {
+    return this.post<ChatLease>('/work/doc/heartbeat', { doc_id: docId, ...opts });
+  }
+  /** Finish a doc turn (`done` with `reply`, or `release`). */
+  docFinish(
+    docId: string,
+    outcome: 'done' | 'release' = 'done',
+    reply?: string,
+    opts: { run_id?: string; thread_id?: string | null; note?: string } = {},
+  ) {
+    return this.post<{ comment: Record<string, unknown> | null; pending: boolean }>('/work/doc/finish', {
+      doc_id: docId,
+      outcome,
+      ...(reply === undefined ? {} : { reply }),
+      ...opts,
+    });
   }
   /** Keep holding the task; SlateError 409 means you lost it: stop. The answer carries
    * `messages` (Asks sent to you since the take: read them, then pass their ids as `seen`) and

@@ -1,21 +1,436 @@
-"""OAuth 2.1 PKCE authorization server routes (clients, authorize, token exchange)."""
+"""OAuth 2.1 PKCE routes: root-mounted MCP discovery/consent/token endpoints (`install(app)`)
+and `/api/v1/oauth/*` client management and authorization routes (`router`).
+"""
 
 from __future__ import annotations
 
+import html
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
+from urllib.parse import parse_qs
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, FastAPI, HTTPException, Request, Response, status
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from slate.api.accounts import Scope
-from slate.api.auth import AdminAuth, DbSession, ReadAuth
+from slate.api.auth import AdminAuth, DbSession, ReadAuth, parse_bearer
 from slate.api.collaboration import Attempts
 from slate.models import OAuthClient
-from slate.service import oauth_server
+from slate.service import accounts, oauth, oauth_server
+from slate.service.accounts import Principal
+from slate.service.errors import Forbidden, Invalid, ServiceError
 
+root_router = APIRouter(tags=["oauth"])
 router = APIRouter(tags=["oauth"])
+_register_attempts = Attempts()
+_token_attempts = Attempts()
 token_attempts = Attempts()
+
+_CONSENT_HEADERS = {
+    "Cache-Control": "no-store",
+    "Pragma": "no-cache",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "same-origin",
+    "Content-Security-Policy": (
+        "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"
+    ),
+}
+_TOKEN_HEADERS = {"Cache-Control": "no-store", "Pragma": "no-cache"}
+
+
+def _origin(request: Request) -> str:
+    return str(request.base_url).rstrip("/")
+
+
+def _client_key(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def _authenticate_person(
+    request: Request, session: Any, *, form_token: str | None = None
+) -> Principal | None:
+    """Authenticate the consenting person via `Authorization: Bearer` or the sign-in form token.
+
+    Browser session cookies (`slate_session`) are scoped to `/api/v1` with `SameSite=Strict` and
+    are intentionally not sent to root `/oauth/authorize`, so interactive consent always uses
+    explicit token authentication.
+    """
+    bearer = parse_bearer(request.headers.get("authorization"))
+    if bearer:
+        return accounts.authenticate(session, bearer, cookie=False, touch=False)
+    if form_token:
+        return accounts.authenticate(session, form_token.strip(), cookie=False, touch=False)
+    return None
+
+
+class RegisterIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    client_name: str = Field(default="MCP Client", min_length=1, max_length=100)
+    redirect_uris: list[str] = Field(min_length=1, max_length=10)
+    grant_types: list[str] | None = None
+    response_types: list[str] | None = None
+    token_endpoint_auth_method: str | None = None
+    scope: str | None = None
+
+
+@root_router.get("/.well-known/oauth-protected-resource", include_in_schema=False)
+@root_router.get("/.well-known/oauth-protected-resource/mcp", include_in_schema=False)
+def protected_resource_metadata(request: Request) -> JSONResponse:
+    """RFC 9728 protected resource metadata for Slate's Streamable HTTP MCP endpoint."""
+    origin = _origin(request)
+    return JSONResponse(
+        {
+            "resource": f"{origin}/mcp",
+            "authorization_servers": [origin],
+            "scopes_supported": list(oauth.ALLOWED_SCOPES),
+            "bearer_methods_supported": ["header"],
+            "resource_name": "Slate MCP",
+        }
+    )
+
+
+@root_router.get("/.well-known/oauth-authorization-server", include_in_schema=False)
+def authorization_server_metadata(request: Request) -> JSONResponse:
+    """RFC 8414 OAuth 2.1 authorization server metadata."""
+    origin = _origin(request)
+    return JSONResponse(
+        {
+            "issuer": origin,
+            "authorization_endpoint": f"{origin}/oauth/authorize",
+            "token_endpoint": f"{origin}/oauth/token",
+            "registration_endpoint": f"{origin}/oauth/register",
+            "revocation_endpoint": f"{origin}/oauth/revoke",
+            "response_types_supported": ["code"],
+            "grant_types_supported": ["authorization_code"],
+            "code_challenge_methods_supported": ["S256"],
+            "token_endpoint_auth_methods_supported": ["none"],
+            "scopes_supported": list(oauth.ALLOWED_SCOPES),
+        }
+    )
+
+
+@root_router.post("/oauth/register", status_code=201, include_in_schema=False)
+def register(body: RegisterIn, request: Request) -> JSONResponse:
+    """RFC 7591 dynamic registration for public OAuth 2.1 PKCE MCP clients."""
+    _register_attempts.take(_client_key(request))
+    client = oauth.register_client(
+        client_name=body.client_name,
+        redirect_uris=body.redirect_uris,
+        grant_types=body.grant_types,
+        response_types=body.response_types,
+        token_endpoint_auth_method=body.token_endpoint_auth_method,
+        scope=body.scope,
+    )
+    return JSONResponse(
+        {
+            "client_id": client.client_id,
+            "client_id_issued_at": client.issued_at,
+            "client_name": client.client_name,
+            "redirect_uris": list(client.redirect_uris),
+            "grant_types": ["authorization_code"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "none",
+            "scope": " ".join(client.scopes),
+        },
+        status_code=201,
+        headers=_TOKEN_HEADERS,
+    )
+
+
+def _render_signin_page(pending: oauth.PendingConsent, error: str | None = None) -> str:
+    esc = html.escape
+    err_html = f'<p class="err">{esc(error)}</p>' if error else ""
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Sign in to authorize — Slate</title>
+<style>
+body{{font-family:system-ui,-apple-system,sans-serif;max-width:520px;margin:40px auto;
+padding:0 16px;color:#111}}
+.card{{border:1px solid #d4d4d8;border-radius:10px;padding:20px}}
+label{{display:block;font-weight:600;margin:12px 0 4px}}
+input{{width:100%;box-sizing:border-box;padding:8px;border:1px solid #a1a1aa;border-radius:6px}}
+button{{margin-top:14px;padding:8px 16px;border-radius:6px;border:0;
+background:#111;color:#fff;cursor:pointer}}
+.err{{color:#b91c1c;font-weight:600}}
+</style></head><body><div class="card">
+<h1>Authorize {esc(pending.client_name)}</h1>
+<p>Sign in with your Slate personal token to review the exact project/list scope
+and action guardrails.</p>
+{err_html}
+<form method="post" action="/oauth/authorize">
+<input type="hidden" name="pending_id" value="{esc(pending.pending_id)}">
+<input type="hidden" name="csrf_token" value="{esc(pending.csrf_token)}">
+<input type="hidden" name="step" value="signin">
+<label for="session_token">Slate personal token</label>
+<input id="session_token" name="session_token" type="password" required autocomplete="off">
+<button type="submit">Continue to consent</button>
+</form></div></body></html>"""
+
+
+def _render_consent_page(ctx: dict[str, Any], *, session_token: str | None = None) -> str:
+    esc = html.escape
+    pending: oauth.PendingConsent = ctx["pending"]
+    account = ctx["account"]
+    sections = ctx["sections"]
+    lists = ctx["lists"]
+    agents = ctx["agents"]
+    guardrails = ctx["guardrails"]
+
+    scope_boxes = "\n".join(
+        f'<label class="row"><input type="checkbox" name="scope" value="{esc(s)}" checked> '
+        f"{esc(s)}</label>"
+        for s in pending.scopes
+    )
+    section_boxes = (
+        "\n".join(
+            f'<label class="row"><input type="checkbox" name="section_ids" value="{esc(s["id"])}"> '
+            f"{esc(s['name'])}{' (Project)' if s['project'] else ''}</label>"
+            for s in sections
+        )
+        or '<p class="muted">No active sections.</p>'
+    )
+    list_boxes = (
+        "\n".join(
+            f'<label class="row"><input type="checkbox" name="list_ids" value="{esc(lst["id"])}"> '
+            f"{esc(lst['name'])}</label>"
+            for lst in lists
+        )
+        or '<p class="muted">No active lists.</p>'
+    )
+    agent_options = [
+        f'<option value="{esc(account["id"])}">@{esc(account["handle"])} '
+        f"({esc(account['display_name'])}, you)</option>"
+    ]
+    for agent in agents:
+        agent_options.append(
+            f'<option value="{esc(agent["id"])}">@{esc(agent["handle"])} '
+            f"({esc(agent['display_name'])}, agent)</option>"
+        )
+    guardrail_items = (
+        "".join(f"<li>Agents may not {esc(g)}</li>" for g in guardrails)
+        or "<li>No workspace agent restrictions configured.</li>"
+    )
+    hidden_token = (
+        f'<input type="hidden" name="session_token" value="{esc(session_token)}">'
+        if session_token
+        else ""
+    )
+
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Authorize {esc(pending.client_name)} — Slate</title>
+<style>
+body{{font-family:system-ui,-apple-system,sans-serif;max-width:620px;margin:32px auto;
+padding:0 16px;color:#111}}
+.card{{border:1px solid #d4d4d8;border-radius:10px;padding:22px}}
+h1{{margin-top:0;font-size:1.35rem}}
+h2{{font-size:1rem;margin:18px 0 6px}}
+.row{{display:block;margin:4px 0}}
+.muted{{color:#52525b;font-size:.9rem}}
+.box{{background:#f4f4f5;border-radius:8px;padding:12px;margin:10px 0}}
+.actions{{display:flex;gap:10px;margin-top:18px}}
+button{{padding:9px 16px;border-radius:6px;border:0;cursor:pointer;font-weight:600}}
+.approve{{background:#111;color:#fff}}
+.deny{{background:#e4e4e7;color:#111}}
+</style></head><body><div class="card">
+<h1>Authorize {esc(pending.client_name)}</h1>
+<p class="muted">Redirect host: <strong>{esc(ctx["redirect_host"])}</strong>
+ · Signed in as <strong>@{esc(account["handle"])}</strong></p>
+<form method="post" action="/oauth/authorize">
+<input type="hidden" name="pending_id" value="{esc(pending.pending_id)}">
+<input type="hidden" name="csrf_token" value="{esc(pending.csrf_token)}">
+{hidden_token}
+<h2>Act as</h2>
+<select name="account_id">{"".join(agent_options)}</select>
+<h2>Scopes</h2>
+{scope_boxes}
+<h2>Access level cap</h2>
+<select name="level">
+<option value="">Account / scope default</option>
+<option value="view">view (read only)</option>
+<option value="comment">comment (read + comment)</option>
+<option value="edit">edit (full list edits)</option>
+</select>
+<h2>Exact project / section scope</h2>
+<p class="muted">Leave unchecked to allow all projects and lists you can reach,
+or pick specific ones.</p>
+{section_boxes}
+<h2>Exact list scope</h2>
+{list_boxes}
+<div class="box">
+<h2>Action guardrails</h2>
+<p class="muted">OAuth MCP tokens never carry admin scope, expire in 30 days,
+and can be revoked anytime. Active workspace agent guardrails:</p>
+<ul>{guardrail_items}</ul>
+</div>
+<div class="actions">
+<button class="approve" type="submit" name="decision" value="approve">Approve access</button>
+<button class="deny" type="submit" name="decision" value="deny">Deny</button>
+</div>
+</form></div></body></html>"""
+
+
+@root_router.get("/oauth/authorize", include_in_schema=False)
+def authorize_get(
+    request: Request,
+    session: DbSession,
+    response_type: str = "",
+    client_id: str = "",
+    redirect_uri: str = "",
+    code_challenge: str = "",
+    code_challenge_method: str = "",
+    state: str | None = None,
+    scope: str | None = None,
+    resource: str | None = None,
+) -> HTMLResponse:
+    """OAuth 2.1 authorization endpoint: renders the human consent screen."""
+    try:
+        pending = oauth.start_authorize(
+            client_id=client_id,
+            redirect_uri=redirect_uri,
+            response_type=response_type,
+            code_challenge=code_challenge,
+            code_challenge_method=code_challenge_method,
+            state=state,
+            scope=scope,
+            resource=resource,
+            expected_resource=f"{_origin(request)}/mcp",
+        )
+    except Invalid as exc:
+        return HTMLResponse(
+            f"<h1>Invalid authorization request</h1><p>{html.escape(str(exc))}</p>",
+            status_code=400,
+            headers=_CONSENT_HEADERS,
+        )
+    principal = _authenticate_person(request, session)
+    if principal is None:
+        return HTMLResponse(_render_signin_page(pending), headers=_CONSENT_HEADERS)
+    try:
+        ctx = oauth.consent_context(session, principal, pending)
+    except Forbidden as exc:
+        return HTMLResponse(
+            f"<h1>Forbidden</h1><p>{html.escape(str(exc))}</p>",
+            status_code=403,
+            headers=_CONSENT_HEADERS,
+        )
+    return HTMLResponse(_render_consent_page(ctx), headers=_CONSENT_HEADERS)
+
+
+async def _read_form_or_json(request: Request) -> tuple[dict[str, Any], bool]:
+    content_type = (request.headers.get("content-type") or "").lower()
+    if "application/json" in content_type:
+        data = await request.json()
+        return (data if isinstance(data, dict) else {}), True
+    raw = (await request.body()).decode("utf-8", errors="replace")
+    return parse_qs(raw, keep_blank_values=False), False
+
+
+def _one(data: dict[str, Any], is_json: bool, key: str, default: str = "") -> str:
+    val = data.get(key)
+    if val is None:
+        return default
+    if is_json:
+        return str(val)
+    return str(val[0]) if val else default
+
+
+def _many(data: dict[str, Any], is_json: bool, key: str) -> list[str]:
+    val = data.get(key)
+    if not val:
+        return []
+    if is_json:
+        return [str(v) for v in val] if isinstance(val, list) else [str(val)]
+    return [str(v) for v in val]
+
+
+@root_router.post("/oauth/authorize", include_in_schema=False)
+async def authorize_post(request: Request, session: DbSession) -> Any:
+    """Process human consent approval or denial and redirect to `redirect_uri`."""
+    data, is_json = await _read_form_or_json(request)
+    pending_id = _one(data, is_json, "pending_id")
+    csrf_token = _one(data, is_json, "csrf_token")
+    decision = _one(data, is_json, "decision", "approve")
+    step = _one(data, is_json, "step")
+    form_token = _one(data, is_json, "session_token") or None
+    scopes = _many(data, is_json, "scopes") or _many(data, is_json, "scope") or None
+    account_id = _one(data, is_json, "account_id") or None
+    section_ids = _many(data, is_json, "section_ids")
+    list_ids = _many(data, is_json, "list_ids")
+    level = _one(data, is_json, "level") or None
+
+    if step == "signin":
+        pending = oauth.get_pending(pending_id, csrf_token)
+        principal = _authenticate_person(request, session, form_token=form_token)
+        if principal is None:
+            return HTMLResponse(
+                _render_signin_page(pending, error="Invalid or revoked token."),
+                status_code=401,
+                headers=_CONSENT_HEADERS,
+            )
+        ctx = oauth.consent_context(session, principal, pending)
+        return HTMLResponse(
+            _render_consent_page(ctx, session_token=form_token), headers=_CONSENT_HEADERS
+        )
+
+    if decision == "deny":
+        redirect_url = oauth.deny_consent(pending_id=pending_id, csrf_token=csrf_token)
+        return RedirectResponse(redirect_url, status_code=302, headers=_TOKEN_HEADERS)
+
+    principal = _authenticate_person(request, session, form_token=form_token)
+    if principal is None:
+        return JSONResponse({"detail": "authentication required"}, status_code=401)
+    _code, redirect_url = oauth.approve_consent(
+        session,
+        principal,
+        pending_id=pending_id,
+        csrf_token=csrf_token,
+        scopes=scopes,
+        account_id=account_id,
+        section_ids=section_ids,
+        list_ids=list_ids,
+        level=level,
+    )
+    return RedirectResponse(redirect_url, status_code=302, headers=_TOKEN_HEADERS)
+
+
+@root_router.post("/oauth/token", include_in_schema=False)
+async def token_endpoint(request: Request, session: DbSession) -> JSONResponse:
+    """OAuth 2.1 token endpoint (`authorization_code` + PKCE S256)."""
+    _token_attempts.take(_client_key(request))
+    data, is_json = await _read_form_or_json(request)
+    try:
+        payload = oauth.exchange_code(
+            session,
+            grant_type=_one(data, is_json, "grant_type"),
+            code=_one(data, is_json, "code"),
+            redirect_uri=_one(data, is_json, "redirect_uri"),
+            client_id=_one(data, is_json, "client_id"),
+            code_verifier=_one(data, is_json, "code_verifier"),
+            resource=_one(data, is_json, "resource") or None,
+        )
+    except ServiceError as exc:
+        return JSONResponse(
+            {"error": "invalid_grant", "error_description": str(exc)},
+            status_code=400,
+            headers=_TOKEN_HEADERS,
+        )
+    return JSONResponse(payload, status_code=200, headers=_TOKEN_HEADERS)
+
+
+@root_router.post("/oauth/revoke", include_in_schema=False)
+async def revoke_endpoint(request: Request, session: DbSession) -> JSONResponse:
+    """RFC 7009 token revocation."""
+    data, is_json = await _read_form_or_json(request)
+    token = _one(data, is_json, "token")
+    if token:
+        oauth.revoke_token(session, token)
+    return JSONResponse({"revoked": True}, status_code=200, headers=_TOKEN_HEADERS)
+
+
+def install(app: FastAPI) -> None:
+    app.include_router(root_router)
 
 
 class OAuthClientIn(BaseModel):

@@ -156,8 +156,26 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   rule's author and admins read it in full; anyone else who sees the rule or its
   `automation.*` events gets `scheme://host[:port]` (`access.masked_hook_urls`,
   `hook_urls_for`), in stored and live events alike.
+- **Member-owned BYO personal agents.** Workspace members (not guests or agents) can register
+  their own personal agent (`POST /me/agents`, `GET /me/agents`) and connect it
+  (`POST /agent-connections/pairings`, `POST /accounts/{id}/tokens`), controlled by the workspace
+  `allow_member_byo` toggle in `GET`/`PUT /settings/agents` (enabled by default). A personal agent
+  carries `accounts.owner_account_id` and optional `accounts.scope_json` (`section_ids`, `list_ids`,
+  `level`, `denied_actions`). Its effective access is always the intersection of (a) the owning
+  member's current project/list/section access, (b) the narrower list/section/level/action
+  boundaries in `scope_json` (plus any `Token.limit_json`), and (c) the workspace admin deny-list.
+  A personal agent never receives workspace `admin` scope; narrowing or revoking the owner's shares
+  or disabling the owner immediately narrows or stops the agent (including live SSE streams via
+  `EventGate`). Owning members can always disable their personal agent, revoke its tokens, and
+  disconnect its connections even when `allow_member_byo` is turned off.
+- **Effective-access preview.** `GET /accounts/{id}/effective-access` (optional `?token_id=`)
+  returns the exact active projects/lists with levels, actions allowed/denied (annotated by
+  `workspace` or `owner`), and active human-sign-off rules (`hold_done`, `completion_mode`,
+  `runtime_approvals`) for an account or credential. Accessible to an admin, the owning member of a
+  personal agent, or the account itself (a limited token previews only its own credential).
 - **Tests:** `tests/test_permissions.py` (roles, shares, private places, limited tokens, the
-  audit log), `tests/test_access_model.py` (who is an admin), `tests/test_stream_gate.py`,
+  audit log), `tests/test_byo_personal_agents.py` (member-owned BYO personal agents, permission
+  ceiling, effective-access preview, capability-aware dispatch), `tests/test_access_model.py` (who is an admin), `tests/test_stream_gate.py`,
   `tests/test_security_regressions.py` (owner protection, automation permissions),
   `tests/test_scope_leftovers.py` (saved views, next step), `tests/test_service_accounts.py`,
   `tests/test_api_auth.py`, `web/e2e/permissions.spec.ts`.

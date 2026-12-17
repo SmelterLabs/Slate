@@ -26,6 +26,7 @@ import time
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Any, Protocol
+from urllib.parse import parse_qs
 from zoneinfo import ZoneInfo
 
 import anyio
@@ -45,6 +46,7 @@ from slate import __version__, db, monitor
 from slate.batch import BatchIn
 from slate.mcp_tools import (
     CORE,
+    PROFILES,
     TODAY_SPEC,
     TOOLS,
     ItemRef,
@@ -313,35 +315,41 @@ def _error(message: str) -> types.CallToolResult:
 
 
 def advertised_tools(spec: str | None = None) -> list[str]:
-    """Tools to list. Empty or ``core`` is the core five; ``all`` is every tool.
+    """Tools to list. Empty or ``core`` is the core five; ``all`` or ``full`` is every tool.
 
-    A comma list expands the token ``core`` and adds named tools (``core,slate_doc``).
+    Named profiles (``core``, ``task-worker``, ``project-collaborator``, ``full``) and tool
+    names can be combined in a comma list (e.g. ``project-collaborator,slate_batch``).
     An unknown name fails at startup. ``spec`` None reads ``SLATE_MCP_TOOLS``.
     """
     raw = spec if spec is not None else os.environ.get("SLATE_MCP_TOOLS", "")
     raw = raw.strip()
     if raw in ("", "core"):
         return list(CORE)
-    if raw == "all":
+    if raw in ("all", "full"):
         return list(TOOLS)
+    if raw in PROFILES:
+        return list(PROFILES[raw])
     names: list[str] = []
     for part in raw.split(","):
         token = part.strip()
         if not token:
             continue
-        if token == "core":
-            for name in CORE:
+        if token == "all":
+            for name in TOOLS:
                 if name not in names:
                     names.append(name)
-        elif token == "all":
-            for name in TOOLS:
+        elif token in PROFILES:
+            for name in PROFILES[token]:
                 if name not in names:
                     names.append(name)
         elif token in TOOLS:
             if token not in names:
                 names.append(token)
         else:
-            raise SystemExit(f"slate-mcp: unknown tool '{token}'. Tools: {', '.join(TOOLS)}")
+            raise SystemExit(
+                f"slate-mcp: unknown tool '{token}'. "
+                f"Profiles: {', '.join(PROFILES)}. Tools: {', '.join(TOOLS)}"
+            )
     return names or list(CORE)
 
 
@@ -353,18 +361,56 @@ def tools_from_args(argv: list[str]) -> str | None:
     return args.tools
 
 
+def _profile_from_request(request: Any) -> str | None:
+    if request is None:
+        return None
+    profile = request.query_params.get("profile") or request.headers.get("x-slate-mcp-profile")
+    return profile.strip() if isinstance(profile, str) and profile.strip() else None
+
+
+def _profile_from_scope(scope: Scope, headers: Mapping[str, str]) -> str | None:
+    qs = parse_qs((scope.get("query_string") or b"").decode("latin-1"), keep_blank_values=False)
+    profile = (qs.get("profile") or [None])[0] or headers.get("x-slate-mcp-profile")
+    return profile.strip() if isinstance(profile, str) and profile.strip() else None
+
+
+def _origin_from_scope(scope: Scope, headers: Mapping[str, str]) -> str:
+    scheme = scope.get("scheme") or "http"
+    host = headers.get("host")
+    if not host:
+        server = scope.get("server")
+        if server:
+            name, port = server
+            default_port = 443 if scheme == "https" else 80
+            host = name if port in (None, default_port) else f"{name}:{port}"
+        else:
+            host = "localhost"
+    return f"{scheme}://{host}"
+
+
 def build_server(get_backend: GetBackend, names: list[str] | None = None) -> Server:
     """The MCP server object. `get_backend(ctx)` picks local (HTTP) or REST (stdio) per call.
 
     `names` is the advertised set. None reads ``SLATE_MCP_TOOLS`` (default: the core five).
+    Over HTTP, a caller may also select a named profile with ``?profile=<name>`` or
+    ``X-Slate-MCP-Profile``.
     """
     advertised = list(names) if names is not None else advertised_tools()
-    listed = set(advertised)
+    default_listed = set(advertised)
 
-    async def list_tools(_ctx, _params) -> types.ListToolsResult:
-        return types.ListToolsResult(tools=tool_list(advertised))
+    def _effective(ctx: Any) -> tuple[list[str], set[str]]:
+        profile = _profile_from_request(getattr(ctx, "request", None))
+        if profile is not None and profile in PROFILES:
+            chosen = list(PROFILES[profile])
+            return chosen, set(chosen)
+        return advertised, default_listed
+
+    async def list_tools(ctx, _params) -> types.ListToolsResult:
+        chosen, _ = _effective(ctx)
+        return types.ListToolsResult(tools=tool_list(chosen))
 
     async def call_tool(ctx, params: types.CallToolRequestParams) -> types.CallToolResult:
+        _, listed = _effective(ctx)
         spec = TOOLS.get(params.name)
         if spec is None:
             return _error(f"unknown tool '{params.name}'; tools: {', '.join(TOOLS)}")
@@ -569,19 +615,39 @@ def _token_ok(token: str) -> bool:
 
 
 class BearerGate:
-    """ASGI wrapper: 401 unless `Authorization: Bearer <valid Slate token>`, then MCP."""
+    """ASGI wrapper: 401 with RFC 9728 discovery unless `Authorization: Bearer <valid token>`."""
 
     def __init__(self, manager: StreamableHTTPSessionManager) -> None:
         self.manager = manager
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
-            headers = {k.decode("latin-1"): v.decode("latin-1") for k, v in scope["headers"]}
+            headers = {
+                k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]
+            }
+            profile = _profile_from_scope(scope, headers)
+            if profile is not None and profile not in PROFILES:
+                response = JSONResponse(
+                    {
+                        "detail": (
+                            f"unknown MCP profile '{profile}'; use one of {', '.join(PROFILES)}"
+                        )
+                    },
+                    status_code=400,
+                )
+                await response(scope, receive, send)
+                return
             token = _bearer(headers)
             if token is None or not await anyio.to_thread.run_sync(_token_ok, token):
                 detail = "missing bearer token" if token is None else "invalid or revoked token"
+                origin = _origin_from_scope(scope, headers)
+                www_auth = (
+                    f'Bearer resource_metadata="{origin}/.well-known/oauth-protected-resource"'
+                )
                 response = JSONResponse(
-                    {"detail": detail}, status_code=401, headers={"WWW-Authenticate": "Bearer"}
+                    {"detail": detail},
+                    status_code=401,
+                    headers={"WWW-Authenticate": www_auth},
                 )
                 await response(scope, receive, send)
                 return

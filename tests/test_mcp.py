@@ -1148,7 +1148,9 @@ def test_bad_or_missing_token_is_401(alex):
     with TestClient(create_app()) as client:
         r = client.post("/mcp", json=body, headers=headers)
         assert r.status_code == 401
-        assert r.headers["www-authenticate"] == "Bearer"
+        assert r.headers["www-authenticate"] == (
+            'Bearer resource_metadata="http://testserver/.well-known/oauth-protected-resource"'
+        )
         r = client.post("/mcp", json=body, headers={**headers, "Authorization": "Bearer slate_x_y"})
         assert r.status_code == 401
         # The lifespan wiring works with a good token over plain HTTP too.

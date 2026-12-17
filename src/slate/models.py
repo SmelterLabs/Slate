@@ -220,6 +220,16 @@ class Account(Base):
     # its stream: Run now sends a hint), `pull` (its own product's scheduler polls Slate: Run
     # now nudges its owner), `manual` (a person carries it: Copy brief). Only the board reads it.
     wake: Mapped[str] = mapped_column(String(8), default="push", server_default="push")
+    # Member-owned BYO personal agent: the person account that owns and caps this agent.
+    # Null for workspace accounts and people. Effective access is always intersected with the
+    # owner's current access (service/access.py).
+    owner_account_id: Mapped[str | None] = mapped_column(
+        ForeignKey("accounts.id"), index=True, default=None
+    )
+    # Optional narrower boundaries chosen by the owning member (or admin) on an agent account:
+    # `{"section_ids": [...], "list_ids": [...], "level": "view|comment|edit",
+    #   "denied_actions": [...]}`. Null = no additional account-level narrowing.
+    scope_json: Mapped[Any | None] = mapped_column(JSON, default=None)
     email: Mapped[str | None] = mapped_column(String(254))
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
     password_hash: Mapped[str | None] = mapped_column(String(255))

@@ -245,8 +245,13 @@ class DocTurnOut(BaseModel):
 
 
 class NextOut(BaseModel):
+    kind: Literal["task", "chat", "doc"] | None = Field(
+        default=None,
+        description="What kind of work was taken: task (`item` and `lease`), chat (`chat`), "
+        "doc (`doc`), or null when nothing is free",
+    )
     item: ItemOut | None = Field(
-        description="The task you now hold; null when none is free (or when `chat` is set)"
+        description="The task you now hold; null when none is free (or when `chat` or `doc` is set)"
     )
     lease: LeaseOut | None
     brief: str | None = Field(default=None, description="The text brief for the task you took")
@@ -434,12 +439,14 @@ def take_next(session: Session, actor: Actor, body: NextIn) -> dict[str, Any] | 
             return None
         return {
             **nothing(),
+            "kind": "chat" if turn.get("chat") is not None else "doc",
             "chat": turn.get("chat"),
             "doc": turn.get("doc"),
             "resumed": turn["resumed"],
             "why": "mentioned",
             "remaining": left(),
         }
+    got["kind"] = "task"
     got["item"] = items.views(session, [got["item"]])[0]
     ask = brief_svc.default_ask(session, actor.account_id)
     got["brief"] = brief_svc.brief(session, got["item"]["id"], ask=ask, account_id=actor.account_id)
@@ -459,6 +466,7 @@ def take_next(session: Session, actor: Actor, body: NextIn) -> dict[str, Any] | 
 
 def nothing() -> dict[str, Any]:
     return {
+        "kind": None,
         "item": None,
         "lease": None,
         "chat": None,

@@ -1,4 +1,4 @@
-import type { Me } from './types';
+import type { Account, Me } from './types';
 
 /** Public connection metadata only. Pairing codes live solely in the open dialog. */
 export interface AgentConnection {
@@ -12,14 +12,55 @@ export interface AgentConnection {
   detail: string;
   expires_at?: string | null;
 }
+
+export interface WorkKindCapability {
+  supported: boolean;
+  connection_ids: string[];
+  list_ids: string[];
+}
+
+export interface ConnectionSummary {
+  account_id: string;
+  has_connections: boolean;
+  healthy_connections: number;
+  capabilities: string[];
+  by_work_kind: Record<'tasks' | 'chat' | 'docs' | 'stop_verify', WorkKindCapability>;
+  by_list: Record<string, { connection_ids: string[]; capabilities: string[]; work_kinds: string[] }>;
+}
+
 export interface Pairing {
   connection: AgentConnection;
   code: string;
   expires_at: string;
 }
 
+export type AdapterKey = 'hermes-gateway' | 'hermes-cli' | 'claude-code' | 'codex' | 'custom';
+
+export const ADAPTER_OPTIONS: { key: AdapterKey; label: string; summary: string }[] = [
+  { key: 'hermes-gateway', label: 'Hermes', summary: 'Tasks, chat, docs · inline approvals & sessions' },
+  { key: 'claude-code', label: 'Claude Code', summary: 'Tasks, chat, docs · headless CLI & sessions' },
+  { key: 'codex', label: 'Codex', summary: 'Tasks, chat, docs · headless codex exec' },
+  { key: 'custom', label: 'Custom', summary: 'Tasks · any command speaking Adapter Contract v1' },
+];
+
+export const INSTALL_COMMANDS = {
+  uv: 'uv tool install slate-connect',
+  pipx: 'pipx install slate-connect',
+} as const;
+
 export function canManageConnections(me: Me | null): boolean {
   return !!me?.scopes.includes('admin') && me.access?.manage === true && !me.access.limited;
+}
+
+export function canConnectPersonalAgent(me: Me | null): boolean {
+  if (!me || me.access?.limited || me.account.kind !== 'person') return false;
+  if (me.account.role === 'guest') return false;
+  return me.allow_member_byo !== false && me.scopes.includes('write');
+}
+
+export function canManageAgent(me: Me | null, account: Account): boolean {
+  if (canManageConnections(me)) return true;
+  return !!me && account.owner_account_id === me.account.id && !me.access?.limited;
 }
 
 export function pairingExpired(expiresAt: string, now: Date): boolean {
@@ -31,12 +72,14 @@ export function connectionExpired(c: AgentConnection, now: Date): boolean {
   return c.state === 'expired' || (c.state === 'waiting' && !!c.expires_at && pairingExpired(c.expires_at, now));
 }
 
-export function connectionCommand(origin: string): string {
+export function connectionCommand(origin: string, adapter?: AdapterKey | null): string {
   const url = new URL(origin);
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || url.pathname !== '/') {
     throw new Error('Use the Slate server origin only.');
   }
-  return `slate-connect connect --url ${url.origin}`;
+  return adapter
+    ? `slate-connect connect --url ${url.origin} --adapter ${adapter}`
+    : `slate-connect connect --url ${url.origin}`;
 }
 
 export function connectionStatus(c: AgentConnection, now: Date): { label: string; detail: string } {
