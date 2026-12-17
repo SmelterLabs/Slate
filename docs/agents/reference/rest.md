@@ -2,11 +2,11 @@
 
 # REST reference
 
-252 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+255 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
-- [accounts](#accounts) (10)
+- [accounts](#accounts) (13)
 - [agent connections](#agent-connections) (5)
 - [collaboration](#collaboration) (8)
 - [permissions](#permissions) (11)
@@ -66,6 +66,23 @@ Merge into your board prefs (a key sent as null is removed) and return them all.
 - Body: `Prefs`: `theme`, `style`, `collapsed`, `last_view`, `quiet_hours`, `escalate_after_minutes`, `email_to`, `email_reasons`, `view_drafts`, `lead_days`, `sweep_weekday`
 - Returns: `200`
 
+### `GET /me/agents`
+
+Scope: `read`
+
+List BYO personal agents owned by the current account.
+
+- Returns: `200` [list of AccountOut](#accountout)
+
+### `POST /me/agents`
+
+Scope: `write`
+
+Register a member-owned BYO personal agent whose effective access is permanently capped by your own project/list access, the narrower `scope` you choose here, and workspace admin deny-list rules. Controlled by the workspace `allow_member_byo` policy toggle.
+
+- Body: `PersonalAgentIn`: `handle`\*, `display_name`\*, `wake`, `scope`
+- Returns: `201` [AccountOut](#accountout)
+
 ### `GET /accounts`
 
 Scope: `admin` · ETag · MCP: `slate_account list`
@@ -85,18 +102,27 @@ Create a person or agent, optionally granting `initial_shares` in the same trans
 
 ### `PATCH /accounts/{account_id}`
 
-Scope: `admin` · MCP: `slate_account update`
+Scope: `write` · MCP: `slate_account update`
 
-Rename an account, or disable it (`disabled: true`): its tokens stop working at once, it leaves the roster, its history and assignments stay. `disabled: false` re-enables it. You cannot disable yourself. `wake` sets how an agent is woken: `push` (a runner), `pull` (its own product polls; Run now nudges its owner) or `manual` (Copy brief). The `slate` account is Slate's own (due dates, reminders and automations are recorded as it, source `system`) and cannot be changed: 422.
+Rename an account, disable/enable it, set an agent's `wake` mode, or narrow an agent's `scope` (admin, or the owning member of a personal agent). `disabled: true` stops every token of the account at once; `disabled: false` re-enables it. You cannot disable yourself. The `slate` account is Slate's own and cannot be changed: 422.
 
-- Body: `AccountPatch`: `display_name`, `disabled`, `wake`
+- Body: `AccountPatch`: `display_name`, `disabled`, `wake`, `scope`
 - Returns: `200` [AccountOut](#accountout)
+
+### `GET /accounts/{account_id}/effective-access`
+
+Scope: `read`
+
+Preview the exact effective access for an account or specific credential: reachable projects and lists with levels, actions allowed and denied (workspace + owner guardrails), and active human-sign-off rules. Allowed to an admin, the owning member of a personal agent, or the account itself (a limited token previews only its own credential).
+
+- Query: `token_id`
+- Returns: `200` [EffectiveAccessOut](#effectiveaccessout)
 
 ### `GET /accounts/{account_id}/tokens`
 
 Scope: `read` · MCP: `slate_account tokens`
 
-An account's tokens, newest first, with `last_used_at` (never the secret). Admins can list anyone's; any account can list its own.
+An account's tokens, newest first, with `last_used_at` (never the secret). Admins, the owning member of a personal agent, or the account itself can list them.
 
 - Query: `include_revoked`
 - Returns: `200` [list of TokenOut](#tokenout)
@@ -112,9 +138,9 @@ What an account has been doing: events per day by source (`ui`, `api`, `mcp`, `s
 
 ### `POST /accounts/{account_id}/tokens`
 
-Scope: `admin` · MCP: `slate_account create_token`
+Scope: `write` · MCP: `slate_account create_token`
 
-Issue a token for an account. The plaintext is in this response and nowhere else. `limit` narrows it to some sections/lists and a level (an agent that may only touch one list); a token never reaches further than its account's role and shares.
+Issue a token for an account (admin, or the owning member of a personal agent). The plaintext is in this response and nowhere else. `limit` narrows it to some sections/lists and a level (an agent that may only touch one list); a token never reaches further than its account's role, owner ceiling, and shares.
 
 - Body: `TokenIn`: `scopes`\*, `label`, `limit`
 - Returns: `201` [TokenCreatedOut](#tokencreatedout)
@@ -131,9 +157,9 @@ Revoke a token. Admins can revoke any token; any account can revoke its own.
 
 ### `POST /agent-connections/pairings`
 
-Scope: `admin`
+Scope: `write`
 
-Create explicit list-scoped consent; return the expiring single-use code once.
+Create explicit list-scoped consent; return the expiring single-use code once. Allowed to an unrestricted admin/owner, or the owning member of a personal agent when workspace BYO policy is enabled.
 
 - Body: `PairingIn`: `account_id`\*, `label`\*, `list_ids`\*, `ttl_seconds`
 - Returns: `201`
@@ -150,7 +176,7 @@ Exchange one code for one scoped credential. Validation never echoes secret inpu
 
 Scope: `read`
 
-Private connection lifecycle for self or unrestricted account managers only.
+Private connection lifecycle and aggregated healthy capabilities by list and work kind for self, the owning member of a personal agent, or unrestricted account managers only.
 
 - Query: `account_id`\*
 - Returns: `200`
@@ -2045,9 +2071,9 @@ What agent accounts may never do in this workspace, whatever their token or role
 
 Scope: `admin` · MCP: `slate_account set_agent_rules`
 
-Replace what agent accounts may never do (`denied`, a list of action keys). Owner or admin people only: an agent may not change this, even on an admin token. Recorded as a `settings.changed` event.
+Replace what agent accounts may never do (`denied`, a list of action keys) and/or toggle whether workspace members may register and connect their own personal agents (`allow_member_byo`). Owner or admin people only: an agent may not change this, even on an admin token. Recorded as a `settings.changed` event.
 
-- Body: `AgentRulesIn`: `denied`\*
+- Body: `AgentRulesIn`: `denied`, `allow_member_byo`
 - Returns: `200` [AgentRulesOut](#agentrulesout)
 
 ### `GET /settings/ai`
@@ -2270,11 +2296,15 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### MeOut
 
-`account`: AccountOut, `scopes`: [`read` \| `write` \| `admin`], `token_id`: string, `prefs`: object, `access`: MyAccess?, `ai_add`: boolean, `inbox_list_id`: string?, `email`: boolean, `timezone`: string, `link_schemes`: [string], `session_expires_at`: date-time?
+`account`: AccountOut, `scopes`: [`read` \| `write` \| `admin`], `token_id`: string, `prefs`: object, `access`: MyAccess?, `ai_add`: boolean, `inbox_list_id`: string?, `email`: boolean, `timezone`: string, `link_schemes`: [string], `session_expires_at`: date-time?, `allow_member_byo`: boolean
 
 ### AccountOut
 
-`id`: string, `handle`: string, `display_name`: string, `kind`: `person` \| `agent`, `role`: `owner` \| `admin` \| `member` \| `guest`, `created_at`: date-time, `disabled_at`: date-time?, `wake`: `push` \| `pull` \| `manual`
+`id`: string, `handle`: string, `display_name`: string, `kind`: `person` \| `agent`, `role`: `owner` \| `admin` \| `member` \| `guest`, `created_at`: date-time, `disabled_at`: date-time?, `wake`: `push` \| `pull` \| `manual`, `owner_account_id`: string?, `scope`: object?
+
+### EffectiveAccessOut
+
+`account_id`: string, `handle`: string, `display_name`: string, `kind`: `person` \| `agent`, `role`: `owner` \| `admin` \| `member` \| `guest`, `owner_account_id`: string?, `owner_active`: boolean?, `token_id`: string?, `token_label`: string?, `all_lists`: boolean, `max_level`: `view` \| `comment` \| `edit`?, `general`: boolean, `limited`: boolean, `projects`: [EffectiveProjectOut], `lists`: [EffectiveListOut], `actions_allowed`: [string], `actions_denied`: [string], `actions`: [EffectiveActionOut], `sign_off`: SignOffRulesOut
 
 ### TokenOut
 
@@ -2602,7 +2632,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### AgentRulesOut
 
-`denied`: [`delete` \| `trash` \| `archive_structure` \| `share` \| `tokens` \| `automations` \| `export`], `default`: boolean, `actions`: [AgentAction]
+`denied`: [`delete` \| `trash` \| `archive_structure` \| `share` \| `tokens` \| `automations` \| `export`], `default`: boolean, `allow_member_byo`: boolean, `actions`: [AgentAction]
 
 ### AiSettingsOut
 

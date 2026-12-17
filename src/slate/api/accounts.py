@@ -21,7 +21,7 @@ from slate.api import collaboration
 from slate.api.auth import AdminAuth, DbSession, ReadAuth, WriteAuth
 from slate.models import Account, Token
 from slate.ratelimit import limiter
-from slate.service import access, accounts, aiadd, lists
+from slate.service import access, accounts, agent_rules, aiadd, lists
 from slate.settings import safe_link_schemes, settings
 
 router = APIRouter(tags=["accounts"])
@@ -58,6 +58,87 @@ class MyAccess(BaseModel):
 HANDLE_PATTERN = accounts.HANDLE_RE.pattern
 
 
+class AgentScope(BaseModel):
+    """Narrower list/section/level/action boundaries on a personal or scoped agent."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    section_ids: list[str] = Field(default_factory=list)
+    list_ids: list[str] = Field(default_factory=list)
+    level: Level | None = None
+    denied_actions: list[str] = Field(
+        default_factory=list,
+        description="Additional action keys denied for this agent on top of workspace rules",
+    )
+
+
+class PersonalAgentIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    handle: str = Field(pattern=HANDLE_PATTERN)
+    display_name: str = Field(min_length=1, max_length=100)
+    wake: Literal["push", "pull", "manual"] = Field(
+        default="push",
+        description="How this personal agent is woken: push, pull, or manual",
+    )
+    scope: AgentScope | None = Field(
+        default=None,
+        description="Optional narrower list, section, level, and denied_actions boundaries",
+    )
+
+
+class EffectiveProjectOut(BaseModel):
+    id: str
+    name: str
+    level: Level | None
+    private: bool
+
+
+class EffectiveListOut(BaseModel):
+    id: str
+    section_id: str
+    name: str
+    level: Level
+    private: bool
+
+
+class EffectiveActionOut(BaseModel):
+    key: str
+    label: str
+    allowed: bool
+    denied_by: Literal["workspace", "owner"] | None = None
+
+
+class SignOffRulesOut(BaseModel):
+    hold_done: bool
+    completion_mode: Literal["review_required", "auto_close"]
+    runtime_approvals: Literal["workspace_member_only", "not_applicable"]
+
+
+class EffectiveAccessOut(BaseModel):
+    """Exact effective projects/lists, allowed/denied actions, and human-sign-off rules."""
+
+    account_id: str
+    handle: str
+    display_name: str
+    kind: Literal["person", "agent"]
+    role: Role
+    owner_account_id: str | None = None
+    owner_active: bool | None = None
+    token_id: str | None = None
+    token_label: str | None = None
+    all_lists: bool
+    max_level: Level | None
+    general: bool
+    limited: bool
+    projects: list[EffectiveProjectOut]
+    lists: list[EffectiveListOut]
+    actions_allowed: list[str]
+    actions_denied: list[str]
+    actions: list[EffectiveActionOut]
+    sign_off: SignOffRulesOut
+
+
 class AccountOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -72,6 +153,15 @@ class AccountOut(BaseModel):
         default="push",
         description="How an agent is woken for a task: push (a runner; Run now), pull (its own "
         "product's scheduler polls Slate; Nudge), manual (a person carries it; Copy brief)",
+    )
+    owner_account_id: str | None = Field(
+        default=None,
+        description="Owning workspace member for a BYO personal agent; null for shared accounts",
+    )
+    scope: dict | None = Field(
+        default=None,
+        validation_alias=AliasChoices("scope_json", "scope"),
+        description="Optional narrower {section_ids, list_ids, level, denied_actions} boundary",
     )
 
 
@@ -157,6 +247,10 @@ class MeOut(BaseModel):
         default=None,
         description="When this browser session (an accepted invitation's cookie) ends and the "
         "guest needs a new link or an extension; null for bearer tokens",
+    )
+    allow_member_byo: bool = Field(
+        default=True,
+        description="Whether workspace members may register and connect their own personal agents",
     )
 
 
@@ -249,6 +343,11 @@ class AccountPatch(BaseModel):
     )
     wake: Literal["push", "pull", "manual"] | None = Field(
         default=None, description="Agents: how it is woken for a task (push, pull, manual)"
+    )
+    scope: AgentScope | None = Field(
+        default=None,
+        description="Agents: optional narrower {section_ids, list_ids, level, denied_actions} "
+        "boundaries (null clears)",
     )
 
 
@@ -374,6 +473,7 @@ def me_view(session, principal: accounts.Principal) -> MeOut:
         link_schemes=safe_link_schemes(settings.link_schemes),
         timezone=settings.timezone,
         session_expires_at=token.expires_at if token and token.browser_session else None,
+        allow_member_byo=agent_rules.allow_member_byo(session),
     )
 
 
@@ -398,6 +498,30 @@ def set_my_prefs(body: Prefs, auth: WriteAuth, session: DbSession) -> dict:
     change reaches your other devices live as `account.prefs_changed`."""
     changes = body.model_dump(exclude_unset=True)
     return accounts.set_prefs(session, auth.actor, changes)
+
+
+@router.get("/me/agents", response_model=list[AccountOut])
+def list_my_personal_agents(auth: ReadAuth, session: DbSession) -> list[Account]:
+    """List BYO personal agents owned by the current account."""
+    return accounts.list_personal_agents(session, auth.account.id)
+
+
+@router.post("/me/agents", status_code=status.HTTP_201_CREATED, response_model=AccountOut)
+def create_my_personal_agent(
+    body: PersonalAgentIn, auth: WriteAuth, session: DbSession
+) -> Account:
+    """Register a member-owned BYO personal agent whose effective access is permanently capped
+    by your own project/list access, the narrower `scope` you choose here, and workspace
+    admin deny-list rules. Controlled by the workspace `allow_member_byo` policy toggle."""
+    return accounts.create_personal_agent(
+        session,
+        auth.actor,
+        by=auth.principal,
+        handle=body.handle,
+        display_name=body.display_name,
+        wake=body.wake,
+        scope=body.scope.model_dump(exclude_defaults=True) if body.scope else None,
+    )
 
 
 @router.get("/accounts", response_model=list[AccountOut])
@@ -428,30 +552,55 @@ def create_account(
 
 @router.patch("/accounts/{account_id}", response_model=AccountOut)
 def update_account(
-    account_id: str, body: AccountPatch, auth: AdminAuth, session: DbSession
+    account_id: str, body: AccountPatch, auth: WriteAuth, session: DbSession
 ) -> Account:
-    """Rename an account, or disable it (`disabled: true`): its tokens stop working at once,
-    it leaves the roster, its history and assignments stay. `disabled: false` re-enables it.
-    You cannot disable yourself. `wake` sets how an agent is woken: `push` (a runner), `pull`
-    (its own product polls; Run now nudges its owner) or `manual` (Copy brief).
-    The `slate` account is Slate's own (due dates, reminders and automations are recorded as
-    it, source `system`) and cannot be changed: 422."""
+    """Rename an account, disable/enable it, set an agent's `wake` mode, or narrow an agent's
+    `scope` (admin, or the owning member of a personal agent). `disabled: true` stops every
+    token of the account at once; `disabled: false` re-enables it. You cannot disable yourself.
+    The `slate` account is Slate's own and cannot be changed: 422."""
+    raw = body.model_dump(exclude_unset=True)
+    if "scope" in raw and body.scope is not None:
+        raw["scope"] = body.scope.model_dump(exclude_defaults=True)
     return accounts.update_account(
         session,
         auth.actor,
         account_id=account_id,
         by=auth.principal,
-        **body.model_dump(exclude_unset=True),
+        **raw,
     )
+
+
+@router.get("/accounts/{account_id}/effective-access", response_model=EffectiveAccessOut)
+def effective_access_preview(
+    account_id: str,
+    auth: ReadAuth,
+    session: DbSession,
+    token_id: str | None = None,
+) -> dict:
+    """Preview the exact effective access for an account or specific credential: reachable
+    projects and lists with levels, actions allowed and denied (workspace + owner guardrails),
+    and active human-sign-off rules. Allowed to an admin, the owning member of a personal
+    agent, or the account itself (a limited token previews only its own credential)."""
+    from slate.service.errors import Forbidden
+
+    accounts.require_self_owner_or_admin(session, auth.principal, account_id)
+    caller_acc = access.caller(session)
+    if caller_acc is not None and caller_acc.limited and not auth.principal.is_admin:
+        if caller_acc.account_id != account_id:
+            raise Forbidden("a limited credential can preview only its own access")
+        if token_id is not None and token_id != auth.principal.token_id:
+            raise Forbidden("a limited credential can preview only its own access")
+        token_id = auth.principal.token_id
+    return access.effective_preview(session, account_id, token_id=token_id)
 
 
 @router.get("/accounts/{account_id}/tokens", response_model=list[TokenOut])
 def list_tokens(
     account_id: str, auth: ReadAuth, session: DbSession, include_revoked: bool = False
 ) -> list[Token]:
-    """An account's tokens, newest first, with `last_used_at` (never the secret). Admins can
-    list anyone's; any account can list its own."""
-    accounts.require_self_or_admin(auth.principal, account_id)
+    """An account's tokens, newest first, with `last_used_at` (never the secret). Admins,
+    the owning member of a personal agent, or the account itself can list them."""
+    accounts.require_self_owner_or_admin(session, auth.principal, account_id)
     return accounts.list_tokens(session, account_id, include_revoked=include_revoked)
 
 
@@ -477,12 +626,13 @@ def account_usage(
 def create_token(
     account_id: str,
     body: TokenIn,
-    auth: AdminAuth,
+    auth: WriteAuth,
     session: DbSession,
 ) -> TokenCreatedOut:
-    """Issue a token for an account. The plaintext is in this response and nowhere else.
-    `limit` narrows it to some sections/lists and a level (an agent that may only touch one
-    list); a token never reaches further than its account's role and shares."""
+    """Issue a token for an account (admin, or the owning member of a personal agent). The
+    plaintext is in this response and nowhere else. `limit` narrows it to some sections/lists
+    and a level (an agent that may only touch one list); a token never reaches further than
+    its account's role, owner ceiling, and shares."""
     token, plaintext = accounts.create_token(
         session,
         auth.actor,

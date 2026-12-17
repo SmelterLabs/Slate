@@ -26,14 +26,23 @@ class AgentAction(BaseModel):
 class AgentRulesOut(BaseModel):
     denied: list[ActionKey] = Field(description="What agent accounts may not do, whatever token")
     default: bool = Field(description="True until someone saves a list: the default applies")
+    allow_member_byo: bool = Field(
+        default=True,
+        description="Whether workspace members may register and connect their own personal agents",
+    )
     actions: list[AgentAction] = Field(description="Every key the list can name")
 
 
 class AgentRulesIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    denied: list[ActionKey] = Field(
-        description="The full list to keep (replaces it); [] lets agents do everything"
+    denied: list[ActionKey] | None = Field(
+        default=None,
+        description="The full list to keep (replaces it); [] lets agents do everything",
+    )
+    allow_member_byo: bool | None = Field(
+        default=None,
+        description="Whether workspace members may register and connect their own personal agents",
     )
 
 
@@ -192,10 +201,16 @@ def get_agent_rules(_: AdminAuth, session: DbSession) -> Any:
 
 @router.put("/settings/agents", response_model=AgentRulesOut)
 def set_agent_rules(body: AgentRulesIn, auth: AdminAuth, session: DbSession) -> Any:
-    """Replace what agent accounts may never do (`denied`, a list of action keys). Owner or
-    admin people only: an agent may not change this, even on an admin token. Recorded as a
-    `settings.changed` event."""
-    return agent_rules.set_denied(session, auth.actor, list(body.denied))
+    """Replace what agent accounts may never do (`denied`, a list of action keys) and/or toggle
+    whether workspace members may register and connect their own personal agents
+    (`allow_member_byo`). Owner or admin people only: an agent may not change this, even on an
+    admin token. Recorded as a `settings.changed` event."""
+    return agent_rules.set_denied(
+        session,
+        auth.actor,
+        list(body.denied) if body.denied is not None else None,
+        allow_byo=body.allow_member_byo,
+    )
 
 
 @router.get("/settings/ai", response_model=AiSettingsOut)

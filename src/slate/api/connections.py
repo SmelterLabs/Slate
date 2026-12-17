@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from slate.api.auth import AdminAuth, DbSession, ReadAuth, WriteAuth
+from slate.api.auth import DbSession, ReadAuth, WriteAuth
 from slate.api.collaboration import Attempts
 from slate.service import connections
 from slate.service.core import Actor
@@ -29,19 +29,21 @@ class ExchangeIn(BaseModel):
     code: str = Field(min_length=1, max_length=100)
     device_name: str = Field(min_length=1, max_length=80)
     adapter: str = Field(min_length=1, max_length=80)
-    capabilities: list[str] = Field(max_length=6)
+    capabilities: list[str] = Field(max_length=16)
     version: str = Field(min_length=1, max_length=40)
 
 
 class HeartbeatIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     check: Literal["connected", "probe_passed", "ready", "runtime_unavailable", "needs_setup"]
-    capabilities: list[str] | None = Field(default=None, max_length=6)
+    capabilities: list[str] | None = Field(default=None, max_length=16)
 
 
 @router.post("/pairings", status_code=201)
-def issue(body: PairingIn, auth: AdminAuth, session: DbSession, response: Response) -> dict:
-    """Create explicit list-scoped consent; return the expiring single-use code once."""
+def issue(body: PairingIn, auth: WriteAuth, session: DbSession, response: Response) -> dict:
+    """Create explicit list-scoped consent; return the expiring single-use code once.
+    Allowed to an unrestricted admin/owner, or the owning member of a personal agent when
+    workspace BYO policy is enabled."""
     issue_attempts.take(auth.principal.token_id)
     # No user-supplied session reference on secret-bearing operations.
     actor = Actor(auth.account.id, auth.actor.source)
@@ -70,12 +72,13 @@ async def exchange(request: Request, session: DbSession, response: Response) -> 
 
 @router.get("")
 def listing(account_id: str, auth: ReadAuth, session: DbSession, response: Response) -> dict:
-    """Private connection lifecycle for self or unrestricted account managers only."""
+    """Private connection lifecycle and aggregated healthy capabilities by list and work kind
+    for self, the owning member of a personal agent, or unrestricted account managers only."""
     response.headers["Cache-Control"] = "no-store"
+    rows = connections.list_connections(session, by=auth.principal, account_id=account_id)
     return {
-        "connections": connections.list_connections(
-            session, by=auth.principal, account_id=account_id
-        )
+        "connections": rows,
+        "summary": connections.capabilities_summary(session, account_id),
     }
 
 

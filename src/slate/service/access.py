@@ -214,20 +214,91 @@ class Access:
         return out
 
 
+def _apply_boundary(
+    lists: dict[str, int],
+    sections: dict[str, int],
+    section_of: dict[str, str],
+    boundary: dict[str, Any] | None,
+) -> tuple[dict[str, int], dict[str, int], bool]:
+    """Narrow `lists` and `sections` by a `{section_ids?, list_ids?, level?}` boundary.
+    Returns `(lists, sections, restricted_lists)`."""
+    if not boundary:
+        return lists, sections, False
+    allow_lists = set(boundary.get("list_ids") or [])
+    allow_sections = set(boundary.get("section_ids") or [])
+    restricted_lists = bool(allow_lists or allow_sections)
+    if restricted_lists:
+        lists = {
+            lid: lvl
+            for lid, lvl in lists.items()
+            if lid in allow_lists or section_of.get(lid) in allow_sections
+        }
+        sections = {sid: lvl for sid, lvl in sections.items() if sid in allow_sections}
+    bound_cap = level_rank(boundary.get("level"))
+    if bound_cap:
+        lists = {lid: min(lvl, bound_cap) for lid, lvl in lists.items()}
+        sections = {sid: min(lvl, bound_cap) for sid, lvl in sections.items()}
+    return lists, sections, restricted_lists
+
+
 def compute(session: Session, account: Account, token: Token | None = None) -> Access:
     """The `Access` for `account` through `token`. Reads sections, lists and the account's
-    shares; call it before `attach()` so its own reads are not filtered."""
+    shares; call it before `attach()` so its own reads are not filtered.
+
+    For a member-owned personal agent (`account.owner_account_id` set), effective access is
+    ALWAYS the intersection of:
+      (a) the owning member's current project/list/section access,
+      (b) the narrower list/section/level boundaries on `account.scope_json`, and
+      (c) any token limit (`token.limit_json`).
+    A personal agent never receives workspace admin scope, and a disabled owner immediately
+    reduces its effective access to empty."""
     role = Role(account.role or Role.member)
     scopes = set((token.scopes if token is not None else "admin").split())
     cap = EDIT if scopes & {"write", "admin"} else VIEW
     limit = (token.limit_json if token is not None else None) or None
     if limit:
         cap = min(cap, level_rank(limit.get("level")) or EDIT)
-    full = role in (Role.owner, Role.admin)
-    admin_scope = "admin" in scopes
-    if full and not limit:
+    acct_scope = (
+        account.scope_json
+        if isinstance(account.scope_json, dict) and account.scope_json
+        else None
+    )
+    if acct_scope and acct_scope.get("level"):
+        cap = min(cap, level_rank(acct_scope.get("level")) or EDIT)
+
+    owner_access: Access | None = None
+    is_personal = account.owner_account_id is not None
+    if is_personal:
+        owner = session.get(Account, account.owner_account_id)
+        if owner is None or owner.disabled_at is not None:
+            return Access(
+                account.id,
+                Role.guest,
+                0,
+                lists={},
+                sections={},
+                general=False,
+                limited=True,
+                admin_scope=False,
+            )
+        owner_access = compute(session, owner, token=None)
+        cap = min(cap, owner_access.cap)
+
+    full = role in (Role.owner, Role.admin) and not is_personal
+    admin_scope = "admin" in scopes and not is_personal
+    has_scope_narrowing = bool(
+        acct_scope
+        and (acct_scope.get("list_ids") or acct_scope.get("section_ids") or acct_scope.get("level"))
+    )
+    if full and not limit and not has_scope_narrowing:
         return Access(account.id, role, cap, admin_scope=admin_scope)
-    if role == Role.member and not limit and not _any_private(session):
+    if (
+        role == Role.member
+        and not is_personal
+        and not limit
+        and not has_scope_narrowing
+        and not _any_private(session)
+    ):
         return Access(account.id, role, cap, admin_scope=admin_scope)
 
     rows = session.execute(
@@ -235,41 +306,54 @@ def compute(session: Session, account: Account, token: Token | None = None) -> A
             Section, Section.id == List.section_id
         )
     ).all()
-    shares = session.execute(
-        select(Share.scope_kind, Share.scope_id, Share.level).where(Share.account_id == account.id)
-    ).all()
-    sec_share = {sid: level_rank(lvl) for kind, sid, lvl in shares if kind == "section"}
-    list_share = {lid: level_rank(lvl) for kind, lid, lvl in shares if kind == "list"}
     section_rows = session.execute(select(Section.id, Section.private)).all()
-
-    sections: dict[str, int] = {}
-    for sid, private in section_rows:
-        lvl = _section_rule(role, private, sec_share.get(sid, 0))
-        if lvl:
-            sections[sid] = lvl
-    lists: dict[str, int] = {}
-    for lid, sid, list_private, _section_private in rows:
-        lvl = _list_rule(role, list_private, sections.get(sid, 0), list_share.get(lid, 0))
-        if lvl:
-            lists[lid] = lvl
-
-    if limit:
-        allow_lists = set(limit.get("list_ids") or [])
-        allow_sections = set(limit.get("section_ids") or [])
-        if allow_lists or allow_sections:
-            section_of = {lid: sid for lid, sid, _, _ in rows}
-            lists = {
-                lid: lvl
-                for lid, lvl in lists.items()
-                if lid in allow_lists or section_of.get(lid) in allow_sections
-            }
-            sections = {sid: lvl for sid, lvl in sections.items() if sid in allow_sections}
-    lists = {lid: min(lvl, cap) for lid, lvl in lists.items()}
-    sections = {sid: min(lvl, cap) for sid, lvl in sections.items()}
     section_of = {lid: sid for lid, sid, _, _ in rows}
+    if owner_access is not None:
+        # (a) A member-owned personal agent inherits its owning member's current project/list/
+        # section access as its unbypassable ceiling (never exceeds the owner, and immediately
+        # narrows whenever the owner's shares or role change).
+        sections = {}
+        for sid, _private in section_rows:
+            lvl = owner_access.section_level(sid)
+            if lvl > 0:
+                sections[sid] = lvl
+        lists = {}
+        for lid, _sid, _list_private, _section_private in rows:
+            lvl = owner_access.list_level(lid)
+            if lvl > 0:
+                lists[lid] = lvl
+    else:
+        shares = session.execute(
+            select(Share.scope_kind, Share.scope_id, Share.level).where(
+                Share.account_id == account.id
+            )
+        ).all()
+        sec_share = {sid: level_rank(lvl) for kind, sid, lvl in shares if kind == "section"}
+        list_share = {lid: level_rank(lvl) for kind, lid, lvl in shares if kind == "list"}
+        sections = {}
+        for sid, private in section_rows:
+            lvl = _section_rule(role, private, sec_share.get(sid, 0))
+            if lvl:
+                sections[sid] = lvl
+        lists = {}
+        for lid, sid, list_private, _section_private in rows:
+            lvl = _list_rule(role, list_private, sections.get(sid, 0), list_share.get(lid, 0))
+            if lvl:
+                lists[lid] = lvl
+
+    # (b) Apply account-level boundaries chosen by the owning member (or admin).
+    lists, sections, scope_restricted = _apply_boundary(lists, sections, section_of, acct_scope)
+    # (c) Apply token-level limits.
+    lists, sections, token_restricted = _apply_boundary(lists, sections, section_of, limit)
+
+    lists = {lid: min(lvl, cap) for lid, lvl in lists.items() if min(lvl, cap) > 0}
+    sections = {sid: min(lvl, cap) for sid, lvl in sections.items() if min(lvl, cap) > 0}
     for lid in lists:
         sections.setdefault(section_of[lid], 0)
-    restricted_lists = limit and (limit.get("list_ids") or limit.get("section_ids"))
+    restricted_lists = scope_restricted or token_restricted
+    general = role != Role.guest and not restricted_lists
+    if owner_access is not None:
+        general = general and owner_access.general
     agents, agent_since, project_agent_ids = _project_agents(session, lists, sections)
     return Access(
         account.id,
@@ -277,8 +361,8 @@ def compute(session: Session, account: Account, token: Token | None = None) -> A
         cap,
         lists=lists,
         sections=sections,
-        general=role != Role.guest and not restricted_lists,
-        limited=bool(limit),
+        general=general,
+        limited=bool(limit or has_scope_narrowing or is_personal),
         agents=agents,
         agent_since=agent_since,
         admin_scope=admin_scope,
@@ -337,15 +421,43 @@ def levels_on(session: Session, scope_kind: str, scope_id: str) -> dict[str, int
     ):
         shares[(account_id, kind)] = level_rank(lvl)
     out: dict[str, int] = {}
-    for account_id, role in session.execute(
-        select(Account.id, Account.role).where(Account.disabled_at.is_(None))
-    ):
+    accounts_rows = session.execute(
+        select(Account.id, Account.role, Account.owner_account_id, Account.scope_json).where(
+            Account.disabled_at.is_(None)
+        )
+    ).all()
+
+    def _narrow_scope(lvl: int, scope_json: Any) -> int:
+        if not lvl or not isinstance(scope_json, dict) or not scope_json:
+            return lvl
+        allow_lists = set(scope_json.get("list_ids") or [])
+        allow_sections = set(scope_json.get("section_ids") or [])
+        if allow_lists or allow_sections:
+            if scope_kind == "list":
+                if scope_id not in allow_lists and section_id not in allow_sections:
+                    return 0
+            elif section_id not in allow_sections:
+                return 0
+        bound_cap = level_rank(scope_json.get("level"))
+        return min(lvl, bound_cap) if bound_cap else lvl
+
+    for account_id, role, owner_id, scope_json in accounts_rows:
+        if owner_id is not None:
+            continue
         role = Role(role or Role.member)
         lvl = _section_rule(role, section_private, shares.get((account_id, "section"), 0))
         if scope_kind == "list":
             lvl = _list_rule(role, list_private, lvl, shares.get((account_id, "list"), 0))
+        lvl = _narrow_scope(lvl, scope_json)
         if lvl:
             out[account_id] = lvl
+    # Member-owned personal agents inherit their owning member's current level, narrowed by scope.
+    for account_id, _role, owner_id, scope_json in accounts_rows:
+        if owner_id is None:
+            continue
+        owner_lvl = _narrow_scope(out.get(owner_id, 0), scope_json)
+        if owner_lvl > 0:
+            out[account_id] = owner_lvl
     return out
 
 
@@ -1434,7 +1546,12 @@ def check_object(
         return
     if isinstance(obj, AgentConnection):
         if obj.account_id != access.account_id and not access.is_admin:
-            raise Forbidden("only this account or a manager can change a connection")
+            with session.no_autoflush:
+                target = session.get(Account, obj.account_id)
+            if target is None or target.owner_account_id != access.account_id:
+                raise Forbidden(
+                    "only this account, its owning member, or a manager can change a connection"
+                )
         return  # Exact bound credential is enforced by the connection service.
     if isinstance(obj, Token) and obj.account_id == access.account_id:
         return  # revoking your own token is always allowed, even with a read token
@@ -1539,7 +1656,11 @@ def check_object(
             raise Forbidden("only an owner or admin can share")
         return
     if isinstance(obj, Account):
-        if obj.id != access.account_id and not access.is_admin:
+        if (
+            obj.id != access.account_id
+            and not access.is_admin
+            and not (obj.kind == AccountKind.agent and obj.owner_account_id == access.account_id)
+        ):
             raise Forbidden("only an owner or admin can change other accounts")
         return
     if access.role == Role.guest and type(obj).__name__ not in _GUEST_GLOBAL:
@@ -1789,7 +1910,16 @@ def event_snapshots(session: Session | None, ev: Event) -> tuple[Any, Any]:
 # --- Live events ---------------------------------------------------------------------------
 
 # Event types after which an open stream recomputes its caller's access.
-_REACH_TYPES = ("share.", "account.created", "account.role_changed", "list.", "section.")
+_REACH_TYPES = (
+    "share.",
+    "account.created",
+    "account.updated",
+    "account.disabled",
+    "account.enabled",
+    "account.role_changed",
+    "list.",
+    "section.",
+)
 
 
 class EventGate:
@@ -1823,9 +1953,14 @@ class EventGate:
         self._hidden_comment.clear()
         account = session.get(Account, self.account_id)
         token = session.get(Token, self.token_id) if self.token_id else None
+        owner_disabled = False
+        if account is not None and account.owner_account_id is not None:
+            owner = session.get(Account, account.owner_account_id)
+            owner_disabled = owner is None or owner.disabled_at is not None
         self.denied = bool(
             account is None
             or account.disabled_at
+            or owner_disabled
             or (
                 self.token_id
                 and (
@@ -2238,6 +2373,14 @@ def participant_ids(session: Session) -> set[str] | None:
         )
         if public:
             ids.update(session.scalars(select(Account.id).where(Account.role == Role.member)))
+        # Member-owned personal agents inherit their owner's visibility for non-guest callers.
+        ids.update(
+            session.scalars(
+                select(Account.id).where(
+                    Account.owner_account_id.in_(ids), Account.disabled_at.is_(None)
+                )
+            )
+        )
         if a.role == Role.guest:
             # A guest knows no workspace agent (service/guests.py), on any roster or plan.
             ids -= set(session.scalars(guests.workspace_agents()))
@@ -2267,6 +2410,116 @@ def require_list_level(session: Session, list_id: str | None, need: int, what: s
         return
     if access.cap < need or access.list_level(list_id) < need:
         raise _deny(need, what)
+
+
+def effective_preview(
+    session: Session, account_id: str, *, token_id: str | None = None
+) -> dict[str, Any]:
+    """Effective-access preview for any account or specific credential: exact active projects
+    (sections) and lists with levels, actions allowed/denied (workspace + owner guardrails),
+    and human-sign-off rules."""
+    from slate.service import agent_rules, reports
+    from slate.service.errors import NotFound
+
+    with unrestricted(session):
+        account = session.get(Account, account_id)
+        if account is None:
+            raise NotFound(f"account {account_id} not found")
+        token: Token | None = None
+        if token_id is not None:
+            token = session.get(Token, token_id)
+            if token is None or token.account_id != account.id:
+                raise NotFound(f"token {token_id} not found for account {account_id}")
+        acc = compute(session, account, token)
+        owner = (
+            session.get(Account, account.owner_account_id)
+            if account.owner_account_id is not None
+            else None
+        )
+        section_rows = session.execute(
+            select(Section.id, Section.name, Section.private)
+            .where(Section.archived_at.is_(None))
+            .order_by(Section.position, Section.name)
+        ).all()
+        list_rows = session.execute(
+            select(List.id, List.section_id, List.name, List.private)
+            .join(Section, Section.id == List.section_id)
+            .where(List.archived_at.is_(None), Section.archived_at.is_(None))
+            .order_by(Section.position, List.position, List.name)
+        ).all()
+        projects = []
+        for sid, name, private in section_rows:
+            lvl = acc.section_level(sid)
+            visible_via_list = acc.sections is not None and sid in acc.sections and lvl == 0
+            if lvl > 0 or visible_via_list:
+                projects.append(
+                    {
+                        "id": sid,
+                        "name": name,
+                        "level": LEVEL_NAME[lvl],
+                        "private": bool(private),
+                    }
+                )
+        lists_out = []
+        for lid, sid, name, private in list_rows:
+            lvl = acc.list_level(lid)
+            if lvl > 0:
+                lists_out.append(
+                    {
+                        "id": lid,
+                        "section_id": sid,
+                        "name": name,
+                        "level": LEVEL_NAME[lvl],
+                        "private": bool(private),
+                    }
+                )
+        is_agent = account.kind == AccountKind.agent and account.handle != "slate"
+        ws_denied = set(agent_rules.denied(session)) if is_agent else set()
+        own_denied = set(agent_rules.owner_denied(session, account.id)) if is_agent else set()
+        all_denied = ws_denied | own_denied
+        actions = []
+        for key, rule in agent_rules.ACTIONS.items():
+            denied_by = (
+                "workspace"
+                if key in ws_denied
+                else ("owner" if key in own_denied else None)
+            )
+            actions.append(
+                {
+                    "key": key,
+                    "label": rule.label,
+                    "allowed": key not in all_denied,
+                    "denied_by": denied_by,
+                }
+            )
+        holds_done = reports.holds_done(session) if is_agent else False
+        return {
+            "account_id": account.id,
+            "handle": account.handle,
+            "display_name": account.display_name,
+            "kind": account.kind.value,
+            "role": Role(account.role or Role.member).value,
+            "owner_account_id": account.owner_account_id,
+            "owner_active": (owner is not None and owner.disabled_at is None)
+            if account.owner_account_id is not None
+            else None,
+            "token_id": token.id if token is not None else None,
+            "token_label": token.label if token is not None else None,
+            "all_lists": acc.lists is None,
+            "max_level": LEVEL_NAME[acc.cap],
+            "general": acc.general,
+            "limited": acc.limited,
+            "projects": projects,
+            "lists": lists_out,
+            "actions_allowed": [a["key"] for a in actions if a["allowed"]],
+            "actions_denied": [a["key"] for a in actions if not a["allowed"]],
+            "actions": actions,
+            "sign_off": {
+                "hold_done": holds_done,
+                "completion_mode": "review_required" if holds_done else "auto_close",
+                "runtime_approvals": "workspace_member_only" if is_agent else "not_applicable",
+            },
+        }
 
 
 def require_admin(session: Session, what: str = "do this") -> None:

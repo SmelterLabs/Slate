@@ -216,15 +216,15 @@ People and agents. `me` says who you are; the other actions need an admin token.
 | `me` | `read` | — | `GET /me` | who this token is, and its scopes |
 | `list` | `admin` | — | `GET /accounts` | all accounts (admin) |
 | `create` | `admin` | `handle`\*, `display_name`\*, `kind`\*, `role`, `wake`, `initial_shares` | `POST /accounts` | a person or agent account (admin) |
-| `create_token` | `admin` | `scopes`\*, `label`, `limit`, `account_id`\* | `POST /accounts/{account_id}/tokens` | issue a token; its plaintext is shown only in this result (admin) |
-| `update` | `admin` | `display_name`, `disabled`, `wake`, `account_id`\* | `PATCH /accounts/{account_id}` | rename an account, or disable it (`disabled: true` stops its tokens at once) (admin) |
+| `create_token` | `write` | `scopes`\*, `label`, `limit`, `account_id`\* | `POST /accounts/{account_id}/tokens` | issue a token; its plaintext is shown only in this result (admin) |
+| `update` | `write` | `display_name`, `disabled`, `wake`, `scope`, `account_id`\* | `PATCH /accounts/{account_id}` | rename an account, or disable it (`disabled: true` stops its tokens at once) (admin) |
 | `tokens` | `read` | `include_revoked`, `account_id`\* | `GET /accounts/{account_id}/tokens` | an account's tokens with last use, never the secret (admin, or your own) |
 | `usage` | `read` | `days`, `account_id`\* | `GET /accounts/{account_id}/usage` | events per day by source, busiest event types, requests per token (admin, or yours) |
 | `revoke_token` | `read` | `token_id`\* | `DELETE /tokens/{token_id}` | revoke a token at once (admin, or your own token) |
 | `set_role` | `admin` | `role`\*, `account_id`\* | `PUT /accounts/{account_id}/role` | change an account's role: owner, admin, member, guest (admin; admins only by the owner) |
 | `access` | `read` | `account_id`\* | `GET /accounts/{account_id}/access` | every section and list an account reaches, with its level (admin, or yourself) |
 | `agent_rules` | `admin` | — | `GET /settings/agents` | what agent accounts may never do here, whatever their token (admin) |
-| `set_agent_rules` | `admin` | `denied`\* | `PUT /settings/agents` | replace what agents may never do: `denied` lists action keys (owner or admin person) |
+| `set_agent_rules` | `admin` | `denied`, `allow_member_byo` | `PUT /settings/agents` | replace what agents may never do: `denied` lists action keys (owner or admin person) |
 
 ## `slate_checkin`
 

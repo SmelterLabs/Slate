@@ -321,8 +321,8 @@ EVENT_DOCS: dict[str, str] = {
     "push.unsubscribed": "A device unsubscribed from push.",
     "push.expired": "A push subscription was dropped after the push service refused it.",
     "settings.changed": "A workspace setting changed. `field` is its key (`agents.denied`, "
-    "`agents.hold_done`, `inbox_list_id`, `ai.config`, or `updates.channel`), and "
-    "`before`/`after` are its values.",
+    "`agents.allow_member_byo`, `agents.hold_done`, `inbox_list_id`, `ai.config`, or "
+    "`updates.channel`), and `before`/`after` are its values.",
     "updates.available": "Not a stored event: the server's update check saw a change in "
     "available builds on the workspace's channel (`after` = the `/settings/updates` payload). "
     "It has no `id`, reaches only admins on `/events/stream`, and is never replayed or polled.",
@@ -339,6 +339,7 @@ _NOT_EVENTS = {
     "index.html",
     "build.json",
     "agents.denied",  # agent_rules.KEY, a workspace_settings key
+    "agents.allow_member_byo",  # agent_rules.BYO_KEY, a workspace_settings key
     "agents.hold_done",  # reports.HOLD_DONE_KEY, a workspace_settings key
     "ai.config",  # ai_settings.KEY, a workspace_settings key
     "updates.channel",  # updates.CHANNEL_KEY, a workspace_settings key
