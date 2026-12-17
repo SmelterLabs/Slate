@@ -122,6 +122,38 @@ describe('agentReadiness', () => {
     const pullSeen = agentReadiness({ ...baseEntry, wake: 'pull', last_seen_at: now.toISOString() }, loaded([]), now);
     expect(pullSeen.badge).toBe('Scheduled');
   });
+
+  it('derives capability-aware readiness for tasks, chat, and docs', () => {
+    const taskOnly = agentReadiness(baseEntry, loaded([readyConn]), now);
+    expect(taskOnly.capabilities).toEqual({ tasks: 'ready', chat: 'unsupported', docs: 'unsupported' });
+
+    const fullConn: AgentConnection = {
+      ...readyConn,
+      capabilities: ['task', 'chat', 'doc', 'probe', 'stop_verify'],
+    };
+    const full = agentReadiness(baseEntry, loaded([fullConn]), now);
+    expect(full.capabilities).toEqual({ tasks: 'ready', chat: 'ready', docs: 'ready' });
+
+    const offline = agentReadiness(
+      baseEntry,
+      loaded([{ ...fullConn, state: 'offline', last_seen_at: '2026-11-02T18:00:00Z' }]),
+      now,
+    );
+    expect(offline.capabilities).toEqual({ tasks: 'offline', chat: 'offline', docs: 'offline' });
+
+    const waitingSecond: AgentConnection = {
+      ...readyConn,
+      id: 'C2',
+      state: 'waiting',
+      last_seen_at: null,
+      verified_at: null,
+      expires_at: '2026-11-02T20:10:00Z',
+    };
+    const keepsReady = agentReadiness(baseEntry, loaded([fullConn, waitingSecond]), now);
+    expect(keepsReady.badge).toBe('Ready');
+    expect(keepsReady.latest?.id).toBe('C1');
+    expect(keepsReady.capabilities).toEqual({ tasks: 'ready', chat: 'ready', docs: 'ready' });
+  });
 });
 
 describe('chatTurnReadiness', () => {

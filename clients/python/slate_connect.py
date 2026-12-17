@@ -38,11 +38,84 @@ from urllib.parse import urlsplit
 import httpx
 
 VERSION = "1"
+ADAPTER_CONTRACT_VERSION = 1
 HEARTBEAT_SECONDS = 30
 _make_event = threading.Event
 NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}\Z")
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
-ADAPTERS = {"hermes-gateway": "hermes/run_task.py", "hermes-cli": "hermes/run_task_cli.py"}
+ADAPTERS = {
+    "hermes-gateway": "hermes/run_task.py",
+    "hermes-cli": "hermes/run_task_cli.py",
+    "claude-code": "claude-code/run_task.py",
+    "codex": "codex/run_task.py",
+}
+ADAPTER_META = {
+    "hermes-gateway": {
+        "work_kinds": ["task", "chat", "doc"],
+        "probe": True,
+        "stop_verify": True,
+        "needs_profile": True,
+        "needs_endpoint": True,
+        "cli_env": None,
+        "default_cli": None,
+    },
+    "hermes-cli": {
+        "work_kinds": ["task"],
+        "probe": False,
+        "stop_verify": False,
+        "needs_profile": True,
+        "needs_endpoint": False,
+        "cli_env": "HERMES_CLI",
+        "default_cli": "hermes",
+    },
+    "claude-code": {
+        "work_kinds": ["task", "chat", "doc"],
+        "probe": True,
+        "stop_verify": True,
+        "needs_profile": False,
+        "needs_endpoint": False,
+        "cli_env": "CLAUDE_CLI",
+        "default_cli": "claude",
+    },
+    "codex": {
+        "work_kinds": ["task", "chat", "doc"],
+        "probe": True,
+        "stop_verify": True,
+        "needs_profile": False,
+        "needs_endpoint": False,
+        "cli_env": "CODEX_CLI",
+        "default_cli": "codex",
+    },
+}
+
+
+def validate_capabilities(caps: object) -> list[str]:
+    """Validate an adapter's `--capabilities` payload against Adapter Contract v1."""
+    errors: list[str] = []
+    if not isinstance(caps, dict):
+        return ["capabilities must be a JSON object"]
+    if not isinstance(caps.get("adapter"), str) or not caps["adapter"].strip():
+        errors.append("capabilities.adapter must be a non-empty string")
+    ver = caps.get("version")
+    if isinstance(ver, bool) or not isinstance(ver, int) or ver < 1:
+        errors.append("capabilities.version must be a positive integer")
+    kinds = caps.get("work_kinds")
+    if (
+        not isinstance(kinds, list)
+        or not kinds
+        or not all(isinstance(k, str) and k in ("task", "chat", "doc") for k in kinds)
+        or len(set(kinds)) != len(kinds)
+    ):
+        errors.append("capabilities.work_kinds must be a non-empty unique subset of task/chat/doc")
+    if caps.get("resume") not in ("session", "fresh-process", "agent-conversation"):
+        errors.append("capabilities.resume must be session, fresh-process, or agent-conversation")
+    if caps.get("approvals") not in ("inline-and-native", "native-ui-only", "none"):
+        errors.append("capabilities.approvals must be inline-and-native, native-ui-only, or none")
+    if not isinstance(caps.get("remote_stop"), bool):
+        errors.append("capabilities.remote_stop must be a boolean")
+    if caps.get("probe") is not None and caps.get("probe") != "nonce-v1":
+        errors.append("capabilities.probe must be 'nonce-v1' or omitted")
+    return errors
 
 
 class SetupError(Exception):
@@ -302,14 +375,24 @@ def _runtime(config):
             )
     else:
         _asset(config["adapter"])
-        if not config.get("profile"):
+        meta = ADAPTER_META[config["adapter"]]
+        if meta["needs_profile"] and not config.get("profile"):
             raise SetupError("Select a local runtime profile explicitly when connecting.")
-        if config["adapter"] == "hermes-cli" and not shutil.which("hermes"):
-            raise SetupError(
-                "Runtime CLI unavailable. Install it and check its official --help locally."
-            )
-        if config["adapter"] == "hermes-gateway" and not config.get("endpoint"):
+        if meta["needs_endpoint"] and not config.get("endpoint"):
             raise SetupError("Choose the runtime gateway endpoint explicitly when connecting.")
+        if meta["default_cli"]:
+            raw_cli = (
+                os.environ.get(meta["cli_env"]) if meta["cli_env"] else None
+            ) or meta["default_cli"]
+            try:
+                cli_parts = shlex.split(raw_cli, posix=(os.name != "nt"))
+            except ValueError:
+                cli_parts = []
+            exe = cli_parts[0].strip('"') if cli_parts else ""
+            if not exe or not shutil.which(exe):
+                raise SetupError(
+                    "Runtime CLI unavailable. Install it and check its official --help locally."
+                )
     key = config.get("runtime_key_env")
     if key and not os.environ.get(key):
         raise SetupError(
@@ -348,7 +431,9 @@ def connect_local(
     ):
         raise SetupError("Choose a simple local name using letters, numbers, dash or underscore.")
     if adapter not in ("custom", *ADAPTERS):
-        raise SetupError("Choose custom, hermes-cli or hermes-gateway.")
+        raise SetupError(
+            "Choose custom, hermes-gateway, hermes-cli, claude-code or codex."
+        )
     if runtime_key_env and (not ENV_NAME.fullmatch(runtime_key_env) or adapter != "hermes-gateway"):
         raise SetupError(
             "Runtime credential environment variables are supported for the gateway adapter."
@@ -448,12 +533,19 @@ def _load(directory):
 def _work_kinds(config):
     # Canonical packaged adapters' offline --capabilities declarations. Unknown custom
     # commands conservatively receive tasks only; never infer chat from executable presence.
-    return ["task", "chat", "doc"] if config["adapter"] == "hermes-gateway" else ["task"]
+    meta = ADAPTER_META.get(config["adapter"])
+    return list(meta["work_kinds"]) if meta else ["task"]
 
 
 def _capabilities(config):
     kinds = _work_kinds(config)
-    if config["adapter"] == "hermes-gateway" or config.get("probe_command"):
+    meta = ADAPTER_META.get(config["adapter"])
+    if meta:
+        if meta["probe"]:
+            kinds.append("probe")
+        if meta["stop_verify"]:
+            kinds.append("stop_verify")
+    elif config.get("probe_command"):
         kinds.append("probe")
     return kinds
 
@@ -488,7 +580,8 @@ def _proof_matches(config, directory):
 
 def _probe(config, directory):
     nonce = secrets.token_hex(32)
-    if config["adapter"] == "hermes-gateway":
+    meta = ADAPTER_META.get(config["adapter"])
+    if meta and meta["probe"]:
         argv = [sys.executable, str(_asset(config["adapter"])), "--probe"]
     elif config["adapter"] == "custom" and config.get("probe_command"):
         argv = shlex.split(config["probe_command"])
@@ -612,8 +705,9 @@ def doctor(directory: Path, *, client, test: bool = False) -> dict:
 def _environment(config, directory):
     env = dict(os.environ)
     env["SLATE_WORK_KINDS"] = ",".join(_work_kinds(config))
+    adapter = config["adapter"]
     # Do not let an unrelated parent profile select a different home.
-    if config["adapter"] in ADAPTERS:
+    if adapter in ("hermes-gateway", "hermes-cli"):
         env.pop("HERMES_HOME", None)
         env["HERMES_PROFILE"] = config["profile"]
         env["HERMES_CWD"] = str(config["cwd"])
@@ -623,6 +717,10 @@ def _environment(config, directory):
             env["HERMES_API_URL"] = config["endpoint"]
         if config.get("runtime_key_env"):
             env["HERMES_API_KEY"] = os.environ[config["runtime_key_env"]]
+    elif adapter == "claude-code":
+        env["CLAUDE_CWD"] = str(config["cwd"])
+    elif adapter == "codex":
+        env["CODEX_CWD"] = str(config["cwd"])
     return env
 
 
@@ -757,6 +855,181 @@ def disconnect(directory: Path, *, client) -> None:
     (directory / "credentials.json").unlink()
 
 
+def _detect_platform(override: str | None = None) -> str:
+    if override and override != "auto":
+        if override not in ("linux", "macos", "windows"):
+            raise SetupError("Choose platform auto, linux, macos, or windows.")
+        return override
+    if os.name == "nt":
+        return "windows"
+    if sys.platform == "darwin":
+        return "macos"
+    return "linux"
+
+
+def _connect_argv(root: Path, name: str) -> list[str]:
+    exe = shutil.which("slate-connect")
+    if exe:
+        return [exe, "--root", str(root), "run", name]
+    return [sys.executable, "-m", "slate_connect", "--root", str(root), "run", name]
+
+
+def _xml_escape(text: str) -> str:
+    return (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace('"', "&quot;")
+    )
+
+
+def service_spec(
+    directory: Path,
+    *,
+    root: Path,
+    platform: str | None = None,
+) -> dict:
+    """Build the OS-native background service definition for one paired connection."""
+    config, _token = _load(directory)
+    name = config.get("name") or directory.name
+    if not NAME.fullmatch(name):
+        raise SetupError("Invalid local connection name.")
+    plat = _detect_platform(platform)
+    argv = _connect_argv(Path(root).absolute(), name)
+    cwd = str(config["cwd"])
+    if plat == "linux":
+        unit_name = f"slate-connect-{name}.service"
+        target = (
+            Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+            / "systemd/user"
+            / unit_name
+        )
+        exec_start = shlex.join(argv)
+        content = "\n".join(
+            [
+                "[Unit]",
+                f"Description=Slate Connect runner ({name})",
+                "After=network-online.target",
+                "Wants=network-online.target",
+                "",
+                "[Service]",
+                "Type=simple",
+                f"WorkingDirectory={cwd}",
+                f"ExecStart={exec_start}",
+                "Restart=on-failure",
+                "RestartSec=10",
+                "",
+                "[Install]",
+                "WantedBy=default.target",
+                "",
+            ]
+        )
+        return {
+            "platform": "linux",
+            "manager": "systemd-user",
+            "service_name": unit_name,
+            "path": str(target),
+            "content": content,
+            "commands": [
+                ["systemctl", "--user", "daemon-reload"],
+                ["systemctl", "--user", "enable", "--now", unit_name],
+            ],
+        }
+    if plat == "macos":
+        label = f"com.smelterlabs.slate-connect.{name}"
+        target = Path.home() / "Library/LaunchAgents" / f"{label}.plist"
+        log_out = str(directory / "service.out.log")
+        log_err = str(directory / "service.err.log")
+        args_xml = "\n".join(f"    <string>{_xml_escape(a)}</string>" for a in argv)
+        content = "\n".join(
+            [
+                '<?xml version="1.0" encoding="UTF-8"?>',
+                '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+                '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+                '<plist version="1.0">',
+                "<dict>",
+                f"  <key>Label</key><string>{_xml_escape(label)}</string>",
+                "  <key>ProgramArguments</key>",
+                "  <array>",
+                args_xml,
+                "  </array>",
+                f"  <key>WorkingDirectory</key><string>{_xml_escape(cwd)}</string>",
+                "  <key>RunAtLoad</key><true/>",
+                "  <key>KeepAlive</key><true/>",
+                f"  <key>StandardOutPath</key><string>{_xml_escape(log_out)}</string>",
+                f"  <key>StandardErrorPath</key><string>{_xml_escape(log_err)}</string>",
+                "</dict>",
+                "</plist>",
+                "",
+            ]
+        )
+        return {
+            "platform": "macos",
+            "manager": "launchd",
+            "service_name": label,
+            "path": str(target),
+            "content": content,
+            "commands": [
+                ["launchctl", "load", "-w", str(target)],
+            ],
+        }
+    task_name = f"SlateConnect-{name}"
+    cmd_line = subprocess.list2cmdline(argv)
+    return {
+        "platform": "windows",
+        "manager": "task-scheduler",
+        "service_name": task_name,
+        "path": None,
+        "content": cmd_line,
+        "commands": [
+            [
+                "schtasks",
+                "/Create",
+                "/F",
+                "/TN",
+                task_name,
+                "/SC",
+                "ONLOGON",
+                "/RL",
+                "LIMITED",
+                "/TR",
+                cmd_line,
+            ]
+        ],
+    }
+
+
+def install_service(
+    directory: Path,
+    *,
+    root: Path,
+    platform: str | None = None,
+    dry_run: bool = False,
+) -> dict:
+    """Install a user-level background service so `slate-connect run <name>` survives reboots."""
+    spec = service_spec(directory, root=root, platform=platform)
+    if dry_run:
+        return {**spec, "installed": False, "dry_run": True}
+    if spec["path"]:
+        target = Path(spec["path"])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(spec["content"], encoding="utf-8")
+        if os.name != "nt":
+            os.chmod(target, 0o600)
+    for cmd in spec["commands"]:
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
+        except OSError:
+            raise SetupError(
+                f"Could not run {cmd[0]} to register the background service."
+            ) from None
+        if result.returncode != 0:
+            raise SetupError(
+                f"Background service registration failed ({cmd[0]} exited {result.returncode})."
+            )
+    return {**spec, "installed": True, "dry_run": False}
+
+
 def local_list(root: Path) -> list[dict]:
     if not root.exists():
         return []
@@ -831,7 +1104,7 @@ def parser():
         help="Explicit existing environment variable for gateway authentication",
     )
     create.add_argument("--device-name", default=socket.gethostname())
-    for name in ("doctor", "run", "disconnect"):
+    for name in ("doctor", "run", "disconnect", "install-service"):
         sub = commands.add_parser(name, allow_abbrev=False)
         sub.add_argument("name")
         if name == "doctor":
@@ -843,6 +1116,18 @@ def parser():
         if name == "run":
             sub.add_argument("--once", action="store_true")
             sub.add_argument("--item")
+        if name == "install-service":
+            sub.add_argument(
+                "--platform",
+                choices=["auto", "linux", "macos", "windows"],
+                default="auto",
+                help="Target service manager (default: detect current OS)",
+            )
+            sub.add_argument(
+                "--dry-run",
+                action="store_true",
+                help="Print the generated service definition without installing it",
+            )
     commands.add_parser("list")
     return p
 
@@ -853,19 +1138,33 @@ def main(argv=None) -> int:
         if args.action == "list":
             print(json.dumps(local_list(args.root), indent=2))
             return 0
+        if args.action == "install-service":
+            if not NAME.fullmatch(args.name):
+                raise SetupError("Invalid local connection name.")
+            result = install_service(
+                args.root / args.name,
+                root=args.root,
+                platform=args.platform,
+                dry_run=args.dry_run,
+            )
+            print(json.dumps(result, indent=2))
+            return 0
         with httpx.Client(timeout=30, follow_redirects=False, trust_env=False) as client:
             if args.action == "connect":
                 name = args.name or input("Local connection name: ").strip()
                 adapter = (
                     args.adapter
-                    or input("Adapter (hermes-gateway / hermes-cli / custom): ").strip()
+                    or input(
+                        "Adapter (hermes-gateway / hermes-cli / claude-code / codex / custom): "
+                    ).strip()
                 )
                 profile = args.profile
                 endpoint = args.endpoint
                 command = args.command
-                if adapter in ADAPTERS:
+                meta = ADAPTER_META.get(adapter)
+                if meta and meta["needs_profile"]:
                     profile = profile or input("Chosen local runtime profile: ").strip()
-                if adapter == "hermes-gateway":
+                if meta and meta["needs_endpoint"]:
                     endpoint = (
                         endpoint
                         or input("Chosen gateway endpoint (including profile path): ").strip()

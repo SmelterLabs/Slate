@@ -81,6 +81,39 @@ export interface Account extends Assignee {
   created_at?: string;
   disabled_at?: string | null;
   role?: Role;
+  owner_account_id?: string | null;
+  scope?: {
+    section_ids?: string[];
+    list_ids?: string[];
+    level?: Level | null;
+    denied_actions?: string[];
+  } | null;
+}
+
+export interface EffectiveAccess {
+  account_id: string;
+  handle: string;
+  display_name: string;
+  kind: AccountKind;
+  role: Role;
+  owner_account_id?: string | null;
+  owner_active?: boolean | null;
+  token_id?: string | null;
+  token_label?: string | null;
+  all_lists: boolean;
+  max_level: Level | null;
+  general: boolean;
+  limited: boolean;
+  projects: { id: string; name: string; level: Level | null; private: boolean }[];
+  lists: { id: string; section_id: string; name: string; level: Level; private: boolean }[];
+  actions_allowed: string[];
+  actions_denied: string[];
+  actions: { key: string; label: string; allowed: boolean; denied_by?: 'workspace' | 'owner' | null }[];
+  sign_off: {
+    hold_done: boolean;
+    completion_mode: 'review_required' | 'auto_close';
+    runtime_approvals: 'workspace_member_only' | 'not_applicable';
+  };
 }
 
 /** What this token reaches (GET /me `access`); the server enforces it either way. */
@@ -506,6 +539,8 @@ export interface Me {
   email?: boolean;
   /** When this browser session (an accepted invitation) ends; null for a bearer token. */
   session_expires_at?: string | null;
+  /** Whether workspace members may register and connect their own personal BYO agents. */
+  allow_member_byo?: boolean;
 }
 
 export interface SavedView {

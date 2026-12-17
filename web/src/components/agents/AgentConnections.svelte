@@ -1,9 +1,9 @@
 <script lang="ts">
   import { fullStamp } from '../../lib/format';
   import { untrack, type Snippet } from 'svelte';
-  import type { AgentReadiness } from '../../lib/agent-readiness';
+  import type { AgentReadiness, CapabilityStatus } from '../../lib/agent-readiness';
   import { connections } from '../../lib/connection-data.svelte';
-  import { connectionStatus } from '../../lib/connections';
+  import { canManageAgent, connectionStatus } from '../../lib/connections';
   import { board } from '../../lib/store.svelte';
   import type { AgentEntry } from '../../lib/types';
 
@@ -24,16 +24,34 @@
   let confirm = $state<string | null>(null);
   let busy = $state(false);
   let error = $state<string | null>(null);
-  const allowed = $derived(admin || board.me?.account.id === entry.account.id);
+  const canManage = $derived(admin || canManageAgent(board.me, entry.account));
+  const allowed = $derived(canManage || board.me?.account.id === entry.account.id);
   const data = $derived(connections.byAccount[entry.account.id]);
   const rows = $derived(data?.rows ?? []);
+
+  const CAP_ITEMS: { key: 'tasks' | 'chat' | 'docs'; label: string }[] = [
+    { key: 'tasks', label: 'Tasks' },
+    { key: 'chat', label: 'Chat' },
+    { key: 'docs', label: 'Docs' },
+  ];
+  const CAP_TEXT: Record<CapabilityStatus, string> = {
+    ready: 'ready',
+    connected: 'connected',
+    unsupported: 'unsupported',
+    offline: 'offline',
+    unknown: '',
+  };
+  const showCaps = $derived(
+    allowed &&
+      CAP_ITEMS.some((c) => readiness.capabilities[c.key] !== 'unknown'),
+  );
 
   $effect(() => {
     const id = entry.account.id;
     if (allowed) return untrack(() => connections.watch(id));
   });
   async function revoke(id: string) {
-    if (!admin) return;
+    if (!canManage) return;
     busy = true; error = null;
     try { await connections.revoke(entry.account.id, id); confirm = null; }
     catch (e) { error = e instanceof Error ? e.message : 'Could not disconnect. Try again.'; }
@@ -46,10 +64,22 @@
     <span class="sr-only" role="status" aria-live="polite">{readiness.badge}</span>
   {/if}
   <div class="readiness-bar">
-    <p class="readiness-detail muted">{readiness.detail}</p>
+    <div class="readiness-copy">
+      <p class="readiness-detail muted">{readiness.detail}</p>
+      {#if showCaps}
+        <div class="cap-row" aria-label="Capabilities">
+          {#each CAP_ITEMS as item (item.key)}
+            {@const st = readiness.capabilities[item.key]}
+            {#if st !== 'unknown'}
+              <span class="cap-pill cap-{st}">{item.label} {CAP_TEXT[st]}</span>
+            {/if}
+          {/each}
+        </div>
+      {/if}
+    </div>
     {#if allowed}
       <div class="readiness-actions">
-        {#if admin}
+        {#if canManage}
           <button class="secondary nowrap" onclick={onconnect}>Set up connection</button>
         {/if}
         {@render delivery?.()}
@@ -76,7 +106,7 @@
               <p class="muted">{status.detail}</p>
               {#if row.last_seen_at}<p class="muted">Last check: {fullStamp(row.last_seen_at)}</p>{/if}
               {#if row.verified_at}<p class="muted">Last successful agent test: {fullStamp(row.verified_at)}</p>{/if}
-              {#if admin && row.state !== 'revoked'}
+              {#if canManage && row.state !== 'revoked'}
                 {#if confirm === row.id}
                   <p>Revoke this connection’s Slate access? This does not stop its process or revoke other connections.</p>
                   <button class="secondary" disabled={busy} onclick={() => void revoke(row.id)}>{busy ? 'Disconnecting…' : 'Revoke access'}</button>
@@ -120,10 +150,47 @@
     justify-content: space-between;
     gap: 10px 16px;
   }
+  .readiness-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex: 1 1 240px;
+    min-width: 0;
+  }
   .readiness-detail {
     margin: 0;
-    flex: 1 1 240px;
     font-size: 13px;
+  }
+  .cap-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .cap-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 8px;
+    border-radius: var(--radius-pill);
+    font-size: 11px;
+    font-weight: 500;
+    border: 1px solid var(--line);
+    background: var(--chip);
+    color: var(--muted);
+  }
+  .cap-pill.cap-ready {
+    background: color-mix(in srgb, var(--success) 14%, transparent);
+    border-color: color-mix(in srgb, var(--success) 35%, transparent);
+    color: var(--done-ink);
+  }
+  .cap-pill.cap-connected {
+    background: color-mix(in srgb, var(--warning) 14%, transparent);
+    border-color: color-mix(in srgb, var(--warning) 35%, transparent);
+    color: var(--today-ink);
+  }
+  .cap-pill.cap-offline {
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+    border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+    color: var(--danger-ink);
   }
   .readiness-actions {
     display: flex;

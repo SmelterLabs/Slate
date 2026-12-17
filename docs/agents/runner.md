@@ -9,7 +9,9 @@ kind of agent is on the other end.
 Install it on the machine where the agent runs (it needs only `httpx`):
 
 ```
-uv tool install "git+https://github.com/SmelterLabs/Slate#subdirectory=clients/python"
+uv tool install slate-connect
+# or: pipx install slate-connect
+# or from source: uv tool install "git+https://github.com/SmelterLabs/Slate#subdirectory=clients/python"
 slate-runner --url https://slate.example.com --token-env SLATE_TOKEN \
     --exec "python run_one.py" [--parallel 1] [--lease 900] [--state ~/.slate-runner.json]
 ```
@@ -19,7 +21,7 @@ slate-runner --url https://slate.example.com --token-env SLATE_TOKEN \
 **Keep it in step with the server.** The runner sends `X-Slate-Runner: slate-runner/<protocol>`
 on every call. When the server needs a newer protocol it answers **426** with how to update;
 the runner logs `OUT OF DATE: ...` and retries every 5 minutes. Upgrade with
-`uv tool upgrade slate-runner` (or copy the files from the server's commit) after each server
+`uv tool upgrade slate-connect` (or copy the files from the server's commit) after each server
 upgrade. The server's health check (`healthz`) reports `min_runner_protocol`.
 
 | Option | Meaning |
@@ -398,6 +400,45 @@ trashed, including when the agent itself closed it). The runner invokes the comm
 `SLATE_EVENT=closed`, `SLATE_ITEM_ID`, `SLATE_URL`, and `SLATE_TOKEN` in its environment and
 `{"kind": "item_closed", "item_id": "...", "type": "...", "thread": {"ref": "..."}}` on stdin, with no
 work grant taken. Adapters can use this to archive a session or tear down a scratch workspace.
+
+## Versioned Runner Adapter Contract (v1)
+
+Every runtime adapter under `integrations/` (official adapters: `hermes`, `claude-code`, `codex`,
+plus `runner-example` and any community adapter) speaks the same versioned subprocess contract
+(`version: 1`) so new runtimes plug in without touching Slate core (`src/`):
+
+1. **Capabilities probe (`--capabilities`):** offline and read-only (never calls Slate or a model).
+   Exits `0` and prints one JSON object:
+   ```json
+   {
+     "adapter": "claude-code",
+     "version": 1,
+     "work_kinds": ["task", "chat", "doc"],
+     "resume": "session",
+     "approvals": "native-ui-only",
+     "remote_stop": true,
+     "probe": "nonce-v1"
+   }
+   ```
+   `work_kinds` is a non-empty subset of `["task", "chat", "doc"]`; `resume` is `"session"`,
+   `"fresh-process"`, or `"agent-conversation"`; `approvals` is `"inline-and-native"`,
+   `"native-ui-only"`, or `"none"`; `remote_stop` is a boolean; `probe` is `"nonce-v1"` when
+   `--probe` is implemented.
+2. **Harmless liveness probe (`--probe`):** invoked with `{"nonce": "<hex>"}` on stdin and no
+   `SLATE_*` environment variables. Proves the local runtime can answer without running a real
+   task or touching Slate, and prints `{"ok": true, "nonce": "<same>"}` with exit `0`.
+3. **Turn execution (stdin/stdout JSON):** reads the `/work/next` JSON payload on stdin (`item`
+   for tasks, `chat` for chat mentions, `doc` for doc mentions). Unsupported work kinds exit `0`
+   with `{"outcome": "release", "note": "..."}` without starting a runtime turn. Task turns
+   fetch `GET /api/v1/items/{id}/brief` before starting the runtime and return `outcome: "failed"`
+   (never setting `waiting_on`) if the brief cannot be read. Progress lines are JSON objects
+   without `outcome`; the final line is a JSON object with a valid `outcome`.
+4. **Stop control verification (`SLATE_CONTROL`):** when `remote_stop: true`, the adapter watches
+   `SLATE_CONTROL` for `{"stop": {...}}`, stops its runtime turn cleanly, and exits with
+   `{"outcome": "answered", "reply": "..."}`.
+
+Verify any adapter against the reusable conformance harness in `tests/adapter_conformance.py`
+(`AdapterHarness`, `validate_capabilities`, `validate_result`).
 
 ## Example command
 

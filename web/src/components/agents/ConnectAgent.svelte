@@ -8,7 +8,13 @@
   import type { Account } from '../../lib/types';
   import Icon from '../Icon.svelte';
   import PairingSetup from './PairingSetup.svelte';
-  import { canManageConnections, type Pairing } from '../../lib/connections';
+  import {
+    ADAPTER_OPTIONS,
+    canConnectPersonalAgent,
+    canManageConnections,
+    type AdapterKey,
+    type Pairing,
+  } from '../../lib/connections';
   import { listLevel } from '../../lib/permissions';
   import { trapFocus } from '../../lib/focustrap';
 
@@ -27,9 +33,19 @@
   } = $props();
 
   // The dialog opens on a preset and then belongs to the person: read the props once.
+  const isAdmin = $derived(canManageConnections(board.me));
+  const isPersonalOnly = $derived(!isAdmin && canConnectPersonalAgent(board.me));
+  const canConnect = $derived(isAdmin || isPersonalOnly);
   const start = untrack(() => ({ preset, intent, first: agents[0]?.id ?? '' }));
   let mode = $state<'new' | 'existing'>(start.preset ? 'existing' : 'new');
   let method = $state<'local' | 'mcp' | 'manual' | null>(start.intent ?? null);
+  let adapter = $state<AdapterKey | null>(null);
+  let mcpProfile = $state<'core' | 'task-worker' | 'project-collaborator' | 'full'>('project-collaborator');
+  const remoteMcpUrl = $derived(
+    mcpProfile === 'core'
+      ? `${location.origin}/mcp`
+      : `${location.origin}/mcp?profile=${mcpProfile}`,
+  );
   let createdAccount = $state<Account | null>(null);
   let pairing = $state<Pairing | null>(null);
   let manualDone = $state(false);
@@ -99,7 +115,7 @@
   const suggested = $derived(handleEdited ? handle : handleFrom(name));
   const handleOk = $derived(HANDLE_RE.test(suggested));
   const canSubmit = $derived(
-    !busy && method !== null && canManageConnections(board.me) &&
+    !busy && method !== null && canConnect &&
       (mode === 'existing' ? !!pick : name.trim() !== '' && handleOk) &&
       (!needsReachLists || reachLists.length > 0),
   );
@@ -116,16 +132,27 @@
       if (createdAccount) {
         account = createdAccount;
       } else if (mode === 'new') {
-        account = await post<Account>('/accounts', {
-          handle: suggested,
-          display_name: name.trim(),
-          kind: 'agent',
-          role: method === 'mcp' ? agentRole : 'guest',
-          wake: 'manual',
-          ...(isNewGuest
-            ? { initial_shares: { list_ids: reachLists, level: method === 'mcp' ? reachLevel : 'edit' } }
-            : {}),
-        });
+        if (isPersonalOnly) {
+          account = await post<Account>('/me/agents', {
+            handle: suggested,
+            display_name: name.trim(),
+            wake: method === 'manual' ? 'manual' : 'push',
+            ...(reachLists.length
+              ? { scope: { list_ids: reachLists, level: method === 'mcp' ? reachLevel : 'edit' } }
+              : {}),
+          });
+        } else {
+          account = await post<Account>('/accounts', {
+            handle: suggested,
+            display_name: name.trim(),
+            kind: 'agent',
+            role: method === 'mcp' ? agentRole : 'guest',
+            wake: 'manual',
+            ...(isNewGuest
+              ? { initial_shares: { list_ids: reachLists, level: method === 'mcp' ? reachLevel : 'edit' } }
+              : {}),
+          });
+        }
         // Keep the account after a later failure: retry must not create a duplicate.
         createdAccount = account;
         board.accounts[account.id] = account;
@@ -184,11 +211,12 @@
     <button class="icon" aria-label="Close" onclick={onclose}><Icon name="x" size={16} /></button>
   </div>
 
-  {#if !canManageConnections(board.me)}
-    <p role="status">An account manager must connect agents. Your access does not allow this.</p>
+  {#if !canConnect}
+    <p role="status">An account manager must connect agents, or workspace personal BYO agents must be enabled.</p>
   {:else if pairing}
     <PairingSetup
       initial={pairing}
+      initialAdapter={adapter}
       onnew={async () => {
         const next = await post<Pairing>('/agent-connections/pairings', {
           account_id: pairing!.connection.account_id, label: label.trim() || 'My computer', list_ids: reachLists,
@@ -208,11 +236,72 @@
   {:else if !made}
     <form class="ca-form" aria-label="Agent setup" onsubmit={submit}>
       <fieldset class="scopes" disabled={!!createdAccount || busy}>
-        <legend>How would you like to use your agent?</legend>
-        <label class="scope" class:on={method === 'local'}><input type="radio" bind:group={method} value="local" aria-label="Let Slate start my agent" /><span><b>Let Slate start my agent</b><br /><span class="muted">Connect an agent already installed on your computer.</span></span></label>
-        <label class="scope" class:on={method === 'mcp'}><input type="radio" bind:group={method} value="mcp" aria-label="Let my agent use Slate" /><span><b>Let my agent use Slate</b><br /><span class="muted">Add Slate to its app with an API token or MCP connector.</span></span></label>
-        <label class="scope" class:on={method === 'manual'}><input type="radio" bind:group={method} value="manual" aria-label="I will pass tasks to it myself" /><span><b>I will pass tasks to it myself</b><br /><span class="muted">Copy task briefs by hand. No token or local connection.</span></span></label>
+        <legend>Choose how your agent connects</legend>
+        <label class="scope" class:on={method === 'mcp'}>
+          <input type="radio" bind:group={method} value="mcp" aria-label="Let my agent use Slate" />
+          <span>
+            <b>Personal Assistant / Remote MCP (OAuth 2.1)</b><br />
+            <span class="muted">For cloud assistants &amp; interactive IDEs. Connect via OAuth 2.1 at <code>/mcp</code> or create a scoped API token.</span>
+          </span>
+        </label>
+        <label class="scope" class:on={method === 'local'}>
+          <input type="radio" bind:group={method} value="local" aria-label="Let Slate start my agent" />
+          <span>
+            <b>Autonomous Background Runner (<code>slate-connect</code>)</b><br />
+            <span class="muted">Pair Hermes, Claude Code, Codex, or a custom runner on your computer so Slate can dispatch tasks, chat, and docs.</span>
+          </span>
+        </label>
+        <label class="scope" class:on={method === 'manual'}>
+          <input type="radio" bind:group={method} value="manual" aria-label="I will pass tasks to it myself" />
+          <span>
+            <b>Manual brief handoff</b><br />
+            <span class="muted">Copy task briefs by hand. No token or local connection.</span>
+          </span>
+        </label>
       </fieldset>
+      {#if method === 'mcp'}
+        <section class="oauth-card" aria-label="Remote MCP OAuth 2.1">
+          <div class="oauth-head">
+            <b>Remote MCP endpoint (OAuth 2.1 PKCE)</b>
+            <select aria-label="MCP tool profile" bind:value={mcpProfile}>
+              <option value="core">core (5 tools)</option>
+              <option value="task-worker">task-worker</option>
+              <option value="project-collaborator">project-collaborator</option>
+              <option value="full">full (all tools)</option>
+            </select>
+          </div>
+          <p class="muted small">
+            Paste this URL into an OAuth-capable assistant or IDE. Slate prompts you to approve exact project/list scope—no manual token required.
+          </p>
+          <div class="secret">
+            <code>{remoteMcpUrl}</code>
+            <button type="button" class="secondary" onclick={() => void copy(remoteMcpUrl, 'remote-mcp')}>
+              <Icon name={copied === 'remote-mcp' ? 'check' : 'copy'} size={14} />
+              {copied === 'remote-mcp' ? 'Copied' : 'Copy URL'}
+            </button>
+          </div>
+          <p class="muted small">Or create a scoped bearer token below for scripts and static MCP configs:</p>
+        </section>
+      {/if}
+      {#if method === 'local'}
+        <fieldset class="scopes" disabled={busy}>
+          <legend>Runtime adapter <small class="muted">(optional — you can also pick in the terminal)</small></legend>
+          <div class="adapter-pick" role="group" aria-label="Runtime adapter">
+            {#each ADAPTER_OPTIONS as opt (opt.key)}
+              <button
+                type="button"
+                class="adapter-chip"
+                class:on={adapter === opt.key}
+                aria-pressed={adapter === opt.key}
+                onclick={() => (adapter = adapter === opt.key ? null : opt.key)}
+              >
+                <b>{opt.label}</b>
+                <span class="muted">{opt.summary}</span>
+              </button>
+            {/each}
+          </div>
+        </fieldset>
+      {/if}
       {#if method}
       <fieldset class="scopes" disabled={!!createdAccount || busy}>
       {#if agents.length}
@@ -574,5 +663,65 @@
   .small {
     font-size: 12px;
     margin: 0;
+  }
+  .oauth-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--card);
+  }
+  .oauth-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .oauth-head select {
+    font: inherit;
+    font-size: 12px;
+    padding: 3px 8px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--panel);
+    color: var(--text);
+  }
+  .adapter-pick {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .adapter-chip {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    text-align: left;
+    padding: 7px 9px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--panel);
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+  .adapter-chip.on {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .adapter-chip b {
+    font-size: 13px;
+  }
+  .adapter-chip span {
+    font-size: 11px;
+  }
+  @media (max-width: 520px) {
+    .adapter-pick {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 </style>

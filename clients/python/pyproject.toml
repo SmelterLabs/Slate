@@ -1,19 +1,40 @@
-# The Slate runner and Python client as an installable tool, separate from the server:
-#   uv tool install "git+https://github.com/SmelterLabs/Slate#subdirectory=clients/python"
+# The Slate runner, pairing CLI, and Python client as a PyPI-ready tool, separate from the server:
+#   uv tool install slate-connect
+#   pipx install slate-connect
+#   slate-connect connect --url https://slate.example.com --adapter claude-code
 #   slate-runner --config runner.toml
 # Its version follows RUNNER_PROTOCOL (slate_runner.py): 0.<protocol>.<patch>. Install the
 # release that matches your server; an older runner is refused with a 426 telling it to update.
 [project]
-name = "slate-runner"
+name = "slate-connect"
 dynamic = ["version"]
-description = "Run AI agents' Slate tasks: watch the board, start the agent, report back"
+description = "Connect AI agents to Slate: pair local runtimes, run background tasks, and install user services"
 readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "Smelter Labs" }]
 requires-python = ">=3.11"
+keywords = ["slate", "ai", "agents", "runner", "mcp", "tasks"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
 dependencies = ["httpx>=0.27"]
 
+[project.urls]
+Homepage = "https://github.com/SmelterLabs/Slate"
+Repository = "https://github.com/SmelterLabs/Slate"
+Documentation = "https://github.com/SmelterLabs/Slate/blob/main/docs/connect-your-agent.md"
+Issues = "https://github.com/SmelterLabs/Slate/issues"
+
 [project.scripts]
-slate-runner = "slate_runner:main"
 slate-connect = "slate_connect:main"
+slate-runner = "slate_runner:main"
 slate-runner-assets = "slate_runner_assets.__main__:main"
 
 [build-system]

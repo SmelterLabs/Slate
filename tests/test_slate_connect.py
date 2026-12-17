@@ -779,3 +779,71 @@ def test_real_custom_probe_and_ready_heartbeat(connect, tmp_path, client, alex, 
     assert row["state"] == "ready"
     assert row["verified_at"] == proof["verified_at"]
     connect.check_private(directory / "probe-receipt.json")
+
+
+@pytest.mark.parametrize("adapter,cwd_var", [("claude-code", "CLAUDE_CWD"), ("codex", "CODEX_CWD")])
+def test_claude_code_and_codex_adapter_capabilities_and_env(
+    connect, tmp_path, monkeypatch, adapter, cwd_var
+):
+    fake_asset = tmp_path / f"{adapter}.py"
+    fake_asset.write_text("# stub\n", encoding="utf-8")
+    monkeypatch.setattr(connect, "_asset", lambda name: fake_asset)
+    monkeypatch.setattr(connect.shutil, "which", lambda exe: str(fake_asset))
+
+    config = options(tmp_path) | {"adapter": adapter, "command": None}
+    assert connect._work_kinds(config) == ["task", "chat", "doc"]
+    caps = connect._capabilities(config)
+    assert set(caps) == {"task", "chat", "doc", "probe", "stop_verify"}
+    env = connect._environment(config, tmp_path)
+    assert env["SLATE_WORK_KINDS"] == "task,chat,doc"
+    assert env[cwd_var] == str(tmp_path)
+    assert "HERMES_PROFILE" not in env
+
+
+@pytest.mark.parametrize(
+    "plat,manager,expected_fragment",
+    [
+        ("linux", "systemd-user", "[Service]"),
+        ("macos", "launchd", "com.smelterlabs.slate-connect.robot"),
+        ("windows", "task-scheduler", "SlateConnect-robot"),
+    ],
+)
+def test_install_service_dry_run_generates_native_specs(
+    connect, tmp_path, plat, manager, expected_fragment
+):
+    with httpx.Client(transport=httpx.MockTransport(fake_server)) as client:
+        connect.connect_local(client=client, **options(tmp_path))
+    directory = tmp_path / "connections/robot"
+    spec = connect.install_service(
+        directory,
+        root=tmp_path / "connections",
+        platform=plat,
+        dry_run=True,
+    )
+    assert spec["platform"] == plat
+    assert spec["manager"] == manager
+    assert spec["dry_run"] is True
+    assert spec["installed"] is False
+    assert expected_fragment in json.dumps(spec)
+    assert "LOCAL-TEST-SECRET" not in json.dumps(spec)
+
+
+def test_install_service_cli_dry_run(connect, tmp_path, capsys):
+    with httpx.Client(transport=httpx.MockTransport(fake_server)) as client:
+        connect.connect_local(client=client, **options(tmp_path))
+    rc = connect.main(
+        [
+            "--root",
+            str(tmp_path / "connections"),
+            "install-service",
+            "robot",
+            "--platform",
+            "linux",
+            "--dry-run",
+        ]
+    )
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["manager"] == "systemd-user"
+    assert "ExecStart=" in out["content"]
+

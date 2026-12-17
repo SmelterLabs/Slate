@@ -22,7 +22,12 @@ def _load(rel: str):
     return module
 
 
-ADAPTERS = [_load("hermes/run_task.py"), _load("runner-example/run_task.py")]
+ADAPTERS = [
+    _load("hermes/run_task.py"),
+    _load("claude-code/run_task.py"),
+    _load("codex/run_task.py"),
+    _load("runner-example/run_task.py"),
+]
 
 THREE_ASKS = (
     "Draft.\nSLATE: ask other-agent: Earlier?\n\n"
@@ -37,12 +42,14 @@ QUESTIONS = [
 
 
 def test_multiple_questions_cross_both_adapters_and_the_earlier_reply_path():
-    hermes, example = ADAPTERS
+    hermes, claude, codex, example = ADAPTERS
     kept = "Draft.\nSLATE: ask other-agent: Earlier?"
     assert brief.closing_line(THREE_ASKS).body == kept
     assert brief.closing_line(THREE_ASKS).questions == QUESTIONS
     for result in (
         hermes.result(THREE_ASKS, [], "session"),
+        claude.task_result(THREE_ASKS),
+        codex.task_result(THREE_ASKS),
         example.result("completed", None, THREE_ASKS, "https://example.com"),
     ):
         assert result["questions"] == QUESTIONS

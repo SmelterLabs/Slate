@@ -1,8 +1,13 @@
 import { api, ApiError, get } from './api';
-import type { AgentConnection } from './connections';
+import type { AgentConnection, ConnectionSummary } from './connections';
 import type { SlateEvent } from './types';
 
-export interface ConnectionData { rows: AgentConnection[]; loaded: boolean; error: string | null }
+export interface ConnectionData {
+  rows: AgentConnection[];
+  summary?: ConnectionSummary | null;
+  loaded: boolean;
+  error: string | null;
+}
 
 /** Initial fetch + the board's existing SSE stream. No network timer. */
 class Connections {
@@ -27,14 +32,14 @@ class Connections {
     const scope = this.#scope;
     const generation = (this.#generation.get(id) ?? 0) + 1;
     this.#generation.set(id, generation);
-    this.byAccount[id] ??= { rows: [], loaded: false, error: null };
+    this.byAccount[id] ??= { rows: [], summary: null, loaded: false, error: null };
     const current = () => scope === this.#scope && generation === this.#generation.get(id);
     try {
-      const result = await get<{ connections: AgentConnection[] }>(`/agent-connections?account_id=${encodeURIComponent(id)}`);
-      if (current()) this.byAccount[id] = { rows: result.connections, loaded: true, error: null };
+      const result = await get<{ connections: AgentConnection[]; summary?: ConnectionSummary | null }>(`/agent-connections?account_id=${encodeURIComponent(id)}`);
+      if (current()) this.byAccount[id] = { rows: result.connections, summary: result.summary ?? null, loaded: true, error: null };
     } catch (err) {
       if (!current()) return;
-      this.byAccount[id] = { rows: [], loaded: true, error: err instanceof ApiError && [403, 404].includes(err.status)
+      this.byAccount[id] = { rows: [], summary: null, loaded: true, error: err instanceof ApiError && [403, 404].includes(err.status)
         ? 'Connection details are not available with your access.'
         : 'Could not check the connection. Try again; its status is unknown.' };
     }

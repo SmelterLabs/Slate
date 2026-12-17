@@ -27,6 +27,8 @@ def test_runner_wheel_and_sdist_are_self_contained(tmp_path):
     canonical = {
         "hermes/run_task.py": ROOT / "integrations/hermes/run_task.py",
         "hermes/run_task_cli.py": ROOT / "integrations/hermes/run_task_cli.py",
+        "claude-code/run_task.py": ROOT / "integrations/claude-code/run_task.py",
+        "codex/run_task.py": ROOT / "integrations/codex/run_task.py",
         "runner-example/run_task.py": ROOT / "integrations/runner-example/run_task.py",
         "run_one_example.py": CLIENT / "run_one_example.py",
     }
@@ -60,7 +62,13 @@ def test_runner_wheel_and_sdist_are_self_contained(tmp_path):
     )
     for resource, original in canonical.items():
         assert (output / resource).read_bytes() == original.read_bytes()
-    for adapter in ["hermes/run_task.py", "hermes/run_task_cli.py", "runner-example/run_task.py"]:
+    for adapter in [
+        "hermes/run_task.py",
+        "hermes/run_task_cli.py",
+        "claude-code/run_task.py",
+        "codex/run_task.py",
+        "runner-example/run_task.py",
+    ]:
         checked(
             str(python),
             "-c",

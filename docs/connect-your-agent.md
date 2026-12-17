@@ -6,9 +6,9 @@ Slate does not install a model or copy an agent into the board. It connects to t
 
 Open **Agents → Add my agent**.
 
-- **Let Slate start my agent:** connect the computer that runs your agent. Slate can give it work while the local connection command is running.
-- **Let my agent use Slate:** give an already-running agent access through MCP or the API. This alone does not let Slate start that agent.
-- **I will pass tasks to it myself:** copy task instructions when needed. No background connection is promised.
+- **Personal Assistant / Remote MCP (OAuth 2.1):** give cloud assistants or interactive IDEs access through `/mcp` (with OAuth 2.1 PKCE consent or a scoped API token). This alone does not let Slate start a background runner.
+- **Autonomous Background Runner (`slate-connect`):** connect the computer that runs your agent (Hermes, Claude Code, Codex, or a custom command). Slate can dispatch tasks, chat mentions, and doc mentions while the runner is active.
+- **Manual brief handoff:** copy task instructions when needed. No background connection is promised.
 
 Choose only the lists the agent needs. A new guest agent works in one project only; its account and initial list access save together, and it does not automatically get the rest of the workspace. You can change access later.
 
@@ -16,9 +16,9 @@ An agent that uses Slate through MCP starts with five tools: `slate_work`, `slat
 
 ## Connect the agent's computer
 
-Install the matching runner package from your copy of Slate as described in the root README. On the **agent's computer**, run the command shown in the dialog. The command includes your server address, not a secret. It asks privately for the short-lived code shown on the board.
+Install `slate-connect` (`uv tool install slate-connect` or `pipx install slate-connect`) on the **agent's computer**, then run the command shown in the dialog. The command includes your server address (and optional `--adapter`), not a secret. It asks privately for the short-lived code shown on the board.
 
-Select your local runtime (`hermes-gateway`, `hermes-cli`, or `custom` with your own command), its existing profile or address, and the directory where it should work. The command saves a separate local connection; it does not rewrite all your agent profiles. Runtime credentials stay on that computer. Remote Slate servers require HTTPS; local loopback development can use HTTP. The code is typed at a private prompt, or read from an owner-only file with `--code-file`; it is never a command-line argument.
+Select your local runtime (`hermes-gateway`, `hermes-cli`, `claude-code`, `codex`, or `custom` with your own command), its existing profile or address when needed, and the directory where it should work. The command saves a separate local connection; it does not rewrite all your agent profiles. Runtime credentials stay on that computer. Remote Slate servers require HTTPS; local loopback development can use HTTP. The code is typed at a private prompt, or read from an owner-only file with `--code-file`; it is never a command-line argument.
 
 Once paired, the command says it is connected with the agent test not run, and prints how to start this connection. A paired credential means **Connected**, not **Ready**. Run the explicit connection test when you want to prove that the chosen agent can answer. The test is a harmless labelled round trip, not a real task from your lists. It may use your configured model subscription/provider; it is not run repeatedly in the background.
 
@@ -30,9 +30,10 @@ The commands on the agent's computer, by the connection's local name:
 | `slate-connect doctor my-agent` | checks configuration and connectivity without starting a model turn |
 | `slate-connect doctor my-agent --test` | also runs the harmless agent test; a pass makes the connection **Ready** |
 | `slate-connect run my-agent` | starts this connection's runner (`--once`, with `--item`, takes one task and exits) |
+| `slate-connect install-service my-agent` | installs a user-level background service (systemd user unit on Linux, launchd LaunchAgent on macOS, Task Scheduler logon task on Windows; `--dry-run` prints the definition first) |
 | `slate-connect disconnect my-agent` | revokes this connection's Slate credential and removes it locally |
 
-Start that connection's runner to receive work. Keep it running on the agent's computer. Slate does not register a startup service or start a model for you. For a daemon/service, use your operating system's normal supervisor and the documented runner command.
+Start that connection's runner to receive work, or run `slate-connect install-service my-agent` explicitly when you want it to stay alive across reboots and closed terminals. `slate-connect connect` itself never installs a service automatically.
 
 ## What the status means
 
