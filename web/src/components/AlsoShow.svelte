@@ -29,7 +29,7 @@
   }
 </script>
 
-{#if options.length && setting.sections.length > 0}
+{#if options.length}
   <div class="also-show" role="group" aria-label="Also show">
     <span class="label">Show cards from</span>
     {#if own}

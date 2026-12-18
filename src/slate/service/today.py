@@ -4,8 +4,10 @@ This module owns the three predicates that decide whether an open card belongs o
 plate right now, shared by Today, the daily digest, due alerts, agent work eligibility, project
 next-step selection, and item views:
 
-- **later**: open, and either `start_at` is in the future, or it has no `start_at` and `due_at`
-  is more than the viewer's `lead_days` away (account pref; default 14; 0 turns the rule off).
+- **later**: open, and either `start_at` is after today in the viewer's timezone, or it has no
+  `start_at` and `due_at` is more than the viewer's `lead_days` away (account pref; default 14;
+  0 turns the rule off). A `start_at` later today keeps the card on today's board and plate
+  while `service/work.py` still holds agent pickup until the exact `start_at` instant.
 - **parked**: `parked_until` is set (waiting on an outside party until that workspace date).
 - **stale**: open, not later, not parked, and `due_at` is more than 14 days overdue.
 
@@ -25,6 +27,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
@@ -76,14 +79,20 @@ def is_parked(item: Any) -> bool:
 
 
 def is_later(
-    item: Any, *, now: datetime, lead_days: int = DEFAULT_LEAD_DAYS, is_open: bool = True
+    item: Any,
+    *,
+    now: datetime,
+    lead_days: int = DEFAULT_LEAD_DAYS,
+    is_open: bool = True,
+    tz: ZoneInfo | None = None,
 ) -> bool:
     """Whether the card is far enough out to stay in Later."""
     if not is_open:
         return False
     start_at = getattr(item, "start_at", None)
     if start_at is not None:
-        return start_at > now
+        _, end = local_day_bounds(now, tz)
+        return start_at >= end
     due_at = getattr(item, "due_at", None)
     if lead_days > 0 and due_at is not None:
         return due_at > now + timedelta(days=lead_days)
@@ -91,10 +100,15 @@ def is_later(
 
 
 def is_stale(
-    item: Any, *, now: datetime, lead_days: int = DEFAULT_LEAD_DAYS, is_open: bool = True
+    item: Any,
+    *,
+    now: datetime,
+    lead_days: int = DEFAULT_LEAD_DAYS,
+    is_open: bool = True,
+    tz: ZoneInfo | None = None,
 ) -> bool:
     """Whether the card is open, not later, not parked, and more than 14 days overdue."""
-    if not is_open or is_parked(item) or is_later(item, now=now, lead_days=lead_days):
+    if not is_open or is_parked(item) or is_later(item, now=now, lead_days=lead_days, tz=tz):
         return False
     due_at = getattr(item, "due_at", None)
     return due_at is not None and (now - due_at) > timedelta(days=STALE_DAYS)
@@ -162,7 +176,7 @@ def today(
     )
     groups: dict[str, list[Any]] = {"overdue": [], "today": [], "waiting": []}
     for item in rows if keys_only else (r[0] for r in rows):
-        if is_later(item, now=now, lead_days=lead_days):
+        if is_later(item, now=now, lead_days=lead_days, tz=tz):
             continue
         if item.due_at is not None and (
             item.due_at < start if item.due_date_only else item.due_at < now
@@ -195,7 +209,7 @@ def today(
     groups["asked"] = [
         item
         for item in (asked if keys_only else (r[0] for r in asked))
-        if not is_later(item, now=now, lead_days=lead_days)
+        if not is_later(item, now=now, lead_days=lead_days, tz=tz)
     ]
     return {"now": now, "day_ends_at": end, **groups}
 
@@ -203,10 +217,13 @@ def today(
 def sweep(session: Session, account_id: str, *, now: datetime | None = None) -> list[Item]:
     """The caller's stale cards (open, assigned, not later, not parked, >14 days overdue),
     oldest `due_at` first."""
+    from slate.service import accounts as accounts_svc
     from slate.service.lists import WORK_LIST
 
     now = now or utcnow()
-    lead_days = lead_days_for(session.get(Account, account_id))
+    acct = session.get(Account, account_id)
+    lead_days = lead_days_for(acct)
+    tz = accounts_svc.timezone_of(acct)
     cutoff = now - timedelta(days=STALE_DAYS)
     rows = session.scalars(
         select(Item)
@@ -227,4 +244,4 @@ def sweep(session: Session, account_id: str, *, now: datetime | None = None) -> 
         )
         .order_by(Item.due_at.asc(), Item.id.asc())
     ).all()
-    return [item for item in rows if is_stale(item, now=now, lead_days=lead_days)]
+    return [item for item in rows if is_stale(item, now=now, lead_days=lead_days, tz=tz)]

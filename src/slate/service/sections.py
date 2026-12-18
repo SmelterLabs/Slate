@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from contextlib import nullcontext
 from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import or_, select, true
 from sqlalchemy.orm import Session
@@ -75,6 +76,7 @@ def next_step_for(
     *,
     now: datetime | None = None,
     lead_days: int = today_svc.DEFAULT_LEAD_DAYS,
+    tz: ZoneInfo | None = None,
 ) -> dict[str, dict[str, Any] | None]:
     """Compute each project section's `next_step`: among its open, non-later, non-parked,
     unblocked cards (not in a reference list) with an assignee and a `due_at`, the one with the
@@ -136,7 +138,7 @@ def next_step_for(
 
     best: dict[str, Item] = {}
     for sid, item in rows:
-        if today_svc.is_later(item, now=now, lead_days=lead_days):
+        if today_svc.is_later(item, now=now, lead_days=lead_days, tz=tz):
             continue
         cur = best.get(sid)
         if cur is None or _key(item) < _key(cur):
@@ -169,10 +171,11 @@ def section_views(
     *,
     now: datetime | None = None,
     lead_days: int = today_svc.DEFAULT_LEAD_DAYS,
+    tz: ZoneInfo | None = None,
 ) -> list[dict[str, Any]]:
     """Sections as dicts carrying `project` and computed `next_step`."""
     project_ids = [s.id for s in secs if s.project]
-    steps = next_step_for(session, project_ids, now=now, lead_days=lead_days)
+    steps = next_step_for(session, project_ids, now=now, lead_days=lead_days, tz=tz)
     return [
         {
             "id": s.id,
@@ -196,6 +199,7 @@ def list_projects(
     *,
     now: datetime | None = None,
     lead_days: int = today_svc.DEFAULT_LEAD_DAYS,
+    tz: ZoneInfo | None = None,
 ) -> list[dict[str, Any]]:
     """Every active project section with its `next_step`, the ones with none first."""
     secs = list(
@@ -205,7 +209,7 @@ def list_projects(
             .order_by(Section.position, Section.name)
         )
     )
-    views = section_views(session, secs, now=now, lead_days=lead_days)
+    views = section_views(session, secs, now=now, lead_days=lead_days, tz=tz)
     views.sort(key=lambda v: (v["next_step"] is not None, v["position"], v["name"]))
     return views
 

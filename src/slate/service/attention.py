@@ -139,10 +139,12 @@ def quiet_until(account: Account, at: datetime) -> datetime | None:
 def open_questions(session: Session, account_id: str, now: datetime) -> list[dict[str, Any]]:
     """Open task and document questions visible to the recipient, oldest first."""
     from slate.models import Doc, DocComment, List, Section, Status, StatusKind
-    from slate.service import today
+    from slate.service import accounts, today
     from slate.service.lists import WORK_LIST
 
-    lead_days = today.lead_days_for(session.get(Account, account_id))
+    acct = session.get(Account, account_id)
+    lead_days = today.lead_days_for(acct)
+    tz = accounts.timezone_of(acct)
     tasks = session.execute(
         select(Comment, Item)
         .join(Item, Item.id == Comment.item_id)
@@ -171,7 +173,11 @@ def open_questions(session: Session, account_id: str, now: datetime) -> list[dic
         )
     )
     ordered = sorted(
-        [(ask, obj) for ask, obj in tasks if not today.is_later(obj, now=now, lead_days=lead_days)]
+        [
+            (ask, obj)
+            for ask, obj in tasks
+            if not today.is_later(obj, now=now, lead_days=lead_days, tz=tz)
+        ]
         + list(docs),
         key=lambda row: (row[0].created_at, row[0].id),
     )

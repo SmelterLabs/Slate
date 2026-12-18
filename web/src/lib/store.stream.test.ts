@@ -277,14 +277,15 @@ describe('applying events', () => {
     expect(requests.filter((r) => r.path === '/items').length).toBe(requests.slice(0, asked).filter((r) => r.path === '/items').length);
   });
 
-  it('a Later card is asked about when its start time comes, not only at midnight', async () => {
+  it('a Later card is asked about when its due lead window opens, not only at midnight', async () => {
     // Pin away from Chicago midnight so the first 30 s tick cannot cross a day rollover.
     vi.setSystemTime(new Date('2026-10-23T18:00:00Z'));
     board.now = new Date('2026-10-23T18:00:00Z');
-    const start = new Date(Date.now() + 45_000).toISOString();
+    const due = new Date(Date.now() + 14 * 86_400_000 + 45_000).toISOString();
     board.items.I1.later = true;
-    board.items.I1.start_at = start;
-    routes.set('/items', () => [item({ later: false, start_at: start })]);
+    board.items.I1.start_at = null;
+    board.items.I1.due_at = due;
+    routes.set('/items', () => [item({ later: false, due_at: due })]);
     await vi.advanceTimersByTimeAsync(30_000);
     await settle();
     expect(board.items.I1.later).toBe(true);
