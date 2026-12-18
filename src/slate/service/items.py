@@ -317,6 +317,7 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
             for item_id, actor_id in rows:
                 stall_actors.setdefault(item_id, actor_id)
     from slate.models import WorkLease
+    from slate.service import accounts as accounts_svc
     from slate.service import today as today_svc
     from slate.service import work as work_svc
 
@@ -336,9 +337,9 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
     retries_by_id = work_svc.retry_info(session, items)
 
     caller = access.caller(session)
-    lead_days = today_svc.lead_days_for(
-        session.get(Account, caller.account_id) if caller is not None else None
-    )
+    acct = session.get(Account, caller.account_id) if caller is not None else None
+    lead_days = today_svc.lead_days_for(acct)
+    tz = accounts_svc.timezone_of(acct)
     now = utcnow()
     references = set(session.scalars(select(List.id).where(List.reference.is_(True))))
     out = []
@@ -366,7 +367,7 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
                 "parked_until": item.parked_until,
                 "parked_note": item.parked_note,
                 "later": item.list_id not in references
-                and today_svc.is_later(item, now=now, lead_days=lead_days, is_open=is_open),
+                and today_svc.is_later(item, now=now, lead_days=lead_days, is_open=is_open, tz=tz),
                 "completed_at": item.completed_at,
                 "waiting_on_account_id": item.waiting_on_account_id,
                 "acceptance_md": item.acceptance_md,

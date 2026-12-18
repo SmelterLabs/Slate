@@ -29,19 +29,15 @@ test('brings in cards by section, saves the switches and drags within the source
 
     await signedIn(page, `/#/list/${listId}`);
     const bar = page.getByRole('group', { name: 'Also show', exact: true });
-    await expect(bar).toHaveCount(0);
-    await page.getByRole('button', { name: 'Customize' }).click();
-    const czToggle = page.getByRole('group', { name: 'Cross-section cards', exact: true }).getByRole('button', { name: /^Also show lab/ });
+    await expect(bar).toBeVisible();
     const toggle = bar.getByRole('button', { name: /^Also show lab/ });
     const mine = page.locator(`.card[data-item="${assigned.id}"]`);
     const unassigned = page.locator(`.card[data-item="${other.id}"]`);
     const openColumn = page.locator(`.column[data-group="${open.id}"]`);
     const activeColumn = page.locator(`.column[data-group="${active.id}"]`);
 
-    await expect(czToggle).toHaveAccessibleName('Also show lab 1');
-    await czToggle.click();
-    await page.keyboard.press('Escape');
-    await expect(bar).toBeVisible();
+    await expect(toggle).toHaveAccessibleName('Also show lab 1');
+    await toggle.click();
     await expect(openColumn.locator(mine)).toBeVisible();
     await expect(unassigned).toHaveCount(0);
     await page.getByRole('button', { name: 'Everyone', exact: true }).click();
@@ -87,15 +83,15 @@ test("the list's own section is a pill: off shows only what is brought in, and f
     const brought = await api<Item>('POST', '/items', { list_id: source.id, title: 'Brought in card', assignees: ['alex'] });
     await signedIn(page, `/#/list/${listId}`);
     const bar = page.getByRole('group', { name: 'Also show', exact: true });
-    await expect(bar).toHaveCount(0);
+    await expect(bar).toBeVisible();
     const own = bar.getByRole('button', { name: /^Personal/ });
+    const other = bar.getByRole('button', { name: /^Own pill lab/ });
     const local = page.locator('.card', { hasText: 'Pay the water bill' });
 
-    await page.getByRole('button', { name: 'Customize' }).click();
-    await page.getByRole('group', { name: 'Cross-section cards', exact: true }).getByRole('button', { name: /^Own pill lab/ }).click();
-    await page.keyboard.press('Escape');
-    await expect(bar).toBeVisible();
+    // On to start with, and it cannot leave the board empty.
     await expect(own).toHaveAttribute('aria-pressed', 'true');
+    await expect(own).toHaveAttribute('aria-disabled', 'true');
+    await other.click();
     await expect(page.locator(`.card[data-item="${brought.id}"]`)).toBeVisible();
     await expect(local).toBeVisible();
 

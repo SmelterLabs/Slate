@@ -9,14 +9,19 @@ const section: Section = {
   created_at: '', archived_at: null, color: '#1684aa',
 };
 
-it('stays hidden when no other section is active and shows controls when a section is on', async () => {
+it('shows section toggles even when none are active and shows Mine / Everyone when a section is on', async () => {
   const target = document.createElement('div');
   const onchange = vi.fn();
   const options = [{ section, count: 3 }];
   const setting = { sections: [] as string[], everyone: false };
   const app = mount(AlsoShow, { target, props: { setting, options, onchange } });
   try {
-    expect(target.childElementCount).toBe(0);
+    const toggle = target.querySelector('button')!;
+    expect(toggle.textContent).toMatch(/Work\s+3/);
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+    expect(target.textContent).not.toContain('Everyone');
+    toggle.click();
+    expect(onchange).toHaveBeenCalledWith({ sections: ['S2'], everyone: false });
   } finally {
     await unmount(app);
   }
@@ -50,14 +55,21 @@ it('renders nothing without an eligible section', async () => {
   await unmount(app);
 });
 
-it('the page\'s own section is a pill when another section is active and hides the list\'s own cards', async () => {
+it('the page\'s own section is a pill that is on to start with and hides the list\'s own cards', async () => {
   const target = document.createElement('div');
   const onchange = vi.fn();
   const own = { section: { ...section, id: 'S1', name: 'Personal', color: '#7b68ee' }, list: 'Todo', count: 12 };
   const options = [{ section, count: 3 }];
   const off = mount(AlsoShow, { target, props: { setting: { sections: [], everyone: false }, options, own, onchange } });
   try {
-    expect(target.childElementCount).toBe(0);
+    const [mine, work] = target.querySelectorAll('button');
+    expect(mine.textContent).toMatch(/Personal · Todo\s+12/);
+    expect(mine.getAttribute('aria-pressed')).toBe('true');
+    // Nothing else is on, so hiding this list's cards would leave an empty board: it stays on.
+    expect(mine.getAttribute('aria-disabled')).toBe('true');
+    mine.click();
+    expect(onchange).not.toHaveBeenCalled();
+    expect(work.textContent).toMatch(/Work\s+3/);
   } finally {
     await unmount(off);
   }

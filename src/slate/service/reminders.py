@@ -329,7 +329,7 @@ def digest_for(
         )
         questions = attention.open_questions(session, account.id, now)
         stale = today_svc.sweep(session, account.id, now=now) if is_sweep_day else []
-        projects = sections_svc.list_projects(session, now=now, lead_days=lead_days)
+        projects = sections_svc.list_projects(session, now=now, lead_days=lead_days, tz=tz)
         # Agents today: what each agent runs by the end of the day (the plan's rule).
         _, day_end = local_day_bounds(now, tz)
         crews = agents_svc.plan(session, now=now, until=day_end)
@@ -341,7 +341,7 @@ def digest_for(
             i
             for i in day["overdue"]
             if (i in assigned or (i.created_by == account.id and i.id not in has_assignees))
-            and not today_svc.is_stale(i, now=now, lead_days=lead_days)
+            and not today_svc.is_stale(i, now=now, lead_days=lead_days, tz=tz)
         ],
         "today": [
             i

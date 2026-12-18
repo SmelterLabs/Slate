@@ -102,6 +102,76 @@ def test_later_by_start_date_and_lead_days_and_zero_pref(client, alex):
     assert by_start["id"] not in today_ids
 
 
+def test_same_day_start_at_stays_off_later_but_holds_agent_pickup(
+    client, alex, make_account, monkeypatch
+):
+    from slate.service import item_cache, items
+    from slate.service import today as today_svc
+    from slate.service import work as work_svc
+
+    _, lst = _make_section_and_list(client, alex)
+    _, agent_headers = make_account("my-agent", ("write",), kind="agent")
+    # Pin alex to America/Chicago so local day boundaries are deterministic: 00:30 CST.
+    client.put(
+        f"{API}/me/timezone", headers=alex, json={"timezone": "America/Chicago"}
+    ).raise_for_status()
+    now = datetime(2026, 12, 18, 6, 30, tzinfo=UTC)  # Fri Dec 18, 00:30 CST
+    later_today = datetime(2026, 12, 18, 15, 0, tzinfo=UTC).isoformat()  # Fri Dec 18, 09:00 CST
+    due_today = datetime(2026, 12, 18, 23, 0, tzinfo=UTC).isoformat()  # Fri Dec 18, 17:00 CST
+    tomorrow = datetime(2026, 12, 19, 6, 0, tzinfo=UTC).isoformat()  # Sat Dec 19, 00:00 CST
+    for mod in (item_cache, items, today_svc, work_svc):
+        monkeypatch.setattr(mod, "utcnow", lambda: now)
+
+    same_day = client.post(
+        f"{API}/items",
+        headers=alex,
+        json={
+            "list_id": lst["id"],
+            "title": "Starts at 9 AM today",
+            "assignees": ["my-agent"],
+            "start_at": later_today,
+            "due_at": due_today,
+        },
+    ).json()
+    next_day = client.post(
+        f"{API}/items",
+        headers=alex,
+        json={
+            "list_id": lst["id"],
+            "title": "Starts tomorrow",
+            "start_at": tomorrow,
+            "due_at": tomorrow,
+        },
+    ).json()
+
+    # A start time later today is NOT Later on the board or in /today (cold and cached reads).
+    assert same_day["later"] is False
+    assert next_day["later"] is True
+    for _ in range(2):
+        by_id = {
+            row["id"]: row
+            for row in client.get(
+                f"{API}/items", headers=alex, params={"list_id": lst["id"]}
+            ).json()
+        }
+        assert by_id[same_day["id"]]["later"] is False
+        assert by_id[next_day["id"]]["later"] is True
+
+    t = client.get(f"{API}/today", headers=alex, params={"scope": "all"}).json()
+    today_ids = {i["id"] for i in t["today"]}
+    assert same_day["id"] in today_ids
+    assert next_day["id"] not in today_ids
+
+    # Agent pickup is still gated on the exact start_at instant until 09:00 CST.
+    assert client.post(f"{API}/work/next", headers=agent_headers, json={}).json()["item"] is None
+
+    # In UTC+10 (already Dec 18 16:30), 2026-12-18T15:00Z is 2026-12-19 01:00 (tomorrow) -> Later.
+    client.put(
+        f"{API}/me/timezone", headers=alex, json={"timezone": "Australia/Brisbane"}
+    ).raise_for_status()
+    assert client.get(f"{API}/items/{same_day['id']}", headers=alex).json()["later"] is True
+
+
 def test_reference_list_uses_live_reference_for_later_and_sweep(client, alex):
     _, lst = _make_section_and_list(client, alex)
     now = utcnow()

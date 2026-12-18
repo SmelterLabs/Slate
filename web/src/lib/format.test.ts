@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ago, describeRrule, dueLabel, hiddenAsFinished, isOverdue } from './format';
+import { ago, describeRrule, dueLabel, hiddenAsFinished, isOverdue, laterTimeCame } from './format';
 import { describe as describeEvent } from './history';
 import { renderMarkdown } from './markdown';
 import { LIST, ev, item } from './fixtures';
@@ -45,6 +45,15 @@ describe('dates', () => {
       true,
     );
     expect(hiddenAsFinished(item(), NOW)).toBe(false);
+  });
+
+  it('laterTimeCame fires for same-day start_at, waits for tomorrow start_at, and fires when due_at enters lead window', () => {
+    // NOW is Thu 2026-10-22 15:00 Chicago (20:00Z).
+    expect(laterTimeCame({ later: true, start_at: '2026-10-22T23:00:00Z', due_at: null }, NOW, 14)).toBe(true);
+    expect(laterTimeCame({ later: true, start_at: '2026-10-23T14:00:00Z', due_at: null }, NOW, 14)).toBe(false);
+    expect(laterTimeCame({ later: false, start_at: '2026-10-22T23:00:00Z', due_at: null }, NOW, 14)).toBe(false);
+    expect(laterTimeCame({ later: true, start_at: null, due_at: '2026-11-05T19:00:00Z' }, NOW, 14)).toBe(true);
+    expect(laterTimeCame({ later: true, start_at: null, due_at: '2026-11-05T21:00:00Z' }, NOW, 14)).toBe(false);
   });
 });
 

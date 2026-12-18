@@ -332,17 +332,18 @@ def _finalize(
         e.is_open and (e.start_at is not None or e.due_at is not None) for e in entries
     )
     if has_dated_open:
-        from slate.service import access, today
+        from slate.service import access, accounts, today
 
         caller = access.caller(session)
-        lead_days = today.lead_days_for(
-            session.get(Account, caller.account_id) if caller is not None else None
-        )
+        acct = session.get(Account, caller.account_id) if caller is not None else None
+        lead_days = today.lead_days_for(acct)
+        tz = accounts.timezone_of(acct)
         now = utcnow()
         references = set(session.scalars(select(List.id).where(List.reference.is_(True))))
     else:
         today = None
         lead_days = 0
+        tz = None
         now = None
         references = set()
 
@@ -354,7 +355,7 @@ def _finalize(
             if (
                 entry.raw_later is not None
                 and entry.list_id not in references
-                and today.is_later(entry, now=now, lead_days=lead_days, is_open=True)
+                and today.is_later(entry, now=now, lead_days=lead_days, is_open=True, tz=tz)
             ):
                 out.append(entry.raw_later)
             else:
@@ -368,7 +369,7 @@ def _finalize(
             has_dated_open
             and entry.raw_later is not None
             and entry.list_id not in references
-            and today.is_later(entry, now=now, lead_days=lead_days, is_open=True)
+            and today.is_later(entry, now=now, lead_days=lead_days, is_open=True, tz=tz)
         )
         key = (wanted_key, later)
         proj = entry.projections.get(key)

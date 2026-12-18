@@ -279,7 +279,7 @@ the caller, oldest Ask first; an item can be in `asked` and in one of the three.
 
 Do not conflate the two meanings of stale. `GET /today/sweep` selects the viewer’s assigned
 open work more than 14 days overdue, oldest due first, with the same exclusions. `GET /items?stale=true`
-uses the push-count or inactivity rule in the table. A future start takes precedence for Later;
+uses the push-count or inactivity rule in the table. A start date after today (in the viewer’s timezone) takes precedence for Later — a start time later today keeps the card on today’s board and plate while still holding agent pickup until `start_at`;
 without a start, the viewer’s due lead is 14 days by default, 0 to disable it. This is **not**
 the recurrence creation lead. `GET /projects` computes a next step from eligible visible assigned
 cards with deadlines, skipping blocked work; earliest deadline wins, then priority and position.
