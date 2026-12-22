@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Schemes that run code or read local data when a link is opened: never a badge link, whatever
@@ -122,6 +122,14 @@ class Settings(BaseSettings):
     oidc_provider_name: str = ""
     oidc_scopes: str = "openid email profile"
 
+    @model_validator(mode="before")
+    @classmethod
+    def blank_timezone_is_unset(cls, data: dict[str, object]) -> dict[str, object]:
+        """A blank `SLATE_TIMEZONE` (Compose passes one when `.env` names none) is no choice."""
+        if isinstance(data.get("timezone"), str) and not str(data["timezone"]).strip():
+            data = {k: v for k, v in data.items() if k != "timezone"}
+        return data
+
     @field_validator("sqlite_synchronous")
     @classmethod
     def valid_sqlite_synchronous(cls, value: str) -> str:
@@ -154,7 +162,7 @@ class Settings(BaseSettings):
 
     @property
     def timezone_explicit(self) -> bool:
-        """True when SLATE_TIMEZONE was explicitly configured (env/.env), not the default UTC."""
+        """True when the server names a zone in SLATE_TIMEZONE (env or .env); blank is unset."""
         return "timezone" in self.model_fields_set
 
     @property

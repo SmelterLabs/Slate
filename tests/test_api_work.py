@@ -205,10 +205,10 @@ def test_run_at_rule():
     assert dates.run_at(summer, True) == datetime(2026, 7, 1, 11, 0, tzinfo=UTC)  # 06:00 CDT
     timed = dates.parse_when("2026-11-03T09:30:00-06:00")
     assert dates.run_at(timed, False) == timed
-    # Between 06:00 and 17:00 Chicago, today's 17:00 is the one early date-only due instant.
-    assert dates.early_date_only_due(datetime(2026, 11, 3, 15, 0, tzinfo=UTC)) == day_due
-    assert dates.early_date_only_due(datetime(2026, 11, 3, 11, 59, tzinfo=UTC)) is None
-    assert dates.early_date_only_due(datetime(2026, 11, 3, 23, 0, tzinfo=UTC)) is None
+    # A date-only due date opens once 06:00 Chicago has come on its day, and not before.
+    assert day_due < dates.date_only_run_cutoff(datetime(2026, 11, 3, 15, 0, tzinfo=UTC))
+    assert day_due >= dates.date_only_run_cutoff(datetime(2026, 11, 3, 11, 59, tzinfo=UTC))
+    assert day_due < dates.date_only_run_cutoff(datetime(2026, 11, 3, 23, 0, tzinfo=UTC))
 
 
 # --- Run the task that was pressed (gap B) -------------------------------------------------

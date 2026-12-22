@@ -22,6 +22,9 @@
   let loaded = $state(false);
   let saving = $state(false);
   let timezone = $state('UTC');
+  // The zone as the server last gave it: only a zone the person changed is sent, so saving a
+  // clock time does not pin the server's SLATE_TIMEZONE as this workspace's own choice.
+  let savedTimezone = 'UTC';
   let timezoneFromEnv = $state(false);
   let defaultDue = $state('17:00');
   let agentStart = $state('06:00');
@@ -33,7 +36,7 @@
   async function load() {
     try {
       const res = await get<ScheduleState>('/settings/schedule');
-      timezone = res.timezone;
+      timezone = savedTimezone = res.timezone;
       timezoneFromEnv = res.timezone_from_env;
       defaultDue = res.default_due_time;
       agentStart = res.agent_start_time;
@@ -56,12 +59,13 @@
     e.preventDefault();
     saving = true;
     try {
+      const zone = timezone.trim();
       const res = await put<ScheduleState>('/settings/schedule', {
-        timezone: timezone.trim() || null,
+        ...(zone === savedTimezone ? {} : { timezone: zone || null }),
         default_due_time: defaultDue || null,
         agent_start_time: agentStart || null,
       });
-      timezone = res.timezone;
+      timezone = savedTimezone = res.timezone;
       timezoneFromEnv = res.timezone_from_env;
       defaultDue = res.default_due_time;
       agentStart = res.agent_start_time;
@@ -109,7 +113,7 @@
           {/each}
         </datalist>
         {#if timezoneFromEnv}
-          <span class="muted small">Default from server <code>SLATE_TIMEZONE</code>; saving here overrides it for this workspace.</span>
+          <span class="muted small">Set by the server's <code>SLATE_TIMEZONE</code>. Choosing another zone here overrides it for this workspace.</span>
         {/if}
       </div>
 
@@ -122,7 +126,7 @@
             compact
             onchange={(hhmm) => (defaultDue = hhmm || '17:00')}
           />
-          <span class="muted small">Clock time given to a date entered without a time (default 17:00).</span>
+          <span class="muted small">Clock time given to a date entered without a time (default 17:00). Tasks already dated keep their day.</span>
         </div>
 
         <div class="ws-field">

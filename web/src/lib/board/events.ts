@@ -126,6 +126,7 @@ export const EVENT_TYPES = [
   'item.unlinked',
   'item.blocked',
   'item.unblocked',
+  'item.due_realigned',
   'tag.deleted',
   'favorite.added',
   'favorite.moved',
@@ -178,4 +179,8 @@ export const EVENT_TYPES = [
   'doc.pinned_to_top',
   'doc.unpinned_from_top',
   'doc.mentioned',
+  'calendar_feed.created',
+  'calendar_feed.revoked',
+  'template.created',
+  'template.deleted',
 ];

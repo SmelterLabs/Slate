@@ -217,6 +217,9 @@ export function applyEvent(data: BoardData, ev: SlateEvent): Effects {
       fx.today = false;
       if (it) it.blocked = ev.type === 'item.blocked';
       break;
+    case 'item.due_realigned': // the same day at the workspace's new zone or default due time
+      if (it && typeof ev.after === 'string') it.due_at = ev.after;
+      break;
     case 'item.assigned': // payload has handles only; avatars need names and kinds
     case 'item.split': // the parent's subtask count
       fx.refetch.push(id);

@@ -46,9 +46,12 @@ Start with a local source checkout
    (or another cryptographically secure generator of 32 random bytes). Put the result in
    `.env` as `SLATE_SECRET_KEY`. Never commit or share this file. Keep the key stable;
    changing it invalidates stored AI credentials, automation signing secrets and Web Push keys. Back it up with your data.
-3. Choose `SLATE_TIMEZONE` (an IANA name such as `America/New_York`, default `UTC`) and
-   optionally `SLATE_PORT` in `.env`. Slate's board and newly created recurrence rules use
-   that workspace timezone. Existing recurrence rules keep their own saved zone.
+3. Optionally set `SLATE_PORT` and `SLATE_TIMEZONE` (an IANA name such as
+   `America/New_York`) in `.env`. Leave `SLATE_TIMEZONE` out and the zone you choose in
+   first-run setup becomes the workspace timezone; set it and the server's value is kept.
+   Either way it can be changed later in Settings → General. Slate's board and newly created
+   recurrence rules use the workspace timezone. Existing recurrence rules keep their own saved
+   zone.
 4. Choose **one** path. To use the prebuilt Linux amd64 image, set `SLATE_IMAGE_TAG` in
    `.env` to `latest` (stable, the default), a published release tag or `main`, then run:
 
@@ -144,7 +147,7 @@ uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python /path/to/dist/server/slate-*.whl
 . .venv/bin/activate
 export SLATE_DATABASE_PATH="$PWD/data/slate.db"
-export SLATE_TIMEZONE="America/New_York"   # any IANA name; the default is UTC
+export SLATE_TIMEZONE="America/New_York"   # optional; unset, first-run setup chooses the zone
 export SLATE_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
 # Persist that key securely before restarting; do not generate a new one every startup.
 slate migrate

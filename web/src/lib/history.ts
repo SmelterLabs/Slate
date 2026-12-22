@@ -218,6 +218,8 @@ export function verb(ev: SlateEvent, ctx: HistoryContext): string {
         ? `freed this: it no longer depends on ${list(names)}`
         : 'freed this: it no longer depends on an open task';
     }
+    case 'item.due_realigned':
+      return 'changed the workspace schedule; this keeps its due day';
     case 'item.reported': {
       // An agent's report; the note itself arrives as the comment beside it.
       const r = obj(ev.after) as { state?: string; progress?: unknown; finished?: boolean };
@@ -392,6 +394,7 @@ const EVENT_TYPE_LABELS: Record<string, string> = {
   'item.unlinked': 'removed task links',
   'item.blocked': 'blocked tasks',
   'item.unblocked': 'unblocked tasks',
+  'item.due_realigned': 'due dates kept on their day',
   'item.attachment_added': 'file attachments',
   'item.attachment_removed': 'removed attachments',
   'item.reminder_set': 'reminders set',

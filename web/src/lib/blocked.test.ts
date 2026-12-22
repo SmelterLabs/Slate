@@ -29,6 +29,16 @@ describe('blocked', () => {
     expect(d.items.I1.blocked).toBe(true);
   });
 
+  it('item.due_realigned moves the due instant with no refetch', () => {
+    const d: BoardData = {
+      items: { I1: item({ id: 'I1', due_at: '2027-01-11T17:00:00Z', due_date_only: true }) },
+    } as unknown as BoardData;
+    const moved = ev({ type: 'item.due_realigned', field: 'due_at', after: '2027-01-11T08:00:00Z' });
+    expect(applyEvent(d, moved).refetch).toEqual([]);
+    expect(d.items.I1.due_at).toBe('2027-01-11T08:00:00Z');
+    expect(verb(moved, { name: () => 'Alex', status: () => undefined })).toBe('changed the workspace schedule; this keeps its due day');
+  });
+
   it('history says what holds it up and what freed it', () => {
     const ctx: HistoryContext = { name: (id) => id, status: (s) => s, title: (id) => ({ x: 'Design' })[id] };
     expect(verb(ev({ type: 'item.blocked', after: { blocked_by: ['x'] } }), ctx)).toBe(

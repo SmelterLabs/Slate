@@ -194,6 +194,9 @@ EVENT_DOCS: dict[str, str] = {
     "item.unblocked": "The last open task an item waited on was done, cancelled, archived or "
     "unlinked: the item is free to start. `after.cleared_by` = the blockers this change "
     "closed or unlinked. Agents: treat it as new work becoming available.",
+    "item.due_realigned": "The workspace timezone or default due time changed, so a date-only "
+    "due date was moved to the same calendar day at the new time (`field` = due_at). Not an "
+    "edit of the due date: the day is unchanged.",
     "item.attachment_added": "A file was attached.",
     "item.attachment_removed": "An attachment was removed.",
     "item.reminder_set": "A reminder was set on an item.",

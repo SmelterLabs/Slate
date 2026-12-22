@@ -172,7 +172,7 @@ _MONTHS = {
             ("jun", "june"),
             ("jul", "july"),
             ("aug", "august"),
-            ("sep", "september"),
+            ("sep", "sept", "september"),
             ("oct", "october"),
             ("nov", "november"),
             ("dec", "december"),

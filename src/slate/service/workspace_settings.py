@@ -4,16 +4,23 @@ Stored in `workspace_settings` under `workspace.schedule`. Defaults are `SLATE_T
 unless configured on the server), `17:00` for date-only due dates, and `06:00` for date-only
 agent starts and parked-card returns. First-run setup saves its chosen timezone here unless
 the server already configured `SLATE_TIMEZONE`.
+
+A date-only due date is stored as an instant: its day at the default due time in the workspace
+zone. So a change to either moves every stored date-only due date with it (`_realign_date_only`),
+and each task keeps the calendar day it was given.
 """
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from slate import dates
-from slate.models import Account, AccountKind, Role, WorkspaceSetting
+from slate.models import Account, AccountKind, Item, Role, WorkspaceSetting
 from slate.service.core import Actor, Change, apply_change
 from slate.service.errors import Forbidden
 from slate.settings import settings
@@ -87,6 +94,23 @@ def apply_bootstrap_timezone(session: Session, cx: Change, timezone: str | None)
     dates.configure_workspace(timezone=timezone)
 
 
+def _realign_date_only(
+    session: Session, cx: Change, old_timezone: str, new: dict[str, Any]
+) -> None:
+    """Move every stored date-only due date to its same calendar day at the new default due
+    time in the new zone. Recorded as `item.due_realigned`, which is not an edit of the due
+    date: nobody is notified and the task does not count as postponed."""
+    old_zone, new_zone = ZoneInfo(old_timezone), ZoneInfo(new["timezone"])
+    at = dates.validate_hhmm(new["default_due_time"])
+    items = session.scalars(select(Item).where(Item.due_date_only, Item.due_at.is_not(None)))
+    for item in items.all():
+        day = item.due_at.astimezone(old_zone).date()
+        due = datetime.combine(day, at, tzinfo=new_zone).astimezone(UTC)
+        if due != item.due_at:
+            was = item.due_at
+            cx.derive(item, "item.due_realigned", field="due_at", before=was, after=due, due_at=due)
+
+
 def _require_admin_person(session: Session, actor: Actor) -> None:
     account = session.get(Account, actor.account_id)
     if (
@@ -134,7 +158,7 @@ def set_schedule(
                 dates.validate_hhmm(agent_start_time, "agent_start_time")
             )
 
-    resolved = _resolved(after)
+    was, resolved = _resolved(before), _resolved(after)
     with apply_change(session, actor) as cx:
         if row is None:
             row = WorkspaceSetting(key=KEY, value_json=after)
@@ -144,10 +168,15 @@ def set_schedule(
         cx.record(
             "settings.changed",
             field=KEY,
-            before=_resolved(before),
+            before=was,
             after=resolved,
             covers=[row],
         )
+        if (was["timezone"], was["default_due_time"]) != (
+            resolved["timezone"],
+            resolved["default_due_time"],
+        ):
+            _realign_date_only(session, cx, was["timezone"], resolved)
 
     dates.configure_workspace(
         timezone=resolved["timezone"],

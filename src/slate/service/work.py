@@ -425,13 +425,12 @@ def _run_time_has_come(account_id: str, now: datetime, asked: Any) -> Any:
     assigned = Item.id.in_(
         select(ItemAssignee.item_id).where(ItemAssignee.account_id == account_id)
     )
-    early = dates.early_date_only_due(now)
     return or_(
         not_(assigned),
         asked,
         Item.due_at.is_(None),
-        Item.due_at <= now,
-        and_(Item.due_date_only, Item.due_at == early) if early is not None else false(),
+        and_(not_(Item.due_date_only), Item.due_at <= now),
+        and_(Item.due_date_only, Item.due_at < dates.date_only_run_cutoff(now)),
         Item.run_requested_at.is_not(None),
     )
 

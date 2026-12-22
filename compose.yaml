@@ -27,7 +27,8 @@ services:
         required: false
     environment:
       SLATE_DATABASE_PATH: /data/slate.db
-      SLATE_TIMEZONE: ${SLATE_TIMEZONE:-UTC}
+      # Blank = not set here: the zone chosen in first-run setup becomes the workspace zone.
+      SLATE_TIMEZONE: ${SLATE_TIMEZONE:-}
       SLATE_SECRET_KEY: ${SLATE_SECRET_KEY:-}
       SLATE_OUTBOUND_PRIVATE_TARGETS: "false"
       # Trust X-Forwarded-Proto/For from loopback and Docker bridge networks (including --profile https Caddy).

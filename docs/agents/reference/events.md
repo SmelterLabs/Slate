@@ -162,6 +162,7 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 | `item.created` | An item was filed (`after` = the item). Never creates children. |
 | `item.deleted` | An item was deleted for good (`before` = its last state). |
 | `item.due` | Scheduler: the item's due time has arrived. A `work` hint for its agents. |
+| `item.due_realigned` | The workspace timezone or default due time changed, so a date-only due date was moved to the same calendar day at the new time (`field` = due_at). Not an edit of the due date: the day is unchanged. |
 | `item.due_soon` | Scheduler: the item is due within the lead time (`after.lead_hours`). |
 | `item.late_result_retained` | A late valid finish from an expired or superseded run was durably retained for review (`after.outcome`, `run_digest`, optional `comment_id`, `status`, `reply`, `note`, `url`, `questions`) without changing the card's status or active lease. |
 | `item.linked` | Two items were linked (blocks, waits on, relates to, duplicate of). |

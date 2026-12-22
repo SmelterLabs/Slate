@@ -194,12 +194,10 @@ def overdue_at(due_at: datetime, date_only: bool) -> datetime:
     return datetime.combine(day + timedelta(days=1), time(0), tzinfo=LOCAL).astimezone(UTC)
 
 
-def early_date_only_due(now: datetime) -> datetime | None:
-    """The one date-only due instant (`DATE_ONLY_AT` workspace time) whose run time
-    (`AGENT_RUN_AT` the same day) has come although the due time has not: today's `DATE_ONLY_AT`
-    between `AGENT_RUN_AT` and `DATE_ONLY_AT`, else None. Lets SQL test "run time has come" as
-    `due_at <= now OR (due_date_only AND due_at == this)` without a timezone function."""
-    local = now.astimezone(LOCAL)
-    if not AGENT_RUN_AT <= local.time() < DATE_ONLY_AT:
-        return None
-    return datetime.combine(local.date(), DATE_ONLY_AT, tzinfo=LOCAL).astimezone(UTC)
+def date_only_run_cutoff(now: datetime) -> datetime:
+    """A date-only due date's run time has come when its `due_at` is before this instant: the
+    end of today (workspace time) once `AGENT_RUN_AT` has passed, else the start of today. The
+    same answer as `run_at(due_at, True) <= now`, so SQL can test it as
+    `due_date_only AND due_at < this` without a timezone function."""
+    start, end = local_day_bounds(now)
+    return end if now.astimezone(LOCAL).time() >= AGENT_RUN_AT else start
