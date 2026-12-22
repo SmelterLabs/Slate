@@ -133,7 +133,6 @@
             <p class="muted">
               {#if category === 'workspace'}
                 Defaults for everyone in this workspace.
-                {#if board.me?.timezone}Workspace time is <code>{board.me.timezone}</code>.{/if}
               {:else if category === 'ai'}
                 The model that turns a sentence typed into quick add into a filed task.
               {:else if category === 'updates'}

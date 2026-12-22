@@ -214,7 +214,12 @@ service error is 400, and a failed batch takes its cause's status. The body is
 8601 or date-only `YYYY-MM-DD`. Date-only means 17:00 that day in the workspace timezone
 (`SLATE_TIMEZONE`, an IANA name, default `UTC`; with `America/Chicago`, say, that is 22:00Z in
 summer and 23:00Z in winter). A naive ISO datetime is read as workspace time, not UTC. Stored as
-aware UTC.
+aware UTC. The hour and the zone are the workspace schedule (`service/workspace_settings.py`,
+`GET`/`PUT /settings/schedule`): the zone saved there, else `SLATE_TIMEZONE`, else `UTC`; the
+default due time, `17:00` unless changed. Because a date-only due date is stored as an instant, a
+change to the zone or the default due time moves every stored one, in the same transaction, to
+its same calendar day at the new time (`item.due_realigned`, field `due_at`). That event is not
+an `item.updated`: nobody is notified and the task does not count as postponed.
 **`items.due_date_only`** records that a due date was given without a time (a bare `YYYY-MM-DD`;
 `dates.is_date_only_input`). `service/items.py` sets it with every `due_at` write (`_due_date_only`;
 internal callers such as recurrences pass `due_date_only` themselves), and

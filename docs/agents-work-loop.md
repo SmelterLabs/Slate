@@ -251,9 +251,10 @@ Slate stays the doorbell: it never launches an agent.
   assigned to it with a `due_at` is takeable only once its run time has come or `run_requested_at`
   is set. Run time = `dates.run_at(due_at, due_date_only)`: 06:00 in the workspace timezone on the
   day for a date-only due date (`items.due_date_only`), else `due_at` (a task explicitly due at
-  17:00 runs at 17:00). SQL cannot do timezones, so the condition is `due_at <= now OR
-  (due_date_only AND due_at = dates.early_date_only_due(now))` (the one 17:00 instant whose 06:00
-  has passed, between 06:00 and 17:00 local). The due gate also admits an open question addressed to the agent. It does not hold
+  17:00 runs at 17:00). SQL cannot do timezones, so the condition is `(NOT due_date_only AND
+  due_at <= now) OR (due_date_only AND due_at < dates.date_only_run_cutoff(now))`: the cutoff is
+  the end of today in the workspace zone once the agent start time has passed, else the start of
+  today, so a date-only task opens by its day, whatever hour it is stored at. The due gate also admits an open question addressed to the agent. It does not hold
   undated cards, cards taken by people, or cards the agent does not own.
 - **`later` finish** (`work.finish`, `outcome: "later"`, closing line `SLATE: later`): the agent
   did what it can now and the rest must happen at the due time, with any go it needs already

@@ -164,7 +164,8 @@ test('General settings saves workspace default due time and agent start time', a
 
   const saved = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().endsWith('/settings/schedule'));
   await section.getByRole('button', { name: 'Save schedule' }).click();
-  await saved;
+  // Only the clock times were edited: the zone is not sent, so the server's own stays in force.
+  expect((await saved).request().postDataJSON()).not.toHaveProperty('timezone');
 
   const schedule = await api<{ default_due_time: string; agent_start_time: string }>('GET', '/settings/schedule');
   expect(schedule.default_due_time).toBe('14:30');
