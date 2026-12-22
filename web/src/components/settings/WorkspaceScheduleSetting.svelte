@@ -25,17 +25,10 @@
   let timezoneFromEnv = $state(false);
   let defaultDue = $state('17:00');
   let agentStart = $state('06:00');
-  let savedSnapshot = $state<ScheduleState | null>(null);
 
   const uid = $props.id();
   const tzListId = `ws-tz-list-${uid}`;
   const allZones = $derived(supportedTimezones([timezone]));
-  const dirty = $derived(
-    savedSnapshot !== null &&
-      (timezone.trim() !== savedSnapshot.timezone ||
-        defaultDue !== savedSnapshot.default_due_time ||
-        agentStart !== savedSnapshot.agent_start_time),
-  );
 
   async function load() {
     try {
@@ -44,7 +37,6 @@
       timezoneFromEnv = res.timezone_from_env;
       defaultDue = res.default_due_time;
       agentStart = res.agent_start_time;
-      savedSnapshot = res;
       loaded = true;
     } catch (e) {
       board.flash(e instanceof Error ? e.message : String(e));
@@ -73,7 +65,6 @@
       timezoneFromEnv = res.timezone_from_env;
       defaultDue = res.default_due_time;
       agentStart = res.agent_start_time;
-      savedSnapshot = res;
       setWorkspaceSchedule(res);
       if (board.me) {
         board.me = {
@@ -147,7 +138,7 @@
       </div>
 
       <div class="ws-actions">
-        <button class="secondary" type="submit" disabled={saving || !dirty}>
+        <button class="secondary" type="submit" disabled={saving}>
           {saving ? 'Saving…' : 'Save schedule'}
         </button>
       </div>
@@ -181,6 +172,19 @@
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
     gap: 14px;
+  }
+  /* The list floats above the field. In the flow it closed on blur and moved Save away from under
+     the pointer, so the click that should have saved landed on nothing. */
+  .ws-field :global(.timepick) {
+    position: relative;
+  }
+  .ws-field :global(.time-list) {
+    position: absolute;
+    bottom: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    z-index: 20;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
   }
   .ws-actions {
     display: flex;
