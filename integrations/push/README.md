@@ -17,11 +17,13 @@ the wording for each alert, including escalations and quiet-hours summaries. The
 prefixes titles with `Slate: ` and links to the card when the alert names one.
 
 ```sh
-python integrations/push/bridge.py --once --token-file ~/.slate-push.token \
-    --broker https://push.example.com --key-file ~/.push-key \
-    --board-url https://slate.example.com
+python integrations/push/bridge.py --once --slate http://127.0.0.1:8000 \
+    --token-file ~/.slate-push.token --broker https://push.example.com \
+    --key-file ~/.push-key --board-url https://slate.example.com
 uv run pytest -q integrations/push
 ```
+
+`--slate` defaults to `SLATE_URL` or `http://127.0.0.1:8000` (the port used by the recommended Docker setup).
 
 The example systemd user unit is `deploy/server/slate-push.service`. The first run saves the
 current release cursor from `X-Slate-Cursor` and starts from there. An older bridge state file

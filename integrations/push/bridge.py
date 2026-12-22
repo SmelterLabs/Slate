@@ -12,7 +12,7 @@ State (`--state`, JSON) holds the opaque release cursor. The first run stores th
 cursor from the response header and replays no backlog. A failed publish stops the pass
 without advancing past that alert.
 
-    python integrations/push/bridge.py --slate http://127.0.0.1:18448 \\
+    python integrations/push/bridge.py --slate http://127.0.0.1:8000 \\
         --token-file ~/.slate-push.token --broker https://push.example.com \\
         --key-file ~/.push-key --board-url https://slate.example.com --state ~/.slate-push.json
 """
@@ -130,9 +130,13 @@ class Bridge:
         log.info("severity %d %s", severity, title)
 
 
-def main(argv: list[str] | None = None) -> int:
+def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    p.add_argument("--slate", default="http://127.0.0.1:18448")
+    p.add_argument(
+        "--slate",
+        default=os.environ.get("SLATE_URL", "http://127.0.0.1:8000"),
+        help="the Slate server's base URL (env SLATE_URL, default http://127.0.0.1:8000)",
+    )
     p.add_argument("--token-file", required=True, help="the Slate account's API token")
     p.add_argument(
         "--broker",
@@ -149,7 +153,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     p.add_argument("--interval", type=float, default=20.0)
     p.add_argument("--once", action="store_true")
-    a = p.parse_args(argv)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    a = _parser().parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     read = lambda f: Path(f).expanduser().read_text(encoding="utf-8").strip()  # noqa: E731
     bridge = Bridge(

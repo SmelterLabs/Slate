@@ -301,6 +301,14 @@ def test_approval_ask_does_not_tell_user_to_approve_in_slate():
     assert out["outcome"] == "ask"
     assert "in Slate" not in out["question"]
     assert "Approve or deny it in Slate" not in out["reply"]
+    assert "your Hermes app" in out["question"]
+    assert "your Hermes app" in out["reply"]
+    assert "Iris" not in out["question"]
+    assert "Iris" not in out["reply"]
+
+    custom = run_task.approval_ask("sess-1", {"HERMES_APPROVAL_APP": "MyClient"})
+    assert "in MyClient" in custom["question"]
+    assert "in MyClient" in custom["reply"]
 
 
 def test_liveactivity_set_approval_is_idempotent_and_restores_after_clear():

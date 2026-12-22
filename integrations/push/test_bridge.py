@@ -13,7 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from bridge import DEFAULT_REASONS, Bridge, http  # noqa: E402
+from bridge import DEFAULT_REASONS, Bridge, _parser, http  # noqa: E402
 
 
 def alert(cursor: str, loudness: int = 2, reason: str = "assigned", **fields) -> dict:
@@ -244,3 +244,31 @@ def test_http_exposes_the_cursor_header(monkeypatch):
     monkeypatch.setattr("bridge.urllib.request.urlopen", lambda *a, **k: nullcontext(response))
     status, rows, headers = http("GET", "https://slate.example.com/api/v1/inbox/alerts", {}, None)
     assert (status, rows, headers) == (200, [], {"x-slate-cursor": "opaque"})
+
+
+def test_cli_slate_url_defaults_to_port_8000_and_honors_env(monkeypatch):
+    monkeypatch.delenv("SLATE_URL", raising=False)
+    args = _parser().parse_args(
+        [
+            "--token-file",
+            "t",
+            "--broker",
+            "https://push.example.com",
+            "--board-url",
+            "https://slate.example.com",
+        ]
+    )
+    assert args.slate == "http://127.0.0.1:8000"
+
+    monkeypatch.setenv("SLATE_URL", "http://127.0.0.1:9000")
+    args = _parser().parse_args(
+        [
+            "--token-file",
+            "t",
+            "--broker",
+            "https://push.example.com",
+            "--board-url",
+            "https://slate.example.com",
+        ]
+    )
+    assert args.slate == "http://127.0.0.1:9000"

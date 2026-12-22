@@ -3,7 +3,7 @@
 // shows the same board. They are drawn on <html>: data-theme when a theme is picked, data-style
 // for Quiet glass, and data-scheme, which is always the light or dark actually on screen (the
 // Quiet glass palettes in themes/ key off it). localStorage only remembers the last values for
-// the first paint, before /me answers. ClickUp is light, so a monitor across the room can match it.
+// the first paint, before /me answers.
 
 export type Theme = 'auto' | 'light' | 'dark';
 export type Style = 'classic' | 'glass';

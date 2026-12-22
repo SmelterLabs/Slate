@@ -6,8 +6,8 @@
 #
 #   This machine
 #     - Claude Code / Claude Desktop: ~/.claude/skills/slate, and the skills folder of any
-#       additional ~/.claude-* config directory (a junction or symlink there is left as it is; a
-#       directory with "retired" in its name is skipped).
+#       additional ~/.claude-* config directory (a junction or symlink there is left as it is;
+#       pass -Exclude <word> to skip directories whose name contains that word).
 #     - Codex: every ~/.codex* home that has a config.toml gets skills/slate, plus a short managed
 #       block in its AGENTS.md that points at the skill.
 #     - Gemini CLI and Cursor: ~/.gemini/skills/slate, ~/.cursor/skills/slate (if those folders exist).
@@ -79,6 +79,12 @@ if (Test-Path $hermes) {
             $targets.Add((Join-Path $p.FullName 'skills\productivity\slate'))
         }
     }
+}
+
+"Targets ($($targets.Count)):"
+foreach ($t in $targets) { "  $t" }
+if ($RemoteHost.Count) {
+    "Remote hosts ($($RemoteHost.Count)): $($RemoteHost -join ', ')"
 }
 
 # Kept in the home folder, not %TEMP%, which cleanup tools empty.

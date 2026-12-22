@@ -67,6 +67,8 @@ Settings:
 - `HERMES_ARCHIVE_ON_CLOSE`: default **0**. Set `1` to archive a card's Hermes session
   (`PATCH /api/sessions/{id}` `{"archived": true}`) when the runner delivers a `closed`
   lifecycle event, and automatically unarchive it if the card is reopened for a new turn.
+- `HERMES_APPROVAL_APP`: optional app name shown when Hermes stops for a command approval
+  (defaults to `your Hermes app`).
 
 New sessions send only a title. There is no per-card model override and no model-setting
 mutation. New sessions use the configured runtime default; reused sessions keep their

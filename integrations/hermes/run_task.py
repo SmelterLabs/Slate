@@ -1777,13 +1777,14 @@ def _machine(note: str, ref: str | None, env: dict[str, str]) -> dict[str, Any]:
     return out
 
 
+APPROVAL_APP_DEFAULT = "your Hermes app"
 APPROVAL_QUESTION = (
-    "Hermes is waiting for you to approve or deny a command. "
-    "Approve or deny it in Iris, then reply here if it paused."
+    f"Hermes is waiting for you to approve or deny a command. "
+    f"Approve or deny it in {APPROVAL_APP_DEFAULT}, then reply here if it paused."
 )
 APPROVAL_REPLY = (
-    "Hermes stopped for an approval. Approve or deny it in Iris for this session "
-    "(the inline approval box on this card is only active while the run is live; "
+    f"Hermes stopped for an approval. Approve or deny it in {APPROVAL_APP_DEFAULT} for this "
+    "session (the inline approval box on this card is only active while the run is live; "
     "a plain text reply on this card cannot approve or deny a command). Reply "
     "here afterwards: the work carries on once Hermes shows that turn is over."
 )
@@ -1793,10 +1794,21 @@ def approval_ask(session_id: str | None, env: dict[str, str], more: str = "") ->
     """The finish while a native approval is pending: a question for a person, so they hear
     of it at once and nothing reruns the card into the same control. The command is not
     quoted; it is in the native session."""
+    app = (env.get("HERMES_APPROVAL_APP") or "").strip() or APPROVAL_APP_DEFAULT
+    question = (
+        f"Hermes is waiting for you to approve or deny a command. "
+        f"Approve or deny it in {app}, then reply here if it paused."
+    )
+    reply = (
+        f"Hermes stopped for an approval. Approve or deny it in {app} for this session "
+        "(the inline approval box on this card is only active while the run is live; "
+        "a plain text reply on this card cannot approve or deny a command). Reply "
+        "here afterwards: the work carries on once Hermes shows that turn is over."
+    )
     out: dict[str, Any] = {
         "outcome": "ask",
-        "question": APPROVAL_QUESTION,
-        "reply": f"{APPROVAL_REPLY} {more}".strip()[:REPLY_MAX],
+        "question": question,
+        "reply": f"{reply} {more}".strip()[:REPLY_MAX],
     }
     if session_id:
         out["thread"] = thread_ref(session_id, env)

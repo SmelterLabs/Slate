@@ -510,7 +510,11 @@ def test_run_again_without_an_answer_resends_the_brief_in_the_same_session(state
 def test_an_approval_stays_pending_when_answered_on_the_card(state_file):
     gw = Gateway(events=[("approval.request", {"id": "ap1", "command": "FAKE_COMMAND"})])
     out, lines, _ = go(gw, env=env_with(state_file))
-    assert out["outcome"] == "ask" and "iris" in out["reply"].lower() and "waiting_on" not in out
+    assert (
+        out["outcome"] == "ask"
+        and "hermes app" in out["reply"].lower()
+        and "waiting_on" not in out
+    )
     assert "FAKE_COMMAND" not in str(out)
     assert any("Waiting for approval" in ln.get("note", "") for ln in lines)
     pending = run_task.load_pending(env_with(state_file), "it1")
@@ -535,7 +539,11 @@ def test_legacy_approval_never_becomes_a_natural_language_authorization(state_fi
     }
     out, _, _ = go(gw, task=task, env=env_with(state_file))
     assert not gw.turns and not gw.settled
-    assert out["outcome"] == "ask" and "iris" in out["reply"].lower() and "waiting_on" not in out
+    assert (
+        out["outcome"] == "ask"
+        and "hermes app" in out["reply"].lower()
+        and "waiting_on" not in out
+    )
 
 
 # --- The watchdog ------------------------------------------------------------------------------

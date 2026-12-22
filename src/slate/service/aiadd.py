@@ -230,9 +230,9 @@ PROMPT = (
     "Rules (leave optional fields null/empty unless the person's words decide them):\n"
     "- title: short, clear imperative title. Strip command/dictation wrappers "
     '("hey", "please", "create a recurring task", "do a task", "remind me to", "add a task to"). '
-    "Fix obvious speech-to-text phonetic slips when the intended word is clear from context "
-    "(for example medication or everyday words). Do not repeat dates, recurrence phrases, or "
-    "assignees that belong in fields.\n"
+    "Fix only clear typos or speech-to-text slips when the intended word is obvious from "
+    "context; keep names, technical words, and unusual terms as written. Do not repeat "
+    "dates, recurrence phrases, or assignees that belong in fields.\n"
     '- body_md: extra context, notes, links, or "- [ ] step" lines ONLY when there are details '
     'beyond the title; otherwise "". Never repeat the title or write filler like '
     '"Recurring task every Tuesday."\n'
