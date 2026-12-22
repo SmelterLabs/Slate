@@ -5,6 +5,14 @@
 import { patch } from '../api';
 import { withStorage } from '../storage';
 import { applyStyle, applyTheme, asStyle, asTheme, type Style, type Theme } from '../theme';
+import {
+  asDateOrder,
+  asTimeFormat,
+  setDateOrder as applyDateOrder,
+  setTimeFormat as applyTimeFormat,
+  type DateOrder,
+  type TimeFormat,
+} from '../timezone';
 import type { Prefs } from '../types';
 import { hiddenAsFinished } from '../format';
 import { alsoShowLists, alsoShowMatches, type AlsoShowSetting, type Scope } from '../views';
@@ -79,6 +87,28 @@ export abstract class BoardPrefs extends BoardState {
     applyStyle(style);
     void this.setPrefs({ style: style === 'classic' ? null : style }).then((saved) => {
       if (!saved) applyStyle(asStyle(this.prefs.style));
+    });
+  }
+
+  get timeFormat(): TimeFormat {
+    return asTimeFormat(this.prefs.time_format);
+  }
+
+  setTimeFormat(fmt: TimeFormat) {
+    applyTimeFormat(fmt);
+    void this.setPrefs({ time_format: fmt === 'auto' ? null : fmt }).then((saved) => {
+      if (!saved) applyTimeFormat(asTimeFormat(this.prefs.time_format));
+    });
+  }
+
+  get dateOrder(): DateOrder {
+    return asDateOrder(this.prefs.date_order);
+  }
+
+  setDateOrder(order: DateOrder) {
+    applyDateOrder(order);
+    void this.setPrefs({ date_order: order === 'auto' ? null : order }).then((saved) => {
+      if (!saved) applyDateOrder(asDateOrder(this.prefs.date_order));
     });
   }
 

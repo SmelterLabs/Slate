@@ -5,7 +5,7 @@
 // reducer (lib/reducer.ts); what it cannot supply is fetched again here.
 
 import { flushSync } from 'svelte';
-import { setWorkspaceTimezone } from '../timezone';
+import { applyDateTimePrefs, setWorkspaceTimezone } from '../timezone';
 import { ApiError, api, configure, get, post } from '../api';
 import { cursorOf } from '../cursor';
 import { agents } from '../agents.svelte';
@@ -85,6 +85,7 @@ export class BoardStream extends BoardLoad {
     }
     const me = await api<Me>('GET', '/me', undefined, token);
     setWorkspaceTimezone(me.timezone);
+    applyDateTimePrefs(me.prefs);
     withStorage((storage) => storage.setItem(TOKEN_KEY, token));
     this.token = token;
     this.me = me; // App starts the board once it sees the token
@@ -94,6 +95,7 @@ export class BoardStream extends BoardLoad {
   async adoptCookieSession(me?: Me): Promise<void> {
     const resolved = me ?? (await api<Me>('GET', '/me', undefined, COOKIE_SESSION));
     setWorkspaceTimezone(resolved.timezone);
+    applyDateTimePrefs(resolved.prefs);
     withStorage((storage) => storage.setItem(TOKEN_KEY, COOKIE_SESSION));
     this.token = COOKIE_SESSION;
     this.me = resolved;
@@ -117,6 +119,7 @@ export class BoardStream extends BoardLoad {
 
   signOut() {
     setWorkspaceTimezone();
+    applyDateTimePrefs();
     for (const fn of this.#signOutListeners) fn();
     withStorage((storage) => storage.removeItem(TOKEN_KEY));
     clearDrafts();
@@ -156,6 +159,7 @@ export class BoardStream extends BoardLoad {
         if (gen !== this.#startGen) return;
         this.me = me;
         setWorkspaceTimezone(me.timezone);
+        applyDateTimePrefs(me.prefs);
         applyLook(me.prefs ?? {});
         void this.adoptLocalPrefs();
         if (this.viewId) this.rememberView(this.selection, this.viewId);
@@ -537,6 +541,7 @@ export class BoardStream extends BoardLoad {
       const leadDays = this.prefs.lead_days;
       this.me.prefs = this.takePrefs((ev.after ?? {}) as Prefs);
       applyLook(this.me.prefs);
+      applyDateTimePrefs(this.me.prefs);
       if (this.prefs.lead_days !== leadDays) this.refreshLater();
       return;
     }

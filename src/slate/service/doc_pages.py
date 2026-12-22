@@ -16,6 +16,7 @@ from slate.db import contains, contains_all, fts_match, fts_query, text_matches_
 from slate.ids import new_id
 from slate.models import (
     DOC_TITLE_MAX,
+    Account,
     Doc,
     DocComment,
     DocFile,
@@ -555,7 +556,9 @@ def create_doc(
         position=len(group),
     )
     if kind == "file":
-        dated = doc_files.created_from_name(doc.title)
+        account = session.get(Account, actor.account_id)
+        date_order = (account.prefs_json or {}).get("date_order") if account else None
+        dated = doc_files.created_from_name(doc.title, date_order=date_order)
         if dated is not None:
             doc.created_at = dated  # the date in the name is the file's date
     at = next((n for n, d in enumerate(group) if d.id == before_id), len(group))

@@ -8,7 +8,7 @@
 import { addDays, weekday } from './when';
 import { workspaceDay } from './quickadd';
 import { priorityLong } from './priority';
-import { workspaceFormatter, workspaceTimezone } from './timezone';
+import { dateFormatter, workspaceFormatter, workspaceTimezone } from './timezone';
 import type {
   Account,
   Item,
@@ -346,16 +346,15 @@ export function onDay(ymd: string, keepTimeOf: string | null): string {
   return workspaceInstant(ymd, w.h, w.m).toISOString();
 }
 
-const dayHead = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'UTC',
-  weekday: 'short',
-  month: 'short',
-  day: 'numeric',
-});
-
-/** "Sat Oct 24" for a YYYY-MM-DD. */
+/** "Sat Oct 24" (or the browser locale's equivalent) for a YYYY-MM-DD. */
 export function dayTitle(ymd: string): string {
-  return dayHead.format(new Date(`${ymd}T12:00:00Z`)).replace(',', '');
+  return dateFormatter(
+    undefined,
+    { weekday: 'short', month: 'short', day: 'numeric' },
+    'UTC',
+  )
+    .format(new Date(`${ymd}T12:00:00Z`))
+    .replace(',', '');
 }
 
 // --- visibility, filter, sort -------------------------------------------------------------------

@@ -68,7 +68,7 @@ Scope: `write`
 
 Merge into your board prefs (a key sent as null is removed) and return them all. The change reaches your other devices live as `account.prefs_changed`.
 
-- Body: `Prefs`: `theme`, `style`, `collapsed`, `last_view`, `quiet_hours`, `escalate_after_minutes`, `email_to`, `email_reasons`, `view_drafts`, `lead_days`, `sweep_weekday`
+- Body: `Prefs`: `theme`, `style`, `time_format`, `date_order`, `collapsed`, `last_view`, `quiet_hours`, `escalate_after_minutes`, `email_to`, `email_reasons`, `view_drafts`, `lead_days`, `sweep_weekday`
 - Returns: `200`
 
 ### `GET /me/agents`

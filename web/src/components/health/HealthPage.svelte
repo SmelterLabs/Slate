@@ -71,8 +71,8 @@
 
   const checks = $derived(report ? byUrgency(report.checks.filter((c) => c.status !== 'off')) : []);
   const offChecks = $derived(report ? report.checks.filter((c) => c.status === 'off') : []);
-  const time = workspaceFormatter('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
-  const full = workspaceFormatter('en-US', { dateStyle: 'medium', timeStyle: 'medium' });
+  const time = workspaceFormatter(undefined, { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  const full = workspaceFormatter(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
   const when = (iso: string | null) => (iso ? ago(iso, board.now) : 'never');
 </script>
 

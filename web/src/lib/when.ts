@@ -3,7 +3,7 @@
 // naive `YYYY-MM-DDTHH:MM` as workspace wall time (ARCHITECTURE "The date rule").
 
 import { workspaceDay } from './quickadd';
-import { workspaceFormatter } from './timezone';
+import { dateFormatter, uses24Hour, workspaceFormatter } from './timezone';
 
 /** The default due time: a date with no time means 17:00 workspace. */
 export const DEFAULT_TIME = '17:00';
@@ -60,22 +60,33 @@ export function quickPicks(now: Date, current: string | null = null): QuickPick[
   ];
 }
 
-const label = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'UTC',
-  weekday: 'short',
-  month: 'short',
-  day: 'numeric',
-});
-
-/** "Wed, Oct 28" for a YYYY-MM-DD, independent of the viewer's zone. */
+/** "Wed, Oct 28" (or the browser locale's equivalent) for a YYYY-MM-DD, independent of the viewer's zone. */
 export function longDay(ymd: string): string {
-  return label.format(new Date(`${ymd}T12:00:00Z`));
+  return dateFormatter(
+    undefined,
+    { weekday: 'short', month: 'short', day: 'numeric' },
+    'UTC',
+  ).format(new Date(`${ymd}T12:00:00Z`));
 }
 
-/** "5:30 PM" for "17:30". */
+/** "5:30 PM" or "17:30" for "17:30", following the display clock preference and browser locale. */
 export function timeLabel(hhmm: string): string {
   const [h, m] = hhmm.split(':').map(Number);
-  return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+  if (uses24Hour()) return `${pad2(h)}:${pad2(m)}`;
+  return dateFormatter(
+    undefined,
+    { hour: 'numeric', minute: '2-digit' },
+    'UTC',
+  ).format(new Date(Date.UTC(2026, 0, 1, h, m)));
+}
+
+function shortTimeLabel(hhmm: string): string {
+  const [h, m] = hhmm.split(':').map(Number);
+  if (uses24Hour()) return `${pad2(h)}:${pad2(m)}`;
+  if (m !== 0) return timeLabel(hhmm);
+  return dateFormatter(undefined, { hour: 'numeric' }, 'UTC').format(
+    new Date(Date.UTC(2026, 0, 1, h, 0)),
+  );
 }
 
 export interface TimeSlot {
@@ -85,28 +96,37 @@ export interface TimeSlot {
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
-function buildSlots(stepMinutes: number): TimeSlot[] {
-  const out: TimeSlot[] = [];
+function buildStepHHMM(stepMinutes: number): string[] {
+  const out: string[] = [];
   for (let mins = 0; mins < 24 * 60; mins += stepMinutes) {
-    const hhmm = `${pad2(Math.floor(mins / 60))}:${pad2(mins % 60)}`;
-    out.push({ hhmm, label: timeLabel(hhmm) });
+    out.push(`${pad2(Math.floor(mins / 60))}:${pad2(mins % 60)}`);
   }
   return out;
 }
 
-/** One-click common task times shown in the date selector. */
-export const TIME_PRESETS: readonly { hhmm: string; label: string; short: string }[] = [
-  { hhmm: '06:00', label: '6:00 AM', short: '6 AM' },
-  { hhmm: '09:00', label: '9:00 AM', short: '9 AM' },
-  { hhmm: '12:00', label: '12:00 PM', short: '12 PM' },
-  { hhmm: '15:00', label: '3:00 PM', short: '3 PM' },
-  { hhmm: '17:00', label: '5:00 PM', short: '5 PM' },
-  { hhmm: '20:00', label: '8:00 PM', short: '8 PM' },
-];
+const HALF_HOUR_HHMM = buildStepHHMM(30);
+const QUARTER_HOUR_HHMM = buildStepHHMM(15);
+const PRESET_HHMM = ['06:00', '09:00', '12:00', '15:00', '17:00', '20:00'] as const;
 
-/** All 48 half-hour slots across the day (12:00 AM … 11:30 PM). */
-export const TIME_SLOTS: readonly TimeSlot[] = buildSlots(30);
-const QUARTER_SLOTS: readonly TimeSlot[] = buildSlots(15);
+/** Reactive one-click common task times shown in the date selector. */
+export function timePresets(): { hhmm: string; label: string; short: string }[] {
+  return PRESET_HHMM.map((hhmm) => ({
+    hhmm,
+    label: timeLabel(hhmm),
+    short: shortTimeLabel(hhmm),
+  }));
+}
+
+/** All 48 half-hour slots across the day, formatted in the active 12/24-hour style. */
+export function timeSlots(): TimeSlot[] {
+  return HALF_HOUR_HHMM.map((hhmm) => ({ hhmm, label: timeLabel(hhmm) }));
+}
+
+/** One-click common task times (snapshot at import; prefer `timePresets()` in reactive UI). */
+export const TIME_PRESETS: readonly { hhmm: string; label: string; short: string }[] = timePresets();
+
+/** All 48 half-hour slots (snapshot at import; prefer `timeSlots()` / `filterTimeSlots('')`). */
+export const TIME_SLOTS: readonly TimeSlot[] = timeSlots();
 
 /** Parse a typed time string into canonical 24-hour "HH:MM", or null if invalid.
  * Accepts "6a", "6am", "6:00 AM", "09:30", "930", "930p", "14:30", "1430", "noon", "midnight",
@@ -151,7 +171,7 @@ export function parseTimeInput(raw: string): string | null {
  * quarter-hour slots plus the exact parsed time first when it is valid. */
 export function filterTimeSlots(query: string): TimeSlot[] {
   const trimmed = query.trim();
-  if (!trimmed) return [...TIME_SLOTS];
+  if (!trimmed) return timeSlots();
   const lower = trimmed.toLowerCase();
   const compact = lower.replace(/[\s:]/g, '');
 
@@ -165,7 +185,8 @@ export function filterTimeSlots(query: string): TimeSlot[] {
 
   // Match 15-minute slots against formatted label, compact label ("930am"), and 24-hour HH:MM.
   const matched: TimeSlot[] = [];
-  for (const slot of QUARTER_SLOTS) {
+  for (const hhmm of QUARTER_HOUR_HHMM) {
+    const slot = { hhmm, label: timeLabel(hhmm) };
     const lbl = slot.label.toLowerCase();
     const lblCompact = lbl.replace(/[\s:]/g, '');
     const hhmmCompact = slot.hhmm.replace(':', '');

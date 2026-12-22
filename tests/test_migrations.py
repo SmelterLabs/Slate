@@ -492,6 +492,8 @@ def test_dead_columns_and_the_doc_item_kind_are_dropped_and_rows_kept(tmp_path):
         prefs = conn.execute("SELECT prefs_json FROM accounts WHERE id = 'acc000000001'")
         assert json.loads(prefs.fetchone()[0]) == {
             "theme": "dark",
+            "time_format": "12h",
+            "date_order": "mdy",
             "view_drafts": {"vw0000000001": expected},
         }
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
@@ -514,3 +516,43 @@ def test_dead_columns_and_the_doc_item_kind_are_dropped_and_rows_kept(tmp_path):
             assert gone <= _columns(conn, table), table
         assert conn.execute("SELECT count(*) FROM capacities").fetchone() == (0,)
         assert conn.execute("SELECT path FROM attachments").fetchone() == ("db:att000000001",)
+
+
+def test_upgrade_preserves_existing_accounts_date_time_defaults(tmp_path):
+    """Existing accounts keep 12-hour clock and month/day order when upgrading; existing explicit
+    values are not overwritten."""
+    db = tmp_path / "slate.db"
+    up = _alembic(db, "upgrade", "9e4b2c1a8f10")
+    assert up.returncode == 0, up.stderr
+    with sqlite3.connect(db) as conn:
+        _row(
+            conn,
+            "accounts",
+            id="acc000000001",
+            handle="alex",
+            kind="person",
+            role="owner",
+            prefs_json=json.dumps({"theme": "dark"}),
+        )
+        _row(
+            conn,
+            "accounts",
+            id="acc000000002",
+            handle="sam",
+            kind="person",
+            role="member",
+            prefs_json=json.dumps({"time_format": "24h", "date_order": "dmy"}),
+        )
+    up = _alembic(db, "upgrade", "head")
+    assert up.returncode == 0, up.stderr
+    with sqlite3.connect(db) as conn:
+        rows = dict(conn.execute("SELECT id, prefs_json FROM accounts"))
+    assert json.loads(rows["acc000000001"]) == {
+        "theme": "dark",
+        "time_format": "12h",
+        "date_order": "mdy",
+    }
+    assert json.loads(rows["acc000000002"]) == {
+        "time_format": "24h",
+        "date_order": "dmy",
+    }

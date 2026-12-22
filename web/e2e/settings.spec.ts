@@ -77,7 +77,7 @@ test('a guest gets their own settings and is told the workspace ones are not the
   const list = page.getByRole('navigation', { name: 'Settings' });
   await expect(list.getByRole('link')).toHaveText(['Appearance', 'Notifications', 'Shortcuts', 'Account', 'Tags', 'Audit log']);
   await list.getByRole('link', { name: 'Account' }).click();
-  await expect(page.getByRole('region', { name: 'Account' })).toContainText(`@${handle}`);
+  await expect(page.getByRole('region', { name: 'Account', exact: true })).toContainText(`@${handle}`);
   await page.goto('/#/settings/workspace');
   await expect(page.getByText('Owners and admins only')).toBeVisible();
 });
@@ -110,4 +110,39 @@ test('toggling one notification checkbox preserves API-only push reasons', async
 
   const me = await api<{ prefs: { push_reasons?: string[] } }>('GET', '/me', undefined, token);
   expect(me.prefs.push_reasons).toEqual(expect.arrayContaining(['mention', 'archived', 'moved']));
+});
+
+test('Account searches every browser timezone and saves clock and date order prefs', async ({ page }) => {
+  const handle = `tz-prefs-${Date.now()}`;
+  const acct = await api<{ id: string }>('POST', '/accounts', { handle, display_name: 'Time User', kind: 'person', role: 'member' });
+  const { token } = await api<{ token: string }>('POST', `/accounts/${acct.id}/tokens`, { scopes: ['write'] });
+
+  await signIn(page, token);
+  await page.goto('/#/settings/account');
+
+  const tzInput = page.getByRole('combobox', { name: 'Personal timezone' });
+  await tzInput.click();
+  await tzInput.fill('nairobi');
+  await page.getByRole('option', { name: /Africa\/Nairobi/ }).click();
+  const tzSaved = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().endsWith('/me/timezone'));
+  await page.getByRole('button', { name: 'Save timezone' }).click();
+  await tzSaved;
+
+  const pref1 = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().endsWith('/me/prefs'));
+  await page.getByRole('group', { name: 'Clock format' }).getByRole('button', { name: '24-hour' }).click();
+  await pref1;
+
+  const pref2 = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().endsWith('/me/prefs'));
+  await page.getByRole('group', { name: 'Date order' }).getByRole('button', { name: 'Day / Month' }).click();
+  await pref2;
+
+  const me = await api<{ account: { timezone?: string | null }; prefs: { time_format?: string; date_order?: string } }>(
+    'GET',
+    '/me',
+    undefined,
+    token,
+  );
+  expect(me.account.timezone).toBe('Africa/Nairobi');
+  expect(me.prefs.time_format).toBe('24h');
+  expect(me.prefs.date_order).toBe('dmy');
 });

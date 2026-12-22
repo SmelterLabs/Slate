@@ -38,6 +38,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 [Design system](docs/design-system.md#quiet-glass) · [Design](DESIGN.md)
 
 - Light, dark or follow the system; Classic or Quiet glass; both saved on the account and followed live by other devices.
+- Searchable personal timezone picker (all browser-supported IANA zones), 12/24-hour clock format and day/month date order in Settings → Account, following the browser's language by default.
 - Use the same appearance preferences across devices; customise section and tag colours.
 
 ### Phone and installed app
@@ -312,8 +313,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 - Search page text and the current revision's extracted text.
 - Retain an accepted upload even if extraction fails or exceeds the indexing budget.
 - Drawers: a list of documents with folders, file table, filtering, sorting and pinning.
-- Read a created date from a filename when present.
-- Created date read from a file's name.
+- Read a created date from a filename when present, following the uploader's date-order preference and skipping ambiguous numeric dates when unset.
 - Tags, kind and file-group filters, tree sort.
 - Project documents hub with drawers, pages and Needs you.
 - Move a task attachment to Docs & Files.

@@ -3,6 +3,8 @@
 // the shapes of GET /accounts/{id}/tokens and /usage. Pure functions, unit-tested in
 // agentkit.test.ts; the snippets mirror docs/agents/mcp.md and docs/agents/quickstart.md.
 
+import { dateFormatter } from './timezone';
+
 export type Scope = 'read' | 'write' | 'admin';
 
 export const SCOPES: { key: Scope; label: string; text: string }[] = [
@@ -172,7 +174,7 @@ export function bars(days: Usage['days']): { day: string; events: number; h: num
 export function shortDay(day: string): string {
   const [y, m, d] = day.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
-  return `${dt.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })} ${d}`;
+  return `${dateFormatter(undefined, { weekday: 'short' }, 'UTC').format(dt)} ${d}`;
 }
 
 /** Share of events per source over the window, biggest first: [["api", 0.8], ["mcp", 0.2]]. */

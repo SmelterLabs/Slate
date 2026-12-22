@@ -95,20 +95,20 @@ export function entriesFrom(comments: Comment[], events: SlateEvent[]): Activity
   return out.sort((a, b) => a.at.localeCompare(b.at));
 }
 
-const stampFmt = workspaceFormatter('en-US', {
+const stampFmt = workspaceFormatter(undefined, {
   month: 'short',
   day: 'numeric',
   hour: 'numeric',
   minute: '2-digit',
 });
-const stampYearFmt = workspaceFormatter('en-US', {
+const stampYearFmt = workspaceFormatter(undefined, {
   month: 'short',
   day: 'numeric',
   year: 'numeric',
   hour: 'numeric',
   minute: '2-digit',
 });
-const timeOnly = workspaceFormatter('en-US', { hour: 'numeric', minute: '2-digit' });
+const timeOnly = workspaceFormatter(undefined, { hour: 'numeric', minute: '2-digit' });
 const dayKey = workspaceFormatter('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' });
 
 /** ClickUp-style stamp: "2:14 PM" today, "Oct 21 at 2:14 PM" this year, with the year otherwise. */

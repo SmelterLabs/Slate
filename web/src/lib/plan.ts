@@ -41,8 +41,8 @@ export interface PlanOut {
   agents: AgentPlan[];
 }
 
-const timeFmt = workspaceFormatter('en-US', { hour: 'numeric', minute: '2-digit' });
-const dayFmt = workspaceFormatter('en-US', { weekday: 'short' });
+const timeFmt = workspaceFormatter(undefined, { hour: 'numeric', minute: '2-digit' });
+const dayFmt = workspaceFormatter(undefined, { weekday: 'short' });
 
 /** "now", "6:00 AM" (today), "Tue 6:00 AM" (another day); a past time reads "now". */
 export function planWhen(at: string | null, now: Date = new Date()): string {

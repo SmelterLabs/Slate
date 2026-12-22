@@ -155,9 +155,11 @@ def get_file(session: Session, file_id: str) -> DocFile:
 # --- the date in a file's name ----------------------------------------------------------------
 # People name files by date ("2026-10-30 - Example Project.pdf", "Quote 10-30-26.xlsx"). A file doc
 # whose name carries one is created *on that date*, so the drawer's Created column reads the
-# way the folder does; the upload time is still on the revision. ISO first, then US order, then
-# month names; a year is 2000-2099 (two digits mean 20xx). Noon workspace time, so the day
-# never shifts.
+# way the folder does; the upload time is still on the revision. ISO first, then numeric
+# month/day or day/month (unambiguous pairs where one part > 12 or both are equal always parse;
+# ambiguous pairs like 03-04-26 follow the caller's date_order preference or are skipped when
+# unset), then month names; a year is 2000-2099 (two digits mean 20xx). Noon workspace time, so
+# the day never shifts.
 
 _MONTHS = {
     m: i
@@ -171,7 +173,7 @@ _MONTHS = {
             ("jun", "june"),
             ("jul", "july"),
             ("aug", "august"),
-            ("sep", "sept", "september"),
+            ("sep", "september"),
             ("oct", "october"),
             ("nov", "november"),
             ("dec", "december"),
@@ -180,11 +182,9 @@ _MONTHS = {
     )
     for m in names
 }
-_DATE_PATTERNS = [
-    # 2026-10-30, 2026_10_30, 2026.10.30, 20261030
-    (re.compile(r"(?<!\d)(20\d\d)[-_. ]?(\d{1,2})[-_. ]?(\d{1,2})(?!\d)"), ("y", "m", "d")),
-    # 10-30-2026, 10/30/26, 10.30.26
-    (re.compile(r"(?<!\d)(\d{1,2})[-_./](\d{1,2})[-_./](20\d\d|\d\d)(?!\d)"), ("m", "d", "y")),
+_ISO_DATE_RE = re.compile(r"(?<!\d)(20\d\d)[-_. ]?(\d{1,2})[-_. ]?(\d{1,2})(?!\d)")
+_NUMERIC_DATE_RE = re.compile(r"(?<!\d)(\d{1,2})[-_./](\d{1,2})[-_./](20\d\d|\d\d)(?!\d)")
+_MONTH_NAME_PATTERNS = [
     # Oct 30 2026, October 30, 2026, 30 Oct 2026
     (
         re.compile(r"(?<![a-z])([a-z]{3,9})\.? (\d{1,2})(?:st|nd|rd|th)?,? (20\d\d)(?!\d)", re.I),
@@ -194,17 +194,48 @@ _DATE_PATTERNS = [
 ]
 
 
-def date_in_name(name: str) -> date | None:
-    """The calendar date a filename or title carries, or None. The first match in the name
-    wins; a match that is not a real date (month 13, Feb 30) is skipped."""
-    for pattern, order in _DATE_PATTERNS:
-        for m in pattern.finditer(name or ""):
+def date_in_name(name: str, *, date_order: str | None = None) -> date | None:
+    """The calendar date a filename or title carries, or None. The first valid match wins; a
+    match that is not a real date (month 13, Feb 30) is skipped. For numeric two-part dates
+    like ``03-04-26``, unambiguous dates (one part > 12, or both equal) always parse; ambiguous
+    dates use ``date_order`` (``"mdy"`` or ``"dmy"``) when set and are skipped otherwise."""
+    text = name or ""
+    for m in _ISO_DATE_RE.finditer(text):
+        try:
+            return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            continue
+    for m in _NUMERIC_DATE_RE.finditer(text):
+        a, b, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        if year < 100:
+            year += 2000
+        if a == 0 or b == 0:
+            continue
+        if a > 12 and b <= 12:
+            month, day = b, a
+        elif b > 12 and a <= 12:
+            month, day = a, b
+        elif a <= 12 and b <= 12:
+            if a == b or date_order == "mdy":
+                month, day = a, b
+            elif date_order == "dmy":
+                month, day = b, a
+            else:
+                continue
+        else:
+            continue
+        try:
+            return date(year, month, day)
+        except ValueError:
+            continue
+    for pattern, order in _MONTH_NAME_PATTERNS:
+        for m in pattern.finditer(text):
             parts = dict(zip(order, m.groups(), strict=True))
             try:
                 year = int(parts["y"])
                 if year < 100:
                     year += 2000
-                month = _MONTHS.get(parts["mn"].lower()) if "mn" in parts else int(parts["m"])
+                month = _MONTHS.get(parts["mn"].lower())
                 if month is None:
                     continue
                 return date(year, month, int(parts["d"]))
@@ -213,9 +244,9 @@ def date_in_name(name: str) -> date | None:
     return None
 
 
-def created_from_name(name: str) -> datetime | None:
+def created_from_name(name: str, *, date_order: str | None = None) -> datetime | None:
     """`date_in_name` as the stored timestamp: noon in the display timezone, in UTC."""
-    d = date_in_name(name)
+    d = date_in_name(name, date_order=date_order)
     if d is None:
         return None
     local = datetime(d.year, d.month, d.day, 12, tzinfo=ZoneInfo(settings.timezone))

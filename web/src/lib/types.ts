@@ -563,6 +563,10 @@ export interface Prefs {
   theme?: 'auto' | 'light' | 'dark';
   /** Classic, or Quiet glass. Absent is Classic. */
   style?: 'classic' | 'glass';
+  /** Clock format: follow the browser's language (auto/absent), 12-hour, or 24-hour. */
+  time_format?: 'auto' | '12h' | '24h';
+  /** Day/month order for quick-add slash dates and file-name dates. */
+  date_order?: 'auto' | 'mdy' | 'dmy';
   /** Per view key: column key -> folded (true) or open (false), where the viewer flipped it. */
   collapsed?: Record<string, Record<string, boolean>>;
   /** Task ids most recently opened from the command palette, newest first. */

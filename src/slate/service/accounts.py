@@ -35,6 +35,10 @@ TOKEN_RE = re.compile(r"^slate_([0-9A-Za-z]{12})_([A-Za-z0-9_-]{20,})$")
 THEMES = ("auto", "light", "dark")
 # How the board is drawn: Classic, or Quiet glass. Absent is Classic.
 STYLES = ("classic", "glass")
+# Clock display: follow the browser's language (auto/absent), 12-hour, or 24-hour.
+TIME_FORMATS = ("auto", "12h", "24h")
+# Day/month order for quick add and file-name dates: follow browser (auto/absent), MM/DD, or DD/MM.
+DATE_ORDERS = ("auto", "mdy", "dmy")
 # Inbox reasons a person can choose to get as phone/desktop notifications (service/push.py).
 PUSH_REASONS = (
     "mention",
@@ -1080,6 +1084,12 @@ def _validate_prefs(prefs: dict[str, Any]) -> None:
     style = prefs.get("style")
     if style is not None and style not in STYLES:
         raise Invalid(f"style must be one of {list(STYLES)}")
+    time_format = prefs.get("time_format")
+    if time_format is not None and time_format not in TIME_FORMATS:
+        raise Invalid(f"time_format must be one of {list(TIME_FORMATS)}")
+    date_order = prefs.get("date_order")
+    if date_order is not None and date_order not in DATE_ORDERS:
+        raise Invalid(f"date_order must be one of {list(DATE_ORDERS)}")
     collapsed = prefs.get("collapsed")
     if collapsed is not None:
         ok = isinstance(collapsed, dict) and all(

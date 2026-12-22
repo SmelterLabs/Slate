@@ -4,18 +4,23 @@ import { workspaceDay } from './quickadd';
 import { workspaceFormatter } from './timezone';
 import type { Item } from './types';
 
-const short = workspaceFormatter('en-US', { month: 'short', day: 'numeric' });
-const withYear = workspaceFormatter('en-US', {
+const short = workspaceFormatter(undefined, { month: 'short', day: 'numeric' });
+const withYear = workspaceFormatter(undefined, {
   month: 'short',
   day: 'numeric',
   year: 'numeric',
 });
-const timeFmt = workspaceFormatter('en-US', {
+const timeFmt = workspaceFormatter(undefined, {
   hour: 'numeric',
   minute: '2-digit',
 });
+const hm24 = workspaceFormatter('en-GB', {
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
 
-const fullStampFmt = workspaceFormatter('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+const fullStampFmt = workspaceFormatter(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 /** The exact moment, in the workspace timezone: the title on a relative stamp. */
 export function fullStamp(iso: string): string {
@@ -37,7 +42,7 @@ export function dueLabel(iso: string, now: Date = new Date(), dateOnly?: boolean
   const tomorrow = workspaceDay(new Date(now.getTime() + 86_400_000));
   const time = timeFmt.format(d);
   // The item's `due_date_only` when known; else 17:00 (Slate's default time) reads as no time.
-  const tail = (dateOnly ?? time === '5:00 PM') ? '' : ` ${time}`;
+  const tail = (dateOnly ?? hm24.format(d) === '17:00') ? '' : ` ${time}`;
   if (day === today) return `Today${tail}`;
   if (day === tomorrow) return `Tomorrow${tail}`;
   return shortDate(iso, now);

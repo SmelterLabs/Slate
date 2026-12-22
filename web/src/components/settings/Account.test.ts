@@ -1,0 +1,118 @@
+// @vitest-environment happy-dom
+import { flushSync, mount, unmount } from 'svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const apiMocks = vi.hoisted(() => ({
+  api: vi.fn(async () => undefined),
+  get: vi.fn(async (_path: string): Promise<unknown> => []),
+  post: vi.fn(async () => ({})),
+  patch: vi.fn(async (_path: string, body?: Record<string, unknown>) => ({ ...body })),
+  put: vi.fn(async (_path: string, body?: Record<string, unknown>) => ({
+    id: 'A1',
+    handle: 'alex',
+    display_name: 'Alex',
+    kind: 'person',
+    timezone: body?.timezone ?? null,
+  })),
+}));
+
+vi.mock('../../lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/api')>();
+  return { ...actual, ...apiMocks };
+});
+
+import { board } from '../../lib/store.svelte';
+import { dateOrder, setDateOrder, setTimeFormat, setWorkspaceTimezone, timeFormat } from '../../lib/timezone';
+import Account from './Account.svelte';
+
+let target: HTMLDivElement;
+let instance: Record<string, unknown> | null = null;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  apiMocks.get.mockImplementation(async (path: string) => {
+    if (path === '/me/calendar-feed') {
+      return { active: false, id: null, created_at: null, last_used_at: null };
+    }
+    return [];
+  });
+  board.me = {
+    account: { id: 'A1', handle: 'alex', display_name: 'Alex', kind: 'person', role: 'owner', timezone: null },
+    scopes: ['admin'],
+    token_id: 'T1',
+    prefs: {},
+    timezone: 'UTC',
+  };
+  setWorkspaceTimezone('UTC');
+  setTimeFormat('auto');
+  setDateOrder('auto');
+  target = document.createElement('div');
+  document.body.appendChild(target);
+});
+
+afterEach(() => {
+  if (instance) unmount(instance);
+  instance = null;
+  target.remove();
+  board.me = null;
+  setWorkspaceTimezone('America/Chicago');
+  setTimeFormat('auto');
+  setDateOrder('auto');
+});
+
+describe('Account settings', () => {
+  it('searches every browser timezone and saves the picked zone', async () => {
+    instance = mount(Account, { target });
+    flushSync();
+
+    const input = target.querySelector<HTMLInputElement>('input[aria-label="Personal timezone"]')!;
+    input.dispatchEvent(new FocusEvent('focus'));
+    flushSync();
+
+    input.value = 'nairobi';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+
+    const opt = [...target.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((b) =>
+      b.textContent?.includes('Africa/Nairobi'),
+    );
+    expect(opt).toBeTruthy();
+    opt!.click();
+    flushSync();
+
+    const saveBtn = [...target.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Save timezone'),
+    );
+    expect(saveBtn).toBeTruthy();
+    saveBtn!.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(apiMocks.put).toHaveBeenCalledWith('/me/timezone', { timezone: 'Africa/Nairobi' });
+  });
+
+  it('saves 12/24-hour clock and day/month date order prefs', async () => {
+    instance = mount(Account, { target });
+    flushSync();
+
+    const btn24 = [...target.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === '24-hour',
+    )!;
+    btn24.click();
+    flushSync();
+    await Promise.resolve();
+
+    expect(timeFormat()).toBe('24h');
+    expect(apiMocks.patch).toHaveBeenCalledWith('/me/prefs', { time_format: '24h' });
+
+    const btnDmy = [...target.querySelectorAll<HTMLButtonElement>('button')].find(
+      (b) => b.textContent?.trim() === 'Day / Month',
+    )!;
+    btnDmy.click();
+    flushSync();
+    await Promise.resolve();
+
+    expect(dateOrder()).toBe('dmy');
+    expect(apiMocks.patch).toHaveBeenCalledWith('/me/prefs', { date_order: 'dmy' });
+  });
+});

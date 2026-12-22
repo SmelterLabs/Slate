@@ -179,6 +179,16 @@ class Prefs(BaseModel):
     style: Literal["classic", "glass"] | None = Field(
         default=None, description="How the board is drawn: classic (absent) or glass (Quiet glass)"
     )
+    time_format: Literal["auto", "12h", "24h"] | None = Field(
+        default=None,
+        description="Clock format: auto (absent, follow browser language), 12h, or 24h",
+    )
+    date_order: Literal["auto", "mdy", "dmy"] | None = Field(
+        default=None,
+        description="Day/month order for quick-add slash dates and file-name dates: "
+        "auto (absent, follow browser language in quick add and skip ambiguous file-name dates), "
+        "mdy (month/day), or dmy (day/month)",
+    )
     collapsed: dict[str, dict[str, StrictBool]] | None = Field(
         default=None, description="Per view key: column key -> folded (true) or open (false)"
     )

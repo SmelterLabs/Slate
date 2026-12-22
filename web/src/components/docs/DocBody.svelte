@@ -387,7 +387,7 @@
   }
 
   function insertDate() {
-    const label = dateFormatter('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date());
+    const label = dateFormatter(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date());
     run(() => exec('insertText', label));
   }
 
