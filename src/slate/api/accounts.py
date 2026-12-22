@@ -17,7 +17,7 @@ from pydantic import (
     field_validator,
 )
 
-from slate import mailer
+from slate import dates, mailer
 from slate.api import collaboration
 from slate.api.auth import AdminAuth, DbSession, ReadAuth, WriteAuth
 from slate.models import Account, Token
@@ -252,7 +252,15 @@ class MeOut(BaseModel):
         description="Email notifications are set up (SLATE_SMTP_HOST); the board shows the "
         "Email column in Notifications",
     )
-    timezone: str = Field(default="UTC", description="Workspace IANA timezone (SLATE_TIMEZONE)")
+    timezone: str = Field(default="UTC", description="Effective IANA timezone for this account")
+    default_due_time: str = Field(
+        default="17:00",
+        description="Workspace default HH:MM clock time for date-only due dates",
+    )
+    agent_start_time: str = Field(
+        default="06:00",
+        description="Workspace default HH:MM clock time for date-only agent starts",
+    )
     link_schemes: list[str] = Field(
         default=["http", "https"],
         description="URL schemes accepted for an agent's url and thread.url (the badge's Open "
@@ -624,6 +632,8 @@ def me_view(session, principal: accounts.Principal) -> MeOut:
         email=mailer.enabled(),
         link_schemes=safe_link_schemes(settings.link_schemes),
         timezone=accounts.timezone_name(principal.account),
+        default_due_time=dates.format_hhmm(dates.default_due_time()),
+        agent_start_time=dates.format_hhmm(dates.agent_start_time()),
         session_expires_at=token.expires_at if token and token.browser_session else None,
         allow_member_byo=agent_rules.allow_member_byo(session),
         account_email=principal.account.email,

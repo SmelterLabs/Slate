@@ -24,7 +24,7 @@ os.environ.setdefault("SLATE_PUSH_ENDPOINT_HOSTS", '["push.example.com"]')
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from slate import models  # noqa: E402, F401
+from slate import dates, models  # noqa: E402, F401
 from slate.app import create_app  # noqa: E402
 from slate.db import Base, SessionLocal, engine  # noqa: E402
 from slate.service import item_cache, updates  # noqa: E402
@@ -34,10 +34,12 @@ item_cache.VERIFY = True  # every cached GET /items is checked against a fresh b
 
 @pytest.fixture(autouse=True)
 def fresh_schema():
+    dates.reset_workspace_defaults()
     Base.metadata.create_all(engine)
     item_cache.cache.clear()
     updates.clear_cache()
     yield
+    dates.reset_workspace_defaults()
     # lists.default_status_id <-> statuses.list_id is circular, so drop with FKs off.
     with engine.connect() as conn:
         conn.exec_driver_sql("PRAGMA foreign_keys=OFF")

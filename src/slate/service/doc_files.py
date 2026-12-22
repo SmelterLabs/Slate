@@ -13,7 +13,6 @@ import zlib
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, load_only
@@ -245,11 +244,13 @@ def date_in_name(name: str, *, date_order: str | None = None) -> date | None:
 
 
 def created_from_name(name: str, *, date_order: str | None = None) -> datetime | None:
-    """`date_in_name` as the stored timestamp: noon in the display timezone, in UTC."""
+    """`date_in_name` as the stored timestamp: noon in the workspace timezone, in UTC."""
+    from slate import dates
+
     d = date_in_name(name, date_order=date_order)
     if d is None:
         return None
-    local = datetime(d.year, d.month, d.day, 12, tzinfo=ZoneInfo(settings.timezone))
+    local = datetime(d.year, d.month, d.day, 12, tzinfo=dates.workspace_zone())
     return local.astimezone(UTC)
 
 

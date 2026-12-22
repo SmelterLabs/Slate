@@ -604,8 +604,12 @@ export interface Prefs {
 }
 
 export interface Me {
-  /** Workspace IANA zone; when it is missing the board falls back to its default zone. */
+  /** Workspace or account IANA zone; when missing the board falls back to UTC. */
   timezone?: string;
+  /** Workspace default HH:MM clock time for date-only due dates (default "17:00"). */
+  default_due_time?: string;
+  /** Workspace default HH:MM clock time for date-only agent starts (default "06:00"). */
+  agent_start_time?: string;
   account: Account;
   scopes: string[];
   token_id: string;

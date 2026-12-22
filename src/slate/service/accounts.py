@@ -23,7 +23,8 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from slate.dates import LOCAL, validate_timezone, zone_for
+from slate import dates
+from slate.dates import validate_timezone, zone_for
 from slate.ids import new_id
 from slate.models import SYSTEM_HANDLE, Account, AccountKind, Event, Role, Source, Token, utcnow
 from slate.service.core import Actor, apply_change
@@ -206,9 +207,9 @@ def usage(
     adds (`slate.ratelimit`)."""
     account = get_account(session, account_id)
     now = now or utcnow()
-    today = now.astimezone(LOCAL).date()
+    today = now.astimezone(dates.workspace_zone()).date()
     first = today - timedelta(days=days - 1)
-    start = datetime.combine(first, time.min, tzinfo=LOCAL).astimezone(UTC)
+    start = datetime.combine(first, time.min, tzinfo=dates.workspace_zone()).astimezone(UTC)
     by_day: dict[str, dict[str, int]] = {
         (first + timedelta(days=i)).isoformat(): {} for i in range(days)
     }
@@ -220,7 +221,7 @@ def usage(
     )
     total = 0
     for at, source, type_ in rows:
-        day = at.astimezone(LOCAL).date().isoformat()
+        day = at.astimezone(dates.workspace_zone()).date().isoformat()
         src = source.value if hasattr(source, "value") else str(source)
         bucket = by_day.setdefault(day, {})
         bucket[src] = bucket.get(src, 0) + 1
@@ -753,11 +754,9 @@ def timezone_of(account: Account | None) -> ZoneInfo:
 
 def timezone_name(account: Account | None) -> str:
     """Effective IANA timezone name for an account (its own preference or workspace default)."""
-    from slate.settings import settings
-
     if account is not None and account.timezone:
         return account.timezone
-    return settings.timezone
+    return dates.workspace_timezone()
 
 
 def set_timezone(
@@ -940,6 +939,9 @@ def bootstrap(
         if _bootstrapped(session):
             raise Gone("Slate is already bootstrapped")
         cx.create(account, "account.created")
+        from slate.service import workspace_settings
+
+        workspace_settings.apply_bootstrap_timezone(session, cx, tz_norm)
         token, plaintext = create_token(
             session, actor, account_id=account.id, scopes=["admin"], label="bootstrap"
         )

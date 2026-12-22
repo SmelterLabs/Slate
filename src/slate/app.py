@@ -154,6 +154,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     crypto.ensure_secret_key()
     try:
         with SessionLocal() as session:
+            from slate.service import workspace_settings
+
+            workspace_settings.sync_from_db(session)
             setup_secret = accounts.init_bootstrap_secret(session)
         if setup_secret:
             log.warning(

@@ -63,8 +63,9 @@ from slate.service.lists import WORK_LIST, on_work_list
 
 DUE_SOON_HOURS = 24
 OVERDUE_AFTER = timedelta(hours=1)
-# Date-only overdue falls at midnight after 17:00 local (7 h; 8 h on a DST fall-back day).
-_OVERDUE_LOOKBACK = timedelta(hours=8)
+# Date-only overdue falls at midnight at the end of the due day (up to 25 h on a DST fall-back
+# day when default_due_time is 00:00).
+_OVERDUE_LOOKBACK = timedelta(hours=25)
 
 
 @dataclass(frozen=True)

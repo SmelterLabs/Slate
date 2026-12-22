@@ -146,3 +146,30 @@ test('Account searches every browser timezone and saves clock and date order pre
   expect(me.prefs.time_format).toBe('24h');
   expect(me.prefs.date_order).toBe('dmy');
 });
+
+test('General settings saves workspace default due time and agent start time', async ({ page }) => {
+  await signIn(page);
+  await page.goto('/#/settings/workspace');
+
+  const section = page.getByRole('region', { name: 'Workspace schedule' });
+  await expect(section).toBeVisible();
+
+  const dueInput = section.getByRole('combobox', { name: 'Default due time' });
+  await dueInput.fill('14:30');
+  await dueInput.press('Enter');
+
+  const startInput = section.getByRole('combobox', { name: 'Agent start time' });
+  await startInput.fill('08:15');
+  await startInput.press('Enter');
+
+  const saved = page.waitForResponse((r) => r.request().method() === 'PUT' && r.url().endsWith('/settings/schedule'));
+  await section.getByRole('button', { name: 'Save schedule' }).click();
+  await saved;
+
+  const schedule = await api<{ default_due_time: string; agent_start_time: string }>('GET', '/settings/schedule');
+  expect(schedule.default_due_time).toBe('14:30');
+  expect(schedule.agent_start_time).toBe('08:15');
+
+  // Restore defaults so later tests in the shared E2E database see 17:00 and 06:00.
+  await api('PUT', '/settings/schedule', { default_due_time: '17:00', agent_start_time: '06:00' });
+});

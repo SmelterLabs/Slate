@@ -2,7 +2,7 @@
 // a tag pill, and whether a column is folded. Pure.
 
 import { workspaceDay } from './quickadd';
-import { workspaceFormatter } from './timezone';
+import { defaultDueTime, workspaceFormatter } from './timezone';
 import type { Tag } from './types';
 import { addDays } from './when';
 
@@ -21,7 +21,7 @@ const monthDayYear = workspaceFormatter(undefined, {
 /** "4:00 pm" / "16:00", or '' for 17:00 when date-only status is unknown (Slate's stand-in for "no time"). */
 function clock(d: Date, dateOnly?: boolean): string {
   if (dateOnly === true) return '';
-  if (dateOnly !== false && hm24.format(d) === '17:00') return '';
+  if (dateOnly !== false && hm24.format(d) === defaultDueTime()) return '';
   return time.format(d).replace(' AM', ' am').replace(' PM', ' pm');
 }
 

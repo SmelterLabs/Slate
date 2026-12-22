@@ -1,7 +1,7 @@
 // Display helpers. Dates use the configured workspace zone (the default until /me loads).
 
 import { workspaceDay } from './quickadd';
-import { workspaceFormatter } from './timezone';
+import { defaultDueTime, workspaceFormatter } from './timezone';
 import type { Item } from './types';
 
 const short = workspaceFormatter(undefined, { month: 'short', day: 'numeric' });
@@ -42,7 +42,7 @@ export function dueLabel(iso: string, now: Date = new Date(), dateOnly?: boolean
   const tomorrow = workspaceDay(new Date(now.getTime() + 86_400_000));
   const time = timeFmt.format(d);
   // The item's `due_date_only` when known; else 17:00 (Slate's default time) reads as no time.
-  const tail = (dateOnly ?? hm24.format(d) === '17:00') ? '' : ` ${time}`;
+  const tail = (dateOnly ?? hm24.format(d) === defaultDueTime()) ? '' : ` ${time}`;
   if (day === today) return `Today${tail}`;
   if (day === tomorrow) return `Tomorrow${tail}`;
   return shortDate(iso, now);

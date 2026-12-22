@@ -12,7 +12,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 
 - Claim an empty workspace once; create the owner and starter views.
 - Sign in with a token or an invitation and sign out from the board.
-- Set the workspace timezone for date entry, due days and new recurring rules.
+- Set the workspace timezone (from first-run setup when `SLATE_TIMEZONE` is unset, or in Settings → General) plus the workspace default due time (default 17:00) and agent start time (default 06:00).
 - Set or clear the default filing list in General; ordinary filing without a list needs a usable default.
 - Supply a filing note, default owner and additive tags on a list; guest restrictions still apply.
 - Mark a list as reference material to keep it searchable but outside normal work queues.

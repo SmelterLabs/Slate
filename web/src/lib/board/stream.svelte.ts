@@ -5,7 +5,7 @@
 // reducer (lib/reducer.ts); what it cannot supply is fetched again here.
 
 import { flushSync } from 'svelte';
-import { applyDateTimePrefs, setWorkspaceTimezone } from '../timezone';
+import { applyDateTimePrefs, setWorkspaceSchedule, setWorkspaceTimezone } from '../timezone';
 import { ApiError, api, configure, get, post } from '../api';
 import { cursorOf } from '../cursor';
 import { agents } from '../agents.svelte';
@@ -85,6 +85,7 @@ export class BoardStream extends BoardLoad {
     }
     const me = await api<Me>('GET', '/me', undefined, token);
     setWorkspaceTimezone(me.timezone);
+    setWorkspaceSchedule(me);
     applyDateTimePrefs(me.prefs);
     withStorage((storage) => storage.setItem(TOKEN_KEY, token));
     this.token = token;
@@ -95,6 +96,7 @@ export class BoardStream extends BoardLoad {
   async adoptCookieSession(me?: Me): Promise<void> {
     const resolved = me ?? (await api<Me>('GET', '/me', undefined, COOKIE_SESSION));
     setWorkspaceTimezone(resolved.timezone);
+    setWorkspaceSchedule(resolved);
     applyDateTimePrefs(resolved.prefs);
     withStorage((storage) => storage.setItem(TOKEN_KEY, COOKIE_SESSION));
     this.token = COOKIE_SESSION;
@@ -119,6 +121,7 @@ export class BoardStream extends BoardLoad {
 
   signOut() {
     setWorkspaceTimezone();
+    setWorkspaceSchedule();
     applyDateTimePrefs();
     for (const fn of this.#signOutListeners) fn();
     withStorage((storage) => storage.removeItem(TOKEN_KEY));
@@ -159,6 +162,7 @@ export class BoardStream extends BoardLoad {
         if (gen !== this.#startGen) return;
         this.me = me;
         setWorkspaceTimezone(me.timezone);
+        setWorkspaceSchedule(me);
         applyDateTimePrefs(me.prefs);
         applyLook(me.prefs ?? {});
         void this.adoptLocalPrefs();
@@ -441,6 +445,7 @@ export class BoardStream extends BoardLoad {
       const fresh = await get<Me>('/me'); // a 401 signs out instead of retrying forever
       meCursor = cursorOf(fresh);
       setWorkspaceTimezone(fresh.timezone);
+      setWorkspaceSchedule(fresh);
       if (this.token === COOKIE_SESSION && JSON.stringify(fresh.access) !== JSON.stringify(this.me?.access)) {
         location.reload(); // scopes changed while disconnected: discard every content/blob cache
         return;
@@ -555,6 +560,22 @@ export class BoardStream extends BoardLoad {
     }
     if (ev.type === 'settings.changed' && ev.field === 'updates.channel' && this.canManage) {
       void updates.load(true);
+    }
+    if (ev.type === 'settings.changed' && ev.field === 'workspace.schedule' && this.me) {
+      const next = ev.after as {
+        timezone?: string;
+        default_due_time?: string;
+        agent_start_time?: string;
+      } | null;
+      if (next) {
+        setWorkspaceSchedule(next);
+        this.me.default_due_time = next.default_due_time ?? this.me.default_due_time;
+        this.me.agent_start_time = next.agent_start_time ?? this.me.agent_start_time;
+        if (next.timezone && !this.me.account.timezone) {
+          this.me.timezone = next.timezone;
+          setWorkspaceTimezone(next.timezone);
+        }
+      }
     }
     // A share, role or privacy change about this account: what the board may show changed.
     if (affectsMyAccess(ev, this.me)) {

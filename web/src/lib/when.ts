@@ -3,7 +3,7 @@
 // naive `YYYY-MM-DDTHH:MM` as workspace wall time (ARCHITECTURE "The date rule").
 
 import { workspaceDay } from './quickadd';
-import { dateFormatter, uses24Hour, workspaceFormatter } from './timezone';
+import { dateFormatter, defaultDueTime, uses24Hour, workspaceFormatter } from './timezone';
 
 /** The default due time: a date with no time means 17:00 workspace. */
 export const DEFAULT_TIME = '17:00';
@@ -31,7 +31,7 @@ export function splitWhen(iso: string | null, dateOnly?: boolean): { date: strin
   if (!iso) return { date: '', time: '' };
   const at = new Date(iso);
   const time = hm.format(at);
-  const bare = dateOnly ?? time === DEFAULT_TIME;
+  const bare = dateOnly ?? time === defaultDueTime();
   return { date: workspaceDay(at), time: bare ? '' : time };
 }
 

@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
+  agentStartTime,
   dateFormatter,
+  defaultDueTime,
   filterTimezones,
   resolvedDateOrder,
   setDateOrder,
   setDisplayLocale,
   setTimeFormat,
+  setWorkspaceSchedule,
   setWorkspaceTimezone,
   supportedTimezones,
   uses24Hour,
@@ -19,17 +22,20 @@ import { filterTimeSlots, splitWhen, timeLabel, timePresets } from './when';
 import { cardDue } from './cards';
 import { stamp } from './activity';
 import { workspaceInstant, dayOf } from './views';
+import { dueRunAt } from './pickup';
 
 const boundary = new Date('2030-01-01T23:30:00Z');
 // Each test starts in the sample zone and locale; with no zone given the board falls back to UTC.
 beforeEach(() => {
   setWorkspaceTimezone('America/Chicago');
+  setWorkspaceSchedule();
   setDisplayLocale('en-US');
   setTimeFormat('auto');
   setDateOrder('auto');
 });
 afterEach(() => {
   setWorkspaceTimezone('America/Chicago');
+  setWorkspaceSchedule();
   setDisplayLocale('en-US');
   setTimeFormat('auto');
   setDateOrder('auto');
@@ -150,5 +156,22 @@ describe('date and time preferences', () => {
     expect(filterTimezones(zones, 'new york')).toContain('America/New_York');
     expect(filterTimezones(zones, 'nairobi')).toEqual(['Africa/Nairobi']);
     expect(filterTimezones(zones, 'sao paulo')).toContain('America/Sao_Paulo');
+  });
+
+  it('uses configured workspace default due time and agent start time', () => {
+    setWorkspaceSchedule({ default_due_time: '14:30', agent_start_time: '08:15' });
+    expect(defaultDueTime()).toBe('14:30');
+    expect(agentStartTime()).toBe('08:15');
+
+    // 14:30 CDT on 2026-10-23 is 19:30Z.
+    expect(workspaceInstant('2026-10-23').toISOString()).toBe('2026-10-23T19:30:00.000Z');
+    expect(splitWhen('2026-10-23T19:30:00Z')).toEqual({ date: '2026-10-23', time: '' });
+    expect(dueLabel('2026-10-23T19:30:00Z', sampleNow)).toBe('Today');
+    expect(cardDue('2026-10-23T19:30:00Z', sampleNow)).toEqual({ text: 'Today', tone: 'today' });
+
+    // Date-only agent run time is 08:15 CDT = 13:15Z.
+    expect(dueRunAt({ due_at: '2026-10-23T19:30:00Z', due_date_only: true })).toBe(
+      Date.parse('2026-10-23T13:15:00.000Z'),
+    );
   });
 });

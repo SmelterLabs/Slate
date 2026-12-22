@@ -8,7 +8,7 @@
 import { addDays, weekday } from './when';
 import { workspaceDay } from './quickadd';
 import { priorityLong } from './priority';
-import { dateFormatter, workspaceFormatter, workspaceTimezone } from './timezone';
+import { dateFormatter, defaultDueTime, parseHHMM, workspaceFormatter, workspaceTimezone } from './timezone';
 import type {
   Account,
   Item,
@@ -326,9 +326,12 @@ function wallClock(at: Date): { ymd: string; h: number; m: number; s: number } {
 }
 
 /** The instant of a workspace wall-clock time. DST-safe: the offset is read at the result. */
-export function workspaceInstant(ymd: string, h = 17, m = 0): Date {
+export function workspaceInstant(ymd: string, h?: number, m?: number): Date {
+  const [defH, defM] = parseHHMM(defaultDueTime());
+  const hour = h ?? defH;
+  const minute = m ?? defM;
   const [y, mo, d] = ymd.split('-').map(Number);
-  const asUtc = Date.UTC(y, mo - 1, d, h, m);
+  const asUtc = Date.UTC(y, mo - 1, d, hour, minute);
   let guess = asUtc;
   for (let i = 0; i < 2; i++) {
     const w = wallClock(new Date(guess));

@@ -4,11 +4,17 @@
 import { SvelteMap } from 'svelte/reactivity';
 
 export const DEFAULT_TIMEZONE = 'UTC';
+export const DEFAULT_DUE_TIME = '17:00';
+export const DEFAULT_AGENT_START_TIME = '06:00';
 export type TimeFormat = 'auto' | '12h' | '24h';
 export type DateOrder = 'auto' | 'mdy' | 'dmy';
 
+const HHMM_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
 const workspace = new SvelteMap<string, string>([
   ['timezone', DEFAULT_TIMEZONE],
+  ['defaultDueTime', DEFAULT_DUE_TIME],
+  ['agentStartTime', DEFAULT_AGENT_START_TIME],
   ['timeFormat', 'auto'],
   ['dateOrder', 'auto'],
   ['locale', ''],
@@ -38,6 +44,32 @@ export function workspaceTimezone(): string {
 /** Missing metadata (old servers or sign-out) and invalid IANA names fall back safely. */
 export function setWorkspaceTimezone(zone?: string | null): void {
   workspace.set('timezone', safeZone(zone));
+}
+
+function safeHHMM(value: string | null | undefined, fallback: string): string {
+  const s = value?.trim() ?? '';
+  return HHMM_RE.test(s) ? s : fallback;
+}
+
+export function defaultDueTime(): string {
+  return workspace.get('defaultDueTime')!;
+}
+
+export function agentStartTime(): string {
+  return workspace.get('agentStartTime')!;
+}
+
+export function parseHHMM(hhmm: string): [number, number] {
+  const [h, m] = hhmm.split(':').map(Number);
+  return [Number.isFinite(h) ? h : 0, Number.isFinite(m) ? m : 0];
+}
+
+export function setWorkspaceSchedule(schedule?: {
+  default_due_time?: string | null;
+  agent_start_time?: string | null;
+}): void {
+  workspace.set('defaultDueTime', safeHHMM(schedule?.default_due_time, DEFAULT_DUE_TIME));
+  workspace.set('agentStartTime', safeHHMM(schedule?.agent_start_time, DEFAULT_AGENT_START_TIME));
 }
 
 export function asTimeFormat(value?: string | null): TimeFormat {

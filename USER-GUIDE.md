@@ -41,6 +41,8 @@ Open Slate's address (for example `https://slate.example.com`) in a modern brows
 
 **Date and time format.** Dates and times follow your browser's language by default. Open **Settings → Account** to search and pick any IANA time zone your browser knows, switch between **Auto**, **12-hour** and **24-hour** clocks, or set the **Date order** (**Auto**, **Month / Day**, or **Day / Month**) used for slash dates in Quick add (such as `11/2`) and dates read from uploaded file names. When Date order is **Auto**, Quick add follows your browser's language and ambiguous file-name dates (such as `03-04-26`) are skipped.
 
+**Workspace schedule (owner or admin).** The timezone chosen during first-run setup becomes the workspace timezone unless `SLATE_TIMEZONE` is already set on the server. Open **Settings → General** to change the workspace timezone, the **Default due time** given to date-only due dates (default `17:00`), and the **Agent start time** when agents start date-only tasks and parked cards return (default `06:00`).
+
 **Live.** Changes from agents and other screens normally appear automatically. If the connection drops, a yellow "Reconnecting…" bar appears; when it clears, everything that changed meanwhile has been applied. After a new version of Slate is deployed, an open board reloads itself into it, on a computer and a phone alike; if you are typing, it waits until you leave the box.
 
 If the server reports a problem refreshing the weekly sweep or board structure, a message names what could not load and the board keeps the last data it received.

@@ -19,7 +19,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from slate.dates import LOCAL
+from slate import dates
 from slate.models import Account, Invitation, Section, Token, utcnow
 from slate.service.core import apply_change, jsonable
 
@@ -45,7 +45,7 @@ def _notice(
         "inviter": inviter.handle if inviter else None,
         "inviter_name": inviter.display_name if inviter else None,
         "expires_at": jsonable(token.expires_at),
-        "date": token.expires_at.astimezone(LOCAL).date().isoformat(),
+        "date": token.expires_at.astimezone(dates.workspace_zone()).date().isoformat(),
     }
     return after, inviter
 

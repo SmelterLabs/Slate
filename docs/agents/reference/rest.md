@@ -2,7 +2,7 @@
 
 # REST reference
 
-296 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+298 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
@@ -39,7 +39,7 @@
 - [data](#data) (3)
 - [health](#health) (2)
 - [search](#search) (1)
-- [settings](#settings) (17)
+- [settings](#settings) (19)
 - [events](#events) (3)
 - [recurrences](#recurrences) (10)
 
@@ -2414,6 +2414,23 @@ Set or clear the workspace's default filing list (admin). Choose an active work 
 - Body: `InboxListSetting`: `inbox_list_id`\*
 - Returns: `200` [InboxListSetting](#inboxlistsetting)
 
+### `GET /settings/schedule`
+
+Scope: `admin`
+
+Read the workspace timezone, default date-only due time, and date-only agent start time.
+
+- Returns: `200` [WorkspaceScheduleOut](#workspacescheduleout)
+
+### `PUT /settings/schedule`
+
+Scope: `admin`
+
+Update the workspace timezone, default due time, and/or agent start time (owner or admin person only).
+
+- Body: `WorkspaceScheduleIn`: `timezone`, `default_due_time`, `agent_start_time`
+- Returns: `200` [WorkspaceScheduleOut](#workspacescheduleout)
+
 ### `GET /settings/agent-done`
 
 Scope: `admin`
@@ -2668,7 +2685,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### MeOut
 
-`account`: AccountOut, `scopes`: [`read` \| `write` \| `admin`], `token_id`: string, `prefs`: object, `access`: MyAccess?, `ai_add`: boolean, `inbox_list_id`: string?, `email`: boolean, `timezone`: string, `link_schemes`: [string], `session_expires_at`: date-time?, `account_email`: string?, `has_password`: boolean, `allow_member_byo`: boolean
+`account`: AccountOut, `scopes`: [`read` \| `write` \| `admin`], `token_id`: string, `prefs`: object, `access`: MyAccess?, `ai_add`: boolean, `inbox_list_id`: string?, `email`: boolean, `timezone`: string, `default_due_time`: string, `agent_start_time`: string, `link_schemes`: [string], `session_expires_at`: date-time?, `account_email`: string?, `has_password`: boolean, `allow_member_byo`: boolean
 
 ### AccountOut
 
@@ -3077,6 +3094,10 @@ The fields of each response above (see `/openapi.json` for types).
 ### InboxListSetting
 
 `inbox_list_id`: string?
+
+### WorkspaceScheduleOut
+
+`timezone`: string, `timezone_from_env`: boolean, `default_due_time`: string, `agent_start_time`: string
 
 ### AgentDoneSetting
 

@@ -47,6 +47,7 @@ from dateutil.rrule import DAILY, MONTHLY, WEEKLY, YEARLY, rrule, rrulestr
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from slate import dates
 from slate.models import (
     Account,
     Checklist,
@@ -69,7 +70,6 @@ from slate.service import reminders as reminders_svc
 from slate.service import tags as tags_svc
 from slate.service.core import Actor, Change, apply_change
 from slate.service.errors import Conflict, Invalid, NotFound
-from slate.settings import settings
 
 log = logging.getLogger(__name__)
 
@@ -271,7 +271,11 @@ def occurrences(rule: Recurrence, start: datetime) -> Iterator[Occurrence]:
         at = local.astimezone(UTC)
         if at < start:
             continue
-        due = at if timed else datetime.combine(naive.date(), DUE_AT, tzinfo=tz).astimezone(UTC)
+        due = (
+            at
+            if timed
+            else datetime.combine(naive.date(), dates.default_due_time(), tzinfo=tz).astimezone(UTC)
+        )
         yield Occurrence(at=at, due_at=due, local=local, date_only=not timed)
 
 
@@ -468,7 +472,11 @@ def _to_weekday(occ: Occurrence, tz: ZoneInfo) -> Occurrence:
     local = naive.replace(tzinfo=tz)
     at = local.astimezone(UTC)
     timed = not occ.date_only
-    due = at if timed else datetime.combine(naive.date(), DUE_AT, tzinfo=tz).astimezone(UTC)
+    due = (
+        at
+        if timed
+        else datetime.combine(naive.date(), dates.default_due_time(), tzinfo=tz).astimezone(UTC)
+    )
     return Occurrence(at=at, due_at=due, local=local, date_only=occ.date_only)
 
 
@@ -518,7 +526,7 @@ def preview(
     and the next `count` occurrences (same shape as `next_occurrences` in `recurrence_view`).
     For `trigger=on_done` the dates assume each one is done on its due day, starting today."""
     now = now or utcnow()
-    tz = _zone(timezone or settings.timezone)
+    tz = _zone(timezone or dates.workspace_timezone())
     text = _clean_rrule(rrule)
     rule = Recurrence(
         rrule=text,
@@ -672,7 +680,7 @@ def create_recurrence(
     (see `adopt_instance`); `dtstart` then defaults to that item's due day.
     """
     now = now or utcnow()
-    timezone = settings.timezone if timezone is None else timezone
+    timezone = dates.workspace_timezone() if timezone is None else timezone
     tz = _zone(timezone)
     if adopt_item_id is not None and dtstart is None:
         adopted = items_svc.get_item(session, adopt_item_id)

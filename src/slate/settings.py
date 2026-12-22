@@ -153,6 +153,11 @@ class Settings(BaseSettings):
         return value
 
     @property
+    def timezone_explicit(self) -> bool:
+        """True when SLATE_TIMEZONE was explicitly configured (env/.env), not the default UTC."""
+        return "timezone" in self.model_fields_set
+
+    @property
     def database_url(self) -> str:
         if str(self.database_path) == ":memory:":
             return "sqlite+pysqlite:///:memory:"
