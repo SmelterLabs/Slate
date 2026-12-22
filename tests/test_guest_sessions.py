@@ -9,6 +9,7 @@ import pytest
 from freezegun import freeze_time
 from sqlalchemy import select
 
+from slate import dates
 from slate.models import Account, Event, Token, utcnow
 from slate.service import inbox, push, sessions
 from slate.service.access import EventGate
@@ -104,7 +105,7 @@ def test_expiry_notice_once_to_guest_and_inviter(client, alex, todo, db):
     note = next(e for e in notices if e.subject_id == guest_id)
     assert note.after_json["section"] == "Personal" and note.after_json["inviter"] == "alex"
     # The date is Chicago's (UTC's would be a day ahead every evening after 6 pm).
-    expires = (utcnow() + timedelta(days=30)).astimezone(sessions.LOCAL)
+    expires = (utcnow() + timedelta(days=30)).astimezone(dates.workspace_zone())
     assert note.after_json["date"] == expires.date().isoformat()
     # Inbox and push, for both.
     mine = inbox.entries(db, guest)
