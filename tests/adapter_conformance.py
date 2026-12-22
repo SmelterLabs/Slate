@@ -77,9 +77,7 @@ def validate_result(out: Any, *, work_kind: str = "task") -> list[str]:
             if not isinstance(out.get("reply"), str) or not out["reply"].strip():
                 errors.append(f"{work_kind} outcome 'done' requires a non-empty reply string")
         elif outcome not in ("release", "review", "blocked"):
-            errors.append(
-                f"{work_kind} outcome must be 'done' or 'release' (not {outcome!r})"
-            )
+            errors.append(f"{work_kind} outcome must be 'done' or 'release' (not {outcome!r})")
     elif work_kind == "task":
         if outcome == "failed":
             if not isinstance(out.get("note"), str) or not out["note"].strip():
@@ -366,9 +364,7 @@ class AdapterHarness:
             proc.stdin.close()
             time.sleep(stop_after)
             with control.open("a", encoding="utf-8") as fh:
-                fh.write(
-                    json.dumps({"stop": {"by": "alex", "at": "2026-12-01T12:00:05Z"}}) + "\n"
-                )
+                fh.write(json.dumps({"stop": {"by": "alex", "at": "2026-12-01T12:00:05Z"}}) + "\n")
                 fh.flush()
             stdout, stderr = proc.communicate(timeout=timeout)
         progress, result = _parse_json_lines(stdout)

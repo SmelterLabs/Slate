@@ -671,9 +671,7 @@ def list_my_personal_agents(auth: ReadAuth, session: DbSession) -> list[Account]
 
 
 @router.post("/me/agents", status_code=status.HTTP_201_CREATED, response_model=AccountOut)
-def create_my_personal_agent(
-    body: PersonalAgentIn, auth: WriteAuth, session: DbSession
-) -> Account:
+def create_my_personal_agent(body: PersonalAgentIn, auth: WriteAuth, session: DbSession) -> Account:
     """Register a member-owned BYO personal agent whose effective access is permanently capped
     by your own project/list access, the narrower `scope` you choose here, and workspace
     admin deny-list rules. Controlled by the workspace `allow_member_byo` policy toggle."""

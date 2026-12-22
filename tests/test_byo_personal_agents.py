@@ -455,9 +455,7 @@ def test_member_pairing_capability_aggregation_and_dispatch_checks(client, alex,
     with SessionLocal() as s:
         assert s.scalars(select(ChatWake).where(ChatWake.account_id == bot["id"])).all() == []
         ev = s.scalars(
-            select(Event)
-            .where(Event.type == "message.mentioned_agent")
-            .order_by(Event.id.desc())
+            select(Event).where(Event.type == "message.mentioned_agent").order_by(Event.id.desc())
         ).first()
         assert ev is not None
         assert ev.after_json["for"] == []
@@ -514,9 +512,7 @@ def test_member_pairing_capability_aggregation_and_dispatch_checks(client, alex,
     assert r_chat_b.status_code == 201, r_chat_b.text
     with SessionLocal() as s:
         ev = s.scalars(
-            select(Event)
-            .where(Event.type == "message.mentioned_agent")
-            .order_by(Event.id.desc())
+            select(Event).where(Event.type == "message.mentioned_agent").order_by(Event.id.desc())
         ).first()
         assert ev is not None
         assert ev.after_json["for"] == []
@@ -564,9 +560,7 @@ def test_guest_never_sees_member_personal_agent_or_capability_mismatches(client,
     # Live EventGate drops the members-only mention/mismatch event completely for the guest.
     with SessionLocal() as s:
         ev = s.scalars(
-            select(Event)
-            .where(Event.type == "message.mentioned_agent")
-            .order_by(Event.id.desc())
+            select(Event).where(Event.type == "message.mentioned_agent").order_by(Event.id.desc())
         ).first()
         assert ev is not None
         assert ev.after_json["capability_mismatches"][0]["account_id"] == bot["id"]

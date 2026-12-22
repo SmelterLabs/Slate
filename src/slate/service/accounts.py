@@ -432,9 +432,7 @@ def create_account(
         return account
 
 
-def _normalize_agent_scope(
-    session: Session, scope: dict[str, Any] | None
-) -> dict[str, Any] | None:
+def _normalize_agent_scope(session: Session, scope: dict[str, Any] | None) -> dict[str, Any] | None:
     """Validate optional account-level boundaries `{section_ids?, list_ids?, level?,
     denied_actions?}`; None or empty = no extra narrowing beyond the owner and workspace rules."""
     if not scope:
@@ -776,6 +774,8 @@ def set_timezone(
     with apply_change(session, actor) as cx:
         cx.set(account, "timezone", cleaned, "account.updated")
     return account
+
+
 def update_account(
     session: Session,
     actor: Actor,

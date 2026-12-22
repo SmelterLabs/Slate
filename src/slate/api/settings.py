@@ -223,9 +223,7 @@ def get_workspace_schedule(_: AdminAuth, session: DbSession) -> Any:
 
 
 @router.put("/settings/schedule", response_model=WorkspaceScheduleOut)
-def set_workspace_schedule(
-    body: WorkspaceScheduleIn, auth: AdminAuth, session: DbSession
-) -> Any:
+def set_workspace_schedule(body: WorkspaceScheduleIn, auth: AdminAuth, session: DbSession) -> Any:
     """Update the workspace timezone, default due time, and/or agent start time (owner or admin
     person only)."""
     changes = body.model_dump(exclude_unset=True)
