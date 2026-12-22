@@ -172,7 +172,7 @@ and fades out on hover. E2E: `e2e/comment-dots.spec.ts`.
 
 ## Quick-add grammar
 
-Whitespace-separated words; tokens can sit anywhere. `#tag` (lowercased, deduped), `@handle` (lowercased), `~list`, `!urgent|!high|!normal|!low` or `!1`..`!4` (urgent, high, normal and low in that order; the board always shows a priority as its word, never as a number; other bang words stay in the title), `due:today|tomorrow|<weekday or 3+ letter prefix>|YYYY-MM-DD` and `start:` likewise (a weekday is the next one, today if it is that day; resolved on the workspace calendar). An unrecognised `due:` stays in the title. Bare dates, times and repeats are read too (`docs/task-window.md`, "Quick add"). Everything else, single-spaced, is the title; an empty title does not submit.
+Whitespace-separated words; tokens can sit anywhere. `#tag` (lowercased, deduped), `@handle` (lowercased), `~list`, `!urgent|!high|!normal|!low` or `!1`..`!4` (urgent, high, normal and low in that order; the board always shows a priority as its word, never as a number; other bang words stay in the title), `due:today|tomorrow|<weekday or 3+ letter prefix>|YYYY-MM-DD` and `start:` likewise (a weekday is the next one, today if it is that day; resolved on the workspace calendar; numeric slash dates such as `11/2` follow the account's `date_order` preference or the browser's locale when set to Auto). An unrecognised `due:` stays in the title. Bare dates, times and repeats are read too (`docs/task-window.md`, "Quick add"). Everything else, single-spaced, is the title; an empty title does not submit.
 
 ## Run and test
 

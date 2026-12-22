@@ -269,9 +269,7 @@ def compute(session: Session, account: Account, token: Token | None = None) -> A
     if limit:
         cap = min(cap, level_rank(limit.get("level")) or EDIT)
     acct_scope = (
-        account.scope_json
-        if isinstance(account.scope_json, dict) and account.scope_json
-        else None
+        account.scope_json if isinstance(account.scope_json, dict) and account.scope_json else None
     )
     if acct_scope and acct_scope.get("level"):
         cap = min(cap, level_rank(acct_scope.get("level")) or EDIT)
@@ -2612,9 +2610,7 @@ def effective_preview(
         actions = []
         for key, rule in agent_rules.ACTIONS.items():
             denied_by = (
-                "workspace"
-                if key in ws_denied
-                else ("owner" if key in own_denied else None)
+                "workspace" if key in ws_denied else ("owner" if key in own_denied else None)
             )
             actions.append(
                 {

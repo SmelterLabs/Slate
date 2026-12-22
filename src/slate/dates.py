@@ -1,8 +1,9 @@
 """Date input rules shared by REST and MCP.
 
-`due_at` (and `start_at`) accept ISO 8601 or a date-only `YYYY-MM-DD`, which means 17:00
-workspace time that day. A naive ISO datetime is read in the workspace timezone too
-(`SLATE_TIMEZONE`, the display timezone), never as UTC. Everything is stored as aware UTC.
+`due_at` (and `start_at`) accept ISO 8601 or a date-only `YYYY-MM-DD`, which means the
+workspace's default due time (17:00 by default) that day. A naive ISO datetime is read in the
+workspace timezone too (from workspace settings or `SLATE_TIMEZONE`), never as UTC. Everything
+is stored as aware UTC.
 """
 
 from __future__ import annotations
@@ -14,17 +15,84 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from slate.service.errors import Invalid
 from slate.settings import settings
 
+DEFAULT_DATE_ONLY_AT = time(17, 0)
+DEFAULT_AGENT_RUN_AT = time(6, 0)
+
 LOCAL = ZoneInfo(settings.timezone)
-DATE_ONLY_AT = time(17, 0)
-# An agent's task with a date-only due date runs at 06:00 local time that morning, so "due
-# today" means done by the time you look. A due date with a time runs at that time.
-AGENT_RUN_AT = time(6, 0)
+DATE_ONLY_AT = DEFAULT_DATE_ONLY_AT
+# An agent's task with a date-only due date runs at this local time that morning (06:00 by
+# default), so "due today" means done by the time you look. A due date with a time runs at that
+# time. Parked cards also return at this local time.
+AGENT_RUN_AT = DEFAULT_AGENT_RUN_AT
 _DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_HHMM = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
 
 # The last year a date may fall in: one year short of datetime's limit, so the day, week and
 # reminder arithmetic done on a stored date never overflows.
 MAX_YEAR = 9998
+
+
+def validate_hhmm(value: str, label: str = "time") -> time:
+    """Validate a 24-hour HH:MM string (00:00 to 23:59) and return a `time`."""
+    cleaned = value.strip() if isinstance(value, str) else ""
+    if not _HHMM.match(cleaned):
+        raise Invalid(f"{label} must be in 24-hour HH:MM format (00:00 to 23:59)")
+    hour, minute = cleaned.split(":")
+    return time(int(hour), int(minute))
+
+
+def format_hhmm(value: time) -> str:
+    return f"{value.hour:02d}:{value.minute:02d}"
+
+
+def workspace_zone() -> ZoneInfo:
+    return LOCAL
+
+
+def workspace_timezone() -> str:
+    return LOCAL.key
+
+
+def default_due_time() -> time:
+    return DATE_ONLY_AT
+
+
+def agent_start_time() -> time:
+    return AGENT_RUN_AT
+
+
+def configure_workspace(
+    *,
+    timezone: str | None = None,
+    default_due_time: str | time | None = None,
+    agent_start_time: str | time | None = None,
+) -> None:
+    """Update the process-wide workspace timezone and default clock times."""
+    global LOCAL, DATE_ONLY_AT, AGENT_RUN_AT
+    if timezone is not None:
+        cleaned = validate_timezone(timezone)
+        LOCAL = ZoneInfo(cleaned or settings.timezone)
+    if default_due_time is not None:
+        DATE_ONLY_AT = (
+            default_due_time
+            if isinstance(default_due_time, time)
+            else validate_hhmm(default_due_time, "default_due_time")
+        )
+    if agent_start_time is not None:
+        AGENT_RUN_AT = (
+            agent_start_time
+            if isinstance(agent_start_time, time)
+            else validate_hhmm(agent_start_time, "agent_start_time")
+        )
+
+
+def reset_workspace_defaults() -> None:
+    """Restore module defaults from `settings.timezone`, 17:00, and 06:00."""
+    global LOCAL, DATE_ONLY_AT, AGENT_RUN_AT
+    LOCAL = ZoneInfo(settings.timezone)
+    DATE_ONLY_AT = DEFAULT_DATE_ONLY_AT
+    AGENT_RUN_AT = DEFAULT_AGENT_RUN_AT
 
 
 def parse_when(value: str | datetime | None) -> datetime | None:
@@ -59,7 +127,7 @@ def parse_when(value: str | datetime | None) -> datetime | None:
 def _not_a_date(value: object) -> Invalid:
     return Invalid(
         f"'{value}' is not a date: use ISO 8601 (2026-10-23T17:00:00-05:00) "
-        "or a date-only YYYY-MM-DD (means 17:00 workspace time)"
+        f"or a date-only YYYY-MM-DD (means {format_hhmm(DATE_ONLY_AT)} workspace time)"
     )
 
 
@@ -109,8 +177,8 @@ def is_date_only_input(value: object) -> bool:
 
 
 def run_at(due_at: datetime, date_only: bool) -> datetime:
-    """When an agent's task with this due date runs by itself: 06:00 workspace time on the due
-    day for a date-only due date (`items.due_date_only`), else the due time itself."""
+    """When an agent's task with this due date runs by itself: `AGENT_RUN_AT` workspace time on
+    the due day for a date-only due date (`items.due_date_only`), else the due time itself."""
     if not date_only:
         return due_at
     day = due_at.astimezone(LOCAL).date()
@@ -127,10 +195,10 @@ def overdue_at(due_at: datetime, date_only: bool) -> datetime:
 
 
 def early_date_only_due(now: datetime) -> datetime | None:
-    """The one date-only due instant (17:00 workspace time) whose run time (06:00 the same day)
-    has come although the due time has not: today's 17:00 between 06:00 and 17:00, else None.
-    Lets SQL test "run time has come" as `due_at <= now OR (due_date_only AND due_at == this)`
-    without a timezone function."""
+    """The one date-only due instant (`DATE_ONLY_AT` workspace time) whose run time
+    (`AGENT_RUN_AT` the same day) has come although the due time has not: today's `DATE_ONLY_AT`
+    between `AGENT_RUN_AT` and `DATE_ONLY_AT`, else None. Lets SQL test "run time has come" as
+    `due_at <= now OR (due_date_only AND due_at == this)` without a timezone function."""
     local = now.astimezone(LOCAL)
     if not AGENT_RUN_AT <= local.time() < DATE_ONLY_AT:
         return None

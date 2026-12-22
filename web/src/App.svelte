@@ -352,7 +352,7 @@
   });
 
   // Monitor mode: a clock, and a cursor that hides when the mouse rests.
-  const clockFmt = workspaceFormatter('en-US', {
+  const clockFmt = workspaceFormatter(undefined, {
     weekday: 'short',
     month: 'short',
     day: 'numeric',

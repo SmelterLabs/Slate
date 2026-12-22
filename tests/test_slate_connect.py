@@ -936,5 +936,3 @@ def test_install_service_preserves_runtime_env_and_keeps_secrets_out_of_dry_run(
     assert "/bin/sh" not in plist_text
     assert "<key>MY_GATEWAY_KEY</key><string>SUPER-SECRET $HOME ; `whoami`</string>" in plist_text
     assert "SUPER-SECRET" not in json.dumps(installed)
-
-

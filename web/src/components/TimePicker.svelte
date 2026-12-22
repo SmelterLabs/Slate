@@ -2,7 +2,7 @@
   // Fast time picker: type any natural time ("930a", "2:30pm", "14:30", "noon") OR click a
   // quick-pick chip or a slot from the scrollable list. Blank clears back to date-only.
   import { tick } from 'svelte';
-  import { TIME_PRESETS, filterTimeSlots, parseTimeInput, timeLabel } from '../lib/when';
+  import { filterTimeSlots, parseTimeInput, timeLabel, timePresets } from '../lib/when';
   import Icon from './Icon.svelte';
 
   let {
@@ -30,6 +30,7 @@
   const display = $derived(value ? timeLabel(value) : '');
   const shown = $derived(editing ? draft : display);
   const query = $derived(editing ? draft : '');
+  const presets = $derived(timePresets());
   const slots = $derived(filterTimeSlots(query));
 
   $effect(() => {
@@ -193,7 +194,7 @@
   </div>
 
   <div class="time-presets" role="group" aria-label="Quick times">
-    {#each TIME_PRESETS as p (p.hhmm)}
+    {#each presets as p (p.hhmm)}
       <button
         type="button"
         class="pick time-chip"

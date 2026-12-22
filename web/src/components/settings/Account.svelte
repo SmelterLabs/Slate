@@ -6,7 +6,13 @@
   import { board } from '../../lib/store.svelte';
   import { COOKIE_SESSION } from '../../lib/collaboration';
   import { ago, shortDate } from '../../lib/format';
-  import { setWorkspaceTimezone } from '../../lib/timezone';
+  import {
+    filterTimezones,
+    setWorkspaceTimezone,
+    supportedTimezones,
+    type DateOrder,
+    type TimeFormat,
+  } from '../../lib/timezone';
   import type {
     Account,
     CalendarFeedCreated,
@@ -15,19 +21,16 @@
   } from '../../lib/types';
   import Icon from '../Icon.svelte';
 
-  const COMMON_TIMEZONES = [
-    'UTC',
-    'America/New_York',
-    'America/Chicago',
-    'America/Denver',
-    'America/Los_Angeles',
-    'America/Toronto',
-    'Europe/London',
-    'Europe/Paris',
-    'Europe/Berlin',
-    'Asia/Tokyo',
-    'Asia/Singapore',
-    'Australia/Sydney',
+  const TIME_FORMAT_OPTIONS: [TimeFormat, string][] = [
+    ['auto', 'Auto'],
+    ['12h', '12-hour'],
+    ['24h', '24-hour'],
+  ];
+
+  const DATE_ORDER_OPTIONS: [DateOrder, string][] = [
+    ['auto', 'Auto'],
+    ['mdy', 'Month / Day'],
+    ['dmy', 'Day / Month'],
   ];
 
   const me = $derived(board.me);
@@ -35,7 +38,13 @@
     typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone || '' : '';
 
   let tzValue = $state('');
+  let tzQuery = $state('');
+  let tzOpen = $state(false);
+  let tzActive = $state(0);
   let tzSaving = $state(false);
+  let tzListEl = $state<HTMLDivElement | null>(null);
+  const uid = $props.id();
+  const tzListId = `tz-list-${uid}`;
 
   let emailValue = $state('');
   let emailSaving = $state(false);
@@ -55,19 +64,81 @@
   let confirmErase = $state(false);
   let erasing = $state(false);
 
-  const tzOptions = $derived.by(() => {
-    const set = new Set(COMMON_TIMEZONES);
-    if (browserTz) set.add(browserTz);
-    if (me?.account.timezone) set.add(me.account.timezone);
-    return [...set];
+  const allTz = $derived(supportedTimezones([browserTz, me?.account.timezone]));
+  const tzWorkspaceLabel = $derived(`Workspace default (${me?.timezone || 'UTC'})`);
+
+  interface TzOption {
+    value: string;
+    label: string;
+    badge?: string;
+  }
+
+  const tzOptions = $derived.by<TzOption[]>(() => {
+    const q = tzQuery.trim().toLowerCase();
+    const out: TzOption[] = [];
+    if (!q || 'workspace default'.includes(q) || (me?.timezone || 'UTC').toLowerCase().includes(q)) {
+      out.push({ value: '', label: tzWorkspaceLabel });
+    }
+    for (const tz of filterTimezones(allTz, tzQuery)) {
+      out.push({
+        value: tz,
+        label: tz,
+        badge: tz === browserTz ? 'Browser' : undefined,
+      });
+    }
+    return out;
+  });
+
+  $effect(() => {
+    if (tzActive >= tzOptions.length) tzActive = Math.max(0, tzOptions.length - 1);
   });
 
   $effect(() => {
     if (me) {
       tzValue = me.account.timezone ?? '';
+      tzQuery = me.account.timezone ?? '';
       emailValue = me.account_email ?? '';
     }
   });
+
+  function pickTimezone(value: string) {
+    tzValue = value;
+    tzQuery = value;
+    tzOpen = false;
+  }
+
+  function onTzKeydown(e: KeyboardEvent) {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!tzOpen) {
+        tzOpen = true;
+        tzActive = 0;
+        return;
+      }
+      if (tzOptions.length) {
+        tzActive = (tzActive + 1) % tzOptions.length;
+        tzListEl?.children[tzActive]?.scrollIntoView({ block: 'nearest' });
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!tzOpen) {
+        tzOpen = true;
+        tzActive = Math.max(0, tzOptions.length - 1);
+        return;
+      }
+      if (tzOptions.length) {
+        tzActive = (tzActive - 1 + tzOptions.length) % tzOptions.length;
+        tzListEl?.children[tzActive]?.scrollIntoView({ block: 'nearest' });
+      }
+    } else if (e.key === 'Enter' && tzOpen && tzOptions[tzActive]) {
+      e.preventDefault();
+      pickTimezone(tzOptions[tzActive].value);
+    } else if (e.key === 'Escape' && tzOpen) {
+      e.preventDefault();
+      tzQuery = tzValue;
+      tzOpen = false;
+    }
+  }
 
   async function loadExtras() {
     try {
@@ -266,16 +337,114 @@
 
     <section class="acct-block" aria-label="Personal timezone">
       <h2>Timezone</h2>
-      <p class="muted small">Used for Today, daily digests, and quiet hours. Leave on workspace default to follow the server timezone.</p>
+      <p class="muted small">Used for Today, daily digests, and quiet hours. Leave blank for the workspace default.</p>
       <form class="inline-form" onsubmit={saveTimezone}>
-        <select aria-label="Personal timezone" bind:value={tzValue}>
-          <option value="">Workspace default ({me.timezone || 'UTC'})</option>
-          {#each tzOptions as tz (tz)}
-            <option value={tz}>{tz}</option>
-          {/each}
-        </select>
+        <div class="tz-combo">
+          <input
+            type="text"
+            role="combobox"
+            autocomplete="off"
+            aria-label="Personal timezone"
+            aria-controls={tzListId}
+            aria-expanded={tzOpen}
+            aria-autocomplete="list"
+            placeholder={tzWorkspaceLabel}
+            bind:value={tzQuery}
+            onfocus={() => {
+              tzOpen = true;
+              tzActive = 0;
+            }}
+            oninput={() => {
+              tzOpen = true;
+              tzActive = 0;
+              if (!tzQuery.trim()) tzValue = '';
+            }}
+            onkeydown={onTzKeydown}
+            onblur={() => {
+              tzOpen = false;
+              if (tzQuery.trim() && allTz.includes(tzQuery.trim())) {
+                tzValue = tzQuery.trim();
+              } else {
+                tzQuery = tzValue;
+              }
+            }}
+          />
+          {#if tzValue}
+            <button
+              type="button"
+              class="tz-clear"
+              aria-label="Use workspace default timezone"
+              title="Use workspace default"
+              onmousedown={(e) => e.preventDefault()}
+              onclick={() => pickTimezone('')}>×</button
+            >
+          {/if}
+          {#if tzOpen}
+            <div bind:this={tzListEl} id={tzListId} class="tz-list" role="listbox" aria-label="Time zones">
+              {#each tzOptions as opt, i (opt.value || '__workspace__')}
+                <button
+                  type="button"
+                  class="tz-opt"
+                  class:active={i === tzActive}
+                  class:selected={opt.value === tzValue}
+                  role="option"
+                  aria-selected={opt.value === tzValue}
+                  onmousedown={(e) => e.preventDefault()}
+                  onmouseenter={() => (tzActive = i)}
+                  onclick={() => pickTimezone(opt.value)}
+                >
+                  <span>{opt.label}</span>
+                  {#if opt.badge}<span class="pill">{opt.badge}</span>{/if}
+                </button>
+              {:else}
+                <span class="tz-empty muted small">No matching time zone</span>
+              {/each}
+            </div>
+          {/if}
+        </div>
         <button class="secondary" type="submit" disabled={tzSaving}>{tzSaving ? 'Saving…' : 'Save timezone'}</button>
       </form>
+      {#if browserTz && tzValue !== browserTz}
+        <div>
+          <button type="button" class="chip-btn" onclick={() => pickTimezone(browserTz)}>
+            Use browser timezone ({browserTz})
+          </button>
+        </div>
+      {/if}
+    </section>
+
+    <section class="acct-block" aria-label="Date and time format">
+      <h2>Date & time</h2>
+      <p class="muted small">Auto follows your browser's language. Changes apply across every device you sign in on.</p>
+      <div class="pref-row">
+        <span class="pref-label">Clock</span>
+        <div class="seg" role="group" aria-label="Clock format">
+          {#each TIME_FORMAT_OPTIONS as [val, label] (val)}
+            <button
+              type="button"
+              class:on={board.timeFormat === val}
+              aria-pressed={board.timeFormat === val}
+              onclick={() => board.setTimeFormat(val)}>{label}</button
+            >
+          {/each}
+        </div>
+      </div>
+      <div class="pref-row">
+        <span class="pref-label">Date order</span>
+        <div class="seg" role="group" aria-label="Date order">
+          {#each DATE_ORDER_OPTIONS as [val, label] (val)}
+            <button
+              type="button"
+              class:on={board.dateOrder === val}
+              aria-pressed={board.dateOrder === val}
+              onclick={() => board.setDateOrder(val)}>{label}</button
+            >
+          {/each}
+        </div>
+      </div>
+      <p class="muted small">
+        Used for slash dates in Quick Add (such as 11/2) and dates read from uploaded file names. In Auto mode, ambiguous file-name dates are skipped.
+      </p>
     </section>
 
     <section class="acct-block" aria-label="Email and password">
@@ -447,10 +616,93 @@
     gap: 8px;
     align-items: center;
   }
-  .inline-form input,
-  .inline-form select {
+  .inline-form input {
     flex: 1;
     min-width: 220px;
+  }
+  .tz-combo {
+    position: relative;
+    flex: 1;
+    min-width: 240px;
+    display: flex;
+    align-items: center;
+  }
+  .tz-combo input {
+    width: 100%;
+    padding-right: 28px;
+  }
+  .tz-clear {
+    position: absolute;
+    right: 6px;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .tz-clear:hover {
+    background: var(--chip);
+    color: var(--text);
+  }
+  .tz-list {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    max-height: 240px;
+    overflow-y: auto;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+    padding: 4px;
+    display: grid;
+    gap: 1px;
+    z-index: 20;
+  }
+  .tz-opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 5px 8px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 0.88rem;
+    text-align: left;
+    cursor: pointer;
+  }
+  .tz-opt.active,
+  .tz-opt:hover {
+    background: var(--chip);
+  }
+  .tz-opt.selected {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: var(--accent-ink);
+    font-weight: 600;
+  }
+  .tz-empty {
+    padding: 6px 8px;
+  }
+  .pref-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 14px;
+  }
+  .pref-label {
+    min-width: 84px;
+    font-size: 0.9rem;
+    color: var(--muted);
   }
   .stack-form {
     display: flex;

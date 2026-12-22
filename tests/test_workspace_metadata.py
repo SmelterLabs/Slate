@@ -1,6 +1,6 @@
 """Workspace metadata is identical through every entry point."""
 
-from slate import mcp_server, mcp_tools
+from slate import dates, mcp_server, mcp_tools
 from slate.settings import settings
 from test_mcp import call, http_mcp, ok
 
@@ -8,7 +8,7 @@ API = "/api/v1"
 
 
 async def test_self_metadata_parity_with_configured_workspace(client, alex, monkeypatch):
-    monkeypatch.setattr(settings, "timezone", "Asia/Tokyo")
+    dates.configure_workspace(timezone="Asia/Tokyo")
     monkeypatch.setattr(settings, "link_schemes", ["https", "http", "myapp"])
     prefs = {"theme": "light", "custom": {"nested": ["preserved"]}}
     assert client.patch(f"{API}/me/prefs", json=prefs, headers=alex).status_code == 200

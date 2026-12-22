@@ -181,29 +181,55 @@ def test_export_and_health_see_file_docs(client, alex, todo):
 
 
 @pytest.mark.parametrize(
-    ("name", "expected"),
+    ("name", "date_order", "expected"),
     [
-        ("2026-10-30 - Kickoff.pdf", "2026-10-30"),
-        ("Quote 10-30-26.xlsx", "2026-10-30"),
-        ("venue_photos_20261030.zip", "2026-10-30"),
-        ("Invoice 10.30.2026 final", "2026-10-30"),
-        ("Meeting Oct 30, 2026 notes", "2026-10-30"),
-        ("30 October 2026 agenda.docx", "2026-10-30"),
-        ("spec_v3.pdf", None),
-        ("2026-13-45 bad.pdf", None),
-        ("order 1234567.pdf", None),
+        ("2026-10-30 - Kickoff.pdf", None, "2026-10-30"),
+        ("Quote 10-30-26.xlsx", None, "2026-10-30"),
+        ("Quote 30-10-26.xlsx", None, "2026-10-30"),
+        ("Notes 04-04-26.pdf", None, "2026-04-04"),
+        ("Report 03-04-26.pdf", None, None),
+        ("Report 03-04-26.pdf", "auto", None),
+        ("Report 03-04-26.pdf", "mdy", "2026-03-04"),
+        ("Report 03-04-26.pdf", "dmy", "2026-04-03"),
+        ("venue_photos_20261030.zip", None, "2026-10-30"),
+        ("Invoice 10.30.2026 final", None, "2026-10-30"),
+        ("Meeting Oct 30, 2026 notes", None, "2026-10-30"),
+        ("30 October 2026 agenda.docx", None, "2026-10-30"),
+        ("spec_v3.pdf", None, None),
+        ("2026-13-45 bad.pdf", None, None),
+        ("order 1234567.pdf", None, None),
     ],
 )
-def test_the_date_in_a_filename(name, expected):
+def test_the_date_in_a_filename(name, date_order, expected):
     from slate.service.doc_files import date_in_name
 
-    got = date_in_name(name)
+    got = date_in_name(name, date_order=date_order)
     assert (got.isoformat() if got else None) == expected
 
 
 def test_file_docs_are_dated_from_their_names(client, alex, todo):
-    """A new file doc named with a date is created on that date (noon Chicago)."""
+    """A new file doc named with a date is created on that date (noon Chicago); ambiguous
+    dates follow the uploader's date_order pref and are skipped when unset."""
     dated = _file_doc(client, alex, title="2026-10-30 - Kickoff", list_id=todo["id"])
     assert dated["created_at"].startswith("2026-10-30T1")  # noon Chicago is 17:00 or 18:00 UTC
     plain = _file_doc(client, alex, title="Guest list", list_id=todo["id"])
     assert plain["created_at"][:10] != "2026-10-30"
+
+    # Unset (auto): ambiguous 03-04-26 is skipped, unambiguous 30-10-26 still parses.
+    skipped = _file_doc(client, alex, title="Report 03-04-26.pdf", list_id=todo["id"])
+    assert not skipped["created_at"].startswith("2026-03-04")
+    assert not skipped["created_at"].startswith("2026-04-03")
+    unambiguous = _file_doc(client, alex, title="Report 30-10-26.pdf", list_id=todo["id"])
+    assert unambiguous["created_at"].startswith("2026-10-30T1")
+
+    # Explicit dmy: 03-04-26 reads as 3 April 2026.
+    r = client.patch(f"{API}/me/prefs", json={"date_order": "dmy"}, headers=alex)
+    assert r.status_code == 200
+    dmy_doc = _file_doc(client, alex, title="Report 03-04-26.pdf", list_id=todo["id"])
+    assert dmy_doc["created_at"].startswith("2026-04-03T1")
+
+    # Explicit mdy: 03-04-26 reads as March 4, 2026.
+    r = client.patch(f"{API}/me/prefs", json={"date_order": "mdy"}, headers=alex)
+    assert r.status_code == 200
+    mdy_doc = _file_doc(client, alex, title="Report 03-04-26.pdf", list_id=todo["id"])
+    assert mdy_doc["created_at"].startswith("2026-03-04T1")

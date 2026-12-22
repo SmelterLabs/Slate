@@ -23,7 +23,8 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from slate.dates import LOCAL, validate_timezone, zone_for
+from slate import dates
+from slate.dates import validate_timezone, zone_for
 from slate.ids import new_id
 from slate.models import SYSTEM_HANDLE, Account, AccountKind, Event, Role, Source, Token, utcnow
 from slate.service.core import Actor, apply_change
@@ -35,6 +36,10 @@ TOKEN_RE = re.compile(r"^slate_([0-9A-Za-z]{12})_([A-Za-z0-9_-]{20,})$")
 THEMES = ("auto", "light", "dark")
 # How the board is drawn: Classic, or Quiet glass. Absent is Classic.
 STYLES = ("classic", "glass")
+# Clock display: follow the browser's language (auto/absent), 12-hour, or 24-hour.
+TIME_FORMATS = ("auto", "12h", "24h")
+# Day/month order for quick add and file-name dates: follow browser (auto/absent), MM/DD, or DD/MM.
+DATE_ORDERS = ("auto", "mdy", "dmy")
 # Inbox reasons a person can choose to get as phone/desktop notifications (service/push.py).
 PUSH_REASONS = (
     "mention",
@@ -202,9 +207,9 @@ def usage(
     adds (`slate.ratelimit`)."""
     account = get_account(session, account_id)
     now = now or utcnow()
-    today = now.astimezone(LOCAL).date()
+    today = now.astimezone(dates.workspace_zone()).date()
     first = today - timedelta(days=days - 1)
-    start = datetime.combine(first, time.min, tzinfo=LOCAL).astimezone(UTC)
+    start = datetime.combine(first, time.min, tzinfo=dates.workspace_zone()).astimezone(UTC)
     by_day: dict[str, dict[str, int]] = {
         (first + timedelta(days=i)).isoformat(): {} for i in range(days)
     }
@@ -216,7 +221,7 @@ def usage(
     )
     total = 0
     for at, source, type_ in rows:
-        day = at.astimezone(LOCAL).date().isoformat()
+        day = at.astimezone(dates.workspace_zone()).date().isoformat()
         src = source.value if hasattr(source, "value") else str(source)
         bucket = by_day.setdefault(day, {})
         bucket[src] = bucket.get(src, 0) + 1
@@ -427,9 +432,7 @@ def create_account(
         return account
 
 
-def _normalize_agent_scope(
-    session: Session, scope: dict[str, Any] | None
-) -> dict[str, Any] | None:
+def _normalize_agent_scope(session: Session, scope: dict[str, Any] | None) -> dict[str, Any] | None:
     """Validate optional account-level boundaries `{section_ids?, list_ids?, level?,
     denied_actions?}`; None or empty = no extra narrowing beyond the owner and workspace rules."""
     if not scope:
@@ -749,11 +752,9 @@ def timezone_of(account: Account | None) -> ZoneInfo:
 
 def timezone_name(account: Account | None) -> str:
     """Effective IANA timezone name for an account (its own preference or workspace default)."""
-    from slate.settings import settings
-
     if account is not None and account.timezone:
         return account.timezone
-    return settings.timezone
+    return dates.workspace_timezone()
 
 
 def set_timezone(
@@ -773,6 +774,8 @@ def set_timezone(
     with apply_change(session, actor) as cx:
         cx.set(account, "timezone", cleaned, "account.updated")
     return account
+
+
 def update_account(
     session: Session,
     actor: Actor,
@@ -936,6 +939,9 @@ def bootstrap(
         if _bootstrapped(session):
             raise Gone("Slate is already bootstrapped")
         cx.create(account, "account.created")
+        from slate.service import workspace_settings
+
+        workspace_settings.apply_bootstrap_timezone(session, cx, tz_norm)
         token, plaintext = create_token(
             session, actor, account_id=account.id, scopes=["admin"], label="bootstrap"
         )
@@ -1080,6 +1086,12 @@ def _validate_prefs(prefs: dict[str, Any]) -> None:
     style = prefs.get("style")
     if style is not None and style not in STYLES:
         raise Invalid(f"style must be one of {list(STYLES)}")
+    time_format = prefs.get("time_format")
+    if time_format is not None and time_format not in TIME_FORMATS:
+        raise Invalid(f"time_format must be one of {list(TIME_FORMATS)}")
+    date_order = prefs.get("date_order")
+    if date_order is not None and date_order not in DATE_ORDERS:
+        raise Invalid(f"date_order must be one of {list(DATE_ORDERS)}")
     collapsed = prefs.get("collapsed")
     if collapsed is not None:
         ok = isinstance(collapsed, dict) and all(

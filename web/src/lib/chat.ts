@@ -342,7 +342,7 @@ export function upsert(list: ChatMessage[], msg: ChatMessage): ChatMessage[] {
   return out;
 }
 
-const dayFmt = workspaceFormatter('en-US', {
+const dayFmt = workspaceFormatter(undefined, {
   weekday: 'long',
   month: 'long',
   day: 'numeric',

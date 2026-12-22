@@ -218,7 +218,10 @@ class _ItemFields(BaseModel):
     status: str | None = Field(default=None, description="Status id or name in the item's list")
     priority: Priority | None = None
     start_at: When | None = None
-    due_at: When | None = Field(default=None, description="ISO 8601, or YYYY-MM-DD = 17:00 CT")
+    due_at: When | None = Field(
+        default=None,
+        description="ISO 8601, or YYYY-MM-DD = workspace default due time (17:00 by default)",
+    )
     waiting_on_account_id: str | None = Field(default=None, description="Account id or handle")
     acceptance_md: str | None = Field(default=None, max_length=ITEM_BODY_MAX)
     position: int | None = None

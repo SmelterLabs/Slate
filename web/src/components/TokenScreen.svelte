@@ -3,6 +3,7 @@
   import { board } from '../lib/store.svelte';
   import { api, ApiError, authHeaders } from '../lib/api';
   import { COOKIE_SESSION, invitationRecovery, inviteSecretFrom } from '../lib/collaboration';
+  import { supportedTimezones } from '../lib/timezone';
   import type { AuthMethods, Me } from '../lib/types';
   import Icon from './Icon.svelte';
 
@@ -23,6 +24,7 @@
   let setupTimezone = $state(
     typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' : 'UTC',
   );
+  const setupZones = supportedTimezones();
   let setupSeedStarter = $state(true);
 
   // Password sign-in fields
@@ -347,8 +349,20 @@
         </button>
       </div>
 
-      <label for="setup-tz">Timezone</label>
-      <input id="setup-tz" type="text" maxlength="64" bind:value={setupTimezone} placeholder="UTC" />
+      <label for="setup-tz">Workspace timezone</label>
+      <input
+        id="setup-tz"
+        type="text"
+        list="setup-tz-list"
+        maxlength="64"
+        bind:value={setupTimezone}
+        placeholder="UTC"
+      />
+      <datalist id="setup-tz-list">
+        {#each setupZones as z (z)}
+          <option value={z}></option>
+        {/each}
+      </datalist>
 
       <label class="setup-check">
         <input type="checkbox" bind:checked={setupSeedStarter} />

@@ -91,7 +91,7 @@ def test_approval_read_timeout_keeps_identity_and_blocks_retry(tmp_path):
 
     gw.handle = handle
     first, _, _ = go(gw, env=settings)
-    assert first["outcome"] == "ask" and "iris" in first["reply"].lower()
+    assert first["outcome"] == "ask" and "hermes app" in first["reply"].lower()
     assert run_task.load_pending(settings, "it1")["request_id"] == "p1"
     second, _, _ = go(gw, env=settings)
     assert second["outcome"] == "ask" and len(gw.turns) == 1

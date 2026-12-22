@@ -17,7 +17,7 @@ from pydantic import (
     field_validator,
 )
 
-from slate import mailer
+from slate import dates, mailer
 from slate.api import collaboration
 from slate.api.auth import AdminAuth, DbSession, ReadAuth, WriteAuth
 from slate.models import Account, Token
@@ -179,6 +179,16 @@ class Prefs(BaseModel):
     style: Literal["classic", "glass"] | None = Field(
         default=None, description="How the board is drawn: classic (absent) or glass (Quiet glass)"
     )
+    time_format: Literal["auto", "12h", "24h"] | None = Field(
+        default=None,
+        description="Clock format: auto (absent, follow browser language), 12h, or 24h",
+    )
+    date_order: Literal["auto", "mdy", "dmy"] | None = Field(
+        default=None,
+        description="Day/month order for quick-add slash dates and file-name dates: "
+        "auto (absent, follow browser language in quick add and skip ambiguous file-name dates), "
+        "mdy (month/day), or dmy (day/month)",
+    )
     collapsed: dict[str, dict[str, StrictBool]] | None = Field(
         default=None, description="Per view key: column key -> folded (true) or open (false)"
     )
@@ -242,7 +252,15 @@ class MeOut(BaseModel):
         description="Email notifications are set up (SLATE_SMTP_HOST); the board shows the "
         "Email column in Notifications",
     )
-    timezone: str = Field(default="UTC", description="Workspace IANA timezone (SLATE_TIMEZONE)")
+    timezone: str = Field(default="UTC", description="Effective IANA timezone for this account")
+    default_due_time: str = Field(
+        default="17:00",
+        description="Workspace default HH:MM clock time for date-only due dates",
+    )
+    agent_start_time: str = Field(
+        default="06:00",
+        description="Workspace default HH:MM clock time for date-only agent starts",
+    )
     link_schemes: list[str] = Field(
         default=["http", "https"],
         description="URL schemes accepted for an agent's url and thread.url (the badge's Open "
@@ -614,6 +632,8 @@ def me_view(session, principal: accounts.Principal) -> MeOut:
         email=mailer.enabled(),
         link_schemes=safe_link_schemes(settings.link_schemes),
         timezone=accounts.timezone_name(principal.account),
+        default_due_time=dates.format_hhmm(dates.default_due_time()),
+        agent_start_time=dates.format_hhmm(dates.agent_start_time()),
         session_expires_at=token.expires_at if token and token.browser_session else None,
         allow_member_byo=agent_rules.allow_member_byo(session),
         account_email=principal.account.email,
@@ -651,9 +671,7 @@ def list_my_personal_agents(auth: ReadAuth, session: DbSession) -> list[Account]
 
 
 @router.post("/me/agents", status_code=status.HTTP_201_CREATED, response_model=AccountOut)
-def create_my_personal_agent(
-    body: PersonalAgentIn, auth: WriteAuth, session: DbSession
-) -> Account:
+def create_my_personal_agent(body: PersonalAgentIn, auth: WriteAuth, session: DbSession) -> Account:
     """Register a member-owned BYO personal agent whose effective access is permanently capped
     by your own project/list access, the narrower `scope` you choose here, and workspace
     admin deny-list rules. Controlled by the workspace `allow_member_byo` policy toggle."""

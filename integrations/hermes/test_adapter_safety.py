@@ -49,7 +49,7 @@ def test_pending_approval_never_turns_card_words_into_authorization(tmp_path, ki
     }
     out, _, _ = go(gw, task=task, env=settings)
     assert out["outcome"] == "ask" and "waiting_on" not in out
-    assert "iris" in out["reply"].lower() and "FAKE_COMMAND" not in str(out)
+    assert "hermes app" in out["reply"].lower() and "FAKE_COMMAND" not in str(out)
     assert gw.settled == [] and gw.turns == [] and gw.created == []
     assert out["thread"]["ref"] == "sess-old"
     assert run_task.load_pending(settings, "it1") == pending

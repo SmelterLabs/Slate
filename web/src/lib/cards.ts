@@ -2,26 +2,27 @@
 // a tag pill, and whether a column is folded. Pure.
 
 import { workspaceDay } from './quickadd';
-import { workspaceFormatter } from './timezone';
+import { defaultDueTime, workspaceFormatter } from './timezone';
 import type { Tag } from './types';
 import { addDays } from './when';
 
 export type DueTone = 'overdue' | 'today' | 'soon' | 'later' | 'done';
 
-const time = workspaceFormatter('en-US', { hour: 'numeric', minute: '2-digit' });
-const weekdayFmt = workspaceFormatter('en-US', { weekday: 'short' });
-const monthDay = workspaceFormatter('en-US', { month: 'short', day: 'numeric' });
-const monthDayYear = workspaceFormatter('en-US', {
+const time = workspaceFormatter(undefined, { hour: 'numeric', minute: '2-digit' });
+const hm24 = workspaceFormatter('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+const weekdayFmt = workspaceFormatter(undefined, { weekday: 'short' });
+const monthDay = workspaceFormatter(undefined, { month: 'short', day: 'numeric' });
+const monthDayYear = workspaceFormatter(undefined, {
   month: 'short',
   day: 'numeric',
   year: 'numeric',
 });
 
-/** "4:00 pm", or '' for 5:00 pm when date-only status is unknown (Slate's stand-in for "no time"). */
+/** "4:00 pm" / "16:00", or '' for 17:00 when date-only status is unknown (Slate's stand-in for "no time"). */
 function clock(d: Date, dateOnly?: boolean): string {
   if (dateOnly === true) return '';
-  const t = time.format(d).replace(' AM', ' am').replace(' PM', ' pm');
-  return dateOnly === false ? t : t === '5:00 pm' ? '' : t;
+  if (dateOnly !== false && hm24.format(d) === defaultDueTime()) return '';
+  return time.format(d).replace(' AM', ' am').replace(' PM', ' pm');
 }
 
 /**

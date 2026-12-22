@@ -32,7 +32,8 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from slate.dates import LOCAL, local_day_bounds, parse_when
+from slate import dates
+from slate.dates import local_day_bounds, parse_when
 from slate.ids import new_id
 from slate.models import (
     SYSTEM_HANDLE,
@@ -119,7 +120,7 @@ def upcoming(session: Session, account_id: str, *, limit: int = 50) -> list[dict
     ).all()
     views = [reminder_view(session, r, i) for r, i in rows]
     views = [v for v in views if not v["fired"]]
-    far = datetime.max.replace(tzinfo=LOCAL)
+    far = datetime.max.replace(tzinfo=dates.workspace_zone())
     views.sort(key=lambda v: v["at"] or far)
     return views[:limit]
 

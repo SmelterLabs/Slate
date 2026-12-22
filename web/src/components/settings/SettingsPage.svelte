@@ -19,6 +19,7 @@
   import AiSettings from './AiSettings.svelte';
   import Appearance from './Appearance.svelte';
   import UpdatesSettings from './UpdatesSettings.svelte';
+  import WorkspaceScheduleSetting from './WorkspaceScheduleSetting.svelte';
 
   let { category }: { category: SettingsCategory } = $props();
 
@@ -132,7 +133,7 @@
             <p class="muted">
               {#if category === 'workspace'}
                 Defaults for everyone in this workspace.
-                {#if board.me?.timezone}Workspace time is <code>{board.me.timezone}</code>, set on the server.{/if}
+                {#if board.me?.timezone}Workspace time is <code>{board.me.timezone}</code>.{/if}
               {:else if category === 'ai'}
                 The model that turns a sentence typed into quick add into a filed task.
               {:else if category === 'updates'}
@@ -145,6 +146,7 @@
         </header>
         {#if category === 'workspace'}
           <InboxSetting />
+          <WorkspaceScheduleSetting />
         {:else if category === 'ai'}
           <AiSettings />
         {:else if category === 'updates'}

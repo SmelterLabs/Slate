@@ -10,7 +10,15 @@ from starlette.concurrency import run_in_threadpool
 
 from slate.api.auth import AdminAuth, DbSession
 from slate.db import release
-from slate.service import agent_rules, ai_settings, aiadd, lists, reports, updates
+from slate.service import (
+    agent_rules,
+    ai_settings,
+    aiadd,
+    lists,
+    reports,
+    updates,
+    workspace_settings,
+)
 
 router = APIRouter(tags=["settings"])
 
@@ -50,6 +58,39 @@ class InboxListSetting(BaseModel):
     model_config = ConfigDict(extra="forbid")
     inbox_list_id: str | None = Field(
         description="Inbox list id, or null to require a list when filing"
+    )
+
+
+class WorkspaceScheduleOut(BaseModel):
+    timezone: str = Field(description="Workspace IANA timezone")
+    timezone_from_env: bool = Field(
+        default=False,
+        description="True when SLATE_TIMEZONE was explicitly configured on the server",
+    )
+    default_due_time: str = Field(
+        description="24-hour HH:MM clock time given to a date-only due date (default 17:00)"
+    )
+    agent_start_time: str = Field(
+        description="24-hour HH:MM clock time when agents start date-only tasks and parked "
+        "cards return (default 06:00)"
+    )
+
+
+class WorkspaceScheduleIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    timezone: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Workspace IANA timezone (e.g. Europe/London); null resets to SLATE_TIMEZONE",
+    )
+    default_due_time: str | None = Field(
+        default=None,
+        description="24-hour HH:MM clock time for date-only due dates; null resets to 17:00",
+    )
+    agent_start_time: str | None = Field(
+        default=None,
+        description="24-hour HH:MM clock time for date-only agent starts; null resets to 06:00",
     )
 
 
@@ -173,6 +214,20 @@ def set_inbox_list(body: InboxListSetting, auth: AdminAuth, session: DbSession) 
     you can file in."""
     lists.set_inbox_list(session, auth.actor, body.inbox_list_id)
     return body
+
+
+@router.get("/settings/schedule", response_model=WorkspaceScheduleOut)
+def get_workspace_schedule(_: AdminAuth, session: DbSession) -> Any:
+    """Read the workspace timezone, default date-only due time, and date-only agent start time."""
+    return workspace_settings.get_schedule(session)
+
+
+@router.put("/settings/schedule", response_model=WorkspaceScheduleOut)
+def set_workspace_schedule(body: WorkspaceScheduleIn, auth: AdminAuth, session: DbSession) -> Any:
+    """Update the workspace timezone, default due time, and/or agent start time (owner or admin
+    person only)."""
+    changes = body.model_dump(exclude_unset=True)
+    return workspace_settings.set_schedule(session, auth.actor, **changes)
 
 
 @router.get("/settings/agent-done", response_model=AgentDoneSetting)

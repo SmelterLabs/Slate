@@ -30,7 +30,7 @@ export interface QuickAdd {
   rrule: string | null;
 }
 
-import { workspaceFormatter } from './timezone';
+import { resolvedDateOrder, workspaceFormatter } from './timezone';
 import { addDays, weekday } from './when';
 
 const PRIORITIES: Record<string, Priority> = {
@@ -237,9 +237,12 @@ function readDate(w: string[], today: string, now: Date, loose: boolean): When |
     const d = validYmd(Number(iso[1]), Number(iso[2]), Number(iso[3]));
     return d ? { date: d, n: 1 } : null;
   }
-  const us = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{2}|\d{4}))?$/.exec(a);
-  if (us) {
-    const d = monthDay(Number(us[1]), Number(us[2]), us[3] ? Number(us[3]) : null, today);
+  const slash = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{2}|\d{4}))?$/.exec(a);
+  if (slash) {
+    const order = resolvedDateOrder();
+    const month = order === 'dmy' ? Number(slash[2]) : Number(slash[1]);
+    const day = order === 'dmy' ? Number(slash[1]) : Number(slash[2]);
+    const d = monthDay(month, day, slash[3] ? Number(slash[3]) : null, today);
     return d ? { date: d, n: 1 } : null;
   }
   // "jan 5", "january 5th", "jan 5 2027"

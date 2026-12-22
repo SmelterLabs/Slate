@@ -49,8 +49,7 @@ import httpx
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from slate import __version__, crypto, outbound
-from slate.dates import LOCAL
+from slate import __version__, crypto, dates, outbound
 from slate.ids import new_id
 from slate.models import (
     Account,
@@ -829,7 +828,7 @@ def _fill(template: str, item: Item, view: Mapping[str, Any], actor_handle: str 
 def _due_in(days: int) -> str | None:
     if days < 0:
         return None
-    return (utcnow().astimezone(LOCAL).date() + timedelta(days=days)).isoformat()
+    return (utcnow().astimezone(dates.workspace_zone()).date() + timedelta(days=days)).isoformat()
 
 
 def _do(

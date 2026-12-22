@@ -163,7 +163,7 @@ export function byDay(entries: AuditEntry[], now = new Date()): { day: string; l
   const key = (d: Date) => workspaceDate(d);
   const today = key(now);
   const yesterday = key(new Date(now.getTime() - 86_400_000));
-  const fmt = workspaceFormatter(undefined as unknown as string, { weekday: 'long', month: 'short', day: 'numeric' });
+  const fmt = workspaceFormatter(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
   for (const e of entries) {
     const d = new Date(e.at);
     const k = key(d);

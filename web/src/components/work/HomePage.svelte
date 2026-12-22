@@ -45,7 +45,7 @@
   const greeting = $derived(hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening');
   const firstName = $derived((board.me?.account.display_name ?? '').split(/\s+/)[0]);
   const dateLine = $derived(
-    workspaceFormatter('en-US', {
+    workspaceFormatter(undefined, {
       weekday: 'long',
       month: 'long',
       day: 'numeric',

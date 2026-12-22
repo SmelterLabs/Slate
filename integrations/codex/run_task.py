@@ -78,9 +78,7 @@ ENDINGS = (
     "ask them to close it."
 )
 CONTINUE = "Continue the task. Put the SLATE: line or ask lines last, as before."
-STOPPED = (
-    "Stopped at {who}'s request before it finished. Reply here to carry on, or press Run now."
-)
+STOPPED = "Stopped at {who}'s request before it finished. Reply here to carry on, or press Run now."
 
 Emit = Callable[[dict[str, Any]], None]
 

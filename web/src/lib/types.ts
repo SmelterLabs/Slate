@@ -563,6 +563,10 @@ export interface Prefs {
   theme?: 'auto' | 'light' | 'dark';
   /** Classic, or Quiet glass. Absent is Classic. */
   style?: 'classic' | 'glass';
+  /** Clock format: follow the browser's language (auto/absent), 12-hour, or 24-hour. */
+  time_format?: 'auto' | '12h' | '24h';
+  /** Day/month order for quick-add slash dates and file-name dates. */
+  date_order?: 'auto' | 'mdy' | 'dmy';
   /** Per view key: column key -> folded (true) or open (false), where the viewer flipped it. */
   collapsed?: Record<string, Record<string, boolean>>;
   /** Task ids most recently opened from the command palette, newest first. */
@@ -600,8 +604,12 @@ export interface Prefs {
 }
 
 export interface Me {
-  /** Workspace IANA zone; when it is missing the board falls back to its default zone. */
+  /** Workspace or account IANA zone; when missing the board falls back to UTC. */
   timezone?: string;
+  /** Workspace default HH:MM clock time for date-only due dates (default "17:00"). */
+  default_due_time?: string;
+  /** Workspace default HH:MM clock time for date-only agent starts (default "06:00"). */
+  agent_start_time?: string;
   account: Account;
   scopes: string[];
   token_id: string;

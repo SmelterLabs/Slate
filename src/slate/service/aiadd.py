@@ -33,7 +33,6 @@ import weakref
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Literal
-from zoneinfo import ZoneInfo
 
 import anyio
 import anyio.to_thread
@@ -231,9 +230,9 @@ PROMPT = (
     "Rules (leave optional fields null/empty unless the person's words decide them):\n"
     "- title: short, clear imperative title. Strip command/dictation wrappers "
     '("hey", "please", "create a recurring task", "do a task", "remind me to", "add a task to"). '
-    "Fix obvious speech-to-text phonetic slips when the intended word is clear from context "
-    "(for example medication or everyday words). Do not repeat dates, recurrence phrases, or "
-    "assignees that belong in fields.\n"
+    "Fix only clear typos or speech-to-text slips when the intended word is obvious from "
+    "context; keep names, technical words, and unusual terms as written. Do not repeat "
+    "dates, recurrence phrases, or assignees that belong in fields.\n"
     '- body_md: extra context, notes, links, or "- [ ] step" lines ONLY when there are details '
     'beyond the title; otherwise "". Never repeat the title or write filler like '
     '"Recurring task every Tuesday."\n'
@@ -520,7 +519,9 @@ def _calendar_block(now_local: datetime) -> str:
 
 
 def prompt(a: Ask, now: datetime | None = None) -> str:
-    tz = ZoneInfo(settings.timezone)
+    from slate import dates
+
+    tz = dates.workspace_zone()
     local_now = (now or a.now).astimezone(tz)
     if a.route_mode == "auto" and len(a.lists) > 1:
         list_lines = []
@@ -554,7 +555,7 @@ def prompt(a: Ask, now: datetime | None = None) -> str:
 
     return FENCE + PROMPT.format(
         today=f"{local_now:%A %Y-%m-%d %H:%M}",
-        tz=settings.timezone,
+        tz=dates.workspace_timezone(),
         calendar=_calendar_block(local_now),
         me=a.me,
         people=", ".join(f"{h}: {n}" for h, n in sorted(a.people.items())) or "(only them)",
@@ -1171,7 +1172,9 @@ def _extract_date(text: str, today: date) -> tuple[str | None, str]:
 
 def fallback_parse(a: Ask) -> dict[str, Any]:
     """Deterministic local parser used when the AI provider is down, slow, or full."""
-    tz = ZoneInfo(settings.timezone)
+    from slate import dates
+
+    tz = dates.workspace_zone()
     today = a.now.astimezone(tz).date()
     work = a.text.strip()
     out: dict[str, Any] = {}
@@ -1480,7 +1483,9 @@ def commit(session: Session, actor: Actor, a: Ask, parsed: dict[str, Any]) -> It
 
     rrule = parsed.get("rrule")
     if rrule:
-        tz = ZoneInfo(settings.timezone)
+        from slate import dates
+
+        tz = dates.workspace_zone()
         dtstart: str | None = None
         if item.due_at is not None:
             local_due = item.due_at.astimezone(tz)

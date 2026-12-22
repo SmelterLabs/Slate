@@ -12,7 +12,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 
 - Claim an empty workspace once; create the owner and starter views.
 - Sign in with a token or an invitation and sign out from the board.
-- Set the workspace timezone for date entry, due days and new recurring rules.
+- Set the workspace timezone (from first-run setup when `SLATE_TIMEZONE` is unset, or in Settings → General) plus the workspace default due time (default 17:00) and agent start time (default 06:00).
 - Set or clear the default filing list in General; ordinary filing without a list needs a usable default.
 - Supply a filing note, default owner and additive tags on a list; guest restrictions still apply.
 - Mark a list as reference material to keep it searchable but outside normal work queues.
@@ -38,6 +38,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 [Design system](docs/design-system.md#quiet-glass) · [Design](DESIGN.md)
 
 - Light, dark or follow the system; Classic or Quiet glass; both saved on the account and followed live by other devices.
+- Searchable personal timezone picker (all browser-supported IANA zones), 12/24-hour clock format and day/month date order in Settings → Account, following the browser's language by default.
 - Use the same appearance preferences across devices; customise section and tag colours.
 
 ### Phone and installed app
@@ -312,8 +313,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 - Search page text and the current revision's extracted text.
 - Retain an accepted upload even if extraction fails or exceeds the indexing budget.
 - Drawers: a list of documents with folders, file table, filtering, sorting and pinning.
-- Read a created date from a filename when present.
-- Created date read from a file's name.
+- Read a created date from a filename when present, following the uploader's date-order preference and skipping ambiguous numeric dates when unset.
 - Tags, kind and file-group filters, tree sort.
 - Project documents hub with drawers, pages and Needs you.
 - Move a task attachment to Docs & Files.

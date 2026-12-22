@@ -7,6 +7,7 @@
   import { onDestroy } from 'svelte';
   import { ApiError, get } from '../../lib/api';
   import { download } from '../../lib/archive';
+  import { workspaceFormatter } from '../../lib/timezone';
   import { canRevert, previewRunRevert, revertEvent, revertQuestion, revertRun } from '../../lib/revert';
   import {
     NO_FILTERS,
@@ -138,8 +139,8 @@
     }
   }
 
-  const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-  const full = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
+  const time = workspaceFormatter(undefined, { hour: 'numeric', minute: '2-digit' });
+  const full = workspaceFormatter(undefined, { dateStyle: 'medium', timeStyle: 'medium' });
   const DOOR: Record<string, string> = { ui: 'Board', api: 'API', mcp: 'MCP', system: 'System' };
 
   function initials(n: string | null): string {

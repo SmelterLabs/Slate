@@ -2,6 +2,7 @@
 // capacity, queue position or an ETA. A passed due gate alone never means a request was sent.
 import type { AgentEntry, Item } from './types';
 import { workspaceDay } from './quickadd';
+import { agentStartTime, parseHHMM } from './timezone';
 import { workspaceInstant, isClosed } from './views';
 
 export const PICKUP_WAIT_MS = 2 * 60_000;
@@ -21,12 +22,14 @@ export function workingItems(items: Item[], now: Date): WorkingItems {
   return out;
 }
 
-/** When an item's due gate opens (ms): 06:00 workspace time for date-only due dates, else due_at. */
+/** When an item's due gate opens (ms): workspace agent start time for date-only due dates, else due_at. */
 export function dueRunAt(item: Pick<Item, 'due_at' | 'due_date_only'>): number | undefined {
   if (!item.due_at) return;
   const due = new Date(item.due_at);
   if (!Number.isFinite(due.getTime())) return;
-  return item.due_date_only ? workspaceInstant(workspaceDay(due), 6).getTime() : due.getTime();
+  if (!item.due_date_only) return due.getTime();
+  const [h, m] = parseHHMM(agentStartTime());
+  return workspaceInstant(workspaceDay(due), h, m).getTime();
 }
 
 /** Latest timestamp of an agent report on the card (live badge or standing line from an idle finish). */

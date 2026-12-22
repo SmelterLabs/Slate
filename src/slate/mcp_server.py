@@ -27,7 +27,6 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Any, Protocol
 from urllib.parse import parse_qs
-from zoneinfo import ZoneInfo
 
 import anyio
 import httpx
@@ -62,7 +61,6 @@ from slate.ratelimit import limiter
 from slate.service import access, accounts
 from slate.service.core import Actor
 from slate.service.errors import ServiceError
-from slate.settings import settings
 
 # The longest session ref an event records, as REST's `X-Slate-Session-Ref` (api/auth.py).
 SESSION_REF_MAX = 200
@@ -506,7 +504,9 @@ def build_server(get_backend: GetBackend, names: list[str] | None = None) -> Ser
 def _when(value: str | None) -> str:
     if not value:
         return ""
-    at = datetime.fromisoformat(value).astimezone(ZoneInfo(settings.timezone))
+    from slate import dates
+
+    at = datetime.fromisoformat(value).astimezone(dates.workspace_zone())
     return at.strftime("%a %b %d %Y %H:%M %Z")
 
 

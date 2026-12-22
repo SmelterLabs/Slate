@@ -383,9 +383,9 @@ def _runtime(config):
         if meta["needs_endpoint"] and not config.get("endpoint"):
             raise SetupError("Choose the runtime gateway endpoint explicitly when connecting.")
         if meta["default_cli"]:
-            raw_cli = (
-                os.environ.get(meta["cli_env"]) if meta["cli_env"] else None
-            ) or meta["default_cli"]
+            raw_cli = (os.environ.get(meta["cli_env"]) if meta["cli_env"] else None) or meta[
+                "default_cli"
+            ]
             try:
                 cli_parts = shlex.split(raw_cli, posix=(os.name != "nt"))
             except ValueError:
@@ -433,9 +433,7 @@ def connect_local(
     ):
         raise SetupError("Choose a simple local name using letters, numbers, dash or underscore.")
     if adapter not in ("custom", *ADAPTERS):
-        raise SetupError(
-            "Choose custom, hermes-gateway, hermes-cli, claude-code or codex."
-        )
+        raise SetupError("Choose custom, hermes-gateway, hermes-cli, claude-code or codex.")
     if runtime_key_env and (not ENV_NAME.fullmatch(runtime_key_env) or adapter != "hermes-gateway"):
         raise SetupError(
             "Runtime credential environment variables are supported for the gateway adapter."
@@ -878,10 +876,7 @@ def _connect_argv(root: Path, name: str) -> list[str]:
 
 def _xml_escape(text: str) -> str:
     return (
-        text.replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace('"', "&quot;")
+        text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
     )
 
 
@@ -1015,9 +1010,7 @@ def service_spec(
             / unit_name
         )
         exec_start = shlex.join(argv)
-        env_lines = [
-            f'Environment="{k}={_systemd_escape(v)}"' for k, v in sorted(env_vars.items())
-        ]
+        env_lines = [f'Environment="{k}={_systemd_escape(v)}"' for k, v in sorted(env_vars.items())]
         if env_file:
             env_lines.append(f"EnvironmentFile={env_file}")
         content = "\n".join(
