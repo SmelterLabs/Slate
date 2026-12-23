@@ -1,4 +1,5 @@
-"""What a project's guests may do with the workspace's own agents.
+"""Who may direct an agent: what a project's guests may do with the workspace's own agents,
+and who gives work to a member's personal agent.
 
 A **workspace agent** is an agent account that is not a guest: it works for the
 workspace's members. A project's own agent is a guest account shared into that project. A
@@ -20,6 +21,12 @@ what a workspace agent wrote on a card (chat between members and it is hidden fr
   (`automations._do`), and its `pool` leaves out cards a guest filed (`work.eligible`).
   A guest's comments reach its brief only quoted, as information; everything else on the card
   (status, priority, tags, comments, files) stays the guest's to change.
+
+A **personal agent** (`Account.owner_account_id`) runs on its owner's computer with its owner's
+access, so only its owner gives it work (`may_reach`): another member, or another agent, cannot
+ask, assign, hand over to, wake or start it, make it a list's or a rule's assignee, or approve a
+command for it. The owner's other personal agents act for the owner. Anyone may still answer a
+question it asked them, and stop its run on a card they can edit (`refuse_guest`).
 
 Read-only helpers: no writes, no events.
 """
@@ -84,13 +91,41 @@ def workspace_agent_ids(session: Session) -> set[str]:
         return set(session.scalars(workspace_agents()))
 
 
+def _acts_for(session: Session, account_id: str | None) -> str | None:
+    """The person whose work an account does: a personal agent's owner, else the account itself.
+    None for Slate's own account, which carries out what was checked when it was asked for."""
+    account = session.get(Account, account_id) if account_id else None
+    if account is None or account.handle == SYSTEM_HANDLE:
+        return None
+    return account.owner_account_id or account.id
+
+
+def guest_barred(session: Session, actor_id: str | None, target: Account | None) -> bool:
+    """A project's guest and a workspace agent: neither reaches the other."""
+    return workspace_agent(target) and is_guest(session, actor_id)
+
+
 def may_reach(session: Session, actor_id: str | None, target: Account | None) -> bool:
-    """Whether the actor may address `target` (ask, assign, wake, notify)."""
-    return not (workspace_agent(target) and is_guest(session, actor_id))
+    """Whether the actor may give `target` work (ask, assign, wake, start, approve)."""
+    if guest_barred(session, actor_id, target):
+        return False
+    if target is None or target.owner_account_id is None:
+        return True
+    return _acts_for(session, actor_id) in (None, target.owner_account_id)
 
 
 def refuse(session: Session, actor_id: str | None, target: Account | None) -> None:
-    if not may_reach(session, actor_id, target):
+    """403 unless the actor may give `target` work."""
+    refuse_guest(session, actor_id, target)
+    if target is not None and not may_reach(session, actor_id, target):
+        raise Forbidden(
+            f"@{target.handle} is a personal agent: only the member it belongs to can direct it"
+        )
+
+
+def refuse_guest(session: Session, actor_id: str | None, target: Account | None) -> None:
+    """For what gives the agent no work (stop its run, clear its badge): only a guest is refused."""
+    if guest_barred(session, actor_id, target):
         # Generic: a guest never learns that workspace agents exist, error messages included.
         raise Forbidden("you cannot address that account")
 
@@ -120,15 +155,17 @@ def read_here(session: Session, list_id: str) -> bool:
 
 
 def reachable_handles(session: Session, actor_id: str | None, handles: Iterable[str]) -> list[str]:
-    """`handles` without the workspace agents a guest actor may not reach."""
+    """`handles` without the agents the actor may not reach (`may_reach`, in SQL)."""
     handles = list(handles)
-    if not handles or not is_guest(session, actor_id):
+    if not handles:
+        return handles
+    if is_guest(session, actor_id):
+        barred = and_(*_is_workspace_agent())
+    elif (person := _acts_for(session, actor_id)) is not None:
+        barred = _accounts.c.owner_account_id != person  # NULL (nobody's own) is not barred
+    else:
         return handles
     blocked = set(
-        session.scalars(
-            select(_accounts.c.handle).where(
-                _accounts.c.handle.in_(handles), *_is_workspace_agent()
-            )
-        )
+        session.scalars(select(_accounts.c.handle).where(_accounts.c.handle.in_(handles), barred))
     )
     return [h for h in handles if h not in blocked]

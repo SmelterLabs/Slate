@@ -621,7 +621,7 @@
         </div>
         {#if liveApproval}
           {#key `${item.id}:${liveApproval.request_id}`}
-            <InlineApprovalCard itemId={item.id} listId={item.list_id} approval={liveApproval} />
+            <InlineApprovalCard itemId={item.id} listId={item.list_id} approval={liveApproval} agent={board.accounts[pending.id]} />
           {/key}
         {/if}
         {#if liveLines.length}<LiveActivity lines={liveLines} />{/if}

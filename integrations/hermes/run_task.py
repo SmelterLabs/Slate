@@ -650,7 +650,8 @@ def create_session(hermes: httpx.Client, title: str, *, cwd: str | None = None) 
     r = hermes.post("/api/sessions", json=body)
     if r.is_error:
         # A create that timed out on our side may still have made the session; the retry is then
-        # refused because the title (unique per card) is taken. That session is ours: adopt it.
+        # refused because the title is taken. It names this one card, or this one chat or page
+        # (`chat_title`), so that session is ours: adopt it.
         held = re.fullmatch(
             r"Title '(.*)' is already in use by session (\S+)", _error_of(r), re.DOTALL
         )
@@ -888,22 +889,21 @@ class Control:
                     self.approval_decisions.remove(decision)
                     continue
                 known = self.pending_approvals.get(orig_req) or {}
-                req_id: str | None = known.get("request_id") or orig_req
                 gen = _valid_generation(known.get("execution_generation"))
-                if gen is None or not req_id:
-                    fetched_gen, ctrl = _pending_approval_from_run(
-                        run_state(self.hermes, self.run_id)
-                    )
-                    if gen is None:
-                        gen = fetched_gen
-                    if ctrl is not None and ctrl.get("prompt_id"):
-                        req_id = str(ctrl["prompt_id"])
-                if gen is None or not req_id:
+                if gen is None:
+                    gen, ctrl = _pending_approval_from_run(run_state(self.hermes, self.run_id))
+                    now_asks = str((ctrl or {}).get("prompt_id") or orig_req)
+                    if now_asks != orig_req:
+                        # The person decided about another command than the one waiting now.
+                        self.approval_decisions.remove(decision)
+                        self.emit({"note": "That approval is over; Hermes now asks about another"})
+                        continue
+                if gen is None:
                     continue
                 status = self._post_status(
                     "approval",
                     {
-                        "request_id": req_id,
+                        "request_id": orig_req,
                         "execution_generation": gen,
                         "choice": choice,
                     },
@@ -912,9 +912,7 @@ class Control:
                     continue  # transient network error: retry next poll
                 self.approval_decisions.remove(decision)
                 self.approvals_sent.add(orig_req)
-                self.approvals_sent.add(req_id)
                 self.pending_approvals.pop(orig_req, None)
-                self.pending_approvals.pop(req_id, None)
                 self.emit({"approval": None})
                 if status < 300:
                     label = "Denied in Slate" if choice == "deny" else "Approved in Slate"
@@ -1587,6 +1585,17 @@ def chat_session_path(env: dict[str, str], chat: dict[str, Any], agent_id: str) 
     return base.with_name(base.name + ".chat-sessions") / f"{key}.json"
 
 
+def chat_title(chat: dict[str, Any], scope: str) -> str:
+    """`[Slate] chat: <channel> · <scope>`: names are not unique (two pages may share a title), so
+    the end says which place this is (`chat_session_path`'s key)."""
+    name = (
+        "doc: " + str(chat.get("title") or chat["doc_id"])
+        if "doc_id" in chat
+        else "chat: " + str(chat.get("channel_name") or chat["channel"])
+    )
+    return session_title(name, scope[:12])
+
+
 def save_chat_session(
     path: Path,
     session_id: str,
@@ -1691,12 +1700,8 @@ def run_chat(
         session_id = known if known and session_exists(hermes, known) else None
         fresh = session_id is None
         if fresh:
-            title = PREFIX + (
-                "doc: " + str(chat.get("title") or chat["doc_id"])
-                if doc
-                else "chat: " + str(chat.get("channel_name") or chat["channel"])
-            )
-            session_id = create_session(hermes, title[:MAX_TITLE], cwd=env.get("HERMES_CWD"))
+            title = chat_title(chat, path.stem)
+            session_id = create_session(hermes, title, cwd=env.get("HERMES_CWD"))
             # Fail closed before sending the turn if its session cannot be remembered.
             save_chat_session(path, session_id)
         notes = Notes(

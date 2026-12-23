@@ -17,6 +17,7 @@ import {
   inviteTokenScopes,
   isWorkspaceAgent,
   listLevel,
+  mayDirect,
   reachLabel,
   toggleDenied,
 } from './permissions';
@@ -306,6 +307,18 @@ describe('supervision permissions', () => {
     expect(canDecideApproval(makeMe({ role: 'guest', scopes: ['write'], access: editShare }), 'l1')).toBe(false);
     expect(canDecideApproval(makeMe({ kind: 'agent', role: 'member', scopes: ['write'], access: fullAccess }), 'l1')).toBe(false);
     expect(canDecideApproval(makeMe({ role: 'owner', scopes: ['write'], access: fullAccess }), null)).toBe(false);
+  });
+
+  it("mayDirect: a guest no workspace agent, and only its owner a member's personal agent", () => {
+    const owner = makeMe({ role: 'member', scopes: ['write'], access: fullAccess });
+    const shared = { kind: 'agent' as const, handle: 'my-agent', role: 'member' as const };
+    const personal = { ...shared, owner_account_id: owner.account.id };
+    const theirs = { ...shared, owner_account_id: 'someone-else' };
+    expect([shared, personal, theirs].map((a) => mayDirect(owner, a))).toEqual([true, true, false]);
+    const admin = makeMe({ role: 'admin', scopes: ['admin'], access: fullAccess });
+    expect(mayDirect(admin, theirs)).toBe(false);
+    const guest = makeMe({ role: 'guest', scopes: ['write'], access: editShare });
+    expect([shared, { ...shared, role: 'guest' as const }].map((a) => mayDirect(guest, a))).toEqual([false, true]);
   });
 
   it('inviteTokenScopes grants admin scope to invited admins and owners, write-only to members and guests', () => {

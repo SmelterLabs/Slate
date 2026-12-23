@@ -58,6 +58,7 @@ ADAPTER_META = {
         "needs_endpoint": True,
         "cli_env": None,
         "default_cli": None,
+        "env_prefix": "HERMES_",
     },
     "hermes-cli": {
         "work_kinds": ["task"],
@@ -67,6 +68,7 @@ ADAPTER_META = {
         "needs_endpoint": False,
         "cli_env": "HERMES_CLI",
         "default_cli": "hermes",
+        "env_prefix": "HERMES_",
     },
     "claude-code": {
         "work_kinds": ["task", "chat", "doc"],
@@ -76,6 +78,7 @@ ADAPTER_META = {
         "needs_endpoint": False,
         "cli_env": "CLAUDE_CLI",
         "default_cli": "claude",
+        "env_prefix": ("CLAUDE_", "ANTHROPIC_"),
     },
     "codex": {
         "work_kinds": ["task", "chat", "doc"],
@@ -85,6 +88,7 @@ ADAPTER_META = {
         "needs_endpoint": False,
         "cli_env": "CODEX_CLI",
         "default_cli": "codex",
+        "env_prefix": ("CODEX_", "OPENAI_"),
     },
 }
 
@@ -332,6 +336,14 @@ def _runner_module():
         return module
 
 
+def _find(program: str) -> str | None:
+    """The absolute path of `program`, from PATH only. Windows also offers one lying in the current
+    folder, which is often the project: a file planted there must never be what runs."""
+    os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"  # noqa: SIM112 - Windows' spelling
+    found = shutil.which(program)
+    return found if found and os.path.isabs(found) else None
+
+
 def _health(client, url):
     data = _request(client, "GET", url + "/healthz")
     needed = data.get("min_runner_protocol") if isinstance(data, dict) else None
@@ -371,7 +383,7 @@ def _runtime(config):
             parts = shlex.split(config.get("command") or "")
         except ValueError:
             parts = []
-        if not parts or not shutil.which(parts[0]):
+        if not parts or not _find(parts[0]):
             raise SetupError(
                 "Local executable unavailable. Install it or reconnect with the correct command."
             )
@@ -391,7 +403,7 @@ def _runtime(config):
             except ValueError:
                 cli_parts = []
             exe = cli_parts[0].strip('"') if cli_parts else ""
-            if not exe or not shutil.which(exe):
+            if not exe or not _find(exe):
                 raise SetupError(
                     "Runtime CLI unavailable. Install it and check its official --help locally."
                 )
@@ -417,6 +429,7 @@ def connect_local(
     endpoint: str | None,
     runtime_key_env: str | None,
     probe_command: str | None = None,
+    pass_env: list[str] | None = None,
 ) -> dict:
     url = origin(url)
     if not NAME.fullmatch(name) or (
@@ -438,6 +451,9 @@ def connect_local(
         raise SetupError(
             "Runtime credential environment variables are supported for the gateway adapter."
         )
+    for name_ in pass_env or []:
+        if not ENV_NAME.fullmatch(name_) or name_.upper().startswith("SLATE_"):
+            raise SetupError("Name an environment variable of your own with --pass-env.")
     if endpoint:
         # Runtime endpoint may include a profile path, but no URL credentials or queries.
         p = urlsplit(endpoint)
@@ -462,6 +478,7 @@ def connect_local(
         "runtime_key_env": runtime_key_env,
         "name": name,
         "probe_command": probe_command if adapter == "custom" else None,
+        "pass_env": pass_env or [],
     }
     _runtime(config)
     _health(client, url)
@@ -585,6 +602,7 @@ def _probe(config, directory):
         argv = [sys.executable, str(_asset(config["adapter"])), "--probe"]
     elif config["adapter"] == "custom" and config.get("probe_command"):
         argv = shlex.split(config["probe_command"])
+        argv[0] = _find(argv[0]) or argv[0]
     else:
         return None, nonce
     env = _environment(config, directory)
@@ -703,7 +721,20 @@ def doctor(directory: Path, *, client, test: bool = False) -> dict:
 
 
 def _environment(config, directory):
-    env = dict(os.environ)
+    """The agent command's environment: the runner's basic variables, those the chosen runtime
+    reads (its own name's prefix) and those named with --pass-env. The rest of this shell (cloud
+    keys, source-control tokens, other agents' keys) does not reach an agent."""
+    meta = ADAPTER_META.get(config["adapter"])
+    prefix = meta["env_prefix"] if meta else ()
+    named = {name.upper() for name in config.get("pass_env") or []}
+    env = _runner_module().base_env()
+    env.update(
+        (k, v) for k, v in os.environ.items() if k.upper() in named or k.upper().startswith(prefix)
+    )
+    if meta and meta["cli_env"]:
+        cli = _cli(meta)
+        if cli:
+            env[meta["cli_env"]] = cli
     env["SLATE_WORK_KINDS"] = ",".join(_work_kinds(config))
     adapter = config["adapter"]
     # Do not let an unrelated parent profile select a different home.
@@ -867,11 +898,23 @@ def _detect_platform(override: str | None = None) -> str:
     return "linux"
 
 
+def _cli(meta: dict) -> str | None:
+    """The runtime's command: what its variable says, else its program's absolute path (quoted,
+    as the adapter splits it into words)."""
+    if os.environ.get(meta["cli_env"]):
+        return os.environ[meta["cli_env"]]
+    found = _find(meta["default_cli"])
+    if found is None:
+        return None
+    return f'"{found}"' if os.name == "nt" else shlex.quote(found)
+
+
 def _connect_argv(root: Path, name: str) -> list[str]:
-    exe = shutil.which("slate-connect")
+    exe = _find("slate-connect")
     if exe:
         return [exe, "--root", str(root), "run", name]
-    return [sys.executable, "-m", "slate_connect", "--root", str(root), "run", name]
+    # -P: never import a module lying in the folder the service starts in.
+    return [sys.executable, "-P", "-m", "slate_connect", "--root", str(root), "run", name]
 
 
 def _xml_escape(text: str) -> str:
@@ -891,14 +934,10 @@ def _service_env(config: dict) -> tuple[dict[str, str], list[str]]:
         env["PATH"] = os.environ["PATH"]
     meta = ADAPTER_META.get(config.get("adapter", ""))
     if meta and meta.get("cli_env"):
-        cli_env = meta["cli_env"]
-        if os.environ.get(cli_env):
-            env[cli_env] = os.environ[cli_env]
-        elif meta.get("default_cli"):
-            resolved = shutil.which(meta["default_cli"])
-            if resolved:
-                env[cli_env] = resolved
-    secret_names: list[str] = []
+        cli = _cli(meta)
+        if cli:
+            env[meta["cli_env"]] = cli
+    secret_names: list[str] = [name for name in config.get("pass_env") or [] if name in os.environ]
     key_env = config.get("runtime_key_env")
     if key_env:
         secret_names.append(key_env)
@@ -979,7 +1018,8 @@ def service_spec(
         raise SetupError("Invalid local connection name.")
     plat = _detect_platform(platform)
     argv = _connect_argv(Path(root).absolute(), name)
-    cwd = str(config["cwd"])
+    # Its own private folder, not the project's: the runner starts the agent's command there.
+    cwd = str(Path(directory).absolute())
     env_vars, secret_env_names = _service_env(config)
     env_file = (
         str(Path(directory).absolute() / "service.env")
@@ -1101,7 +1141,9 @@ def service_spec(
         "content": launcher_content,
         "commands": [
             [
-                "schtasks",
+                str(
+                    Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "schtasks.exe"
+                ),
                 "/Create",
                 "/F",
                 "/TN",
@@ -1149,7 +1191,7 @@ def install_service(
             content_to_write = _render_launchd_plist(
                 label=spec["service_name"],
                 argv=_connect_argv(Path(root).absolute(), name),
-                cwd=str(config["cwd"]),
+                cwd=str(Path(directory).absolute()),
                 env_vars={**spec["env"], **secret_values},
                 log_out=str(directory / "service.out.log"),
                 log_err=str(directory / "service.err.log"),
@@ -1247,6 +1289,13 @@ def parser():
         "--runtime-key-env",
         help="Explicit existing environment variable for gateway authentication",
     )
+    create.add_argument(
+        "--pass-env",
+        action="append",
+        metavar="NAME",
+        help="Also give the agent's command this environment variable (repeatable). It otherwise "
+        "gets only basic ones and its own runtime's",
+    )
     create.add_argument("--device-name", default=socket.gethostname())
     for name in ("doctor", "run", "disconnect", "install-service"):
         sub = commands.add_parser(name, allow_abbrev=False)
@@ -1337,6 +1386,7 @@ def main(argv=None) -> int:
                     endpoint=endpoint,
                     runtime_key_env=args.runtime_key_env,
                     probe_command=args.probe_command,
+                    pass_env=args.pass_env,
                 )
                 print(
                     "Connected; agent test not run. "

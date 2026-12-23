@@ -46,6 +46,6 @@ Use `SLATE: ask alex: ...` when a person must answer or decide.
 | `CLAUDE_MODEL` | Optional `--model` override |
 | `CLAUDE_PERMISSION_MODE` | Optional `--permission-mode` value |
 | `CLAUDE_MAX_TURNS` | Optional `--max-turns` limit |
-| `CLAUDE_CWD` | Working directory for the Claude Code process |
+| `CLAUDE_CWD` | Working directory for the Claude Code process (default: the agent's own folder, `SLATE_WORK_DIR`) |
 | `CLAUDE_TURN_TIMEOUT` | Seconds before stopping a turn (default `900`) |
 | `CLAUDE_ASK` | Optional suggested ask recipient for `/brief` |

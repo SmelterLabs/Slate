@@ -281,8 +281,11 @@ turns block later mentions until the gateway proves that turn over (above).
 `run_task_cli.py` runs a fresh command per card turn:
 
 ```sh
-$HERMES_CLI --profile $HERMES_PROFILE chat --quiet --max-turns $HERMES_MAX_TURNS --query '<query>'
+$HERMES_CLI --profile $HERMES_PROFILE chat --quiet --max-turns $HERMES_MAX_TURNS --query-file -
 ```
+
+The card's text goes in on stdin: a command line is readable by every account on the machine. This
+needs a Hermes with `--query-file`.
 
 `HERMES_CLI` defaults to `hermes`; profile is omitted when unset. `HERMES_HOME` is removed
 from the child environment so profile selection remains native. Defaults: 50 maximum turns,

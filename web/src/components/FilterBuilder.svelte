@@ -114,7 +114,7 @@
           {#if kind === 'statuses' || kind === 'kinds' || kind === 'people' || kind === 'tags' || kind === 'priorities' || kind === 'lists' || kind === 'sections'}
             <MultiPick
               label={def?.label ?? rule.field}
-              options={kind === 'people' ? accountFilterOptions(board.pickable, board.accounts, rule.value) : options[kind]}
+              options={kind === 'people' ? accountFilterOptions(board.enabled, board.accounts, rule.value) : options[kind]}
               value={arr(rule.value)}
               onchange={(v) => setPicked(i, rule, v)}
             />
@@ -132,7 +132,7 @@
               value={String(rule.value ?? 'me')}
               onchange={(e) => set(i, { ...rule, value: e.currentTarget.value })}
             >
-              {#each accountFilterOptions(board.pickable, board.accounts, rule.value) as p (p.value)}<option value={p.value}>{p.label}</option>{/each}
+              {#each accountFilterOptions(board.enabled, board.accounts, rule.value) as p (p.value)}<option value={p.value}>{p.label}</option>{/each}
             </select>
           {:else if kind === 'text'}
             <input

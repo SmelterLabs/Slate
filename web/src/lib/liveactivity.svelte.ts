@@ -23,6 +23,16 @@ export interface LiveApproval {
   decided?: { choice: ApprovalChoice; by?: string | null; at: string } | null;
 }
 
+/** `text` with what a reader could not see spelled out as `‹U+202E›`: control characters (a line
+ * break and a tab stay), and the invisible and direction-changing ones that can make a command read
+ * as another. */
+export function plainlyVisible(text: string): string {
+  return text.replace(
+    /[^\P{C}\n\t]|[\p{Zl}\p{Zp}\u00AD\u034F\u115F\u1160\u17B4\u17B5\u3164\uFE00-\uFE0F\uFFA0]/gu,
+    (c) => `‹U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}›`,
+  );
+}
+
 /** How far back the box scrolls (the server keeps the same number per run). */
 export const LIVE_KEEP = 60;
 

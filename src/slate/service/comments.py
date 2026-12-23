@@ -55,7 +55,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from sqlalchemy import func, or_, select
@@ -218,8 +218,27 @@ def authorizing(
     directly: written by a person in charge of it (its owning member, else the workspace's owner
     or an admin) and typed on the board. One written or edited with that person's token (an API
     or MCP client) is not proof they said it, so it does not count. Empty for a person."""
+    return typed_in_charge(
+        session,
+        agent_id,
+        {c.id: c.author_id for c in comments},
+        types=("item.commented", "comment.edited"),
+        written_id=Event.subject_id,
+    )
+
+
+def typed_in_charge(
+    session: Session,
+    agent_id: str | None,
+    written: Mapping[str, str],
+    *,
+    types: Sequence[str],
+    written_id: Any,
+) -> frozenset[str]:
+    """The rule of `authorizing` for anything written (`{id: author id}`): a card comment, a page
+    comment or a chat message, whose events of `types` name it in `written_id`."""
     agent = session.get(Account, agent_id) if agent_id else None
-    if agent is None or agent.kind != AccountKind.agent or not comments:
+    if agent is None or agent.kind != AccountKind.agent or not written:
         return frozenset()
     in_charge = (
         Account.id == agent.owner_account_id
@@ -229,23 +248,21 @@ def authorizing(
     people = set(
         session.scalars(
             select(Account.id).where(
-                Account.id.in_({c.author_id for c in comments}),
+                Account.id.in_(set(written.values())),
                 Account.kind == AccountKind.person,
                 Account.disabled_at.is_(None),
                 in_charge,
             )
         )
     )
-    theirs = [c.id for c in comments if c.author_id in people]
+    theirs = [i for i, author_id in written.items() if author_id in people]
     if not theirs:
         return frozenset()
     sources: dict[str, set[str]] = defaultdict(set)
-    for comment_id, source in session.execute(
-        select(Event.subject_id, Event.source).where(
-            Event.type.in_(("item.commented", "comment.edited")), Event.subject_id.in_(theirs)
-        )
+    for found_id, source in session.execute(
+        select(written_id, Event.source).where(Event.type.in_(types), written_id.in_(theirs))
     ):
-        sources[comment_id].add(source)
+        sources[found_id].add(source)
     return frozenset(cid for cid, seen in sources.items() if seen == {Source.ui})
 
 
@@ -456,6 +473,7 @@ def add_comment(
     ask: dict[str, Any] | None = None,
     _id: str | None = None,
     _skip_resolve_ask_id: str | None = None,
+    _answering: bool = False,
 ) -> Comment:
     """Post a comment. With `assignee` (a handle or id) it is an Ask for that account.
     Regardless of `keep_open`, leave every Ask open; callers explicitly resolve completed Asks.
@@ -466,7 +484,7 @@ def add_comment(
     body, pasted = split_pasted(_body(body_md))
     comment_id = _id or new_id()
     replying = reply_target(session, item, actor.account_id)
-    if replying is not None and not guests.may_reach(session, actor.account_id, replying):
+    if replying is not None and guests.guest_barred(session, actor.account_id, replying):
         replying = None
     participants = set(
         session.scalars(select(Comment.author_id).where(Comment.item_id == item.id))
@@ -478,9 +496,9 @@ def add_comment(
         )
     )
     with apply_change(session, actor) as cx:
-        # A project's guests never reach a workspace agent (service/guests.py).
+        # Who may direct an agent: service/guests.py. An answer goes to whoever asked.
         target = resolve_account(session, assignee) if assignee else None
-        guests.refuse(session, actor.account_id, target)
+        (guests.refuse_guest if _answering else guests.refuse)(session, actor.account_id, target)
         if closing_line:
             body, ending_ask = _apply_closing_line(session, actor, item, body, comment_id)
             if ending_ask is not None:
@@ -651,6 +669,7 @@ def answer(
             body_md=reply_body,
             assignee=ask.author_id,
             _skip_resolve_ask_id=skip_id,
+            _answering=True,
         )
         if not remaining_open and ask.resolved_at is None:
             _answered(session, cx, item, ask.assignee_id)

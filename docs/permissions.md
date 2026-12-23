@@ -175,7 +175,8 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   disconnect its connections even when `allow_member_byo` is turned off; one an admin disabled
   stays off until an admin turns it back on. No agent changes its own `scope_json`, and an agent
   whose scope names lists, sections or a level is never an admin, whatever its role
-  (`access.scope_narrows`).
+  (`access.scope_narrows`). Only the owner gives it work or approves its commands
+  ([Who gives an agent work](collaboration.md#who-gives-an-agent-work)).
 - **Effective-access preview.** `GET /accounts/{id}/effective-access` (optional `?token_id=`)
   returns the exact active projects/lists with levels, actions allowed/denied (annotated by
   `workspace` or `owner`), and active human-sign-off rules (`hold_done`, `completion_mode`,

@@ -25,7 +25,9 @@ class CustomBuildHook(BuildHookInterface):
         for destination, relative in {**ADAPTERS, **REQUIRED}.items():
             resource = "slate_runner_assets/" + destination
             source = root / relative
-            if not source.is_file():  # rebuilding a self-contained source distribution
+            if (root / "PKG-INFO").is_file():
+                # A source distribution carries its own copies. Two folders up is then whatever
+                # it was unpacked beside (often a shared temp folder), not this repository.
                 source = root / resource
             if not source.is_file():
                 if destination in ADAPTERS:

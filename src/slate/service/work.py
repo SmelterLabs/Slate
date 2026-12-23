@@ -669,7 +669,7 @@ def request_stop(
         row = session.get(WorkLease, item.id, populate_existing=True)
         if row is None or lease_state(row, now) == "expired":
             raise Conflict("no agent is working on this item")
-        guests.refuse(session, actor.account_id, session.get(Account, row.account_id))
+        guests.refuse_guest(session, actor.account_id, session.get(Account, row.account_id))
         already = _stop_of(session, row.account_id, item.id)
         if already is not None:
             return already
@@ -686,7 +686,8 @@ def decide_approval(
     now: datetime | None = None,
 ) -> Event:
     """Approve or deny a pending runtime command approval for the agent working on the item.
-    Only workspace members (people, not agents or guests) may decide. Records one
+    Only workspace members (people, not agents or guests) may decide, and for a personal agent
+    only its owner: the command runs on their computer. Records one
     `item.approval_decided` event (`after` carries `for`, `request_id`, `choice`), which reaches
     the agent's runner at once (`control` message + next heartbeat `approvals`). Repeating the
     same `request_id` during the same run returns the first decision. `Conflict` (409) when no
@@ -1702,7 +1703,7 @@ def set_retries(session: Session, actor: Actor, item_id: str, *, paused: bool) -
     access.check_object(session, item)
     if item.agent_state != AgentState.failed or not item.agent_state_by:
         raise Conflict("this item has no failed agent run")
-    guests.refuse(session, actor.account_id, session.get(Account, item.agent_state_by))
+    guests.refuse_guest(session, actor.account_id, session.get(Account, item.agent_state_by))
     current = retry_info(session, [item]).get(item.id)
     if bool(current and current["retries_paused"]) == paused:
         return item
@@ -2334,7 +2335,7 @@ def _person_clears_expired(
     account = session.get(Account, actor.account_id)
     if account is None or account.kind != AccountKind.person:
         return False
-    guests.refuse(session, actor.account_id, session.get(Account, row.account_id))
+    guests.refuse_guest(session, actor.account_id, session.get(Account, row.account_id))
     access.check_object(session, item)
     cx.record(
         "item.work_finished",

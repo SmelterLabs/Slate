@@ -299,6 +299,8 @@ Slate works in the phone's browser and installs to the home screen like an app. 
 
 ### Agents in chat
 
+**A personal agent works for its owner.** Only the member it belongs to can assign it, ask it, mention it into action, press Run now or approve its commands; others, admins included, are not offered it and are refused. You can still answer a question it asks you and stop its run on a card you can edit.
+
 **@mention an agent and it answers there.** An agent whose runner Slate can start (wake mode `push` on the Agents page) is started by your mention, and its reply appears in the same channel or thread. While it is on the way, a quiet line under the last message says **My Agent will answer…**, then **My Agent is working…** until the reply lands. If no runner has taken your mention after two minutes, the line says **My Agent hasn't picked this up**: the agent may have no runner connected, so check it on the Agents page. One run at a time per place: a second mention waits for the next turn. If a run ended without an answer, the line says **My Agent stopped answering** with **Clear**: Clear ends that turn and any mention that waited goes back to the agent; mentioning it again also asks once more. Agents never start each other this way, and an agent that cannot post in that place is not started (its unanswered mentions there are dropped when its access is lowered).
 
 **Chat with an agent, no card needed.** The blue-green **Agents** button with a robot at the top right (in the top bar on a phone) lists your agents; pick one to open its own chat. For a workspace agent, everything you write there reaches it without typing `@`. A project's own agent (a guest-role agent) answers only when you type its `@handle`; plain follow-ups, threads and mentions of other people do not start it, and adding its mention in an edit does. The robot shows a red count when an agent answered and you have not read it. Agent chats are also on the Chat page under General; a disabled agent's chat disappears.
@@ -439,7 +441,7 @@ runner can ask it on the card: answer it there and the same run carries on.
 
 **Command approval is not a comment.** If **Approval required** appears, read the request and
 command. A long command says so and scrolls: read it to the end first. One too long to show in
-full can only be denied here; approve it in the agent’s own app. A workspace member with permission can choose **Approve Once** or **Deny**. If the
+full can only be denied here; approve it in the agent’s own app. You can approve a long one once you have scrolled to its end, and a character you could not see is spelled out, like `‹U+202E›`. A workspace member with permission can choose **Approve Once** or **Deny**; for a member's personal agent only that member can, because the command runs on their computer. If the
 agent offers **Allow Session**, use that only for permission lasting beyond this one request.
 Guests and agents cannot decide. If the run ends with a question about a pending command, the inline controls disappear. Answer the request in the agent’s own app, then return to the card. Typing “yes” in a comment does not press that button.
 

@@ -234,6 +234,11 @@ BASE_ENV = frozenset(
     }
 )
 BASE_ENV_PREFIXES = ("LC_", "XDG_")
+# Windows looks for a program in the current folder before PATH, and an agent's command runs in a
+# folder the agent (or anyone who commits to that project) can write. This turns it off, for this
+# process and for every command it starts.
+NO_CURRENT_DIR = "NoDefaultCurrentDirectoryInExePath"
+CLOSED_MAX = 200  # closed cards waiting for the command's on_close hook
 # Card text a shell could expand into the command line; it is on stdin only.
 _CARD_TEXT = re.compile(r"%SLATE_ITEM_TITLE%|\$\{?SLATE_ITEM_TITLE\b")
 RETRY_FIRST = 5.0
@@ -693,7 +698,8 @@ class Runner:
             "X-Slate-Runner": f"slate-runner/{RUNNER_PROTOCOL}",
         }
         self.log = log or (lambda msg: print(f"slate-runner: {msg}", file=sys.stderr, flush=True))
-        self.env = env
+        os.environ[NO_CURRENT_DIR] = "1"
+        self.env = {**env, NO_CURRENT_DIR: "1"} if env is not None else None
         self.work_kinds = (
             (os.environ if env is None else env)
             .get("SLATE_WORK_KINDS", ",".join(WORK_KINDS))
@@ -710,6 +716,8 @@ class Runner:
         self._take_lock = threading.Lock()
         # Reserve across take -> spawn -> finish, not just while the child PID exists.
         self._claimed: set[str] = set()
+        self._closed_cards: dict[str, dict[str, Any]] = {}  # waiting for on_close, oldest first
+        self._closing = False  # a thread is telling the command about them
         self._runs = 0
         self._interrupted: set[str] = set()
         self.running: dict[str, subprocess.Popen] = {}
@@ -817,14 +825,11 @@ class Runner:
 
     def _save_state(self) -> None:
         if self.state_path:
-            self.state_path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.state_path.with_suffix(".tmp")
             payload: dict[str, Any] = {"cursor": self._cursor, "runs": self._records}
             if self._retained:
                 payload["retained"] = self._retained
-            tmp.write_text(json.dumps(payload), encoding="utf-8")
-            tmp.chmod(0o600)  # run ids prove this agent's attempts: the owner's eyes only
-            swap(tmp, self.state_path)
+            # Run ids prove this agent's attempts, and results wait here: the owner's eyes only.
+            write_private(self.state_path, json.dumps(payload))
 
     def _record(self, key: str, **values: Any) -> None:
         with self._state_lock:
@@ -1194,8 +1199,13 @@ class Runner:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGTERM)
         else:
+            # shell=True means terminate() alone kills cmd.exe, not its command: end the tree so
+            # the agent and its inherited output pipes are gone too.
             subprocess.run(
-                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                [
+                    str(Path(os.environ["SYSTEMROOT"]) / "System32" / "taskkill.exe"),
+                    *("/PID", str(proc.pid), "/T", "/F"),
+                ],
                 capture_output=True,
                 check=False,
                 timeout=10,
@@ -1997,6 +2007,30 @@ class Runner:
                 pass
             return self._caps.get(hook) is True
 
+    def _queue_closed(self, item_id: str, data: dict[str, Any]) -> None:
+        """Tell the command about closed cards one at a time: one bulk close names hundreds."""
+        with self._state_lock:
+            self._closed_cards.pop(item_id, None)
+            self._closed_cards[item_id] = data
+            if len(self._closed_cards) > CLOSED_MAX:
+                dropped = next(iter(self._closed_cards))
+                del self._closed_cards[dropped]
+                self.log(f"too many cards closed at once: on_close skipped for {dropped}")
+            if self._closing:
+                return
+            self._closing = True
+        threading.Thread(target=self._tell_closed, daemon=True).start()
+
+    def _tell_closed(self) -> None:
+        while True:
+            with self._state_lock:
+                if not self._closed_cards or self.stopping.is_set():
+                    self._closing = False
+                    return
+                item_id = next(iter(self._closed_cards))
+                data = self._closed_cards.pop(item_id)
+            self._notify_closed(item_id, data)
+
     def _notify_closed(self, item_id: str, data: dict[str, Any]) -> None:
         payload = {
             "kind": "item_closed",
@@ -2082,9 +2116,7 @@ class Runner:
                 and thread.get("ref")
                 and not self.stopping.is_set()
             ):
-                threading.Thread(
-                    target=self._notify_closed, args=(item_id, data), daemon=True
-                ).start()
+                self._queue_closed(item_id, data)
         self.save_cursor(msg.get("id"))
 
     def stream(self) -> Any:
@@ -2187,27 +2219,7 @@ class Runner:
             }
             self._interrupted.update(stopped)
         for proc in stopped.values():
-            if os.name == "posix":
-                with contextlib.suppress(ProcessLookupError):
-                    os.killpg(proc.pid, signal.SIGTERM)
-            else:
-                # shell=True means terminate() alone kills cmd.exe, not its command.
-                # End the tree so the agent and its inherited output pipes are gone too.
-                subprocess.run(
-                    ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
-                    capture_output=True,
-                    check=False,
-                    timeout=10,
-                )
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                if os.name == "posix":
-                    with contextlib.suppress(ProcessLookupError):
-                        os.killpg(proc.pid, signal.SIGKILL)
-                else:
-                    proc.kill()
-                proc.wait()
+            self._stop_local(proc)
         with self._state_lock:
             self._state_lock.wait_for(lambda: self._workers == 0 and self._runs == 0)
             unfinished = self._claimed | stopped.keys()
@@ -2253,6 +2265,18 @@ def base_env(source: dict[str, str] | None = None) -> dict[str, str]:
     }
 
 
+def write_private(path: Path, text: str) -> None:
+    """Replace `path` with a file only its owner can read, at no moment readable by others."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.unlink(missing_ok=True)
+    with open(
+        os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8"
+    ) as f:
+        f.write(text)
+    swap(tmp, path)
+
+
 def check_command(command: str) -> str:
     """Refuse an exec line that expands card text into the shell's command line."""
     if _CARD_TEXT.search(command):
@@ -2269,6 +2293,11 @@ def load_config(path: str | Path) -> list[dict[str, Any]]:
     `state` and `cwd`. Relative paths are relative to the config file. `${VAR}` in `exec`,
     `env` values and `url`, and `token_env`, are filled from this process's environment, then
     the top-level `env_file`, then the agent's own `env_file`, then the agent's `env` table.
+
+    `cwd` is where the command starts (default: the config file's folder, which `exec` may name
+    its script relative to). `SLATE_WORK_DIR` names a folder of the agent's own, `<name>-work`
+    beside its state file: an agent runtime started there does not have every agent's token files
+    around it, and the bundled command-line adapters start theirs there.
 
     The command's environment is narrower: `base_env()`, the agent's own `env_file` and its
     `env` table. The top-level `env_file` and the rest of this process's environment never
@@ -2317,6 +2346,9 @@ def load_config(path: str | Path) -> list[dict[str, Any]]:
         except ValueError as e:
             raise ValueError(f"{path}: {name}: {e}") from None
         state_dir = rel(cfg.get("state_dir") or ".")
+        work_dir = state_dir / f"{name}-work"
+        work_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        env.setdefault("SLATE_WORK_DIR", str(work_dir))
         out.append(
             {
                 "name": name,
@@ -2328,7 +2360,7 @@ def load_config(path: str | Path) -> list[dict[str, Any]]:
                 "parallel": int(a.get("parallel") or cfg.get("parallel") or 1),
                 "lease": int(a.get("lease") or cfg.get("lease") or 900),
                 "state": rel(a["state"]) if a.get("state") else state_dir / f"{name}-state.json",
-                "cwd": here,
+                "cwd": rel(a["cwd"]) if a.get("cwd") else here,
             }
         )
     # No agent's token reaches a command: by its variable's name, or by value under any name.
@@ -2380,7 +2412,7 @@ def serve(agents: list[dict[str, Any]], stop: threading.Event | None = None) -> 
 
     threads = [threading.Thread(target=keep, args=(r,), daemon=True) for r in runners]
     for r, t in zip(runners, threads, strict=True):
-        r.log(f"serving as runner for {r.command!r}")
+        r.log("serving")  # never the command: ${VAR} in it may be a secret, filled in by now
         t.start()
     try:
         while not stop.wait(1):

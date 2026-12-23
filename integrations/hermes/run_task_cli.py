@@ -9,11 +9,14 @@ that must keep working when the gateway is down:
 Same stdin/stdout contract as run_task.py (docs/agents/runner.md "The command's contract").
 Each turn is a fresh process:
 
-    $HERMES_CLI --profile $HERMES_PROFILE chat --quiet --max-turns $HERMES_MAX_TURNS --query <q>
+    $HERMES_CLI --profile $HERMES_PROFILE chat --quiet --max-turns $HERMES_MAX_TURNS \\
+        --query-file -
 
 with `HERMES_HOME` removed from the child's environment (the profile picks its own home). The
-query is Slate's brief (`GET /items/{id}/brief`). On a reply turn (`reply` on stdin) it is the
-answer on the card, then "continue", then the brief again: nothing persists between turns.
+query goes in on stdin, never on the command line, which every account on the machine can read
+(a Hermes without `--query-file` needs an update). It is Slate's brief
+(`GET /items/{id}/brief`). On a reply turn (`reply` on stdin) it is the answer on the card, then
+"continue", then the brief again: nothing persists between turns.
 
 The result comes from the `SLATE:` closing line or trailing ask lines at the end of the
 command's stdout (the same parser as run_task.py). Text after the colon is the status.
@@ -34,6 +37,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -58,7 +62,7 @@ CAPABILITIES = {
 }
 
 
-def command(env: dict[str, str], query: str) -> list[str]:
+def command(env: dict[str, str]) -> list[str]:
     """The child's argv. `HERMES_CLI` may be several words; quotes group a path with spaces."""
     cli = env.get("HERMES_CLI") or "hermes"
     if os.name == "nt":  # posix splitting would eat the backslashes of a Windows path
@@ -66,12 +70,16 @@ def command(env: dict[str, str], query: str) -> list[str]:
             w[1:-1] if len(w) > 1 and w[0] == w[-1] == '"' else w
             for w in shlex.split(cli, posix=False)
         ]
+        # An install may be `hermes.cmd`, which Windows does not start by its bare name.
+        found = shutil.which(argv[0])
+        if found and os.path.isabs(found):
+            argv[0] = found
     else:
         argv = shlex.split(cli)
     if env.get("HERMES_PROFILE"):
         argv += ["--profile", env["HERMES_PROFILE"]]
     argv += ["chat", "--quiet", "--max-turns", str(env.get("HERMES_MAX_TURNS") or 50)]
-    return [*argv, "--query", query]
+    return [*argv, "--query-file", "-"]
 
 
 def child_env(env: dict[str, str]) -> dict[str, str]:
@@ -123,9 +131,10 @@ def run(
     emit({"note": "Session started"})
     try:
         done = subprocess.run(
-            command(env, query_for(task, brief)),
+            command(env),
+            input=query_for(task, brief),
             env=child_env(env),
-            stdin=subprocess.DEVNULL,
+            cwd=env.get("HERMES_CWD") or env.get("SLATE_WORK_DIR") or None,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -150,6 +159,8 @@ def main() -> int:
     if "--capabilities" in sys.argv[1:]:
         emit_stdout(CAPABILITIES)
         return 0
+    # Windows would run a program lying in the current folder, which is the project's.
+    os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"  # noqa: SIM112 - Windows' own spelling
     env = dict(os.environ)
     task = json.loads(sys.stdin.read() or "{}")
     with httpx.Client(

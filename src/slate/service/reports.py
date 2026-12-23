@@ -518,7 +518,9 @@ def report(
         session.refresh(item)
         if item.agent_state is not None and item.agent_state_by != actor.account_id:
             # The badge says where a workspace agent stands and keeps the task from it.
-            guests.refuse(session, actor.account_id, session.get(Account, item.agent_state_by))
+            guests.refuse_guest(
+                session, actor.account_id, session.get(Account, item.agent_state_by)
+            )
         held = session.get(WorkLease, item.id, populate_existing=True)
         if (
             held is not None
