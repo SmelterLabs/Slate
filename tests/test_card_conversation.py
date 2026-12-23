@@ -6,7 +6,6 @@ from __future__ import annotations
 
 from contextlib import AsyncExitStack
 
-import httpx
 from sqlalchemy import select
 
 from conftest import API
@@ -331,7 +330,7 @@ async def test_a_reply_wakes_the_agent_with_the_comment_id(live):  # noqa: F811
     # The setup requests use a live server and can queue on a busy CI host.
     # Keep the separate one-second deadline for the work notification.
     async with (
-        httpx.AsyncClient(base_url=live.url, timeout=60) as client,
+        live.client() as client,
         AsyncExitStack() as stack,
     ):
         todo = await _setup(client, live.admin_token)
@@ -384,7 +383,7 @@ async def test_run_now_by_the_agents_own_account_wakes_its_runner(live):  # noqa
     # Another session of the agent (a desktop chat on the same account) files a card for it
     # and presses Run now: the runner, on the same account, must still hear it.
     async with (
-        httpx.AsyncClient(base_url=live.url, timeout=60) as client,
+        live.client() as client,
         AsyncExitStack() as stack,
     ):
         todo = await _setup(client, live.admin_token)

@@ -3,7 +3,6 @@
 import asyncio
 from contextlib import AsyncExitStack
 
-import httpx
 import pytest
 
 from test_api_events import API, _bearer, _open
@@ -32,11 +31,11 @@ async def setup_project(client, live):
 
 
 async def test_concurrent_acceptance_is_single_use(live):
-    async with httpx.AsyncClient(base_url=live.url) as client:
+    async with live.client() as client:
         _, _, _, invite = await setup_project(client, live)
 
         async def consume():
-            async with httpx.AsyncClient(base_url=live.url) as browser:
+            async with live.client() as browser:
                 return await browser.post(
                     API + "/invitations/accept",
                     json={"secret": invite["secret"]},
@@ -48,7 +47,7 @@ async def test_concurrent_acceptance_is_single_use(live):
 
 
 async def test_cookie_sse_replay_live_hidden_content_and_revocation(live, caplog):
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         section, shared, hidden, invite = await setup_project(client, live)
         admin = _bearer(live.admin_token)
         browser = {"X-Slate-Client": "browser", "Origin": live.url}
@@ -85,7 +84,7 @@ async def test_cookie_sse_replay_live_hidden_content_and_revocation(live, caplog
 
 
 async def test_share_removal_closes_existing_cookie_stream(live):
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         section, _, _, invite = await setup_project(client, live)
         accepted = await client.post(
             API + "/invitations/accept",

@@ -13,8 +13,6 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-import httpx
-
 from conftest import API
 from run_proofs import remember
 from slate.models import ChatWake, DocWake, utcnow
@@ -334,7 +332,7 @@ async def test_a_clear_that_leaves_a_mention_waiting_wakes_the_runner(live):  # 
     from test_agent_stream import _setup
     from test_api_events import _bearer, _open
 
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         todo = await _setup(client, live.admin_token)
         agent, tok = await _stream_agent(client, live.admin_token, "agent")
         admin = _bearer(live.admin_token)
