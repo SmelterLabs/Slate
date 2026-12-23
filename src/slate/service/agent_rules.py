@@ -3,7 +3,8 @@
 A token limits what an account reaches (role, shares, `Token.limit_json`); this limits what an
 *agent* may do anywhere, whatever its token: an agent on an unlimited admin token, or a project
 agent a guest is driving, is refused an action the workspace has ruled out. People are never
-affected, owners and admins included.
+affected, owners and admins included, except through a token issued to an OAuth client: a remote
+assistant follows this rule whichever account it acts as.
 
 The vocabulary is fixed (`ACTIONS`): each key names the event types (optionally `type:field`)
 it covers. Enforcement is in the single change path: `core.Change` calls `check()` before every
@@ -25,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.orm import Session
 
-from slate.models import SYSTEM_HANDLE, Account, AccountKind, Source, WorkspaceSetting
+from slate.models import SYSTEM_HANDLE, Account, AccountKind, Source, Token, WorkspaceSetting
 from slate.service.errors import Forbidden, Invalid
 
 if TYPE_CHECKING:
@@ -77,7 +78,7 @@ ACTIONS: dict[str, Rule] = {
         ),
     ),
     "tokens": Rule(
-        "issue or revoke tokens, connect agents, or create, disable or enable accounts",
+        "issue or revoke tokens, connect agents, or create, disable, enable or erase accounts",
         "issue tokens or manage accounts",
         frozenset(
             {
@@ -88,6 +89,7 @@ ACTIONS: dict[str, Rule] = {
                 "account.created",
                 "account.disabled",
                 "account.enabled",
+                "account.erased",
             }
         ),
     ),
@@ -159,7 +161,7 @@ def owner_denied(session: Session, account_id: str) -> list[str]:
 
 def effective_denied(session: Session, account_id: str) -> list[str]:
     """Effective denied action keys for `account_id`: workspace deny-list union account-level
-    denied_actions. People are never limited by agent rules."""
+    denied_actions. People are not limited by agent rules."""
     if not _is_agent(session, account_id):
         return []
     return _ordered(set(denied(session)) | set(owner_denied(session, account_id)))
@@ -184,6 +186,16 @@ def _is_agent(session: Session, account_id: str) -> bool:
         and account.kind == AccountKind.agent
         and account.handle != SYSTEM_HANDLE
     )
+
+
+def _bound(session: Session, account_id: str) -> bool:
+    """Whether these rules bind the caller: an agent, or an OAuth client acting as a person."""
+    if _is_agent(session, account_id):
+        return True
+    token_id = session.info.get("slate_authenticated_token_id")
+    with session.no_autoflush:
+        token = session.get(Token, token_id) if token_id else None
+    return token is not None and token.oauth_client is not None
 
 
 def _refuse(key: str, *, owner_rule: bool = False) -> Forbidden:
@@ -211,7 +223,7 @@ def check(
         return
     if type_ in _OWN_OK and getattr(obj, _OWN_OK[type_], None) == actor.account_id:
         return
-    if not _is_agent(session, actor.account_id):
+    if not _bound(session, actor.account_id):
         return
     if key in denied(session):
         raise _refuse(key)
@@ -225,7 +237,7 @@ def check_read(session: Session, key: str) -> None:
     from slate.service import access
 
     caller = access.caller(session)
-    if caller is None or not _is_agent(session, caller.account_id):
+    if caller is None or not _bound(session, caller.account_id):
         return
     if key in denied(session):
         raise _refuse(key)
@@ -248,7 +260,7 @@ def set_denied(
         unknown = sorted(set(keys) - set(ACTIONS))
         if unknown:
             raise Invalid(f"unknown action(s): {', '.join(unknown)}; known: {', '.join(ACTIONS)}")
-    if _is_agent(session, actor.account_id):
+    if _bound(session, actor.account_id):
         raise Forbidden("agents may not change the agent rules")
     access.require_admin(session, "change the agent rules")
     with apply_change(session, actor) as cx:

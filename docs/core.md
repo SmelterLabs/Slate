@@ -97,7 +97,10 @@ publishes nothing. A failure after commit cannot undo the transaction; use the e
 open, the block raises `ChangeRolledBack` instead of committing the rest. Inner `apply_change()`
 blocks join the outer one (same actor required), so service functions can call each other and still
 commit once. Event payloads never include `token_hash`, `secret_hash`, `secret_enc` or the Web
-Push keys `p256dh` and `auth` (`core.SECRET_COLUMNS`).
+Push keys `p256dh` and `auth` (`core.SECRET_COLUMNS`), nor how a person signs in: `email`,
+`oidc_issuer` and `oidc_sub` (`access.IDENTITY_COLUMNS`; a change to one is an event without its
+value). `event_snapshots` strips the same columns from events an older version stored, and
+`invitation.*` events are read by admins and the invited account only.
 
 **The guard** (`core.guard_flush`/`guard_bulk`/`guard_cursor`, hooked onto every `Session` and
 the engine in `db.py` so import order cannot skip it):
@@ -329,6 +332,13 @@ route's query parameters); (7) to expose it to agents, bind the handler as an ac
 - **Device sessions:** `GET /sessions` lists active browser sessions for the caller,
   `DELETE /sessions/{id}` revokes one, and `POST /sessions/revoke-all` signs out every device
   (optionally keeping the current session).
+- **What a credential may do to its account** (`accounts.require_account_power`): a token limited
+  to some lists or a level, or issued to an OAuth client (`tokens.oauth_client`), does its
+  account's work but never changes the account behind it: the password, the sign-in email, where
+  notifications go (`email_to`, `email_reasons`, push devices), the calendar feed, erasure, other
+  tokens and personal agents. A browser session is its person and may. A token issued with an
+  expiring token ends no later than that one, and an expiring token cannot pair a connection. A
+  limited token sees no browser sessions and only its own connection.
 - **Human sign-in (`service/human_auth.py`, `api/auth_human.py`):** local Argon2id passwords
   (`POST /auth/login`, `PUT /auth/password`, `PUT /auth/email`; changing a password revokes the
   account's other browser sessions; both need a browser session or a token with its person's
@@ -340,8 +350,9 @@ route's query parameters); (7) to expose it to agents, bind the handler as an ac
   (`POST /invitations`, `POST /invitations/accept`).
 - **OAuth 2.1 PKCE (`service/oauth_server.py`, `api/oauth.py`):** `GET /.well-known/oauth-authorization-server`,
   admin client registration (`/oauth/clients`), `S256`-only authorization codes
-  (`POST /oauth/authorize`; refuses limited tokens), and code exchange for expiring scoped bearer
-  tokens (`POST /oauth/token`).
+  (`POST /oauth/authorize`; refuses limited, assistant and soon-ending tokens), and code exchange
+  for expiring scoped bearer tokens (`POST /oauth/token`). Revoking a client revokes the tokens it
+  was issued.
 - **First-run secret key & locked bootstrap:** when `SLATE_SECRET_KEY` is unset on a file-backed
   database, `crypto.ensure_secret_key()` generates and persists a 256-bit key in `.secret_key`
   next to the SQLite file. On an unbootstrapped database, startup generates a one-time setup

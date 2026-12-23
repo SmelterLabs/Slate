@@ -77,7 +77,10 @@ Any client that speaks streamable HTTP works in either of two ways:
   (`/oauth/register`), opens a human consent screen (`/oauth/authorize`) showing the exact
   project/list scope, optional BYO agent choice and active workspace action guardrails, and
   exchanges the PKCE S256 code (`/oauth/token`) for an expiring, revocable Slate bearer token.
-  Every MCP call enforces the authorized account's exact effective access and rate limits.
+  Every MCP call enforces the authorized account's exact effective access and rate limits, and
+  the workspace's agent rules, even when the assistant acts as the person who approved it. The
+  token cannot change that person's account: password, sign-in email, notification addresses and
+  devices, calendar feed, or other tokens and agents.
 
 ## stdio (`slate-mcp`)
 

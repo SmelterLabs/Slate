@@ -251,7 +251,8 @@ def set_agent_done(body: AgentDoneSetting, auth: AdminAuth, session: DbSession) 
 def get_agent_rules(_: AdminAuth, session: DbSession) -> Any:
     """What agent accounts may never do in this workspace, whatever their token or role. With
     nothing saved, agents may not delete for good, archive sections or lists, share, or issue
-    tokens. People, owners and admins included, are never limited by this."""
+    tokens. A person is not limited by this, owners and admins included, but an assistant they
+    connected through OAuth is, whichever account it acts as."""
     return agent_rules.view(session)
 
 

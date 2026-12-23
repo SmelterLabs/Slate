@@ -122,9 +122,8 @@ def _require_full_power(session: Session, by: accounts.Principal, what: str) -> 
     token of an admin, would otherwise hand itself what it was issued without."""
     if by.browser_session:
         return
-    caller = session.get(Token, by.token_id)
-    full = "admin" if by.account.role in (Role.owner, Role.admin) else "write"
-    if (caller is not None and caller.limit_json) or not by.has(full):
+    accounts.require_account_power(session, what, token_id=by.token_id)
+    if not by.has("admin" if by.account.role in (Role.owner, Role.admin) else "write"):
         raise Forbidden(f"this token has less than your account's full access, so it cannot {what}")
 
 

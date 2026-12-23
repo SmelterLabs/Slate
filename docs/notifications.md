@@ -41,6 +41,10 @@ Reminders and before-due alerts, the daily digest, Web Push (VAPID key, the push
   device or email alert (`push.notification_for` returns nothing without counts or questions).
   Idempotent by the `date` in the last digest event. `GET /me/digest` previews it (plus `enabled`
   and `hour`).
+- **A device belongs to the sign-in that registered it** (`push_subscriptions.token_id`; the board
+  registers again on every start). Revoking that session or token removes the device; when it
+  expires the device goes quiet until its person signs in there again. Signing out also
+  unsubscribes the browser. A limited token or a connected assistant cannot register one.
 - **Where they land**: inbox reasons `reminder` and `digest` (`inbox.reason_for`, checked before the
   "own events are not news" rule), check-in `why` `reminder`/`digest` (also in the check-in SQL
   prefilter) and push.

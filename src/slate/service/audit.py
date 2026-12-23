@@ -138,7 +138,7 @@ VERBS = {
     "account.prefs_changed": "changed their settings",
     "account.role_changed": "made {subject} {after}",
     "account.created": "added {subject}",
-    "account.updated": "renamed {subject}",
+    "account.updated": "changed {field} of {subject}",
     "account.disabled": "disabled {subject}",
     "account.enabled": "enabled {subject}",
     "token.created": "issued a token",

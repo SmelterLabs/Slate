@@ -260,6 +260,10 @@ class Token(Base):
     # (service/sessions.py); an extension moves `expires_at` past it, so the notice re-arms.
     expiry_notified_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     user_agent: Mapped[str | None] = mapped_column(String(200))
+    # The OAuth client this token was issued to; null for every other token. Such a token does
+    # its person's work but not their account (accounts.require_account_power), and follows the
+    # agent deny-list whichever account it acts as (agent_rules.check).
+    oauth_client: Mapped[str | None] = mapped_column(String(40))
 
 
 class Invitation(Base):
@@ -985,6 +989,9 @@ class PushSubscription(Base):
     p256dh: Mapped[str] = mapped_column(String(200))
     auth: Mapped[str] = mapped_column(String(100))
     label: Mapped[str | None] = mapped_column(String(100))
+    # The sign-in that registered the device: it hears nothing once that is revoked, and waits
+    # while it is expired (push.process). Null on a device registered before this was kept.
+    token_id: Mapped[str | None] = mapped_column(ForeignKey("tokens.id"))
     created_at: Mapped[datetime] = _created()
     last_ok_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     failures: Mapped[int] = mapped_column(Integer, default=0)

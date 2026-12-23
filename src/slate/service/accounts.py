@@ -160,6 +160,28 @@ def is_owner_of(by: Principal, account: Account) -> bool:
     )
 
 
+def require_account_power(session: Session, what: str, *, token_id: str | None = None) -> None:
+    """Refuse a credential that was handed to a tool when it would change what belongs to the
+    whole account behind it: how its person signs in, where its notifications go, its other
+    credentials. Those outlive the credential and reach past its limit, so a token limited to
+    some lists, or issued to an OAuth client, never touches them. A browser session is its
+    person. `token_id` defaults to the session's caller; no caller is Slate's own work."""
+    token_id = token_id or session.info.get("slate_authenticated_token_id")
+    token = session.get(Token, token_id) if token_id else None
+    if token is None or token.browser_session:
+        return
+    if token.limit_json:
+        raise Forbidden(f"a token limited to some lists or a level cannot {what}")
+    if token.oauth_client:
+        raise Forbidden(f"a connected assistant cannot {what}; do it in Slate yourself")
+
+
+def ends_at(session: Session, by: Principal) -> datetime | None:
+    """When the caller's own token ends, unless it is a browser session (its person)."""
+    token = session.get(Token, by.token_id)
+    return None if token is None or token.browser_session else token.expires_at
+
+
 def _has_unrestricted_write_token(session: Session, by: Principal) -> bool:
     token = session.get(Token, by.token_id, populate_existing=True)
     return bool(
@@ -168,6 +190,7 @@ def _has_unrestricted_write_token(session: Session, by: Principal) -> bool:
         and token.revoked_at is None
         and (token.expires_at is None or token.expires_at > utcnow())
         and not token.limit_json
+        and not token.oauth_client
         and has_scope(by.scopes, "write")
     )
 
@@ -301,6 +324,8 @@ def touch_token(session: Session, token_id: str) -> None:
 
 
 def _lookup(session: Session, plaintext: str) -> Principal | None:
+    from slate.service import access
+
     match = TOKEN_RE.match(plaintext or "")
     if not match:
         return None
@@ -332,10 +357,11 @@ def _lookup(session: Session, plaintext: str) -> Principal | None:
         account.role not in (Role.owner, Role.admin)
         or token.limit_json
         or account.owner_account_id is not None
+        or access.scope_narrows(account)
     ):
         # The token's scope never outranks the account's role: admin needs an admin role,
-        # a list-limited token is never an admin token, and a member-owned personal agent
-        # never holds workspace admin scope.
+        # a list-limited token is never an admin token, and neither an agent confined to some
+        # lists nor a member-owned personal agent holds workspace admin scope.
         scopes.discard("admin")
         if not scopes:
             scopes = {"write"}
@@ -548,6 +574,7 @@ def create_token(
     expires_at: datetime | None = None,
     browser_session: bool = False,
     user_agent: str | None = None,
+    oauth_client: str | None = None,
     by: Principal | None = None,
 ) -> tuple[Token, str]:
     """Issue a token. Returns (token row, plaintext); the plaintext is not recoverable later.
@@ -556,7 +583,8 @@ def create_token(
     `{"list_ids": [...], "section_ids": [...], "level": "view|comment|edit"}`. A limited token
     is never an admin token. `expires_at` sets an optional UTC expiry. `by` is the caller: only
     the owner mints tokens for the owner account (an admin holding an owner token would be the
-    owner)."""
+    owner), and a token made with an expiring token ends no later than that one. `oauth_client`
+    is the client a remote assistant's token is issued to."""
     scope_str = _normalize_scopes(scopes)
     if expires_at is not None:
         if expires_at.tzinfo is None:
@@ -569,6 +597,10 @@ def create_token(
     if account.handle == SYSTEM_HANDLE:
         raise Invalid("`slate` is Slate's own account: it takes no tokens")
     if by is not None:
+        require_account_power(session, "issue tokens", token_id=by.token_id)
+        ends = ends_at(session, by)
+        if ends is not None and (expires_at is None or expires_at > ends):
+            expires_at = ends
         if not by.is_admin:
             from slate.service import agent_rules
 
@@ -614,6 +646,7 @@ def create_token(
         expires_at=expires_at,
         browser_session=browser_session,
         user_agent=ua,
+        oauth_client=oauth_client,
     )
     with apply_change(session, actor) as cx:
         cx.create(token, "session.created" if browser_session else "token.created")
@@ -692,6 +725,7 @@ def revoke_all_sessions(
         and (
             caller.limit_json
             and not caller.browser_session
+            or caller.oauth_client
             or not set(caller.scopes.split()) & {"write", "admin"}
         )
     ):
@@ -730,11 +764,15 @@ def revoke_token(session: Session, actor: Actor, *, token_id: str, by: Principal
     if (
         caller is not None
         and token.id != caller.id
-        and (caller.limit_json or not set(caller.scopes.split()) & {"write", "admin"})
+        and (
+            caller.limit_json
+            or caller.oauth_client
+            or not set(caller.scopes.split()) & {"write", "admin"}
+        )
     ):
-        # A scoped or read-only token revokes only itself: a leaked read token must not be
-        # able to sign its account out everywhere.
-        raise Forbidden("a scoped or read-only credential can revoke only itself")
+        # A scoped or read-only token, or a connected assistant's, revokes only itself: a leaked
+        # one must not be able to sign its account out everywhere.
+        raise Forbidden("a scoped, read-only or assistant credential can revoke only itself")
     _require_outranks(by, target, "revoke tokens of")
     if token.revoked_at is None:
         with apply_change(session, actor) as cx:
@@ -791,7 +829,8 @@ def update_account(
     """Rename or disable/enable an account, set an agent's `wake` mode, or narrow an agent's
     `scope` (admin, or the owning member of a personal agent). A disabled account's tokens stop
     working at once and it drops off the roster; its history and assignments stay. You cannot
-    disable your own account (that is how an admin locks themselves out)."""
+    disable your own account (that is how an admin locks themselves out), an agent cannot change
+    its own `scope`, and a member turns back on only an agent they turned off themselves."""
     account = get_account(session, account_id)
     if not by.is_admin and not (
         is_owner_of(by, account) and _has_unrestricted_write_token(session, by)
@@ -808,6 +847,13 @@ def update_account(
         raise Invalid("you cannot disable your own account")
     if scope is not _UNSET and account.kind != AccountKind.agent:
         raise Invalid("scope can only be set on an agent account")
+    if scope is not _UNSET and account.id == by.account.id:
+        raise Forbidden("an agent cannot change its own scope")
+    if disabled is False and account.disabled_at is not None:
+        if account.handle == _erased_handle(account.id):
+            raise Invalid("this account was erased; create a new one instead")
+        if not by.is_admin and _disabled_by(session, account.id) != by.account.id:
+            raise Forbidden("an admin turned this agent off; ask them to turn it back on")
     scope_json = _normalize_agent_scope(session, scope) if scope is not _UNSET else _UNSET
     _require_outranks(by, account, "rename, disable or enable")
     with apply_change(session, actor) as cx:
@@ -824,6 +870,20 @@ def update_account(
         elif disabled is False and account.disabled_at is not None:
             cx.set(account, "disabled_at", None, "account.enabled")
     return account
+
+
+def _erased_handle(account_id: str) -> str:
+    return f"deleted_{account_id.lower()}"
+
+
+def _disabled_by(session: Session, account_id: str) -> str | None:
+    """Who last disabled the account."""
+    return session.scalar(
+        select(Event.actor_id)
+        .where(Event.type == "account.disabled", Event.subject_id == account_id)
+        .order_by(Event.id.desc())
+        .limit(1)
+    )
 
 
 _bootstrap_lock = threading.Lock()
@@ -1012,6 +1072,7 @@ def delete_account(session: Session, actor: Actor, *, account_id: str, by: Princ
     )
 
     require_self_or_admin(by, account_id)
+    require_account_power(session, "erase an account", token_id=by.token_id)
     account = get_account(session, account_id)
     if account.handle == SYSTEM_HANDLE:
         raise Invalid("`slate` is Slate's own account and cannot be erased")
@@ -1019,7 +1080,7 @@ def delete_account(session: Session, actor: Actor, *, account_id: str, by: Princ
         raise Invalid("transfer workspace ownership before erasing the owner account")
     _require_outranks(by, account, "erase")
     now = utcnow()
-    erased_handle = f"deleted_{account.id.lower()}"
+    erased_handle = _erased_handle(account.id)
     with apply_change(session, actor) as cx:
         # Query everything before mutating so SQLAlchemy autoflush sees no uncovered writes.
         active_tokens = list(
@@ -1200,6 +1261,9 @@ def set_prefs(session: Session, actor: Actor, changes: dict[str, Any]) -> dict[s
     Prefs follow the account, not the device: the board reads them from /me and the live
     `account.prefs_changed` event, so a theme or a folded column shows the same everywhere.
     """
+    if changes.keys() & {"email_to", "email_reasons"}:
+        # Mail carries what the whole account hears about, not what this token reads.
+        require_account_power(session, "change where notifications are emailed")
     account = get_account(session, actor.account_id)
     prefs = get_prefs(account)
     for key, value in changes.items():

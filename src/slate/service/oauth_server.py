@@ -14,7 +14,6 @@ import hmac
 import re
 import secrets
 from datetime import timedelta
-from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -24,23 +23,12 @@ from slate.models import Account, OAuthAuthCode, OAuthClient, Source, Token, utc
 from slate.service import access, accounts
 from slate.service.core import Actor, apply_change
 from slate.service.errors import Forbidden, Gone, Invalid, NotFound
+from slate.service.oauth import validate_redirect_uri
 
 CODE_RE = re.compile(r"^slate_code_([0-9A-Za-z]{12})_([A-Za-z0-9_-]{43})$")
 CODE_TTL_MINUTES = 5
 OAUTH_TOKEN_DAYS = 30
 PKCE_RE = re.compile(r"^[A-Za-z0-9._~-]{43,128}$")
-
-
-def _validate_redirect_uri(uri: str) -> str:
-    uri = (uri or "").strip()
-    parts = urlsplit(uri)
-    if not uri or len(uri) > 2048 or parts.fragment:
-        raise Invalid("redirect_uri must be a valid URL without a fragment")
-    if parts.scheme == "https" and parts.hostname:
-        return uri
-    if parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost", "::1"):
-        return uri
-    raise Invalid("redirect_uri must use https, or http on loopback (127.0.0.1 / localhost)")
 
 
 def register_client(
@@ -61,7 +49,7 @@ def register_client(
         raise Invalid("client name must be 1-100 characters")
     if not redirect_uris:
         raise Invalid("at least one redirect_uri is required")
-    clean_uris = list(dict.fromkeys(_validate_redirect_uri(u) for u in redirect_uris))
+    clean_uris = list(dict.fromkeys(validate_redirect_uri(u) for u in redirect_uris))
     scope_str = accounts._normalize_scopes(scopes or ["read", "write"])
     with apply_change(session, actor) as cx:
         client = cx.create(
@@ -88,7 +76,8 @@ def list_clients(session: Session, *, include_revoked: bool = False) -> list[OAu
 def revoke_client(
     session: Session, actor: Actor, *, by: accounts.Principal, client_id: str
 ) -> OAuthClient:
-    """Revoke an OAuth 2.1 client so it can no longer authorize or exchange codes."""
+    """Revoke an OAuth 2.1 client: it can no longer authorize or exchange codes, and every
+    token it was issued stops working."""
     access.require_admin(session)
     if not by.is_admin:
         raise Forbidden("only an admin can revoke OAuth clients")
@@ -97,7 +86,13 @@ def revoke_client(
         raise NotFound(f"OAuth client {client_id} not found")
     if client.revoked_at is None:
         with apply_change(session, actor) as cx:
-            cx.set(client, "revoked_at", utcnow(), "oauth.client_revoked")
+            now = utcnow()
+            issued = session.scalars(
+                select(Token).where(Token.oauth_client == client.id, Token.revoked_at.is_(None))
+            ).all()
+            cx.set(client, "revoked_at", now, "oauth.client_revoked")
+            for token in issued:
+                cx.set(token, "revoked_at", now, "token.revoked")
     return client
 
 
@@ -113,9 +108,10 @@ def authorize(
     scopes: list[str] | None = None,
 ) -> tuple[OAuthAuthCode, str]:
     """Approve an OAuth 2.1 PKCE authorization request and issue a 5-minute single-use code."""
-    caller = session.get(Token, by.token_id)
-    if caller is None or caller.limit_json:
-        raise Forbidden("a limited token cannot authorize OAuth clients")
+    accounts.require_account_power(session, "authorize OAuth clients", token_id=by.token_id)
+    ends_at = accounts.ends_at(session, by)
+    if ends_at is not None and ends_at < utcnow() + timedelta(days=OAUTH_TOKEN_DAYS):
+        raise Forbidden("a token that ends within 30 days cannot authorize OAuth clients")
     if code_challenge_method != "S256":
         raise Invalid("OAuth 2.1 requires code_challenge_method=S256")
     if not PKCE_RE.fullmatch(code_challenge or ""):
@@ -199,5 +195,6 @@ def exchange_code(
             scopes=row.scopes.split(),
             label=f"OAuth: {client.name}",
             expires_at=expires_at,
+            oauth_client=client.id,
         )
     return token, plaintext, OAUTH_TOKEN_DAYS * 86400
