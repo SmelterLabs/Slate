@@ -31,7 +31,7 @@ upgrade. The server's health check (`healthz`) reports `min_runner_protocol`.
 | `--exec` | The command run once per task (through the shell) |
 | `--parallel` | How many tasks at once. Default 1 |
 | `--lease` | Lease seconds; the runner heartbeats every third of it. Default 900 |
-| `--state` | Where the stream cursor is kept, so a restart replays what it missed |
+| `--state` | Where the stream cursor is kept, so a restart replays what it missed. It moves with the stream's `ready` and `heartbeat` too, so a quiet agent has little to replay |
 | `--once` / `--item` | Take one task (that one), run it, exit: for testing and cron |
 | `--config` | Serve every agent listed in a TOML file (below); the other options then come from the file |
 | `--retry-delivery KEY` | Resend the saved, undelivered result for a task id (or a `chat:`/`doc:` key) without running the command again (Stopping and recovery) |

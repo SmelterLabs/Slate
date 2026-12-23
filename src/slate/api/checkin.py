@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import AsyncIterator
 from datetime import datetime
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ from sse_starlette import EventSourceResponse, ServerSentEvent
 from starlette.concurrency import run_in_threadpool
 
 from slate import db
+from slate.api import events as events_api
 from slate.api import longpoll
 from slate.api.auth import DbSession, ReadAuth
 from slate.api.events import (
@@ -364,6 +366,7 @@ async def _agent_stream(
     me = await run_in_threadpool(_me, gate.account_id)
     hinted: set[str] = set()  # during the replay, one hint per task is enough
     emit_controls = controls or (generation is not None)
+    sent = time.monotonic()
     async with streaming(gate):
         async for payload in payloads(since, Filters(), gate, expected_generation=generation):
             if isinstance(payload, Ready):
@@ -400,6 +403,12 @@ async def _agent_stream(
                 me = await run_in_threadpool(_me, me.id)  # a new handle changes mentions
             for message in await run_in_threadpool(_judge, gate, me, pool, payload, hinted):
                 yield message
+                sent = time.monotonic()
+            if time.monotonic() - sent > events_api.PING_SECONDS:
+                # A long replay of events that say nothing to this agent: a silent stream reads as
+                # a dead one, and the client would start the same replay over.
+                yield ServerSentEvent(comment="heartbeat")
+                sent = time.monotonic()
             if len(hinted) > 1000:
                 hinted = set()
 
