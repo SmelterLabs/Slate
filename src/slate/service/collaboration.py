@@ -7,6 +7,7 @@ Re-entry after logout/expiry needs a fresh admin-issued link. No email or passwo
 from __future__ import annotations
 
 import hmac
+import logging
 import re
 import secrets
 from datetime import timedelta
@@ -42,6 +43,8 @@ from slate.service.core import Actor, apply_change, snapshot
 from slate.service.errors import Conflict, Forbidden, Gone, Invalid, NotFound
 from slate.settings import settings
 
+log = logging.getLogger(__name__)
+
 INVITE_RE = re.compile(r"^invite_([0-9A-Za-z]{12})_([A-Za-z0-9_-]{43})$")
 
 
@@ -60,15 +63,18 @@ def whiteboard_url(value: str | None) -> str | None:
     return value
 
 
-def send_invite_email(to_email: str, secret: str, *, role: str) -> None:
-    """Deliver an invitation link via SMTP when configured."""
+def send_invite_email(to_email: str, secret: str, *, role: str) -> bool:
+    """Deliver an invitation link via SMTP when configured. False when it could not be sent."""
     base = settings.public_url.rstrip("/")
     link = f"{base}/#/invite/{secret}" if base else secret
     body = (
         f"You have been invited to join Slate as a {role}.\n\n"
         f"Open this single-use link (valid for 7 days):\n\n{link}\n"
     )
-    mailer.send(to_email, "You are invited to Slate", body)
+    error = mailer.send(to_email, "You are invited to Slate", body, sign_in=True)
+    if error:
+        log.warning("an invitation could not be emailed: %s", error)
+    return error is None
 
 
 def _require_vouch(session: Session, by: Account, account: Account) -> None:
@@ -78,9 +84,7 @@ def _require_vouch(session: Session, by: Account, account: Account) -> None:
     is how one gets back in, and a guest reaches only the sections admins share."""
     if by.role == Role.owner or account.role == Role.guest:
         return
-    if account.password_hash or session.scalar(
-        select(Token.id).where(Token.account_id == account.id).limit(1)
-    ):
+    if accounts.has_joined(session, account):
         raise Forbidden(
             "only the workspace owner can issue another sign-in link for a person who has joined"
         )
@@ -146,6 +150,9 @@ def issue(
         )
         if taken is not None:
             raise Conflict("email address is already in use")
+    # An address on an invitation becomes the person's sign-in address only before they join.
+    # Written to an account in use, it would let whoever holds the mailbox sign in as them.
+    joined = account is not None and accounts.has_joined(session, account)
     with apply_change(session, actor) as cx:
         if account is None:
             account = accounts.create_account(
@@ -156,7 +163,7 @@ def issue(
                 kind="person",
                 role=invite_role.value,
             )
-        if email_norm and not account.email:
+        if email_norm and not account.email and not joined:
             cx.set(account, "email", email_norm, "account.updated")
             cx.set(account, "email_verified", True, "account.updated")
         ident = new_id()
@@ -254,6 +261,8 @@ def accept(
             cx.record("section.participants_changed", subject_id=section.id)
         cx.set(row, "accepted_at", utcnow(), "invitation.accepted")
         cx.set(row, "token_id", token.id, "invitation.accepted")
+        if pw_hash is not None:
+            human_auth.close_other_ways_in(cx, account, keep_token_id=token.id)
     return row, plaintext
 
 
@@ -281,6 +290,10 @@ def extend(
         token = session.get(Token, row.token_id, populate_existing=True)
         if token is None or token.revoked_at:
             raise Gone("that session was signed out or revoked; issue a new link instead")
+        account = accounts.get_account(session, token.account_id)
+        accounts._require_outranks(by, account, "extend a session of")
+        if account.disabled_at:
+            raise Invalid("account is disabled")
         cx.set(token, "expires_at", utcnow() + timedelta(days=SESSION_DAYS), "session.extended")
     return row, token
 

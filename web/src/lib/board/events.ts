@@ -88,6 +88,7 @@ export const EVENT_TYPES = [
   'account.erased',
   'auth.magic_link_created',
   'auth.magic_link_used',
+  'auth.magic_link_cancelled',
   'oauth.client_created',
   'oauth.client_revoked',
   'oauth.code_issued',

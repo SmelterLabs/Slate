@@ -87,6 +87,39 @@ describe('TokenScreen', () => {
     }
   });
 
+  it('uses an emailed link only when the person says so', async () => {
+    const calls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.endsWith('/auth/methods')) {
+        return new Response(JSON.stringify({ bootstrapped: true, password: true, magic_link: true, oidc: false, oidc_provider_name: null, setup_secret_required: false }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/auth/magic-link/verify')) {
+        return new Response(JSON.stringify({ detail: 'This sign-in link is invalid, expired, or already used.' }), { status: 410 });
+      }
+      return new Response(JSON.stringify({ detail: 'unauthorized' }), { status: 401 });
+    });
+    location.hash = '#/magic/magic_secret';
+    const app = mount(TokenScreen, { target });
+    try {
+      await settle();
+      expect(location.hash).toBe('');
+      expect(target.textContent).toContain('Continue only if you asked for it');
+      expect(calls.some((url) => url.endsWith('/verify'))).toBe(false);
+      target.querySelector<HTMLButtonElement>('button.primary')!.click();
+      await settle();
+      expect(calls.some((url) => url.endsWith('/verify'))).toBe(true);
+      expect(target.querySelector('[data-testid="signin-card"]')).toBeTruthy();
+      expect(target.textContent).toContain('invalid, expired, or already used');
+    } finally {
+      unmount(app);
+    }
+  });
+
   it('orders invitation CTA and Cancel, shows signed-in callout, and cancels without reloading', () => {
     board.token = 'slate_existing_token';
     const oncancel = vi.fn();

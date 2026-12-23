@@ -304,7 +304,9 @@ def test_magic_link_flow_and_no_enumeration(
     monkeypatch.setattr(settings, "smtp_host", "smtp.example.com")
     monkeypatch.setattr(settings, "smtp_from", "noreply@example.com")
     monkeypatch.setattr(settings, "public_url", "https://slate.example.com")
-    monkeypatch.setattr("slate.mailer.send", lambda to, subj, body: sent.append((to, subj, body)))
+    monkeypatch.setattr(
+        "slate.mailer.send", lambda to, subj, body, **_kw: sent.append((to, subj, body))
+    )
 
     # Unknown email still returns 202 and sends nothing (no enumeration)
     r_unknown = client.post(
@@ -613,7 +615,9 @@ def test_unified_member_invite_and_human_role_equals_power(
     sent: list[tuple[str, str, str]] = []
     monkeypatch.setattr(settings, "smtp_host", "smtp.example.com")
     monkeypatch.setattr(settings, "smtp_from", "noreply@example.com")
-    monkeypatch.setattr("slate.mailer.send", lambda to, subj, body: sent.append((to, subj, body)))
+    monkeypatch.setattr(
+        "slate.mailer.send", lambda to, subj, body, **_kw: sent.append((to, subj, body))
+    )
 
     # Invite a member without section_id, with email delivery
     inv = client.post(

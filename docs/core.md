@@ -340,14 +340,25 @@ route's query parameters); (7) to expose it to agents, bind the handler as an ac
   expiring token ends no later than that one, and an expiring token cannot pair a connection. A
   limited token sees no browser sessions and only its own connection.
 - **Human sign-in (`service/human_auth.py`, `api/auth_human.py`):** local Argon2id passwords
-  (`POST /auth/login`, `PUT /auth/password`, `PUT /auth/email`; changing a password revokes the
-  account's other browser sessions; both need a browser session or a token with its person's
+  (`POST /auth/login`, `PUT /auth/password`, `PUT /auth/email`; a new password, set there or
+  through an invitation, closes the other ways in: browser sessions, expired ones included,
+  unused sign-in links and unused invitations, but not API or assistant tokens; both need a browser session or a token with its person's
   full power, so a list-limited token, or an owner's or admin's `write` token, changes neither;
   ten tries a minute per account at the current password), optional 15-minute single-use emailed magic links when SMTP is configured
-  (`POST /auth/magic-link`, `POST /auth/magic-link/verify`), optional OIDC + PKCE sign-in
-  (`GET /auth/oidc/start`, `GET /auth/oidc/callback`, bound to the initiating browser via an
-  HttpOnly `slate_oidc_state` cookie), and unified member/admin/guest invite links
+  (`POST /auth/magic-link`, `POST /auth/magic-link/verify`; a link works only while the account
+  still has the address it was sent to, and the board asks before using one), optional OIDC +
+  PKCE sign-in (`GET /auth/oidc/start`, `GET /auth/oidc/callback`, bound to the initiating
+  browser via an HttpOnly `slate_oidc_state` cookie; an account linked to one identity of a
+  provider is never relinked to another by email), and unified member/admin/guest invite links
   (`POST /invitations`, `POST /invitations/accept`).
+- **An email address opens an account** (`human_auth._email_opens`) once its person has joined, or
+  while an invitation to them stands: cancelling or expiry of an unused invitation closes it. An
+  address on an invitation to someone who already joined stays on the invitation.
+- **Limits on signing in** (`api/collaboration.py` `Attempts`, in memory): ten tries a minute per
+  client address (an IPv6 /64 counts as one) at passwords, links, invitations and starting OIDC;
+  100 wrong passwords an hour per name from addresses that have not signed in to it before; one
+  sign-in link a minute and five an hour per mailbox. An invitation has no limit of its own,
+  since anyone could use that to block it.
 - **OAuth 2.1 PKCE (`service/oauth_server.py`, `api/oauth.py`):** `GET /.well-known/oauth-authorization-server`,
   admin client registration (`/oauth/clients`), `S256`-only authorization codes
   (`POST /oauth/authorize`; refuses limited, assistant and soon-ending tokens), and code exchange

@@ -6,6 +6,7 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
+from conftest import confirm_email
 from slate import mailer
 from slate.models import EmailDelivery, utcnow
 from slate.service import email
@@ -41,6 +42,7 @@ class FakeSMTP:
 def _opt_in(client, headers, address):
     r = client.patch(f"{API}/me/prefs", json={"email_to": address}, headers=headers)
     assert r.status_code == 200, r.text
+    confirm_email(client, headers)
 
 
 def _mention(client, agent, todo, handle, title):

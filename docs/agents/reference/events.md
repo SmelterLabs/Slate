@@ -38,6 +38,7 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 
 | Type | Meaning |
 |---|---|
+| `auth.magic_link_cancelled` | An unused sign-in link stopped working: the password changed. |
 | `auth.magic_link_created` | A 15-minute single-use emailed sign-in link was issued (no secret). |
 | `auth.magic_link_used` | A single-use emailed sign-in link was consumed. |
 

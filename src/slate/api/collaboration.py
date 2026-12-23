@@ -50,32 +50,40 @@ class AcceptIn(BaseModel):
 
 
 class Attempts:
-    """Single-process bounded limiter, independent of optional authenticated API limits: ten
-    attempts a minute per key, at most 1,024 keys. There is no shared bucket on purpose: the
-    secrets are 256-bit, so a workspace-wide cap would only let anyone lock everyone out."""
+    """Single-process bounded limiter, independent of optional authenticated API limits: `limit`
+    attempts per `window` seconds and key (ten a minute), at most 1,024 keys. There is no shared
+    bucket on purpose: the secrets are 256-bit, so a workspace-wide cap, or one per invitation,
+    would only let anyone lock everyone out. A password is guessable, so it has a second limiter
+    keyed on the name (`auth_human.login_failures`)."""
 
-    def __init__(self):
+    def __init__(self, limit: int = 10, window: float = 60):
+        self.limit, self.window = limit, window
         self.lock = threading.Lock()
         self.clients = OrderedDict()
 
-    def take(self, key: str):
+    def take(self, key: str, *, spend: bool = True):
+        """Refuse the key when it is over its limit, else count this attempt. `spend=False` only
+        asks."""
         now = time.monotonic()
         with self.lock:
             own = self.clients.setdefault(key, deque())
-            while own and own[0] <= now - 60:
+            while own and own[0] <= now - self.window:
                 own.popleft()
             self.clients.move_to_end(key)
             while len(self.clients) > 1024:
                 self.clients.popitem(last=False)
-            if len(own) >= 10:
+            if len(own) >= self.limit:
+                wait = "an hour" if self.window >= 3600 else "a minute"
                 raise HTTPException(
-                    429, "Too many attempts. Try again in a minute.", headers={"Retry-After": "60"}
+                    429,
+                    f"Too many attempts. Try again in {wait}.",
+                    headers={"Retry-After": str(int(self.window))},
                 )
-            own.append(now)
+            if spend:
+                own.append(now)
 
 
 attempts = Attempts()  # per client address
-invite_attempts = Attempts()  # per invitation named by a well-formed secret
 
 
 def client_key(request: Request) -> str:
@@ -124,8 +132,7 @@ def issue(body: InviteIn, auth: AdminAuth, session: DbSession, response: Respons
     )
     emailed = False
     if body.send_email and row.email and mailer.enabled():
-        collaboration.send_invite_email(row.email, secret, role=row.role.value)
-        emailed = True
+        emailed = collaboration.send_invite_email(row.email, secret, role=row.role.value)
     response.headers["Cache-Control"] = "no-store"
     return {
         **snapshot(row),
@@ -180,8 +187,7 @@ def reissue(
     )
     emailed = False
     if send_email and row.email and mailer.enabled():
-        collaboration.send_invite_email(row.email, secret, role=row.role.value)
-        emailed = True
+        emailed = collaboration.send_invite_email(row.email, secret, role=row.role.value)
     response.headers["Cache-Control"] = "no-store"
     return {
         **snapshot(row),
@@ -205,9 +211,6 @@ def accept(body: AcceptIn, request: Request, response: Response, session: DbSess
     """Consume a single-use invite link; sign in this browser with an HttpOnly cookie."""
     check_browser_write(request)
     attempts.take(client_key(request))
-    named = collaboration.INVITE_RE.fullmatch(body.secret)
-    if named:
-        invite_attempts.take(named[1])
     row, plaintext = collaboration.accept(
         session,
         body.secret,

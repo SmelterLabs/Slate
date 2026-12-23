@@ -135,6 +135,8 @@ READS = {
         "get_prefs",
         "list_tokens",
         "list_sessions",
+        "unrevoked_sessions",
+        "has_joined",
         "require_account_power",
         "ends_at",
         "init_bootstrap_secret",
@@ -496,7 +498,7 @@ READS = {
         "reasons_for",
         "watch_verb",
     },
-    "slate.service.email": {"address", "compose", "reasons_for", "seen"},
+    "slate.service.email": {"address", "confirmation", "compose", "reasons_for", "seen"},
     "slate.service.recurrences": {
         "can_edit",
         "get_recurrence",
@@ -841,6 +843,7 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         "set_password": None,
         "set_email": None,
         "login_with_password": None,
+        "close_other_ways_in": None,
         "request_magic_link": None,
         "verify_magic_link": None,
         "oidc_complete": None,
@@ -1024,9 +1027,11 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
     },
     "slate.service.email": {
         # The engine: bookkeeping on `email_deliveries` only (core.BOOKKEEPING_MODELS) and the
-        # `email` cursor; send_test writes nothing. Covered in tests/test_email_notify.py.
+        # `email` cursor; send_test writes nothing. Covered in tests/test_email_notify.py, and
+        # confirm (it needs the mailed code first) in tests/test_signin_limits.py.
         "process": None,
         "send_test": None,
+        "confirm": None,
     },
     "slate.service.accounts": {
         "create_account": _create_account,

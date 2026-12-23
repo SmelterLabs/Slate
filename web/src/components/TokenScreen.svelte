@@ -36,6 +36,8 @@
   let magicMode = $state(false);
   let magicEmail = $state('');
   let magicSent = $state(false);
+  /** The secret of an emailed link this page was opened with, until the person uses it. */
+  let magicLink = $state<string | null>(null);
 
   // Invitation optional password
   let invitePassword = $state('');
@@ -72,11 +74,10 @@
       // Check for a magic-link hash (`#/magic/<secret>`) first
       const magicMatch = /^#\/magic\/([^\s?#]+)/.exec(location.hash);
       if (magicMatch) {
-        const secret = decodeURIComponent(magicMatch[1]);
+        // Never on its own: a link anyone can send must not sign this browser in to an account
+        // its person did not choose.
+        magicLink = decodeURIComponent(magicMatch[1]);
         history.replaceState(null, '', location.pathname);
-        await api('POST', '/auth/magic-link/verify', { token: secret }, null);
-        await board.adoptCookieSession();
-        return;
       }
 
       const m = await api<AuthMethods>('GET', '/auth/methods', undefined, null);
@@ -167,6 +168,21 @@
       magicSent = true;
     } catch (err) {
       error = err instanceof Error ? err.message : 'Could not send sign-in link.';
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function useMagicLink() {
+    if (busy || !magicLink) return;
+    error = '';
+    busy = true;
+    try {
+      await api('POST', '/auth/magic-link/verify', { token: magicLink }, null);
+      await board.adoptCookieSession();
+    } catch (err) {
+      error = err instanceof Error ? err.message : 'Could not sign in with this link.';
+      magicLink = null; // single use: fall back to the sign-in form, which shows the reason
     } finally {
       busy = false;
     }
@@ -272,6 +288,16 @@
       <span class="logo" aria-hidden="true">S</span>
       <h1>Slate</h1>
       <p class="muted">Checking server status…</p>
+    </div>
+  {:else if magicLink !== null}
+    <div class="token-card">
+      <span class="logo" aria-hidden="true">S</span>
+      <h1>Sign in to Slate</h1>
+      <p class="muted">This link signs you in to the account it was emailed for. Continue only if you asked for it.</p>
+      <div class="token-actions">
+        <button type="button" class="primary" disabled={busy} onclick={useMagicLink}>{busy ? 'Signing in…' : 'Sign in'}</button>
+        <button type="button" class="token-secondary" onclick={() => (magicLink = null)}>Cancel</button>
+      </div>
     </div>
   {:else if methods && !methods.bootstrapped}
     <form class="token-card setup-card" onsubmit={submitSetup} data-testid="setup-wizard">

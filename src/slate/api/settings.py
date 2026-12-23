@@ -424,13 +424,17 @@ async def apply_update_now(
     `confirm_password` step-up check so a leaked script-readable bearer token cannot trigger host
     updates.
     """
+    from slate.api.auth_human import password_attempts
     from slate.service import human_auth
 
     updates.require_admin_person(session, auth.actor)
     using_cookie = auth.principal.browser_session and not request.headers.get("authorization")
     if not using_cookie:
         confirm = body.confirm_password if body else None
-        if not confirm or not human_auth.verify_password(confirm, auth.account.password_hash):
+        password_attempts.take(auth.account.id)
+        if not confirm or not await run_in_threadpool(
+            human_auth.verify_password, confirm, auth.account.password_hash
+        ):
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN,
                 detail=(
