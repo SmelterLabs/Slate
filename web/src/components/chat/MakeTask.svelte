@@ -66,7 +66,7 @@
     <h3>Turn into task</h3>
     <blockquote class="chat-quote">{m.body_md.length > 280 ? `${m.body_md.slice(0, 279)}…` : m.body_md}</blockquote>
     {#if m.members_only}
-      <p class="muted small">Guests cannot see this message. If the list you pick has guests, the task gets your title and a link here, not the message or its files.</p>
+      <p class="muted small">Guests cannot see this message. If the list you pick has guests, the task gets only your title, not the message or its files.</p>
     {/if}
     <label>
       <span>Title</span>

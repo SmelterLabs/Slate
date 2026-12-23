@@ -131,7 +131,7 @@ the live gate to what history shows. Other tests: `tests/test_members_only_chat.
 replay and error messages), `tests/test_revert_guest.py`.
 
 **Words that leave the chat or a private list.** A task made from a members-only message in a list
-a guest reads takes a title of its own and a link, not the message or its files
+a guest reads takes only a title of its own, not the message, its files or a link to it
 (`chat.make_task`). A file moved to Docs & Files from a private list stays in that list, and a page
 in a private list does not become a drawer. A member made a guest has their own agents turned off
 (`permissions.set_role`); one an admin turns back on sees what its person sees.

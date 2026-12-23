@@ -868,8 +868,9 @@ def make_task(
     """File one item from a message and link them. The item lands in `list_id`, else the
     channel's own list (General and section channels need a `list_id`). Its description quotes
     the message and says where it came from, and the message's files are attached to it (the
-    message keeps its own). In a list guests read, a members-only message gives neither: only the
-    link to it, under a title of the task's own. A message already made into a task is refused."""
+    message keeps its own). In a list guests read, a members-only message gives none of that: the
+    task has a title of its own, and members follow its `source_chat`. A message already made into a
+    task is refused."""
     unknown = set(fields) - TASK_FIELDS
     if unknown:
         raise Invalid(f"unknown field(s): {', '.join(sorted(unknown))}")
@@ -889,7 +890,7 @@ def make_task(
         raise Invalid(
             "that message is hidden from the guests who read this list: give the task its own title"
         )
-    quote = "" if withheld else "\n".join(f"> {line}" for line in msg.body_md.splitlines())
+    quote = "\n".join(f"> {line}" for line in msg.body_md.splitlines())
     thread_id = msg.parent_id or msg.id
     chat_url = f"/#/chat/{msg.channel}?thread={thread_id}&message={msg.id}"
     if guests.workspace_agent(author):
@@ -897,7 +898,7 @@ def make_task(
     else:
         who = author.display_name if author else "someone"
         source_line = f"From [#{ch.name} chat]({chat_url}), posted by {who}."
-    body = f"{quote}\n\n{source_line}".strip()
+    body = "" if withheld else f"{quote}\n\n{source_line}".strip()
     copies = [
         attachments.Pasted(f.filename, f.content_type, f.data)
         for f in session.scalars(

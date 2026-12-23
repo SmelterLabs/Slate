@@ -232,6 +232,9 @@ def test_a_task_from_a_hidden_message_keeps_its_words_back(client, alex, world):
     made = _ok(client.post(url, json={**where, "title": "Check the totals"}, headers=alex))
     seen = _ok(client.get(f"{API}/items/{made['id']}", headers=world["guests"]["guest"]))
     assert seen["title"] == "Check the totals" and SECRET not in str(seen)
+    assert said["id"] not in str(seen) and seen["source_chat"] is None
+    own = _ok(client.get(f"{API}/items/{made['id']}", headers=alex))
+    assert own["source_chat"]["message_id"] == said["id"]
 
 
 def test_a_private_lists_files_and_pages_stay_in_it(client, alex, world):  # noqa: F811

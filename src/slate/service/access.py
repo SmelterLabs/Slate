@@ -1413,6 +1413,8 @@ def _shown_to_guests(c: Any) -> Any:
     return and_(
         c.subject_id.not_in(_hidden_comments()),
         or_(comment_id.is_(None), comment_id.not_in(_hidden_comments())),
+        # A members-only message, on the card made from it too.
+        c.subject_id.not_in(select(_messages.c.id).where(_messages.c.members_only.is_(True))),
         # An older version recorded an edited page comment's text without saying which comment.
         ~and_(c.type == "doc.comment_edited", comment_id.is_(None)),
         ~_assigns_only_agents(c),
