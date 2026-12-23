@@ -716,7 +716,8 @@ _TOKEN_IN_URL = re.compile(r"((?<=[?&]token=)|(?<=/feeds/ics/))[^&?\s\"]*")
 
 
 class RedactTokens(logging.Filter):
-    """Blanks the credentials an address may carry in uvicorn access-log lines (args: addr, method, path...)."""
+    """Blanks the credentials an address may carry in uvicorn's access-log lines (whose args are
+    the client, the method, the path...)."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.args, tuple):
