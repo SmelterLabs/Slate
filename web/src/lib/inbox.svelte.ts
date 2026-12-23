@@ -244,7 +244,7 @@ class Inbox {
     try {
       await post(`/inbox/${path}`, body);
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
       void this.refresh();
     }
   }
@@ -349,7 +349,7 @@ class Inbox {
       await post('/inbox/clear', { event_ids });
       await this.refresh();
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
       this.entries = pending.snapshot;
       this.#recount();
     }

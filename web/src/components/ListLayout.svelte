@@ -41,7 +41,7 @@
     if (!id) return;
     const from = e.dataTransfer?.getData(GROUP_TYPE) || undefined;
     if (g.drop) void board.applyDrop(id, g.drop, from);
-    else if (g.key !== from) board.flash(refusal(g));
+    else if (g.key !== from) board.fail(refusal(g));
   }
 
   // Manual order: the row being dragged and the row it would land in front of.

@@ -50,7 +50,7 @@
   async function drop(item: Item) {
     const status = dropStatus(board.lists[item.list_id]);
     if (status) await board.moveToStatus(item.id, status);
-    else board.flash(`${board.lists[item.list_id]?.name ?? 'That list'} has no cancelled or done status to drop to`);
+    else board.fail(`${board.lists[item.list_id]?.name ?? 'That list'} has no cancelled or done status to drop to`);
   }
 </script>
 

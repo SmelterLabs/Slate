@@ -83,7 +83,7 @@
         custom = '';
       }
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     } finally {
       busy = false;
     }
@@ -94,7 +94,7 @@
     try {
       await api('DELETE', `/reminders/${r.id}`);
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
       void load(item.id);
     }
   }
@@ -109,7 +109,7 @@
     e.preventDefault();
     const minutes = customLead(leadAmount, leadUnit);
     if (minutes === null) {
-      board.flash('Pick a whole number, up to 60 days before due');
+      board.fail('Pick a whole number, up to 60 days before due');
       return;
     }
     if (!alertAt(minutes)) void add({ before_minutes: minutes }, true);

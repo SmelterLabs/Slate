@@ -154,7 +154,7 @@ class UpdatesStore {
       this.lastFetchedAt = Date.now();
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
-      board.flash(this.error);
+      board.fail(this.error);
     } finally {
       this.checking = false;
     }
@@ -171,7 +171,7 @@ class UpdatesStore {
       board.flash(ch === 'main' ? 'Switched updates to main branch.' : 'Switched updates to stable releases.');
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
-      board.flash(this.error);
+      board.fail(this.error);
     } finally {
       this.savingChannel = false;
     }
@@ -206,7 +206,7 @@ class UpdatesStore {
     } catch (e) {
       this.applying = false;
       this.error = e instanceof Error ? e.message : String(e);
-      board.flash(this.error);
+      board.fail(this.error);
     }
   }
 
@@ -268,7 +268,7 @@ class UpdatesStore {
         this.applying = false;
         this.stopPolling();
         this.error = job.error ?? 'Update failed.';
-        board.flash(this.error);
+        board.fail(this.error);
         return;
       }
     } catch {

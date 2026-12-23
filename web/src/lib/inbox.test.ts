@@ -1,13 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { open, post, flash, markItemRead, commentDots } = vi.hoisted(() => ({
+const { open, post, flash, fail, markItemRead, commentDots } = vi.hoisted(() => ({
   open: vi.fn(),
   post: vi.fn(),
   flash: vi.fn(),
+  fail: vi.fn(),
   markItemRead: vi.fn(),
   commentDots: {} as Record<string, string>,
 }));
-vi.mock('./store.svelte', () => ({ board: { open, flash, markItemRead, commentDots } }));
+vi.mock('./store.svelte', () => ({ board: { open, flash, fail, markItemRead, commentDots } }));
 vi.mock('./api', () => ({ get: vi.fn(), post }));
 
 import { ev } from './fixtures';
