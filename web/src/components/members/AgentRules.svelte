@@ -45,7 +45,7 @@
     <div>
       <strong>Agents may not…</strong>
       <span class="muted small">
-        Whatever their token or role. People are never limited by this.{#if rules.default}&nbsp;These are the defaults.{/if}
+        Whatever their token or role. People are not limited by this, but assistants they connect by signing in are.{#if rules.default}&nbsp;These are the defaults.{/if}
       </span>
     </div>
     <ul>

@@ -71,7 +71,10 @@ def _manager(session: Session, by: Principal) -> bool:
         and not account.disabled_at
         and not token.revoked_at
         and (not token.expires_at or token.expires_at > utcnow())
-        and access.grants_admin(account.role, token.scopes.split(), token.limit_json)
+        and not token.oauth_client
+        and access.grants_admin(
+            account.role, token.scopes.split(), token.limit_json or access.scope_narrows(account)
+        )
     )
 
 
@@ -95,6 +98,7 @@ def _can_manage_agent(
         and not token.revoked_at
         and (not token.expires_at or token.expires_at > utcnow())
         and not token.limit_json
+        and not token.oauth_client
         and accounts.has_scope(set(token.scopes.split()), "write")
     ):
         return False
@@ -333,6 +337,11 @@ def issue(
                 "Only an unrestricted owner, admin, or the agent's owning member "
                 "(when BYO is enabled) can connect an agent."
             )
+        if accounts.ends_at(session, by) is not None:
+            raise Forbidden(
+                "A connection lasts until it is revoked, so an expiring token cannot make one. "
+                "Connect the agent from the board."
+            )
         if not 60 <= ttl_seconds <= 900:
             raise Invalid("Pairing lifetime must be 60 to 900 seconds.")
         _agent_scope(session, account_id, list_ids, by)
@@ -438,13 +447,13 @@ def list_connections(session: Session, *, by: Principal, account_id: str) -> lis
         raise Forbidden(
             "Only this account, its owning member, or an unrestricted manager can see connections."
         )
+    q = select(AgentConnection).where(AgentConnection.account_id == account_id)
+    token = session.get(Token, by.token_id)
+    if token is not None and token.limit_json and not token.browser_session:
+        q = q.where(AgentConnection.token_id == token.id)  # as `accounts.list_tokens` does
     return [
         view(session, row)
-        for row in session.scalars(
-            select(AgentConnection)
-            .where(AgentConnection.account_id == account_id)
-            .order_by(AgentConnection.created_at, AgentConnection.id)
-        )
+        for row in session.scalars(q.order_by(AgentConnection.created_at, AgentConnection.id))
     ]
 
 

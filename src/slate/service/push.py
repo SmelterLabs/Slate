@@ -40,9 +40,10 @@ from slate.models import (
     PushSubscription,
     Source,
     Status,
+    Token,
     utcnow,
 )
-from slate.service import access, attention, chat, comments
+from slate.service import access, accounts, attention, chat, comments
 from slate.service.core import Actor, apply_change
 from slate.service.errors import Forbidden, Invalid, NotFound
 from slate.settings import settings
@@ -130,7 +131,9 @@ def subscribe(
     label: str | None = None,
 ) -> PushSubscription:
     """Register this browser for the caller. The same endpoint again updates it in place (a
-    browser that signs in as someone else moves to them)."""
+    browser that signs in as someone else moves to them). The device belongs to the sign-in
+    that registers it (`PushSubscription.token_id`); the board registers again on every start."""
+    accounts.require_account_power(session, "add a device for notifications")
     parts = urlsplit(endpoint)
     if parts.scheme != "https" or not parts.netloc:
         raise Invalid("endpoint must be the browser's https push URL")
@@ -155,11 +158,13 @@ def subscribe(
         )
         if count >= MAX_PER_ACCOUNT:
             raise Invalid(f"an account keeps at most {MAX_PER_ACCOUNT} devices for notifications")
+    token_id = session.info.get("slate_authenticated_token_id")
     with apply_change(session, actor) as cx:
         if existing is None:
             sub = PushSubscription(
                 id=new_id(),
                 account_id=actor.account_id,
+                token_id=token_id,
                 endpoint=endpoint,
                 p256dh=p256dh,
                 auth=auth,
@@ -169,7 +174,7 @@ def subscribe(
                 sub, "push.subscribed", after={"account_id": actor.account_id, "label": label}
             )
             return sub
-        existing.account_id = actor.account_id
+        existing.account_id, existing.token_id = actor.account_id, token_id
         existing.p256dh, existing.auth, existing.label = p256dh, auth, label
         existing.failures = 0
         cx.record(
@@ -216,6 +221,19 @@ def _expire(session: Session, sub: PushSubscription, why: str) -> None:
             covers=[sub],
         )
         session.delete(sub)
+
+
+def _live_devices(session: Session, subs: Sequence[PushSubscription]) -> list[PushSubscription]:
+    """The devices whose sign-in still stands. One whose token was revoked is removed; one whose
+    token ran out is kept, silent, until its person signs in again there."""
+    live = []
+    for sub in subs:
+        token = session.get(Token, sub.token_id) if sub.token_id else None
+        if token is not None and token.revoked_at is not None:
+            _expire(session, sub, "its sign-in was revoked")
+        elif token is None or token.expires_at is None or token.expires_at > utcnow():
+            live.append(sub)
+    return live
 
 
 # --- What a notification says --------------------------------------------------------------
@@ -489,7 +507,7 @@ def process(session: Session, send: Sender | None, *, now: datetime | None = Non
     if send is None:
         return 0
     subscriptions: dict[str, list[PushSubscription]] = {}
-    for sub in session.scalars(select(PushSubscription)):
+    for sub in _live_devices(session, session.scalars(select(PushSubscription)).all()):
         subscriptions.setdefault(sub.account_id, []).append(sub)
     for aid, devices in subscriptions.items():
         account = session.get(Account, aid)
@@ -565,6 +583,7 @@ def _note_for(
     account = session.get(Account, row.account_id)
     if not (
         sub
+        and _live_devices(session, [sub])
         and sub.account_id == row.account_id
         # Judged at every send, not only at subscribe: narrowing the allowed hosts stops a
         # device saved before.
@@ -678,7 +697,7 @@ def send_test(session: Session, account_id: str, send: Sender) -> list[dict[str,
         "tag": "slate-test",
         "reason": "test",
     }
-    subs: Sequence[PushSubscription] = list_subscriptions(session, account_id)
+    subs = _live_devices(session, list_subscriptions(session, account_id))
     by_account = {account_id: list(subs)}
     for sub in subs:
         status, error, _ = _send(send, sub, note)

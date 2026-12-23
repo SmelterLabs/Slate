@@ -64,6 +64,7 @@ from slate.models import (
     Section,
     Status,
     StatusKind,
+    Token,
     WebhookOutbox,
     utcnow,
 )
@@ -73,7 +74,7 @@ from slate.service import items as items_svc
 from slate.service import lists as lists_svc
 from slate.service import tags as tags_svc
 from slate.service.core import Actor, apply_change, event_payload, jsonable
-from slate.service.errors import Invalid, NotFound, ServiceError, Unavailable
+from slate.service.errors import Forbidden, Invalid, NotFound, ServiceError, Unavailable
 
 log = logging.getLogger(__name__)
 
@@ -592,6 +593,7 @@ def create_automation(
     section_id: str | None = None,
     enabled: bool = True,
 ) -> Automation:
+    _require_whole_token(session)
     if session.scalar(select(func.count()).select_from(Automation)) >= MAX_RULES:
         raise Invalid(f"Slate keeps at most {MAX_RULES} automations")
     list_id, section_id = _scope(session, list_id, section_id)
@@ -611,6 +613,15 @@ def create_automation(
         cx.create(rule, "automation.created")
     rule.new_secret = secret  # shown once, in this response only
     return rule
+
+
+def _require_whole_token(session: Session) -> None:
+    """A rule runs with its author's whole access and after their token is gone, so a token
+    limited to some lists may not write one."""
+    token_id = session.info.get("slate_authenticated_token_id")
+    token = session.get(Token, token_id) if token_id else None
+    if token is not None and token.limit_json and not token.browser_session:
+        raise Forbidden("a token limited to some lists or a level cannot write automations")
 
 
 def _has_webhook(actions: Any) -> bool:
@@ -652,6 +663,7 @@ def update_automation(
     unknown = set(changes) - _UPDATABLE
     if unknown:
         raise Invalid(f"unknown field(s): {', '.join(sorted(unknown))}")
+    _require_whole_token(session)
     rule = get_automation(session, automation_id)
     values: dict[str, Any] = {}
     if "name" in changes:

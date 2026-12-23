@@ -29,7 +29,15 @@ from slate.models import (
     Token,
     utcnow,
 )
-from slate.service import access, accounts, guests, human_auth, permissions, sections
+from slate.service import (
+    access,
+    accounts,
+    agent_rules,
+    guests,
+    human_auth,
+    permissions,
+    sections,
+)
 from slate.service.core import Actor, apply_change, snapshot
 from slate.service.errors import Conflict, Forbidden, Gone, Invalid, NotFound
 from slate.settings import settings
@@ -78,6 +86,13 @@ def _require_vouch(session: Session, by: Account, account: Account) -> None:
         )
 
 
+def _require_may_issue(session: Session, actor: Actor, by: accounts.Principal) -> None:
+    """An invitation link signs its holder in, so it is a credential as well as a share: an
+    agent needs both to be open to it (`invitation.created` is checked as sharing)."""
+    permissions._require_manager(by)
+    agent_rules.check(session, actor, "token.created")
+
+
 def issue(
     session: Session,
     actor: Actor,
@@ -90,7 +105,7 @@ def issue(
     email: str | None = None,
 ) -> tuple[Invitation, str]:
     """Unified invite-link issuer for guest, member, or admin person accounts."""
-    permissions._require_manager(by)
+    _require_may_issue(session, actor, by)
     try:
         invite_role = Role(role)
     except ValueError:
@@ -275,7 +290,7 @@ def reissue(
 ) -> tuple[Invitation, str]:
     """A fresh single-use link for the same person (and section, for guest invites). The original
     stays valid until used, cancelled or expired."""
-    permissions._require_manager(by)
+    _require_may_issue(session, actor, by)
     with apply_change(session, actor) as cx:
         old = _invitation(session, invitation_id)
         if old.revoked_at:

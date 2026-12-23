@@ -833,7 +833,11 @@ def revoke_token(
 
 @router.get("/sessions", response_model=list[SessionOut])
 def list_my_sessions(auth: ReadAuth, session: DbSession) -> list[SessionOut]:
-    """List active browser device sessions for the current account."""
+    """List active browser device sessions for the current account (none to a limited token,
+    which sees only itself)."""
+    caller = session.get(Token, auth.principal.token_id)
+    if caller.limit_json and not caller.browser_session:
+        return []
     rows = accounts.list_sessions(session, auth.account.id)
     return [
         SessionOut(

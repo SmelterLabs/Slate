@@ -171,7 +171,7 @@ Revoke a token. Admins can revoke any token; any account can revoke its own.
 
 Scope: `read`
 
-List active browser device sessions for the current account.
+List active browser device sessions for the current account (none to a limited token, which sees only itself).
 
 - Returns: `200` [list of SessionOut](#sessionout)
 
@@ -305,7 +305,7 @@ List registered OAuth 2.1 PKCE clients (admin only).
 
 Scope: `admin`
 
-Revoke an OAuth 2.1 PKCE client (admin only).
+Revoke an OAuth 2.1 PKCE client and every token it was issued (admin only).
 
 - Returns: `204`
 
@@ -2453,7 +2453,7 @@ Choose what an agent's finish does (owner or admin person only: an agent may not
 
 Scope: `admin` · MCP: `slate_account agent_rules`
 
-What agent accounts may never do in this workspace, whatever their token or role. With nothing saved, agents may not delete for good, archive sections or lists, share, or issue tokens. People, owners and admins included, are never limited by this.
+What agent accounts may never do in this workspace, whatever their token or role. With nothing saved, agents may not delete for good, archive sections or lists, share, or issue tokens. A person is not limited by this, owners and admins included, but an assistant they connected through OAuth is, whichever account it acts as.
 
 - Returns: `200` [AgentRulesOut](#agentrulesout)
 

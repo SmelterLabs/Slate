@@ -297,7 +297,7 @@ class Change:
             type,
             item_id=_item_id_of(obj),
             subject_id=getattr(obj, "id", None),
-            after=snapshot(obj) if after is None else after,
+            after=access.without_identity(snapshot(obj) if after is None else after),
         )
         return obj
 
@@ -310,8 +310,9 @@ class Change:
         access.check_object(self.session, obj, field_name=field, value=value)
         self._covered.add(id(obj))
         setattr(obj, field, value)
-        recorded_before = None if field in SECRET_COLUMNS else before
-        recorded_after = None if field in SECRET_COLUMNS else value
+        hidden = field in SECRET_COLUMNS or field in access.IDENTITY_COLUMNS
+        recorded_before = None if hidden else before
+        recorded_after = None if hidden else value
         self._append(
             type,
             item_id=_item_id_of(obj),
@@ -331,7 +332,7 @@ class Change:
             type,
             item_id=_item_id_of(obj),
             subject_id=getattr(obj, "id", None),
-            before=snapshot(obj),
+            before=access.without_identity(snapshot(obj)),
         )
         self.session.delete(obj)
 

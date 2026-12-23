@@ -112,6 +112,15 @@ def grants_admin(role: Role | str | None, scopes: Any, limit: Any = None) -> boo
     return Role(role or Role.member) in (Role.owner, Role.admin) and "admin" in scopes and not limit
 
 
+def scope_narrows(account: Account) -> bool:
+    """Whether an agent's own boundary (`Account.scope_json`) limits what it reaches. Such an
+    agent is no admin, whatever its role. `denied_actions` alone limits what it does, not where."""
+    scope = account.scope_json
+    return isinstance(scope, dict) and any(
+        scope.get(key) for key in ("list_ids", "section_ids", "level")
+    )
+
+
 def level_rank(level: str | ShareLevel | None) -> int:
     if level is None:
         return 0
@@ -294,10 +303,7 @@ def compute(session: Session, account: Account, token: Token | None = None) -> A
 
     full = role in (Role.owner, Role.admin) and not is_personal
     admin_scope = "admin" in scopes and not is_personal
-    has_scope_narrowing = bool(
-        acct_scope
-        and (acct_scope.get("list_ids") or acct_scope.get("section_ids") or acct_scope.get("level"))
-    )
+    has_scope_narrowing = scope_narrows(account)
     if full and not limit and not has_scope_narrowing:
         return Access(account.id, role, cap, admin_scope=admin_scope)
     if (
@@ -634,6 +640,7 @@ PERSONAL_PREFIXES = (
     "calendar_feed.",
     "favorite.",
     "inbox.",
+    "invitation.",
     "oauth.",
     "push.",
     "session.",
@@ -655,12 +662,20 @@ def is_personal(type_: str) -> bool:
 
 
 def _owner_tables() -> list[Any]:
-    from slate.models import CalendarFeed, Favorite, MagicLink, OAuthAuthCode, PushSubscription
+    from slate.models import (
+        CalendarFeed,
+        Favorite,
+        Invitation,
+        MagicLink,
+        OAuthAuthCode,
+        PushSubscription,
+    )
 
     return [
         Token.__table__,
         CalendarFeed.__table__,
         Favorite.__table__,
+        Invitation.__table__,
         PushSubscription.__table__,
         MagicLink.__table__,
         OAuthAuthCode.__table__,
@@ -1976,9 +1991,27 @@ def _scrub_mention_excerpt(type_: str, after: Any, handles: frozenset[str]) -> A
     return out if changed else after
 
 
+# How a person signs in: never in an event, nor shown from one an older version recorded.
+IDENTITY_COLUMNS = frozenset({"email", "oidc_issuer", "oidc_sub"})
+
+
+def without_identity(value: Any) -> Any:
+    """An account or invitation snapshot without the person's sign-in identity."""
+    if not isinstance(value, dict):
+        return value
+    return {k: v for k, v in value.items() if k not in IDENTITY_COLUMNS}
+
+
 def event_snapshots(session: Session | None, ev: Event) -> tuple[Any, Any]:
     """An event's `before` and `after` as this session's caller may read them: every reader of
     stored events goes through here (`core.event_payload`, the audit log)."""
+    if ev.type.startswith(("account.", "invitation.")) and ev.type != "account.digest":
+        if ev.field in IDENTITY_COLUMNS:
+            return None, None
+        before, after = without_identity(ev.before_json), without_identity(ev.after_json)
+        if session is None:
+            return before, after
+        return scrub(session, before), scrub(session, after)
     if session is None:
         return ev.before_json, ev.after_json
     if (

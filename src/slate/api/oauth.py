@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from slate.api.accounts import Scope
 from slate.api.auth import AdminAuth, DbSession, ReadAuth, parse_bearer
-from slate.api.collaboration import Attempts
+from slate.api.collaboration import Attempts, client_key
 from slate.models import OAuthClient
 from slate.service import accounts, oauth, oauth_server
 from slate.service.accounts import Principal
@@ -24,6 +24,7 @@ from slate.service.errors import Forbidden, Invalid, ServiceError
 root_router = APIRouter(tags=["oauth"])
 router = APIRouter(tags=["oauth"])
 _register_attempts = Attempts()
+_authorize_attempts = Attempts()
 _token_attempts = Attempts()
 token_attempts = Attempts()
 
@@ -42,10 +43,6 @@ _TOKEN_HEADERS = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 
 def _origin(request: Request) -> str:
     return str(request.base_url).rstrip("/")
-
-
-def _client_key(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
 
 
 def _authenticate_person(
@@ -115,7 +112,7 @@ def authorization_server_metadata(request: Request) -> JSONResponse:
 @root_router.post("/oauth/register", status_code=201, include_in_schema=False)
 def register(body: RegisterIn, request: Request) -> JSONResponse:
     """RFC 7591 dynamic registration for public OAuth 2.1 PKCE MCP clients."""
-    _register_attempts.take(_client_key(request))
+    _register_attempts.take(client_key(request))
     client = oauth.register_client(
         client_name=body.client_name,
         redirect_uris=body.redirect_uris,
@@ -123,6 +120,7 @@ def register(body: RegisterIn, request: Request) -> JSONResponse:
         response_types=body.response_types,
         token_endpoint_auth_method=body.token_endpoint_auth_method,
         scope=body.scope,
+        address=client_key(request),
     )
     return JSONResponse(
         {
@@ -209,7 +207,7 @@ def _render_consent_page(ctx: dict[str, Any], *, session_token: str | None = Non
             f"({esc(agent['display_name'])}, agent)</option>"
         )
     guardrail_items = (
-        "".join(f"<li>Agents may not {esc(g)}</li>" for g in guardrails)
+        "".join(f"<li>It may not {esc(g)}</li>" for g in guardrails)
         or "<li>No workspace agent restrictions configured.</li>"
     )
     hidden_token = (
@@ -261,8 +259,9 @@ or pick specific ones.</p>
 {list_boxes}
 <div class="box">
 <h2>Action guardrails</h2>
-<p class="muted">OAuth MCP tokens never carry admin scope, expire in 30 days,
-and can be revoked anytime. Active workspace agent guardrails:</p>
+<p class="muted">This access never carries admin scope, ends within 30 days,
+and can be revoked anytime. It cannot change how you sign in, where your notifications go or
+your other tokens. The workspace's agent rules apply whichever account it acts as:</p>
 <ul>{guardrail_items}</ul>
 </div>
 <div class="actions">
@@ -286,6 +285,7 @@ def authorize_get(
     resource: str | None = None,
 ) -> HTMLResponse:
     """OAuth 2.1 authorization endpoint: renders the human consent screen."""
+    _authorize_attempts.take(client_key(request))
     try:
         pending = oauth.start_authorize(
             client_id=client_id,
@@ -381,6 +381,8 @@ async def authorize_post(request: Request, session: DbSession) -> Any:
     principal = _authenticate_person(request, session, form_token=form_token)
     if principal is None:
         return JSONResponse({"detail": "authentication required"}, status_code=401)
+    if scopes is None and not is_json:  # a browser sends nothing for boxes left empty
+        raise Invalid("tick at least one scope to approve, or choose Deny")
     _code, redirect_url = oauth.approve_consent(
         session,
         principal,
@@ -398,7 +400,7 @@ async def authorize_post(request: Request, session: DbSession) -> Any:
 @root_router.post("/oauth/token", include_in_schema=False)
 async def token_endpoint(request: Request, session: DbSession) -> JSONResponse:
     """OAuth 2.1 token endpoint (`authorization_code` + PKCE S256)."""
-    _token_attempts.take(_client_key(request))
+    _token_attempts.take(client_key(request))
     data, is_json = await _read_form_or_json(request)
     try:
         payload = oauth.exchange_code(
@@ -515,7 +517,7 @@ def list_oauth_clients(
 
 @router.delete("/oauth/clients/{client_id}", status_code=status.HTTP_204_NO_CONTENT)
 def revoke_oauth_client(client_id: str, auth: AdminAuth, session: DbSession) -> Response:
-    """Revoke an OAuth 2.1 PKCE client (admin only)."""
+    """Revoke an OAuth 2.1 PKCE client and every token it was issued (admin only)."""
     oauth_server.revoke_client(session, auth.actor, by=auth.principal, client_id=client_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -545,7 +547,7 @@ async def oauth_token(request: Request, session: DbSession, response: Response) 
 
     Accepts `application/x-www-form-urlencoded` (RFC 6749) or `application/json`.
     """
-    token_attempts.take(request.client.host if request.client else "unknown")
+    token_attempts.take(client_key(request))
     content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
     if content_type == "application/json":
         data = await request.json()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import threading
 import time
 from collections import OrderedDict, deque
@@ -75,6 +76,21 @@ class Attempts:
 
 attempts = Attempts()  # per client address
 invite_attempts = Attempts()  # per invitation named by a well-formed secret
+
+
+def client_key(request: Request) -> str:
+    """Who an anonymous caller is to a limiter: their address, or for IPv6 their /64 network
+    (one subscriber holds a whole one, so a full address would be no limit)."""
+    host = request.client.host if request.client else "unknown"
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    if address.version == 4:
+        return host
+    if address.ipv4_mapped:
+        return str(address.ipv4_mapped)
+    return str(ipaddress.ip_network((int(address), 64), strict=False))
 
 
 def set_session_cookie(response: Response, request: Request, plaintext: str) -> None:
@@ -188,7 +204,7 @@ def revoke(invitation_id: str, auth: AdminAuth, session: DbSession) -> Response:
 def accept(body: AcceptIn, request: Request, response: Response, session: DbSession) -> dict:
     """Consume a single-use invite link; sign in this browser with an HttpOnly cookie."""
     check_browser_write(request)
-    attempts.take(request.client.host if request.client else "unknown")
+    attempts.take(client_key(request))
     named = collaboration.INVITE_RE.fullmatch(body.secret)
     if named:
         invite_attempts.take(named[1])

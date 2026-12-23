@@ -19,7 +19,7 @@ import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
@@ -27,7 +27,17 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from slate.ids import new_id
-from slate.models import SYSTEM_HANDLE, Account, AccountKind, List, Section, Source, Token, utcnow
+from slate.models import (
+    SYSTEM_HANDLE,
+    Account,
+    AccountKind,
+    List,
+    Role,
+    Section,
+    Source,
+    Token,
+    utcnow,
+)
 from slate.service import access, accounts, agent_rules
 from slate.service.accounts import Principal
 from slate.service.core import Actor
@@ -39,6 +49,7 @@ PENDING_TTL_SECONDS = 600
 CODE_TTL_SECONDS = 300
 TOKEN_TTL_SECONDS = 30 * 86_400
 MAX_CLIENTS = 512
+MAX_CLIENTS_PER_ADDRESS = 20  # its next one replaces its own oldest, never someone else's
 MAX_PENDING = 1024
 MAX_CODES = 1024
 
@@ -55,6 +66,7 @@ class RegisteredClient:
     scopes: tuple[str, ...]
     issued_at: int
     expires_at: float
+    address: str = ""
 
 
 @dataclass(frozen=True)
@@ -84,6 +96,7 @@ class AuthCode:
     limit: dict[str, Any] | None
     resource: str | None
     expires_at: float
+    token_ends_at: datetime | None = None  # the approving token's own end, if it has one
 
 
 _lock = threading.Lock()
@@ -109,13 +122,18 @@ def _prune(store: OrderedDict[str, Any], now: float, cap: int) -> None:
 
 
 def validate_redirect_uri(uri: str) -> str:
-    """Allow https:// URLs or loopback http:// URLs; never fragments or arbitrary http."""
+    """Allow https:// URLs or loopback http:// URLs; never fragments or arbitrary http, nor
+    anything that lets the shown address differ from where the browser goes."""
     raw = (uri or "").strip()
     if not raw or len(raw) > 2000:
         raise Invalid("redirect_uri must be a non-empty URL of at most 2000 characters")
+    if "\\" in raw or any(c.isspace() or not c.isprintable() for c in raw):
+        raise Invalid("redirect_uri must not contain spaces, control characters or backslashes")
     parsed = urlsplit(raw)
     if parsed.fragment:
         raise Invalid("redirect_uri must not contain a fragment")
+    if "@" in parsed.netloc:
+        raise Invalid("redirect_uri must not contain a user name or password")
     host = (parsed.hostname or "").lower()
     if parsed.scheme == "https" and host:
         return raw
@@ -178,6 +196,7 @@ def register_client(
     response_types: list[str] | None = None,
     token_endpoint_auth_method: str | None = None,
     scope: str | None = None,
+    address: str = "",
 ) -> RegisteredClient:
     """RFC 7591 dynamic registration for public PKCE clients."""
     name = (client_name or "").strip()
@@ -201,8 +220,12 @@ def register_client(
         scopes=scopes,
         issued_at=int(time.time()),
         expires_at=now + CLIENT_TTL_SECONDS,
+        address=address,
     )
     with _lock:
+        own = [cid for cid, c in _clients.items() if c.address == address]
+        for cid in own[: max(0, len(own) - MAX_CLIENTS_PER_ADDRESS + 1)]:
+            del _clients[cid]
         _prune(_clients, now, MAX_CLIENTS - 1)
         _clients[client.client_id] = client
     return client
@@ -413,11 +436,12 @@ def _merge_limit(
     caller_token = session.get(Token, principal.token_id)
     caller_limit = (caller_token.limit_json if caller_token else None) or None
     if caller_limit:
-        # Never widen a consent approval beyond the session token's own limit.
-        if not limit.get("section_ids") and caller_limit.get("section_ids"):
-            limit["section_ids"] = list(caller_limit["section_ids"])
-        if not limit.get("list_ids") and caller_limit.get("list_ids"):
-            limit["list_ids"] = list(caller_limit["list_ids"])
+        # Never widen a consent approval beyond the session token's own limit. Every place
+        # picked above is already within it; only a consent that picked none takes it whole.
+        if not chosen_sections and not chosen_lists:
+            limit.update(
+                {k: v for k, v in caller_limit.items() if k in ("section_ids", "list_ids")}
+            )
         caller_level = caller_limit.get("level")
         if caller_level and (
             not limit.get("level")
@@ -425,6 +449,24 @@ def _merge_limit(
         ):
             limit["level"] = caller_level
     return limit or None
+
+
+def _require_may_grant(
+    session: Session, approver: Account, target_id: str, *, is_admin: bool
+) -> None:
+    """Who an approver may let an assistant act as: themselves, or, for an admin, an agent that
+    does not outrank them. Checked on approval and again when the code is exchanged."""
+    if target_id == approver.id:
+        return
+    if not is_admin:
+        raise Forbidden("only an admin can authorize a remote assistant as an agent account")
+    target = accounts.get_account(session, target_id)
+    if target.kind != AccountKind.agent or target.handle == SYSTEM_HANDLE:
+        raise Forbidden("you can authorize only your own account or an agent account")
+    if target.disabled_at is not None:
+        raise Invalid("agent account is disabled")
+    if target.role in (Role.owner, Role.admin) and approver.role != Role.owner:
+        raise Forbidden("only the owner can authorize an assistant as an admin agent")
 
 
 def approve_consent(
@@ -441,6 +483,9 @@ def approve_consent(
 ) -> tuple[AuthCode, str]:
     """Approve an OAuth consent request and issue a single-use PKCE authorization code."""
     _require_person(principal)
+    caller = session.get(Token, principal.token_id)
+    if caller is not None and caller.oauth_client:
+        raise Forbidden("a connected assistant cannot approve another one")
     pending = _pop_pending(pending_id, csrf_token)
     chosen_scopes = normalize_scopes(scopes) if scopes else pending.scopes
     if not set(chosen_scopes).issubset(set(pending.scopes)):
@@ -450,14 +495,7 @@ def approve_consent(
             raise Forbidden(f"your session lacks the '{needed}' scope")
 
     target_id = (account_id or "").strip() or principal.account.id
-    if target_id != principal.account.id:
-        if not principal.is_admin:
-            raise Forbidden("only an admin can authorize a remote assistant as an agent account")
-        target = accounts.get_account(session, target_id)
-        if target.kind != AccountKind.agent or target.handle == SYSTEM_HANDLE:
-            raise Forbidden("you can authorize only your own account or an agent account")
-        if target.disabled_at is not None:
-            raise Invalid("agent account is disabled")
+    _require_may_grant(session, principal.account, target_id, is_admin=principal.is_admin)
 
     limit = _merge_limit(
         session,
@@ -479,6 +517,7 @@ def approve_consent(
         limit=limit,
         resource=pending.resource,
         expires_at=now + CODE_TTL_SECONDS,
+        token_ends_at=accounts.ends_at(session, principal),
     )
     with _lock:
         _prune(_codes, now, MAX_CODES - 1)
@@ -516,7 +555,19 @@ def exchange_code(
     if resource and auth_code.resource and resource.strip() != auth_code.resource:
         raise Invalid("resource does not match the authorization request")
 
-    actor = Actor(account_id=auth_code.approved_by_id, source=Source.api)
+    approver = accounts.get_account(session, auth_code.approved_by_id)
+    if approver.disabled_at is not None:
+        raise Invalid("the person who approved this no longer has access")
+    _require_may_grant(
+        session,
+        approver,
+        auth_code.account_id,
+        is_admin=approver.role in (Role.owner, Role.admin),
+    )
+    expires_at = utcnow() + timedelta(seconds=TOKEN_TTL_SECONDS)
+    if auth_code.token_ends_at is not None:
+        expires_at = min(expires_at, auth_code.token_ends_at)
+    actor = Actor(account_id=approver.id, source=Source.api)
     label = f"OAuth MCP: {auth_code.client_name}"[:100]
     _row, plaintext = accounts.create_token(
         session,
@@ -525,12 +576,13 @@ def exchange_code(
         scopes=list(auth_code.scopes),
         label=label,
         limit=auth_code.limit,
-        expires_at=utcnow() + timedelta(seconds=TOKEN_TTL_SECONDS),
+        expires_at=expires_at,
+        oauth_client=auth_code.client_id,
     )
     return {
         "access_token": plaintext,
         "token_type": "Bearer",
-        "expires_in": TOKEN_TTL_SECONDS,
+        "expires_in": int((expires_at - utcnow()).total_seconds()),
         "scope": " ".join(auth_code.scopes),
     }
 
