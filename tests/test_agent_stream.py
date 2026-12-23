@@ -115,6 +115,32 @@ async def test_resume_from_last_event_id_replays_what_was_missed(live):  # noqa:
         assert b["id"] in hints
 
 
+async def test_a_long_replay_that_concerns_nobody_keeps_the_stream_alive(
+    live,  # noqa: F811
+    monkeypatch,
+):
+    """An agent back after weeks replays thousands of events that say nothing to it. Silence that
+    long reads as a dead connection, and the client would start the same replay over for ever."""
+    from slate.api import events as events_api
+
+    async with live.client() as client:
+        todo = await _setup(client, live.admin_token)
+        _, tok = await _agent(client, live.admin_token, "agent")
+        for n in range(3):
+            await _item(client, live.admin_token, todo["id"], f"Not yours {n}")
+        monkeypatch.setattr(events_api, "PING_SECONDS", 0)
+        before_ready: list[str] = []
+        async with (
+            asyncio.timeout(5),
+            client.stream("GET", f"{API}/checkin/stream?since=0", headers=_bearer(tok)) as r,
+        ):
+            async for line in r.aiter_lines():
+                if line.strip() == ": ready":
+                    break
+                before_ready.append(line.strip())
+        assert ": heartbeat" in before_ready
+
+
 async def test_pool_hints_follow_list_limits(live):  # noqa: F811
     async with live.client() as client, AsyncExitStack() as stack:
         todo = await _setup(client, live.admin_token)

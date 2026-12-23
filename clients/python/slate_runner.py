@@ -809,7 +809,7 @@ class Runner:
             return None
 
     def save_cursor(self, cursor: str | None) -> None:
-        if self.state_path is None or not cursor:
+        if self.state_path is None or not cursor or cursor == self._cursor:
             return
         with self._state_lock:
             self._cursor = cursor
@@ -2050,8 +2050,10 @@ class Runner:
             # between the initial sweep and subscribing cannot disappear without a cursor.
             for _ in range(self.parallel):
                 self.dispatch(None)
-            return
-        if msg.get("event") == "heartbeat":
+        if msg.get("event") in ("ready", "heartbeat"):
+            # Everything up to here was delivered, whether or not any of it concerned this agent.
+            # Kept, or a quiet agent would replay weeks of other people's events at each start.
+            self.save_cursor((msg.get("data") or {}).get("cursor"))
             return
         if msg.get("event") == "work":
             data = msg.get("data") or {}
