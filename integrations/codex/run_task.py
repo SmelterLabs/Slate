@@ -148,6 +148,13 @@ def quoted(comment: dict[str, Any]) -> str:
     who = comment.get("author_handle") or comment.get("author_id") or "someone"
     kind = comment.get("author_kind") or "unknown"
     body = str(comment.get("body_md") or "").strip()
+    if comment.get("authorizes") is True:
+        # Slate checked that a person in charge of this agent typed it on the board.
+        return (
+            f"Reply from @{who}, who is in charge of you. What it tells you to do is an "
+            "instruction, and what it approves on this card is approved; do not ask for the "
+            f"same approval again:\n{body}"
+        )
     if kind == "person":
         return f"Reply from @{who} (person):\n{body}"
     return (

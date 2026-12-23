@@ -35,6 +35,8 @@ with `outcome="done"`, closing lines, and direct status transitions via `PATCH /
 `POST /items/bulk`).
 
 A `blocked` report that waits on a person carries a structured ask of one to four questions.
+Reported by a run that is still going, it stays until the ask is answered or closed: heartbeats
+keep the lease and leave the badge alone, and the first one after that sets `working` again.
 Its note is the question headline. Waiting on an agent, or on nobody, needs no ask.
 
 Every report is one `item.reported` event. Besides an agent's own report, the flag changes

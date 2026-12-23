@@ -429,10 +429,17 @@ After a reply, select **N steps** if present to inspect the steps saved with tha
   unanswered ones remain **Open** (or **Skipped** if the question set is later closed), and the
   agent wakes immediately with what you answered. See [Needs you](#search-my-work-needs-you-and-inbox).
 
+**Your word on the card is enough.** What the workspace owner or an admin types or clicks on the
+board reaches the card's agent as their own instruction or approval, so the agent has no reason to
+ask for it again in its own app. For a member's personal agent, that member's word counts. A
+comment from a guest, another agent, or a script using your API token reaches the agent as
+information only. When an agent's app stops on a question in the middle of a run, a connected
+runner can ask it on the card: answer it there and the same run carries on.
+
 **Command approval is not a comment.** If **Approval required** appears, read the request and
 command. A workspace member with permission can choose **Approve Once** or **Deny**. If the
 agent offers **Allow Session**, use that only for permission lasting beyond this one request.
-Guests and agents cannot decide. If the run ends with a question about a pending command, the inline controls disappear. Answer the request in the agent’s own app, then return to the card. Typing “yes” in a comment does not approve a command.
+Guests and agents cannot decide. If the run ends with a question about a pending command, the inline controls disappear. Answer the request in the agent’s own app, then return to the card. Typing “yes” in a comment does not press that button.
 
 **Show an agent a screenshot**: paste it into the comment box. The agent is told which files are on the card and can open them.
 

@@ -17,6 +17,8 @@ export interface RefResolvers {
   doc?: (id: string) => { title: string; icon: string | null } | null | undefined;
   list?: (id: string) => string | null | undefined;
   chat?: (key: string) => string | null | undefined;
+  /** App link schemes the server allows (`Me.link_schemes`). */
+  schemes?: string[];
 }
 
 const ID = '([0-9A-Za-z]{12})';
@@ -44,6 +46,7 @@ function chatRef(key: string, thread: string | undefined, refs?: RefResolvers): 
 
 function inline(s: string, refs?: RefResolvers): string {
   return renderInline(s, {
+    schemes: refs?.schemes,
     tokens: (out: string, keep: Keep) =>
       out
         .replace(DOC_TOKEN, (_, id: string) => keep(docRef(id, refs)))

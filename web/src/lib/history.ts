@@ -163,7 +163,7 @@ export function verb(ev: SlateEvent, ctx: HistoryContext): string {
       return to ? `asked ${ctx.name(to) ?? 'someone'}` : 'took an Ask off a comment';
     }
     case 'comment.answered':
-      return 'answered part of an Ask';
+      return (obj(ev.after) as { open_ids?: string[] }).open_ids?.length ? 'answered part of an Ask' : 'answered an Ask';
     case 'comment.resolved': {
       const how = obj(ev.after) as { reason?: string; ask?: unknown };
       if (how.reason === 'answered') return 'answered an Ask';

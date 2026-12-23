@@ -85,8 +85,10 @@ existing model/provider settings.
    `thread.ref` promptly, retaining it on runtime failure and brief errors
    when a previous ref is known.
 3. Send the brief on a first turn, or the card reply as quoted data with stable author ID,
-   kind, role, handle, comment ID and timestamp. Unknown provenance stays unknown; a person's
-   comment is not automatically an owner/admin approval. Ordinary scoped questions still work.
+   kind, role, handle, comment ID and timestamp. A reply Slate marks `authorizes` (a person in
+   charge of this agent typed it on the board) is passed on as their own instruction or
+   approval instead. Unknown provenance stays unknown; any other person's comment is not an
+   owner/admin approval. Ordinary scoped questions still work.
 4. Stream with `author: {id: "bot:slate", name: "Slate", is_bot: true}`. Only a confirmed
    `run.completed` permits the closing line or trailing ask lines to decide the task outcome:
    `SLATE: done: <status>`, `SLATE: review: <status>`, `SLATE: later: <status>`,
@@ -128,7 +130,8 @@ The gateway adapter watches the runner's control file (`SLATE_CONTROL`, see
   The cancelled turn is reported `answered`, waiting on nobody, with the session kept: a reply
   continues in it. Stop wins over a message still waiting to be steered.
 
-Card text still authorizes nothing: a steered message is quoted data, exactly as a reply is.
+A steered message is framed exactly as a reply is: the person's own words when it `authorizes`,
+quoted data otherwise. Neither settles a pending native approval.
 Chat and doc turns, and the CLI adapter, have no mid-run control.
 
 After stream loss, message polling can detect a missing/denied session, gateway restart or

@@ -54,7 +54,7 @@ The conversation on a task. @handle mentions an account.
 | `list` | `read` | `id`\* | `GET /items/{item_id}/comments` | the item's comments, oldest first, with reactions |
 | `add` | `write` | `body_md`\*, `assignee`, `keep_open`, `id`\* | `POST /items/{item_id}/comments` | comment on item id; @handle mentions an account; assignee makes it an Ask (open in their queue until explicitly resolved); replies notify earlier participants but do not resolve Asks; keep_open is accepted for compatibility |
 | `assign` | `write` | `id`\*, `assignee`\* | `PATCH /comments/{comment_id}` | address a comment to an account, or take it off with assignee null (id is the comment id; the author or an admin) |
-| `resolve` | `write` | `id`\* | `POST /comments/{comment_id}/resolve` | close an Ask (id is the comment id; its assignee, author or an admin) |
+| `resolve` | `write` | `answer`, `id`\* | `POST /comments/{comment_id}/resolve` | close an Ask (id is the comment id; its assignee, author or an admin); answer, on your own question, is what the person answered in your own app |
 | `answer` | `write` | `option`, `question_id`, `answers`, `id`\* | `POST /comments/{comment_id}/answer` | answer an agent's question (a comment with ask): pass `answers` (`{question_id: text}`) or `question_id` + `option` to answer per question (unanswered questions stay open), or `option` alone for a single question (bare `option` is refused on an ask with several questions) |
 | `edit` | `write` | `id`\*, `body_md`\* | `PATCH /comments/{comment_id}` | edit your own comment (id is the comment id) |
 | `delete` | `write` | `id`\* | `DELETE /comments/{comment_id}` | delete a comment for good (id is the comment id; your own, or anyone's as an admin) |

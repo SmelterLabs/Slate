@@ -9,6 +9,7 @@ import { board } from './store.svelte';
 
 export function liveRefs(): RefResolvers {
   return {
+    schemes: board.me?.link_schemes,
     doc: (id) => {
       const d = docs.byId[id];
       return d ? { title: d.title, icon: d.icon } : undefined;

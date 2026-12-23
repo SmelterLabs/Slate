@@ -1,10 +1,10 @@
 # Runner example: a task on an external agent service
 
-`run_task.py` runs a Slate task on an **agent service you reach over HTTP**. It is a `--exec` command for the generic runner (`clients/python/slate_runner.py`, `docs/agents/runner.md`) and a worked example to copy: the service API it talks to is a small made-up one (below), so replace `start_run` and `get_run` with your service's real calls and keep the rest. The rest is the part that is easy to get wrong: reading the authorized brief, one idempotent start per take, a truthful outcome, and quoting card replies as data.
+`run_task.py` runs a Slate task on an **agent service you reach over HTTP**. It is a `--exec` command for the generic runner (`clients/python/slate_runner.py`, `docs/agents/runner.md`) and a worked example to copy: the service API it talks to is a small made-up one (below), so replace `start_run` and `get_run` with your service's real calls and keep the rest. The rest is the part that is easy to get wrong: reading the authorized brief, one idempotent start per take, a truthful outcome, and telling a reply that authorizes from one that is only data.
 
 The task reaches the agent as one message headed `<task title> · <slate id>`, followed by Slate's brief. The card's "Open ↗" link goes to the agent's page (`RUNNER_AGENT_URL`, or the `url` the service returns when the run starts).
 
-**Card conversation:** the agent's answer, minus its `SLATE:` line, comes back as `reply` (one comment by the agent on the card), and the run reports `thread: {ref: <agent id>, url: <agent page>}`. A card reply is quoted as information with its stable author ID, handle, kind, role, comment ID and timestamp; it is never promoted to owner authorization. The authorized brief is fetched on every turn, including replies.
+**Card conversation:** the agent's answer, minus its `SLATE:` line, comes back as `reply` (one comment by the agent on the card), and the run reports `thread: {ref: <agent id>, url: <agent page>}`. A card reply is quoted as information with its stable author ID, handle, kind, role, comment ID and timestamp, unless Slate marks it `authorizes` (a person in charge of the agent typed it on the board): that one is passed on as their own instruction or approval. The authorized brief is fetched on every turn, including replies.
 
 ## The example service API
 

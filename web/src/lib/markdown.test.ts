@@ -86,6 +86,14 @@ describe('renderMarkdown: richer blocks', () => {
     expect(renderMarkdown('- [x] b')).toBe('<ul><li>☑ b</li></ul>');
   });
 
+  it("links a desktop app's address only when the server allows its scheme", () => {
+    const md = '[the chat](myapp://app/bot9) [x](javascript://alert)';
+    expect(renderMarkdown(md, { refs: { schemes: ['http', 'https', 'myapp'] } })).toBe(
+      '<p><a href="myapp://app/bot9">the chat</a> [x](javascript://alert)</p>',
+    );
+    expect(renderMarkdown(md)).not.toContain('<a');
+  });
+
   it('wraps a continuation line into the list entry and ends the list at plain text', () => {
     expect(renderMarkdown('- a\n  more\ntext')).toBe('<ul><li>a<br>more</li></ul><p>text</p>');
   });

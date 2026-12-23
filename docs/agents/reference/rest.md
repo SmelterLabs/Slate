@@ -903,6 +903,7 @@ Scope: `write` · MCP: `slate_comment resolve`
 
 Close an Ask: for its assignee, its author or an admin. Idempotent.
 
+- Body: JSON (see `/openapi.json`)
 - Returns: `200` [CommentOut](#commentout)
 
 ### `POST /comments/{comment_id}/answer`
@@ -2809,7 +2810,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### CommentOut
 
-`id`: string, `item_id`: string, `author_id`: string, `body_md`: string, `created_at`: date-time, `edited_at`: date-time?, `reactions`: [ReactionOut], `mentions`: [string], `assignee_id`: string?, `resolved_at`: date-time?, `resolved_by_id`: string?, `seen_at`: date-time?, `seen_by_id`: string?, `run_steps`: integer?, `ask`: AskOut?, `author_handle`: string?, `author_kind`: `person` \| `agent` \| `guest`?
+`id`: string, `item_id`: string, `author_id`: string, `body_md`: string, `created_at`: date-time, `edited_at`: date-time?, `reactions`: [ReactionOut], `mentions`: [string], `assignee_id`: string?, `resolved_at`: date-time?, `resolved_by_id`: string?, `seen_at`: date-time?, `seen_by_id`: string?, `run_steps`: integer?, `ask`: AskOut?, `author_handle`: string?, `author_kind`: `person` \| `agent` \| `guest`?, `authorizes`: boolean
 
 ### RunLogOut
 

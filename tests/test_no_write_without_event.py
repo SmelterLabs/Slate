@@ -202,6 +202,7 @@ READS = {
         "answered_of",
         "ask_headline",
         "ask_view",
+        "authorizing",
         "get_comment",
         "clean_emoji",
         "mentions_in",
@@ -508,6 +509,7 @@ INFRASTRUCTURE = {
     "slate.service.errors": set(),
     # The permission hooks (read filter, write check) and their helpers.
     "slate.service.access": {
+        "effective_preview",
         "agent_projects",
         "hidden_agents",
         "reading_as",
