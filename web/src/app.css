@@ -2049,9 +2049,18 @@ a.nav-heading.active {
   min-width: 120px;
   overflow-wrap: anywhere;
 }
-.t-title-in .agent-badge {
+/* A card's width for the agent pill, which fits itself to it (AgentBadge.svelte). A list row has
+   room for the whole pill until it is on a phone. */
+.agent-slot {
   flex: 0 1 auto;
-  min-width: 0;
+  width: 208px;
+  min-width: 112px; /* "Working 45%" and the link */
+  container: agent-pill / inline-size;
+}
+@media (min-width: 761px) {
+  .row .agent-slot {
+    display: contents;
+  }
 }
 .t-title-edit {
   flex: 1;

@@ -254,11 +254,12 @@
   }
   /* "Working" is the one word this pill is for: it is never cut. Where the card is a column wide the
      link gives up its word, and a percent the age; in a compact column the dot and age go too, and in
-     the narrowest the robot and name (the tooltip has them all). `agent-pill` is the card's own row for the pill (Card.svelte). */
-  .state-working .what {
-    flex-shrink: 0;
-  }
+     the narrowest the robot and name (the tooltip has them all). `agent-pill` is the slot a card
+     or row gives the pill. */
   @container agent-pill (max-width: 260px) {
+    .state-working .what {
+      flex-shrink: 0;
+    }
     .ab-row {
       gap: 3px;
     }
@@ -283,6 +284,9 @@
   @container agent-pill (max-width: 190px) {
     .state-working :is(.dot, .age) {
       display: none;
+    }
+    .state-working .who {
+      min-width: 0;
     }
   }
   @container agent-pill (max-width: 140px) {

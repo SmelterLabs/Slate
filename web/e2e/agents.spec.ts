@@ -209,6 +209,18 @@ test('a working card moves until the work stops, and its pill always reads Worki
     await card.evaluate((el) => ((el as HTMLElement).style.width = ''));
   }
 
+  // A table row gives the pill less room than a card: it fits there too.
+  await page.getByRole('button', { name: 'Table', exact: true }).click();
+  const cell = page.locator('.t-row', { hasText: 'Moving card' }).locator('.agent-badge');
+  await expect(cell.locator('[data-agent-stripes]')).toHaveCount(1);
+  const table = await cell.evaluate((b) => {
+    const what = b.querySelector('.what')!;
+    return { cut: what.scrollWidth - what.clientWidth, spill: b.querySelector('.open')!.getBoundingClientRect().right - b.getBoundingClientRect().right };
+  });
+  expect(table.cut).toBeLessThanOrEqual(0);
+  expect(table.spill).toBeLessThan(0);
+  await page.getByRole('button', { name: 'Board', exact: true }).click();
+
   // Reduced motion: nothing moves, the tinted edge and the stripes stay as the still cue.
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(sweep).toBeHidden();

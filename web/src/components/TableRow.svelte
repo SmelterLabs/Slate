@@ -140,7 +140,7 @@
             {#if item.blocked && isOpen(item)}<span class="blocked-badge" data-blocked title={blockedTitle(openBlockers(item, board.items))}><Icon name="alert" size={13} /></span>{/if}
             {#if item.duplicate_of?.length && !item.archived_at}<span class="badge" title="Marked as a duplicate"><Icon name="copy" size={12} /> Duplicate</span>{/if}
             {#if item.subtask_count}<span class="badge" title="Subtasks"><Icon name="subtask" size={12} /> {item.subtask_count}</span>{/if}
-            {#if item.agent}<AgentBadge flag={item.agent} {item} />{/if}
+            {#if item.agent}<span class="agent-slot"><AgentBadge flag={item.agent} {item} /></span>{/if}
             {#if item.stalled}<StalledBadge {item} />{/if}
           </div>
           {#if item.standing}<StandingLine standing={item.standing} />{/if}

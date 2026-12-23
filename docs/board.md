@@ -160,7 +160,8 @@ inside the card's border, so the priority stripe, the needs-you ring and the sel
 untouched, and a dragged card drops it. Both animate `translate` only. Under reduced motion the
 edge and the stripes stay, without moving.
 
-The pill fits itself to its row (`container: agent-pill` on `.card-agent`). "Working" is never cut:
+The pill fits itself to its row (`container: agent-pill` on a card's
+`.card-agent` and a row's `.agent-slot`). "Working" is never cut:
 the agent's name shortens first; up to 260px the link shows only its arrow and a percent replaces
 the age; up to 190px (compact density) the dot and age go; up to 140px (a kiosk column) the robot and
 name go. The tooltip always has all of it. Tests: `pickup.test.ts`, `Card.test.ts`,
