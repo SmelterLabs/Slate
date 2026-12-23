@@ -690,20 +690,39 @@ def create_browser_session(
     )
 
 
+def has_joined(session: Session, account: Account) -> bool:
+    """Whether the person has, or ever had, a way in of their own."""
+    return bool(
+        account.password_hash
+        or session.scalar(select(Token.id).where(Token.account_id == account.id).limit(1))
+    )
+
+
+def unrevoked_sessions(session: Session, account_id: str) -> list[Token]:
+    """Every browser session not revoked, newest first. What ends sessions uses this: an expired
+    one is not over, since an admin can extend it (`collaboration.extend`)."""
+    get_account(session, account_id)
+    return list(
+        session.scalars(
+            select(Token)
+            .where(
+                Token.account_id == account_id,
+                Token.browser_session.is_(True),
+                Token.revoked_at.is_(None),
+            )
+            .order_by(Token.created_at.desc(), Token.id.desc())
+        )
+    )
+
+
 def list_sessions(session: Session, account_id: str) -> list[Token]:
     """Active (non-revoked, non-expired) browser sessions for an account, newest first."""
-    get_account(session, account_id)
     now = utcnow()
-    q = (
-        select(Token)
-        .where(
-            Token.account_id == account_id,
-            Token.browser_session.is_(True),
-            Token.revoked_at.is_(None),
-        )
-        .order_by(Token.created_at.desc(), Token.id.desc())
-    )
-    return [t for t in session.scalars(q) if t.expires_at is None or t.expires_at > now]
+    return [
+        t
+        for t in unrevoked_sessions(session, account_id)
+        if t.expires_at is None or t.expires_at > now
+    ]
 
 
 def revoke_all_sessions(
@@ -714,7 +733,7 @@ def revoke_all_sessions(
     by: Principal,
     keep_token_id: str | None = None,
 ) -> int:
-    """Sign out everywhere: revoke every active browser session for `account_id`."""
+    """Sign out everywhere: revoke every browser session for `account_id`, expired ones too."""
     require_self_or_admin(by, account_id)
     target = get_account(session, account_id)
     _require_outranks(by, target, "revoke sessions of")
@@ -730,8 +749,7 @@ def revoke_all_sessions(
         )
     ):
         raise Forbidden("a scoped or read-only credential cannot revoke other sessions")
-    active = list_sessions(session, account_id)
-    to_revoke = [t for t in active if t.id != keep_token_id]
+    to_revoke = [t for t in unrevoked_sessions(session, account_id) if t.id != keep_token_id]
     if not to_revoke:
         return 0
     now = utcnow()
@@ -1042,7 +1060,7 @@ def reset_owner(
             cx.set(owner, "password_hash", pw_hash, "account.password_changed")
         if revoke_sessions:
             now = utcnow()
-            for tok in list_sessions(session, owner.id):
+            for tok in unrevoked_sessions(session, owner.id):
                 cx.set(tok, "revoked_at", now, "token.revoked")
                 revoked_count += 1
         if issue_token:
@@ -1267,13 +1285,21 @@ def set_prefs(session: Session, actor: Actor, changes: dict[str, Any]) -> dict[s
     account = get_account(session, actor.account_id)
     prefs = get_prefs(account)
     for key, value in changes.items():
-        if key == "chat_renudge_minutes":
+        if key in ("chat_renudge_minutes", "email_to_confirmed"):  # the second is Slate's to set
             continue
         if value is None:
             prefs.pop(key, None)
         else:
             prefs[key] = value
     _validate_prefs(prefs)
+    if "email_to" in changes:
+        # Mail goes only where the address's owner agreed (service/email.py): the sign-in address
+        # once proven, or one confirmed with a mailed code. A new address starts unconfirmed.
+        to = prefs.get("email_to")
+        if to and account.email_verified and to.lower() == account.email:
+            prefs["email_to_confirmed"] = to
+        elif prefs.get("email_to_confirmed") != to:
+            prefs.pop("email_to_confirmed", None)
     with apply_change(session, actor) as cx:
         cx.set(account, "prefs_json", prefs, "account.prefs_changed")
     return prefs

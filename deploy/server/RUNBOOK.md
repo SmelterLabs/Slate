@@ -137,8 +137,10 @@ slate.example.com {
 The proxy must pass `X-Forwarded-Proto` and `X-Forwarded-For`. `compose.yml` trusts them from
 loopback and Docker's bridge networks (`172.16.0.0/12` and `192.168.0.0/16`) only, and takes the right-most address no
 trusted hop added, so a client cannot choose the address the rate limits see. Caddy sets the
-header itself; with nginx use `proxy_set_header X-Forwarded-For $remote_addr;` (or
-`$proxy_add_x_forwarded_for`, which is also safe with this list). A proxy that reaches the
+header itself; with nginx use `proxy_set_header X-Forwarded-For $remote_addr;`. Do not append with
+`$proxy_add_x_forwarded_for` when people reach the proxy from an address in those networks (a
+home or office LAN): their own address then counts as a hop, and an entry they wrote is taken
+instead. A proxy that reaches the
 container from another network needs its subnet added to `SLATE_FORWARDED_ALLOW_IPS` in
 `.env` (`docker network inspect slate_default` shows the compose network's subnet; never
 use `*`, which trusts every entry a client sends). Server-sent events (`/api/v1/events/stream`) must not be

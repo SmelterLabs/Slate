@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import hmac
+from collections import OrderedDict
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
@@ -15,12 +16,17 @@ from slate import mailer
 from slate.api.accounts import AccountOut
 from slate.api.auth import DbSession, WriteAuth, check_browser_write
 from slate.api.collaboration import Attempts, client_key, set_session_cookie
-from slate.db import release
 from slate.service import accounts, human_auth
+from slate.service.errors import Forbidden
 
 router = APIRouter(tags=["auth"])
 login_attempts = Attempts()
+# Wrong passwords per name, from any address: what one address may try does not bound a guesser
+# with many. Whoever has signed in from an address before is not held up there by the others.
+login_failures = Attempts(limit=100, window=3600)
+signed_in_from: OrderedDict[tuple[str, str], None] = OrderedDict()
 magic_attempts = Attempts()
+oidc_attempts = Attempts()
 password_attempts = Attempts()  # per account: guesses at its current password
 OIDC_STATE_COOKIE = "slate_oidc_state"
 OIDC_CALLBACK_PATH = "/api/v1/auth/oidc/callback"
@@ -117,14 +123,27 @@ def login_password(
 ) -> AuthSessionOut:
     """Sign in with handle or email + password; sets the HttpOnly `slate_session` cookie."""
     check_browser_write(request)
-    login_attempts.take(client_key(request))
-    account, token, plaintext = human_auth.login_with_password(
-        session,
-        identifier=body.identifier,
-        password=body.password,
-        label=body.label,
-        user_agent=request.headers.get("user-agent"),
-    )
+    address, name = client_key(request), body.identifier.strip().lower()
+    login_attempts.take(address)
+    known = (name, address) in signed_in_from
+    if not known:
+        login_failures.take(name, spend=False)
+    try:
+        account, token, plaintext = human_auth.login_with_password(
+            session,
+            identifier=body.identifier,
+            password=body.password,
+            label=body.label,
+            user_agent=request.headers.get("user-agent"),
+        )
+    except Forbidden:
+        if not known:
+            login_failures.take(name)
+        raise
+    signed_in_from[name, address] = None
+    signed_in_from.move_to_end((name, address))
+    while len(signed_in_from) > 1024:
+        signed_in_from.popitem(last=False)
     set_session_cookie(response, request, plaintext)
     response.headers["Cache-Control"] = "no-store"
     return AuthSessionOut(
@@ -166,17 +185,18 @@ def set_my_email(body: EmailUpdateIn, auth: WriteAuth, session: DbSession) -> Re
 
 
 @router.post("/auth/magic-link", status_code=status.HTTP_202_ACCEPTED)
-async def request_magic_link(
-    body: MagicLinkIn, request: Request, session: DbSession
+def request_magic_link(
+    body: MagicLinkIn, request: Request, session: DbSession, background: BackgroundTasks
 ) -> dict[Literal["sent"], bool]:
-    """Email a 15-minute single-use sign-in link when SMTP is configured (no account enum)."""
+    """Email a 15-minute single-use sign-in link when SMTP is configured. The answer never says
+    whether the address has an account, not by its time either: the mail goes out after it. One
+    mailbox gets at most one a minute and five an hour."""
     check_browser_write(request)
     magic_attempts.take(client_key(request))
     issued = human_auth.request_magic_link(session, email=body.email)
-    release(session)
     if issued is not None:
         _, secret, to_email = issued
-        await run_in_threadpool(human_auth.send_magic_link_email, to_email, secret)
+        background.add_task(human_auth.send_magic_link_email, to_email, secret)
     return {"sent": True}
 
 
@@ -207,6 +227,7 @@ async def oidc_start(
     request: Request, response: Response, redirect: bool = False
 ) -> Response | OidcStartOut:
     """Start OIDC + PKCE sign-in. Returns `{authorize_url, state}` or redirects when asked."""
+    oidc_attempts.take(client_key(request))
     callback_url = str(request.base_url).rstrip("/") + OIDC_CALLBACK_PATH
     data = await run_in_threadpool(human_auth.oidc_start, redirect_uri=callback_url)
     target: Response = (

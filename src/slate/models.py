@@ -292,6 +292,9 @@ class MagicLink(Base):
 
     id: Mapped[str] = _pk()
     account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), index=True)
+    # Where it was sent: the link proves only that mailbox, so it stops working once the
+    # account's address is another one.
+    email: Mapped[str | None] = mapped_column(String(254))
     token_hash: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = _created()
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)

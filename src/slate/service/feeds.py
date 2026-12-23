@@ -17,9 +17,11 @@ from slate.models import (
     Item,
     ItemAssignee,
     List,
+    Role,
     Section,
     Status,
     StatusKind,
+    Token,
     utcnow,
 )
 from slate.service import access, accounts
@@ -172,6 +174,17 @@ def render_ics_for_token(
         raise NotFound("calendar feed not found")
 
     now = now or utcnow()
+    if account.role == Role.guest and not session.scalar(
+        select(Token.id)
+        .where(
+            Token.account_id == account.id,
+            Token.revoked_at.is_(None),
+            or_(Token.expires_at.is_(None), Token.expires_at > now),
+        )
+        .limit(1)
+    ):
+        # A guest's access is a session with an end; their calendar does not outlive it.
+        raise NotFound("calendar feed not found")
     if feed.last_used_at is None or now - feed.last_used_at >= _TOUCH_INTERVAL:
         feed.last_used_at = now
         session.commit()

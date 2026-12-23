@@ -6,6 +6,7 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
+from conftest import confirm_email
 from slate import mailer
 from slate.models import EmailDelivery, utcnow
 from slate.service import email
@@ -37,6 +38,7 @@ def _opt_in(client, alex, **extra):
         f"{API}/me/prefs", json={"email_to": "alex@example.com", **extra}, headers=alex
     )
     assert r.status_code == 200, r.text
+    confirm_email(client, alex)
 
 
 def test_unseen_mention_is_emailed_after_the_delay(client, alex, todo, db, make_account):

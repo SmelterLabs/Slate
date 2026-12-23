@@ -207,7 +207,10 @@ class Prefs(BaseModel):
         description="Default 120 minutes. Zero disables escalation.",
     )
     email_to: str | None = Field(
-        default=None, description="Where email notifications go (one address; null removes it)"
+        default=None,
+        description="Where email notifications go (one address; null removes it), once confirmed "
+        "with a mailed code (`POST /email/confirmation`, `POST /email/confirm`). The server keeps "
+        "the confirmed one in `email_to_confirmed`; a caller cannot set that",
     )
     email_reasons: list[str] | None = Field(
         default=None,

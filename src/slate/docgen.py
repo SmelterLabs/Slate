@@ -62,6 +62,7 @@ EVENT_DOCS: dict[str, str] = {
         "A 15-minute single-use emailed sign-in link was issued (no secret)."
     ),
     "auth.magic_link_used": "A single-use emailed sign-in link was consumed.",
+    "auth.magic_link_cancelled": "An unused sign-in link stopped working: the password changed.",
     "oauth.client_created": "An OAuth 2.1 PKCE client was registered.",
     "oauth.client_revoked": "An OAuth 2.1 PKCE client was revoked.",
     "oauth.code_issued": (

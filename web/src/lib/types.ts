@@ -583,6 +583,9 @@ export interface Prefs {
   /** Where email notifications go, and which inbox reasons are emailed when still unseen
    * after five minutes (default lib/push DEFAULT_EMAIL_REASONS). */
   email_to?: string;
+  /** The address its owner confirmed with a mailed code (or the proven sign-in address). Mail
+   * goes to `email_to` only while the two are the same. Set by the server alone. */
+  email_to_confirmed?: string;
   email_reasons?: string[];
   /** Start watching a task when I create it, am assigned it, or comment on it (default: on for
    * people, off for agents; service/watchers.py). */

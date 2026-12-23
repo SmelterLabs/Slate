@@ -114,6 +114,23 @@ def workspace_events(client, h, type_) -> list[dict]:
     return r.json()["events"]
 
 
+def confirm_email(client, headers) -> None:
+    """Confirm the caller's `email_to` with the code Slate mails to it."""
+    from slate.models import Account
+    from slate.service import email
+
+    handle = client.get(f"{API}/me", headers=headers).json()["account"]["handle"]
+    mailed: list[str] = []
+    with SessionLocal() as session:
+        account = session.query(Account).filter_by(handle=handle).one()
+        assert email.confirmation(
+            account, lambda _to, _subject, text, _html: mailed.append(text)
+        ) is (None)
+    code = next(word for word in mailed[0].split() if word.isdigit() and len(word) == 6)
+    r = client.post(f"{API}/email/confirm", json={"code": code}, headers=headers)
+    assert r.status_code == 200, r.text
+
+
 @pytest.fixture
 def db():
     with SessionLocal() as session:

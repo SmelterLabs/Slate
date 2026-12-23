@@ -22,6 +22,7 @@ afterEach(() => {
   get.mockReset();
   patch.mockReset();
   post.mockReset();
+  board.toast = null;
   vi.unstubAllGlobals();
 });
 
@@ -159,6 +160,42 @@ it('preserves API-only notification reasons when toggling grid checkboxes', asyn
 
     await toggle("I'm mentioned or asked something: email", true);
     expect(saved.email_reasons).toEqual(expect.arrayContaining(['mention', 'archived', 'moved']));
+  } finally {
+    await unmount(app);
+    target.remove();
+  }
+});
+
+it('emails a new address nothing but a code until it is confirmed', async () => {
+  board.me = {
+    account: { id: 'P1', handle: 'alex', display_name: 'Alex', kind: 'person' },
+    token_id: 'T1',
+    scopes: ['write'],
+    email: true,
+    prefs: { email_to: 'alex@example.com' },
+  };
+  post.mockResolvedValue({ email_to: 'alex@example.com', email_to_confirmed: 'alex@example.com' });
+  const target = document.createElement('div');
+  document.body.appendChild(target);
+  const app = mount(NotificationSettings, { target });
+  const testButton = () => [...target.querySelectorAll('button')].find((b) => b.textContent === 'Send a test email')!;
+  try {
+    flushSync();
+    expect(testButton().disabled).toBe(true);
+    const form = target.querySelector<HTMLFormElement>('[data-testid="confirm-email"]')!;
+    const field = form.querySelector('input')!;
+    field.value = '123456';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => {
+      flushSync();
+      expect(target.querySelector('[data-testid="confirm-email"]')).toBeNull();
+    });
+    expect(post).toHaveBeenCalledExactlyOnceWith('/email/confirm', { code: '123456' });
+    await vi.waitFor(() => {
+      flushSync();
+      expect(testButton().disabled).toBe(false);
+    });
   } finally {
     await unmount(app);
     target.remove();

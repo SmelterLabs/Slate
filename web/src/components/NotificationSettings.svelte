@@ -5,7 +5,7 @@
   // (on/off, hour, what it would say today) and your upcoming reminders. Choices are account
   // prefs, so phone and PC show the same; only "this device" is per browser.
   import { onMount } from 'svelte';
-  import { api, get } from '../lib/api';
+  import { api, get, post } from '../lib/api';
   import {
     DEFAULT_EMAIL_REASONS,
     DEFAULT_PUSH_REASONS,
@@ -16,6 +16,7 @@
     NOTIFY_GROUPS,
     pushState,
     PUSH_REASONS,
+    sendEmailCode,
     testEmail,
     testPush,
     type PushDevice,
@@ -23,6 +24,7 @@
   } from '../lib/push';
   import { digestText, hourLabel, whenText, type DigestCounts, type Reminder } from '../lib/reminders';
   import { WEEKDAYS } from '../lib/sweep';
+  import type { Prefs } from '../lib/types';
   import { board } from '../lib/store.svelte';
   import { ago } from '../lib/format';
   import Icon from './Icon.svelte';
@@ -40,6 +42,8 @@
   const reasons = $derived(new Set(board.prefs.push_reasons ?? DEFAULT_PUSH_REASONS));
   const emailOn = $derived(!!board.me?.email);
   const mailTo = $derived(board.prefs.email_to ?? '');
+  const mailConfirmed = $derived(!!mailTo && board.prefs.email_to_confirmed === mailTo);
+  let mailCode = $state('');
   const mailReasons = $derived(new Set(board.prefs.email_reasons ?? DEFAULT_EMAIL_REASONS));
   const digestOn = $derived(board.prefs.digest ?? board.me?.account.kind !== 'agent');
   const digestHour = $derived(board.prefs.digest_hour ?? 7);
@@ -135,7 +139,26 @@
       note = 'That does not look like an email address';
       return;
     }
+    mailCode = '';
     await board.setPrefs({ email_to: v || null });
+    if (v && !mailConfirmed) await sendCode();
+  }
+
+  async function sendCode() {
+    await run(async () => {
+      const out = await sendEmailCode();
+      if (!out.ok) throw new Error(out.error ?? 'The code could not be sent');
+      board.flash(`Code sent to ${mailTo}`);
+    });
+  }
+
+  async function confirmMail(e: SubmitEvent) {
+    e.preventDefault();
+    await run(async () => {
+      const { email_to_confirmed } = await post<Prefs>('/email/confirm', { code: mailCode.trim() });
+      if (board.me) board.me.prefs = { ...board.me.prefs, email_to_confirmed };
+      mailCode = '';
+    }, 'Email address confirmed');
   }
 
   async function mailTest() {
@@ -255,8 +278,28 @@
             onchange={(e) => void saveMailTo(e.currentTarget.value)}
           />
         </label>
-        <button class="secondary" disabled={busy || !mailTo} onclick={() => void mailTest()}>Send a test email</button>
+        <button class="secondary" disabled={busy || !mailConfirmed} onclick={() => void mailTest()}>Send a test email</button>
       </div>
+      {#if mailTo && !mailConfirmed}
+        <form class="inline ns-email" onsubmit={confirmMail} data-testid="confirm-email">
+          <label class="inline">
+            <span>Enter the 6-digit code we sent to {mailTo}</span>
+            <input
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              pattern="[0-9]{'{6}'}"
+              maxlength="6"
+              size="8"
+              placeholder="123456"
+              required
+              bind:value={mailCode}
+            />
+          </label>
+          <button class="primary" type="submit" disabled={busy}>Confirm</button>
+          <button class="link" type="button" disabled={busy} onclick={() => void sendCode()}>Send a new code</button>
+        </form>
+        <p class="muted small">Nothing else is emailed there until you confirm it.</p>
+      {/if}
     {/if}
   </section>
 
