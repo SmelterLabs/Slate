@@ -194,7 +194,10 @@ def _link(url: str) -> str:
     return f"{base}{url}" if base else url
 
 
-def compose(notes: list[dict[str, Any]]) -> tuple[str, str, str]:
+UNREAD_FOOT = "You get this because it is still unread in Slate. Change it under Notifications."
+
+
+def compose(notes: list[dict[str, Any]], foot: str = UNREAD_FOOT) -> tuple[str, str, str]:
     """(subject, text, html) for one account's due notes, newest last."""
     subject = notes[0]["title"] if len(notes) == 1 else f"{len(notes)} things in Slate need you"
     lines, items = [], []
@@ -212,7 +215,6 @@ def compose(notes: list[dict[str, Any]]) -> tuple[str, str, str]:
         lines.append(f"...and {more} more in your Slate inbox.")
         items.append(f'<li style="color:#666">…and {more} more in your Slate inbox.</li>')
     inbox_link = _link("/#/inbox")
-    foot = "You get this because it is still unread in Slate. Change it under Notifications."
     text = "\n".join(lines) + f"\nInbox: {inbox_link}\n\n{foot}\n"
     body = (
         '<div style="font-family:system-ui,sans-serif;font-size:14px;line-height:1.4">'
@@ -315,5 +317,5 @@ def send_test(account: Account, send: Sender) -> str | None:
         f"{int(UNSEEN_DELAY.total_seconds() // 60)} minutes.",
         "url": "/#/inbox",
     }
-    subject, text, body = compose([note])
+    subject, text, body = compose([note], "You get this because you asked Slate for a test email.")
     return send(to, subject, text, body)

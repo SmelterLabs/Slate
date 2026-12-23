@@ -264,8 +264,7 @@
       </tbody>
     </table>
     <p class="muted small">
-      Everything but plain chat lands in your Inbox and the bell at the top right either way.{#if emailOn}
-        An email goes out only if you still have not seen it in Slate after five minutes, and a burst comes as one email.{/if}
+      Everything but plain chat lands in your Inbox and the bell at the top right either way.{#if emailOn}{' '}An email goes out only if you still have not seen it in Slate after five minutes, and a burst comes as one email.{/if}
     </p>
     {#if emailOn}
       <div class="inline ns-email">

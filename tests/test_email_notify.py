@@ -150,3 +150,4 @@ def test_me_says_whether_email_is_set_up_and_test_sends(client, alex, monkeypatc
     _opt_in(client, alex)
     assert client.post(f"{API}/email/test", headers=alex).json() == {"ok": True, "error": None}
     assert out.sent[0][0] == "alex@example.com"
+    assert "asked Slate for a test" in out.sent[0][2] and "unread in Slate." not in out.sent[0][2]
