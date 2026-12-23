@@ -150,6 +150,6 @@ test('paste a screenshot into a card comment: it is attached and the comment nam
   await expect(tw.locator('.chat-file-image img')).toHaveCount(2);
 
   const brief = await api<{ text: string }>('GET', `/items/${item.id}/brief`);
-  expect(brief.text).toContain(`- ${atts[0].filename} (image/png`);
+  expect(brief.text).toContain(`"filename": "${atts[0].filename}", "content_type": "image/png"`);
   expect(brief.text).toContain(`📎 ${atts[0].filename}`);
 });
