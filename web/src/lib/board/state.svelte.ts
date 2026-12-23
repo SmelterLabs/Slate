@@ -117,6 +117,8 @@ export class BoardState {
   workingByAgent = $derived(workingItems(this.plainItems, this.now));
   toast = $state<string | null>(null);
   toastAction = $state<{ label: string; run: () => void } | null>(null);
+  /** The toast on screen reports a failure or a refusal: red, with the warning icon. */
+  toastFailed = $state(false);
   aiReceipt = $state<AiReceipt | null>(null);
   /** AI adds sent and not yet answered: the AI button says it is working while this is above 0. */
   aiWorking = $state(0);
@@ -627,9 +629,11 @@ export class BoardState {
 
   // --- toast and refused writes ---------------------------------------------------------
 
+  /** Say what happened, calmly. Something that went wrong or was refused goes to `fail`. */
   flash(message: string, action: { label: string; run: () => void } | null = null) {
     this.toast = message;
     this.toastAction = action;
+    this.toastFailed = false;
     clearTimeout(this.#toastTimer);
     this.#toastTimer = setTimeout(() => {
       this.toast = null;
@@ -637,12 +641,18 @@ export class BoardState {
     }, action ? 8000 : 5000);
   }
 
+  /** Say what went wrong, in the red style: a caught error, or a sentence. */
+  fail(e: unknown) {
+    this.flash(e instanceof Error ? e.message : String(e));
+    this.toastFailed = true;
+  }
+
   /** A read that failed: say what could not load, unless something else already says it.
    * No answer at all (status 0) is the offline or reconnecting bar's to show, a 401 signs out,
    * and a 403 is this viewer's role, not an error. */
   loadFailed(what: string, e: unknown) {
     if (e instanceof ApiError && [0, 401, 403].includes(e.status)) return;
-    this.flash(`Could not ${what}: ${e instanceof Error ? e.message : String(e)}`);
+    this.fail(`Could not ${what}: ${e instanceof Error ? e.message : String(e)}`);
   }
 
   /** Run a write; on refusal show Slate's reason and return null. */
@@ -650,7 +660,7 @@ export class BoardState {
     try {
       return await write();
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.fail(e);
       return null;
     }
   }

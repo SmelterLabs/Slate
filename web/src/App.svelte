@@ -677,8 +677,8 @@
     {/if}
     {#if !kiosk}<AiReceipt />{/if}
     {#if board.toast}
-      <div class="toast" class:soft={!!board.toastAction} role="alert">
-        <span class="toast-icon"><Icon name={board.toastAction ? 'info' : 'alert'} size={16} /></span>
+      <div class="toast" class:soft={!board.toastFailed} role="alert">
+        <span class="toast-icon"><Icon name={board.toastFailed ? 'alert' : 'info'} size={16} /></span>
         <span>{board.toast}</span>
         {#if board.toastAction}
           {@const act = board.toastAction}

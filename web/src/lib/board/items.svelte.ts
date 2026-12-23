@@ -65,7 +65,7 @@ export class BoardItems extends BoardStream {
       }
       return true;
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.fail(e);
       return false;
     }
   }
@@ -115,7 +115,7 @@ export class BoardItems extends BoardStream {
       ok = true;
       return true;
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.fail(e);
       return false;
     } finally {
       this.endPending(id, token, ok);
@@ -188,7 +188,7 @@ export class BoardItems extends BoardStream {
       });
       return true;
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.fail(e);
       return false;
     }
   }
@@ -230,7 +230,7 @@ export class BoardItems extends BoardStream {
       });
       return true;
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.fail(e);
       return false;
     } finally {
       this.aiWorking -= 1;
@@ -258,7 +258,7 @@ export class BoardItems extends BoardStream {
       if (this.openId === itemId) void this.refreshDetail();
       return true;
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.fail(e);
       return false;
     }
   }
@@ -280,7 +280,7 @@ export class BoardItems extends BoardStream {
       await post<Item>('/items', body);
       if (opts.refresh !== false) await this.refreshDetail();
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.fail(e);
     }
   }
 
@@ -290,7 +290,7 @@ export class BoardItems extends BoardStream {
       await this.refreshDetail();
       return true;
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.fail(e);
       return false;
     }
   }
@@ -324,7 +324,7 @@ export class BoardItems extends BoardStream {
         LEAVES.putAway,
       );
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.fail(e);
     }
   }
 
@@ -358,7 +358,7 @@ export class BoardItems extends BoardStream {
         LEAVES.trash,
       );
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.fail(e);
     }
   }
 
@@ -390,7 +390,7 @@ export class BoardItems extends BoardStream {
       this.#remember(`Moved ${n} task${n === 1 ? '' : 's'} to the trash`, () => send(false), true, LEAVES.trash);
       return true;
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.fail(e);
       return false;
     }
   }
@@ -465,7 +465,7 @@ export class BoardItems extends BoardStream {
       await entry.run();
       this.flash(`Undone: ${entry.label}`);
     } catch (e) {
-      this.flash(`Could not undo: ${e instanceof Error ? e.message : String(e)}`);
+      this.fail(`Could not undo: ${e instanceof Error ? e.message : String(e)}`);
     } finally {
       this.#undoing = false;
     }
@@ -597,11 +597,11 @@ export class BoardItems extends BoardStream {
       const detail = e instanceof Error ? e.message : String(e);
       if (committedCount > 0) {
         await this.refetchItems(moves.map((m) => m.id));
-        this.flash(
+        this.fail(
           `Saved order for ${committedCount} of ${moves.length} tasks before an error: ${detail}`,
         );
       } else {
-        this.flash(detail);
+        this.fail(detail);
       }
       return false;
     }
@@ -623,7 +623,7 @@ export class BoardItems extends BoardStream {
         if (item.status?.kind === drop.value) return;
         const status = statusOfKind(this.lists[item.list_id], drop.value);
         if (!status) {
-          return this.flash(`${this.lists[item.list_id]?.name ?? 'That list'} has no ${drop.value} status`);
+          return this.fail(`${this.lists[item.list_id]?.name ?? 'That list'} has no ${drop.value} status`);
         }
         return this.moveToStatus(id, status);
       }
@@ -663,7 +663,7 @@ export class BoardItems extends BoardStream {
         const lists = this.listsOf(drop.sectionId);
         const name = this.sections.find((s) => s.id === drop.sectionId)?.name ?? 'That section';
         if (lists.length !== 1) {
-          return this.flash(
+          return this.fail(
             lists.length
               ? `${name} has ${lists.length} lists. Group by List to pick which one.`
               : `${name} has no list to move it into.`,
@@ -762,7 +762,7 @@ export class BoardItems extends BoardStream {
     if (!item || !list) return;
     const closed = isClosed(item);
     const target = closed ? reopenStatus(list) : statusOfKind(list, 'done');
-    if (!target) return this.flash(`${list.name} has no ${closed ? 'open' : 'done'} status`);
+    if (!target) return this.fail(`${list.name} has no ${closed ? 'open' : 'done'} status`);
     const before = item.status;
     const prev = this.#undo.at(-1);
     await this.moveToStatus(id, target);
@@ -817,7 +817,7 @@ export class BoardItems extends BoardStream {
       }
       return true;
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.fail(e);
       return false;
     }
   }
@@ -848,7 +848,7 @@ export class BoardItems extends BoardStream {
       else missing.add(this.lists[it.list_id]?.name ?? it.list_id);
     }
     if (send.length) await this.bulk(send, { status_kind: kind });
-    if (missing.size) this.flash(`No ${kind} status in ${[...missing].join(', ')}; those were left alone`);
+    if (missing.size) this.fail(`No ${kind} status in ${[...missing].join(', ')}; those were left alone`);
   }
 
   /** Move to another list (keeps a status of the same kind there). */

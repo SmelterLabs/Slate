@@ -51,7 +51,7 @@
   async function attach(list: Iterable<File>) {
     for (const file of list) {
       if (files.length + uploading >= MAX_FILES) {
-        board.flash(`A message carries at most ${MAX_FILES} files.`);
+        board.fail(`A message carries at most ${MAX_FILES} files.`);
         break;
       }
       const at = boxKey;

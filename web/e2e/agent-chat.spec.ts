@@ -34,9 +34,10 @@ test.describe('desktop', () => {
     await page.keyboard.press('Enter');
     await expect(panel.getByText('What is on my plate this week?')).toBeVisible();
 
-    // The agent heard it as a mention, typed or not.
-    const msgs = await api<{ body_md: string; mentions: string[] }[]>('GET', `/channels/${key}/messages`);
-    expect(msgs.at(-1)?.mentions).toContain('agent');
+    // The agent heard it as a mention, typed or not (the panel shows a message before it is saved).
+    const heard = async () =>
+      (await api<{ mentions: string[] }[]>('GET', `/channels/${key}/messages`)).at(-1)?.mentions ?? [];
+    await expect.poll(heard).toContain('agent');
 
     // The agent answers in its chat; with the panel closed the robot shows the unread answer.
     await panel.getByRole('button', { name: 'Close chat' }).click();

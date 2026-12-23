@@ -48,7 +48,7 @@
       const got = await get<Item[]>(QUERY[which]);
       if (which === tab) rows = got;
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
 
@@ -102,7 +102,7 @@
       await run();
       drop(id);
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     } finally {
       busy = false;
       confirm = null;
@@ -130,7 +130,7 @@
       rows = [];
       board.flash(`Emptied the trash (${purged} task${purged === 1 ? '' : 's'})`);
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     } finally {
       busy = false;
       confirm = null;
@@ -142,7 +142,7 @@
       const name = await download(path, board.token, fallback);
       board.flash(`Downloaded ${name}`);
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
 

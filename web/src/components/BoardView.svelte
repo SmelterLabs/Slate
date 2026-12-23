@@ -81,7 +81,7 @@
     const id = e.dataTransfer?.getData('text/plain') || dragId;
     const from = dragFrom ?? undefined;
     if (!id) return;
-    if (!g.drop && g.key !== from) return board.flash(refusal(g));
+    if (!g.drop && g.key !== from) return board.fail(refusal(g));
     const ordered = at ? g.items
       .filter((i) => !pageListId || i.list_id === pageListId)
       .map((i) => ({ id: i.id, position: i.position })) : [];

@@ -15,7 +15,7 @@
     try {
       rules = await get<AgentRules>('/settings/agents');
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
   $effect(() => {
@@ -32,7 +32,7 @@
     try {
       rules = await put<AgentRules>('/settings/agents', { denied: toggleDenied(rules, key, deny) });
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
       await load();
     } finally {
       busy = false;

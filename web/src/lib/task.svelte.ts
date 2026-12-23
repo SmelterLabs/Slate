@@ -75,7 +75,7 @@ class TaskWindow {
       void board.refreshDetail();
       return out;
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
       return null;
     }
   }
@@ -94,7 +94,7 @@ class TaskWindow {
       }
       return true;
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
       return false;
     }
   }
@@ -206,7 +206,7 @@ class TaskWindow {
         if (!res.ok) throw new ApiError(res.status, (data as { detail?: string })?.detail ?? res.statusText);
         done.push(data as Attachment);
       } catch (e) {
-        board.flash(`Could not attach ${name}: ${e instanceof Error ? e.message : String(e)}`);
+        board.fail(`Could not attach ${name}: ${e instanceof Error ? e.message : String(e)}`);
       } finally {
         this.uploading -= 1;
       }
@@ -269,7 +269,7 @@ class TaskWindow {
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
 

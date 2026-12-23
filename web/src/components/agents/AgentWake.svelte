@@ -27,7 +27,7 @@
       if (known) known.wake = next;
       onchange();
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
 

@@ -66,7 +66,7 @@
       const editable = Object.values(board.lists).filter((l) => board.levelOn(l.id) === 'edit');
       const named = matchList(parsed.list, editable);
       if (!named) {
-        board.flash(`No list matches “~${parsed.list}”`);
+        board.fail(`No list matches “~${parsed.list}”`);
         return;
       }
       targetListId = named.id;

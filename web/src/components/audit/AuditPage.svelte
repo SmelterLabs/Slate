@@ -82,7 +82,7 @@
       fresh = 0;
     } catch (e) {
       entries = [];
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
 
@@ -95,7 +95,7 @@
       next = page.next_before;
       more = page.has_more;
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     } finally {
       loadingMore = false;
     }
@@ -135,7 +135,7 @@
       const name = await download(`/audit.csv${auditQuery(filters)}`, board.token, 'slate-audit.csv');
       board.flash(`Downloaded ${name}`);
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
 
@@ -176,7 +176,7 @@
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (err instanceof ApiError && err.status === 409) revertBlocked[e.id] = msg;
-      board.flash(msg);
+      board.fail(msg);
     } finally {
       reverting = null;
     }
@@ -208,7 +208,7 @@
       runPreviews = { ...runPreviews, [runKey]: preview };
     } catch (err) {
       openPreviewRun = null;
-      board.flash(err instanceof Error ? err.message : String(err));
+      board.fail(err);
     } finally {
       previewingRun = null;
     }
@@ -231,7 +231,7 @@
       if (res.item_ids.length) void board.refetchItems(res.item_ids);
       await load();
     } catch (err) {
-      board.flash(err instanceof Error ? err.message : String(err));
+      board.fail(err);
       try {
         const refreshed = await previewRunRevert({ run_key: runKey });
         runPreviews = { ...runPreviews, [runKey]: refreshed };

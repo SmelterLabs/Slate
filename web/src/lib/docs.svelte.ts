@@ -102,7 +102,7 @@ class Docs {
       storage.setItem(key, JSON.stringify(text));
       return true;
     }, false);
-    if (!persisted) board.flash('Draft kept for this session only. Download it before reloading.');
+    if (!persisted) board.fail('Draft kept for this session only. Download it before reloading.');
   }
 
   #forget(id: string) {
@@ -243,7 +243,7 @@ class Docs {
       if (e instanceof ApiError && e.status === 404) {
         this.current = null;
         this.missing = true;
-      } else board.flash((e as Error).message);
+      } else board.fail(e);
     } finally {
       if (generation === this.#openGeneration) this.loading = false;
     }
@@ -352,7 +352,7 @@ class Docs {
         } else {
           this.phase = 'error';
           this.saveFailed = true;
-          board.flash((e as Error).message);
+          board.fail(e);
         }
       }
     })();
@@ -601,7 +601,7 @@ class Docs {
       if (!res.ok) throw new Error(data?.detail ?? `Upload failed (${res.status})`);
       return epoch === this.#epoch ? data as DocFile : null;
     } catch (e) {
-      if (epoch === this.#epoch) board.flash((e as Error).message);
+      if (epoch === this.#epoch) board.fail(e);
       return null;
     }
   }
@@ -638,7 +638,7 @@ class Docs {
       if (this.current?.id === id) this.#scheduleRefresh();
       return data as DocRevision;
     } catch (e) {
-      if (epoch === this.#epoch) board.flash((e as Error).message);
+      if (epoch === this.#epoch) board.fail(e);
       return null;
     }
   }
@@ -675,7 +675,7 @@ class Docs {
       a.download = rev.filename;
       a.click();
     } catch {
-      board.flash('Could not download the file');
+      board.fail('Could not download the file');
     }
   }
 
@@ -782,7 +782,7 @@ class Docs {
       await post('/work/doc/clear', { doc_id: docId, thread_id: threadId, agent_id: agentId });
       return true;
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
       return false;
     }
   }
@@ -835,7 +835,7 @@ class Docs {
       const result = await fn();
       return epoch === this.#epoch ? result : null;
     } catch (e) {
-      if (epoch === this.#epoch) board.flash((e as Error).message);
+      if (epoch === this.#epoch) board.fail(e);
       return null;
     }
   }

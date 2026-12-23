@@ -19,7 +19,7 @@
       copied = true;
       setTimeout(() => (copied = false), 2000);
     } else {
-      board.flash('Could not copy command.');
+      board.fail('Could not copy command.');
     }
   }
 

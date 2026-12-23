@@ -2713,7 +2713,7 @@ html.touch-dragging .kanban {
   animation: toast-in var(--dur-3) var(--ease-spring);
 }
 .toast.soft {
-  /* toast with an action */
+  /* every toast but a failure */
   display: flex;
   gap: 14px;
   align-items: center;

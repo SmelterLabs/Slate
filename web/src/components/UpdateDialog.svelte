@@ -28,7 +28,7 @@
         copiedTimer = null;
       }, 2000);
     } else {
-      board.flash('Could not copy command.');
+      board.fail('Could not copy command.');
     }
   }
 </script>
