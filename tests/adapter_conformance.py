@@ -362,6 +362,7 @@ class AdapterHarness:
             assert proc.stdin is not None
             proc.stdin.write(json.dumps(payload))
             proc.stdin.close()
+            proc.stdin = None  # communicate() would flush the closed pipe
             time.sleep(stop_after)
             with control.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps({"stop": {"by": "alex", "at": "2026-12-01T12:00:05Z"}}) + "\n")

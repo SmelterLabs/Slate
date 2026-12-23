@@ -533,9 +533,20 @@ a.nav-heading.active {
   color: var(--text);
   font-weight: 700;
 }
-.list-head {
+/* A project's Tasks, Docs and Chat tabs sit under heads of one height, so they stay put. */
+.list-head:has(~ .project-tabs) {
   min-height: 48px;
   box-sizing: border-box;
+}
+/* A switch in the head is no taller than the title, so it does not push the cards down. */
+@media (min-width: 761px) {
+  .list-head .seg {
+    padding: 1px;
+  }
+  .list-head .seg button {
+    padding-block: 0;
+    min-height: 24px;
+  }
 }
 .list-head h2 {
   flex: 1;
@@ -2258,12 +2269,13 @@ html {
   .check::after {
     content: '';
     position: absolute;
-    inset: -11px;
+    inset: -12px; /* measured inside the 1px border: 44px */
   }
   .t-rename,
   .t-row .card-more,
   .row .card-more,
   .dd-btn.qa-btn,
+  .dd-btn.qa-help-btn,
   .chip .x,
   .filter-chip .x {
     min-width: 44px;
@@ -3488,7 +3500,8 @@ button.x {
   }
   .topbar button,
   .topbar a,
-  .topbar .top-agent {
+  .topbar .dd-btn.top-agent {
+    min-width: 44px;
     min-height: 44px;
   }
   .view-tab a,

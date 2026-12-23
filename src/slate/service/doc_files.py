@@ -918,7 +918,8 @@ def _streams_of(page: Any) -> list[Any]:
     return found
 
 
-# pypdf accepts these abbreviations for a stream's filter (PDF 32000-1, table 94).
+# Short names some writers give a stream's filter (PDF 32000-1, table 94); pypdf reads only
+# the full ones.
 _FILTER_NAMES = {
     "/Fl": "/FlateDecode",
     "/AHx": "/ASCIIHexDecode",
@@ -933,12 +934,19 @@ _IMAGE_FILTERS = {"/CCITTFaxDecode", "/DCTDecode", "/JBIG2Decode", "/JPXDecode"}
 
 
 def _filters(stream: Any) -> list[str]:
+    """The stream's filters by their full names, which are also written back to the stream so
+    pypdf reads the page the same way it was measured."""
+    from pypdf.generic import ArrayObject, NameObject
+
     value = stream.get("/Filter")
     value = value.get_object() if value is not None else None
     if value is None:
         return []
-    names = list(value) if isinstance(value, list) else [value]
-    return [_FILTER_NAMES.get(str(n), str(n)) for n in names]
+    given = [str(n) for n in (value if isinstance(value, list) else [value])]
+    names = [_FILTER_NAMES.get(n, n) for n in given]
+    if names != given:
+        stream[NameObject("/Filter")] = ArrayObject(NameObject(n) for n in names)
+    return names
 
 
 def _decoded_size(stream: Any, remaining: int) -> int:

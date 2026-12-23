@@ -16,22 +16,27 @@ test('invite a guest, share one list, guest sees only it, audit log', async ({ p
   await api('POST', '/items', { list_id: hidden.id, title: 'Secret plan' });
   await api('POST', '/items', { list_id: shared.id, title: 'Draft the quote' }, agent);
 
+  const project = await api<{ id: string }>('POST', '/sections', { name: 'Welcome', audience: 'work' });
+  await api('PATCH', `/sections/${project.id}`, { private: true });
+
   await signIn(page);
   await page.goto('/#/members');
   await expect(page.getByRole('heading', { name: 'Members' })).toBeVisible();
   await expect(page.locator('[data-member="alex"]')).toContainText('(you)');
   await expect(page.locator('[data-member="agent"]')).toContainText('Agent');
 
-  // Invite a guest; the token is shown once.
+  // Invite a guest into a private section; the single-use link is shown once.
   await page.getByRole('button', { name: 'Invite' }).click();
   await page.getByLabel('Name', { exact: true }).fill('Guest');
   await expect(page.getByLabel('Handle')).toHaveValue('guest');
   await page.getByLabel('Role', { exact: true }).selectOption('guest');
   await shot(page, 'members-invite');
-  await page.getByRole('button', { name: 'Create and get token' }).click();
-  const tokenBox = page.locator('.token-box');
-  await expect(tokenBox).toContainText('slate_');
-  const guestToken = (await tokenBox.textContent())!.trim();
+  await expect(page.getByRole('button', { name: 'Create invitation link' })).toBeDisabled();
+  await page.getByLabel('Private section').selectOption({ label: 'Welcome' });
+  await page.getByRole('button', { name: 'Create invitation link' }).click();
+  const linkBox = page.locator('.token-box');
+  await expect(linkBox).toContainText('#/invite?secret=invite_');
+  const link = (await linkBox.textContent())!.trim();
   await expect(page.locator('[data-member="guest"]')).toContainText('Nothing shared yet');
   await page.getByRole('button', { name: 'Done' }).click();
   await shot(page, 'members-desktop');
@@ -53,7 +58,9 @@ test('invite a guest, share one list, guest sees only it, audit log', async ({ p
 
   // The guest's board: only the shared list, a comment-only note, no Members link.
   const guest = await browser.newPage();
-  await signIn(guest, guestToken);
+  await guest.goto(link);
+  await guest.getByRole('button', { name: 'Accept invitation & sign in' }).click();
+  await expect(guest.getByLabel('Project home')).toBeVisible();
   await guest.goto(`/#/list/${shared.id}`);
   await expect(guest.getByText('Send the renewal')).toBeVisible();
   await expect(guest.locator('.nav-list')).toHaveCount(1);

@@ -12,7 +12,7 @@ test.use({ viewport: { width: 1440, height: 900 } });
 test.beforeEach(forget);
 test.afterEach(forget);
 
-test('layout, grouping and filters stay after leaving the list and after a reload', async ({ page, browser }) => {
+test('grouping and filters stay after leaving the list and after a reload; the layout is this page\'s own', async ({ page, browser }) => {
   const list = `#/list/${seed().tasksId}`;
   await signedIn(page, `/${list}`);
   await expect(page.locator('.column').first()).toBeVisible();
@@ -42,20 +42,21 @@ test('layout, grouping and filters stay after leaving the list and after a reloa
     .poll(async () => JSON.stringify((await api<{ prefs: object }>('GET', '/me')).prefs))
     .toContain('errand');
   await page.reload();
-  await expect(page.locator('table.grid-table')).toBeVisible();
+  await expect(page.locator('.column').first()).toBeVisible(); // the layout switch is never saved
+  await expect(page.getByRole('button', { name: 'Group by' })).toHaveText(/Priority/);
   await expect(page.locator('.chips')).toContainText('Tag has any of #errand');
   await shot(page, 'desktop-after-reload');
 
   const phone = await browser.newPage({ viewport: { width: 390, height: 844 } });
   await signedIn(phone, `/${list}`);
-  await expect(phone.locator('table.grid-table')).toBeVisible();
+  await expect(phone.locator('.column').first()).toBeVisible();
   await expect(phone.locator('.chips')).toContainText('Tag has any of #errand');
   await shot(phone, 'phone-same-view');
 
   // Revert here puts the other device back too, live.
   await page.getByRole('button', { name: 'Revert' }).click();
-  await expect(page.locator('.column').first()).toBeVisible();
-  await expect(phone.locator('.column').first()).toBeVisible();
+  await expect(page.locator('.chips')).toHaveCount(0);
+  await expect(phone.locator('.chips')).toHaveCount(0);
   await phone.close();
   await page.reload();
   await expect(page.locator('.column').first()).toBeVisible();

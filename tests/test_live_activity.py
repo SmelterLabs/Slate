@@ -7,7 +7,6 @@ from __future__ import annotations
 from contextlib import AsyncExitStack
 from datetime import timedelta
 
-import httpx
 from sqlalchemy import func, select
 
 from conftest import API
@@ -145,7 +144,7 @@ def _held_task(live):  # noqa: F811
 async def test_lines_reach_an_open_board_with_no_id_and_leave_its_cursor_alone(live):  # noqa: F811
     item_id, agent_id, token, run_id = _held_task(live)
     admin = _bearer(live.admin_token)
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         board = await _open(client, stack, f"{API}/events/stream", headers=admin)
         await board.ready()
         polled = (await client.get(f"{API}/events", headers=admin)).json()
@@ -176,7 +175,7 @@ async def test_lines_reach_an_open_board_with_no_id_and_leave_its_cursor_alone(l
 async def test_engines_and_long_polls_do_not_wake_for_a_line(live):  # noqa: F811
     item_id, _, token, run_id = _held_task(live)
     seq = bus.seq
-    async with httpx.AsyncClient(base_url=live.url) as client:
+    async with live.client() as client:
         r = await client.post(
             f"{API}/work/{item_id}/activity",
             json={"run_id": run_id, "lines": ["one"]},

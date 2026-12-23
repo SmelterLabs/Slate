@@ -1,6 +1,6 @@
 """Tests for the versioned Runner Adapter Contract v1 and its reusable conformance harness.
 
-This module uses an in-test reference adapter so it passes even if `integrations/` is removed
+This module uses an in-test reference adapter so it passes with no optional adapter installed
 (AGENTS.md rule 5).
 """
 

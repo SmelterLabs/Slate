@@ -43,6 +43,7 @@
   // Developer / API token fallback
   let token = $state('');
   let showToken = $state(false);
+  let tokenError = $state('');
 
   let error = $state('');
   let errorStatus = $state<number | null>(null);
@@ -216,7 +217,7 @@
 
   async function submitToken(e: SubmitEvent) {
     e.preventDefault();
-    error = '';
+    tokenError = '';
     busy = true;
     const pastedLink = inviteSecretFrom(token) !== null;
     try {
@@ -224,9 +225,9 @@
     } catch (e) {
       if (pastedLink) {
         const status = e instanceof ApiError ? e.status : 0;
-        error = `${e instanceof Error ? e.message : String(e)} ${invitationRecovery(status)}`;
+        tokenError = `${e instanceof Error ? e.message : String(e)} ${invitationRecovery(status)}`;
       } else {
-        error = signInErrorMessage(e);
+        tokenError = signInErrorMessage(e);
       }
     } finally {
       busy = false;
@@ -463,6 +464,8 @@
               autocomplete="off"
               spellcheck="false"
               placeholder="slate_… or an invitation link"
+              aria-invalid={tokenError ? 'true' : undefined}
+              aria-describedby={tokenError ? 'token-error' : undefined}
               bind:value={token}
               required
             />
@@ -476,6 +479,7 @@
               <Icon name={showToken ? 'eyeOff' : 'eye'} size={16} />
             </button>
           </div>
+          {#if tokenError}<p id="token-error" role="alert" class="error">{tokenError}</p>{/if}
           <button class="secondary" type="submit" disabled={busy || !token.trim()}>
             {busy ? 'Checking…' : 'Sign in with token'}
           </button>

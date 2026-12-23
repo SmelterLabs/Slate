@@ -3,7 +3,7 @@
 import { expect, test } from '@playwright/test';
 import { api, BASE_URL, seed, signedIn } from './support';
 
-test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, serviceWorkers: 'allow' });
 
 test('installable: manifest, icons and theme are served', async ({ page, request }) => {
   await page.goto('/');

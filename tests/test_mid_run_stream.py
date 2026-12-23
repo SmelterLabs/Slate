@@ -4,14 +4,12 @@ from __future__ import annotations
 
 from contextlib import AsyncExitStack
 
-import httpx
-
 from test_agent_stream import API, _agent, _item, _setup
 from test_api_events import _bearer, _open, live  # noqa: F401 (live is a fixture)
 
 
 async def test_a_message_and_stop_for_a_running_task_arrive_as_control(live):  # noqa: F811
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         todo = await _setup(client, live.admin_token)
         _, tok = await _agent(client, live.admin_token, "agent")
         admin = _bearer(live.admin_token)

@@ -45,6 +45,11 @@ class Live:
     actor: Actor  # alex (admin)
     admin_token: str
 
+    def client(self) -> httpx.AsyncClient:
+        """A client that waits out a busy machine; httpx gives up after 5 s by default. What a
+        stream must do in time is checked per message (`Stream.next`)."""
+        return httpx.AsyncClient(base_url=self.url, timeout=60)
+
     def token(self, handle: str, scopes=("read",)) -> str:
         with self.Session() as s:
             acct = accounts.create_account(
@@ -76,7 +81,13 @@ def live(tmp_path, monkeypatch) -> Live:
     actor = Actor(account_id=account.id, source=Source.api)
 
     config = uvicorn.Config(
-        create_app(), host="127.0.0.1", port=0, log_config=None, timeout_graceful_shutdown=1
+        create_app(),
+        host="127.0.0.1",
+        port=0,
+        log_config=None,
+        timeout_graceful_shutdown=1,
+        # uvicorn drops an idle connection after 5 s, which can race a slow test's next request.
+        timeout_keep_alive=60,
     )
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, daemon=True)
@@ -177,7 +188,7 @@ async def _wait_for(predicate, timeout: float = 2) -> None:
 
 async def test_service_change_reaches_stream_within_one_second(live):
     reader = live.token("reader")
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         stream = await _open(client, stack, f"{API}/events/stream", headers=_bearer(reader))
         assert await stream.ready() == []
 
@@ -201,7 +212,7 @@ async def test_service_change_reaches_stream_within_one_second(live):
 
 async def test_two_streams_both_see_a_third_partys_change(live):
     a, b = live.token("alpha"), live.token("bravo")
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         sa = await _open(client, stack, f"{API}/events/stream", headers=_bearer(a))
         sb = await _open(client, stack, f"{API}/events/stream", params={"token": b})
         await sa.ready()
@@ -224,7 +235,7 @@ async def test_two_streams_both_see_a_third_partys_change(live):
 
 async def test_type_and_item_id_filters(live):
     reader = live.token("reader")
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         by_type = await _open(
             client,
             stack,
@@ -256,7 +267,7 @@ async def test_type_and_item_id_filters(live):
 async def test_since_replays_missed_events_once_then_continues_live(live):
     reader = live.token("reader")
     first, *missed = live.ping(4)
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         stream = await _open(
             client, stack, f"{API}/events/stream", params={"token": reader, "since": first}
         )
@@ -273,7 +284,7 @@ async def test_last_event_id_header_wins_over_since(live):
     """EventSource reconnects to the same URL (old `since`) plus the newer Last-Event-ID."""
     reader = live.token("reader")
     ids = live.ping(4)
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         stream = await _open(
             client,
             stack,
@@ -302,7 +313,7 @@ async def test_catch_up_has_no_gap_or_duplicate_across_the_subscribe_replay_seam
         return page
 
     monkeypatch.setattr(events_api, "_read_page", racing_read_page)
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         stream = await _open(
             client, stack, f"{API}/events/stream", params={"token": reader, "since": start}
         )
@@ -322,7 +333,7 @@ async def test_catch_up_has_no_gap_or_duplicate_across_the_subscribe_replay_seam
 async def test_subscriber_that_overflows_resyncs_from_the_database(live, monkeypatch):
     monkeypatch.setattr(bus, "_max_queue", 2)
     reader = live.token("reader")
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         stream = await _open(client, stack, f"{API}/events/stream", params={"token": reader})
         await stream.ready()
         # One change, 30 events: all 30 publishes land on the server loop before the stream
@@ -339,7 +350,7 @@ async def test_subscriber_that_overflows_resyncs_from_the_database(live, monkeyp
 async def test_since_zero_replays_everything_the_reader_may_see(live):
     """The replay is the event list: other accounts' personal events stay out of both."""
     reader = live.token("reader")
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         listed = await client.get(
             f"{API}/events",
             params={"since": "0", "limit": 1000},
@@ -360,7 +371,7 @@ async def test_disconnect_unsubscribes(live):
     reader = live.token("reader")
     base = bus.subscriber_count
     async with (
-        httpx.AsyncClient(base_url=live.url) as client,
+        live.client() as client,
         client.stream("GET", f"{API}/events/stream", params={"token": reader}) as resp,
     ):
         await Stream(resp).ready()
@@ -380,7 +391,7 @@ async def test_disconnect_unsubscribes(live):
 )
 async def test_stream_auth_failure_is_401_before_any_stream(live, params, headers):
     async with (
-        httpx.AsyncClient(base_url=live.url) as client,
+        live.client() as client,
         client.stream("GET", f"{API}/events/stream", params=params, headers=headers) as resp,
     ):
         assert resp.status_code == 401
@@ -391,7 +402,7 @@ async def test_stream_auth_failure_is_401_before_any_stream(live, params, header
 async def test_revoked_token_cannot_open_a_stream(live):
     reader = live.token("reader")
     token_id = reader.split("_")[1]
-    async with httpx.AsyncClient(base_url=live.url) as client:
+    async with live.client() as client:
         r = await client.delete(f"{API}/tokens/{token_id}", headers=_bearer(reader))
         assert r.status_code == 204
         async with client.stream("GET", f"{API}/events/stream", params={"token": reader}) as resp:
@@ -401,7 +412,7 @@ async def test_revoked_token_cannot_open_a_stream(live):
 async def test_token_in_query_is_never_logged(live, caplog):
     reader = live.token("reader")
     caplog.set_level(logging.DEBUG)
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         stream = await _open(client, stack, f"{API}/events/stream", params={"token": reader})
         await stream.ready()
         async with client.stream("GET", f"{API}/events/stream", params={"token": "bad"}) as r:
@@ -525,7 +536,7 @@ async def test_stream_emits_visible_ready_and_heartbeat_events_without_id(live, 
     with live.Session() as s:
         first_id = s.scalar(select(Event.id).order_by(Event.id).limit(1))
 
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         stream = await _open(
             client,
             stack,
@@ -557,7 +568,7 @@ async def test_legacy_stream_without_controls_emits_comments_so_older_clients_on
     reader = live.token("my-agent")
     live.ping(1)
 
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         resp = await stack.enter_async_context(
             client.stream("GET", f"{API}/events/stream", headers=_bearer(reader))
         )
@@ -604,7 +615,7 @@ async def test_legacy_stream_without_controls_emits_comments_so_older_clients_on
 async def test_stream_reads_durable_sqlite_log_on_wake_and_out_of_band_commit(live, monkeypatch):
     monkeypatch.setattr(events_api, "PING_SECONDS", 0.1)
     reader = live.token("my-agent")
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         stream = await _open(client, stack, f"{API}/events/stream", headers=_bearer(reader))
         await stream.ready()
 
@@ -650,7 +661,7 @@ async def test_stream_resets_cleanly_on_stale_cursor_or_restored_db_generation(
     bkp_con.close()
     src_con.close()
 
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         # 1. Stale cursor not present in `events` -> ready(reset=True), no bogus replay.
         stale = await _open(
             client,

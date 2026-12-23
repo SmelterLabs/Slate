@@ -37,7 +37,7 @@ async function workBoard(page: Page, query = '') {
 }
 
 test('Everything lands on "This week": Overdue, Today, named days, Future, No due date, Done', async ({ page }) => {
-  await signedIn(page);
+  await signedIn(page, '/#/everything');
   expect(await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone)).toBe(WORKSPACE_TIMEZONE);
   const me = await api<{ timezone: string }>('GET', '/me');
   expect(me.timezone).toBe(WORKSPACE_TIMEZONE);
@@ -200,7 +200,7 @@ test('bulk: select two cards and reschedule them to tomorrow in one go', async (
   await expect(bar).toContainText('2 selected');
   const tomorrow = addDays(today(), 1);
   await bar.getByRole('button', { name: 'Set due date' }).click();
-  await bar.getByRole('button', { name: 'Tomorrow' }).click();
+  await page.getByRole('button', { name: 'Tomorrow', exact: true }).click();
   await expect(column(page, tomorrow)).toContainText('Bulk one');
   await expect(column(page, tomorrow)).toContainText('Bulk two');
   const { bulkIds } = seed();
@@ -232,7 +232,7 @@ test('bulk: status kind across two lists is one call and lands each in its own D
   }
   const bar = page.getByRole('region', { name: 'Bulk edit' });
   await bar.getByRole('button', { name: 'Set status' }).click();
-  await bar.getByRole('menuitem', { name: 'Done' }).click();
+  await page.getByRole('menuitem', { name: 'Done', exact: true }).click();
   await expect(column(page, 'done')).toContainText('Kind one');
   await expect(column(page, 'done')).toContainText('Kind two');
   expect(calls).toHaveLength(1);

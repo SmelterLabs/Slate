@@ -53,7 +53,10 @@ test('paste a screenshot into chat: it sends with the message and opens in the v
   const sent = view.locator('.chat-main .chat-msg', { hasText: 'Look at this error' });
   await expect(sent.locator('.chat-file-image img')).toBeVisible();
 
-  const [msg] = await api<Msg[]>('GET', `/channels/list:${listId}/messages`);
+  // The message shows at once and is saved a moment later.
+  const messages = () => api<Msg[]>('GET', `/channels/list:${listId}/messages`);
+  await expect.poll(async () => (await messages()).length).toBe(1);
+  const [msg] = await messages();
   expect(msg.files).toHaveLength(1);
   expect(msg.files[0].content_type).toBe('image/png');
   expect(msg.files[0].filename).toMatch(/^Screenshot \d{4}-\d\d-\d\d \d\d\.\d\d\.\d\d\.png$/);
