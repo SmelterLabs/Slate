@@ -172,8 +172,10 @@ direct reads. Work offers, queue counts and the daily digest omit them.
   `blocked`/`review` badge never holds a card against an open Ask for the caller and a `failed`
   badge holds nothing; `reports._check_claim` applies the same rule at the take).
   An open Ask for the caller overrides the `review` badge and `waiting_on` someone else, as Run
-  now does, and is the only way a done or cancelled card is eligible. A new Ask after a failed
-  finish can wake that agent before its scheduled retry.
+  now does, and is the only way a done or cancelled card is eligible. It is also the only way a
+  Parked, reference-list or blocked card is eligible, and it passes a future `start_at`: those
+  hold back work, not an answer. Answering leaves the parking, start date and links as they are.
+  A new Ask after a failed finish can wake that agent before its scheduled retry.
   Order: own before pool, priority, due (nulls last), position, created. **Every NOT branch tests
   for NULL first**: `NOT (lease.account_id = me)` is NULL for an item without a lease and would drop
   the row.
@@ -311,8 +313,9 @@ Slate stays the doorbell: it never launches an agent.
   failures, note, notify}`) in the same change; `notify` is the card's
   person assignees and watchers, else the workspace owners, told as inbox and push reason
   `failed` ("<Agent> could not run: <title>"), once. From that failure on the card is retried
-  every `work.SLOW_RETRY` (one hour) while it stays open and unparked, so a card that failed
-  through a long outage runs again when the outage ends; later failures tell nobody. Run now
+  every `work.SLOW_RETRY` (one hour) while it stays open, so a card that failed
+  through a long outage runs again when the outage ends; later failures tell nobody. A Parked or
+  reference-list card is retried only while an Ask for that agent is open on it. Run now
   starts the count over.
 - **Stale badges** (`due.clear_stale_badges`, on the due tick): a `working` badge with no lease
   and no report for `work.STALE_AFTER` (30 minutes) is cleared, an `idle` report by `slate`

@@ -362,7 +362,6 @@ def retry_failed_runs(session: Session, *, now: datetime) -> int:
             or_(Item.run_requested_at.is_(None), Item.run_requested_at < Item.agent_state_at),
             Item.archived_at.is_(None),
             List.archived_at.is_(None),
-            WORK_LIST,
             Section.archived_at.is_(None),
             or_(Status.id.is_(None), Status.kind.not_in([StatusKind.done, StatusKind.cancelled])),
         )
@@ -385,10 +384,8 @@ def retry_failed_runs(session: Session, *, now: datetime) -> int:
         nudge = nudge_fields(session, [agent])
         with apply_change(session, actor) as cx:
             session.refresh(item)
-            if item.parked_until is not None or not on_work_list(session, item.id):
-                continue
             fresh_info = retry_info(session, [item]).get(item.id)
-            if fresh_info is None or fresh_info["retries_paused"]:
+            if fresh_info is None or fresh_info["next_retry_at"] is None:
                 continue
             before = item.run_requested_at
             item.run_requested_at = now
