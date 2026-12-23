@@ -267,6 +267,18 @@ def test_stream_ready_refills_all_slots(client, make_account, tmp_path, monkeypa
     assert dispatched == [None, None, None]
 
 
+def test_a_quiet_stream_still_moves_the_saved_cursor(client, make_account, tmp_path, monkeypatch):
+    """Nothing concerned this agent, but it is caught up: the next start must not replay it all."""
+    _, h = make_account("agent")
+    runner = _runner(client, h, tmp_path)
+    monkeypatch.setattr(runner, "dispatch", lambda key: None)
+    for event, cursor in (("ready", "Aaaaaaaaaaaa"), ("heartbeat", "Baaaaaaaaaaa")):
+        runner.on_message({"event": event, "data": {"cursor": cursor, "generation": "g"}})
+        assert _runner(client, h, tmp_path).cursor() == cursor
+    runner.on_message({"event": "ready", "data": {}})  # an older server names no cursor
+    assert runner.cursor() == "Baaaaaaaaaaa"
+
+
 def test_restart_with_unstarted_take_cannot_claim_drained(
     client, alex, todo, make_account, tmp_path
 ):
