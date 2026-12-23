@@ -24,7 +24,7 @@ export interface RefResolvers {
 const ID = '([0-9A-Za-z]{12})';
 const DOC_TOKEN = new RegExp(`\\[\\[doc:${ID}\\]\\]`, 'g');
 const LIST_TOKEN = new RegExp(`\\[\\[list:${ID}\\]\\]`, 'g');
-const CHAT_TOKEN = /\[\[chat:([A-Za-z0-9:_-]+)(?:\?thread=([0-9A-Za-z]+))?\]\]/g;
+export const CHAT_TOKEN = /\[\[chat:([A-Za-z0-9:_-]+)(?:\?thread=([0-9A-Za-z]+))?\]\]/g;
 
 function docRef(id: string, refs?: RefResolvers): string {
   const d = refs?.doc?.(id);

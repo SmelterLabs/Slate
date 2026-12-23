@@ -170,8 +170,10 @@ export function workspaceFormatter(locale: string | undefined, options: Intl.Dat
   };
 }
 
+/** The calendar date of an instant in a zone, as YYYY-MM-DD: en-CA's own order, with the year
+ * padded, since a year before 1000 comes out shorter and would neither parse nor sort. */
 export function workspaceDate(at: Date, zone = workspaceTimezone()): string {
-  return dateFormatter('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }, zone).format(at);
+  return dateFormatter('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }, zone).format(at).padStart(10, '0');
 }
 
 const FALLBACK_TIMEZONES = [

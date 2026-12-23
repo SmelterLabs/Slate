@@ -5,10 +5,10 @@
 // Speed: `runView` makes one pass to filter, one sort, one pass to group. With ~3,000 items that
 // is a few milliseconds; components call it once per scope inside a $derived, never per card.
 
-import { addDays, weekday } from './when';
+import { addDays, longDay, weekday } from './when';
 import { workspaceDay } from './quickadd';
 import { priorityLong } from './priority';
-import { dateFormatter, defaultDueTime, parseHHMM, workspaceFormatter, workspaceTimezone } from './timezone';
+import { defaultDueTime, parseHHMM, workspaceFormatter, workspaceTimezone } from './timezone';
 import type {
   Account,
   Item,
@@ -272,12 +272,28 @@ export function defaultConfig(scope: Scope): ViewConfig {
   return c;
 }
 
+const isPlain = (v: unknown) => v === null || ['string', 'number', 'boolean'].includes(typeof v);
+
+/** Stored rules as the board can read them. A view shared by anyone holds any JSON as a rule's
+ * value; what is not plain text, a number, true or false, or a list of those is taken out, which
+ * leaves the rule unfinished (it filters nothing). */
+function readableRules(rules: FilterGroup['rules']): FilterGroup['rules'] {
+  return rules
+    .filter((r) => !!r && typeof r === 'object')
+    .map((r) => {
+      if (isGroup(r)) return { ...r, rules: readableRules(r.rules) };
+      if (Array.isArray(r.value)) return { ...r, value: r.value.filter(isPlain) };
+      return r.value === undefined || isPlain(r.value) ? r : { ...r, value: null };
+    });
+}
+
 /** Fill in whatever a stored config leaves out, so old or agent-made views always render. */
 export function normalizeConfig(raw: Partial<ViewConfig> | null | undefined, scope: Scope): ViewConfig {
   const c = withKnownLayout({ ...baseConfig(), ...(raw ?? {}) } as ViewConfig);
   if (c.group_by === 'status' && scope.kind !== 'list') c.group_by = 'status_kind';
   if (!Array.isArray(c.sort)) c.sort = [];
   if (!c.filter || !Array.isArray(c.filter.rules)) c.filter = { op: 'and', rules: [] };
+  c.filter = { ...c.filter, rules: readableRules(c.filter.rules) };
   if (!Array.isArray(c.card_fields)) c.card_fields = [...DEFAULT_CARD_FIELDS];
   if (typeof c.title_lines !== 'number') c.title_lines = 2;
   if (typeof raw?.collapse_empty !== 'boolean') c.collapse_empty = scope.kind !== 'list';
@@ -351,13 +367,7 @@ export function onDay(ymd: string, keepTimeOf: string | null): string {
 
 /** "Sat Oct 24" (or the browser locale's equivalent) for a YYYY-MM-DD. */
 export function dayTitle(ymd: string): string {
-  return dateFormatter(
-    undefined,
-    { weekday: 'short', month: 'short', day: 'numeric' },
-    'UTC',
-  )
-    .format(new Date(`${ymd}T12:00:00Z`))
-    .replace(',', '');
+  return longDay(ymd).replace(',', '');
 }
 
 // --- visibility, filter, sort -------------------------------------------------------------------

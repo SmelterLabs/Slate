@@ -29,6 +29,12 @@
 .plain {
   text-align: left;
 }
+/* Letters and brackets drawn as they come, not shaped by their neighbours: over a long run without
+ * a space (lib/mdcore.ts UNBROKEN) that shaping holds the tab for seconds. A box may hold any. */
+.unbroken,
+textarea {
+  font-variant-ligatures: no-contextual;
+}
 .count {
   color: var(--muted);
   font-size: 0.8rem;

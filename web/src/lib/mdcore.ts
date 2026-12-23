@@ -87,6 +87,31 @@ function count(s: string, ch: string): number {
   return s.split(ch).length - 1;
 }
 
+const URL_END = /[)\s\u0000]/g;
+
+/** `s` with every `[label](url)` replaced by `fn`; `open` matches from its start to the `(`. Where
+ * a URL ends is looked up once and kept for the openings before it, so text full of openings that
+ * never close is read once, not once per opening. */
+function replaceLinks(s: string, open: RegExp, fn: (whole: string, label: string, url: string) => string): string {
+  let out = '';
+  let copied = 0;
+  let end = -1;
+  for (let m = open.exec(s); m; m = open.exec(s)) {
+    const from = open.lastIndex;
+    if (end < from) {
+      URL_END.lastIndex = from;
+      end = URL_END.exec(s)?.index ?? s.length;
+    }
+    if (end > from && s[end] === ')') {
+      out += s.slice(copied, m.index) + fn(s.slice(m.index, end + 1), m[1], s.slice(from, end));
+      copied = open.lastIndex = end + 1;
+    } else {
+      open.lastIndex = m.index + 1;
+    }
+  }
+  return out + s.slice(copied);
+}
+
 const EXTERNAL = ' target="_blank" rel="noopener noreferrer"';
 
 /** One line of Markdown to safe inline HTML. */
@@ -105,18 +130,17 @@ export function renderInline(src: string, hooks: InlineHooks = {}): string {
   if (hooks.tokens) out = hooks.tokens(out, keep);
   if (hooks.image) {
     const image = hooks.image;
-    out = out.replace(/!\[([^\]\u0000]{0,500})\]\(([^)\s\u0000]+)\)/g, (_, alt: string, url: string) => {
+    out = replaceLinks(out, /!\[([^\]\u0000]{0,500})\]\(/g, (_, alt, url) => {
       const img = image(alt, url);
       return img === null ? alt : keep(img);
     });
   }
-  out = out
-    .replace(/\[([^\]]{1,500})\]\(([^)\s\u0000]+)\)/g, (whole, text: string, raw: string) => {
-      // `raw` is already escaped, so it is safe inside a quoted attribute as it stands.
-      const ok = safeUrl(raw, hooks);
-      if (!ok) return whole;
-      return keep(`<a href="${ok.url}"${ok.external ? EXTERNAL : ''}>${text}</a>`);
-    })
+  out = replaceLinks(out, /\[([^\]]{1,500})\]\(/g, (whole, text, raw) => {
+    // `raw` is already escaped, so it is safe inside a quoted attribute as it stands.
+    const ok = safeUrl(raw, hooks);
+    if (!ok) return whole;
+    return keep(`<a href="${ok.url}"${ok.external ? EXTERNAL : ''}>${text}</a>`);
+  })
     // Anything that looks like a web address is a link, wherever it was typed. It never runs
     // into a placeholder, so it cannot swallow markup built above.
     .replace(/(^|[^\w/])(https?:\/\/[^\s<\u0000]+)/g, (whole, pre: string, raw: string) => {
@@ -132,8 +156,14 @@ export function renderInline(src: string, hooks: InlineHooks = {}): string {
   for (let i = 0; i < 4 && out.includes('\u0000'); i++) {
     out = out.replace(/\u0000(\d+)\u0000/g, (_, n) => stash[Number(n)]);
   }
-  return out.replace(/\u0000/g, '');
+  out = out.replace(/\u0000/g, '');
+  return UNBROKEN.test(src) ? `<span class="unbroken">${out}</span>` : out;
 }
+
+/** A run without a space that no word is as long as. The board's font picks the shape of a bracket
+ * or a dash from what stands around it, and in such a run a browser takes seconds over it, longer
+ * than anything here; `.unbroken` (app.css) draws the shapes as they come. */
+const UNBROKEN = /[^ \t\n]{500}/;
 
 export type Block =
   | { kind: 'html'; html: string; line: number; src?: string }
@@ -169,20 +199,27 @@ export function cells(line: string): string[] {
   return t.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
 }
 
+/** A table wider than this stays text: a browser lays a table out by columns times rows. */
+const TABLE_COLUMNS = 100;
+/** Cells added in one body to fill short rows up to their header; past it a short row stays short. */
+const FILLER_CELLS = 10_000;
+
 const FENCE = /^\s*```/;
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
 /** `[level, text]` of a heading line, closing `#`s and spaces taken off the text in code
  * (`(.*?)\s*#*\s*$` took seconds on one long line). */
 export function heading(line: string): [number, string] | null {
-  const m = /^(#{1,6})\s+(.*)$/.exec(line);
+  const m = /^(#{1,6})\s+(.*)$/s.exec(line);
   if (!m) return null;
   const text = m[2].trimEnd();
   let end = text.length;
   while (end > 0 && text[end - 1] === '#') end--;
   return [m[1].length, text.slice(0, end).trimEnd()];
 }
-const BULLET = /^(\s*)[-*+]\s+(?:\[( |x|X)\](?:\s+|$))?(.*)$/;
-const NUMBERED = /^(\s*)(\d+)[.)]\s+(.*)$/;
+// The `s` flag lets `.` match U+2028 and U+2029, which a line may hold: without it the line cannot
+// match and every split of its spaces is tried.
+const BULLET = /^(\s*)[-*+]\s+(?:\[( |x|X)\](?:\s+|$))?(.*)$/s;
+const NUMBERED = /^(\s*)(\d+)[.)]\s+(.*)$/s;
 
 interface ListFrame {
   type: 'ul' | 'ol';
@@ -199,6 +236,7 @@ export function renderBlocks(src: string, hooks: BlockHooks): Block[] {
   let start = 0;
   let para: string[] = [];
   const lists: ListFrame[] = [];
+  let filler = FILLER_CELLS;
 
   const flushPara = () => {
     if (para.length) html.push(`<p>${para.map(inline).join('<br>')}</p>`);
@@ -255,9 +293,9 @@ export function renderBlocks(src: string, hooks: BlockHooks): Block[] {
       html.push(hooks.heading(title[0], title[1], i));
       continue;
     }
-    if (line.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+    const head = line.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1]) ? cells(line) : [];
+    if (head.length && head.length <= TABLE_COLUMNS) {
       begin(i);
-      const head = cells(line);
       const align = cells(lines[i + 1]).map((c) =>
         c.startsWith(':') && c.endsWith(':') ? 'center' : c.endsWith(':') ? 'right' : '',
       );
@@ -267,8 +305,9 @@ export function renderBlocks(src: string, hooks: BlockHooks): Block[] {
       const rows: string[] = [];
       i += 2;
       for (; i < lines.length && lines[i].includes('|') && lines[i].trim(); i++) {
-        const row = cells(lines[i]);
-        rows.push(`<tr>${head.map((_, k) => cell('td', k, row[k] ?? '')).join('')}</tr>`);
+        const row = cells(lines[i]).slice(0, head.length);
+        while (row.length < head.length && filler-- > 0) row.push('');
+        rows.push(`<tr>${row.map((c, k) => cell('td', k, c)).join('')}</tr>`);
       }
       i--;
       html.push(`<div class="md-table-wrap"><table><thead><tr>${th}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`);

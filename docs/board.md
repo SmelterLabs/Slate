@@ -1,6 +1,6 @@
 # The board
 
-The Svelte 5 single-page app under `web/`, served by FastAPI at `/` from `SLATE_STATIC_DIR` (the Dockerfile's `web` stage builds `web/dist` and copies it to `src/slate/static`). Vite + Svelte 5 (runes) + TypeScript; no SvelteKit, no UI framework, no router. The runtime packages are `exceljs` and `mammoth`, which `lib/office.ts` imports on first use to preview Office files, and `@fontsource-variable/inter`, the font the Quiet glass style bundles (`docs/design-system.md`); everything else in `package.json` is a dev dependency, drag and drop is native HTML5, and markdown goes through the board's own renderer. The one `overrides` entry raises `uuid` under exceljs to a patched major; the browser loads exceljs's prebuilt bundle, so the override changes only the Node-side install that unit tests and `npm audit` see. Plain CSS with custom properties: the tokens are in `src/design.css`, the shell and features in `src/app.css`, the board in `src/board.css`. The theme is the account's (`prefs.theme`); with none picked it follows `prefers-color-scheme`, dark otherwise.
+The Svelte 5 single-page app under `web/`, served by FastAPI at `/` from `SLATE_STATIC_DIR` (the Dockerfile's `web` stage builds `web/dist` and copies it to `src/slate/static`). Vite + Svelte 5 (runes) + TypeScript; no SvelteKit, no UI framework, no router. The runtime packages are `exceljs` and `mammoth`, which the Office preview's worker (`lib/officeparse.ts`) imports on first use, and `@fontsource-variable/inter`, the font the Quiet glass style bundles (`docs/design-system.md`); everything else in `package.json` is a dev dependency, drag and drop is native HTML5, and markdown goes through the board's own renderer. The one `overrides` entry raises `uuid` under exceljs to a patched major; the browser loads exceljs's prebuilt bundle, so the override changes only the Node-side install that unit tests and `npm audit` see. Plain CSS with custom properties: the tokens are in `src/design.css`, the shell and features in `src/app.css`, the board in `src/board.css`. The theme is the account's (`prefs.theme`); with none picked it follows `prefers-color-scheme`, dark otherwise.
 
 ## Layout
 
@@ -149,6 +149,11 @@ Status and tag colours end up in CSS, so the server accepts only a hex colour (`
 paths; anything else is a 400). The board checks again wherever it builds a `style` value
 (`safeColor` in `lib/mdcore.ts`, through `statusColor` in `lib/activity.ts`): a stored value from
 before the check is ignored and the status kind's theme colour shows instead.
+
+Markdown anyone posts is drawn for everyone who opens it, so `lib/mdcore.ts` renders in time that
+grows with the text: no pattern rescans the line from each opening, a table over 100 columns stays
+text, and at most 10,000 cells per body are added to fill short rows up to their header.
+`lib/slowtext.test.ts` holds the crafted inputs; a new pattern gets one there.
 
 ## A card an agent is working on
 

@@ -4,7 +4,7 @@
   // line numbers. Used full-screen by the task viewer (MediaViewer) and in place by Docs &
   // Files (FileView). Light on any background, like paper; scrolls inside itself.
   import { fileSize } from '../../lib/activity';
-  import { parseTable } from '../../lib/docs';
+  import { tablePreview, textPreview } from '../../lib/docs';
   import { columnLetter, OFFICE_LIMIT, readWorkbook, renderDocx, TooLargeToPreview, type Sheet } from '../../lib/office';
   import Icon from '../Icon.svelte';
 
@@ -25,8 +25,10 @@
 
   const TEXT_LIMIT = 2 * 1024 * 1024;
   let html = $state<string | null>(null);
-  let sheets = $state<Sheet[] | null>(null);
+  let sheets = $state.raw<Sheet[] | null>(null);
   let sheetAt = $state(0);
+  /** How many parts of the sheet are on the page (CELLS_AT_ONCE). */
+  let parts = $state(1);
   let text = $state<string | null>(null);
   let failed = $state<string | null>(null);
   const tooBig = $derived(kind === 'docx' || kind === 'xlsx' ? size > OFFICE_LIMIT : size > TEXT_LIMIT);
@@ -37,32 +39,42 @@
     const k = kind;
     html = sheets = text = failed = null;
     sheetAt = 0;
+    parts = 1;
     if (tooBig) return;
-    let live = true;
+    const closed = new AbortController();
+    const live = () => !closed.signal.aborted;
     const fail = (e: unknown) => {
-      if (!live) return;
+      if (!live()) return;
       console.warn(`preview of ${filename} failed`, e);
       failed = e instanceof TooLargeToPreview ? 'too large to show here' : 'This file could not be read.';
     };
     if (k === 'docx') {
-      renderDocx(b).then((r) => {
-        if (!live) return;
+      renderDocx(b, closed.signal).then((r) => {
+        if (!live()) return;
         if (r.warnings.length) console.info(`${filename}: ${r.warnings.length} parts not shown (${r.warnings[0]})`);
         html = r.html;
       }, fail);
     } else if (k === 'xlsx') {
-      readWorkbook(b).then((s) => live && (sheets = s), fail);
+      readWorkbook(b, closed.signal).then((s) => live() && (sheets = s), fail);
     } else {
-      b.text().then((t) => live && (text = t), fail);
+      b.text().then((t) => live() && (text = t), fail);
     }
-    return () => {
-      live = false;
-    };
+    return () => closed.abort();
   });
 
-  const rows = $derived(kind === 'table' && text !== null ? parseTable(text) : []);
-  const lines = $derived(kind === 'text' && text !== null ? text.split('\n') : []);
+  const table = $derived(tablePreview(kind === 'table' ? (text ?? '') : ''));
+  const plain = $derived(textPreview(kind === 'text' ? (text ?? '') : ''));
   const sheet = $derived(sheets?.[sheetAt] ?? null);
+
+  // A full sheet is 400,000 cells, which take the page seconds to draw. An ordinary one is on the
+  // page whole; a bigger one gets its next rows when the reader scrolls to the end of the last.
+  const CELLS_AT_ONCE = 40_000;
+  const rowsDrawn = $derived(sheet ? parts * Math.ceil(CELLS_AT_ONCE / sheet.widths.length) : 0);
+  function nextRows(end: HTMLElement) {
+    const seen = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && parts++);
+    seen.observe(end);
+    return () => seen.disconnect();
+  }
 </script>
 
 <div class="docprev" data-kind={kind} data-state={failed ? 'failed' : tooBig ? 'too-big' : loading ? 'loading' : 'ready'}>
@@ -86,8 +98,8 @@
   {:else if kind === 'xlsx' && sheets}
     {#if sheets.length > 1}
       <div class="docprev-tabs" role="tablist" aria-label="Sheets">
-        {#each sheets as s, i (s.name)}
-          <button role="tab" aria-selected={i === sheetAt} class:active={i === sheetAt} onclick={() => (sheetAt = i)}>{s.name}</button>
+        {#each sheets as s, i (i)}
+          <button role="tab" aria-selected={i === sheetAt} class:active={i === sheetAt} onclick={() => ((sheetAt = i), (parts = 1))}>{s.name}</button>
         {/each}
       </div>
     {/if}
@@ -105,7 +117,7 @@
             </tr>
           </thead>
           <tbody>
-            {#each sheet.rows as row, r (r)}
+            {#each sheet.rows.slice(0, rowsDrawn) as row, r (r)}
               <tr>
                 <th scope="row">{r + 1}</th>
                 {#each row as cell, c (c)}
@@ -113,6 +125,10 @@
                 {/each}
               </tr>
             {/each}
+            {#if rowsDrawn < sheet.rows.length}
+              <!-- As wide as the sheet, so it is reached however far the reader scrolled sideways. -->
+              <tr><td class="muted" colspan={sheet.widths.length + 1} {@attach nextRows}>More rows appear as you scroll.</td></tr>
+            {/if}
           </tbody>
         </table>
         {#if sheet.truncated}<p class="muted small docprev-more">{sheet.truncated.toLocaleString()} more rows; download the file to see them all.</p>{/if}
@@ -123,7 +139,7 @@
     <div class="docprev-sheet">
       <table class="docprev-grid">
         <tbody>
-          {#each rows as row, r (r)}
+          {#each table.rows as row, r (r)}
             <tr>
               <th scope="row">{r + 1}</th>
               {#each row as cell, c (c)}
@@ -133,11 +149,12 @@
           {/each}
         </tbody>
       </table>
-      {#if rows.length >= 500}<p class="muted small docprev-more">Showing the first 500 rows.</p>{/if}
+      {#if table.note}<p class="muted small docprev-more">{table.note}</p>{/if}
     </div>
   {:else}
-    <pre class="docprev-text">{#each lines as line, n (n)}<span class="docprev-line"><span class="docprev-ln">{n + 1}</span>{line}
+    <pre class="docprev-text">{#each plain.lines as line, n (n)}<span class="docprev-line"><span class="docprev-ln">{n + 1}</span>{line}
 </span>{/each}</pre>
+    {#if plain.note}<p class="muted small docprev-more">{plain.note}</p>{/if}
   {/if}
 </div>
 

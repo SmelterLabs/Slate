@@ -16,5 +16,13 @@ export default defineConfig({
     },
   },
   build: { outDir: 'dist', emptyOutDir: true },
-  test: { include: ['src/**/*.test.ts'], environment: 'node', setupFiles: ['src/test-setup.ts'] },
+  // The Office preview's worker loads mammoth or exceljs when it needs it; only ES workers can.
+  worker: { format: 'es' },
+  test: {
+    include: ['src/**/*.test.ts'],
+    environment: 'node',
+    setupFiles: ['src/test-setup.ts'],
+    // The build the board ships: mammoth's Node build does not read an ArrayBuffer.
+    alias: { mammoth: 'mammoth/mammoth.browser.js' },
+  },
 });

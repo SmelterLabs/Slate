@@ -35,6 +35,22 @@ describe('splitWhen / joinWhen', () => {
   });
 });
 
+describe('dates at the edge of the calendar', () => {
+  it('a year before 1000 keeps four digits', () => {
+    expect(splitWhen('0500-06-01T18:00:00Z').date).toBe('0500-06-01');
+    expect(longDay(splitWhen('0500-06-01T18:00:00Z').date)).toMatch(/Jun 1/);
+    expect(quickPicks(new Date('2026-10-28T15:00:00Z'), '0500-06-01T18:00:00Z')[3].date).toBe('0500-06-08');
+  });
+
+  it('a day past either end stops at the last one, and what is not a date has no label', () => {
+    expect(addDays('2026-10-28', 9e15)).toBe('9999-12-31');
+    expect(addDays('2026-10-28', -Infinity)).toBe('0001-01-01');
+    expect(addDays('2026-10-28', -28)).toBe('2026-09-30');
+    expect(addDays('soon', 1)).toBe('soon');
+    expect(longDay('soon')).toBe('');
+  });
+});
+
 describe('quickPicks', () => {
   // Wednesday Oct 28 2026, 10:00 Chicago.
   const now = new Date('2026-10-28T15:00:00Z');

@@ -4,6 +4,7 @@
 // never leak to viewers without access.
 import { chatHref, isAgentChat, type Channel } from './chat';
 import type { DocSummary } from './docs';
+import { CHAT_TOKEN } from './markdown';
 import type { Item } from './types';
 
 export interface TaskSourceLink {
@@ -25,9 +26,9 @@ export interface TaskSourceContext {
 }
 
 const DOC_TOKEN_RE = /\[\[doc:([0-9A-Za-z]{12})\]\]/g;
-const CHAT_TOKEN_RE = /\[\[chat:([^\]?]+)(?:\?thread=([0-9A-Za-z]+))?\]\]/g;
 const CHAT_HASH_RE = /#\/chat\/([A-Za-z0-9:_-]+)(?:\?thread=([0-9A-Za-z]+))?/g;
-const FROM_CHAT_RE = /From #([^\n]+?) chat, posted by /;
+/** The name is bounded so text full of `From #` is read once; a list or section name is shorter. */
+const FROM_CHAT_RE = /From #([^\n]{1,200}?) chat, posted by /;
 
 function docHref(id: string, quote?: string | null): string {
   const q = quote?.trim();
@@ -97,7 +98,7 @@ export function extractTaskSources(
     addDoc(m[1]);
   }
   let foundChat = out.some((l) => l.kind === 'chat');
-  for (const m of body.matchAll(CHAT_TOKEN_RE)) {
+  for (const m of body.matchAll(CHAT_TOKEN)) {
     const before = out.length;
     addChat(m[1], m[2] ?? null);
     if (out.length > before) foundChat = true;

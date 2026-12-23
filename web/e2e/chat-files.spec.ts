@@ -100,8 +100,10 @@ test('a picked file goes with no text; a removed one is not sent', async ({ page
   await send.click();
   await expect(view.locator('.chat-main .chat-msg').getByRole('button', { name: 'Open floor-plan.pdf' })).toBeVisible();
 
-  const msgs = await api<Msg[]>('GET', `/channels/list:${listId}/messages`);
-  expect(msgs).toHaveLength(1);
+  // The message shows before the server has it.
+  const sent = () => api<Msg[]>('GET', `/channels/list:${listId}/messages`);
+  await expect.poll(async () => (await sent()).length).toBe(1);
+  const msgs = await sent();
   expect(msgs[0].body_md).toBe('');
   expect(msgs[0].files.map((f) => f.filename)).toEqual(['floor-plan.pdf']);
 });
