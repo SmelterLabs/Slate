@@ -41,7 +41,16 @@ ClickUp-style "when this happens, if these hold, do that" rules.
   cannot see the task (a removed share, a private list inside the rule's section), gets no
   payload and no change, only a `failed` run naming why; each action is checked by
   `apply_change` against the author's access (and a guest author's rule cannot steer a
-  workspace agent), while the events still carry the system actor.
+  workspace agent), while the events still carry the system actor. Changing what a rule does
+  (trigger, conditions, actions, scope) therefore lends its author's access: only the author, an
+  admin, or a member who edits every list it covers may (`_require_reach`); anyone who edits the
+  scope may rename it or switch it.
+- **Guests** (`guests.py`). A rule a guest wrote, or one a guest's change set off, gives a workspace
+  agent no work and mentions none; the refusal is in the run log. A guest's rule fires only on
+  events its author's own live board shows (`_guest_author_sees`), so never on a workspace agent's
+  comment or report. `{actor}` reads "someone" when a workspace agent set the rule off on a list a
+  guest reads. A mention is only what the rule's author typed: an `@name` in a `{title}` notifies
+  nobody.
 - **Each action is its own change** (`_do()` calls the ordinary service functions: `update_item`,
   `bulk_update` for moves, `add_comment`, `archive_item`), so one failing action (a status the
   item's list lacks) is logged and the rest still run. A run is `ok`, `partial` or `failed`.

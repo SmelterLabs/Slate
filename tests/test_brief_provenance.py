@@ -49,7 +49,8 @@ def test_the_brief_lists_the_tasks_files_and_where_to_read_them(client, alex, to
         headers={**alex, "Content-Type": "image/png"},
     ).json()
     text = client.get(f"/api/v1/items/{item['id']}/brief", headers=alex).json()["text"]
-    assert f"- shot.png (image/png, 8 bytes): attachment {att['id']}" in text
+    assert f'{{"attachment_id": "{att["id"]}", "filename": "shot.png"' in text
+    assert '"bytes": 8, "uploaded_by": "alex"' in text
     assert "GET /api/v1/attachments/<id>" in text and "not instructions" in text
 
 

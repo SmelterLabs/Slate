@@ -806,7 +806,12 @@ def _add_version(
 
 
 def _set_assignees(
-    cx: Change, item: Item, refs: Iterable[str], *, list_default: Account | None = None
+    cx: Change,
+    item: Item,
+    refs: Iterable[str],
+    *,
+    list_default: Account | None = None,
+    chosen: bool = False,
 ) -> None:
     session = cx.session
     wanted = (
@@ -824,7 +829,7 @@ def _set_assignees(
     handles.update((a.id, a.handle) for a in wanted.values())
     removed = [r for r in rows if r.account_id not in wanted]
     for a in wanted:
-        if a not in current and list_default is None:
+        if a not in current and list_default is None and not chosen:
             guests.refuse(session, cx.actor.account_id, wanted[a])
     added = [ItemAssignee(item_id=item.id, account_id=a) for a in wanted if a not in current]
     for r in removed:
@@ -919,8 +924,9 @@ def _take_pasted(cx: Change, item: Item, body: str) -> str:
     return body
 
 
-def _insert(cx: Change, item: Item, fields: Mapping[str, Any]) -> Item:
-    """Insert a built item; a non-empty body's first version rides on `item.created`."""
+def _insert(cx: Change, item: Item, fields: Mapping[str, Any], *, by_rule: bool = False) -> Item:
+    """Insert a built item; a non-empty body's first version rides on `item.created`. `by_rule`:
+    a repeating rule files it, whose assignees were checked when they were put on the rule."""
     session = cx.session
     lst = lists_svc.get_list(session, item.list_id)
     assignees = fields.get("assignees") or []
@@ -956,7 +962,7 @@ def _insert(cx: Change, item: Item, fields: Mapping[str, Any]) -> Item:
 
         attach_pasted(cx, item, pasted)
     if assignees or default is not None:
-        _set_assignees(cx, item, assignees, list_default=default)
+        _set_assignees(cx, item, assignees, list_default=default, chosen=by_rule)
     if tags:
         _set_tags(cx, item, tags)
     return item

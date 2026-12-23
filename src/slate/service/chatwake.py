@@ -23,11 +23,14 @@ def _chat_can_post(session: Session, agent: Account, channel: str) -> bool:
     return a.channel_level(channel) >= access.COMMENT
 
 
-def _chat_reaches(poster: Account, agent: Account, msg: Message) -> bool:
+def _chat_reaches(session: Session, poster: Account, agent: Account, msg: Message) -> bool:
     """A project's guests talk with the project's own agent, never a workspace agent (a guest's
-    `@my-agent` wakes nothing); a members-only message never wakes a guest agent, which could not
-    read it."""
-    if poster.role == Role.guest and guests.workspace_agent(agent):
+    `@my-agent` wakes nothing), and neither does a token limited to some lists: the agent would
+    answer it with everything it reads itself. A members-only message never wakes a guest agent,
+    which could not read it."""
+    caller = access.caller(session)
+    confined = caller is not None and caller.limited and not caller.general
+    if guests.workspace_agent(agent) and (poster.role == Role.guest or confined):
         return False
     return not (msg.members_only and agent.role == Role.guest)
 
@@ -68,7 +71,7 @@ def on_mentioned(
         ch.name,
         thread_key,
         can_wake=lambda poster, a: (
-            _chat_can_post(session, a, ch.key) and _chat_reaches(poster, a, msg)
+            _chat_can_post(session, a, ch.key) and _chat_reaches(session, poster, a, msg)
         ),
         make_row=lambda a, _p, now: ChatWake(
             account_id=a.id,

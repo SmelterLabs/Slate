@@ -74,6 +74,7 @@ def _expected(rule_text: str, start: date, until: datetime) -> list[datetime]:
 @example("FREQ=WEEKLY;INTERVAL=2;BYDAY=WE", date(2026, 10, 28), 0, 9, 14)
 @example("FREQ=DAILY;INTERVAL=1", date(2027, 3, 7), 0, 23, 3)  # through 2027-03-14
 @example("FREQ=WEEKLY;INTERVAL=1;BYDAY=SU", date(2027, 3, 1), 2, 2, 0)
+@example("FREQ=DAILY;INTERVAL=1", date(2026, 6, 6), 3, 0, 14)  # the last lead spans 2026-11-01
 def test_day_by_day_materialization_matches_rrulestr(
     rule_text, start, days_before, hour, lead_days
 ):
@@ -94,7 +95,7 @@ def test_day_by_day_materialization_matches_rrulestr(
             # Step by local calendar day, so the wall-clock hour is the same every tick.
             now = datetime.combine(first_now.date() + timedelta(days=day), time(hour), tzinfo=CT)
             recurrences.materialize(db, now.astimezone(UTC))
-            horizon = now.astimezone(UTC) + timedelta(days=lead_days)
+            horizon = (now + timedelta(days=lead_days)).astimezone(UTC)  # local days, not 24 h
 
         got = list(db.scalars(select(Item).where(Item.recurrence_id == rule.id)))
         occurrences = sorted(i.occurrence_at for i in got)

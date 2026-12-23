@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import secrets
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
@@ -46,7 +47,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, true
 from sqlalchemy.orm import Session
 
 from slate import __version__, crypto, dates, outbound
@@ -61,6 +62,7 @@ from slate.models import (
     Item,
     List,
     Priority,
+    Role,
     Section,
     Status,
     StatusKind,
@@ -68,7 +70,7 @@ from slate.models import (
     WebhookOutbox,
     utcnow,
 )
-from slate.service import access, cursors, reports
+from slate.service import access, cursors, guests, reports
 from slate.service import comments as comments_svc
 from slate.service import items as items_svc
 from slate.service import lists as lists_svc
@@ -657,6 +659,27 @@ def signing_secret(rule: Automation) -> str:
         raise Invalid(str(exc)) from None
 
 
+def _require_reach(session: Session, rule: Automation) -> None:
+    """A rule acts and reads as its author, so changing what it does lends the author's rights:
+    only its author, or someone who edits every list it covers and is no guest, may."""
+    caller = access.current(session)
+    if caller is None or caller.lists is None or caller.account_id == rule.created_by:
+        return
+    with access.unrestricted(session):
+        covered = session.scalars(
+            select(List.id).where(
+                List.id == rule.list_id
+                if rule.list_id
+                else (List.section_id == rule.section_id if rule.section_id else true())
+            )
+        ).all()
+    if caller.role == Role.guest or any(caller.list_level(i) < access.EDIT for i in covered):
+        raise Forbidden(
+            "this automation works with its author's access, which reaches further than yours: "
+            "only its author or an admin can change what it does"
+        )
+
+
 def update_automation(
     session: Session, actor: Actor, automation_id: str, changes: Mapping[str, Any]
 ) -> Automation:
@@ -665,6 +688,8 @@ def update_automation(
         raise Invalid(f"unknown field(s): {', '.join(sorted(unknown))}")
     _require_whole_token(session)
     rule = get_automation(session, automation_id)
+    if changes.keys() - {"name", "enabled"}:
+        _require_reach(session, rule)
     values: dict[str, Any] = {}
     if "name" in changes:
         values["name"] = _name(changes["name"])
@@ -828,13 +853,26 @@ def system_actor_for(session: Session, rule: Automation) -> Actor:
     )
 
 
+_QUIET_AT = "@\u200b"  # reads as "@" and mentions nobody
+
+
 def _fill(template: str, item: Item, view: Mapping[str, Any], actor_handle: str | None) -> str:
+    """The template's placeholders filled in. A mention is only what the rule's author wrote: a
+    title that holds one names it without notifying."""
     status = (view.get("status") or {}).get("name") or ""
     return (
-        template.replace("{title}", item.title)
+        template.replace("{title}", item.title.replace("@", _QUIET_AT))
         .replace("{actor}", f"@{actor_handle}" if actor_handle else "someone")
         .replace("{status}", status)
     )
+
+
+def _mute(session: Session, body: str, guest_id: str) -> str:
+    """`body` with the mentions a guest may not make named without notifying."""
+    said = comments_svc.mentions_in(session, body)
+    for handle in set(said) - set(guests.reachable_handles(session, guest_id, said)):
+        body = re.sub(rf"@(?={re.escape(handle)}\b)", _QUIET_AT, body, flags=re.IGNORECASE)
+    return body
 
 
 def _due_in(days: int) -> str | None:
@@ -849,10 +887,15 @@ def _do(
     action: Mapping[str, Any],
     item: Item,
     actor_handle: str | None,
+    guest_id: str | None,
 ) -> str:
-    """Run one action (one change). Returns a short note; raises ServiceError on failure."""
+    """Run one action (one change). Returns a short note; raises ServiceError on failure. With
+    `guest_id` (a guest wrote the rule or set it off) it reaches no workspace agent, as nothing a
+    guest does themselves would (service/guests.py)."""
     kind = action["type"]
     view = items_svc.views(session, [item])[0]
+    if guest_id is not None:
+        _refuse_for_guest(session, action, item)
     if kind == "set_status":
         items_svc.update_item(session, actor, item.id, {"status": action["status"]})
         return f"status {action['status']}"
@@ -886,12 +929,36 @@ def _do(
         return "due cleared" if action["in_days"] < 0 else f"due in {action['in_days']} days"
     if kind == "comment":
         body = _fill(action["body"], item, view, actor_handle)
+        if guest_id is not None:
+            body = _mute(session, body, guest_id)
         comments_svc.add_comment(session, actor, item.id, body_md=body)
         return "commented"
     if kind == "archive":
         items_svc.archive_item(session, actor, item.id)
         return "archived"
     raise Invalid(f"unknown action {kind}")
+
+
+def _refuse_for_guest(session: Session, action: Mapping[str, Any], item: Item) -> None:
+    kind = action["type"]
+    if kind == "assign":
+        with access.unrestricted(session):
+            target = session.scalar(select(Account).where(Account.handle == action["account"]))
+        if guests.workspace_agent(target):
+            raise Forbidden(
+                "a guest's change gives no work to that account; a member can assign it"
+            )
+    if kind == "set_status":
+        now = session.get(Status, item.status_id) if item.status_id else None
+        wanted = lists_svc.resolve_status(session, item.list_id, action["status"])
+        if (
+            now is not None
+            and now.kind in lists_svc.CLOSED_KINDS
+            and wanted.kind not in lists_svc.CLOSED_KINDS
+        ):
+            access.refuse_steering(session, [item.id])
+    if kind == "set_due":
+        access.refuse_steering(session, [item.id])
 
 
 _AMBIGUOUS_ERRORS = (
@@ -1055,10 +1122,14 @@ def run_rule(
     escalating to the author's rights.
     """
     actor = system_actor_for(session, rule)
-    handle = (
-        session.scalar(select(Account.handle).where(Account.id == triggered_by))
-        if triggered_by
-        else None
+    cause = session.get(Account, triggered_by) if triggered_by else None
+    # A guest who reads the card never learns that a workspace agent set the rule off.
+    named = cause is not None and not (
+        guests.workspace_agent(cause) and guests.read_here(session, item.list_id)
+    )
+    handle = cause.handle if named else None
+    guest_id = next(
+        (i for i in (triggered_by, rule.created_by) if guests.is_guest(session, i)), None
     )
     results: list[dict[str, Any]] = []
     if caller_rights:
@@ -1164,7 +1235,7 @@ def run_rule(
                             note = again.detail
                             ok_flag = again.status == "ok"
                         else:
-                            note = _do(session, actor, action, item, handle)
+                            note = _do(session, actor, action, item, handle, guest_id)
                             ok_flag = True
                             session.add(
                                 AutomationActionReceipt(
@@ -1179,7 +1250,7 @@ def run_rule(
                                 )
                             )
                     else:
-                        note = _do(session, actor, action, item, handle)
+                        note = _do(session, actor, action, item, handle, guest_id)
                         ok_flag = True
                 results.append({"action": kind, "ok": ok_flag, "detail": note})
             except ServiceError as exc:
@@ -1382,12 +1453,25 @@ def _handle(session: Session, rules: Sequence[Automation], ev: Event, send: Send
         view = items_svc.views(session, [item])[0]
         if not conditions_hold(rule.conditions_json or [], view):
             continue
+        if not _guest_author_sees(session, rule, ev):
+            continue
         run_rule(session, rule, item, event=ev, triggered_by=ev.actor_id, send=send)
         runs += 1
         session.refresh(item)
         if item.archived_at is not None:
             break
     return runs
+
+
+def _guest_author_sees(session: Session, rule: Automation, ev: Event) -> bool:
+    """A guest's rule hears what its author's own live board does: a workspace agent's plain
+    edits, never its comments or reports."""
+    author = session.get(Account, rule.created_by)
+    if author is None or author.role != Role.guest or author.disabled_at is not None:
+        return True  # `run_rule` checks the rest of an author's rights and logs a refusal
+    gate = access.EventGate(author.id)
+    gate.load(session)
+    return gate.project(session, event_payload(ev)) is not None
 
 
 def _was_in_scope(session: Session, rule: Automation, ev: Event) -> bool:

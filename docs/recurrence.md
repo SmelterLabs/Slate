@@ -75,7 +75,9 @@ assignees and the first body version behave exactly like `POST /items`) and sets
 `recurrence_id`/`occurrence_at` before insert. Events: `item.created` (+ `item.assigned`,
 `item.updated` on tags, `tag.created` as needed) and `recurrence.spawned` (`item_id` = the new item,
 `subject_id` = the rule, after = occurrence and due). The scheduler acts as the rule's `created_by`
-with source `system` and `session_ref` `recurrence:<rule id>`; `run_now` acts as its caller. Rule
+with source `system` and `session_ref` `recurrence:<rule id>`. Closing the current card or pressing
+Run now files the next one the same way (`_filer`), so the words of a rule are always its writer's;
+only the `recurrence.spawned` event names who closed or pressed. Rule
 event types:
 `recurrence.created|updated|paused|resumed|ended|spawned|skipped|rolled_forward|advanced`
 (`advanced` only when the cursor moves with no other event, e.g. stepping over an existing

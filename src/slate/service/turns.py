@@ -46,6 +46,7 @@ from slate.models import (
     DocWake,
     Event,
     Message,
+    Role,
     utcnow,
 )
 from slate.service import access, chat, guests, work
@@ -289,7 +290,7 @@ def take(
         for row in rows:
             at = getattr(row, k.place)
             name = _name(k, session, at)
-            reason = _unanswerable(k, session, own, at, name)
+            reason = _unanswerable(k, session, own, row, name)
             if reason is not None:
                 _drop(k, cx, session, row, name, reason)
                 continue
@@ -317,13 +318,26 @@ def take(
 
 
 def _unanswerable(
-    k: _Kind, session: Session, own: access.Access | None, place: str, name: str | None
+    k: _Kind, session: Session, own: access.Access | None, row: Any, name: str | None
 ) -> str | None:
-    """Why the agent can never answer a turn there, or None."""
+    """Why the agent can never answer the turn in `row`, or None."""
     if name is None:
         return "gone"
-    if own is None or k.level(session, own, place) < access.COMMENT:
+    if own is None or k.level(session, own, getattr(row, k.place)) < access.COMMENT:
         return "no_access"
+    if isinstance(row, ChatWake) and own.role == Role.guest:
+        # An edit can hide the message (or the thread it is in) after it woke the agent.
+        with access.unrestricted(session):
+            hidden = session.scalar(
+                select(Message.id)
+                .where(
+                    Message.id.in_([i for i in (row.message_id, row.thread_id) if i]),
+                    Message.members_only.is_(True),
+                )
+                .limit(1)
+            )
+        if hidden is not None:
+            return "hidden"
     return None
 
 
@@ -825,7 +839,7 @@ def _sweep(k: _Kind, session: Session, now: datetime) -> int:
             seen[row.account_id] = _own_access(session, row.account_id)
         pk = (row.account_id, getattr(row, k.place), row.thread_id)
         name = _name(k, session, pk[1])
-        reason = _unanswerable(k, session, seen[row.account_id], pk[1], name)
+        reason = _unanswerable(k, session, seen[row.account_id], row, name)
         if reason is None:
             continue
         with apply_change(session, actor) as cx:

@@ -380,6 +380,9 @@ def retry_failed_runs(session: Session, *, now: datetime) -> int:
         ):
             continue
         agent = item.agent_state_by
+        failed_by = session.get(Account, agent)
+        if failed_by is None or failed_by.kind != AccountKind.agent:
+            continue  # nobody runs a person's work again for them
         actor = actor or system_actor(session)
         nudge = nudge_fields(session, [agent])
         with apply_change(session, actor) as cx:

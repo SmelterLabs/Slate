@@ -36,7 +36,7 @@ What an *agent* may do at all, whatever its token, is the workspace deny-list in
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -76,6 +76,7 @@ from slate.models import (
     Item,
     ItemAssignee,
     ItemLink,
+    LinkKind,
     List,
     Message,
     MessageFile,
@@ -87,6 +88,8 @@ from slate.models import (
     Section,
     Share,
     ShareLevel,
+    Status,
+    StatusKind,
     Token,
     View,
     Watcher,
@@ -1684,8 +1687,8 @@ def check_object(
             raise _deny(need, "change items in this list")
         if field_name == "list_id" and access.list_level(value) < EDIT:
             raise _deny(EDIT, "move items into that list")
-        if access.role == Role.guest and _steers(obj, field_name, value):
-            _refuse_steering(session, obj.id)
+        if access.role == Role.guest and _steers(session, obj, field_name, value):
+            refuse_steering(session, [obj.id])
         return
     if isinstance(obj, InboxState | InboxMark):
         return
@@ -1725,7 +1728,14 @@ def check_object(
         if access.list_level(_item_list(session, item_id)) < need:
             raise _deny(need, "change this task")
         if access.role == Role.guest and isinstance(obj, Checklist | ChecklistItem):
-            _refuse_steering(session, item_id)
+            refuse_steering(session, [item_id])
+        if (
+            isinstance(obj, ItemLink)
+            and obj.kind == LinkKind.blocks
+            # The other end is the task this one holds up: that is a change to it too.
+            and access.list_level(_item_list(session, obj.to_item_id)) < need
+        ):
+            raise _deny(need, "block or unblock that task")
         return
     list_id = getattr(obj, "list_id", None)
     if list_id is not None:
@@ -1755,8 +1765,7 @@ def check_object(
 
 
 # What a workspace agent's task asks and when it runs (service/guests.py): a guest changes none
-# of it. `completed_at` going back to null is a reopen, which would put the task back in the
-# agent's queue.
+# of it (`_steers` has the fields that steer only when they change a certain way).
 _STEERING = (
     "title",
     "body_md",
@@ -1766,25 +1775,49 @@ _STEERING = (
     "start_at",
     "parked_until",
     "parked_note",
+    "recurrence_id",
+    "occurrence_at",
 )
+_RETURNS = ("completed_at", "archived_at", "trashed_at")  # to null: back in the agent's queue
 
 
-def _steers(item: Item, field_name: str | None, value: Any) -> bool:
-    if field_name is not None:
-        return field_name in _STEERING or (field_name == "completed_at" and value is None)
-    # A body save assigns first and records after (`covers`): read the pending change.
-    state = sa_inspect(item)
-    return any(state.attrs[f].history.has_changes() for f in _STEERING)
+def _steers(session: Session, item: Item, field_name: str | None, value: Any) -> bool:
+    if field_name is None:
+        # A body save assigns first and records after (`covers`): read the pending change.
+        state = sa_inspect(item)
+        return any(state.attrs[f].history.has_changes() for f in _STEERING) or any(
+            state.attrs[f].history.has_changes() and getattr(item, f) is None for f in _RETURNS
+        )
+    if field_name in _RETURNS:
+        return value is None
+    if field_name == "status_id":
+        return _closed(session, item.status_id) and not _closed(session, value)
+    if field_name in ("parked_until", "parked_note") and value is None:
+        return not _closed(session, item.status_id)  # closing a card tidies these away
+    if field_name == "waiting_on_account_id" and value is None:
+        # Whoever the task waits on may answer; for anyone else it takes away what holds it.
+        me = session.info[ACCESS_KEY].account_id
+        return item.waiting_on_account_id != me and not _closed(session, item.status_id)
+    return field_name in _STEERING
 
 
-def _refuse_steering(session: Session, item_id: str) -> None:
+def _closed(session: Session, status_id: str | None) -> bool:
+    with session.no_autoflush:
+        status = session.get(Status, status_id) if status_id else None
+    return status is not None and status.kind in (StatusKind.done, StatusKind.cancelled)
+
+
+def refuse_steering(session: Session, item_ids: Iterable[str]) -> None:
+    """Refuse a guest's change when a workspace agent is assigned to any of these tasks."""
     # No autoflush: the change being checked is still pending (a body version not yet covered).
     with unrestricted(session), session.no_autoflush:
         assigned = session.scalar(
-            select(ItemAssignee.item_id).where(
-                ItemAssignee.item_id == item_id,
+            select(ItemAssignee.item_id)
+            .where(
+                ItemAssignee.item_id.in_(list(item_ids)),
                 ItemAssignee.account_id.in_(guests.workspace_agents()),
             )
+            .limit(1)
         )
     if assigned is not None:
         # Worded without naming anyone: a guest does not see who works the task.

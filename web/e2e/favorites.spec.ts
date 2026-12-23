@@ -48,7 +48,7 @@ test('star a list in the nav, open it from the bar in one click, unstar it', asy
   await row.hover();
   await row.getByRole('button', { name: 'Remove Backlog from favorites' }).click();
   await expect(chip).toHaveCount(0);
-  expect(await api<Fav[]>('GET', '/favorites')).toEqual([]);
+  await expect.poll(() => api<Fav[]>('GET', '/favorites')).toEqual([]);  // gone here before it is saved
 });
 
 test('a view pinned over the API appears live; drag reorders; × unpins', async ({ page }) => {

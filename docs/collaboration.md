@@ -67,10 +67,24 @@ message that never reveals workspace agents exist; a guest's
 mentions of a workspace agent are dropped before they notify or wake, in card comments, doc
 threads, page bodies and chat; a guest's reply is never its turn). On a card assigned to a
 workspace agent a guest changes neither what it asks nor when it runs: the write check
-(`access.check_object` → `_refuse_steering`) refuses a guest's change to the title, body,
-acceptance, due or start date, Later/Parked (`parked_until`, `parked_note`), a checklist, or a
-reopen, with a message that names nobody, so
-text a guest wrote never becomes the agent's instructions and a guest never opens its due gate. Read side, guests only:
+(`access.check_object` → `refuse_steering`) refuses a guest's change to the title, body,
+acceptance, due or start date, Later/Parked (`parked_until`, `parked_note`), its repeating rule or
+a checklist, clearing who it waits on (unless that is the guest), and bringing it back once
+closed, archived or trashed (a list's closed status made open counts), with a message that names
+nobody, so text a guest wrote never becomes the agent's instructions and a guest never opens its
+due gate. A guest may still close it.
+
+The same holds the long way round. An automation that a guest wrote, or that a guest's change set
+off, assigns no workspace agent, reopens or reschedules no task of one, and mentions none
+(`automations._refuse_for_guest`, `_mute`). A repeating rule files its cards as whoever wrote it,
+whoever closes the last one or presses Run now (`recurrences._filer`), so a guest's rule never
+files as a member. A guest cannot replace or clear a workspace agent's badge, give a new list a
+note or filing defaults, or put a card in a workspace agent's `pool`. A retry after a failed run
+asks only the agent that failed. Where a member hands a guest's words to an agent (assigning it
+the card, making the card repeat, turning a chat message into a task), the brief quotes them as
+the guest's (`brief._guest_writers`).
+
+Tests: `tests/test_guest_steering.py`, `tests/test_guest_reach.py`. Read side, guests only:
 `access._guest_criteria` hides Comment and DocComment rows by or addressed to a workspace agent,
 its CommentReaction and MessageReaction rows, its ItemAssignee rows, its events (plus the events
 of comments addressed to it), an `item.assigned` whose only change is a workspace agent, and its
