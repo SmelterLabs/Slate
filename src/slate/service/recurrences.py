@@ -881,7 +881,8 @@ def end_recurrence(
 def run_now(
     session: Session, actor: Actor, rule_id: str, *, now: datetime | None = None
 ) -> list[Item]:
-    """Materialize this rule immediately (same window and policy as the scheduler), as `actor`."""
+    """Materialize this rule immediately (same window and policy as the scheduler). The cards are
+    filed as the rule's creator; `recurrence.spawned` says `actor` asked for them."""
     rule = get_recurrence(session, rule_id)
     _require_edit(session, rule, "run this repeating rule")
     if rule.ended_at is not None:
@@ -951,7 +952,40 @@ def _previous_instance(session: Session, rule: Recurrence, before: datetime) -> 
     )
 
 
+def _filer(rule: Recurrence) -> Actor:
+    """A rule files its cards as whoever wrote it, whoever made the next one due (the scheduler,
+    a person closing the last one, Run now): the words are the rule's, and what a guest wrote
+    must not become a member's (service/guests.py)."""
+    return Actor(rule.created_by, Source.system, session_ref=f"recurrence:{rule.id}")
+
+
+def _may_file(session: Session, rule: Recurrence) -> bool:
+    """Whether the rule's creator, with their rights as they are now, may still file here."""
+    creator = session.get(Account, rule.created_by)
+    with access.unrestricted(session):
+        return (
+            creator is not None
+            and creator.disabled_at is None
+            and access.compute(session, creator).list_level(rule.list_id) >= access.EDIT
+        )
+
+
 def _spawn(cx: Change, rule: Recurrence, occ: Occurrence, source: Item | None = None) -> Item:
+    asked_by, cx.actor = cx.actor, _filer(rule)
+    with access.unrestricted(cx.session):  # the rule's work, not that of whoever set it off
+        item = _file(cx, rule, occ, source)
+    cx.actor = asked_by
+    cx.record(
+        "recurrence.spawned",
+        item_id=item.id,
+        subject_id=rule.id,
+        after={"occurrence_at": occ.at, "due_at": occ.due_at},
+        covers=[rule],
+    )
+    return item
+
+
+def _file(cx: Change, rule: Recurrence, occ: Occurrence, source: Item | None) -> Item:
     if source is None:
         source = _previous_instance(cx.session, rule, occ.at)
     day = occ.local.date()
@@ -969,14 +1003,7 @@ def _spawn(cx: Change, rule: Recurrence, occ: Occurrence, source: Item | None = 
     )
     item.recurrence_id = rule.id
     item.occurrence_at = occ.at
-    items_svc._insert(cx, item, fields)
-    cx.record(
-        "recurrence.spawned",
-        item_id=item.id,
-        subject_id=rule.id,
-        after={"occurrence_at": occ.at, "due_at": occ.due_at},
-        covers=[rule],
-    )
+    items_svc._insert(cx, item, fields, by_rule=True)
     if rule.copy_checklists and source is not None:
         _copy_checklists(cx, source, item)
     if source is not None:
@@ -1008,14 +1035,7 @@ def _materialize_rule(session: Session, actor: Actor, rule_id: str, now: datetim
         # A rule files tasks with its creator's rights as they are now: a disabled creator, or
         # one who can no longer edit the list (a removed share), pauses it until a person
         # resumes it.
-        creator = session.get(Account, rule.created_by)
-        with access.unrestricted(session):
-            may_file = (
-                creator is not None
-                and creator.disabled_at is None
-                and access.compute(session, creator).list_level(rule.list_id) >= access.EDIT
-            )
-        if not may_file:
+        if not _may_file(session, rule):
             cx.set(rule, "paused_at", now, "recurrence.paused")
             return spawned
         # Local days, not 24-hour blocks: on the night clocks fall back a 48 h window ended an
@@ -1103,7 +1123,7 @@ def materialize(session: Session, now: datetime | None = None) -> MaterializeRes
     spawned: list[Item] = []
     errors: list[str] = []
     for rule_id, creator in rows:
-        actor = Actor(creator, Source.system, session_ref=f"recurrence:{rule_id}")
+        actor = Actor(creator, Source.system, session_ref=f"recurrence:{rule_id}")  # as `_filer`
         try:
             spawned += _materialize_rule(session, actor, rule_id, now)
         except Exception as exc:
@@ -1177,6 +1197,10 @@ def on_item_done(cx: Change, item: Item) -> Item | None:
     )
     if item.occurrence_at is None or item.occurrence_at != latest:
         return None  # an older instance: the newest one is the rule's current one
+    if not _may_file(session, rule):
+        with access.unrestricted(session):
+            cx.set(rule, "paused_at", utcnow(), "recurrence.paused")  # as the scheduler does
+        return None
     if rule.trigger == RecurTrigger.schedule:
         if rule.next_run_at is None:
             return None
@@ -1190,7 +1214,8 @@ def on_item_done(cx: Change, item: Item) -> Item | None:
         return made
     occ = next_after_done(rule, item.completed_at or utcnow(), item.occurrence_at)
     if occ is None:
-        cx.set(rule, "ended_at", utcnow(), "recurrence.ended")
+        with access.unrestricted(session):
+            cx.set(rule, "ended_at", utcnow(), "recurrence.ended")
         return None
     taken = session.scalar(
         select(Item.id).where(Item.recurrence_id == rule.id, Item.occurrence_at == occ.at)
@@ -1198,6 +1223,7 @@ def on_item_done(cx: Change, item: Item) -> Item | None:
     if taken is not None:
         return None
     if rule.reopen:
-        _reopen(cx, rule, item, occ)
+        with access.unrestricted(session):  # the rule brings it back, not whoever closed it
+            _reopen(cx, rule, item, occ)
         return item
     return _spawn(cx, rule, occ, source=item)

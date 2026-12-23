@@ -256,12 +256,12 @@ def test_automation_action_receipt_prevents_replay_after_mid_rule_crash(db):
     real_do = automations._do
     calls = 0
 
-    def crash_on_second(session, act, action, itm, handle):
+    def crash_on_second(session, act, action, itm, handle, guest_id):
         nonlocal calls
         calls += 1
         if action.get("body") == "second" and calls == 2:
             raise RuntimeError("simulated mid-rule crash")
-        return real_do(session, act, action, itm, handle)
+        return real_do(session, act, action, itm, handle, guest_id)
 
     with patch.object(automations, "_do", side_effect=crash_on_second):
         automations.run_rule(db, rule, item, event=ev, triggered_by=owner.id)

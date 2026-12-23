@@ -71,6 +71,8 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   favorite or push device it owns), and `EventGate._owns` for live events.
 - **Chat.** `parse_channel` 404s a channel the caller cannot read; General is hidden from guests and
   list-limited tokens; a section seen only through one of its lists has no section channel.
+- **A project agent stays in one project.** A list shared with one cannot move to another section
+  until that share is removed (`lists._refuse_followed_chat`): its chat would go along.
 - **A project agent's chat starts at its share.** `agent:<id>` is one
   global channel, so a guest or limited token that reaches an agent through `Access.agents` (an
   agent shared into a section or list it sees) reads it only from the share's `created_at` on:
@@ -152,6 +154,7 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   created or changed (`automations.clean_actions`). `EventGate.load` treats a disabled account or a revoked token as no
   access. Restricted callers bypass the item cache (`item_cache._restricted`): cached views are shared and theirs
   differ (filtered links).
+- **Links.** Blocking a task needs edit on that task as well as on the one that blocks it.
 - **Webhook addresses.** An automation's `webhook` action URL often carries a secret, so only the
   rule's author and admins read it in full; anyone else who sees the rule or its
   `automation.*` events gets `scheme://host[:port]` (`access.masked_hook_urls`,

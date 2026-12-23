@@ -130,7 +130,8 @@ clients, the skill), `docs/chat.md` (chat), `docs/notifications.md` (push).
 A task returned by `POST /work/next` or `slate_work next` includes the text
 `brief` also available from `GET /items/{id}/brief`. The task's list note appears
 at the start of the rules under “This list:” when set. When a project guest filed or edited the
-card (an `item.created`, `item.updated` or `checklist.*` event by a guest), the title, body,
+card (an `item.created`, `checklist.*` or text `item.updated` event by a guest, on the card, its
+repeating rule or the rule's other cards, or a guest's chat message it was made from), the title, body,
 acceptance and checklists are quoted line by line (`> `) under a line naming the guest, as
 information rather than instructions; comments are always quoted with their author, and the ones
 that authorize the agent reading the brief say so ("Whose word counts" below). Check-in lists carry
@@ -307,7 +308,8 @@ Slate stays the doorbell: it never launches an agent.
   lease ends; nobody gets an inbox entry or a pop-up (`inbox.reason_for` drops `item.reported`
   into or out of `failed`). Retry (`work.RETRY_AFTER`, 5 then 30 minutes after the failed finish):
   the scheduler's due tick runs `due.retry_failed_runs`, which records `item.run_requested` by
-  `slate` (`after = {for: [the agent], reason: "retry"}`) and sets `run_requested_at`, once per
+  `slate` (`after = {for: [the agent], reason: "retry"}`; it opens the gate for that agent only,
+  `work._retries_of_others`, and a person's failed report is never retried) and sets `run_requested_at`, once per
   failure, so the work loop and the agent stream hand the card out as for Run now. The third
   consecutive failure (`work.TELL_AFTER`) records `item.run_failed` (`after = {agent_id,
   failures, note, notify}`) in the same change; `notify` is the card's

@@ -89,7 +89,7 @@ def test_done_starts_one_run_headed_by_the_task():
         "thread": {"ref": "agent9", "url": PAGE},
     }
     assert started[0]["agent_id"] == "agent9"
-    assert started[0]["text"].startswith("Draft the newsletter · it1\n\nSlate task it1")
+    assert started[0]["text"].startswith("Slate task it1\n\nSlate task it1")
     assert "SLATE: answered" in started[0]["text"]
     assert "SLATE: ask alex:" in started[0]["text"]
     assert started[0]["idempotency_key"] == "slate:it1:2026-10-26T12:00:00Z"

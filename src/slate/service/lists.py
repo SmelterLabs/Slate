@@ -20,7 +20,9 @@ from slate.models import (
     AgentState,
     Item,
     List,
+    Role,
     Section,
+    Share,
     Source,
     Status,
     StatusKind,
@@ -285,6 +287,38 @@ def _checked_filing(filing: Mapping[str, Any] | None) -> Mapping[str, Any]:
     return fields
 
 
+def _refuse_guest_filing(session: Session, actor: Actor, filing: Mapping[str, Any]) -> None:
+    if filing and guests.is_guest(session, actor.account_id):
+        # The note and defaults steer every agent that files or works in this list.
+        raise Forbidden("guests cannot set a list's note or filing defaults")
+
+
+def _refuse_followed_chat(session: Session, lst: List) -> None:
+    """A project's own agent has one chat, read by whoever sees a place it is shared into, so it
+    stays in one project (`permissions.share`). A list it is shared on would take that chat to
+    the other project's people."""
+    from slate.service import access  # access reads lists; keep the import local
+
+    with access.unrestricted(session):
+        handle = session.scalar(
+            select(Account.handle)
+            .join(Share, Share.account_id == Account.id)
+            .where(
+                Share.scope_kind == "list",
+                Share.scope_id == lst.id,
+                Account.kind == AccountKind.agent,
+                Account.role == Role.guest,
+                Account.disabled_at.is_(None),
+            )
+            .limit(1)
+        )
+    if handle is not None:
+        raise Invalid(
+            f"@{handle} is a project's own agent and is shared on this list: its chat would follow "
+            "the list to the other project. Stop sharing the list with it first"
+        )
+
+
 def create_list(
     session: Session,
     actor: Actor,
@@ -300,6 +334,7 @@ def create_list(
     gets statuses, unused for now)."""
     kind = _kind(kind)
     filing = _checked_filing(filing)
+    _refuse_guest_filing(session, actor, filing)
     section = sections.get_section(session, section_id)
     name = _name(name)
     slug = slugify(name)
@@ -372,9 +407,7 @@ def update_list(
     becomes a task list at any time, its documents stay where they are."""
     lst = get_list(session, list_id)
     filing = _checked_filing(filing)
-    if filing and guests.is_guest(session, actor.account_id):
-        # The note and defaults steer every agent that files or works in this list.
-        raise Forbidden("guests cannot change a list's note or filing defaults")
+    _refuse_guest_filing(session, actor, filing)
     if kind is not None:
         kind = _kind(kind)
         if kind == "drawer" and lst.kind != "drawer":
@@ -391,6 +424,7 @@ def update_list(
     target = lst.section_id
     if section_id is not None and section_id != lst.section_id:
         target = sections.get_section(session, section_id).id
+        _refuse_followed_chat(session, lst)
         if position is None:
             position = len(list_lists(session, section_id=target, include_archived=True))
     with apply_change(session, actor) as cx:
@@ -477,6 +511,19 @@ def set_statuses(
             "name a fallback status to move them to"
         )
 
+    if guests.is_guest(session, actor.account_id):
+        from slate.service import access
+
+        # A closed status made open brings back every card on it.
+        back = [
+            m.id
+            for m, spec in kept
+            if m is not None and m.kind in CLOSED_KINDS and spec["kind"] not in CLOSED_KINDS
+        ]
+        if back:
+            access.refuse_steering(
+                session, session.scalars(select(Item.id).where(Item.status_id.in_(back)))
+            )
     before = [_status_view(s) for s in current]
     with apply_change(session, actor) as cx:
         rows: list[Status] = []

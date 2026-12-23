@@ -11,9 +11,13 @@ what a workspace agent wrote on a card (chat between members and it is hidden fr
 - an `@mention` of it by a guest (card comment, doc, chat) is dropped from the mentions that
   notify and wake, and a guest's reply is never its next turn;
 - on a task assigned to it, what the task asks and when it runs (title, description,
-  acceptance, checklists, due and start dates, Later/Parked, reopening it once done):
-  `Forbidden`, in the write check (`access._refuse_steering`), so no write path skips it.
-  The same holds for a repeating rule whose cards go to it (`recurrences._require_edit`).
+  acceptance, checklists, due and start dates, Later/Parked, its repeating rule, who it waits
+  on, bringing it back once closed, archived or trashed): `Forbidden`, in the write check
+  (`access.refuse_steering`), so no write path skips it. The same holds for a repeating rule
+  whose cards go to it (`recurrences._require_edit`), and for its badge on the card
+  (`reports.report`);
+- an automation a guest's change sets off gives it no work and mentions it to nobody
+  (`automations._do`), and its `pool` leaves out cards a guest filed (`work.eligible`).
   A guest's comments reach its brief only quoted, as information; everything else on the card
   (status, priority, tags, comments, files) stays the guest's to change.
 
@@ -25,7 +29,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from slate.models import SYSTEM_HANDLE, Account, AccountKind, Role
@@ -89,6 +93,30 @@ def refuse(session: Session, actor_id: str | None, target: Account | None) -> No
     if not may_reach(session, actor_id, target):
         # Generic: a guest never learns that workspace agents exist, error messages included.
         raise Forbidden("you cannot address that account")
+
+
+def read_here(session: Session, list_id: str) -> bool:
+    """Whether any guest person reads this list (a share on it or on its section)."""
+    from slate.models import List, Share
+
+    section = select(List.section_id).where(List.id == list_id).scalar_subquery()
+    return (
+        session.scalar(
+            select(Share.id)
+            .join(_accounts, _accounts.c.id == Share.account_id)
+            .where(
+                _accounts.c.kind == AccountKind.person,
+                _accounts.c.role == Role.guest,
+                _accounts.c.disabled_at.is_(None),
+                or_(
+                    and_(Share.scope_kind == "list", Share.scope_id == list_id),
+                    and_(Share.scope_kind == "section", Share.scope_id == section),
+                ),
+            )
+            .limit(1)
+        )
+        is not None
+    )
 
 
 def reachable_handles(session: Session, actor_id: str | None, handles: Iterable[str]) -> list[str]:

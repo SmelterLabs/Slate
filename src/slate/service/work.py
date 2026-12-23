@@ -263,9 +263,19 @@ def eligible(
     )
     # Run now pressed since the last report: it overrides waiting on someone, the review badge
     # and the blocked pause (the person who pressed it wants the agent to go on).
-    pressed = and_(
+    for_me = and_(
         Item.run_requested_at.is_not(None),
-        or_(Item.agent_state_at.is_(None), Item.run_requested_at > Item.agent_state_at),
+        Item.id.not_in(_retries_of_others(session, account_id)),
+    )
+    pressed = and_(
+        for_me, or_(Item.agent_state_at.is_(None), Item.run_requested_at > Item.agent_state_at)
+    )
+    me = session.get(Account, account_id)
+    # What a guest filed waits for a member to give it to a workspace agent (service/guests.py).
+    open_to_pool = (
+        or_(Item.created_by.not_in(select(Account.id).where(Account.role == Role.guest)), pressed)
+        if guests.workspace_agent(me)
+        else true()
     )
     # Asks kept by a failed finish still belong to the next turn, but only a newer Ask
     # can wake this agent ahead of its scheduled retry.
@@ -307,7 +317,7 @@ def eligible(
     ) == "now"
     q = q.where(
         lease.item_id.is_(None),  # expired is unknown, not proof of remote cancellation
-        or_(is_mine, and_(unassigned, true() if pool else false())),
+        or_(is_mine, and_(unassigned, open_to_pool if pool else false())),
         or_(Item.id.not_in(links.blocked_item_ids()), asked),
         or_(Item.start_at.is_(None), Item.start_at <= now, and_(pressed, requested_now), asked),
         or_(
@@ -345,7 +355,7 @@ def eligible(
         not_(i_hold),
     )
     if _is_agent(session, account_id):
-        q = q.where(_run_time_has_come(account_id, now, asked))
+        q = q.where(_run_time_has_come(account_id, now, asked, for_me))
     priority_rank = case(
         *((Item.priority == p, r) for p, r in PRIORITY_RANK.items()), else_=len(PRIORITY_RANK)
     )
@@ -420,7 +430,28 @@ def _is_agent(session: Session, account_id: str) -> bool:
     return kind == AccountKind.agent
 
 
-def _run_time_has_come(account_id: str, now: datetime, asked: Any) -> Any:
+def _retries_of_others(session: Session, account_id: str) -> list[str]:
+    """Tasks whose standing run request is Slate's retry of another account's failed run
+    (`due.retry_failed_runs`): it asks that account, not everyone assigned."""
+    newest: dict[str, Any] = {}
+    for item_id, after in session.execute(
+        select(Event.item_id, Event.after_json)
+        .where(
+            Event.type == "item.run_requested",
+            Event.item_id.in_(select(Item.id).where(Item.run_requested_at.is_not(None))),
+            Event.after_json["reason"].as_string().in_(("now", "retry")),
+        )
+        .order_by(Event.id.desc())
+    ):
+        newest.setdefault(item_id, after)
+    return [
+        item_id
+        for item_id, after in newest.items()
+        if after["reason"] == "retry" and account_id not in (after.get("for") or [])
+    ]
+
+
+def _run_time_has_come(account_id: str, now: datetime, asked: Any, requested: Any) -> Any:
     """The due gate as a SQL condition (module docstring): true for tasks the agent may take.
     An open Ask (assigned comment) for the agent opens it: a question is answered now."""
     assigned = Item.id.in_(
@@ -432,7 +463,7 @@ def _run_time_has_come(account_id: str, now: datetime, asked: Any) -> Any:
         Item.due_at.is_(None),
         and_(not_(Item.due_date_only), Item.due_at <= now),
         and_(Item.due_date_only, Item.due_at < dates.date_only_run_cutoff(now)),
-        Item.run_requested_at.is_not(None),
+        requested,
     )
 
 
@@ -1867,10 +1898,12 @@ def request_run(
     if status is not None and status.kind in (StatusKind.done, StatusKind.cancelled):
         raise Invalid(f"this item is {status.kind.value}; reopen it to run it")
     agents = agent_assignees(session, item.id)
+    with access.unrestricted(session):  # a guest's own read leaves out the ones to refuse for
+        assigned = agent_assignees(session, item.id)
+    for agent_id in assigned:  # a guest cannot start a workspace agent (service/guests.py)
+        guests.refuse(session, actor.account_id, session.get(Account, agent_id))
     if not agents:
         raise Invalid("no agent is assigned to this item: assign one to run it")
-    for handle in agents:  # a guest cannot start a workspace agent (service/guests.py)
-        guests.refuse(session, actor.account_id, session.get(Account, handle))
     now = now or utcnow()
     _refuse_if_working(session, item, now)
     nudge = nudge_fields(session, agents)  # read before the write: a query here would flush
@@ -1911,6 +1944,8 @@ def _refuse_if_working(session: Session, item: Item, now: datetime) -> None:
         since = item.agent_state_at
         if since is None or now - since >= reports.CLAIM_FRESH:
             return
+    if item.agent_state_by in access.hidden_agents(session)[0]:
+        raise Conflict("this task is already being worked on")
     who = session.get(Account, item.agent_state_by)
     name = who.display_name if who else "An agent"
     raise Conflict(f"{name} already has it (working {_for_how_long(now - since)})")

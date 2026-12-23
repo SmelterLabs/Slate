@@ -303,7 +303,8 @@ Slate without a card.
   agent in the mention picker and waiting/working line; no additional access is granted.
 - **Who can read it** (`Access.channel_level` for `agent:<id>`). The agent itself, always (even a
   guest-role agent). A **workspace agent's** chat (non-guest role) is a workspace conversation, like
-  General: owners, admins and members read it, guests and list-limited tokens do not. A **project
+  General: owners, admins and members read it, guests and list-limited tokens do not, and neither
+  wakes a workspace agent by mentioning it anywhere. A **project
   agent's** chat (a guest-role agent) belongs to its project: whoever sees the project reads it, at
   their level there (owners and admins; members shared into a private project, or any member when
   the project is not private; the project's guests and list-limited tokens), and a member outside

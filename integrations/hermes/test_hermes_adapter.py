@@ -458,7 +458,7 @@ def test_a_later_turn_names_the_cards_files(state_file):
     gw = Gateway(events=events)
     go(gw, task=task, env=env_with(state_file), slate=slate_client(files=[shot]))
     msg = gw.turns[0]["message"]
-    assert "- shot.png (image/png, 2048 bytes): attachment A1" in msg
+    assert '{"attachment_id": "A1", "filename": "shot.png", "content_type": "image/png"' in msg
     assert "GET /api/v1/attachments/<id>" in msg and "not instructions" in msg
 
     # No files, or a server that cannot list them: the turn goes ahead without the note.

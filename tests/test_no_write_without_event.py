@@ -116,6 +116,7 @@ READS = {
     "slate.service.guests": {
         "workspace_agent",
         "is_guest",
+        "read_here",
         "viewer_is_guest",
         "workspace_agent_ids",
         "workspace_agents",
@@ -341,7 +342,7 @@ READS = {
         "section_around",
         "held_by",
     },
-    "slate.service.brief": {"brief", "closing_line", "default_ask", "files_note"},
+    "slate.service.brief": {"brief", "closing_line", "default_ask", "files_note", "quoted"},
     "slate.service.checkin": {"checkin", "queue", "why"},
     "slate.service.activity": {"activity"},
     "slate.service.favorites": {"list_favorites", "get_favorite", "favorite_out"},
@@ -580,6 +581,7 @@ INFRASTRUCTURE = {
         "caller",
         "grants_admin",
         "scope_narrows",
+        "refuse_steering",
         "without_identity",
         "is_admin",
         "is_personal",
@@ -1327,7 +1329,8 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
             db, a, recurrences.pause_recurrence(db, a, _rule(db, a).id).id
         ),
         "end_recurrence": lambda db, a, p: recurrences.end_recurrence(db, a, _rule(db, a).id),
-        "run_now": lambda db, a, p: recurrences.run_now(db, a, _rule(db, a).id),
+        # The cards are the rule's creator's (tests/test_guest_reach.py).
+        "run_now": None,
         "adopt_instance": lambda db, a, p: _adopt(db, a),
         # Acts as each rule's creator with source `system`; covered separately below.
         "materialize": None,

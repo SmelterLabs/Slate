@@ -251,7 +251,7 @@ def run(
     lease = task.get("lease") or {}
     if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not item["id"].strip():
         return {"outcome": "release", "note": "Unsupported work: a card item id is required."}
-    item_id, title = item["id"], str(item.get("title") or "")
+    item_id = item["id"]
     agent_id = env.get("RUNNER_AGENT_ID") or ""
     if not agent_id:
         raise SystemExit("RUNNER_AGENT_ID is not set")
@@ -274,7 +274,8 @@ def run(
             "thread": {"ref": agent_id, "url": page},
         }
     later = turn_text(task)
-    text = f"{title} · {item_id}\n\n{later or brief}\n\n{ENDINGS}"
+    # The title is in the brief, quoted when a guest wrote it: never put it in front unquoted.
+    text = f"Slate task {item_id}\n\n{later or brief}\n\n{ENDINGS}"
     # One run per take: a retry of the same take (same lease start) is not started twice.
     key = f"slate:{item_id}:{lease.get('claimed_at') or ''}"
     try:
