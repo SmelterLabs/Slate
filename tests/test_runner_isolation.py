@@ -246,7 +246,8 @@ def test_a_restarted_runner_does_not_fence_keys_it_never_ran(
     client, alex, todo, make_account, tmp_path
 ):
     """A record left `taken` or `running` by a runner that died is unknown remote state: the
-    server keeps that run quarantined, so the next process treats it like any interrupted run."""
+    server keeps that run quarantined, so the next process treats it like any interrupted run.
+    Only a `running` one may still be going: a `taken` one never had its command launched."""
     import slate_runner
 
     _, h = make_account("agent")
@@ -254,9 +255,9 @@ def test_a_restarted_runner_does_not_fence_keys_it_never_ran(
     runner._record("i-crashed", run_id="old", state="running", remote_state="unknown")
     runner._record("i-taken", run_id="old2", state="taken", remote_state="not_started")
     restarted = _runner(client, h, tmp_path)
-    for key in ("i-crashed", "i-taken"):
+    for key, remote in (("i-crashed", "unknown"), ("i-taken", "not_started")):
         assert restarted._records[key]["state"] == "reconciliation_required"
-        assert restarted._records[key]["remote_state"] == "unknown"
+        assert restarted._records[key]["remote_state"] == remote
     assert slate_runner  # the module is the one under test
 
 
