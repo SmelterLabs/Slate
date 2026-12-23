@@ -26,6 +26,7 @@
   import { DEPENDS_ON, LEAVES, waitingOn } from '../lib/words';
   import { needOf } from '../lib/attention';
   import { rowHandlers } from '../lib/itemrow';
+  import { isWorking } from '../lib/pickup';
   import { pointer } from '../lib/pointer.svelte';
 
   let {
@@ -49,6 +50,7 @@
   let menuOpen = $state(false);
   const closed = $derived(isClosed(item));
   const pickup = $derived(board.pickup(item));
+  const working = $derived(isWorking(item.agent, item, board.now));
   const show = $derived(new Set(config.card_fields));
   const selected = $derived(board.selected.has(item.id));
   const parked = $derived(isParked(item));
@@ -129,6 +131,8 @@
   data-item={item.id}
   {...rowHandlers(item.id, { arm: () => (armed = true), menu: () => (menuOpen = true), drag: (on) => (dragging = on) })}
 >
+  {#if working}<span class="card-sweep" aria-hidden="true" data-agent-sweep><i></i></span>{/if}
+
   <!-- Multi-select sits on the top-left corner, clear of the title and the subtask line. -->
   <span class="card-select">
     <input
@@ -377,9 +381,45 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  /* The pill fits itself to this width (AgentBadge.svelte). */
   .card-agent {
     display: flex;
     min-width: 0;
     margin: 2px 0 1px;
+    container: agent-pill / inline-size;
+  }
+  /* An agent is working here: a thin accent edge and a band of light that crosses the card and
+     rests. It sits inside the border, so the priority stripe, the needs-you ring and the selected
+     outline stay as they are. The badge's stripes move with it. */
+  .card-sweep {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    overflow: hidden;
+    pointer-events: none;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+  }
+  .card-sweep i {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 55%;
+    translate: -150% 0;
+    transform: skewX(-14deg);
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 36%, transparent), transparent);
+    animation: sweep 4s ease-in-out infinite;
+  }
+  @keyframes sweep {
+    75%,
+    100% {
+      translate: 240% 0;
+    }
+  }
+  .dragging .card-sweep {
+    display: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .card-sweep i {
+      display: none;
+    }
   }
 </style>

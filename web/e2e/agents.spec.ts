@@ -173,6 +173,58 @@ test('a long blocked badge stays inside its card and keeps the agent name', asyn
   await api('DELETE', `/items/${item.id}`);
 });
 
+test('a working card moves until the work stops, and its pill always reads Working', async ({ page }) => {
+  const { agent, listId } = seed();
+  const item = await api<{ id: string }>('POST', '/items', { list_id: listId, title: 'Moving card', assignees: ['agent'] });
+  const report = (state: string, more = {}) => api('POST', `/items/${item.id}/report`, { state, comment: false, ...more }, agent);
+  await report('working', { url: 'https://example.com/session/1' });
+
+  await signIn(page);
+  await page.goto(`/#/list/${listId}`);
+  const card = page.locator('.card', { hasText: 'Moving card' });
+  const badge = card.locator('.agent-badge');
+  const sweep = card.locator('[data-agent-sweep] i');
+  const stripes = card.locator('[data-agent-stripes] i');
+  const motion = (el: Element) => getComputedStyle(el).animationName;
+  await expect(sweep).toHaveCount(1);
+  expect(await sweep.evaluate(motion)).toContain('sweep');
+  expect(await stripes.evaluate(motion)).toContain('stripes');
+
+  // Column width, compact width and the narrowest a kiosk column gets: the word is never cut and
+  // the pill never spills, with a percent and an hours-old age too.
+  for (const progress of [undefined, 45]) {
+    if (progress) await report('working', { progress, url: 'https://example.com/session/1' });
+    if (progress) await expect(badge).toContainText('45%');
+    for (const width of ['', '200px', '154px']) {
+      await card.evaluate((el, w) => ((el as HTMLElement).style.width = w), width);
+      const fit = await badge.evaluate((b) => {
+        const what = b.querySelector('.what')!;
+        const pill = b.getBoundingClientRect();
+        return { cut: what.scrollWidth - what.clientWidth, spill: b.querySelector('.open')!.getBoundingClientRect().right - pill.right, over: pill.right - b.closest('.card')!.getBoundingClientRect().right };
+      });
+      expect(fit.cut, `cut at ${width || 'column width'}`).toBeLessThanOrEqual(0);
+      expect(fit.spill, `spill at ${width || 'column width'}`).toBeLessThan(0);
+      expect(fit.over).toBeLessThan(0);
+    }
+    await card.evaluate((el) => ((el as HTMLElement).style.width = ''));
+  }
+
+  // Reduced motion: nothing moves, the tinted edge and the stripes stay as the still cue.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(sweep).toBeHidden();
+  expect(await stripes.evaluate(motion)).toBe('none');
+  await expect(card.locator('[data-agent-sweep]')).toBeVisible();
+  await page.emulateMedia({ reducedMotion: null });
+
+  // Any other report stops it live.
+  for (const state of ['review', 'failed', 'working', 'idle']) {
+    await report(state, { note: 'Next' });
+    await expect(sweep).toHaveCount(state === 'working' ? 1 : 0);
+    await expect(stripes).toHaveCount(state === 'working' ? 1 : 0);
+  }
+  await api('DELETE', `/items/${item.id}`);
+});
+
 test('a member opens the Agents page without an error: statistics are for owners and admins', async ({ page }) => {
   const member = await api<{ id: string }>('POST', '/accounts', {
     handle: `member-${Date.now()}`,

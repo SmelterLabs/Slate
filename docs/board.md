@@ -150,6 +150,22 @@ paths; anything else is a 400). The board checks again wherever it builds a `sty
 (`safeColor` in `lib/mdcore.ts`, through `statusColor` in `lib/activity.ts`): a stored value from
 before the check is ignored and the status kind's theme colour shows instead.
 
+## A card an agent is working on
+
+While `pickup.isWorking` holds, two things move together: a band of light crosses the card every
+4 seconds (`.card-sweep` in `Card.svelte`, with a thin accent edge), and stripes run through the
+agent pill (`.stripes` in `AgentBadge.svelte`; the pill in the List and Table layouts has them too).
+The task window's full badge pulses its dot instead. Every other card is still. The sweep lies
+inside the card's border, so the priority stripe, the needs-you ring and the selected outline are
+untouched, and a dragged card drops it. Both animate `translate` only. Under reduced motion the
+edge and the stripes stay, without moving.
+
+The pill fits itself to its row (`container: agent-pill` on `.card-agent`). "Working" is never cut:
+the agent's name shortens first; up to 260px the link shows only its arrow and a percent replaces
+the age; up to 190px (compact density) the dot and age go; up to 140px (a kiosk column) the robot and
+name go. The tooltip always has all of it. Tests: `pickup.test.ts`, `Card.test.ts`,
+`e2e/agents.spec.ts`.
+
 ## Comment dots
 
 `Card.svelte` shows one dot in the bottom-right corner (`.card-dot`, `board.css`) when a comment is

@@ -46,6 +46,10 @@ presses Clear or Mark reviewed (an `idle` report of their own). A `blocked` or `
 `reports.CLAIM_FRESH` (6 hours) and that has no lease counts as abandoned: another agent may
 claim the card. A `working` flag with no lease is cleared sooner (Stalled card, below).
 
+On the board, `pickup.isWorking(flag, item, now)` decides whether a card moves: a `working` flag
+refreshed within `WORK_FRESH_MS` (6 hours) on a card that is not stalled, closed or archived
+(`docs/board.md`, "A card an agent is working on").
+
 ## Work lease (an agent's hold on a task)
 
 Declared: `work.LEASE_STATES`. Read: `work.lease_state(row, now)`. Shown: `state` on a lease
