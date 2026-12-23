@@ -7,7 +7,6 @@ import asyncio
 from contextlib import AsyncExitStack
 from datetime import UTC, datetime, timedelta
 
-import httpx
 import pytest
 
 from slate.service import due, work
@@ -16,14 +15,6 @@ from test_agent_stream import _agent, _item, _setup
 from test_api_events import _bearer, _open, live  # noqa: F401 (live is a fixture)
 
 API = "/api/v1"
-# httpx gives up on a read after 5 s by default. With the whole suite running, a request (or a
-# gap between two stream messages) can take longer than that, and a ReadTimeout then fails a
-# test that is waiting correctly. The tests' own waits (`drain`) are what bound them.
-CLIENT_TIMEOUT = httpx.Timeout(60.0)
-
-
-def _client(live) -> httpx.AsyncClient:  # noqa: F811
-    return httpx.AsyncClient(base_url=live.url, timeout=CLIENT_TIMEOUT)
 
 
 class Reader:
@@ -81,7 +72,7 @@ def _hints(msgs) -> list[tuple[str, str]]:
 
 async def test_due_and_run_requested_are_work_hints(live):  # noqa: F811
     async with (
-        _client(live) as client,
+        live.client() as client,
         AsyncExitStack() as stack,
     ):
         todo = await _setup(client, live.admin_token)
@@ -113,7 +104,7 @@ async def test_due_and_run_requested_are_work_hints(live):  # noqa: F811
 
 async def test_due_soon_is_news_and_run_now_hints_the_pressed_task(live):  # noqa: F811
     async with (
-        _client(live) as client,
+        live.client() as client,
         AsyncExitStack() as stack,
     ):
         todo = await _setup(client, live.admin_token)
@@ -140,7 +131,7 @@ async def test_due_soon_is_news_and_run_now_hints_the_pressed_task(live):  # noq
 
 async def test_another_agents_run_wakes_nobody_else(live):  # noqa: F811
     async with (
-        _client(live) as client,
+        live.client() as client,
         AsyncExitStack() as stack,
     ):
         todo = await _setup(client, live.admin_token)
@@ -165,7 +156,7 @@ async def test_runner_on_the_live_stream_runs_the_pressed_task(live, tmp_path): 
     from slate_runner import Runner
 
     example = Path(__file__).resolve().parent.parent / "clients" / "python" / "run_one_example.py"
-    async with _client(live) as client:
+    async with live.client() as client:
         todo = await _setup(client, live.admin_token)
         _, tok = await _agent(client, live.admin_token, "agent")
         later = (datetime.now(UTC) + timedelta(days=2)).isoformat()
@@ -249,7 +240,7 @@ async def test_four_due_tasks_drain_automatically_after_a_busy_agent(
         "    out.update(outcome='ask', question='Is this right?', reply='Test needs a person')\n"
         "print(json.dumps(out))\n"
     )
-    async with _client(live) as client, bus.subscribe() as events:
+    async with live.client() as client, bus.subscribe() as events:
         todo = await _setup(client, live.admin_token)
         _, tok = await _agent(client, live.admin_token, "agent")
         now = datetime.now(UTC)
@@ -336,7 +327,7 @@ async def test_four_due_tasks_drain_automatically_after_a_busy_agent(
 
 async def test_an_ask_wakes_the_asked_agent(live):  # noqa: F811
     async with (
-        _client(live) as client,
+        live.client() as client,
         AsyncExitStack() as stack,
     ):
         todo = await _setup(client, live.admin_token)
@@ -372,7 +363,7 @@ async def test_one_runner_process_serves_every_agent_in_its_config(live, tmp_pat
         "json.load(sys.stdin)\n"
         "print(json.dumps({'outcome': 'done', 'reply': 'ran as ' + os.environ['WHO']}))\n"
     )
-    async with _client(live) as client:
+    async with live.client() as client:
         todo = await _setup(client, live.admin_token)
         _, agent = await _agent(client, live.admin_token, "agent")
         _, agent2 = await _agent(client, live.admin_token, "agent2")
@@ -463,7 +454,7 @@ async def test_closed_event_reaches_stream_and_runner_on_close_hook(live, tmp_pa
     )
     exe = sys.executable.replace("\\", "/")
     cmd = f'"{exe}" {adapter.as_posix()}'
-    async with _client(live) as client:
+    async with live.client() as client:
         todo = await _setup(client, live.admin_token)
         _, agent_token = await _agent(client, live.admin_token, "agent")
         done = next(s for s in todo["statuses"] if s["kind"] == "done")
@@ -544,7 +535,7 @@ async def test_closed_event_reaches_stream_and_runner_on_close_hook(live, tmp_pa
                         break
                 await asyncio.sleep(0.1)
             by_item = {rec["item_id"]: rec for rec in records}
-            assert set(by_item) == {item1["id"], item2["id"]}, (logs, runner._on_close)
+            assert set(by_item) == {item1["id"], item2["id"]}, (logs, runner._caps)
             assert by_item[item1["id"]]["kind"] == "item_closed"
             assert by_item[item1["id"]]["thread"]["ref"] == "sess-1"
             assert by_item[item2["id"]]["thread"]["ref"] == "sess-2"

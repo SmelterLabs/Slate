@@ -52,7 +52,7 @@ async def _item(client, admin, list_id, title, **kw) -> dict:
 
 
 async def test_assignment_arrives_as_news_and_a_work_hint_within_a_second(live):  # noqa: F811
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         todo = await _setup(client, live.admin_token)
         _, tok = await _agent(client, live.admin_token, "agent")
         stream = await _open(client, stack, f"{API}/checkin/stream", headers=_bearer(tok))
@@ -84,7 +84,7 @@ async def test_assignment_arrives_as_news_and_a_work_hint_within_a_second(live):
 
 
 async def test_resume_from_last_event_id_replays_what_was_missed(live):  # noqa: F811
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         todo = await _setup(client, live.admin_token)
         _, tok = await _agent(client, live.admin_token, "agent")
         first = await _open(client, stack, f"{API}/checkin/stream", headers=_bearer(tok))
@@ -116,7 +116,7 @@ async def test_resume_from_last_event_id_replays_what_was_missed(live):  # noqa:
 
 
 async def test_pool_hints_follow_list_limits(live):  # noqa: F811
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         todo = await _setup(client, live.admin_token)
         other = (
             await client.post(
@@ -142,7 +142,7 @@ async def test_pool_hints_follow_list_limits(live):  # noqa: F811
 
 
 async def test_checkin_wait_returns_as_soon_as_news_arrives(live):  # noqa: F811
-    async with httpx.AsyncClient(base_url=live.url, timeout=10) as client:
+    async with live.client() as client:
         todo = await _setup(client, live.admin_token)
         _, tok = await _agent(client, live.admin_token, "agent")
         since = (await client.get(f"{API}/checkin", headers=_bearer(tok))).json()["next_since"]
@@ -175,7 +175,7 @@ async def test_a_chat_mention_reaches_the_runner_as_a_work_hint(live):  # noqa: 
     """Chat wakes (docs/chat.md): a person's @mention in a channel
     is a `work` hint with the channel and thread, the runner takes exactly that turn, a second
     mention while it is open is hinted as queued, and the reply ends it."""
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         todo = await _setup(client, live.admin_token)
         _, tok = await _agent(client, live.admin_token, "agent")
         stream = await _open(client, stack, f"{API}/checkin/stream", headers=_bearer(tok))

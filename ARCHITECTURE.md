@@ -258,7 +258,7 @@ Each feature's internals live in one file under `docs/`. Paths are relative to t
 | Task window, drafts, palette and quick add, My Work, inbox, undo, one search, revert ("Task window") | [`docs/task-window.md`](docs/task-window.md) |
 | Design system, polish, phone and installed app: tokens, motion, icons, the Settings page, the Quiet glass style, the build revision, PWA, touch drag, share target ("Scoped class names"; "The date rule" is in the task contracts) | [`docs/design-system.md`](docs/design-system.md) |
 | Automations | [`docs/automations.md`](docs/automations.md) |
-| Notification loudness, quiet hours, escalation, reminders, the digest, push receipts, email and the Messages pill | [`docs/notifications.md`](docs/notifications.md) |
+| Notification loudness, quiet hours, escalation, reminders, the digest, push receipts, email and delivery choices | [`docs/notifications.md`](docs/notifications.md) |
 | Docs & Files: pages, file docs, drawers, threads, compare, facts, collaboration correctness, extraction caps | [`docs/docs-and-files.md`](docs/docs-and-files.md) |
 | Trash, Archive page, export, backup, duplicates | [`docs/trash-and-export.md`](docs/trash-and-export.md) |
 | Chat, files on messages and agent chats | [`docs/chat.md`](docs/chat.md) |

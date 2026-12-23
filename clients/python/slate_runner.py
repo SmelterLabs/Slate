@@ -107,6 +107,11 @@ longer holds (`GET /work`, asked once a minute) is settled, and its record is fo
 record a dead process left `taken` or `running` is unknown remote state, read as
 `reconciliation_required` on start.
 
+A task run cut off that way (this machine restarted, say) does not have to wait for a person: once
+a minute the runner asks a command that declares `"settle": true` whether that run is over
+(`settle_cut_off`), and only on its proof gives the attempt back and takes the card again. A run a
+person asked to stop, and a card cut off `CUT_OFF_MAX` times in a row, wait for a person.
+
 `--once`: take one task (`--item` for a given one), run it, exit. Exit codes: 0 the task
 finished done, review or later; 1 it finished ask, answered, failed, blocked or released;
 2 nothing was free; 3 an error.
@@ -235,6 +240,9 @@ RETRY_FIRST = 5.0
 RETRY_MAX = 300.0
 # How often the live loop asks the server whether a lost or undelivered attempt is settled.
 SETTLE_EVERY = 60.0
+# A card cut off this many times without one finished run waits for a person: its own work may be
+# what keeps ending the run.
+CUT_OFF_MAX = 3
 
 
 class SlateHTTPError(Exception):
@@ -722,7 +730,12 @@ class Runner:
             # is reconciled or cleared, exactly like one this process stopped (`stop`).
             for row in self._records.values():
                 if row.get("state") in ("taken", "running"):
-                    row.update(state="reconciliation_required", remote_state="unknown")
+                    # `running` is saved before the command is launched, so `taken` never was.
+                    began = row["state"] == "running"
+                    row.update(
+                        state="reconciliation_required",
+                        remote_state="unknown" if began else "not_started",
+                    )
         # key -> (when the next delivery retry is due, the wait after that one)
         self._retry: dict[str, tuple[float, float]] = {}
         self.drain_path = self.state_path.with_suffix(".drain") if self.state_path else None
@@ -733,7 +746,7 @@ class Runner:
         self._no_claim_id = False  # set once an older server rejects claim_id on /work/next
         self._no_attempts = False  # set once an older server lacks GET /work/attempts
         self._no_late_result = False  # set once an older server lacks /late-result
-        self._on_close: bool | None = None
+        self._caps: dict[str, Any] | None = None  # the command's `--capabilities`, read once
         self._caps_lock = threading.Lock()
 
     # --- HTTP -------------------------------------------------------------------------------
@@ -1135,6 +1148,7 @@ class Runner:
             stop = got.get("stop")
             if isinstance(stop, dict) and control["stop"] is None:
                 control["stop"] = stop
+                self._record(item_id, stop=True)  # outlives this process: never run it again alone
                 control["stop_deadline"] = time.monotonic() + STOP_WAIT
                 lines.append({"stop": stop})
                 self.log(f"stop asked for {item_id} by {stop.get('by')}")
@@ -1613,7 +1627,10 @@ class Runner:
                 if attempt < 2:
                     time.sleep(0.1 * (attempt + 1))
             else:
-                self._record(key, state="delivered")
+                with self._state_lock:
+                    for spent in ("stop", "cut_offs"):  # this run ended: they were about it
+                        self._records[key].pop(spent, None)
+                    self._record(key, state="delivered")
                 outcome = body.get("outcome", "release")
                 self.log(f"{key} {outcome} (delivered)")
                 return outcome
@@ -1768,6 +1785,46 @@ class Runner:
             self.log(f"{key}: the server no longer holds that attempt; record forgotten")
         return gone
 
+    def settle_cut_off(self) -> list[str]:
+        """Give back the task runs that were cut off, once the command proves they are over, and
+        take those cards again. Without proof the server keeps the card held, as before."""
+        with self._state_lock:
+            held = {
+                k: dict(r)
+                for k, r in self._records.items()
+                if r.get("state") == "reconciliation_required"
+                and turn_ref(k) is None  # a new mention settles a chat or doc turn by itself
+                and not r.get("stop")
+                and r.get("cut_offs", 0) < CUT_OFF_MAX
+                and k not in self._claimed
+                and k not in self.running
+            }
+        settled: list[str] = []
+        for key, rec in held.items():
+            if rec.get("remote_state") == "not_started":
+                evidence = "The runner stopped before this run's command was started"
+            else:
+                out = self._call_hook("settle", key, {"kind": "settle", "item_id": key}) or ""
+                said = next((o for o in map(_json_object, reversed(out.splitlines())) if o), {})
+                evidence = str(said.get("evidence") or "").strip()
+                if said.get("settled") is not True or not evidence:
+                    continue
+            body = {"run_id": rec["run_id"], "state": "stopped", "evidence": evidence[:2000]}
+            try:
+                self.call("POST", f"/work/{key}/reconcile", body)
+            except SlateHTTPError as exc:
+                self.log(f"giving back the cut-off run on {key} failed: {exc}")
+                continue
+            self._record(
+                key,
+                state="delivered",
+                remote_state="terminal",
+                cut_offs=rec.get("cut_offs", 0) + 1,
+            )
+            self.log(f"{key}: cut-off run is over ({evidence}); taking the card again")
+            settled.append(key)
+        return settled
+
     def _result(
         self,
         task: dict[str, Any],
@@ -1909,16 +1966,16 @@ class Runner:
             return [p[1:-1] if len(p) >= 2 and p[0] == p[-1] == '"' else p for p in parts]
         return parts
 
-    def _supports_on_close(self) -> bool:
+    def _declares(self, hook: str) -> bool:
         with self._caps_lock:
-            if self._on_close is not None:
-                return self._on_close
+            if self._caps is not None:
+                return self._caps.get(hook) is True
+            self._caps = {}
             base = os.environ if self.env is None else self.env
             env = {k: v for k, v in base.items() if not k.upper().startswith("SLATE_TOKEN")}
             try:
                 argv = self._command_argv()
                 if not argv:
-                    self._on_close = False
                     return False
                 proc = subprocess.run(
                     [*argv, "--capabilities"],
@@ -1932,34 +1989,39 @@ class Runner:
                     timeout=15,
                 )
                 caps = json.loads(proc.stdout) if proc.returncode == 0 else None
-                self._on_close = isinstance(caps, dict) and caps.get("on_close") is True
+                self._caps = caps if isinstance(caps, dict) else {}
+            except subprocess.TimeoutExpired:
+                self._caps = None  # a machine still starting up: ask again next time
+                return False
             except (OSError, ValueError, subprocess.SubprocessError):
-                self._on_close = False
-            return self._on_close
+                pass
+            return self._caps.get(hook) is True
 
     def _notify_closed(self, item_id: str, data: dict[str, Any]) -> None:
-        if not _SAFE_ID.fullmatch(item_id) or not self._supports_on_close():
-            return
-        base = os.environ if self.env is None else self.env
-        env = {
-            **{k: v for k, v in base.items() if not k.upper().startswith("SLATE_TOKEN")},
-            "SLATE_URL": self.url,
-            "SLATE_TOKEN": self.token,
-            "SLATE_ITEM_ID": item_id,
-            "SLATE_EVENT": "closed",
-        }
         payload = {
             "kind": "item_closed",
             "item_id": item_id,
             "type": data.get("type"),
             "thread": data.get("thread"),
         }
+        self._call_hook("on_close", item_id, payload)
+
+    def _call_hook(self, hook: str, item_id: str, payload: dict[str, Any]) -> str | None:
+        """Run the command once for a hook it declares, with no work taken: `payload` on stdin.
+        Its stdout, or None when it does not declare the hook or the call failed."""
+        if not _SAFE_ID.fullmatch(item_id) or not self._declares(hook):
+            return None
+        base = os.environ if self.env is None else self.env
+        env = {
+            **{k: v for k, v in base.items() if not k.upper().startswith("SLATE_TOKEN")},
+            "SLATE_URL": self.url,
+            "SLATE_TOKEN": self.token,
+            "SLATE_ITEM_ID": item_id,
+            "SLATE_EVENT": "closed" if hook == "on_close" else hook,
+        }
         try:
-            argv = self._command_argv()
-            if not argv:
-                return
             proc = subprocess.run(
-                argv,
+                self._command_argv(),
                 input=json.dumps(payload),
                 capture_output=True,
                 text=True,
@@ -1969,11 +2031,13 @@ class Runner:
                 cwd=self.cwd,
                 timeout=30,
             )
-            if proc.returncode != 0:
-                tail = _tail(proc.stderr or proc.stdout)
-                self.log(f"on_close for {item_id} exited {proc.returncode}: {tail}")
+            if proc.returncode == 0:
+                return proc.stdout
+            tail = _tail(proc.stderr or proc.stdout)
+            self.log(f"{hook} for {item_id} exited {proc.returncode}: {tail}")
         except (OSError, ValueError, subprocess.SubprocessError) as e:
-            self.log(f"on_close for {item_id} failed: {e}")
+            self.log(f"{hook} for {item_id} failed: {e}")
+        return None
 
     def on_message(self, msg: dict[str, Any]) -> None:
         if msg.get("event") == "ready":
@@ -2063,6 +2127,8 @@ class Runner:
                     settle_at = time.monotonic() + SETTLE_EVERY
                     try:
                         self.settle_released()
+                        for key in self.settle_cut_off():
+                            self.dispatch(key)
                     except (SlateHTTPError, httpx.HTTPError) as e:
                         self.log(f"settled-attempt check failed: {e}")
                 try:
@@ -2096,9 +2162,10 @@ class Runner:
 
     def _leave_for_resume(self, item_id: str) -> None:
         # Never mutate on interruption: idle can erase a replacement holder's lease,
-        # and finish(release) unassigns. A still-owned lease can resume on the next start.
-        self._record(item_id, state="reconciliation_required", remote_state="unknown")
-        self.log(f"stopped {item_id}; remote execution unknown; explicit reconciliation required")
+        # and finish(release) unassigns. Its command was never launched, so the next start gives
+        # the attempt back and takes the card again.
+        self._record(item_id, state="reconciliation_required", remote_state="not_started")
+        self.log(f"stopped before {item_id} was started; the next start takes it again")
 
     def stop(self) -> None:
         """Give commands STOP_GRACE seconds, then stop them without mutating interrupted tasks."""

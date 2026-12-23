@@ -6,8 +6,6 @@ from __future__ import annotations
 
 from contextlib import AsyncExitStack
 
-import httpx
-
 from conftest import API
 from conftest import item_events as _events
 from run_proofs import run_fields
@@ -318,7 +316,7 @@ async def test_approval_retry_resyncs_live_state_and_publishes_original_decision
     agent_h = _bearer(agent_tok)
     person2_h = _bearer(person2_tok)
 
-    async with httpx.AsyncClient(base_url=live.url) as client, AsyncExitStack() as stack:
+    async with live.client() as client, AsyncExitStack() as stack:
         # Publish prompt and record first decision by alex (admin).
         r = await client.post(
             f"{API}/work/{item_id}/approval",

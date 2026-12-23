@@ -245,8 +245,9 @@ def test_portable_compose_and_archive_docker_contract():
     assert service["ports"] == ["127.0.0.1:${SLATE_PORT:-8000}:8000"]
     assert service["volumes"] == ["slate-data:/data"]
     assert "slate-data" in compose["volumes"]
-    assert service["environment"]["SLATE_TIMEZONE"] == "${SLATE_TIMEZONE:-UTC}"
-    assert "SLATE_SECRET_KEY:?" in service["environment"]["SLATE_SECRET_KEY"]
+    assert service["environment"]["SLATE_TIMEZONE"] == "${SLATE_TIMEZONE:-}"
+    # Blank = generated on first start and kept in the data volume (crypto.py).
+    assert service["environment"]["SLATE_SECRET_KEY"] == "${SLATE_SECRET_KEY:-}"
     assert service["environment"]["SLATE_OUTBOUND_PRIVATE_TARGETS"] == "false"
     assert service["cap_drop"] == ["ALL"]
     assert service["security_opt"] == ["no-new-privileges:true"]

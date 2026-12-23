@@ -419,6 +419,15 @@ trashed, including when the agent itself closed it). The runner invokes the comm
 `{"kind": "item_closed", "item_id": "...", "type": "...", "thread": {"ref": "..."}}` on stdin, with no
 work grant taken. Adapters can use this to archive a session or tear down a scratch workspace.
 
+**Cut-off run hook (`settle`).** When a command declares `"settle": true` in its `--capabilities`
+JSON, the runner asks it about a task run that was cut off (its runner died, or the lease was
+lost) while the server still holds the card. The command gets `SLATE_EVENT=settle` with the same
+`SLATE_*` variables as `on_close`, and `{"kind": "settle", "item_id": "..."}` on stdin, with no
+work grant taken. It prints `{"settled": true, "evidence": "..."}` only when its runtime proves
+that run is over (it restarted since, or reports that exact run ended), and `{"settled": false}`
+in every other case, "cannot tell" included. It changes nothing. See
+[Stopping and recovery](#stopping-and-recovery).
+
 ## Versioned Runner Adapter Contract (v1)
 
 Every runtime adapter under `integrations/` (official adapters: `hermes`, `claude-code`, `codex`,
@@ -441,7 +450,7 @@ plus `runner-example` and any community adapter) speaks the same versioned subpr
    `work_kinds` is a non-empty subset of `["task", "chat", "doc"]`; `resume` is `"session"`,
    `"fresh-process"`, or `"agent-conversation"`; `approvals` is `"inline-and-native"`,
    `"native-ui-only"`, or `"none"`; `remote_stop` is a boolean; `probe` is `"nonce-v1"` when
-   `--probe` is implemented.
+   `--probe` is implemented. `mid_run_messages`, `on_close` and `settle` are optional booleans.
 2. **Harmless liveness probe (`--probe`):** invoked with `{"nonce": "<hex>"}` on stdin and no
    `SLATE_*` environment variables. Proves the local runtime can answer without running a real
    task or touching Slate, and prints `{"ok": true, "nonce": "<same>"}` with exit `0`.
@@ -485,8 +494,19 @@ prints a result line from the `SLATE:` line its answer ends with.
 ## Stopping and recovery
 
 SIGTERM/Ctrl-C stops admission and waits before terminating local children. That termination
-is not proof a remote execution stopped; unknown runs stay quarantined and are not adopted
-on restart. A task's reconcile endpoint (MCP work reconcile) requires verified stopped
+is not proof a remote execution stopped; unknown runs stay quarantined until something proves
+they are over.
+
+**A cut-off run settles itself.** Once a minute, and right after it starts, the runner asks a
+command that declares `settle` about each task run that was cut off, say because the machine
+restarted. On proof it reconciles the attempt as `stopped` with the command's evidence and takes
+the card again, so messages that waited behind the run are answered. A take whose command was
+never launched needs no proof. The runner leaves the card to a person when the command cannot
+prove it, when a person had pressed Stop on that run, and when the card was cut off three times
+without one finished run (its own work may be what ends the run). Chat and doc turns are not
+asked about: a new mention settles a dead turn.
+
+A task's reconcile endpoint (MCP work reconcile) requires verified stopped
 state and a reason; chat reconciliation uses the original agent identity. Verify native
 session/run/control evidence before reconciliation, never simply clear a local fence file.
 A person's Clear on the expired badge is the same confirmation from the board, and the agent's

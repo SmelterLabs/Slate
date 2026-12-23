@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { api, openMore, signedIn, streamLive } from './support';
+import { api, openMore, signedIn, streamLive, tokenForm } from './support';
 
 async function project(name: string) {
   const section = await api('POST', '/sections', { name, audience: 'work' });
@@ -7,22 +7,25 @@ async function project(name: string) {
   return section;
 }
 
-test('four primary destinations, More preference, deep-link discovery, keyboard', async ({ page }) => {
+test('primary destinations, More preference, deep-link discovery, keyboard', async ({ page }) => {
   await signedIn(page, '/#/home', { live: true });
   const nav = page.getByRole('navigation', { name: 'Lists' });
-  await expect(nav.locator(':scope > a.nav-item')).toHaveCount(4);
-  await expect(nav.getByRole('link', { name: 'Agents', exact: true })).toBeHidden();
+  await expect(nav.locator(':scope > a.nav-item .nav-label')).toHaveText([
+    'My Work', 'Inbox', 'Chat', 'Everything', 'Docs', 'Repeating', 'Agents',
+  ]);
+  const archive = nav.getByRole('link', { name: 'Archive', exact: true });
+  await expect(archive).toBeHidden();
   const more = nav.getByRole('button', { name: 'More', exact: true });
   await more.focus(); await page.keyboard.press('Enter');
-  await expect(nav.getByRole('link', { name: 'Agents', exact: true })).toBeVisible();
+  await expect(archive).toBeVisible();
   await page.reload();
-  await expect(nav.getByRole('link', { name: 'Agents', exact: true })).toBeVisible();
+  await expect(archive).toBeVisible();
   await more.click();
   await page.reload();
-  await expect(nav.getByRole('link', { name: 'Agents', exact: true })).toBeHidden();
-  await page.goto('/#/agents');
-  await expect(nav.getByRole('link', { name: 'Agents', exact: true })).toBeVisible();
-  await expect(nav.getByRole('button', { name: /More · agents/ })).toBeVisible();
+  await expect(archive).toBeHidden();
+  await page.goto('/#/archive');
+  await expect(archive).toBeVisible();
+  await expect(nav.getByRole('button', { name: /More · archive/i })).toBeVisible();
 });
 
 test('section drag persists across reload and second board; keyboard menu fallback', async ({ page, browser }) => {
@@ -112,7 +115,7 @@ test('admin invitation UI, guest project, cookie reload, docs, discussion, logou
   const reloaded = guest.waitForEvent('load');
   await guest.getByRole('button', { name: /Sign out/ }).click();
   await reloaded;
-  await expect(guest.getByLabel('Token', { exact: true })).toBeVisible();
+  await expect(guest.getByRole('heading', { name: 'Sign in to Slate' })).toBeVisible();
   await guest.goto(link);
   await guest.getByRole('button', { name: 'Accept invitation & sign in' }).click();
   await expect(guest.getByRole('alert')).toContainText('already used');
@@ -129,8 +132,9 @@ test('admin invitation UI, guest project, cookie reload, docs, discussion, logou
   // The installed app has no address bar: the guest pastes the whole link into the token box.
   await guest.goto('/#/home');
   await guest.reload(); // leave the invite card (a hash change alone keeps it)
-  await guest.getByLabel('Token', { exact: true }).fill(second);
-  await guest.getByRole('button', { name: 'Sign in' }).click();
+  const token = await tokenForm(guest);
+  await token.field.fill(second);
+  await token.submit.click();
   await expect(guest.getByLabel('Project home')).toBeVisible();
   await streamLive(guest);
   expect(await guest.evaluate(() => localStorage.getItem('slate.token'))).toBe('@browser-session');

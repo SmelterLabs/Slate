@@ -26,7 +26,9 @@ test('connect an agent: token once, setup snippets, usage and revoke', async ({ 
   await expect(dialog).toContainText('does not set up or test a local executor');
   expect(token).toMatch(/^slate_[0-9A-Za-z]{12}_/);
   await expect(dialog.getByRole('tabpanel')).toContainText(`${BASE_URL}/mcp`);
-  await expect(dialog.getByRole('tabpanel')).toContainText(token);
+  // The commands read the token from the environment, so it never lands in shell history.
+  await expect(dialog.getByRole('tabpanel')).toContainText('Bearer $SLATE_TOKEN');
+  await expect(dialog.getByRole('tabpanel')).not.toContainText(token);
   await dialog.getByRole('tab', { name: 'Python' }).click();
   await expect(dialog.getByRole('tabpanel')).toContainText(`Slate("${BASE_URL}", os.environ["SLATE_TOKEN"]`);
   await dialog.getByRole('tab', { name: '.mcp.json' }).click();

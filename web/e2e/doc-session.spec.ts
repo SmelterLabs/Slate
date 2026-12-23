@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { api, seed } from './support';
+import { api, seed, tokenForm } from './support';
 async function open(page: Page, id: string) {
   await page.goto(`/#/docs/${id}`); await expect(page.locator('.doc-rendered')).toBeVisible();
 }
@@ -159,8 +159,9 @@ test('401 followed by a different token on the same route clears private documen
   await page.getByRole('textbox', {name: 'Page text', exact: true}).fill('Private Alice unsaved draft');
   await expect(page.getByRole('button', {name: 'Sign in', exact: true})).toBeVisible();
   newIdentity = true;
-  await page.getByLabel('Token', {exact: true}).fill(seed().agent);
-  await page.getByRole('button', {name: 'Sign in', exact: true}).click();
+  const token = await tokenForm(page);
+  await token.field.fill(seed().agent);
+  await token.submit.click();
   await expect(page.getByRole('button', {name: 'Sign in', exact: true})).not.toBeVisible();
   await expect(page.locator('.doc-rendered')).not.toBeVisible();
   await expect(page.getByText('Private Alice unsaved draft', {exact: true})).not.toBeVisible();

@@ -4,9 +4,6 @@ import { expect, test, type Route } from '@playwright/test';
 import { DRAFT_PREFIX, draftKey } from '../src/lib/drafts';
 import { api, signedIn } from './support';
 
-// Keep the service worker from claiming the page while Playwright is routing the send.
-test.use({ serviceWorkers: 'block' });
-
 test('a comment typed in a card survives closing it and a reload, then sends and clears', async ({ page }) => {
   const section = await api<{ id: string }>('POST', '/sections', { name: 'Draft space', audience: 'work' });
   const list = await api<{ id: string }>('POST', '/lists', { section_id: section.id, name: 'Drafts' });

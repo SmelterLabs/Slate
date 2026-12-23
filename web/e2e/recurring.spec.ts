@@ -85,8 +85,8 @@ test('the rule editor sets who each new one is assigned to', async ({ page }) =>
   await expect(who.locator('.chip')).toHaveText(/Alex/);
   await who.getByRole('button', { name: 'Unassign alex' }).click();
   await who.getByRole('button', { name: '+ assign' }).click();
-  await who.getByLabel('Find someone').fill('agent');
-  await who.getByRole('checkbox', { name: /@agent(?![\w-])/ }).check();
+  await page.getByLabel('Find someone').fill('agent');
+  await page.getByRole('checkbox', { name: /@agent(?![\w-])/ }).check();
   await expect(who.locator('.chip')).toHaveText(/Agent/);
   await editor.getByRole('button', { name: 'Make recurring' }).click();
   await expect(tw.locator('[data-rule-line]')).toBeVisible();
@@ -103,8 +103,8 @@ test('the rule editor sets who each new one is assigned to', async ({ page }) =>
   const again = tw.getByRole('group', { name: 'Recurrence' }).getByRole('group', { name: 'Each new one is assigned to' });
   await expect(again.locator('.chip')).toHaveText(/Agent/);
   await again.getByRole('button', { name: '+ assign' }).click();
-  await again.getByLabel('Find someone').fill('alex');
-  await again.getByRole('checkbox').first().check();
+  await page.getByLabel('Find someone').fill('alex');
+  await page.locator('.assignee-picker-pop').getByRole('checkbox').first().check();
   await tw.getByRole('group', { name: 'Recurrence' }).getByRole('button', { name: 'Save rule' }).click();
   await expect(tw.locator('[data-rule-line]')).toBeVisible();
   const after = await api<{ assignee_ids: string[] }>('GET', `/recurrences/${got.recurrence_id}`);

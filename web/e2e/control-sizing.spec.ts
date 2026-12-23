@@ -26,7 +26,14 @@ async function findSmallControls(page: Page, min: number, rootSelector = 'body')
         const style = getComputedStyle(el);
         if (style.display === 'none' || style.visibility === 'hidden') continue;
         if (el.closest('[aria-hidden="true"], .sr-only')) continue;
-        const rect = el.getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        const rect = { width: box.width, height: box.height, right: box.right, bottom: box.bottom };
+        // A control that keeps a small look takes taps on a larger, absolutely placed ::after.
+        const pad = getComputedStyle(el, '::after');
+        if (pad.content !== 'none' && pad.position === 'absolute') {
+          rect.width = Math.max(rect.width, parseFloat(pad.width) || 0);
+          rect.height = Math.max(rect.height, parseFloat(pad.height) || 0);
+        }
         if (rect.width === 0 || rect.height === 0) continue;
         // Skip elements entirely scrolled off-screen to the left (e.g. closed mobile drawer).
         if (rect.right <= 0 || rect.bottom <= 0) continue;
@@ -195,18 +202,21 @@ test.describe('Touch / coarse pointer (390x844 phone)', () => {
     await expect(card.locator('.card-more-slot')).toHaveCount(0);
     expect(Number(await page.locator('.col-tools').first().evaluate((el) => getComputedStyle(el).opacity))).toBe(1);
 
-    // Static footer strip sits below card-title with zero vertical overlap.
-    const titleBox = (await card.locator('.card-title').boundingBox())!;
-    const checkBox = (await card.locator('.card-tools .check').boundingBox())!;
-    const moreBox = (await moreBtn.boundingBox())!;
-    const copyBox = (await card.locator('.card-copy').boundingBox())!;
-    expect(checkBox.y, 'Complete button below card title').toBeGreaterThanOrEqual(titleBox.y + titleBox.height);
-    expect(moreBox.y, 'Menu button below card title').toBeGreaterThanOrEqual(titleBox.y + titleBox.height);
-    expect(copyBox.y, 'Copy ID button below card title').toBeGreaterThanOrEqual(titleBox.y + titleBox.height);
+    // The always-visible buttons share the title's row: its words wrap before them, never under.
+    const wide = await card.evaluate((el) => {
+      const words = document.createRange();
+      words.selectNodeContents(el.querySelector('.card-title')!);
+      const tools = el.querySelector('.card-tools')!.getBoundingClientRect();
+      return Math.max(...[...words.getClientRects()].map((r) => r.right)) - tools.left;
+    });
+    expect(wide, 'card title clears the buttons').toBeLessThanOrEqual(0);
 
     // Tapping CardMenu immediately opens the menu on initial render.
     await moreBtn.tap();
     await expect(page.locator('.card-menu')).toBeVisible();
+    // Touch cards carry no copy button of their own: the ID is copied from this menu.
+    await expect(card.locator('.card-copy')).toHaveCount(0);
+    await expect(page.locator('.card-menu').getByRole('menuitem', { name: /Copy ID/ })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.locator('.card-menu')).toHaveCount(0);
 

@@ -9,6 +9,8 @@ writes that bypass these functions entirely.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import importlib
 import inspect
 import pkgutil
@@ -39,6 +41,7 @@ from slate.service import (
     items,
     links,
     lists,
+    oauth,
     permissions,
     push,
     recurrences,
@@ -51,6 +54,7 @@ from slate.service import (
     views,
     watchers,
     work,
+    workspace_settings,
 )
 from slate.service.core import Actor
 
@@ -86,7 +90,28 @@ READS = {
         "status_reason",
         "view",
     },
-    "slate.service.connections": {"view", "list_connections"},
+    "slate.service.connections": {
+        "view",
+        "list_connections",
+        "capabilities_summary",
+        "dispatch_mismatch",
+    },
+    # Registrations, pending consents and codes live in memory; only the token is a row.
+    "slate.service.oauth": {
+        "approve_consent",
+        "consent_context",
+        "deny_consent",
+        "get_client",
+        "get_pending",
+        "normalize_scopes",
+        "register_client",
+        "reset",
+        "start_authorize",
+        "validate_code_challenge",
+        "validate_redirect_uri",
+        "verify_pkce",
+    },
+    "slate.service.workspace_settings": {"get_schedule", "sync_from_db"},
     "slate.service.collaboration": {"whiteboard_url", "project", "send_invite_email"},
     "slate.service.guests": {
         "workspace_agent",
@@ -118,6 +143,9 @@ READS = {
         "timezone_of",
         "timezone_name",
         "require_self_or_admin",
+        "require_self_owner_or_admin",
+        "is_owner_of",
+        "list_personal_agents",
         "usage",
         # Writes only Token.last_used_at, the one listed bookkeeping exemption (core.BOOKKEEPING).
         "resolve_token",
@@ -170,7 +198,16 @@ READS = {
     },
     "slate.service.tags": {"normalize", "list_tags", "get_tag", "usage_counts"},
     # The deny-list check runs inside every change (core.Change); it only reads.
-    "slate.service.agent_rules": {"denied", "view", "covering", "check", "check_read"},
+    "slate.service.agent_rules": {
+        "denied",
+        "owner_denied",
+        "effective_denied",
+        "allow_member_byo",
+        "view",
+        "covering",
+        "check",
+        "check_read",
+    },
     "slate.service.updates": {
         "active_run_count",
         "clear_cache",
@@ -550,6 +587,8 @@ INFRASTRUCTURE = {
     "slate.service.lists": {"move_item_to_status"},
     # Runs inside the change that marks an instance done (move_item_to_status).
     "slate.service.recurrences": {"on_item_done"},
+    # Runs inside bootstrap's change (it takes the `cx`), recording settings.changed.
+    "slate.service.workspace_settings": {"apply_bootstrap_timezone"},
     # Runs inside a status change (move_item_to_status), recording item.reported.
     "slate.service.reports": {"clear_flag", "hold_agent_close"},
     # Runs at the end of every apply_change(), adding item.blocked / item.unblocked to it.
@@ -991,6 +1030,9 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
     },
     "slate.service.accounts": {
         "create_account": _create_account,
+        "create_personal_agent": lambda db, a, p: accounts.create_personal_agent(
+            db, a, by=p, handle="my-agent", display_name="My agent"
+        ),
         "create_token": _create_token,
         "create_browser_session": lambda db, a, p: accounts.create_browser_session(
             db, a, account_id=a.account_id
@@ -1260,6 +1302,13 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         "oauth_complete": None,
         "oauth_disconnect": lambda db, a, p: ai_settings.oauth_disconnect(db, a),
     },
+    # The approving person's actor, with no session_ref to pass on: covered separately below.
+    "slate.service.oauth": {"exchange_code": None, "revoke_token": None},
+    "slate.service.workspace_settings": {
+        "set_schedule": lambda db, a, p: workspace_settings.set_schedule(
+            db, a, default_due_time="16:00"
+        ),
+    },
     "slate.service.updates": {
         "set_channel": lambda db, a, p: updates.set_channel(db, a, "main"),
     },
@@ -1338,6 +1387,37 @@ def test_bootstrap_writes_events_attributed_to_the_new_account(db):
     events = list(db.scalars(select(Event)))
     assert len(events) == 14  # account, token, two seeded views, starter workspace
     assert {e.actor_id for e in events} == {account.id}
+
+
+def test_an_oauth_token_is_created_and_revoked_with_events(db):
+    actor, principal = _setup(db)
+    verifier = "v" * 43
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=")
+    uri = "https://example.com/callback"
+    client = oauth.register_client(client_name="Assistant", redirect_uris=[uri])
+    pending = oauth.start_authorize(
+        client_id=client.client_id,
+        redirect_uri=uri,
+        response_type="code",
+        code_challenge=challenge.decode(),
+        code_challenge_method="S256",
+    )
+    before = db.scalar(select(func.count()).select_from(Event))
+    code, _ = oauth.approve_consent(
+        db, principal, pending_id=pending.pending_id, csrf_token=pending.csrf_token
+    )
+    issued = oauth.exchange_code(
+        db,
+        grant_type="authorization_code",
+        code=code.code,
+        redirect_uri=uri,
+        client_id=client.client_id,
+        code_verifier=verifier,
+    )
+    oauth.revoke_token(db, issued["access_token"])
+    new = list(db.scalars(select(Event).order_by(Event.id).offset(before)))
+    assert [e.type for e in new] == ["token.created", "token.revoked"]
+    assert {e.actor_id for e in new} == {actor.account_id}
 
 
 def test_materialize_writes_events_as_the_rule_creator_via_system(db):

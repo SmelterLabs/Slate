@@ -57,7 +57,7 @@ def validate_capabilities(caps: Any) -> list[str]:
     probe = caps.get("probe")
     if probe is not None and probe != "nonce-v1":
         errors.append("capabilities.probe must be 'nonce-v1' or omitted/null")
-    for flag in ("mid_run_messages", "on_close"):
+    for flag in ("mid_run_messages", "on_close", "settle"):
         if flag in caps and not isinstance(caps[flag], bool):
             errors.append(f"capabilities.{flag} must be a boolean when present")
     return errors
@@ -362,6 +362,7 @@ class AdapterHarness:
             assert proc.stdin is not None
             proc.stdin.write(json.dumps(payload))
             proc.stdin.close()
+            proc.stdin = None  # communicate() would flush the closed pipe
             time.sleep(stop_after)
             with control.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps({"stop": {"by": "alex", "at": "2026-12-01T12:00:05Z"}}) + "\n")

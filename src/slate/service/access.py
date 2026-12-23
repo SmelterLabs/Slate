@@ -51,6 +51,7 @@ from sqlalchemy.sql.elements import TextClause
 
 from slate.connection_models import AgentConnection
 from slate.models import (
+    SYSTEM_HANDLE,
     Account,
     AccountKind,
     Attachment,
@@ -2636,7 +2637,7 @@ def effective_preview(
                         "private": bool(private),
                     }
                 )
-        is_agent = account.kind == AccountKind.agent and account.handle != "slate"
+        is_agent = account.kind == AccountKind.agent and account.handle != SYSTEM_HANDLE
         ws_denied = set(agent_rules.denied(session)) if is_agent else set()
         own_denied = set(agent_rules.owner_denied(session, account.id)) if is_agent else set()
         all_denied = ws_denied | own_denied

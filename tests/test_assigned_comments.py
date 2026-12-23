@@ -12,10 +12,14 @@ def test_structured_ask_view_exposes_options_only_for_one_question():
     from slate.service import comments
 
     first = {"question": "Ship today?", "options": ["Yes", "No"]}
-    assert comments.ask_view({"questions": [first]}) == {**first, "questions": [first]}
+    opened = {**first, "id": "q1", "status": "open", "answer": None}
+    assert comments.ask_view({"questions": [first]}) == {**first, "questions": [opened]}
     several = {"questions": [first, {"question": "Which file?", "options": []}]}
     assert comments.ask_view(several) == {
-        **several,
+        "questions": [
+            opened,
+            {**several["questions"][1], "id": "q2", "status": "open", "answer": None},
+        ],
         "question": "2 questions: Ship today?",
         "options": [],
     }
@@ -247,7 +251,9 @@ def test_an_asked_agent_cannot_close_the_card_and_is_told_to_say_so(
     assert view["waiting_on_account_id"] == _me(client, alex)["id"]
     thread = client.get(f"{API}/items/{item['id']}/comments", headers=alex).json()
     [ask] = [comment for comment in thread if comment["ask"] is not None]
-    assert db.get(Comment, ask["id"]).ask_json == {"questions": line.questions}
+    assert db.get(Comment, ask["id"]).ask_json == {
+        "questions": [{**line.questions[0], "id": "q1", "status": "open", "answer": None}]
+    }
 
     # The person closes it; an agent outside such a turn closes cards as before.
     assert client.patch(f"{API}/items/{item['id']}", json={"status": "done"}, headers=alex).json()[

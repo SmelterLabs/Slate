@@ -13,6 +13,10 @@ const REPORT = [
   'Totals are in the March column.',
 ].join('\n');
 
+/** Each question as Slate returns it while nobody has answered. */
+const opened = (questions: { question: string; options: string[] }[]) =>
+  questions.map((q, i) => ({ id: `q${i + 1}`, ...q, status: 'open', answer: null }));
+
 test('a long single-question Ask opens at the top of its comment and in view', async ({ page }) => {
   const { agent, listId } = seed();
   const item = await api<{ id: string }>('POST', '/items', { list_id: listId, title: 'Review the invoice draft', assignees: ['agent'] });
@@ -67,7 +71,7 @@ for (const view of [
     await expect(banner.locator('.wq-heading')).toHaveText('Agent needs 3 answers from you');
     const [posted] = await api<{ id: string; author_id: string; created_at: string; ask: CommentAsk }[]>('GET', `${path}/comments`);
     const headline = `3 questions: ${questions[0].question}`;
-    expect(posted.ask).toEqual({ question: headline, options: [], questions, answered: null });
+    expect(posted.ask).toEqual({ question: headline, options: [], questions: opened(questions), answered: null });
     expect((await api<{ ask: ItemAsk }>('GET', path)).ask).toEqual({
       ...posted.ask, comment_id: posted.id, by_id: posted.author_id, at: posted.created_at,
     });
@@ -145,7 +149,7 @@ test('an agent comment turns its two trailing ask lines into one structured Ask'
     }, agent,
   );
   expect(comment.body_md).toBe(body);
-  expect(comment.ask.questions).toEqual(questions);
+  expect(comment.ask.questions).toEqual(opened(questions));
   await signIn(page);
   await page.goto(`/#/list/${listId}?task=${item.id}`);
   const article = page.locator(`.tw article[data-comment="${comment.id}"]`);

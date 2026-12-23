@@ -4,8 +4,6 @@ import { signIn, streamLive } from './support';
 // A board left open across a deploy reloads into the new build by itself, but never while
 // someone is typing. The server names its bundle in /healthz `board`.
 
-test.use({ serviceWorkers: 'block' });
-
 async function open(page: import('@playwright/test').Page) {
   await signIn(page);
   // Count the board's reloads: the navigate event fires as location.reload() starts one, and

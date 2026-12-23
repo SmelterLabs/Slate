@@ -90,7 +90,10 @@ test('project attention is owned and scoped; drawers stay in docs and mention re
   const list = await api('POST', '/lists', { name: 'Commitments', section_id: section.id });
   await api('POST', '/lists', { name: 'Reference drawer', section_id: section.id, kind: 'drawer' });
   await api('POST', '/items', { title: 'Owned commitment', list_id: list.id, assignees: [me.account.id] });
-  await api('POST', '/items', { title: 'Exploratory idea', list_id: list.id });
+  // Unassigned work counts as its creator's, so someone else files the idea nobody owns.
+  const { account: agent } = await api('GET', '/me', undefined, seed().agent);
+  await api('PUT', '/shares', { account_id: agent.id, scope_kind: 'section', scope_id: section.id, level: 'edit' });
+  await api('POST', '/items', { title: 'Exploratory idea', list_id: list.id }, seed().agent);
   await login(page, seed().alex, `/#/section/${section.id}`);
   const attention = page.getByRole('region', { name: 'Your project attention' });
   await expect(attention.getByText('Owned commitment')).toBeVisible();
