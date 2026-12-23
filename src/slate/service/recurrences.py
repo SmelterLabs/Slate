@@ -418,8 +418,8 @@ def _require_edit(session: Session, rule: Recurrence, what: str) -> None:
         ]
         if set(ids) & guests.workspace_agent_ids(session):
             raise Forbidden(
-                "the workspace's members set what this repeating rule asks and when it runs; "
-                "comment on one of its tasks to suggest a change"
+                "Only the workspace's members can change, pause, run or end this repeating rule. "
+                "Comment on one of its tasks to suggest a change."
             )
 
 
