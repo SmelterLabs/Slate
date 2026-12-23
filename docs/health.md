@@ -27,11 +27,11 @@ first tick), `board` and `min_runner_protocol`. The report has no table of its o
   `scheduler.POLLERS` (labels and expected cadence in `health.POLLERS`): a raise, or a result with
   non-empty `errors` or a truthy `error`, is a failure; a None result means the hook did not run
   this tick. A run in progress longer than 5 minutes is "stuck"; no run for 3 cadences (5 min at
-  least) is overdue. Everything shows "off" with the scheduler off (tests, e2e). The eleven
+  least) is overdue. Everything shows "off" with the scheduler off (tests, e2e). The twelve
   pollers, each a check `poller:<key>`: `reminders`, `digest`, `escalation`, `due` (due events,
   failed-run retries, stale badges, stalled pokes, unparking), `recurring`, `trash`, `leases`,
-  `chat_turns`, `doc_turns`, `sessions` (guest session expiry notices) and `chat_uploads`. A
-  hook that catches a per-row failure itself (one recurring rule that raises) still counts as a
+  `chat_turns`, `doc_turns`, `sessions` (guest session expiry notices), `chat_uploads` and
+  `updates` (update checks). A hook that catches a per-row failure itself (one recurring rule that raises) still counts as a
   good run.
 - **Alerts.** When a poller's failures in a row reach `SLATE_HEALTH_ALERT_AFTER` (default 3) the
   tick records one `health.alert` (actor `slate`, source `system`, `after` = check, label, failures,

@@ -7,7 +7,7 @@ Pick the first that fits.
 | Way | Use when | Cost |
 |---|---|---|
 | **Agent stream** `GET /checkin/stream?since=` | an agent that should react the moment something concerns it or work frees up | one open connection |
-| **Check-in** `GET /checkin?since=&wait=` | you want only what concerns you, plus your queue | one call per wake; `304` when nothing changed; `wait` long-polls |
+| **Check-in** `GET /checkin?since=&wait=` | you want only what concerns you, plus your queue | one call per wake; `wait` long-polls |
 | **SSE stream** `GET /events/stream?since=` | a long-running agent that should react within a second | one open connection |
 | **Polling** `GET /events?since=` | everything (or a filter), no open connection | one call per poll |
 

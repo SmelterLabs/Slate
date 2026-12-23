@@ -55,7 +55,7 @@ Settings:
 - `HERMES_NOTE_EVERY`: progress interval, default 60 seconds.
 - `HERMES_ACTIVITY_EVERY`: on a card turn, each tool the agent starts (with its preview), its
   thinking and its commentary go to the task window's live box, at most one request per this
-  many seconds (default 1, minimum 0.2). These lines are not history.
+  many seconds (default 1, minimum 0.2). These lines are not events.
 - `HERMES_SESSION_URL_TEMPLATE`: optional deep-link template for `thread.url` (blank by default),
   substituting URL-encoded `{id}`, `{profile}`, and `{host}` placeholders — for example
   `iris://session/{id}?profile={profile}&host={host}` or a web UI URL. The Slate server must

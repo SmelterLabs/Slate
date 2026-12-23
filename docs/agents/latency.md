@@ -24,7 +24,6 @@ a 4-CPU Linux cloud container (Python 3.12). A dedicated server is usually faste
 | `GET /checkin` (cold start) | 21.6 | 32.0 | 141.2 | 63,335 |
 | `GET /checkin?since=` (nothing new) | 10.3 | 11.9 | 13.5 | 49,086 |
 | `GET /checkin?since=&fields=id,title,status,priority,due_at` | 11.4 | 13.8 | 14.8 | 8,202 |
-| `GET /checkin` + `If-None-Match` (`304`) | **0.9** | 1.1 | 2.3 | — |
 | `GET /agents` | 8.8 | 10.6 | 19.1 | 271 |
 | `GET /items?assignee=my-agent&fields=id,title,due_at` (400 items) | 14.6 | 18.5 | 68.5 | 29,379 |
 | `POST /items/{id}/report` claim | 17.6 | 21.4 | 23.1 | 1,059 |
@@ -44,7 +43,6 @@ Same machine, 2,000 items.
 | Call | p50 ms | p95 ms | Bytes |
 |---|---:|---:|---:|
 | `GET /items?list_id=` (400 items, all fields) | 32.9 | 158.8 | 303,671 |
-| `GET /items?list_id=` + `If-None-Match` (`304`) | 0.9 | 1.3 | — |
 | `GET /items` (all 2,000) | 179.9 | 412.0 | 1,518,351 |
 | `GET /items/{id}` (detail) | 11.5 | 14.7 | 1,943 |
 | `PATCH /items/{id}` | 11.5 | 15.5 | 768 |
@@ -55,9 +53,10 @@ Same machine, 2,000 items.
 
 ## What the numbers say
 
-- **Check in with `If-None-Match`.** An unchanged check-in is a body-less `304` in under a
-  millisecond, answered before the route runs and free of the rate limit. Polling every few
-  seconds costs almost nothing.
+- **Check in with `since` and `fields=`.** Trimming the queue to the fields you use cuts an
+  unchanged check-in from 49 KB to 8 KB. To wait for work, hold `GET /checkin/stream` open or
+  long-poll with `wait` instead of asking every few seconds: a check-in depends on the time, so
+  it carries no `ETag` and never answers `304`.
 - **Batch the writes.** The five-call loop takes ~84 ms; the same writes as one `POST /batch`
   take ~29 ms, because the round trips and commits collapse into one. Under load (ten agents,
   four boards, 20,000 tasks; `docs/PERFORMANCE.md`) a five-change batch is ~80 ms: the tasks it
@@ -70,4 +69,4 @@ Same machine, 2,000 items.
   with `queue_total`, and `fields=` trims each, so the same check-in is 8 KB in ~11 ms (the queue comes from the item cache).
 - **Large lists cost by size.** Reads that return hundreds of full items are 30–40 ms here and
   show p95 spikes (Python's garbage collector on big responses). `fields=` is cut from the item cache, so
-  it saves server time as well as bytes; `limit`, `changed_since` and `304`s are the way to keep them cheap.
+  it saves server time as well as bytes; `limit` and `changed_since` are the way to keep them cheap.

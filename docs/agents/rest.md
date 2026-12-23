@@ -91,7 +91,8 @@ POST /api/v1/batch
   `{ok: true, result}` or `{ok: false, error, status}`.
 - Up to 100 ops. Each op needs its own scope (a read token can batch reads). A batch cannot
   contain another batch or a long-poll (an op with `wait` above 0: check-in,
-  `work next`). It counts as one request for rate limiting.
+  `work next`). For rate limiting it costs one read, plus one write for each op that changes
+  something.
 
 ### Which state of a task a result shows: `views`
 
