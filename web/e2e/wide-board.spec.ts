@@ -33,8 +33,11 @@ test('empty day columns fold to a strip; opening one sticks across a reload', as
   const day = addDays(today(), 2);
   await expect(column(page, day)).toHaveClass(/collapsed/);
   await expect(column(page, 'today')).not.toHaveClass(/collapsed/);
+  // Shown at once, saved to the account a moment later: reload once it is saved.
+  const saved = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().endsWith('/me/prefs') && r.ok());
   await column(page, day).locator('.column-strip').click();
   await expect(column(page, day)).not.toHaveClass(/collapsed/);
+  await saved;
   await page.reload();
   await expect(column(page, day)).not.toHaveClass(/collapsed/);
   await column(page, day).getByRole('button', { name: 'Column options' }).click();
