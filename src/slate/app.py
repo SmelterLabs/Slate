@@ -12,7 +12,7 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse
@@ -265,8 +265,10 @@ def create_app() -> FastAPI:
     )
 
     @app.get("/docs", include_in_schema=False)
-    def api_docs() -> HTMLResponse:
-        return api_docs_page(app.openapi_url or "/openapi.json")
+    def api_docs(request: Request) -> HTMLResponse:
+        # `request.app`, not the enclosing `app`: FastAPI caches route functions for the life of
+        # the process, so one that held its app would keep every app a test run builds.
+        return api_docs_page(request.app.openapi_url or "/openapi.json")
 
     @app.get("/healthz", include_in_schema=False)
     def healthz() -> dict:

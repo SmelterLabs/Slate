@@ -3,8 +3,10 @@ public health summary."""
 
 from __future__ import annotations
 
+import gc
 import inspect
 import re
+import weakref
 
 from fastapi.testclient import TestClient
 
@@ -77,3 +79,11 @@ def test_public_health_summary_is_cached_briefly(client, monkeypatch):
     for _ in range(5):
         assert client.get("/health").status_code in (200, 503)
     assert calls["n"] == 1
+
+
+def test_an_app_nobody_uses_is_freed():
+    """The suite builds an app per test. Kept ones slowed garbage collection until a pause ran
+    past the time limits of whichever test it hit (a route function that captured its app)."""
+    built = weakref.ref(create_app())
+    gc.collect()
+    assert built() is None
