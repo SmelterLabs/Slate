@@ -39,6 +39,24 @@ mode. Gotcha: `GET /invitations` rows and `/me` read the token row, so a sign-ou
 Tests: `tests/test_guest_sessions.py`, `web/src/lib/collaboration.test.ts`, the pasted-link path in
 `web/e2e/collaboration.spec.ts`.
 
+## Who gives an agent work
+
+`guests.may_reach` is the one rule, asked by every path that asks, assigns, hands over
+(`waiting_on_account_id`), mentions, starts or approves for an agent:
+
+- a project's guest never reaches a workspace agent (below);
+- a member's **personal agent** (`owner_account_id`) takes work only from its owner, or from another
+  personal agent of the same owner. It runs on the owner's computer with the owner's access, so an
+  admin is refused too. A mention by anyone else notifies and wakes nothing, a list's default
+  assignee passes it only its owner's cards, and a repeating rule or an automation assigns it only
+  when its owner wrote the rule (for **Run now**, also pressed it).
+
+What gives the agent no work asks `guests.refuse_guest` instead, so any member may answer a question
+the agent asked them, stop its run on a card they can edit, or clear its expired badge. When its
+owner gives it a card someone else wrote or edited, the brief quotes the text as information and
+names the writers (`brief._other_writers`). The board offers only accounts its viewer can direct
+(`mayDirect`, `board.pickable`). Tests: `tests/test_personal_agent_owner.py`.
+
 ## Members-only chat (workspace agents on a project)
 
 A **workspace agent** is any agent account that is not a guest and not Slate's own account

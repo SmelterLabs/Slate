@@ -229,6 +229,10 @@ def test_a_task_from_a_hidden_message_keeps_its_words_back(client, alex, world):
     url = f"{API}/messages/{said['id']}/task"
     where = {"list_id": world["ids"]["list_id"][0]}
     assert client.post(url, json=where, headers=alex).status_code == 422
+    # The board offers the first line; it is the message's words too.
+    offered = {**where, "title": f"@my-agent {SECRET}"}
+    refused = client.post(url, json=offered, headers=alex)
+    assert refused.status_code == 422 and "title of its own" in refused.text
     made = _ok(client.post(url, json={**where, "title": "Check the totals"}, headers=alex))
     seen = _ok(client.get(f"{API}/items/{made['id']}", headers=world["guests"]["guest"]))
     assert seen["title"] == "Check the totals" and SECRET not in str(seen)

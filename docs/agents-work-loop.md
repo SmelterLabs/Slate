@@ -387,7 +387,8 @@ Slate stays the doorbell: it never launches an agent.
 - **Runner** (`clients/python/slate_runner.py`, docs/agents/runner.md): one file, `httpx` + stdlib,
   copyable like `slate_client.py`. **One runner per machine**: `--config runner.toml`
   (`load_config`, `serve`) runs one `Runner` per `[[agent]]` in one process, each with its own
-  stream thread, token, env (`env_file`, `env`, `${VAR}`), cwd (the config folder) and cursor file;
+  stream thread, token, env (`env_file`, `env`, `${VAR}`), cwd (`cwd`, else the config folder), own
+  work folder (`SLATE_WORK_DIR`) and cursor file;
   a refused token retries every 5 min without stopping the others. Hermes Agent profiles on a
   multiplexing gateway are `HERMES_API_URL=.../p/<profile>`. Adding an agent is a config block,
   never a new service.
@@ -523,7 +524,10 @@ the board: every `item.commented` and `comment.edited` event of the comment has 
 comment sent or edited with that person's token (`api`, `mcp`) does not count, because a script or
 another agent acting for them may have written it. The adapters pass an authorizing comment on as
 the person's own instruction or approval and quote every other one as information. Nothing reads
-the words themselves to decide this.
+the words themselves to decide this. The messages of a chat turn and the comments of a page turn
+carry the same `authorizes` (`comments.typed_in_charge`), with `author_handle` and `author_kind`. A
+mention in a page's own text has no comment, so it never authorizes: anyone who edits the page may
+have written it.
 
 ### Inline command approvals
 
@@ -544,17 +548,21 @@ the prompt and records the decision; the adapter talks to the runtime.
   writes no event; a restart or the run's finish (`liveactivity.live.clear`) forgets it. The
   runner publishes it from a progress line carrying `approval` (`slate_runner.Runner.approval`).
 - **Decide** (`POST /items/{id}/approval {request_id, choice}`, 202, `work.decide_approval`):
-  only a workspace member (a person who is not a guest) may decide; an agent or a guest gets 403.
+  only a workspace member (a person who is not a guest) may decide, and for a member's personal
+  agent only its owner, on whose computer the command runs; anyone else gets 403.
   409 when no live lease holds the card.
   It records `item.approval_decided` (`after = {for: [lease holder], request_id, choice}`); the
   same `request_id` again in the same run returns the first decision. The board's
   `task/InlineApprovalCard.svelte` shows the tool, command and description with **Approve Once**,
   **Allow Session** (when offered) and **Deny**, and the decision once made. A command longer
-  than its box says so above it, and a cut one says it can only be approved in the agent's app.
+  than its box says so above it and can be approved once its end has been on screen, and a cut one
+  says it can only be approved in the agent's app. Invisible and direction-changing characters are
+  spelled out (`liveactivity.plainlyVisible`: `‹U+202E›`).
 - **Delivery:** the event is a `control` message on the holder's agent stream (as Stop is), and
   the heartbeat answer's `approvals` lists every decision of this run (`work.turn_control`). The
   runner appends each one once to the command's control file as `{"approval": {request_id,
-  choice, by, by_id, at}}`; the adapter forwards it to the runtime and then clears the prompt.
+  choice, by, by_id, at}}`; the adapter forwards it to the runtime and then clears the prompt. A
+  decision is for the request it names: when the runtime waits on another by then, it is dropped.
 - **What it is not:** card text never settles this prompt (no keyword is read as consent), chat
   and doc turns have no inline card, and the decision is not a Slate permission: it is consent
   for one runtime command, given to the runtime. When an adapter's watch ends with the approval

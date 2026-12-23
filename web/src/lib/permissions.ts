@@ -83,10 +83,18 @@ export function canStopRun(
   return true;
 }
 
-/** Can this viewer approve or deny a pending agent command on `listId`? Mirrors WriteAuth, edit list
- * level, person account kind, and non-guest role (src/slate/service/work.py decide_approval). Fails closed when `me` is null. */
-export function canDecideApproval(me: Me | null, listId: string | null | undefined): boolean {
-  if (!me || !hasWriteScope(me)) return false;
+/** Whether this viewer may give an account work (mirrors src/slate/service/guests.py may_reach): a
+ * guest never a workspace agent, and nobody but its owner a member's personal agent. */
+export function mayDirect(me: Me | null, account: Pick<Account, 'kind' | 'role' | 'handle' | 'owner_account_id'> | null | undefined): boolean {
+  if (me?.account.role === 'guest' && isWorkspaceAgent(account)) return false;
+  return !account?.owner_account_id || account.owner_account_id === me?.account.id;
+}
+
+/** Can this viewer approve or deny a pending command of `agent` on `listId`? Mirrors WriteAuth, edit list
+ * level, person account kind, non-guest role and a personal agent's owner (src/slate/service/work.py
+ * decide_approval). Fails closed when `me` is null. */
+export function canDecideApproval(me: Me | null, listId: string | null | undefined, agent?: Account | null): boolean {
+  if (!me || !hasWriteScope(me) || !mayDirect(me, agent)) return false;
   if (me.account.kind !== 'person' || me.account.role === 'guest') return false;
   return atLeast(me.access?.level ?? 'edit', 'edit') && atLeast(listLevel(me.access, listId), 'edit');
 }

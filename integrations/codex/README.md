@@ -45,6 +45,6 @@ Use `SLATE: ask alex: ...` when a person must answer or decide.
 | `CODEX_CLI` | Executable or command (default `codex`) |
 | `CODEX_MODEL` | Optional `--model` override |
 | `CODEX_SANDBOX` | Optional `--sandbox` mode (`read-only`, `workspace-write`, ...) |
-| `CODEX_CWD` | Working directory (`--cd`) |
+| `CODEX_CWD` | Working directory (`--cd`; default: the agent's own folder, `SLATE_WORK_DIR`) |
 | `CODEX_TURN_TIMEOUT` | Seconds before stopping a turn (default `900`) |
 | `CODEX_ASK` | Optional suggested ask recipient for `/brief` |

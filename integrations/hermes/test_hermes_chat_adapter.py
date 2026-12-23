@@ -456,6 +456,14 @@ def doc_task(thread=None, by="person-owner", body="@agent price the materials"):
     }
 
 
+def test_two_places_with_one_name_never_share_a_session():
+    a = {"channel": "list:a", "channel_name": "Work"}
+    b = {"channel": "list:b", "channel_name": "Work"}
+    env = {"SLATE_URL": "https://slate.example.com"}
+    titles = {run_task.chat_title(c, run_task.chat_session_path(env, c, "ag").stem) for c in (a, b)}
+    assert len(titles) == 2 and all(t.startswith("[Slate] chat: Work · ") for t in titles)
+
+
 @pytest.mark.parametrize("thread", [None, "c1"])
 def test_doc_turn_answers_with_page_context(env, thread):
     out, _, gw, slate = go(env, doc_task(thread))
@@ -466,7 +474,9 @@ def test_doc_turn_answers_with_page_context(env, thread):
     assert "@agent price the materials" in prompt and "Owner's current mention" in prompt
     if thread:
         assert "> Earlier note" in prompt
-    assert gw.created[0]["title"] == "[Slate] doc: Project plan"
+    # Two pages may share a title: the end says which one this is.
+    title, _, scope = gw.created[0]["title"].partition(" · ")
+    assert title == "[Slate] doc: Project plan" and len(scope) == 12
     assert not any("items" in path for _, path in slate.calls)
 
 

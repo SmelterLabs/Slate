@@ -12,6 +12,7 @@
 url = "https://slate.example.com"              # Slate, for every agent below
 env_file = "secrets.env"                        # optional KEY=VALUE file: tokens and ${VAR}s
 # state_dir = "."                               # where each agent's cursor goes (<name>-state.json)
+# cwd = "/path/to/project"                      # per agent: where its command starts (default: here)
 # lease = 900                                   # defaults for every agent; an agent may override
 # parallel = 1                                 # generic default; set per agent below
 

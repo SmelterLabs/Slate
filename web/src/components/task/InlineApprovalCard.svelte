@@ -2,12 +2,19 @@
   // Inline command approval card rendered directly inside the card chat while an agent run is
   // paused for approval. Displays the tool, command, and description with Approve Once / Deny
   // buttons (plus Allow Session when included in the runtime's choices).
-  import type { ApprovalChoice, LiveApproval } from '../../lib/liveactivity.svelte';
+  import { plainlyVisible, type ApprovalChoice, type LiveApproval } from '../../lib/liveactivity.svelte';
   import { canDecideApproval } from '../../lib/permissions';
   import { board } from '../../lib/store.svelte';
+  import type { Account } from '../../lib/types';
   import Icon from '../Icon.svelte';
 
-  let { itemId, listId, approval }: { itemId: string; listId: string | null; approval: LiveApproval } = $props();
+  let { itemId, listId, approval, agent = null }: {
+    itemId: string;
+    listId: string | null;
+    approval: LiveApproval;
+    /** Whose command it is: only its owner decides for a member's personal agent. */
+    agent?: Account | null;
+  } = $props();
 
   let submission = $state<{ itemId: string; requestId: string; choice: ApprovalChoice } | null>(null);
   const submitting = $derived(
@@ -17,11 +24,26 @@
   );
   const decided = $derived(approval.decided ?? null);
   const busy = $derived(submitting !== null || decided !== null);
-  const canDecide = $derived(canDecideApproval(board.me, listId));
+  const canDecide = $derived(canDecideApproval(board.me, listId, agent));
+  const owner = $derived(agent?.owner_account_id ? board.accountName(agent.owner_account_id) : undefined);
   const allowOnce = $derived(approval.choices.includes('once') && !approval.truncated);
   const allowSession = $derived(approval.choices.includes('session') && !approval.truncated);
+  const command = $derived(plainlyVisible(approval.command ?? ''));
   /** A command this long scrolls inside its box: say so, or its end goes unread. */
-  const longCommand = $derived((approval.command?.length ?? 0) > 600 || (approval.command?.split('\n').length ?? 0) > 12);
+  const longCommand = $derived(command.length > 600 || command.split('\n').length > 12);
+
+  // Nothing is approved before its end has been on screen: blank lines can push the part that
+  // matters below the box.
+  let box = $state<HTMLPreElement>();
+  let unread = $state(false);
+  function look() {
+    if (box && box.scrollTop + box.clientHeight >= box.scrollHeight - 4) unread = false;
+  }
+  $effect(() => {
+    void command;
+    unread = !!box;
+    look();
+  });
 
   async function pick(choice: ApprovalChoice) {
     if (busy || !canDecide) return;
@@ -46,7 +68,7 @@
     <span class="approval-title">
       <Icon name="alert" size={14} />
       <strong>Approval required</strong>
-      {#if approval.tool}<span class="approval-tool">{approval.tool}</span>{/if}
+      {#if approval.tool}<span class="approval-tool">{plainlyVisible(approval.tool)}</span>{/if}
     </span>
     {#if decided}
       <span class="approval-status" class:denied={decided.choice === 'deny'} data-approval-decided={decided.choice}>
@@ -55,16 +77,16 @@
     {/if}
   </div>
   {#if approval.description}
-    <p class="approval-desc" data-approval-description>{approval.description}</p>
+    <p class="approval-desc" data-approval-description>{plainlyVisible(approval.description)}</p>
   {/if}
   {#if approval.command}
     {#if longCommand && !approval.truncated}
       <p class="approval-note" data-approval-long>
-        Long command ({approval.command.length.toLocaleString()} characters). Scroll to read all of it before you decide.
+        Long command ({command.split('\n').length.toLocaleString()} lines, {command.length.toLocaleString()} characters). Scroll to its end to approve it.
       </p>
     {/if}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (a long command scrolls, so the keyboard must reach it) -->
-    <pre class="approval-cmd" data-approval-command tabindex={longCommand ? 0 : undefined}><code>{approval.command}</code></pre>
+    <pre class="approval-cmd" data-approval-command bind:this={box} onscroll={look} tabindex={longCommand || unread ? 0 : undefined}><code>{command}</code></pre>
   {/if}
   {#if approval.truncated}
     <p class="approval-note" data-approval-truncated>
@@ -79,7 +101,8 @@
             type="button"
             class="primary"
             data-approval-choice="once"
-            disabled={busy}
+            disabled={busy || unread}
+            title={unread ? 'Scroll to the end of the command first' : undefined}
             onclick={() => pick('once')}
           >
             {submitting === 'once' ? 'Approving…' : 'Approve Once'}
@@ -90,7 +113,8 @@
             type="button"
             class="secondary"
             data-approval-choice="session"
-            disabled={busy}
+            disabled={busy || unread}
+            title={unread ? 'Scroll to the end of the command first' : undefined}
             onclick={() => pick('session')}
           >
             {submitting === 'session' ? 'Allowing…' : 'Allow Session'}
@@ -107,7 +131,11 @@
         </button>
       </div>
     {:else}
-      <p class="approval-readonly" data-approval-readonly>Waiting for someone who can approve</p>
+      <p class="approval-readonly" data-approval-readonly>
+        {owner && agent?.owner_account_id !== board.me?.account.id
+          ? `Waiting for ${owner}: this agent runs on their computer`
+          : 'Waiting for someone who can approve'}
+      </p>
     {/if}
   {/if}
 </div>

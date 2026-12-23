@@ -335,7 +335,28 @@ def _lead_days(value: Any) -> int:
     return days
 
 
-def _clean(session: Session, fields: Mapping[str, Any], tz: ZoneInfo, now: datetime) -> dict:
+def _assignees(
+    session: Session, actor: Actor, refs: list[str], rule: Recurrence | None
+) -> list[str]:
+    """Account ids for a rule's assignees; each new one is someone the actor may give work."""
+    already = set(rule.assignee_ids_json or []) if rule is not None else set()
+    ids = set()
+    for ref in refs:
+        account = items_svc.resolve_account(session, ref)
+        if account.id not in already:
+            guests.refuse(session, actor.account_id, account)
+        ids.add(account.id)
+    return sorted(ids)
+
+
+def _clean(
+    session: Session,
+    actor: Actor,
+    fields: Mapping[str, Any],
+    tz: ZoneInfo,
+    now: datetime,
+    rule: Recurrence | None = None,
+) -> dict:
     """Validate the given FIELDS into column values (only the keys present)."""
     unknown = set(fields) - FIELDS
     if unknown:
@@ -352,8 +373,7 @@ def _clean(session: Session, fields: Mapping[str, Any], tz: ZoneInfo, now: datet
     if "tags" in fields:
         out["tags_json"] = sorted({tags_svc.normalize(n) for n in fields["tags"] or []})
     if "assignees" in fields:
-        ids = [items_svc.resolve_account(session, r).id for r in fields["assignees"] or []]
-        out["assignee_ids_json"] = sorted(set(ids))
+        out["assignee_ids_json"] = _assignees(session, actor, fields["assignees"] or [], rule)
     if "rrule" in fields:
         out["rrule"] = _clean_rrule(fields["rrule"])
     if "timezone" in fields:
@@ -706,6 +726,7 @@ def create_recurrence(
             dtstart = adopted.due_at.astimezone(tz).date().isoformat()
     values = _clean(
         session,
+        actor,
         {
             **fields,
             "list_id": list_id,
@@ -810,7 +831,7 @@ def update_recurrence(
     rule = get_recurrence(session, rule_id)
     _require_edit(session, rule, "change this repeating rule")
     tz = _zone(changes.get("timezone", rule.timezone))
-    values = _clean(session, changes, tz, now)
+    values = _clean(session, actor, changes, tz, now, rule)
     if "list_id" in values:
         access.require_list_level(
             session, values["list_id"], access.EDIT, "move this repeating rule into that list"

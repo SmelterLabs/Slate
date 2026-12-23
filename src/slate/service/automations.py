@@ -894,10 +894,12 @@ def _do(
     item: Item,
     actor_handle: str | None,
     guest_id: str | None,
+    chosen_by: Sequence[str],
 ) -> str:
     """Run one action (one change). Returns a short note; raises ServiceError on failure. With
     `guest_id` (a guest wrote the rule or set it off) it reaches no workspace agent, as nothing a
-    guest does themselves would (service/guests.py)."""
+    guest does themselves would, and it assigns only an agent that `chosen_by` (the rule's author,
+    and who pressed Run now) may give work (service/guests.py)."""
     kind = action["type"]
     view = items_svc.views(session, [item])[0]
     if guest_id is not None:
@@ -912,6 +914,9 @@ def _do(
     if kind in ("assign", "unassign"):
         handles = {a["handle"] for a in view["assignees"]}
         if kind == "assign":
+            target = items_svc.resolve_account(session, action["account"])
+            for account_id in chosen_by:
+                guests.refuse(session, account_id, target)
             handles.add(action["account"])
         else:
             handles.discard(action["account"])
@@ -1137,6 +1142,7 @@ def run_rule(
     guest_id = next(
         (i for i in (triggered_by, rule.created_by) if guests.is_guest(session, i)), None
     )
+    chosen_by = [rule.created_by, *([triggered_by] if caller_rights and triggered_by else [])]
     results: list[dict[str, Any]] = []
     if caller_rights:
         refusal = None
@@ -1241,7 +1247,7 @@ def run_rule(
                             note = again.detail
                             ok_flag = again.status == "ok"
                         else:
-                            note = _do(session, actor, action, item, handle, guest_id)
+                            note = _do(session, actor, action, item, handle, guest_id, chosen_by)
                             ok_flag = True
                             session.add(
                                 AutomationActionReceipt(
@@ -1256,7 +1262,7 @@ def run_rule(
                                 )
                             )
                     else:
-                        note = _do(session, actor, action, item, handle, guest_id)
+                        note = _do(session, actor, action, item, handle, guest_id, chosen_by)
                         ok_flag = True
                 results.append({"action": kind, "ok": ok_flag, "detail": note})
             except ServiceError as exc:

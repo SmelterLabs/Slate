@@ -67,7 +67,8 @@ env = { RUNNER_API_URL = "https://agents.example.com", RUNNER_AGENT_ID = "..." }
 | Key | Where | Meaning |
 |---|---|---|
 | `url` | top or agent | Slate's address |
-| `exec` | top or agent | The command run once per task; it runs in the config file's folder |
+| `exec` | top or agent | The command run once per task |
+| `cwd` | agent | The folder the command starts in; default the config file's folder, so `exec` may name its script relative to it |
 | `token_env` / `token_file` | agent | The agent's token: an env var name (default `SLATE_TOKEN`) or a file holding it |
 | `env` | agent | Env for the command; `${VAR}` is filled from this process's environment, the top `env_file`, the agent's `env_file` and earlier keys |
 | `env_file` | top and agent | `KEY=VALUE` files. The top one only fills `${VAR}` and `token_env` and never reaches a command; the agent's is also passed to that agent's command |
@@ -76,6 +77,14 @@ env = { RUNNER_API_URL = "https://agents.example.com", RUNNER_AGENT_ID = "..." }
 
 Each agent holds its own stream and runs its own tasks with its own environment; one agent's
 bad token or outage doesn't stop the others (it is retried every 5 minutes).
+
+**Start the AI runtime in a folder of its own.** The config file's folder often holds every
+agent's token files. `SLATE_WORK_DIR` names an empty folder per agent (`<name>-work` beside its
+state file, made by the runner); the bundled Claude Code, Codex and Hermes CLI adapters start their
+runtime there unless you name a project folder (`CLAUDE_CWD`, `CODEX_CWD`, `HERMES_CWD`). A command
+of your own should do the same, or set `cwd`. This keeps the files out of the way, not out of
+reach: a runtime that may read any file still can. Where that matters, run each agent as its own OS
+user.
 
 **Each command sees only its own agent's secrets.** Agent commands are AI runtimes fed card and
 chat text, so a command must never hold another agent's token. A command's environment is
@@ -418,6 +427,8 @@ trashed, including when the agent itself closed it). The runner invokes the comm
 `SLATE_EVENT=closed`, `SLATE_ITEM_ID`, `SLATE_URL`, and `SLATE_TOKEN` in its environment and
 `{"kind": "item_closed", "item_id": "...", "type": "...", "thread": {"ref": "..."}}` on stdin, with no
 work grant taken. Adapters can use this to archive a session or tear down a scratch workspace.
+Closed cards are told one at a time, each card once; past 200 waiting, the oldest is skipped and
+logged, so a hook must not be the only thing that cleans up.
 
 **Cut-off run hook (`settle`).** When a command declares `"settle": true` in its `--capabilities`
 JSON, the runner asks it about a task run that was cut off (its runner died, or the lease was

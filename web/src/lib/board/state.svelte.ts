@@ -15,7 +15,7 @@ import { hiddenAsFinished, isOpen, isParked } from '../format';
 import { attention, byList, projectAttention, type Attention, type Need, type ProjectNeed } from '../attention';
 import { workspaceDay } from '../quickadd';
 import { workingItems } from '../pickup';
-import { listLevel } from '../permissions';
+import { listLevel, mayDirect } from '../permissions';
 import { applyEvent } from '../reducer';
 import { safeColor } from '../mdcore';
 import type { CommentDot } from '../commentdots';
@@ -309,15 +309,14 @@ export class BoardState {
     return projectAttention(this.sections, this.me?.access);
   }
 
-  /** Accounts a person can pick to assign, mention or hand work to: not disabled, and not
-   * `slate`, the account Slate's own scheduler acts as. */
+  /** Accounts in use: not disabled, and not `slate`, the account Slate's own scheduler acts as. */
+  get enabled(): Account[] {
+    return Object.values(this.accounts).filter((a) => !a.disabled_at && a.handle !== 'slate');
+  }
+
+  /** Accounts this person can assign, mention or hand work to. The server refuses the rest. */
   get pickable(): Account[] {
-    // A guest never reaches the workspace's own agents, only a project's guest agents:
-    // the server refuses an Ask, an assignment or Run now for them (service/guests.py).
-    const guest = this.me?.account.role === 'guest';
-    return Object.values(this.accounts).filter(
-      (a) => !a.disabled_at && a.handle !== 'slate' && !(guest && a.kind === 'agent' && a.role !== 'guest'),
-    );
+    return this.enabled.filter((a) => mayDirect(this.me, a));
   }
 
   accountName(id: string): string | undefined {

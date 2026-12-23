@@ -297,6 +297,33 @@ def test_inline_approval_fetches_run_state_when_sse_frame_omits_generation(
     )
 
 
+def test_a_decision_is_never_moved_to_another_command(tmp_path, state_file):  # noqa: F811
+    """The person approved `prm_old`; by the time it arrives another command is waiting."""
+    gw = Live(
+        events=[
+            ("run.started", {"run_id": "run_7"}),
+            ("assistant.completed", {"run_id": "run_7", "content": "Listed.\nSLATE: done"}),
+            ("run.completed", {"run_id": "run_7"}),
+        ]
+    )
+    gw.runs["run_7"] = {
+        "status": "waiting_for_approval",
+        "execution_generation": 42,
+        "pending_controls": [
+            {"kind": "approval", "prompt_id": "prm_new", "command": "rm -r /", "choices": ["once"]}
+        ],
+    }
+    env = env_with(
+        state_file,
+        SLATE_CONTROL=control_file(
+            tmp_path, {"approval": {"request_id": "prm_old", "choice": "once", "by": "alex"}}
+        ),
+    )
+    _, lines, _ = go(gw, env=env)
+    assert [c for c in gw.controls if c[1] == "approval"] == []
+    assert any("now asks about another" in str(ln.get("note")) for ln in lines)
+
+
 def test_approval_ask_does_not_tell_user_to_approve_in_slate():
     out = run_task.approval_ask("sess-1", {})
     assert out["outcome"] == "ask"

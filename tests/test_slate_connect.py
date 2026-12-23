@@ -97,6 +97,16 @@ def options(tmp_path):
     )
 
 
+def _module(connect, runner_class):
+    """slate_runner with its Runner replaced."""
+    return SimpleNamespace(
+        Runner=runner_class,
+        RUNNER_PROTOCOL=2,
+        SlateHTTPError=RuntimeError,
+        base_env=connect._runner_module().base_env,
+    )
+
+
 def test_url_validation_and_no_argv_code(connect, capsys):
     for bad in (
         "http://example.com",
@@ -254,7 +264,6 @@ def test_real_runner_claims_dummy_exec_and_finishes(
 
 
 def test_resident_path_calls_supported_runner_method(connect, tmp_path, monkeypatch):
-    from types import SimpleNamespace
 
     calls = []
 
@@ -268,7 +277,7 @@ def test_resident_path_calls_supported_runner_method(connect, tmp_path, monkeypa
         def stop(self):
             calls.append("stop")
 
-    module = SimpleNamespace(Runner=DummyRunner, RUNNER_PROTOCOL=2, SlateHTTPError=RuntimeError)
+    module = _module(connect, DummyRunner)
     monkeypatch.setattr(connect, "_runner_module", lambda: module)
     with httpx.Client(transport=httpx.MockTransport(fake_server)) as client:
         connect.connect_local(client=client, **options(tmp_path))
@@ -279,7 +288,6 @@ def test_resident_path_calls_supported_runner_method(connect, tmp_path, monkeypa
 def test_signal_does_not_wait_for_own_active_run(connect, tmp_path, monkeypatch):
     import signal
     import threading
-    from types import SimpleNamespace
 
     stopped = threading.Event()
     main_thread = threading.get_ident()
@@ -296,7 +304,7 @@ def test_signal_does_not_wait_for_own_active_run(connect, tmp_path, monkeypatch)
             assert threading.get_ident() != main_thread
             stopped.set()
 
-    module = SimpleNamespace(Runner=DummyRunner, RUNNER_PROTOCOL=2, SlateHTTPError=RuntimeError)
+    module = _module(connect, DummyRunner)
     monkeypatch.setattr(connect, "_runner_module", lambda: module)
     with httpx.Client(transport=httpx.MockTransport(fake_server)) as client:
         connect.connect_local(client=client, **options(tmp_path))
@@ -305,7 +313,6 @@ def test_signal_does_not_wait_for_own_active_run(connect, tmp_path, monkeypatch)
 
 def test_heartbeat_failure_stops_resident_without_secret_logs(connect, tmp_path, monkeypatch):
     import threading
-    from types import SimpleNamespace
 
     stopped = threading.Event()
     beats = []
@@ -320,7 +327,7 @@ def test_heartbeat_failure_stops_resident_without_secret_logs(connect, tmp_path,
         def stop(self):
             stopped.set()
 
-    module = SimpleNamespace(Runner=DummyRunner, RUNNER_PROTOCOL=2, SlateHTTPError=RuntimeError)
+    module = _module(connect, DummyRunner)
     monkeypatch.setattr(connect, "_runner_module", lambda: module)
     monkeypatch.setattr(connect, "HEARTBEAT_SECONDS", 0.01)
 
@@ -409,7 +416,7 @@ def test_heartbeat_retries_transient_errors_and_recovers(
         def stop(self):
             stopped.set()
 
-    module = SimpleNamespace(Runner=DummyRunner, RUNNER_PROTOCOL=2, SlateHTTPError=RuntimeError)
+    module = _module(connect, DummyRunner)
     monkeypatch.setattr(connect, "_runner_module", lambda: module)
     monkeypatch.setattr(connect, "HEARTBEAT_SECONDS", 0.01)
 
@@ -468,7 +475,7 @@ def test_heartbeat_backoff_doubles_caps_and_resets(connect, tmp_path, monkeypatc
         def stop(self):
             pass
 
-    module = SimpleNamespace(Runner=DummyRunner, RUNNER_PROTOCOL=2, SlateHTTPError=RuntimeError)
+    module = _module(connect, DummyRunner)
     monkeypatch.setattr(connect, "_runner_module", lambda: module)
     monkeypatch.setattr(connect, "_make_event", RecordingEvent)
 
@@ -510,7 +517,7 @@ def test_heartbeat_non_transient_stops_immediately_after_transient_errors(
         def stop(self):
             stopped.set()
 
-    module = SimpleNamespace(Runner=DummyRunner, RUNNER_PROTOCOL=2, SlateHTTPError=RuntimeError)
+    module = _module(connect, DummyRunner)
     monkeypatch.setattr(connect, "_runner_module", lambda: module)
     monkeypatch.setattr(connect, "HEARTBEAT_SECONDS", 0.01)
 
@@ -583,7 +590,7 @@ def test_monitor_exits_promptly_during_backoff(connect, tmp_path, monkeypatch, m
         def stop(self):
             stopped.set()
 
-    module = SimpleNamespace(Runner=DummyRunner, RUNNER_PROTOCOL=2, SlateHTTPError=RuntimeError)
+    module = _module(connect, DummyRunner)
     monkeypatch.setattr(connect, "_runner_module", lambda: module)
     monkeypatch.setattr(connect, "_make_event", BackoffEvent)
 
@@ -623,7 +630,7 @@ def test_initial_startup_heartbeat_still_fails_fast_on_transient_error(
         def stop(self):
             pass
 
-    module = SimpleNamespace(Runner=DummyRunner, RUNNER_PROTOCOL=2, SlateHTTPError=RuntimeError)
+    module = _module(connect, DummyRunner)
     monkeypatch.setattr(connect, "_runner_module", lambda: module)
 
     def server(r):

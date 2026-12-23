@@ -24,8 +24,8 @@
   // The form starts from the message it was opened on.
   const first = untrack(() => m);
   const choices = $derived(taskListChoices(board.sections, (id) => board.listsOf(id)));
-  // A task has no members-only side, so a hidden message's words are not offered as its title.
-  let title = $state(first.members_only ? '' : firstLine(first.body_md));
+  // In a list guests read, Slate refuses a hidden message's own words as the title and says so.
+  let title = $state(firstLine(first.body_md));
   let listId = $state(defaultTaskListId(first.channel, taskListChoices(board.sections, (id) => board.listsOf(id))));
   let due = $state('');
   let assignMe = $state(false);
@@ -66,7 +66,7 @@
     <h3>Turn into task</h3>
     <blockquote class="chat-quote">{m.body_md.length > 280 ? `${m.body_md.slice(0, 279)}…` : m.body_md}</blockquote>
     {#if m.members_only}
-      <p class="muted small">Guests cannot see this message. If the list you pick has guests, the task gets only your title, not the message or its files.</p>
+      <p class="muted small">Guests cannot see this message. If the list you pick has guests, the task needs a title of your own, and gets nothing else of the message.</p>
     {/if}
     <label>
       <span>Title</span>

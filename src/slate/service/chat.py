@@ -705,9 +705,14 @@ def post(
         # Workspace agents retain direct-chat addressing. A guest-role project agent shares
         # its chat with people talking to each other: only an explicit mention addresses it.
         agent = session.get(Account, ch.account_id)
-        if guests.workspace_agent(agent) and agent.handle not in mentions:
+        if (
+            guests.workspace_agent(agent)
+            and agent.handle not in mentions
+            and guests.may_reach(session, actor.account_id, agent)
+        ):
             mentions = [agent.handle, *mentions]
-    hidden = members_only_post(session, actor.account_id, mentions, root)
+    # Hidden by whom it names, reached or not.
+    hidden = members_only_post(session, actor.account_id, mentions_in(session, body), root)
     with apply_change(session, actor) as cx:
         msg = Message(
             id=new_event_id(),
@@ -753,9 +758,10 @@ def edit(session: Session, actor: Actor, message_id: str, *, body_md: str) -> Me
     before = msg.body_md
     mentions = guests.reachable_handles(session, actor.account_id, mentions_in(session, body))
     added = [h for h in mentions if h not in (msg.mentions_json or [])]
+    named = mentions_in(session, body)
     # An edit that now @mentions a workspace agent hides the message from guests; an edit never
     # shows a hidden one again. Read before the change (a query would flush the edit early).
-    hide = not msg.members_only and members_only_post(session, msg.author_id, added, None)
+    hide = not msg.members_only and members_only_post(session, msg.author_id, named, None)
     with apply_change(session, actor) as cx:
         if hide:
             msg.members_only = True
@@ -886,9 +892,9 @@ def make_task(
     author = session.get(Account, msg.author_id)
     # A task has no members-only side: in a list guests read, a hidden message stays in chat.
     withheld = msg.members_only and guests.read_here(session, target)
-    if withheld and not (fields.get("title") or "").strip():
+    if withheld and (fields.get("title") or "").strip() in ("", default_title(msg.body_md)):
         raise Invalid(
-            "that message is hidden from the guests who read this list: give the task its own title"
+            "guests read this list and cannot see that message: give the task a title of its own"
         )
     quote = "\n".join(f"> {line}" for line in msg.body_md.splitlines())
     thread_id = msg.parent_id or msg.id

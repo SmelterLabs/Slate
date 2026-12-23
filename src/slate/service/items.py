@@ -873,6 +873,13 @@ def _set_tags(cx: Change, item: Item, names: Iterable[str]) -> None:
     )
 
 
+def _waiting_on(session: Session, actor: Actor, ref: str) -> Account:
+    """Who a task may wait on. Waiting on an agent hands it the task (`work.eligible`)."""
+    account = resolve_account(session, ref)
+    guests.refuse(session, actor.account_id, account)
+    return account
+
+
 def _new_item(
     session: Session, actor: Actor, *, list_id: str, parent: Item | None, fields: Mapping[str, Any]
 ) -> Item:
@@ -906,7 +913,7 @@ def _new_item(
         due_at=parse_when(fields.get("due_at")),
         due_date_only=_due_date_only(fields),
         completed_at=utcnow() if status and status.kind == StatusKind.done else None,
-        waiting_on_account_id=resolve_account(session, waiting).id if waiting else None,
+        waiting_on_account_id=_waiting_on(session, actor, waiting).id if waiting else None,
         acceptance_md=fields.get("acceptance_md"),
         external_ref=_external_ref(fields.get("external_ref")),
         position=position,
@@ -1325,6 +1332,9 @@ def _apply_changes(cx: Change, item: Item, prepared: Mapping[str, Any]) -> None:
             cx.set(item, "list_id", changes["list_id"], "item.moved")
         if "external_ref" in values:
             _claim_ref(session, values["external_ref"], item.id)
+        waits_on = values.get("waiting_on_account_id")
+        if waits_on is not None and waits_on != item.waiting_on_account_id:
+            _waiting_on(session, cx.actor, waits_on)
         for key, value in values.items():
             cx.set(item, key, value, "item.updated")
         now = utcnow()
@@ -1337,7 +1347,7 @@ def _apply_changes(cx: Change, item: Item, prepared: Mapping[str, Any]) -> None:
             cx.set(item, "stalled_at", None, "item.updated")
         if bulk and "waiting_on_account_id" in changes:
             ref = changes["waiting_on_account_id"]
-            waiting = resolve_account(session, ref).id if ref else None
+            waiting = _waiting_on(session, cx.actor, ref).id if ref else None
             cx.set(item, "waiting_on_account_id", waiting, "item.updated")
         if "body_md" in changes:
             body = changes["body_md"] or ""

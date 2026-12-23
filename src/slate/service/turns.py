@@ -49,7 +49,7 @@ from slate.models import (
     Role,
     utcnow,
 )
-from slate.service import access, chat, guests, work
+from slate.service import access, chat, comments, guests, work
 from slate.service.core import Actor, Change, apply_change
 from slate.service.errors import Conflict, Forbidden, Invalid, NotFound
 
@@ -649,7 +649,7 @@ def clear(
                 "only a person clears an agent's expired turn; an agent reconciles its own "
                 "with its run proof"
             )
-        guests.refuse(session, actor.account_id, session.get(Account, agent_id))
+        guests.refuse_guest(session, actor.account_id, session.get(Account, agent_id))
         row = session.get(k.model, (agent_id, place, _key(thread_id)), populate_existing=True)
         if row is None or row.claimed_at is None:
             raise Conflict(f"no expired turn {k.where(place, thread_id)} to clear")
@@ -732,7 +732,9 @@ def wake_mentioned(
                 Account.disabled_at.is_(None),
             )
         )
-        if (a.wake or "push") == "push" and can_wake(poster, a)
+        if (a.wake or "push") == "push"
+        and guests.may_reach(session, poster.id, a)
+        and can_wake(poster, a)
     ]
     if not agents:
         return
@@ -875,7 +877,24 @@ def _chat_view(session: Session, row: ChatWake) -> dict[str, Any]:
         msgs = chat.thread(session, row.thread_id)
     else:
         msgs = chat.messages(session, row.channel, limit=TURN_MESSAGES)
-    views = {v["id"]: v for v in chat.message_views(session, [*msgs, msg])}
+    said = {m.id: m.author_id for m in [*msgs, msg]}
+    authors = comments.authors_of(session, list(said.values()))
+    authorizes = comments.typed_in_charge(
+        session,
+        row.account_id,
+        said,
+        types=("message.posted", "message.edited"),
+        written_id=Event.subject_id,
+    )
+    views = {}
+    for v in chat.message_views(session, [*msgs, msg]):
+        handle, kind = authors.get(v["author_id"], (None, None))
+        views[v["id"]] = {
+            **v,
+            "author_handle": handle,
+            "author_kind": kind,
+            "authorizes": v["id"] in authorizes,
+        }
     return {
         "channel": ch.key,
         "channel_name": ch.name,
@@ -1169,7 +1188,20 @@ def _doc_view(session: Session, row: DocWake) -> dict[str, Any]:
                 .order_by(DocComment.created_at, DocComment.id)
             )
         )
-    comments = doc_threads.views(session, doc, thread) if thread else []
+    authorizes = comments.typed_in_charge(
+        session,
+        row.account_id,
+        {c.id: c.author_id for c in thread},
+        types=("doc.commented", "doc.comment_edited"),
+        written_id=func.coalesce(
+            func.json_extract(Event.after_json, "$.comment_id"),
+            func.json_extract(Event.after_json, "$.id"),
+        ),
+    )
+    said = [
+        {**v, "authorizes": v["id"] in authorizes}
+        for v in (doc_threads.views(session, doc, thread) if thread else [])
+    ]
     root = thread[0] if thread and thread[0].id == row.thread_id else None
     if doc.kind == "file":
         section = (
@@ -1194,13 +1226,13 @@ def _doc_view(session: Session, row: DocWake) -> dict[str, Any]:
             "by_id": row.by_id,
             "by_handle": by.handle if by else None,
             "by_kind": by.kind.value if by else None,
-            "comment": next((c for c in comments if c["id"] == row.comment_id), None),
+            "comment": next((c for c in said if c["id"] == row.comment_id), None),
         },
         "file": _file_turn_context(session, doc, root),
-        "anchor": _review_anchor(root, comments),
+        "anchor": _review_anchor(root, said),
         "section_md": section,
         "body_chars": len(doc.body_md or ""),
-        "comments": comments,
+        "comments": said,
         "may": {"reply": True, "edit": doc.kind == "page" and level >= access.EDIT},
         "lease": lease_view(row),
     }
