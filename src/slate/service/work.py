@@ -29,7 +29,9 @@ Which task: `eligible()` in SQL, best first.
   pressed after the last report (the scheduler's retry is one) overrides waiting on someone,
   `review`, `failed` and the blocked pause: whoever pressed it wants the agent to go on. A
   pending Ask for the account overrides the same and a done status too, but Asks already
-  pending at its failed finish wait for a retry, Run now or a new Ask.
+  pending at its failed finish wait for a retry, Run now or a new Ask. An Ask also reaches a
+  card that is set aside (parked, on a reference list, blocked by an open task or not started
+  yet): those hold back work, not an answer, and the card stays set aside afterwards.
 
 Reply turns: when a task is `blocked` by an agent and waiting on a person, that person's next
 comment on it is a reply to the agent (comments.add_comment): it is addressed to the agent as
@@ -95,7 +97,7 @@ from slate.service import access, comments, guests, links, reports
 from slate.service.core import Actor, apply_change
 from slate.service.errors import Conflict, Forbidden, Invalid, NotFound
 from slate.service.items import PRIORITY_RANK, get_item, resolve_account, update_item
-from slate.service.lists import WORK_LIST
+from slate.service.lists import WORK_LIST, on_work_list
 
 log = logging.getLogger(__name__)
 
@@ -201,10 +203,9 @@ def eligible(
         .where(
             Item.kind == ItemKind.task,
             Item.archived_at.is_(None),
-            Item.parked_until.is_(None),
             List.archived_at.is_(None),
-            WORK_LIST,
             Section.archived_at.is_(None),
+            or_(and_(Item.parked_until.is_(None), WORK_LIST), asked),
         )
     )
     open_status = or_(
@@ -307,8 +308,8 @@ def eligible(
     q = q.where(
         lease.item_id.is_(None),  # expired is unknown, not proof of remote cancellation
         or_(is_mine, and_(unassigned, true() if pool else false())),
-        Item.id.not_in(links.blocked_item_ids()),
-        or_(Item.start_at.is_(None), Item.start_at <= now, and_(pressed, requested_now)),
+        or_(Item.id.not_in(links.blocked_item_ids()), asked),
+        or_(Item.start_at.is_(None), Item.start_at <= now, and_(pressed, requested_now), asked),
         or_(
             Item.waiting_on_account_id.is_(None),
             Item.waiting_on_account_id == account_id,
@@ -772,6 +773,13 @@ def _is_asked(session: Session, item_id: str, account_id: str) -> bool:
     return (
         session.scalar(_asked_items(account_id).where(Comment.item_id == item_id).limit(1))
         is not None
+    )
+
+
+def _retryable(session: Session, item: Item, account_id: str) -> bool:
+    """Not parked and on a work list, or the account still owes an answer there."""
+    return (item.parked_until is None and on_work_list(session, item.id)) or _is_asked(
+        session, item.id, account_id
     )
 
 
@@ -1642,9 +1650,9 @@ def retry_info(session: Session, items: Sequence[Item]) -> dict[str, dict[str, A
             and count >= 1
             and item.archived_at is None
             and item.completed_at is None
-            and item.parked_until is None
             and item.agent_state_at is not None
             and (item.run_requested_at is None or item.run_requested_at < item.agent_state_at)
+            and _retryable(session, item, item.agent_state_by)
         ):
             wait = RETRY_AFTER[count - 1] if count <= len(RETRY_AFTER) else SLOW_RETRY
             next_retry_at = item.agent_state_at + wait
