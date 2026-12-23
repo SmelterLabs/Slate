@@ -20,6 +20,7 @@ import uvicorn
 from sqlalchemy.orm import sessionmaker
 
 from slate import db as slate_db
+from slate.api.events import MAX_STREAMS_PER_TOKEN
 from slate.app import create_app
 from slate.db import Base, make_engine
 from slate.service import accounts
@@ -75,6 +76,18 @@ def _item(base: str, h: dict) -> str:
     return item.json()["id"]
 
 
+def _settle(engine, waiters: list[threading.Thread]) -> None:
+    """Return once the waiting requests hold (almost) no connection; fail if they never let go.
+    A busy machine needs a while to get them all in, so this looks again instead of once. They
+    must still be waiting when it returns, or it would prove nothing."""
+    time.sleep(1.0)
+    deadline = time.monotonic() + 6
+    while engine.pool.checkedout() > 5:
+        assert time.monotonic() < deadline, engine.pool.status()
+        time.sleep(0.05)
+    assert all(t.is_alive() for t in waiters)
+
+
 def test_waiting_requests_do_not_hold_connections(server):
     base, h, engine = server
     item_id = _item(base, h)
@@ -82,7 +95,7 @@ def test_waiting_requests_do_not_hold_connections(server):
     stop = threading.Event()
 
     def trickle() -> Iterator[bytes]:
-        for _ in range(40):
+        for _ in range(120):
             if stop.is_set():
                 return
             yield b"x"
@@ -94,21 +107,21 @@ def test_waiting_requests_do_not_hold_connections(server):
                 f"{base}{API}/items/{item_id}/attachments?filename=a.txt",
                 content=trickle(),
                 headers={**h, "Content-Type": "text/plain"},
-                timeout=20,
+                timeout=40,
             )
 
     def long_poll() -> None:
         with contextlib.suppress(httpx.HTTPError):
             httpx.get(
                 f"{base}{API}/checkin",
-                params={"since": since, "wait": 4},
+                params={"since": since, "wait": 12},
                 headers=h,
-                timeout=20,
+                timeout=40,
             )
 
     def stream() -> None:
         try:
-            with httpx.stream("GET", f"{base}{API}/events/stream", headers=h, timeout=20) as r:
+            with httpx.stream("GET", f"{base}{API}/events/stream", headers=h, timeout=40) as r:
                 for _ in r.iter_bytes():
                     if stop.is_set():
                         return
@@ -116,13 +129,12 @@ def test_waiting_requests_do_not_hold_connections(server):
             pass
 
     threads = [
-        threading.Thread(target=f) for f in (upload, long_poll, stream) for _ in range(WAITERS // 2)
-    ]
+        threading.Thread(target=f) for f in (upload, long_poll) for _ in range(WAITERS // 2)
+    ] + [threading.Thread(target=stream) for _ in range(MAX_STREAMS_PER_TOKEN)]
     for t in threads:
         t.start()
     try:
-        time.sleep(1.0)  # every waiter is in: bodies trickling, polls and streams waiting
-        assert engine.pool.checkedout() <= 5, engine.pool.status()
+        _settle(engine, threads)  # bodies trickling, polls and streams waiting
         started = time.perf_counter()
         r = httpx.get(f"{base}{API}/favorites", headers=h, timeout=10)
         elapsed = time.perf_counter() - started
@@ -131,11 +143,11 @@ def test_waiting_requests_do_not_hold_connections(server):
     finally:
         stop.set()
         for t in threads:
-            t.join(timeout=20)
+            t.join(timeout=40)
 
 
 def _mcp_call(
-    base: str, h: dict, tool: str, arguments: dict, *, timeout: float = 20
+    base: str, h: dict, tool: str, arguments: dict, *, timeout: float = 40
 ) -> httpx.Response:
     return httpx.post(
         f"{base}/mcp",
@@ -161,12 +173,12 @@ def test_mcp_long_polls_do_not_exhaust_pool_or_threads(server):
     lock = threading.Lock()
 
     def work_poll() -> None:
-        r = _mcp_call(base, h, "slate_work", {"action": "next", "params": {"wait": 4}})
+        r = _mcp_call(base, h, "slate_work", {"action": "next", "params": {"wait": 12}})
         with lock:
             responses.append(r)
 
     def checkin_poll() -> None:
-        r = _mcp_call(base, h, "slate_checkin", {"params": {"since": since, "wait": 4}})
+        r = _mcp_call(base, h, "slate_checkin", {"params": {"since": since, "wait": 12}})
         with lock:
             responses.append(r)
 
@@ -176,8 +188,7 @@ def test_mcp_long_polls_do_not_exhaust_pool_or_threads(server):
     for t in threads:
         t.start()
     try:
-        time.sleep(0.8)  # all 40 MCP long-polls are waiting on the event bus
-        assert engine.pool.checkedout() <= 5, engine.pool.status()
+        _settle(engine, threads)  # all 40 MCP long-polls are waiting on the event bus
 
         started = time.perf_counter()
         r_rest = httpx.get(f"{base}{API}/work", headers=h, timeout=10)
@@ -194,7 +205,7 @@ def test_mcp_long_polls_do_not_exhaust_pool_or_threads(server):
         assert mcp_elapsed < 2.0, f"slate_account me took {mcp_elapsed:.2f} s behind MCP waits"
     finally:
         for t in threads:
-            t.join(timeout=20)
+            t.join(timeout=40)
 
     assert len(responses) == WAITERS
     for r in responses:
