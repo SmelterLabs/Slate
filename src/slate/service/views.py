@@ -268,7 +268,8 @@ def _check_value(value: Any) -> None:
             raise Invalid("a filter value is text, a number, true/false, or a list of those")
         if isinstance(v, str) and len(v) > MAX_VALUE_CHARS:
             raise Invalid(f"a filter value is at most {MAX_VALUE_CHARS} characters")
-        if isinstance(v, str) and _RELATIVE_DAY.match(v) and abs(int(v)) > MAX_RELATIVE_DAYS:
+        days = int(v) if isinstance(v, str) and _RELATIVE_DAY.match(v) else v
+        if isinstance(days, int | float) and not abs(days) <= MAX_RELATIVE_DAYS:
             raise Invalid(f"a relative date is at most {MAX_RELATIVE_DAYS} days away")
 
 

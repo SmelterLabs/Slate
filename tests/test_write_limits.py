@@ -150,16 +150,27 @@ def test_reminders_are_counted_for_each_account(client, alex, item, member, monk
 
 
 @pytest.mark.parametrize(
-    "value",
-    [{"toString": 1}, [["a"]], "x" * 501, "+99999999999", ["a" * 100] * 400],
+    ("value", "status"),
+    [
+        ({"toString": 1}, 422),
+        ([["a"]], 422),
+        ("x" * 501, 422),
+        ("+99999999999", 422),
+        (99999999999, 422),
+        (["a" * 100] * 400, 422),
+        ("+7", 201),
+        (["alex", "sam"], 201),
+        (None, 201),
+    ],
 )
-def test_a_view_filter_compares_with_plain_values(client, alex, value):
+def test_a_view_filter_compares_with_plain_values(client, alex, value, status):
     config = {
         "layout": "list",
-        "filter": {"op": "and", "rules": [{"field": "title", "cmp": "contains", "value": value}]},
+        "filter": {"op": "and", "rules": [{"field": "tag", "cmp": "any", "value": value}]},
     }
     body = {"name": "v", "scope_kind": "everything", "config": config}
-    assert client.post(f"{API}/views", json=body, headers=alex).status_code == 422
+    r = client.post(f"{API}/views", json=body, headers=alex)
+    assert r.status_code == status, r.text
 
 
 def test_an_account_keeps_a_bounded_number_of_views(client, alex, member, monkeypatch):
