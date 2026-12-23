@@ -1300,8 +1300,9 @@ COMMENT_ACTIONS = {
     ),
     "resolve": bind(
         comments_api.resolve,
-        "close an Ask (id is the comment id; its assignee, author or an admin)",
-        CommentRef,
+        "close an Ask (id is the comment id; its assignee, author or an admin); answer, on your "
+        "own question, is what the person answered in your own app",
+        with_id(comments_api.ResolveIn, "id", "Comment id"),
     ),
     "answer": bind(
         comments_api.answer,
