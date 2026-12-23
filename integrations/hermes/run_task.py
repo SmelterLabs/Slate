@@ -52,6 +52,7 @@ CAPABILITIES = {
     "remote_stop": True,
     "mid_run_messages": True,
     "on_close": True,
+    "settle": True,
     "probe": "nonce-v1",
 }
 REPLY_MAX = 19000
@@ -123,6 +124,11 @@ MISSED = (
     "Slate stopped watching your previous turn on this card before it ended, so nothing you "
     "answered in it reached the card. If that answer held anything the reader still needs "
     "(results, questions), say it again in this answer."
+)
+CUT_OFF = (
+    "Your earlier session on this card, {session}, was cut off when Hermes restarted, so this is "
+    "a new session. Part of the work may already be done. Before you send, publish, buy, change "
+    "or delete anything, check whether that session already did it, and carry on from there."
 )
 CONTROL_POLL = 1.0
 # A run in one of these states is over; the gateway keeps any other run's status.
@@ -484,6 +490,32 @@ def control_settled(hermes: httpx.Client, pending: dict[str, Any]) -> bool:
         return False
     state = run_state(hermes, str(pending["run_id"]))
     return state is not None and (state["status"] in RUN_OVER or state["status"] == FORGOTTEN)
+
+
+def cut_off(hermes: httpx.Client, pending: dict[str, Any]) -> bool:
+    """Did this settled turn end with its gateway, not by itself? Hermes then keeps the session
+    paused on the lost turn: anything sent to it is queued and never runs. A marker that names no
+    gateway cannot say, and counts as cut off."""
+    return pending.get("gateway") != gateway_stamp(hermes)
+
+
+def settle(task: dict[str, Any], env: dict[str, str], *, hermes: httpx.Client) -> dict[str, Any]:
+    """The runner's `settle` hook: is the card's cut-off turn over? Reads the marker that turn left
+    and asks the gateway; changes nothing. The marker stays for the next run, which reports the
+    answer nobody saw or tells the agent its session was cut off."""
+    try:
+        pending = load_pending(env, str(task.get("item_id") or ""))
+    except Stopped:
+        pending = None
+    if pending is None:
+        return {"settled": False}
+    unconfirmed = pending.get("state") == "unconfirmed_turn"
+    if not (turn_settled if unconfirmed else control_settled)(hermes, pending):
+        return {"settled": False}
+    session = pending.get("session_id")
+    if cut_off(hermes, pending):
+        return {"settled": True, "evidence": f"Hermes restarted during session {session}"}
+    return {"settled": True, "evidence": f"Hermes reports the turn in session {session} is over"}
 
 
 def missed_reply(hermes: httpx.Client, pending: dict[str, Any]) -> str | None:
@@ -1648,7 +1680,8 @@ def run_chat(
                     "Hermes chat requires native approval resolution and independent "
                     "confirmation. Card/chat replies cannot settle it."
                 )
-            if isinstance(stored, dict) and isinstance(stored.get("session_id"), str):
+            lost = stored if stored.get("unconfirmed_turn") else control
+            if isinstance(stored.get("session_id"), str) and not (lost and cut_off(hermes, lost)):
                 known = stored["session_id"]
         except FileNotFoundError:
             pass
@@ -1895,6 +1928,8 @@ def run(
 ) -> dict[str, Any]:
     if task.get("kind") == "item_closed":
         return handle_item_closed(task, env, hermes=hermes)
+    if task.get("kind") == "settle":
+        return settle(task, env, hermes=hermes)
     turn = task.get("chat") if isinstance(task.get("chat"), dict) else task.get("doc")
     if not task.get("item") and isinstance(turn, dict):
         return run_chat(
@@ -1945,6 +1980,7 @@ def run(
     later = turn_text(task, f"@{who}" if who else None)
     missed: str | None = None  # what a turn nobody was watching answered
     unwatched = False
+    lost: str | None = None  # the session whose turn a restart cut off
     if pending:
         # Legacy unbound state also blocks; never rebind it silently.
         pending_session = pending.get("session_id") or known
@@ -1955,8 +1991,13 @@ def run(
             # killed mid-turn, or an approval whose turn has since ended left the marker. Its
             # answer never reached the card.
             unwatched, missed = True, missed_reply(hermes, pending)
+            if cut_off(hermes, pending):
+                lost, known = str(pending_session or "unknown"), None
             try:
-                save_pending(env, item_id, None)
+                # The marker of a cut-off turn stays until the new session's own replaces it, so
+                # a failure in between cannot send the next run back to the paused session.
+                if lost is None:
+                    save_pending(env, item_id, None)
             except OSError:
                 return _machine(
                     "Approval state cannot be read or written; no runtime turn was started.",
@@ -2022,6 +2063,8 @@ def run(
         prompt = later + card_files(slate, item_id)
     if unwatched and not missed and not fresh:
         prompt = f"{MISSED}\n\n{prompt}"
+    if lost is not None:
+        prompt = f"{CUT_OFF.format(session=lost)}\n\n{prompt}"
     prompt = f"{prompt}\n\n{ENDINGS}"
 
     asked_approval: list[dict[str, Any]] = []

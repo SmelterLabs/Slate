@@ -13,10 +13,10 @@ python integrations/hermes/run_task.py --capabilities
 python integrations/hermes/run_task_cli.py --capabilities
 ```
 
-| Adapter | `work_kinds` | `resume` | `approvals` | `remote_stop` | `on_close` |
-|---|---|---|---|---|---|
-| `hermes-gateway` | `task`, `chat`, `doc` | `session` | `inline-and-native` | `true` (card turns) | `true` |
-| `hermes-cli` | `task` | `fresh-process` | `native-ui-only` | `false` | `false` |
+| Adapter | `work_kinds` | `resume` | `approvals` | `remote_stop` | `on_close` | `settle` |
+|---|---|---|---|---|---|---|
+| `hermes-gateway` | `task`, `chat`, `doc` | `session` | `inline-and-native` | `true` (card turns) | `true` | `true` |
+| `hermes-cli` | `task` | `fresh-process` | `native-ui-only` | `false` | `false` | `false` |
 
 The declaration also includes `version: 1`. It is an offline declaration, not a live readiness
 probe or server-negotiated capability. Unsupported chat and work without an item ID return
@@ -213,8 +213,7 @@ occurs only after terminal completion or an honestly unconfirmed observation end
 **Operator recovery:** stop scheduling that adapter's affected work, independently verify the
 exact native session/request/generation and terminal status (and that no remote work remains),
 then reconcile the matching state entry. Do not clear state just to bypass a pending control
-or “retry” unknown work. No automatic reconciliation command is shipped; live readback and
-verified owner identity remain prerequisites for adding one.
+or “retry” unknown work.
 
 One case settles itself, on runtime evidence only: an `unconfirmed_turn` marker (a turn that
 outlived its watch, or a wrapper killed mid-turn, say when the runner lost its lease) is
@@ -227,6 +226,17 @@ gateway without that route, when `/health/detailed` reports `active_api_runs == 
 marker's own run is still going, nothing else clears it. Otherwise, or when the gateway
 cannot say, the marker keeps blocking. Chat markers settle the same way; a card's pending
 approval, and a chat's, settle on the stricter evidence above.
+
+The runner's `settle` hook applies the same rule while the card is still held: it reads the
+marker and asks the gateway, and says the turn is over only on that evidence. It leaves the
+marker for the next run.
+
+**After a gateway restart the card goes on in a new session.** Hermes keeps a session paused on a
+turn lost in a restart, and queues everything sent to it without running it. So when the marker's
+turn ended with its gateway (or the marker names no gateway), the next run opens a new session,
+gives it the whole brief, names the earlier session and tells the agent to check what was already
+done before it repeats anything with an effect. Chat and doc turns move to a new session the same
+way. The old session is left as it is.
 
 The answer of a card turn that ended unwatched is not lost. When the gateway still holds the
 run's `output`, a Run now with no new message reports that answer as the run's result without

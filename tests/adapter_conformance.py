@@ -57,7 +57,7 @@ def validate_capabilities(caps: Any) -> list[str]:
     probe = caps.get("probe")
     if probe is not None and probe != "nonce-v1":
         errors.append("capabilities.probe must be 'nonce-v1' or omitted/null")
-    for flag in ("mid_run_messages", "on_close"):
+    for flag in ("mid_run_messages", "on_close", "settle"):
         if flag in caps and not isinstance(caps[flag], bool):
             errors.append(f"capabilities.{flag} must be a boolean when present")
     return errors
