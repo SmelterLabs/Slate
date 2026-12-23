@@ -28,7 +28,7 @@ the authority; the cookie is only the browser's ceiling); the sidebar footer sho
 inviter (inbox reason `access`, pushed by default, both board and server reason tables), idempotent
 through `tokens.expiry_notified_at`, re-armed by an extension. Admin
 routes `POST /invitations/{id}/extend` (`session.extended`, +30 days from now, refused once
-cancelled or signed out; a session that only ran out is extended too, and a browser that still
+cancelled or signed out, and an admin's or the owner's only by someone who outranks them; a session that only ran out is extended too, and a browser that still
 holds its cookie is back in) and `POST /invitations/{id}/reissue` (a fresh single-use secret for the
 same guest and section, `after.reissued_from`; the old link stays valid) back the **Extend 30 days**
 and **Copy a link for another device** buttons in `InvitationPanel.svelte`, whose rows show the

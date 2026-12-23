@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import pytest
 
-from conftest import API
+from conftest import API, confirm_email
 from slate.models import utcnow
 from slate.service import push
 from test_push import Browser
@@ -314,6 +314,7 @@ def test_quiet_pushes_summarize_and_urgent_passes(client, db, alex, todo, make_a
         ).status_code
         == 200
     )
+    confirm_email(client, alex)
     notes, send = _delivery(client, db, alex)
     for priority in ("normal", "normal", "urgent"):
         item = client.post(
@@ -413,6 +414,7 @@ def test_email_floor(client, db, alex, todo, make_account):
         ).status_code
         == 200
     )
+    confirm_email(client, alex)
     sent = []
     email.process(db, lambda *args: sent.append(args))
     card = client.post(

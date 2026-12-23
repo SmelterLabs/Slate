@@ -9,11 +9,14 @@ from fastapi import APIRouter, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from slate import mailer, webpush
-from slate.api.auth import DbSession, ReadAuth, WriteAuth
-from slate.service import email, push, reminders
-from slate.service.errors import Unavailable
+from slate.api.auth import Auth, DbSession, ReadAuth, WriteAuth
+from slate.api.collaboration import Attempts
+from slate.models import AccountKind
+from slate.service import accounts, email, push, reminders
+from slate.service.errors import Forbidden, Unavailable
 
 router = APIRouter(tags=["reminders"])
+mail_attempts = Attempts(limit=5, window=3600)  # per account, and per address it names
 
 
 class ReminderIn(BaseModel):
@@ -144,6 +147,12 @@ class EmailTestOut(BaseModel):
     error: str | None = None
 
 
+class EmailCodeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str = Field(min_length=6, max_length=20)
+
+
 class EndpointIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -233,10 +242,41 @@ def push_test(auth: WriteAuth, session: DbSession) -> list[dict]:
     return push.send_test(session, auth.account.id, webpush.send)
 
 
-@router.post("/email/test", response_model=EmailTestOut)
-def email_test(auth: WriteAuth, session: DbSession) -> EmailTestOut:
-    """Email yourself a test notification now, to the address in your prefs (`email_to`)."""
+def _may_mail(auth: Auth, session: DbSession) -> None:
+    """Mail sent because someone pressed a button: people only, five an hour for each account and
+    address."""
     if not mailer.enabled():
         raise Unavailable("email is off: the server has no SLATE_SMTP_HOST and SLATE_SMTP_FROM")
+    if auth.account.kind != AccountKind.person:
+        raise Forbidden("only a person gets email from Slate")
+    accounts.require_account_power(session, "send email")
+    mail_attempts.take(auth.account.id)
+    to = (auth.account.prefs_json or {}).get("email_to")
+    if to:
+        mail_attempts.take(to.lower())
+
+
+@router.post("/email/test", response_model=EmailTestOut)
+def email_test(auth: WriteAuth, session: DbSession) -> EmailTestOut:
+    """Email yourself a test notification now, to the address in your prefs (`email_to`) once it
+    is confirmed. At most five an hour, together with confirmation codes."""
+    _may_mail(auth, session)
     error = email.send_test(auth.account, mailer.send)
     return EmailTestOut(ok=error is None, error=error)
+
+
+@router.post("/email/confirmation", response_model=EmailTestOut)
+def email_confirmation(auth: WriteAuth, session: DbSession) -> EmailTestOut:
+    """Email a six-digit code to the address in your prefs (`email_to`), valid for 15 minutes.
+    Notifications go there only after `POST /email/confirm` takes the code back."""
+    _may_mail(auth, session)
+    error = email.confirmation(auth.account, mailer.send)
+    return EmailTestOut(ok=error is None, error=error)
+
+
+@router.post("/email/confirm", response_model=dict)
+def email_confirm(body: EmailCodeIn, auth: WriteAuth, session: DbSession) -> dict:
+    """Confirm your notification address with the code mailed to it; returns your board prefs,
+    now with `email_to_confirmed`. 403 for a wrong code (five tries), 410 when it has run out."""
+    accounts.require_account_power(session, "confirm an email address")
+    return email.confirm(session, auth.actor, body.code)

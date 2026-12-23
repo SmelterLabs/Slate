@@ -89,6 +89,11 @@ export const NOTIFY_GROUPS: { key: string; label: string; reasons: string[] }[] 
   { key: "system", label: "Slate alerts and project access", reasons: ["health", "access"] },
 ];
 
+/** Mail a six-digit code to the address in `email_to`; `confirmEmail` takes it back. */
+export async function sendEmailCode(): Promise<{ ok: boolean; error: string | null }> {
+  return post<{ ok: boolean; error: string | null }>("/email/confirmation", {});
+}
+
 export async function testEmail(): Promise<{ ok: boolean; error: string | null }> {
   return post<{ ok: boolean; error: string | null }>("/email/test", {});
 }

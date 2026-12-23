@@ -524,7 +524,7 @@
 
     <section class="acct-block" aria-label="Read-only ICS calendar feed">
       <h2>Calendar feed (.ics)</h2>
-      <p class="muted small">Subscribe to your dated tasks in Apple Calendar, Google Calendar, or Outlook. Anyone with this URL can read your dated tasks; rotate or revoke it anytime.</p>
+      <p class="muted small">Subscribe to your dated tasks in Apple Calendar, Google Calendar, or Outlook. Anyone with this URL can read the dated tasks you can see, not only your own; rotate or revoke it anytime.</p>
       {#if feedCreated}
         <div class="feed-box">
           <input aria-label="ICS calendar feed URL" readonly value={feedCreated.url} onclick={(e) => e.currentTarget.select()} />

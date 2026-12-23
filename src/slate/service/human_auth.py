@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import logging
 import re
 import secrets
 import threading
@@ -26,15 +27,27 @@ from sqlalchemy.orm import Session
 
 from slate import mailer
 from slate.ids import new_id
-from slate.models import Account, AccountKind, MagicLink, Role, Source, Token, utcnow
+from slate.models import (
+    Account,
+    AccountKind,
+    Invitation,
+    MagicLink,
+    Role,
+    Source,
+    Token,
+    utcnow,
+)
 from slate.service import accounts
-from slate.service.core import Actor, apply_change
+from slate.service.core import Actor, Change, apply_change
 from slate.service.errors import Conflict, Forbidden, Gone, Invalid, NotFound, Unavailable
 from slate.settings import settings
+
+log = logging.getLogger(__name__)
 
 MIN_PASSWORD_LEN = 10
 MAX_PASSWORD_LEN = 128
 MAGIC_LINK_MINUTES = 15
+MAGIC_LINKS_PER_HOUR = 5  # to one mailbox
 MAGIC_RE = re.compile(r"^magic_([0-9A-Za-z]{12})_([A-Za-z0-9_-]{43})$")
 
 # Argon2id parameters: OWASP-recommended interactive minimum (64 MiB, 2 iterations, 1 lane).
@@ -136,7 +149,9 @@ def set_password(
     current_password: str | None = None,
     by: accounts.Principal | None = None,
 ) -> Account:
-    """Set or change a person account's local password."""
+    """Set or change a person account's local password. Every other way in a stranger could
+    hold closes with it: browser sessions, unused sign-in links and unused invitations. API and
+    assistant tokens stay, since agents and integrations run on them."""
     account = accounts.get_account(session, account_id)
     if account.kind != AccountKind.person:
         raise Invalid("passwords are only for person accounts")
@@ -155,15 +170,32 @@ def set_password(
             accounts._require_outranks(by, account, "change the password of")
     hashed = hash_password(new_password)
     keep_id = by.token_id if by is not None and by.account.id == account.id else None
-    now = utcnow()
     with apply_change(session, actor) as cx:
-        other_sessions = [
-            tok for tok in accounts.list_sessions(session, account.id) if tok.id != keep_id
-        ]
+        close_other_ways_in(cx, account, keep_token_id=keep_id)
         cx.set(account, "password_hash", hashed, "account.password_changed")
-        for tok in other_sessions:
-            cx.set(tok, "revoked_at", now, "token.revoked")
     return account
+
+
+def close_other_ways_in(cx: Change, account: Account, *, keep_token_id: str | None) -> None:
+    """End the account's browser sessions but one, and its unused sign-in links and invitations."""
+    session, now = cx.session, utcnow()
+    links = session.scalars(
+        select(MagicLink).where(MagicLink.account_id == account.id, MagicLink.used_at.is_(None))
+    ).all()
+    invitations = session.scalars(
+        select(Invitation).where(
+            Invitation.account_id == account.id,
+            Invitation.accepted_at.is_(None),
+            Invitation.revoked_at.is_(None),
+        )
+    ).all()
+    for token in accounts.unrevoked_sessions(session, account.id):
+        if token.id != keep_token_id:
+            cx.set(token, "revoked_at", now, "token.revoked")
+    for link in links:
+        cx.set(link, "used_at", now, "auth.magic_link_cancelled")
+    for invitation in invitations:
+        cx.set(invitation, "revoked_at", now, "invitation.revoked")
 
 
 def set_email(
@@ -232,14 +264,35 @@ def login_with_password(
     return account, token, plaintext
 
 
+def _email_opens(session: Session, account: Account) -> bool:
+    """Whether proving the account's address may sign its person in. An invitation makes the
+    account before anyone accepts, so until its person joins, their address opens it only while
+    an invitation still stands: cancelling or expiry closes that door too."""
+    if account.disabled_at is not None or account.kind != AccountKind.person:
+        return False
+    return accounts.has_joined(session, account) or bool(
+        session.scalar(
+            select(Invitation.id)
+            .where(
+                Invitation.account_id == account.id,
+                Invitation.accepted_at.is_(None),
+                Invitation.revoked_at.is_(None),
+                Invitation.expires_at > utcnow(),
+            )
+            .limit(1)
+        )
+    )
+
+
 # --- Magic links ---------------------------------------------------------------------------
 
 
 def request_magic_link(session: Session, *, email: str) -> tuple[MagicLink, str, str] | None:
     """Create a 15-minute single-use sign-in link for `email` if it belongs to an active person.
 
-    Returns `(row, secret, to_email)` or `None` when no active person matches (callers still answer
-    202 so email existence is never leaked). Sending the email happens outside the write lock."""
+    Returns `(row, secret, to_email)` or `None` when no active person matches, or when their
+    mailbox had one within a minute or `MAGIC_LINKS_PER_HOUR` within the hour (callers still
+    answer 202 so email existence is never leaked). The caller sends the email after answering."""
     if not mailer.enabled():
         raise Unavailable("email sign-in is not configured on this server")
     cleaned = normalize_email(email)
@@ -252,7 +305,15 @@ def request_magic_link(session: Session, *, email: str) -> tuple[MagicLink, str,
             Account.disabled_at.is_(None),
         )
     )
-    if account is None:
+    if account is None or not _email_opens(session, account):
+        return None
+    now = utcnow()
+    recent = session.scalars(
+        select(MagicLink.created_at)
+        .where(MagicLink.account_id == account.id, MagicLink.created_at > now - timedelta(hours=1))
+        .order_by(MagicLink.created_at.desc())
+    ).all()
+    if len(recent) >= MAGIC_LINKS_PER_HOUR or (recent and recent[0] > now - timedelta(minutes=1)):
         return None
     ident = new_id()
     secret = f"magic_{ident}_{secrets.token_urlsafe(32)}"
@@ -262,8 +323,10 @@ def request_magic_link(session: Session, *, email: str) -> tuple[MagicLink, str,
             MagicLink(
                 id=ident,
                 account_id=account.id,
+                email=cleaned,
                 token_hash=accounts.hash_token(secret),
-                expires_at=utcnow() + timedelta(minutes=MAGIC_LINK_MINUTES),
+                created_at=now,
+                expires_at=now + timedelta(minutes=MAGIC_LINK_MINUTES),
             ),
             "auth.magic_link_created",
         )
@@ -279,7 +342,9 @@ def send_magic_link_email(to_email: str, secret: str) -> None:
         f"(valid for {MAGIC_LINK_MINUTES} minutes):\n\n{link}\n\n"
         "If you did not request this link, you can safely ignore this email."
     )
-    mailer.send(to_email, "Sign in to Slate", body)
+    error = mailer.send(to_email, "Sign in to Slate", body, sign_in=True)
+    if error:
+        log.warning("a sign-in link could not be emailed: %s", error)
 
 
 def verify_magic_link(
@@ -299,11 +364,11 @@ def verify_magic_link(
         ):
             raise Gone("This sign-in link is invalid, expired, or already used.")
         account = session.get(Account, row.account_id)
-        if account is None or account.disabled_at is not None or account.kind != AccountKind.person:
+        if account is None or account.email != row.email or not _email_opens(session, account):
             raise Gone("This sign-in link is no longer available.")
         cx.actor = Actor(account.id, Source.ui)
         cx.set(row, "used_at", utcnow(), "auth.magic_link_used")
-        if account.email and not account.email_verified:
+        if not account.email_verified:
             cx.set(account, "email_verified", True, "account.updated")
         session_token, plaintext = accounts.create_browser_session(
             session,
@@ -538,6 +603,15 @@ def oidc_complete(
             select(Account).where(Account.email == verified_email, Account.email_verified.is_(True))
         )
         linked = account is not None
+        if account is not None and not _email_opens(session, account):
+            account = None
+        if account is not None and account.oidc_sub and account.oidc_issuer == issuer:
+            # The provider knows this account's person by another id, so whoever presents the
+            # address now is someone else: a mailbox that was given to a new person.
+            raise Forbidden(
+                "this email belongs to a Slate account linked to a different "
+                f"{oidc_provider_label()} identity; sign in another way, or ask an admin"
+            )
     if account is None or account.disabled_at is not None or account.kind != AccountKind.person:
         raise Forbidden("no active Slate account matches this sign-in; ask an admin for an invite")
     actor = Actor(account_id=account.id, source=Source.ui)

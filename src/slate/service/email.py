@@ -1,5 +1,9 @@
 """Email notifications: what an account would be pushed, emailed only if it stays unseen.
 
+Mail goes only to an address its owner confirmed: `confirmation()` mails a six-digit code and
+`confirm()` takes it back, or the address is the account's proven sign-in email. The server keeps
+the confirmed one in `email_to_confirmed`, which no caller can set (`accounts.set_prefs`).
+
 An account opts in with two prefs: `email_to` (one address) and `email_reasons` (inbox
 reasons, the same words as `push_reasons`; default `DEFAULT_REASONS` once an address is
 set). The shared attention stream releases alerts after quiet hours and agent turns.
@@ -11,10 +15,13 @@ Receipts are bookkeeping (`core.BOOKKEEPING_MODELS`): queueing and sending write
 
 from __future__ import annotations
 
+import hmac
 import html
 import logging
+import secrets
 from collections import defaultdict
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -34,7 +41,10 @@ from slate.models import (
     ItemRead,
     utcnow,
 )
-from slate.service import attention, cursors
+from slate.service import accounts, attention, cursors
+from slate.service.accounts import hash_token
+from slate.service.core import Actor, apply_change
+from slate.service.errors import Forbidden, Gone
 from slate.settings import settings
 
 log = logging.getLogger(__name__)
@@ -52,8 +62,62 @@ Sender = Callable[[str, str, str, str], str | None]
 
 
 def address(account: Account) -> str | None:
+    """Where the account's mail goes: its `email_to`, once confirmed."""
+    prefs = account.prefs_json or {}
+    to = prefs.get("email_to")
+    return to if isinstance(to, str) and to and to == prefs.get("email_to_confirmed") else None
+
+
+CODE_LIFE = timedelta(minutes=15)
+CODE_TRIES = 5
+
+
+@dataclass
+class _Code:
+    to: str
+    digest: str
+    expires_at: datetime
+    tries: int = CODE_TRIES
+
+
+# The code each account was last mailed. In memory: a restart only means asking for a new one.
+_codes: dict[str, _Code] = {}
+
+
+def confirmation(account: Account, send: Sender) -> str | None:
+    """Mail a code to the account's `email_to`; None when the server accepted it. The message
+    holds nothing the caller wrote, since nobody has agreed to receive it yet."""
     to = (account.prefs_json or {}).get("email_to")
-    return to if isinstance(to, str) and to else None
+    if not to:
+        return "set an email address first"
+    code = f"{secrets.randbelow(10**6):06d}"
+    _codes[account.id] = _Code(to, hash_token(code), utcnow() + CODE_LIFE)
+    minutes = int(CODE_LIFE.total_seconds() // 60)
+    text = (
+        f"Your Slate confirmation code is {code} (valid for {minutes} minutes).\n\n"
+        "Someone asked Slate to send their notifications to this address. If it was not you, "
+        "ignore this email and nothing more will come."
+    )
+    return send(to, "Confirm your email address for Slate", text, f"<p>{html.escape(text)}</p>")
+
+
+def confirm(session: Session, actor: Actor, code: str) -> dict[str, Any]:
+    """Take back the mailed code; from now on the account's mail goes to that address."""
+    account = accounts.get_account(session, actor.account_id)
+    held = _codes.get(account.id)
+    prefs = accounts.get_prefs(account)
+    if held is None or held.expires_at <= utcnow() or held.to != prefs.get("email_to"):
+        raise Gone("That code has run out. Send a new one.")
+    if not hmac.compare_digest(held.digest, hash_token(code.strip())):
+        held.tries -= 1
+        if held.tries <= 0:
+            del _codes[account.id]
+        raise Forbidden("That is not the code we sent.")
+    del _codes[account.id]
+    prefs["email_to_confirmed"] = held.to
+    with apply_change(session, actor) as cx:
+        cx.set(account, "prefs_json", prefs, "account.prefs_changed")
+    return prefs
 
 
 def reasons_for(account: Account) -> frozenset[str]:
@@ -130,7 +194,10 @@ def _link(url: str) -> str:
     return f"{base}{url}" if base else url
 
 
-def compose(notes: list[dict[str, Any]]) -> tuple[str, str, str]:
+UNREAD_FOOT = "You get this because it is still unread in Slate. Change it under Notifications."
+
+
+def compose(notes: list[dict[str, Any]], foot: str = UNREAD_FOOT) -> tuple[str, str, str]:
     """(subject, text, html) for one account's due notes, newest last."""
     subject = notes[0]["title"] if len(notes) == 1 else f"{len(notes)} things in Slate need you"
     lines, items = [], []
@@ -148,7 +215,6 @@ def compose(notes: list[dict[str, Any]]) -> tuple[str, str, str]:
         lines.append(f"...and {more} more in your Slate inbox.")
         items.append(f'<li style="color:#666">…and {more} more in your Slate inbox.</li>')
     inbox_link = _link("/#/inbox")
-    foot = "You get this because it is still unread in Slate. Change it under Notifications."
     text = "\n".join(lines) + f"\nInbox: {inbox_link}\n\n{foot}\n"
     body = (
         '<div style="font-family:system-ui,sans-serif;font-size:14px;line-height:1.4">'
@@ -243,12 +309,13 @@ def send_test(account: Account, send: Sender) -> str | None:
     """Email the account a test message now; None when the server accepted it."""
     to = address(account)
     if to is None:
-        return "set an email address first"
+        chosen = (account.prefs_json or {}).get("email_to")
+        return "confirm your email address first" if chosen else "set an email address first"
     note = {
         "title": "Slate email notifications are on",
         "body": "Slate emails you when something you chose is still unread after "
         f"{int(UNSEEN_DELAY.total_seconds() // 60)} minutes.",
         "url": "/#/inbox",
     }
-    subject, text, body = compose([note])
+    subject, text, body = compose([note], "You get this because you asked Slate for a test email.")
     return send(to, subject, text, body)

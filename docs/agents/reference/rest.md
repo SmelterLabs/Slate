@@ -2,7 +2,7 @@
 
 # REST reference
 
-298 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+300 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
@@ -31,7 +31,7 @@
 - [checkin](#checkin) (2)
 - [work](#work) (20)
 - [automations](#automations) (10)
-- [reminders](#reminders) (12)
+- [reminders](#reminders) (14)
 - [docs](#docs) (41)
 - [templates](#templates) (6)
 - [import](#import) (2)
@@ -249,7 +249,7 @@ Set or clear the signed-in person's sign-in email address. Needs the same creden
 
 Scope: `none`
 
-Email a 15-minute single-use sign-in link when SMTP is configured (no account enum).
+Email a 15-minute single-use sign-in link when SMTP is configured. The answer never says whether the address has an account, not by its time either: the mail goes out after it. One mailbox gets at most one a minute and five an hour.
 
 - Body: `MagicLinkIn`: `email`\*
 - Returns: `202`
@@ -1873,9 +1873,26 @@ Send a test notification to each of your devices now.
 
 Scope: `write`
 
-Email yourself a test notification now, to the address in your prefs (`email_to`).
+Email yourself a test notification now, to the address in your prefs (`email_to`) once it is confirmed. At most five an hour, together with confirmation codes.
 
 - Returns: `200` [EmailTestOut](#emailtestout)
+
+### `POST /email/confirmation`
+
+Scope: `write`
+
+Email a six-digit code to the address in your prefs (`email_to`), valid for 15 minutes. Notifications go there only after `POST /email/confirm` takes the code back.
+
+- Returns: `200` [EmailTestOut](#emailtestout)
+
+### `POST /email/confirm`
+
+Scope: `write`
+
+Confirm your notification address with the code mailed to it; returns your board prefs, now with `email_to_confirmed`. 403 for a wrong code (five tries), 410 when it has run out.
+
+- Body: `EmailCodeIn`: `code`\*
+- Returns: `200`
 
 ## docs
 

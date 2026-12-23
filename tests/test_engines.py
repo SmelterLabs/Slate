@@ -10,6 +10,7 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import func, select
 
+from conftest import confirm_email
 from slate import engine, mailer, monitor, scheduler, webpush
 from slate.db import SessionLocal
 from slate.models import AutomationRun, EmailDelivery, Event, PushDelivery, utcnow
@@ -152,6 +153,7 @@ def test_an_email_that_cannot_be_rendered_fails_alone(
     client, alex, todo, db, make_account, monkeypatch
 ):
     client.patch(f"{API}/me/prefs", json={"email_to": "alex@example.com"}, headers=alex)
+    confirm_email(client, alex)
     sent = []
     send = lambda to, subject, text, html: sent.append(text)  # noqa: E731
     email.process(db, send)

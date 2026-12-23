@@ -188,7 +188,13 @@ and `tests/test_push_retry.py`.
   (`escalate_after_minutes`), Watch tasks automatically (`auto_watch`), the daily digest switch
   and hour with today's preview, Planning (`lead_days`, `sweep_weekday`) and the next 20
   reminders.
-- **Email** (`service/email.py` and `slate/mailer.py`): prefs `email_to` (one
+- **Email** (`service/email.py` and `slate/mailer.py`): mail goes only to an address its owner
+  confirmed. `POST /email/confirmation` mails a six-digit code to `email_to` (15 minutes, five
+  tries, no text of the sender's), `POST /email/confirm` takes it back and the server sets
+  `email_to_confirmed`; the account's own proven sign-in address needs no code, and changing
+  `email_to` starts over. Codes and test mails share a limit of five an hour per account and per
+  address. A message whose link signs its reader in is not sent unencrypted beyond the local
+  network. Prefs `email_to` (one
   address) and `email_reasons` (same reason words as push, default mention and waiting),
   validated in `accounts._validate_prefs`. `email.process()` queues `email_deliveries` (account,
   event) for released alerts whose reason matches and whose level is at least 3. Delivery is due
