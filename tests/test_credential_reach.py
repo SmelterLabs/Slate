@@ -208,7 +208,7 @@ def test_a_limited_token_cannot_make_or_change_an_automation(client, alex, todo)
 
 
 def test_a_token_made_with_an_expiring_token_ends_no_later(client, alex, todo):
-    acct, _ = _person(client, alex, "pat")
+    acct, _ = _person(client, alex, "alex-member")
     soon = utcnow() + timedelta(hours=2)
     temp = _token(client, alex, acct["id"], expires_at=soon.isoformat())
     bot = client.post(
@@ -291,7 +291,7 @@ def test_an_assistants_token_cannot_approve_another_assistant(client, alex):
 
 
 def test_an_approval_outlives_neither_the_token_nor_the_role_behind_it(client, alex, make_account):
-    acct, _ = _person(client, alex, "pat")
+    acct, _ = _person(client, alex, "alex-member")
     soon = utcnow() + timedelta(hours=2)
     temp = _token(client, alex, acct["id"], expires_at=soon.isoformat())
     assistant = _oauth_token(client, temp)
@@ -300,7 +300,7 @@ def test_an_approval_outlives_neither_the_token_nor_the_role_behind_it(client, a
         assert s.get(Token, token_id).expires_at <= soon
 
     bot, _ = make_account("my-agent")
-    admin, _ = _person(client, alex, "sam", role="admin")
+    admin, _ = _person(client, alex, "alex-admin", role="admin")
     admin_headers = _token(client, alex, admin["id"], scopes=["admin"])
     verifier, challenge = _pkce()
     client_id, hidden = _consent(client, admin_headers, challenge)
@@ -358,7 +358,26 @@ def test_choosing_one_list_grants_only_that_list(client, alex, todo):
 def test_consent_with_every_scope_unticked_grants_nothing(client, alex):
     _, challenge = _pkce()
     _, hidden = _consent(client, alex, challenge)
-    assert _approve(client, alex, hidden, scope=[]).status_code == 422
+    refused = _approve(client, alex, hidden, scope=[])
+    assert refused.status_code == 422 and "tick at least one scope" in refused.text
+    assert _approve(client, alex, hidden).status_code == 302  # the request still stands
+
+
+def test_the_consent_form_may_send_the_browser_back_to_the_assistant(client, alex):
+    """A browser checks the redirect that answers a form against the page's `form-action`."""
+    reg = client.post(
+        "/oauth/register", json={"client_name": "Assistant", "redirect_uris": [CALLBACK]}
+    ).json()
+    query = {
+        "response_type": "code",
+        "client_id": reg["client_id"],
+        "redirect_uri": CALLBACK,
+        "code_challenge": _pkce()[1],
+        "code_challenge_method": "S256",
+    }
+    page = client.get("/oauth/authorize", params=query, headers=alex)
+    policy = page.headers["content-security-policy"]
+    assert "form-action 'self' https://assistant.example.com;" in policy
 
 
 @pytest.mark.parametrize(
@@ -392,26 +411,26 @@ def test_one_address_cannot_push_out_other_peoples_clients_or_requests(client):
 
 def test_an_admin_agent_cannot_erase_a_person(client, alex):
     _, bot = _admin_agent(client, alex, {"denied_actions": ["export"]})
-    person, _ = _person(client, alex, "pat")
+    person, _ = _person(client, alex, "alex-member")
     assert client.delete(f"{API}/accounts/{person['id']}", headers=bot).status_code == 403
     with SessionLocal() as s:
-        assert s.get(Account, person["id"]).handle == "pat"
+        assert s.get(Account, person["id"]).handle == "alex-member"
 
 
 def test_an_agent_that_may_share_but_not_issue_tokens_cannot_invite(client, alex):
     _, bot = _admin_agent(client, alex, {"denied_actions": ["export"]})
     r = client.put(f"{API}/settings/agents", json={"denied": ["tokens"]}, headers=alex)
     assert r.status_code == 200, r.text
-    waiting = {"handle": "pat", "display_name": "Pat", "kind": "person"}
+    waiting = {"handle": "alex-member", "display_name": "Alex Member", "kind": "person"}
     assert client.post(f"{API}/accounts", json=waiting, headers=alex).status_code == 201
-    invite = {"handle": "pat", "display_name": "Pat", "role": "member"}
+    invite = {"handle": "alex-member", "display_name": "Alex Member", "role": "member"}
     invited = client.post(f"{API}/invitations", json=invite, headers=bot)
     assert invited.status_code == 403, invited.text
     assert client.post(f"{API}/invitations", json=invite, headers=alex).status_code == 201
 
 
 def test_a_member_cannot_turn_back_on_an_agent_an_admin_disabled(client, alex):
-    _, pat = _person(client, alex, "pat")
+    _, pat = _person(client, alex, "alex-member")
     bot = client.post(
         f"{API}/me/agents", json={"handle": "my-agent", "display_name": "Bot"}, headers=pat
     ).json()
@@ -424,7 +443,7 @@ def test_a_member_cannot_turn_back_on_an_agent_an_admin_disabled(client, alex):
 
 
 def test_an_erased_account_stays_erased(client, alex):
-    person, _ = _person(client, alex, "pat")
+    person, _ = _person(client, alex, "alex-member")
     assert client.delete(f"{API}/accounts/{person['id']}", headers=alex).status_code == 204
     back = client.patch(f"{API}/accounts/{person['id']}", json={"disabled": False}, headers=alex)
     assert back.status_code == 422
@@ -434,12 +453,17 @@ def test_an_erased_account_stays_erased(client, alex):
 
 
 def test_nobody_reads_a_sign_in_address_from_the_event_log(client, alex):
-    _, pat = _person(client, alex, "pat")
+    _, pat = _person(client, alex, "alex-member")
     secret = "private.person@example.com"
     client.put(f"{API}/auth/email", json={"email": secret}, headers=alex)
     invited = client.post(
         f"{API}/invitations",
-        json={"handle": "lee", "display_name": "Lee", "role": "member", "email": secret[1:]},
+        json={
+            "handle": "alex-guest",
+            "display_name": "Alex Guest",
+            "role": "member",
+            "email": secret[1:],
+        },
         headers=alex,
     )
     assert invited.status_code == 201, invited.text
@@ -456,6 +480,8 @@ def test_nobody_reads_a_sign_in_address_from_the_event_log(client, alex):
             "after": json.dumps(secret),
         },
     )
+    audit = client.get(f"{API}/audit?limit=100", headers=alex).text
+    assert "changed email of" in audit and "renamed" not in audit
     for headers in (pat, alex):
         for path in ("events?limit=500", "audit?limit=100", "audit.csv"):
             r = client.get(f"{API}/{path}", headers=headers)

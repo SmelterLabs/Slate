@@ -7,7 +7,7 @@ from __future__ import annotations
 import html
 from datetime import datetime
 from typing import Any, Literal
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -43,6 +43,26 @@ _TOKEN_HEADERS = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 
 def _origin(request: Request) -> str:
     return str(request.base_url).rstrip("/")
+
+
+def _consent_page(
+    ctx: dict[str, Any],
+    *,
+    session_token: str | None = None,
+    error: str | None = None,
+    status_code: int = 200,
+) -> HTMLResponse:
+    """The consent page. Its form answers with a redirect to the assistant, which a browser holds
+    to `form-action` as well, so that one address is allowed beside this page's own."""
+    back = urlsplit(ctx["pending"].redirect_uri)
+    policy = _CONSENT_HEADERS["Content-Security-Policy"].replace(
+        "form-action 'self'", f"form-action 'self' {back.scheme}://{back.netloc}"
+    )
+    return HTMLResponse(
+        _render_consent_page(ctx, session_token=session_token, error=error),
+        status_code=status_code,
+        headers={**_CONSENT_HEADERS, "Content-Security-Policy": policy},
+    )
 
 
 def _authenticate_person(
@@ -167,8 +187,17 @@ and action guardrails.</p>
 </form></div></body></html>"""
 
 
-def _render_consent_page(ctx: dict[str, Any], *, session_token: str | None = None) -> str:
+SCOPE_MEANING = {
+    "read": "read (see tasks, comments and documents)",
+    "write": "write (add and change them)",
+}
+
+
+def _render_consent_page(
+    ctx: dict[str, Any], *, session_token: str | None = None, error: str | None = None
+) -> str:
     esc = html.escape
+    err_html = f'<p class="err" role="alert">{esc(error)}</p>' if error else ""
     pending: oauth.PendingConsent = ctx["pending"]
     account = ctx["account"]
     sections = ctx["sections"]
@@ -178,7 +207,7 @@ def _render_consent_page(ctx: dict[str, Any], *, session_token: str | None = Non
 
     scope_boxes = "\n".join(
         f'<label class="row"><input type="checkbox" name="scope" value="{esc(s)}" checked> '
-        f"{esc(s)}</label>"
+        f"{esc(SCOPE_MEANING[s])}</label>"
         for s in pending.scopes
     )
     section_boxes = (
@@ -232,10 +261,12 @@ h2{{font-size:1rem;margin:18px 0 6px}}
 button{{padding:9px 16px;border-radius:6px;border:0;cursor:pointer;font-weight:600}}
 .approve{{background:#111;color:#fff}}
 .deny{{background:#e4e4e7;color:#111}}
+.err{{color:#b91c1c;font-weight:600}}
 </style></head><body><div class="card">
 <h1>Authorize {esc(pending.client_name)}</h1>
 <p class="muted">Redirect host: <strong>{esc(ctx["redirect_host"])}</strong>
  · Signed in as <strong>@{esc(account["handle"])}</strong></p>
+{err_html}
 <form method="post" action="/oauth/authorize">
 <input type="hidden" name="pending_id" value="{esc(pending.pending_id)}">
 <input type="hidden" name="csrf_token" value="{esc(pending.csrf_token)}">
@@ -315,7 +346,7 @@ def authorize_get(
             status_code=403,
             headers=_CONSENT_HEADERS,
         )
-    return HTMLResponse(_render_consent_page(ctx), headers=_CONSENT_HEADERS)
+    return _consent_page(ctx)
 
 
 async def _read_form_or_json(request: Request) -> tuple[dict[str, Any], bool]:
@@ -370,9 +401,7 @@ async def authorize_post(request: Request, session: DbSession) -> Any:
                 headers=_CONSENT_HEADERS,
             )
         ctx = oauth.consent_context(session, principal, pending)
-        return HTMLResponse(
-            _render_consent_page(ctx, session_token=form_token), headers=_CONSENT_HEADERS
-        )
+        return _consent_page(ctx, session_token=form_token)
 
     if decision == "deny":
         redirect_url = oauth.deny_consent(pending_id=pending_id, csrf_token=csrf_token)
@@ -382,7 +411,13 @@ async def authorize_post(request: Request, session: DbSession) -> Any:
     if principal is None:
         return JSONResponse({"detail": "authentication required"}, status_code=401)
     if scopes is None and not is_json:  # a browser sends nothing for boxes left empty
-        raise Invalid("tick at least one scope to approve, or choose Deny")
+        ctx = oauth.consent_context(session, principal, oauth.get_pending(pending_id, csrf_token))
+        return _consent_page(
+            ctx,
+            session_token=form_token,
+            error="Nothing was approved: tick at least one scope, or choose Deny.",
+            status_code=422,
+        )
     _code, redirect_url = oauth.approve_consent(
         session,
         principal,
