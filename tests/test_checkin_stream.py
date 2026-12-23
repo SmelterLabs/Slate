@@ -535,7 +535,7 @@ async def test_closed_event_reaches_stream_and_runner_on_close_hook(live, tmp_pa
                         break
                 await asyncio.sleep(0.1)
             by_item = {rec["item_id"]: rec for rec in records}
-            assert set(by_item) == {item1["id"], item2["id"]}, (logs, runner._on_close)
+            assert set(by_item) == {item1["id"], item2["id"]}, (logs, runner._caps)
             assert by_item[item1["id"]]["kind"] == "item_closed"
             assert by_item[item1["id"]]["thread"]["ref"] == "sess-1"
             assert by_item[item2["id"]]["thread"]["ref"] == "sess-2"

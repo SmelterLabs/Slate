@@ -60,7 +60,7 @@ from `POST /work/next`, `GET /work` and `GET /agents/plan`; the Agents page's "h
 |---|---|---|
 | (no row) | nobody holds the task | `POST /work/next` takes it: `working` |
 | `working` | a run holds it; `until` is ahead | heartbeat (stays `working`); the holder's finish (row deleted; a plain report never ends a run that has a run proof); `reconcile(state="unknown")` when a local stop could not verify remote termination (`expired`); `until` passes: `expired`, or the row is deleted when the holder no longer has the card (it was closed, archived, or the holder unassigned: `work._taken_away`) |
-| `expired` | the lease ran out or entered reconciliation hold; the run may still be going, so the task stays held | the agent's reconcile (`stopped` or `completed`) with the run's proof, or a person's **Confirm stopped** / Clear on the badge (row deleted) |
+| `expired` | the lease ran out or entered reconciliation hold; the run may still be going, so the task stays held | the agent's reconcile (`stopped` or `completed`) with the run's proof (its runner sends one by itself for a cut-off run its command proves over), or a person's **Confirm stopped** / Clear on the badge (row deleted) |
 
 A lease is `expired` from the moment `until` passes. The scheduler then marks the row
 (`quarantined`) and turns a `working` badge `blocked`, within one scheduler tick. The mark
