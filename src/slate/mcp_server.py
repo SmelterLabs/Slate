@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import sys
 import time
@@ -59,8 +60,10 @@ from slate.models import Source
 from slate.presence import presence
 from slate.ratelimit import limiter
 from slate.service import access, accounts
-from slate.service.core import Actor
+from slate.service.core import Actor, check_session_ref
 from slate.service.errors import ServiceError
+
+log = logging.getLogger(__name__)
 
 # The longest session ref an event records, as REST's `X-Slate-Session-Ref` (api/auth.py).
 SESSION_REF_MAX = 200
@@ -297,6 +300,7 @@ def _parse_call(spec: ToolSpec, args: Mapping[str, Any]) -> tuple[str, BaseModel
         not isinstance(session_ref, str) or len(session_ref) > SESSION_REF_MAX
     ):
         raise ToolError(f"session_ref must be a string of at most {SESSION_REF_MAX} characters")
+    check_session_ref(session_ref)
     return name, params, session_ref
 
 
@@ -424,6 +428,10 @@ def build_server(get_backend: GetBackend, names: list[str] | None = None) -> Ser
             result = await get_backend(ctx).run(spec, name, model, session_ref)
         except (ToolError, ServiceError) as exc:
             return _error(str(exc))
+        except Exception:
+            # The SDK would answer with the error's own text, a database statement included.
+            log.exception("mcp %s failed", params.name)
+            return _error("internal error; the server's log has the details")
         return types.CallToolResult(content=[types.TextContent(type="text", text=_text(result))])
 
     async def list_resources(_ctx, _params) -> types.ListResourcesResult:
@@ -466,10 +474,13 @@ def build_server(get_backend: GetBackend, names: list[str] | None = None) -> Ser
                 spec, name, model = TOOLS["slate_item"], "get", ItemRef(id=uri.rsplit("/", 1)[1])
                 render = render_item
             else:
-                raise ValueError(f"unknown resource {uri}")
+                raise ToolError(f"unknown resource {uri}")
             text = render(await backend.run(spec, name, model, None))
         except (ToolError, ServiceError) as exc:
             raise ValueError(str(exc)) from None
+        except Exception:
+            log.exception("mcp resource failed")
+            raise ValueError("internal error; the server's log has the details") from None
         return types.ReadResourceResult(
             contents=[types.TextResourceContents(uri=uri, mime_type="text/markdown", text=text)]
         )
@@ -599,6 +610,7 @@ def _http_backend(ctx: Any) -> Backend:
         # The same limit as REST's header and the `session_ref` argument: the ref rides on
         # every event the call writes (History, audit, the live stream).
         raise ToolError(f"X-Slate-Session-Ref must be at most {SESSION_REF_MAX} characters")
+    check_session_ref(ref)
     return LocalBackend(token, session_ref=ref)
 
 

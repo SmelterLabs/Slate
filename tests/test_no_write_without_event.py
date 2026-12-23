@@ -564,6 +564,7 @@ INFRASTRUCTURE = {
         "reading_as",
         "scrub",
         "attach",
+        "refresh",
         "bind",
         "participant_ids",
         "check_object",

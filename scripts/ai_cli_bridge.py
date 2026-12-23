@@ -168,6 +168,14 @@ def _codex_models() -> list[dict[str, str]]:
         return []
 
 
+def cli_prompt(system: str, prompt: str) -> str:
+    """What a CLI is given. Claude Code reads the file an `@path` names and adds it to the prompt
+    before any tool switch counts, so no at sign reaches it. (`slate.service.aiadd` has the same
+    function; a test keeps the two equal.)"""
+    whole = f"{system}\n\n---\n\n{prompt}".replace("@", "\\u0040")
+    return f"In this message \\u0040 stands for the at sign; write the sign itself.\n\n{whole}"
+
+
 def _run_cli(cli: str, model: str, system: str, prompt: str, timeout: float) -> str:
     if cli not in CLI_ARGS:
         raise ValueError(f"unsupported cli: {cli}")
@@ -182,7 +190,7 @@ def _run_cli(cli: str, model: str, system: str, prompt: str, timeout: float) -> 
         env["XDG_CONFIG_HOME"] = empty
         proc = subprocess.run(
             cmd,
-            input=f"{system}\n\n---\n\n{prompt}",
+            input=cli_prompt(system, prompt),
             capture_output=True,
             text=True,
             timeout=timeout,

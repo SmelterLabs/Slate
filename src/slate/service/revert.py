@@ -28,6 +28,7 @@ from slate.service import access
 from slate.service import items as items_svc
 from slate.service.core import Actor, apply_change, in_change, jsonable
 from slate.service.errors import Conflict, Forbidden, Invalid, NotFound
+from slate.service.reports import refuse_person_wait
 
 # `item.updated` fields that are a plain `update_item` change (field -> change key).
 FIELDS = {
@@ -101,7 +102,7 @@ def _revert(session: Session, by: Actor, event_id: str) -> Item:
         if before is None:
             raise Invalid("it had no status before; pick one instead")
         return items_svc.update_item(session, by, item.id, {"status": before})
-    _refuse_unseen(session, before)
+    _refuse_restore(session, by, ev, before)
     if ev.type == "item.assigned":
         return items_svc.update_item(session, by, item.id, {"assignees": list(before or [])})
     key = FIELDS[ev.field]
@@ -115,8 +116,11 @@ def _revert(session: Session, by: Actor, event_id: str) -> Item:
     return items_svc.update_item(session, by, item.id, changes)
 
 
-def _refuse_unseen(session: Session, before: Any) -> None:
-    """A guest cannot put back what they are not shown, and is not told what it was."""
+def _refuse_restore(session: Session, by: Actor, ev: Event, before: Any) -> None:
+    """A guest cannot put back what they are not shown, and is not told what it was. An agent
+    does not set a card waiting on a person this way either: it asks."""
+    if ev.field == "waiting_on_account_id":
+        refuse_person_wait(session, by, before)
     if access.scrub(session, before) != before:
         raise Forbidden("only the workspace's members can undo this change")
 
@@ -530,7 +534,7 @@ def revert_run(
         touched: list[str] = []
         for ev, item, due_flag in ready_ops:
             before = ev.before_json
-            _refuse_unseen(session, before)
+            _refuse_restore(session, by, ev, before)
             if ev.type == "item.moved":
                 items_svc.bulk_update(session, by, [item.id], {"list_id": before})
             elif ev.type == "item.status_changed":

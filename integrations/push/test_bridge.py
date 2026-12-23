@@ -112,6 +112,20 @@ def test_an_old_state_file_bootstraps_the_released_stream(tmp_path):
     assert fake.posts == []
 
 
+def test_the_state_is_not_written_through_a_planted_link(tmp_path):
+    victim = tmp_path / "victim"
+    victim.write_text("keep me", encoding="utf-8")
+    bridge = make(tmp_path, Fake())
+    try:
+        bridge.state_path.with_suffix(".tmp").symlink_to(victim)
+        bridge.state_path.symlink_to(victim)
+    except OSError:
+        pytest.skip("this system does not let the test make a link")
+    bridge.save("C1")
+    assert victim.read_text(encoding="utf-8") == "keep me"
+    assert bridge.load() == "C1" and not bridge.state_path.is_symlink()
+
+
 def test_bootstrap_requires_a_cursor_header(tmp_path):
     fake = Fake()
     fake.include_header = False

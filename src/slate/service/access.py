@@ -542,6 +542,19 @@ def bind(session: Session, account: Account, token_id: str) -> Access:
     return found
 
 
+def refresh(session: Session) -> None:
+    """Look at the bound caller's token, account and reach again, for a request that has been
+    waiting: `Forbidden` when the token or the account no longer works."""
+    found = caller(session)
+    if found is None:
+        return
+    gate = EventGate(found.account_id, session.info.get("slate_authenticated_token_id"))
+    gate.load(session)
+    if gate.denied or gate.reader is None:
+        raise Forbidden("this token no longer works")
+    attach(session, gate.reader)
+
+
 def attach(session: Session, access: Access) -> None:
     """Make `access` govern every later read and write on `session` (no-op when unrestricted
     and not limited: the hooks then cost nothing)."""
@@ -658,7 +671,11 @@ PERSONAL_TYPES = (
     "account.oidc_linked",
     "channel.read",
     "item.read",
+    "message.file_uploaded",  # until it is sent, a file is its uploader's alone
+    "message.file_discarded",
 )
+# Events for owners and admins only: they carry the server's own errors and versions.
+ADMIN_PREFIXES = ("health.", "updates.")
 
 
 def is_personal(type_: str) -> bool:
@@ -693,9 +710,24 @@ def _view_events(c: Any, me: str) -> Any:
     return or_(~c.type.startswith("view."), c.subject_id.not_in(hidden))
 
 
+def _template_events(c: Any, me: str) -> Any:
+    """SQL: the event is not about a template someone else keeps unshared."""
+    return or_(
+        ~c.type.startswith("template."),
+        *(
+            or_(j["shared"].as_boolean().is_(True), j["owner_id"].as_string() == me)
+            for j in (c.after_json, c.before_json)
+        ),
+    )
+
+
 def _owned(c: Any, me: str) -> Any:
-    """SQL: the event is not personal, or it is `me`'s (subject, payload or owning row)."""
-    personal = or_(c.type.in_(PERSONAL_TYPES), *(c.type.startswith(p) for p in PERSONAL_PREFIXES))
+    """SQL: the event is neither personal nor for admins only, or it is `me`'s (subject, payload
+    or owning row)."""
+    personal = or_(
+        c.type.in_(PERSONAL_TYPES),
+        *(c.type.startswith(p) for p in (*PERSONAL_PREFIXES, *ADMIN_PREFIXES)),
+    )
     return or_(
         ~personal,
         c.subject_id == me,
@@ -860,7 +892,9 @@ def _bound_criteria(
         View, lambda c: or_(c.shared.is_(True), c.owner_id == owner), include_aliases=True
     )
     event_view_opt = with_loader_criteria(
-        Event, lambda c: _view_events(c, owner), include_aliases=True
+        Event,
+        lambda c: and_(_view_events(c, owner), _template_events(c, owner)),
+        include_aliases=True,
     )
     if bound.is_admin:
         event_opts: tuple[Any, ...] = (event_view_opt,)
@@ -1767,7 +1801,13 @@ def check_object(
                 "automations",
             )
         return
-    if isinstance(obj, Doc | DocVersion | DocFile | DocComment | DocWake | DocLink):
+    if isinstance(obj, CommentReaction):
+        with session.no_autoflush:
+            comment = session.get(Comment, obj.comment_id)
+        if comment is None or access.list_level(_item_list(session, comment.item_id)) < need:
+            raise _deny(need, "react in this list")
+        return
+    if isinstance(obj, Doc | DocVersion | DocFile | DocComment | DocWake | DocLink | DocTag):
         if access.doc_level(doc_place(session, obj if isinstance(obj, Doc) else obj.doc_id)) < need:
             raise _deny(need, "change this doc")
         return
@@ -2519,12 +2559,15 @@ class EventGate:
         if self.denied:
             return False
         type_ = str(payload.get("type", ""))
-        if type_.startswith("updates."):
+        if type_.startswith(ADMIN_PREFIXES):
             return self._admin
         if is_personal(type_) and not self._admin:
             return self._owns(session, payload)
         if type_.startswith("view.") and not self._sees_view(session, payload.get("subject_id")):
             return False
+        if type_.startswith("template."):
+            tpl = payload.get("after") or payload.get("before") or {}
+            return bool(tpl.get("shared")) or tpl.get("owner_id") == self.account_id
         a = self.access
         if a is None or a.lists is None:
             return True

@@ -8,7 +8,8 @@ about it; deleting this folder breaks nothing in `tests/`.
 Payload: `{"severity": 2-4, "title": "Slate: ...", "body": "...", "click_url": "..."}`.
 Severity, title and body come from Slate. Levels below 2 are skipped.
 
-State (`--state`, JSON) holds the opaque release cursor. The first run stores the newest
+State (`--state`, JSON) holds the opaque release cursor. Keep it outside any folder Slate's
+container can write to. The first run stores the newest
 cursor from the response header and replays no backlog. A failed publish stops the pass
 without advancing past that alert.
 
@@ -24,6 +25,7 @@ import json
 import logging
 import os
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -87,8 +89,10 @@ class Bridge:
             return None
 
     def save(self, cursor: str) -> None:
-        tmp = self.state_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"cursor": cursor}), encoding="utf-8")
+        # A new file under a name nobody can have planted a link at, then renamed into place.
+        fd, tmp = tempfile.mkstemp(prefix=".push-", dir=self.state_path.parent)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"cursor": cursor}, fh)
         os.replace(tmp, self.state_path)
 
     # --- one pass ----------------------------------------------------------------------------

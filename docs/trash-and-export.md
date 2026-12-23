@@ -33,7 +33,8 @@ Where work goes when it leaves the board, and how data leaves Slate.
   /trash/empty` (admin, `{purged}`), `GET
   /export?format=json|csv&list_id=|section_id=&include_archived=` (attachment; CSV has a BOM for
   Excel, and a text cell that starts with `=`, `+`, `-`, `@`, a tab or a carriage return gets a
-  leading `'` so a spreadsheet shows it as text instead of running it), `GET /admin/backup`
+  leading `'` so a spreadsheet shows it as text instead of running it, as does one after a `;`, tab
+  or line break inside a cell, where a spreadsheet may split it), `GET /admin/backup`
   (the owner, as a person: it holds every account's private data; SQLite online backup into a temp folder, removed after the response, or at once when
   the copy fails). **MCP**: `slate_item` `trash|restore|purge`; `slate_export` `json` (JSON only, because
   the stdio binding parses every REST answer as JSON) and `empty_trash` (admin).

@@ -319,7 +319,7 @@ def can_edit(session: Session, account_id: str | None, view: View) -> bool:
         return False
     seed = view.id in {spec["id"] for spec in SEED_VIEWS}
     if not seed and account_id is not None and view.owner_id == account_id:
-        return True
+        return not view.shared or _still_shares(session, view)
     return access.is_admin(session, account_id)
 
 
@@ -450,10 +450,23 @@ def create_view(
     return view
 
 
-def _require_may_change(session: Session, actor: Actor, view: View) -> None:
+def _still_shares(session: Session, view: View) -> bool:
+    """Whether the view's owner could share it where it is today: what they change in a shared
+    view changes on everyone's board."""
+    try:
+        return _may_share(session, view.scope_kind, view.scope_id)
+    except NotFound:
+        return False
+
+
+def _require_may_change(
+    session: Session, actor: Actor, view: View, *, unshare: bool = False
+) -> None:
     """A saved view is changed or archived by its owner or an admin; Slate's own landing
-    views, which everyone shares, by an admin only."""
-    if can_edit(session, actor.account_id, view):
+    views, which everyone shares, by an admin only. An owner who lost edit access where the
+    view is shared can only stop sharing it (`unshare`)."""
+    taking_back = unshare and view.owner_id == actor.account_id
+    if can_edit(session, actor.account_id, view) or taking_back:
         return
     if view.id in {spec["id"] for spec in SEED_VIEWS}:
         raise Forbidden("only an owner or admin can change Slate's landing views")
@@ -465,7 +478,7 @@ def update_view(session: Session, actor: Actor, view_id: str, changes: dict[str,
     if unknown:
         raise Invalid(f"unknown field(s): {', '.join(sorted(unknown))}")
     view = get_view(session, view_id)
-    _require_may_change(session, actor, view)
+    _require_may_change(session, actor, view, unshare=changes == {"shared": False})
     config = None
     if "config" in changes:
         config = validate_config(changes["config"], scope_kind=view.scope_kind.value)

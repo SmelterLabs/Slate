@@ -29,7 +29,7 @@ from slate.presence import presence
 from slate.ratelimit import limiter
 from slate.service import access, accounts
 from slate.service.accounts import Principal
-from slate.service.core import Actor
+from slate.service.core import Actor, check_session_ref
 
 DbSession = Annotated[Session, Depends(get_session)]
 
@@ -149,6 +149,7 @@ def require(scope: str) -> Callable[..., Auth]:
         x_slate_session_ref: Annotated[str | None, Header(max_length=200)] = None,
         x_slate_source: Annotated[str | None, Header(max_length=20)] = None,
     ) -> Auth:
+        check_session_ref(x_slate_session_ref)
         # All synchronous SQLite reads/writes are offloaded via run_in_threadpool so a busy
         # database or disk I/O never stalls the asyncio event loop.
         scheme, _, token = (authorization or "").partition(" ")

@@ -311,7 +311,8 @@ list. The same tree also holds **file docs**.
 - Page drafts persist per account/document in localStorage with in-memory fallback. Restore requires
   a choice, Download my draft provides recovery, and Keep mine uses the displayed remote revision as
   `base_revision` (never force-writes). A navigation generation guard prevents late open responses
-  from selecting an old page.
+  from selecting an old page. Pressing Sign out deletes every page draft in the browser, after a
+  confirm when the account has one; a session that ends by itself keeps them for its next sign-in.
 - Document cache ownership is independent of `board.me`: the payload-free `board.onSignOut` hook
   synchronously preserves departing text under its original account, clears
   document/index/activity/file URL state, cancels timers and invalidates pending work before

@@ -898,6 +898,9 @@ def _new_item(
     else:
         status = None
     waiting = fields.get("waiting_on_account_id")
+    from slate.service.reports import refuse_person_wait  # reports imports this module
+
+    refuse_person_wait(session, actor, waiting)
     position = fields.get("position")
     if position is None:
         last = session.scalar(select(func.max(Item.position)).where(Item.list_id == lst.id))
@@ -1390,9 +1393,6 @@ def _apply_changes(cx: Change, item: Item, prepared: Mapping[str, Any]) -> None:
 def archive_item(session: Session, actor: Actor, item_id: str) -> Item:
     """Soft: hide the item (and its subtasks) from boards and default queries."""
     item = get_item(session, item_id)
-    from slate.service.work import refuse_asked_close  # work imports this module
-
-    refuse_asked_close(session, item, actor.account_id, "archive")
     with apply_change(session, actor) as cx:
         _set_archived(cx, [item], utcnow())
     return item
@@ -1401,8 +1401,13 @@ def archive_item(session: Session, actor: Actor, item_id: str) -> Item:
 def _set_archived(cx: Change, items: Sequence[Item], when: datetime | None) -> None:
     """Archive (`when`) or unarchive (None) `items` and every subtask under them, at any
     depth. Trashed subtasks stay as the trash left them."""
+    from slate.service.work import refuse_asked_close  # work imports this module
+
     seen: set[str] = set()
     for item in items:
+        if when is not None:
+            who = cx.actor.agent_id or cx.actor.account_id
+            refuse_asked_close(cx.session, item, who, "archive")
         for target in [item, *descendants_of(cx.session, item.id)]:
             if target.id in seen:
                 continue

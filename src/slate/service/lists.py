@@ -32,7 +32,7 @@ from slate.models import (
 from slate.service import guests, sections
 from slate.service.colors import clean_color
 from slate.service.core import Actor, Change, apply_change
-from slate.service.errors import Conflict, Forbidden, Invalid, NotFound
+from slate.service.errors import Forbidden, Invalid, NotFound
 
 DEFAULT_STATUSES: tuple[dict[str, str], ...] = (
     {"name": "To do", "kind": "open"},
@@ -49,14 +49,9 @@ def _name(value: str) -> str:
     return name
 
 
-def _check_slug_free(
-    session: Session, section_id: str, slug: str, exclude_id: str | None = None
-) -> None:
-    q = select(List.id).where(List.section_id == section_id, List.slug == slug)
-    if exclude_id:
-        q = q.where(List.id != exclude_id)
-    if session.scalar(q):
-        raise Conflict(f"this section already has a list with slug '{slug}'")
+def _free_slug(session: Session, section_id: str, slug: str, exclude_id: str | None = None) -> str:
+    others = select(List.id).where(List.section_id == section_id, List.id != (exclude_id or ""))
+    return sections.free_slug(session, others, List.slug, slug, "in this section, a list")
 
 
 def _clean_statuses(specs: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -128,6 +123,16 @@ def _set_completion(cx: Change, item: Item, status: Status) -> None:
         cx.set(item, "completed_at", None, "item.updated")
 
 
+def _agent_behind(session: Session, actor: Actor) -> str | None:
+    """The agent whose choice this change is: the actor, or the one an automation acts for."""
+    if actor.agent_id is not None:
+        return actor.agent_id
+    who = session.get(Account, actor.account_id)
+    if who is None or who.kind != AccountKind.agent or actor.source == Source.system:
+        return None
+    return who.id if who.handle != SYSTEM_HANDLE else None
+
+
 def move_item_to_status(cx: Change, item: Item, status: Status) -> None:
     """Shared by items.update and set_statuses: status change plus completed_at bookkeeping.
     An agent in a turn it took only to answer an Ask, on a card not assigned to it, cannot
@@ -140,23 +145,21 @@ def move_item_to_status(cx: Change, item: Item, status: Status) -> None:
     if closing and item.status_id != status.id:
         from slate.service.work import refuse_asked_close  # work imports this module
 
-        refuse_asked_close(cx.session, item, cx.actor.account_id, "close")
-        if status.kind == StatusKind.done:
-            current = cx.session.get(Status, item.status_id) if item.status_id else None
-            is_open = current is None or current.kind not in CLOSED_KINDS
-            mover = cx.session.get(Account, cx.actor.account_id)
-            by_agent = (
-                mover is not None
-                and mover.kind == AccountKind.agent
-                and mover.handle != SYSTEM_HANDLE
-                and cx.actor.source != Source.system
-            )
-            if is_open and by_agent:
-                from slate.service import reports  # reports imports items, which imports this
+        agent_id = _agent_behind(cx.session, cx.actor)
+        refuse_asked_close(cx.session, item, agent_id or cx.actor.account_id, "close")
+        current = cx.session.get(Status, item.status_id) if item.status_id else None
+        already = current is not None and current.kind == StatusKind.done
+        if status.kind == StatusKind.done and not already and agent_id is not None:
+            from slate.service import reports  # reports imports items, which imports this
 
-                if reports.holds_done(cx.session):
-                    reports.hold_agent_close(cx, item)
-                    return
+            if reports.holds_done(cx.session):
+                if current is not None and current.kind == StatusKind.cancelled:
+                    raise Forbidden(
+                        "this card is cancelled, and here a person OKs an agent's done: move it "
+                        "back to an open status first, then finish it"
+                    )
+                reports.hold_agent_close(cx, item, agent_id)
+                return
     if cx.set(item, "status_id", status.id, "item.status_changed"):
         _set_completion(cx, item, status)
         if status.kind in (StatusKind.done, StatusKind.cancelled):
@@ -337,8 +340,7 @@ def create_list(
     _refuse_guest_filing(session, actor, filing)
     section = sections.get_section(session, section_id)
     name = _name(name)
-    slug = slugify(name)
-    _check_slug_free(session, section.id, slug)
+    slug = _free_slug(session, section.id, slugify(name))
     specs = _clean_statuses(statuses if statuses is not None else DEFAULT_STATUSES)
     if position is None:
         position = len(list_lists(session, section_id=section.id, include_archived=True))
@@ -431,12 +433,12 @@ def update_list(
         if kind is not None and kind != lst.kind:
             cx.set(lst, "kind", kind, "list.updated")
         if target != lst.section_id:
-            _check_slug_free(session, target, slugify(name) if name else lst.slug, lst.id)
+            slug = _free_slug(session, target, slugify(name) if name else lst.slug, lst.id)
             cx.set(lst, "section_id", target, "list.updated")
+            cx.set(lst, "slug", slug, "list.updated")
         if name is not None:
             name = _name(name)
-            slug = slugify(name)
-            _check_slug_free(session, target, slug, exclude_id=lst.id)
+            slug = _free_slug(session, target, slugify(name), exclude_id=lst.id)
             cx.set(lst, "name", name, "list.updated")
             cx.set(lst, "slug", slug, "list.updated")
         if position is not None:
@@ -511,6 +513,21 @@ def set_statuses(
             "name a fallback status to move them to"
         )
 
+    finishing = [
+        m.id
+        for m, spec in kept
+        if m is not None and m.kind != StatusKind.done and spec["kind"] == StatusKind.done
+    ]
+    if finishing and _agent_behind(session, actor) is not None:
+        from slate.service import reports  # reports imports items, which imports this
+
+        if reports.holds_done(session) and session.scalar(
+            select(Item.id).where(Item.status_id.in_(finishing)).limit(1)
+        ):
+            raise Forbidden(
+                "this would finish every card in that status, and here a person OKs an agent's "
+                "done: finish the cards themselves, or ask a person to change the status"
+            )
     if guests.is_guest(session, actor.account_id):
         from slate.service import access
 

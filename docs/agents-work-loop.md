@@ -68,7 +68,9 @@ clients, the skill), `docs/chat.md` (chat), `docs/notifications.md` (push).
   `finished` (`items.agent_finished`; the item view's `agent.finished`), for the person a review
   would be for. That person's close is the OK. An `answered` finish leaves the hold in place; a
   person's close, move or Clear, or the agent's next `working`, `review` or `blocked` report, takes
-  it off. States: `docs/state-machines.md`; tests `tests/test_hold_agent_done.py`.
+  it off. A close by an automation an agent wrote or ran counts as that agent's
+  (`Actor.agent_id`, `lists._agent_behind`). An agent cannot take a cancelled card to done, nor
+  make a status that holds cards a done one (403, each naming what to do instead). States: `docs/state-machines.md`; tests `tests/test_hold_agent_done.py`.
 - **Presence** (`slate/presence.py`): in memory only. `auth.require()` marks `api`, the MCP local
   backend marks `mcp`, the SSE stream counts open streams per account. After a restart it falls back
   to token `last_used_at`. Never persisted: it is bookkeeping, not a change, so it has no event and
@@ -225,7 +227,9 @@ direct reads. Work offers, queue counts and the daily digest omit them.
 - **Long-poll** (`api/longpoll.py`): `wait_async` (REST: subscribe to the bus first, attempt, on
   nothing roll the session back so the next attempt reads a fresh WAL snapshot, wait for any bus
   message, drain the burst, attempt again) and `wait_sync` (MCP local calls run in a worker thread:
-  `bus.seq` + `bus.wait_sync`, a `threading.Condition` notified on every publish). `/work/next` and
+  `bus.seq` + `bus.wait_sync`, a `threading.Condition` notified on every publish). Every later
+  attempt first looks at the caller's token, account and shares again (`access.refresh`): a wait
+  whose token was revoked ends in a 403 and takes nothing. `/work/next` and
   `/checkin` take `wait` (≤ 60 s; MCP ≤ 25 s to stay under the stdio bridge's 30 s HTTP timeout).
 - **Agent stream** (`GET /checkin/stream`, in `api/checkin.py`): built on `api/events.payloads()`
   (the `/events/stream` replay-then-live generator, factored out; same permission gate,
@@ -340,7 +344,7 @@ Slate stays the doorbell: it never launches an agent.
   quoted as information (`work.last_failure`), in `GET /items/{id}/brief` and in the brief of
   `POST /work/next`. A turn taken only to answer an Ask on an open card (lease `asked_only`)
   ends with `brief.ASKED_RULE`: the agent cannot close, archive or trash the card
-  (`work.refuse_asked_close`). `done` answers and leaves it
+  (`work.refuse_asked_close`, asked where the change is made, so bulk and batch are covered). `done` answers and leaves it
   open, and `lists.move_item_to_status` refuses (403) a move to a done or cancelled status
   by an account in such a turn (`work.asked_turn`: a live `asked_only` lease it holds on a
   card not assigned to it). The rule tells the agent to answer what was asked and never to

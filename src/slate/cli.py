@@ -188,21 +188,31 @@ def _verify_sqlite_backup(path: Path) -> dict[str, object]:
     }
 
 
+def _moment(value: object) -> str | None:
+    """`value` when it is a moment in ISO 8601, which is all the status file may carry on."""
+    try:
+        return datetime.fromisoformat(str(value)).isoformat()
+    except ValueError:
+        return None
+
+
 def _write_backup_status(db_path: Path, ok: bool, detail: str) -> None:
     status_path = db_path.parent / "backup-status.json"
     now = datetime.now(UTC).isoformat(timespec="seconds")
     try:
-        before = json.loads(status_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        before = dict(json.loads(status_path.read_text(encoding="utf-8")))
+    except (OSError, TypeError, ValueError):
         before = {}
     payload = {
         "ok": ok,
         "at": now,
         "detail": detail[:500],
-        "last_ok_at": now if ok else before.get("last_ok_at"),
+        "last_ok_at": now if ok else _moment(before.get("last_ok_at")),
     }
-    tmp = status_path.with_name("backup-status.json.tmp")
-    tmp.write_text(json.dumps(payload), encoding="utf-8")
+    # A new file under a name nobody can have planted a link at, then renamed into place.
+    fd, tmp = tempfile.mkstemp(prefix=".backup-status-", dir=status_path.parent)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(payload))
     os.replace(tmp, status_path)
 
 

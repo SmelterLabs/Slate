@@ -328,8 +328,9 @@ def _slot_reason(cfg: ResolvedAI | None, label: str) -> str | None:
         cfg.oauth and (cfg.oauth.get("access_token") or cfg.oauth.get("refresh_token"))
     ):
         return f"{label}: click Sign in with ChatGPT to connect your account."
-    refused = _probe_bridge(cfg.api_key).get("refused")
-    if cfg.provider in ("claude-cli", "codex-cli") and refused and not slot_active(cfg):
+    cli = cfg.provider in ("claude-cli", "codex-cli")
+    refused = _probe_bridge(cfg.api_key).get("refused") if cli else None
+    if refused and not slot_active(cfg):
         return (
             f"{label}: the host bridge at {refused} refused Slate's token — set "
             "SLATE_BRIDGE_TOKEN in Slate's environment to the token the bridge was started with."
@@ -436,14 +437,20 @@ def _clean_url(url: Any, what: str = "url") -> str:
     return outbound.validate_url(url)
 
 
+def _bridge_key(cfg: ResolvedAI) -> str:
+    """The slot's key as the bridge's token: only when the slot is a CLI one. An API key is the
+    provider's alone, and what answers on the bridge's port may be anything."""
+    return cfg.api_key if cfg.provider in ("claude-cli", "codex-cli") else ""
+
+
 def view(session: Session) -> dict[str, Any]:
     """Admin-safe view of AI settings (never exposes plaintext credentials)."""
     cfg = resolve(session)
     return {
         **_redacted(cfg),
         "source": cfg.source,
-        "cli_detected": cli_detected(cfg.api_key),
-        "bridge_url": detected_bridge_url(cfg.api_key),
+        "cli_detected": cli_detected(_bridge_key(cfg)),
+        "bridge_url": detected_bridge_url(_bridge_key(cfg)),
         "status_reason": status_reason(cfg),
         "secret_key_ready": secret_key_ready(),
         "defaults": dict(DEFAULT_MODELS),

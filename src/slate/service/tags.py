@@ -87,10 +87,17 @@ def get_tag(session: Session, ref: str) -> Tag:
 def create_tag(session: Session, actor: Actor, *, name: str, color: str | None = None) -> Tag:
     name = normalize(name)
     color = clean_color(color)
-    if session.scalar(select(Tag.id).where(Tag.name == name)):
+    taken = session.scalar(select(Tag).where(Tag.name == name))
+    if taken is not None and any(t.id == taken.id for t in list_tags(session)):
         raise Conflict(f"tag '{name}' already exists")
     with apply_change(session, actor) as cx:
-        return cx.create(Tag(name=name, color=color), "tag.created")
+        made = Tag(name=name, color=color)
+        if taken is None:
+            return cx.create(made, "tag.created")
+        # In use only where this caller cannot see: it gets the tag as if it were new.
+        made.id = taken.id
+        cx.record("tag.created", subject_id=taken.id, after={"id": taken.id, "name": name})
+        return made
 
 
 def ensure_tags(session: Session, actor: Actor, names: Iterable[str]) -> list[Tag]:

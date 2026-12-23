@@ -33,9 +33,11 @@ ClickUp-style "when this happens, if these hold, do that" rules.
   `SLATE_AUTOMATIONS_ENABLED` (default on; off in pytest; on in the board e2e, which keeps the
   scheduler off).
 - **Actor**: actions run as the `slate` system agent, `source=system`, `session_ref=automation:<rule
-  id>`. The board's activity column says "by automation “<name>”" from the session_ref. **Events
-  whose session_ref starts with `automation:` never fire rules** (ClickUp's rule too): no loops, no
-  chains.
+  id>`. The board's activity column says "by automation “<name>”" from the session_ref. **`system`
+  events whose session_ref starts with `automation:` never fire rules** (ClickUp's rule too): no
+  loops, no chains. No caller can send such a ref (`core.check_session_ref`). When an agent wrote the
+  rule or pressed Run now, `Actor.agent_id` names it, and a card the rule finishes is held for a
+  person's OK as that agent's own done would be.
 - **The author's rights at run time.** `run_rule` reads and acts as the rule's author is now
   (`access.reading_as(author)`), not as when the rule was saved: a disabled author, or one who
   cannot see the task (a removed share, a private list inside the rule's section), gets no
@@ -53,7 +55,8 @@ ClickUp-style "when this happens, if these hold, do that" rules.
   nobody.
 - **Each action is its own change** (`_do()` calls the ordinary service functions: `update_item`,
   `bulk_update` for moves, `add_comment`, `archive_item`), so one failing action (a status the
-  item's list lacks) is logged and the rest still run. A run is `ok`, `partial` or `failed`.
+  item's list lacks) is logged and the rest still run. An unexpected error's text goes to the
+  server log only; the run names its kind. A run is `ok`, `partial` or `failed`.
 - **Run log** (`automation_runs`): one row per run with per-action `{action, ok, detail}`,
   `event_id`, `triggered_by` (whose change fired it, or who pressed Run now). `GET
   /automation-runs` and `/automations/{id}/runs` list only runs of rules the caller can see on
@@ -62,7 +65,9 @@ ClickUp-style "when this happens, if these hold, do that" rules.
   bulk DELETE outside a change). `GET /automations` adds `run_count`, `last_run_at`, `last_status`,
   so it is **not** in fastlane's `CACHEABLE`.
 - **`webhook` action**: a JSON POST `{automation, event, item}`, built through the rule author's
-  read filter (`access.reading_as`: no link to a list the author cannot see), with
+  read filter (`access.reading_as`: no link to a list the author cannot see) whoever set the rule
+  off, Run now included, because the author chose where it goes; a disabled author, or one who
+  cannot see the task, sends nothing. It carries
   `X-Slate-Automation` and
   signature headers (`X-Slate-Timestamp`, `X-Slate-Signature-V2` over
   `<timestamp>.<body>`, the body-only `X-Slate-Signature`; `outbound.signed_headers`), keyed by
@@ -84,8 +89,8 @@ ClickUp-style "when this happens, if these hold, do that" rules.
   replaces it.
 - **Run now** (`POST /automations/{id}/run {item_id}`, MCP `run`): the actions on one item, skipping
   trigger and conditions. Requires edit access on both the rule's scope and the item's list,
-  verifies the item is within the rule's scope, and executes actions and webhook reads under the
-  caller's active access rather than the rule author's.
+  verifies the item is within the rule's scope, and executes actions under the caller's active
+  access rather than the rule author's. A webhook still reads as the author.
 - **Triggers on items in archived lists or sections, and archived items, do nothing.** `moved_in`
   fires only when the item comes from a list outside the rule's scope.
 - **`agent_reported {state?}`** fires on `item.reported` only when the agent's badge state changes

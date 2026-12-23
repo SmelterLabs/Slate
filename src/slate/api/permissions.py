@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from slate.api.accounts import AccountOut
 from slate.api.auth import AdminAuth, DbSession, ReadAuth, WriteAuth
+from slate.dates import parse_when
 from slate.ratelimit import Slots
 from slate.service import accounts, audit, permissions, revert
 
@@ -277,8 +278,8 @@ def _filter(
         item_id=item_id,
         list_id=list_id,
         section_id=section_id,
-        since=since,
-        until=until,
+        since=parse_when(since),
+        until=parse_when(until),
         q=q,
     )
 

@@ -198,7 +198,9 @@ def make_engine(url: str | None = None) -> Engine:
     else:
         kwargs.update(pool_size=POOL_SIZE, max_overflow=-1)
         Path(settings.database_path).parent.mkdir(parents=True, exist_ok=True)
-    engine = create_engine(url, **kwargs)
+    # An error's text names the statement, never the values: one may be a secret, and the text
+    # travels (a log line, an automation's run log).
+    engine = create_engine(url, hide_parameters=True, **kwargs)
     event.listen(engine, "connect", _configure_sqlite)
     event.listen(engine, "first_connect", _seed_event_clock)
     event.listen(engine, "before_cursor_execute", _guard_cursor)

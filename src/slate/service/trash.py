@@ -81,23 +81,18 @@ def trash_item(
     session: Session, actor: Actor, item_id: str, *, now: datetime | None = None
 ) -> Item:
     """Move the item and its subtasks to the trash. Trashing twice is a no-op."""
-    item = _get(session, item_id)
-    from slate.service.work import refuse_asked_close  # work imports this module
-
-    refuse_asked_close(session, item, actor.account_id, "trash")
-    now = now or utcnow()
-    targets = [item, *_children(session, item)]
-    with apply_change(session, actor) as cx:
-        for target in targets:
-            _trash_one(cx, target, now)
-    return item
+    return trash_items(session, actor, [_get(session, item_id)], now=now)[0]
 
 
 def trash_items(
     session: Session, actor: Actor, items: list[Item], *, now: datetime | None = None
 ) -> list[Item]:
     """Trash many items (and their subtasks) in one change, all at the same instant."""
+    from slate.service.work import refuse_asked_close  # work imports this module
+
     now = now or utcnow()
+    for item in items:
+        refuse_asked_close(session, item, actor.account_id, "trash")
     with apply_change(session, actor) as cx:
         for item in items:
             for target in [item, *_children(session, item)]:

@@ -130,22 +130,32 @@ def backup(dest: Path | None = None) -> None:
             os.remove(tmp)
 
 
+def moment(value: object) -> str | None:
+    """`value` when it is a moment in ISO 8601, which is all the status file may carry on."""
+    try:
+        return datetime.fromisoformat(str(value)).isoformat()
+    except ValueError:
+        return None
+
+
 def record(outcome: str, detail: str) -> None:
     path = live_path().parent / STATUS
     # timezone.utc, not datetime.UTC: the host's python3 may be older than 3.11.
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")  # noqa: UP017
     try:
-        before = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        before = dict(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, TypeError, ValueError):
         before = {}
     status = {
         "ok": outcome == "ok",
         "at": now,
         "detail": detail[:500],
-        "last_ok_at": now if outcome == "ok" else before.get("last_ok_at"),
+        "last_ok_at": now if outcome == "ok" else moment(before.get("last_ok_at")),
     }
-    tmp = path.with_name(STATUS + ".tmp")
-    tmp.write_text(json.dumps(status), encoding="utf-8")
+    # A new file under a name nobody can have planted a link at, then renamed into place.
+    fd, tmp = tempfile.mkstemp(prefix=".backup-status-", dir=path.parent)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps(status))
     os.replace(tmp, path)
 
 
