@@ -808,9 +808,8 @@ def chat_finish(body: ChatFinishIn, auth: WriteAuth, session: DbSession) -> dict
     """End a chat turn. `done` with `reply` posts the reply as your message in the channel
     (in the thread when the mention was in one): that is the answer, and it reaches the board
     live like any message. `release` (or `done` with no reply) ends the turn with nothing
-    posted. Any message you post in that channel or thread yourself ends the turn too, so an
-    agent answering through `POST /channels/{key}/messages` or MCP `slate_chat post` needs no
-    finish call. 409 when you hold no open turn there."""
+    posted. A message you post in that channel or thread yourself does not end the turn: finish
+    it here. 409 when you hold no open turn there."""
     return turns.finish(
         "chat",
         session,
@@ -910,8 +909,18 @@ class ApprovalPromptIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     request_id: str = Field(min_length=1, max_length=128)
     tool: str | None = Field(default=None, max_length=120)
-    command: str | None = Field(default=None, max_length=1000)
-    description: str | None = Field(default=None, max_length=1000)
+    command: str | None = Field(
+        default=None,
+        max_length=liveactivity.APPROVAL_TEXT_MAX,
+        description="The whole command, exactly as it would run. If it is longer than the limit, "
+        "cut it and set `truncated`",
+    )
+    description: str | None = Field(default=None, max_length=liveactivity.APPROVAL_TEXT_MAX)
+    truncated: bool = Field(
+        default=False,
+        description="The command or description was cut to fit. The prompt then offers only "
+        "`deny` on the board: nobody approves what they cannot read",
+    )
     choices: list[Literal["once", "session", "deny"]] = Field(
         default_factory=lambda: ["once", "deny"],
         max_length=3,
@@ -938,6 +947,7 @@ class ApprovalPromptOut(BaseModel):
     tool: str | None = None
     command: str | None = None
     description: str | None = None
+    truncated: bool = False
     choices: list[Literal["once", "session", "deny"]]
     at: datetime
     decided: ApprovalDecidedOut | None = None

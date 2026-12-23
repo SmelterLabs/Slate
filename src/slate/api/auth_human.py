@@ -21,6 +21,7 @@ from slate.service import accounts, human_auth
 router = APIRouter(tags=["auth"])
 login_attempts = Attempts()
 magic_attempts = Attempts()
+password_attempts = Attempts()  # per account: guesses at its current password
 OIDC_STATE_COOKIE = "slate_oidc_state"
 OIDC_CALLBACK_PATH = "/api/v1/auth/oidc/callback"
 
@@ -135,7 +136,10 @@ def login_password(
 
 @router.put("/auth/password", status_code=status.HTTP_204_NO_CONTENT)
 def set_my_password(body: PasswordChangeIn, auth: WriteAuth, session: DbSession) -> Response:
-    """Set or change the signed-in person's local password."""
+    """Set or change the signed-in person's local password. Needs a browser session, or a token
+    with its person's full power (`admin` for an owner or admin, and no limit)."""
+    if auth.account.password_hash:
+        password_attempts.take(auth.account.id)
     human_auth.set_password(
         session,
         auth.actor,
@@ -149,7 +153,8 @@ def set_my_password(body: PasswordChangeIn, auth: WriteAuth, session: DbSession)
 
 @router.put("/auth/email", status_code=status.HTTP_204_NO_CONTENT)
 def set_my_email(body: EmailUpdateIn, auth: WriteAuth, session: DbSession) -> Response:
-    """Set or clear the signed-in person's sign-in email address."""
+    """Set or clear the signed-in person's sign-in email address. Needs the same credential as
+    `PUT /auth/password`."""
     human_auth.set_email(
         session,
         auth.actor,

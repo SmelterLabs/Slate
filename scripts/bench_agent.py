@@ -6,7 +6,7 @@ Starts `uvicorn slate.app:app` on 127.0.0.1:8766 with a temp SQLite file, seeds 
 items across five lists (a fifth of them assigned to the agent), then times what an agent
 does all day, each call `--runs` times over one keep-alive connection:
 
-- check-in (fresh, from a cursor, and the `304` when nothing changed), roster, a narrow list;
+- check-in (fresh, and from a cursor), roster, a narrow list;
 - the loop's writes: claim, progress report, comment, done, and the whole loop end to end;
 - the same loop as one `POST /batch`;
 - MCP over HTTP (`tools/call` on `/mcp`) for check-in and a report;
@@ -112,7 +112,7 @@ def pct(xs: list[float], q: float) -> float:
 
 def mcp_call(c: httpx.Client, name: str, arguments: dict) -> httpx.Response:
     r = c.post(
-        f"{BASE}/mcp",
+        f"{BASE}/mcp?profile=task-worker",
         json={"jsonrpc": "2.0", "id": 1, "method": "tools/call",
               "params": {"name": name, "arguments": arguments}},
         headers={"Accept": "application/json, text/event-stream"},
@@ -166,11 +166,6 @@ def main(n: int, runs: int, markdown: bool) -> None:
         b.time(
             "GET /checkin?since=&fields=id,title,status,priority,due_at",
             lambda: agent.get(f"/checkin?since={since}&{trim}"),
-        )
-        etag = agent.get(f"/checkin?since={since}").headers["etag"]
-        b.time(
-            "GET /checkin + If-None-Match (304)",
-            lambda: agent.get(f"/checkin?since={since}", headers={"If-None-Match": etag}),
         )
         b.time("GET /agents", lambda: agent.get("/agents"))
         b.time(
@@ -263,15 +258,10 @@ def basics(b: Bench, c: httpx.Client, lists: list[dict], runs: int) -> None:
     few = max(20, runs // 4)
     ids = [i["id"] for i in c.get("/items", params={"fields": "id"}).json()]
     one_list = {"list_id": lists[0]["id"]}
-    etag = c.get("/items", params=one_list).headers["etag"]
     create = {"tool": "item", "action": "create"}
     batch = {"ops": [{**create, "params": {"list_id": lists[1]["id"], "title": f"b{i}"}}
                      for i in range(20)]}  # fmt: skip
     b.time("GET /items?list_id= (all fields)", lambda: c.get("/items", params=one_list), few)
-    b.time(
-        "GET /items?list_id= + If-None-Match (304)",
-        lambda: c.get("/items", params=one_list, headers={"If-None-Match": etag}),
-    )
     b.time("GET /items (everything)", lambda: c.get("/items"), max(10, runs // 10))
     b.time("GET /items/{id} (detail)", lambda: c.get(f"/items/{random.choice(ids)}"))
     b.time(

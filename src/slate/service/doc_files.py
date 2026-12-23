@@ -13,6 +13,7 @@ import zlib
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from typing import Any
+from xml.parsers import expat
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, load_only
@@ -538,6 +539,9 @@ MAX_PDF_PAGES = 300
 PDF_SECONDS = 15.0
 PDF_CONTENT_BYTES = 16 * 1024 * 1024
 MAX_FORM_DEPTH = 8
+XLSX_SECONDS = 15.0
+MAX_ROW_CELLS = 16_384  # the columns a spreadsheet has
+MAX_TREE_ELEMENTS = 250_000  # XML elements in a workbook part that is loaded as one tree
 # A zip member this much bigger than its compressed bytes is a bomb, not a spreadsheet: real
 # OOXML parts deflate 10-50x. Only members over RATIO_FLOOR count (a tiny part may be anything).
 MAX_INFLATE_RATIO = 200
@@ -662,16 +666,116 @@ def _csv_rows(text: str) -> list[list[str]]:
     return rows
 
 
+def _in_time(deadline: float) -> None:
+    if time.monotonic() > deadline:
+        raise ValueError(f"the workbook takes over {XLSX_SECONDS:g} seconds to read")
+
+
+def _count_elements(data: bytes, deadline: float) -> dict[str, int]:
+    """Walk every part of the package once, as a stream: part name -> XML elements in it.
+    Refuses a DOCTYPE (it defines entities; the parser itself finds it, so no encoding, comment
+    or part name hides one) and a row with more cells than a spreadsheet has columns (openpyxl
+    builds a whole row before Slate cuts it)."""
+    counts: dict[str, int] = {}
+
+    def doctype(*_: Any) -> None:
+        raise ValueError("a part declares a DOCTYPE, which OOXML never does")
+
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        for info in archive.infolist():
+            elements = cells = 0
+
+            def start(tag: str, _attrs: Any) -> None:
+                nonlocal elements, cells
+                elements += 1
+                name = tag.rpartition(":")[2]
+                if name == "row":
+                    cells = 0
+                elif name == "c":
+                    cells += 1
+                    if cells > MAX_ROW_CELLS:
+                        raise ValueError(f"a row has over {MAX_ROW_CELLS} cells")
+
+            parser = expat.ParserCreate()
+            parser.StartDoctypeDeclHandler = doctype
+            parser.StartElementHandler = start
+            with archive.open(info) as source:
+                try:
+                    while chunk := source.read(64 * 1024):
+                        _in_time(deadline)
+                        parser.Parse(chunk, False)
+                except expat.ExpatError:
+                    pass  # not XML (an image, a macro): openpyxl's parser stops there too
+            counts[info.filename] = max(elements, counts.get(info.filename, 0))
+    return counts
+
+
+class _Timed:
+    """A part openpyxl reads as a stream: every chunk checks the deadline."""
+
+    def __init__(self, source: Any, deadline: float) -> None:
+        self._source = source
+        self._deadline = deadline
+
+    def read(self, n: int = -1) -> bytes:
+        _in_time(self._deadline)
+        return self._source.read(n)
+
+    def close(self) -> None:
+        self._source.close()
+
+    def __enter__(self) -> _Timed:
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.close()
+
+
+def _open_workbook(data: bytes, deadline: float) -> Any:
+    """`openpyxl.load_workbook(read_only=True)` within Slate's limits. openpyxl streams the
+    sheets and shared strings (`archive.open`) and loads every other part whole as a tree
+    (`archive.read`). It parses a sheet's part once per `<sheet>` that names it, so only the
+    sheets Slate keeps are opened, and two naming one part (no spreadsheet program writes that)
+    are refused."""
+    from openpyxl.reader.excel import ExcelReader
+
+    counts = _count_elements(data, deadline)
+
+    class Reader(ExcelReader):
+        def read_worksheets(self) -> None:
+            sheets = [(s, r) for s, r in self.parser.find_sheets() if "chartsheet" not in r.Type]
+            sheets = sheets[:MAX_TABLE_SHEETS]
+            if len({rel.target for _, rel in sheets}) < len(sheets):
+                raise ValueError("two sheets share one part")
+            self.parser.sheets = [sheet for sheet, _ in sheets]
+            super().read_worksheets()
+
+    reader = Reader(io.BytesIO(data), read_only=True, keep_links=False)
+    archive = reader.archive
+    stream, whole = archive.open, archive.read
+
+    def tree(name: str) -> bytes:
+        if counts.get(name, 0) > MAX_TREE_ELEMENTS:
+            raise ValueError(f"{name} has over {MAX_TREE_ELEMENTS} elements")
+        _in_time(deadline)
+        # `read` opens the part through the archive's own `open`, which is timed below.
+        return whole(name)
+
+    archive.open = lambda *args, **kw: _Timed(stream(*args, **kw), deadline)
+    archive.read = tree
+    reader.read()
+    return reader.wb
+
+
 def _xlsx_sheets(data: bytes) -> list[tuple[str, list[list[str]]]]:
     # openpyxl loads xl/sharedStrings.xml whole even read-only; the row and column limits
     # below only apply after that, so the package is measured first.
+    deadline = time.monotonic() + XLSX_SECONDS
     _check_archive(data)
-    import openpyxl
-
     budget = _Budget()
-    wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=False)
+    wb = _open_workbook(data, deadline)
     out: list[tuple[str, list[list[str]]]] = []
-    for ws in wb.worksheets[:MAX_TABLE_SHEETS]:
+    for ws in wb.worksheets:
         if budget.left <= 0 or budget.cells_left <= 0:
             break
         rows: list[list[str]] = []

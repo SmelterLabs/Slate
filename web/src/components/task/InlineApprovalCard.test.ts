@@ -83,6 +83,18 @@ describe('InlineApprovalCard', () => {
     state.decideApproval.mockResolvedValue(true);
   });
 
+  it('says when a command scrolls, and offers only Deny for one that was cut', () => {
+    const long = `${'echo ok; '.repeat(200)}rm -rf /tmp/demo`;
+    const view = mountReactive('I1', { ...baseApproval, command: long });
+    expect(view.target.querySelector('[data-approval-command]')?.textContent).toBe(long);
+    expect(view.target.querySelector('[data-approval-long]')?.textContent).toContain('Scroll to read all of it');
+    view.setApproval({ ...baseApproval, request_id: 'prm_2', truncated: true });
+    expect(view.target.querySelector('[data-approval-truncated]')).not.toBeNull();
+    expect(view.target.querySelector('[data-approval-choice="once"]')).toBeNull();
+    expect(view.target.querySelector('[data-approval-choice="deny"]')).not.toBeNull();
+    view.unmount();
+  });
+
   it('renders tool, command, description, and Approve Once / Deny buttons', async () => {
     const target = document.createElement('div');
     const app = mount(InlineApprovalCard, { target, props: { itemId: 'I1', listId: 'L1', approval: baseApproval } });

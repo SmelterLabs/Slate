@@ -16,6 +16,8 @@ export interface LiveApproval {
   tool?: string | null;
   command?: string | null;
   description?: string | null;
+  /** The runtime's text was too long to send whole: the card offers only Deny. */
+  truncated?: boolean;
   choices: ApprovalChoice[];
   at: string;
   decided?: { choice: ApprovalChoice; by?: string | null; at: string } | null;

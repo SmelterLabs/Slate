@@ -28,7 +28,7 @@ KEEP = 60  # lines the live box shows (it scrolls back this far)
 LOG_KEEP = 400  # lines remembered per run, for the run log kept with its answer
 MAX_LINES = 20  # per post
 MAX_CHARS = 300  # per line
-APPROVAL_TEXT_MAX = 1000
+APPROVAL_TEXT_MAX = 20_000  # a longer command or description cannot be approved on the board
 APPROVAL_CHOICES = ("once", "session", "deny")
 STALE = timedelta(hours=6)  # a run this quiet is over; its lines are dropped
 
@@ -133,11 +133,15 @@ class LiveActivity:
                 choices = [c for c in raw_choices if isinstance(c, str) and c in APPROVAL_CHOICES]
                 if not choices:
                     choices = ["once", "deny"]
+                truncated = bool(approval.get("truncated"))
+                if truncated:  # nobody approves what they cannot read
+                    choices = ["deny"]
                 payload = {
                     "request_id": request_id,
                     "tool": _clean_approval_text(approval.get("tool"), 120),
                     "command": _clean_approval_text(approval.get("command")),
                     "description": _clean_approval_text(approval.get("description")),
+                    "truncated": truncated,
                     "choices": list(dict.fromkeys(choices)),
                     "at": stamp,
                     "decided": None,

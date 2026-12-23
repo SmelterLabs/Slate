@@ -131,7 +131,7 @@ def query_items(
     For agents: `fields=id,title,status,due_at` trims each item to what you need;
     `limit`/`offset` page through; `changed_since=<cursor>` returns only items with a change
     after that event id (pair it with `include_archived=true` to also see archivals). Every
-    response carries `X-Slate-Cursor` for the next `changed_since`, and an `ETag`. `ids=a,b,c`
+    response carries `X-Slate-Cursor` for the next `changed_since`. `ids=a,b,c`
     fetches several known items in one call (the board's refetch)."""
     wanted = parse_fields(fields)
     id_list = None

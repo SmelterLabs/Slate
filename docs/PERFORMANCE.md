@@ -7,7 +7,7 @@ How Slate holds up with a big board, many agents and several boards open, what w
 `scripts/load_test.py` seeds a throwaway database directly: **20,000 tasks in 50 lists** (5 sections, 30 tags, 70% with due dates, half assigned across the agents, one `item.created` event each), starts a real `uvicorn` on it, then for 30 s:
 
 - **4 boards** each do the board's first load, hold the SSE stream open and refetch what the board's reducer refetches;
-- **10 agents** each loop: `GET /checkin` from their cursor (with `If-None-Match`), then a `POST /batch` of five changes on their own tasks (status, priority, title, a comment, a progress report), then pause 0.125–0.375 s;
+- **10 agents** each loop: `GET /checkin` from their cursor, then a `POST /batch` of five changes on their own tasks (status, priority, title, a comment, a progress report), then pause 0.125–0.375 s;
 - with `--browser`, a real Chromium opens the board during the storm and times first load, regrouping and a live change (`web/scripts/board-perf.mjs`).
 
 Host for the numbers below: a 4-CPU Linux cloud container, Python 3.12 (one Slate process, as in production). Your server will differ; the shape will not.

@@ -33,7 +33,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from slate import dates
-from slate.dates import local_day_bounds, parse_when
+from slate.dates import EARLIEST, local_day_bounds, parse_when
 from slate.ids import new_id
 from slate.models import (
     SYSTEM_HANDLE,
@@ -240,6 +240,7 @@ def fire_reminders(session: Session, now: datetime | None = None) -> int:
         .outerjoin(Status, Status.id == Item.status_id)
         .where(*_open_items_filter())
         .where(or_(WORK_LIST, Reminder.before_minutes.is_(None)))
+        .where(or_(Item.due_at.is_(None), Item.due_at >= EARLIEST))
     ).all()
     fired = 0
     actor: Actor | None = None

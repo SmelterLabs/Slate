@@ -273,7 +273,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 - Set separate device and email preferences for nine notification groups.
 - API: opt into separate move and archive push alerts.
 - Email address and Send a test email (shown only when the server has SMTP).
-- Quiet hours (workspace time); only level 4 passes.
+- Quiet hours (the person's own time zone, or workspace time when none is set); only level 4 passes.
 - Escalation after N minutes (default 120, 0 off).
 - Watch tasks automatically (created, assigned, commented).
 - Planning prefs on the same page: Later window (`lead_days`) and sweep day.

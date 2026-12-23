@@ -17,19 +17,34 @@ export interface Route {
   docs?: boolean;
 }
 
+/** An id or channel key (`list:<id>`) out of the address, or null for anything else. The address
+ * is whatever link someone clicked, and an id becomes part of an API path: `../trash/empty?` as a
+ * task id would send the signed-in person's own request somewhere else. */
+export function linkId(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  let id = raw;
+  try {
+    id = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  return /^[\w:-]+$/.test(id) ? id : null;
+}
+
 export function parseRoute(hash: string): Route {
   const path = hash.replace(/^#/, '').split('?')[0];
   if (/^\/agents\/?$/.test(path)) return { scope: { kind: 'everything' }, viewId: null, page: 'agents' };
   if (/^\/today\/?$/.test(path)) return { scope: { kind: 'everything' }, viewId: AGENDA_VIEW_ID };
   const m = /^\/(list|section)\/([^/]+)(?:\/v\/([^/]+))?/.exec(path);
-  if (m) {
-    const scope = { kind: m[1] as 'list' | 'section', id: decodeURIComponent(m[2]) };
+  const scopeId = linkId(m?.[2]);
+  if (m && scopeId) {
+    const scope = { kind: m[1] as 'list' | 'section', id: scopeId };
     if (/^\/(list|section)\/[^/]+\/chat\/?$/.test(path)) return { scope, viewId: null, chat: true };
     if (/^\/(list|section)\/[^/]+\/docs\/?$/.test(path)) return { scope, viewId: null, docs: true };
-    return { scope, viewId: m[3] ?? null };
+    return { scope, viewId: linkId(m[3]) };
   }
   const e = /^\/everything(?:\/v\/([^/]+))?/.exec(path);
-  return { scope: { kind: 'everything' }, viewId: e?.[1] ?? null };
+  return { scope: { kind: 'everything' }, viewId: linkId(e?.[1]) };
 }
 
 /** The board's own pages outside any scope: `#/home` (My Work), `#/inbox`, `#/agents`,
@@ -98,7 +113,7 @@ export function settingsCategoryOf(hash: string): SettingsCategory {
 /** The page id in `#/docs/<id>`, or null for `#/docs`. */
 export function docOf(hash: string): string | null {
   const m = /^\/docs\/([^/?]+)/.exec(hash.replace(/^#/, ''));
-  return m ? decodeURIComponent(m[1]) : null;
+  return linkId(m?.[1]);
 }
 
 export function isKiosk(search: string, hash: string): boolean {
@@ -142,8 +157,7 @@ export const SETTINGS_CATEGORY_LABELS: Record<SettingsCategory, string> = {
 export function taskOf(hash: string): string | null {
   const idx = hash.indexOf('?');
   if (idx < 0) return null;
-  const id = new URLSearchParams(hash.slice(idx + 1)).get('task');
-  return id || null;
+  return linkId(new URLSearchParams(hash.slice(idx + 1)).get('task'));
 }
 
 /** Add, replace, or remove `?task=<id>` on a hash while preserving unrelated query parameters

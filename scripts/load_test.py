@@ -11,7 +11,7 @@ item, so the event log is realistic), starts `uvicorn slate.app:app` on it, then
 - `--boards` browsers each do the board's first load (the seven GETs of `#loadAll`), hold the
   SSE stream open and refetch the items the board's reducer would refetch (one
   `GET /items?ids=` per 50 ms, as `store.svelte.ts` does);
-- `--agents` agents each loop: `GET /checkin` from their cursor (with `If-None-Match`), then a
+- `--agents` agents each loop: `GET /checkin` from their cursor, then a
   `POST /batch` of five changes (status, priority, title, comment, report) on their own items,
   then sleep `--think` seconds.
 
@@ -318,16 +318,13 @@ class Agent(threading.Thread):
         with httpx.Client(base_url=API, headers=headers, timeout=30) as c:
             r = self.t.time("agent GET /checkin (first)", lambda: c.get("/checkin?queue_limit=50"))
             since = r.json()["next_since"] if r is not None and r.status_code == 200 else None
-            etag = None
             while not self.stop.is_set():
                 q = "/checkin?fields=id,title,status,due_at&queue_limit=50"
                 if since:
                     q += f"&since={since}"
-                h = {"If-None-Match": etag} if etag else {}
-                r = self.t.time("agent GET /checkin?since=", lambda q=q, h=h: c.get(q, headers=h))
+                r = self.t.time("agent GET /checkin?since=", lambda q=q: c.get(q))
                 if r is not None and r.status_code == 200:
                     since = r.json()["next_since"]
-                    etag = r.headers.get("etag")
                 ids = rng.sample(self.work, 4)
                 ops = [
                     {"tool": "item", "action": "update",

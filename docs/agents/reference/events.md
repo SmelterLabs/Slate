@@ -23,7 +23,7 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 | `account.password_changed` | A person account's local password was set or changed (never carries the hash). |
 | `account.prefs_changed` | Board prefs changed (theme, style, folded columns). Reaches the account's other devices live. |
 | `account.role_changed` | An account's role changed (`field` = `role`: owner, admin, member, guest). Its access changes at once; a stream recomputes it. |
-| `account.updated` | An account was renamed (`field` = `display_name`). |
+| `account.updated` | An account's name, time zone, email, wake setting or access scope changed (`field` says which). |
 
 ## agent
 
@@ -168,7 +168,7 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 | `item.linked` | Two items were linked (blocks, waits on, relates to, duplicate of). |
 | `item.mentioned` | An edit to a comment added `@mentions` (`after` = `{comment_id, mentions}`, only the newly added handles; a new comment's mentions ride on `item.commented`). Check-in news `mentioned`. |
 | `item.moved` | An item moved to another list (`field` = `list_id`). |
-| `item.overdue` | Scheduler: the item is an hour past due and not done. |
+| `item.overdue` | Scheduler: the item is past due and not done: an hour after a due time, or midnight at the end of the due day when the due date has no time. |
 | `item.purged` | A trashed item was deleted for good, by hand or after the trash days (`before` = its last state). Its events stay. |
 | `item.read` | An account opened an item; its comments so far are no longer new to it (the card's comment dot). `subject_id` is the account, `after.item_id` the item. |
 | `item.reminder` | A reminder came due (actor `slate`, source `system`). Check-in news `reminder`. |

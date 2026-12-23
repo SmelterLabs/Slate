@@ -67,7 +67,7 @@ Each token gets 1,200 reads and 300 writes a minute, refilled continuously (a fu
 burst at once is fine). Every authenticated REST response carries `X-RateLimit-Limit` and
 `X-RateLimit-Remaining` for the bucket it spent from. Over the limit: `429` with
 `Retry-After` (seconds); over MCP, a tool error saying how long to wait. A `304` answer costs
-nothing, and a whole `POST /batch` counts as one request (from the read bucket; each op still
-needs its own scope). Settings:
+nothing. A `POST /batch` costs one read, plus one write for each op in it that changes
+something (each op still needs its own scope). Settings:
 `SLATE_RATE_LIMIT_READS_PER_MINUTE`, `SLATE_RATE_LIMIT_WRITES_PER_MINUTE`,
 `SLATE_RATE_LIMIT_ENABLED`.

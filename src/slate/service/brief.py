@@ -31,7 +31,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from slate import dates
@@ -44,6 +44,7 @@ from slate.models import (
     ChecklistItem,
     Comment,
     Event,
+    Item,
     ItemAssignee,
     List,
     Role,
@@ -191,14 +192,32 @@ def brief(session: Session, item_id: str, *, ask: str, account_id: str | None = 
     item = get_item(session, item_id)
     # A project guest who filed or edited the card wrote its text: the agent reads it quoted,
     # with who wrote it, as it reads comments, never as instructions above its rules.
+    # A repeating rule files its cards as its creator, so a guest's part in one shows on the rule
+    # (its template) and on the rule's other cards (a checklist is copied from one to the next).
+    wrote = and_(
+        Event.item_id == item.id,
+        or_(Event.type.in_(("item.created", "item.updated")), Event.type.like("checklist.%")),
+    )
+    if item.recurrence_id is not None:
+        siblings = select(Item.id).where(Item.recurrence_id == item.recurrence_id)
+        wrote = or_(
+            wrote,
+            and_(Event.item_id.in_(siblings), Event.type.like("checklist.%")),
+            and_(
+                Event.subject_id == item.recurrence_id,
+                or_(
+                    Event.type == "recurrence.created",
+                    and_(
+                        Event.type == "recurrence.updated",
+                        Event.field.in_(("title_template", "body_template_md")),
+                    ),
+                ),
+            ),
+        )
     guests_wrote = session.scalars(
         select(Account.handle)
         .join(Event, Event.actor_id == Account.id)
-        .where(
-            Event.item_id == item.id,
-            Account.role == Role.guest,
-            or_(Event.type.in_(("item.created", "item.updated")), Event.type.like("checklist.%")),
-        )
+        .where(Account.role == Role.guest, wrote)
         .distinct()
     ).all()
     out = [f"Slate task {item.id}: {item.title}"]

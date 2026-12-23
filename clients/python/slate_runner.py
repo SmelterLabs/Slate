@@ -101,10 +101,11 @@ Failed result delivery is saved durably and resent (`retry_due`, from the live l
 off from 5 s to 5 min; `--retry-delivery KEY` by hand) as the identical body, without
 relaunching the command; it never falls back to unfenced reports or comments. A fresh grant for
 a key whose earlier result is still undelivered means the server settled that run (its lease
-ran out and a person cleared it, or a person asked again): the stale result is dropped and the
-grant is run. A lost or undelivered task attempt the server no longer holds (`GET /work`, asked
-once a minute) is settled, and its record is forgotten. A record a dead process left `taken`
-or `running` is unknown remote state, read as `reconciliation_required` on start.
+ran out and a person cleared it, or a person asked again): the earlier result is kept for
+review (`_retain_late`) and the grant is run. A lost or undelivered task attempt the server no
+longer holds (`GET /work`, asked once a minute) is settled, and its record is forgotten. A
+record a dead process left `taken` or `running` is unknown remote state, read as
+`reconciliation_required` on start.
 
 `--once`: take one task (`--item` for a given one), run it, exit. Exit codes: 0 the task
 finished done, review or later; 1 it finished ask, answered, failed, blocked or released;

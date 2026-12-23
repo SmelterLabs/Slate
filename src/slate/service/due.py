@@ -221,7 +221,9 @@ def emit_due_events(session: Session, *, now: datetime) -> int:
             .join(Section, Section.id == List.section_id)
             .outerjoin(Status, Status.id == Item.status_id)
             .where(
-                Item.due_at.is_not(None),
+                # A row from before `parse_when` had a floor would overflow the arithmetic below
+                # and fail the pass for every other card.
+                Item.due_at >= dates.EARLIEST,
                 Item.due_at <= now + max(timedelta(hours=DUE_SOON_HOURS), RUN_LEAD),
                 Item.parked_until.is_(None),
                 Item.archived_at.is_(None),

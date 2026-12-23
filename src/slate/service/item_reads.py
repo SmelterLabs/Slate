@@ -14,8 +14,8 @@ never count, and a guest is never told about a workspace agent's comment (servic
 Opening the task window calls `mark_read` (`POST /items/{id}/read`), recorded as one
 `item.read` event whose subject is the account (no `item_id`, so it stays out of the item's
 history). It writes nothing when there is nothing to clear, so
-opening a card many times a day costs no rows. Reading the comment in the Inbox does not clear
-the dot: only opening the card does.
+opening a card many times a day costs no rows. The board makes the same call when the account
+reads or clears the card's Inbox entry, so that clears the dot too.
 
 The dots are per account, so they are not part of the item view (service/item_cache.py serves
 one view to every caller): the board reads them from `GET /me/comment-dots` and reloads them

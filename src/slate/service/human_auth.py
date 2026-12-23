@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 
 from slate import mailer
 from slate.ids import new_id
-from slate.models import Account, AccountKind, MagicLink, Source, Token, utcnow
+from slate.models import Account, AccountKind, MagicLink, Role, Source, Token, utcnow
 from slate.service import accounts
 from slate.service.core import Actor, apply_change
 from slate.service.errors import Conflict, Forbidden, Gone, Invalid, NotFound, Unavailable
@@ -116,6 +116,18 @@ def verify_password(password: str, stored: str | None) -> bool:
     return hmac.compare_digest(actual, expected)
 
 
+def _require_full_power(session: Session, by: accounts.Principal, what: str) -> None:
+    """Refuse a credential weaker than its account's role. What a person signs in with opens a
+    browser session, which carries the role's full power, so a list-limited token, or a write
+    token of an admin, would otherwise hand itself what it was issued without."""
+    if by.browser_session:
+        return
+    caller = session.get(Token, by.token_id)
+    full = "admin" if by.account.role in (Role.owner, Role.admin) else "write"
+    if (caller is not None and caller.limit_json) or not by.has(full):
+        raise Forbidden(f"this token has less than your account's full access, so it cannot {what}")
+
+
 def set_password(
     session: Session,
     actor: Actor,
@@ -132,9 +144,7 @@ def set_password(
     if account.disabled_at is not None:
         raise Invalid("account is disabled")
     if by is not None:
-        caller = session.get(Token, by.token_id)
-        if caller is not None and caller.limit_json and not caller.browser_session:
-            raise Forbidden("a limited token cannot set or change a password")
+        _require_full_power(session, by, "set or change a password")
         if by.account.id == account.id:
             if account.password_hash and not verify_password(
                 current_password or "", account.password_hash
@@ -170,9 +180,7 @@ def set_email(
     if account.kind != AccountKind.person:
         raise Invalid("email addresses are only for person accounts")
     if by is not None:
-        caller = session.get(Token, by.token_id)
-        if caller is not None and caller.limit_json and not caller.browser_session:
-            raise Forbidden("a limited token cannot change an account email")
+        _require_full_power(session, by, "change an account email")
         accounts.require_self_or_admin(by, account_id)
         accounts._require_outranks(by, account, "change the email of")
     cleaned = normalize_email(email)

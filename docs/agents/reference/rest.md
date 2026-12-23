@@ -231,7 +231,7 @@ Sign in with handle or email + password; sets the HttpOnly `slate_session` cooki
 
 Scope: `write`
 
-Set or change the signed-in person's local password.
+Set or change the signed-in person's local password. Needs a browser session, or a token with its person's full power (`admin` for an owner or admin, and no limit).
 
 - Body: `PasswordChangeIn`: `current_password`, `new_password`\*
 - Returns: `204`
@@ -240,7 +240,7 @@ Set or change the signed-in person's local password.
 
 Scope: `write`
 
-Set or clear the signed-in person's sign-in email address.
+Set or clear the signed-in person's sign-in email address. Needs the same credential as `PUT /auth/password`.
 
 - Body: `EmailUpdateIn`: `email`
 - Returns: `204`
@@ -1620,7 +1620,7 @@ Keep holding a chat turn (`chat` from `/work/next`): the lease runs `lease_secon
 
 Scope: `write` · MCP: `slate_work chat_finish`
 
-End a chat turn. `done` with `reply` posts the reply as your message in the channel (in the thread when the mention was in one): that is the answer, and it reaches the board live like any message. `release` (or `done` with no reply) ends the turn with nothing posted. Any message you post in that channel or thread yourself ends the turn too, so an agent answering through `POST /channels/{key}/messages` or MCP `slate_chat post` needs no finish call. 409 when you hold no open turn there.
+End a chat turn. `done` with `reply` posts the reply as your message in the channel (in the thread when the mention was in one): that is the answer, and it reaches the board live like any message. `release` (or `done` with no reply) ends the turn with nothing posted. A message you post in that channel or thread yourself does not end the turn: finish it here. 409 when you hold no open turn there.
 
 - Body: `ChatFinishIn`: `run_id`, `channel`\*, `thread_id`, `outcome`\*, `reply`, `note`
 - Returns: `200` [ChatFinishOut](#chatfinishout)

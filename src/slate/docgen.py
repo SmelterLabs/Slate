@@ -47,7 +47,8 @@ EVENT_DOCS: dict[str, str] = {
     "agent.connection_checked": "Private health or heartbeat changed; refetch connection.",
     "agent.connection_revoked": "Connection credential revoked, not proof of remote termination.",
     "account.created": "A person or agent account was created (`after` = the account).",
-    "account.updated": "An account was renamed (`field` = `display_name`).",
+    "account.updated": "An account's name, time zone, email, wake setting or access scope "
+    "changed (`field` says which).",
     "account.disabled": "An account was disabled: its tokens stop working at once.",
     "account.enabled": "A disabled account was enabled again.",
     "account.password_changed": (
@@ -205,7 +206,8 @@ EVENT_DOCS: dict[str, str] = {
     "`reminder`.",
     "item.due_soon": "Scheduler: the item is due within the lead time (`after.lead_hours`).",
     "item.due": "Scheduler: the item's due time has arrived. A `work` hint for its agents.",
-    "item.overdue": "Scheduler: the item is an hour past due and not done.",
+    "item.overdue": "Scheduler: the item is past due and not done: an hour after a due time, or "
+    "midnight at the end of the due day when the due date has no time.",
     "item.unparked": "Scheduler: at 06:00 workspace time on `parked_until`, both parked fields "
     "were cleared (`after` = `{note, notify}`); reaches the card's person assignees and watchers "
     "(else the workspace owner) as inbox and push reason `reminder`.",

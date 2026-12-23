@@ -50,4 +50,4 @@ Files outside this folder that agents use:
    owner's words; your state (working, blocked, review) is a badge beside them.
 4. **Send `X-Slate-Session-Ref`** (MCP: `session_ref`) with your run id, so every event you
    write can be traced back to the run that wrote it.
-5. **Ask for less.** Check in with `since`, send `If-None-Match`, use `fields=`, batch writes.
+5. **Ask for less.** Check in with `since`, send `If-None-Match` on reads that give an `ETag`, use `fields=`, batch writes.

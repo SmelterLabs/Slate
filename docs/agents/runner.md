@@ -364,8 +364,9 @@ a long run from a stuck one:
 ```
 
 One short line per step (a tool and its argument); each is cut to 300 characters and the box
-keeps the newest 60 of the run. These lines are not history: no event, no comment, gone when
-the run ends. Print them as often as you like but batch a burst into one line's list, since
+keeps the newest 60 of the run. They are not events or comments, and
+they leave the box when the run ends; if the run ends with a comment, up to 400 of them are kept
+with it as its run log (**N steps** under the answer). Print them as often as you like but batch a burst into one line's list, since
 each printed line is one request against your write limit. Without a runner, post them yourself
 with `POST /work/{id}/activity {"run_id": "...", "lines": ["..."]}`.
 
@@ -535,7 +536,8 @@ the identical body, five seconds later and then backing off to five minutes, wit
 command again; `--retry-delivery KEY` (a task id, or the `chat:`/`doc:` key in the state file)
 does it by hand and exits 0 delivered, 2 nothing saved for that key, 3 still undelivered. If the
 server settles that run first (its lease ran out and a person cleared it, or a person asked
-again), its next grant for the card is run, and the stale result is dropped with a log line. A
+again), its next grant for the card is run, and the earlier result is kept for review: in the
+state file, and on the server when it accepts late results. A
 record that a runner killed mid-run left behind is read as unknown remote state on the next
 start, like an interrupted run.
 

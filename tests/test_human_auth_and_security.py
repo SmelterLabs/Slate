@@ -1041,3 +1041,76 @@ def test_oidc_refuses_autolink_on_self_asserted_unverified_email(
         follow_redirects=False,
     )
     assert cb.status_code == 403
+
+
+def _own_token(client: TestClient, boot: dict, scope: str) -> dict:
+    r = client.post(
+        f"{API}/accounts/{boot['account']['id']}/tokens",
+        json={"scopes": [scope], "label": scope},
+        headers=_bearer(boot["token"]),
+    )
+    assert r.status_code == 201, r.text
+    return _bearer(r.json()["token"])
+
+
+def test_a_write_token_cannot_become_its_owners_sign_in(client: TestClient) -> None:
+    """A token weaker than its person's role never sets what that person signs in with: a
+    browser session carries the full role, so it would hand itself admin."""
+    boot = _bootstrap(client, password=None, email=None)
+    weak = _own_token(client, boot, "write")
+    r = client.put(f"{API}/auth/password", json={"new_password": "chosen-password-1"}, headers=weak)
+    assert r.status_code == 403, r.text
+    r = client.put(f"{API}/auth/email", json={"email": "other@example.com"}, headers=weak)
+    assert r.status_code == 403, r.text
+    login = client.post(
+        f"{API}/auth/login",
+        json={"identifier": "alex", "password": "chosen-password-1"},
+        headers=BROWSER,
+    )
+    assert login.status_code == 403
+    # Knowing the current password does not lift the token above its scope either.
+    full = _own_token(client, boot, "admin")
+    r = client.put(f"{API}/auth/password", json={"new_password": "first-password-1"}, headers=full)
+    assert r.status_code == 204, r.text
+    r = client.put(
+        f"{API}/auth/password",
+        json={"new_password": "second-password-1", "current_password": "first-password-1"},
+        headers=weak,
+    )
+    assert r.status_code == 403, r.text
+
+
+def test_a_member_with_only_a_token_can_still_set_a_first_password(client: TestClient) -> None:
+    boot = _bootstrap(client)
+    admin = _bearer(boot["token"])
+    member = client.post(
+        f"{API}/accounts",
+        json={"handle": "sam", "display_name": "Sam", "kind": "person", "role": "member"},
+        headers=admin,
+    ).json()
+    tok = client.post(
+        f"{API}/accounts/{member['id']}/tokens", json={"scopes": ["write"]}, headers=admin
+    ).json()["token"]
+    body = {"new_password": "members-password-1"}
+    assert client.put(f"{API}/auth/password", json=body, headers=_bearer(tok)).status_code == 204
+    read = client.post(
+        f"{API}/accounts/{member['id']}/tokens", json={"scopes": ["read"]}, headers=admin
+    ).json()["token"]
+    assert client.put(f"{API}/auth/password", json=body, headers=_bearer(read)).status_code == 403
+
+
+def test_guessing_the_current_password_is_limited(client: TestClient, monkeypatch) -> None:
+    from slate.api import auth_human
+    from slate.api.collaboration import Attempts
+
+    monkeypatch.setattr(auth_human, "password_attempts", Attempts())
+    boot = _bootstrap(client)
+    codes = [
+        client.put(
+            f"{API}/auth/password",
+            json={"new_password": "guessed-password-1", "current_password": f"wrong-{n}"},
+            headers=_bearer(boot["token"]),
+        ).status_code
+        for n in range(11)
+    ]
+    assert codes == [403] * 10 + [429]

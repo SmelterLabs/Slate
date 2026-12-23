@@ -6,6 +6,7 @@ import { workspaceFormatter } from './timezone';
 import { MENTION_RE, highlightMentions } from './activity';
 import { escape } from './mdcore';
 import { PICKUP_WAIT_MS } from './pickup';
+import { linkId } from './route';
 import { renderMarkdown, type RefResolvers } from './markdown';
 
 export interface Channel {
@@ -325,12 +326,12 @@ export function chatHref(key: string, thread?: string | null): string {
 /** The channel in `#/chat/<key>`, or null for `#/chat` (the channel list). */
 export function chatChannelOf(hash: string): string | null {
   const m = /^\/chat\/([^/?]+)/.exec(hash.replace(/^#/, ''));
-  return m ? decodeURIComponent(m[1]) : null;
+  return linkId(m?.[1]);
 }
 
 /** `?thread=<id>` in the hash. */
 export function threadOf(hash: string): string | null {
-  return new URLSearchParams(hash.split('?')[1] ?? '').get('thread');
+  return linkId(new URLSearchParams(hash.split('?')[1] ?? '').get('thread'));
 }
 
 /** Insert or replace by id, keeping id (posting) order. */

@@ -339,7 +339,9 @@ list. The same tree also holds **file docs**.
   `_check_archive` measures an XLSX's zip
   members (declared sizes, total, a 200x inflation ratio over 4 MiB, then a chunked inflate under
   the same budget) before `openpyxl` opens it (openpyxl loads `xl/sharedStrings.xml` whole even
-  read-only; a 1 MB bomb measured 146 s and 1.5 GB); DOCX has its own check (`_docx_text` inflates only `word/document.xml`, in chunks, under the same
+  read-only; a 1 MB bomb measured 146 s and 1.5 GB). `_open_workbook` then bounds the work, not
+  only the bytes, under one `XLSX_SECONDS` (15 s) deadline checked at every chunk read
+  (`docs/collaboration-security.md`); DOCX has its own check (`_docx_text` inflates only `word/document.xml`, in chunks, under the same
   cap) rather than `_check_archive`. Cells read out of a
   table are cut to `MAX_CELL` (1,000) characters and all of a revision's tables share one
   `MAX_TABLE_CHARS` (4 M) budget, because every cell of a workbook may point at one long shared
