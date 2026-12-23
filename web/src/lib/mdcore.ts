@@ -156,8 +156,14 @@ export function renderInline(src: string, hooks: InlineHooks = {}): string {
   for (let i = 0; i < 4 && out.includes('\u0000'); i++) {
     out = out.replace(/\u0000(\d+)\u0000/g, (_, n) => stash[Number(n)]);
   }
-  return out.replace(/\u0000/g, '');
+  out = out.replace(/\u0000/g, '');
+  return UNBROKEN.test(src) ? `<span class="unbroken">${out}</span>` : out;
 }
+
+/** A run without a space that no word is as long as. The board's font picks the shape of a bracket
+ * or a dash from what stands around it, and in such a run a browser takes seconds over it, longer
+ * than anything here; `.unbroken` (app.css) draws the shapes as they come. */
+const UNBROKEN = /[^ \t\n]{500}/;
 
 export type Block =
   | { kind: 'html'; html: string; line: number; src?: string }

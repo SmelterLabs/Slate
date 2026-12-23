@@ -76,6 +76,11 @@ describe('slow text', () => {
     expect(renderInline('[]() [a]() x')).toBe('[]() [a]() x');
   });
 
+  it('a run no word is as long as is marked, for the browser to draw plainly', () => {
+    expect(renderInline('[a]('.repeat(125))).toMatch(/^<span class="unbroken">.*<\/span>$/);
+    expect(renderInline('an ordinary sentence -> with an arrow. '.repeat(100))).not.toContain('unbroken');
+  });
+
   it('a table grows with its text, not with columns times rows', () => {
     const row = (n: number, c: string) => `|${`${c}|`.repeat(n)}\n`;
     const chat = (row(60, 'a') + row(60, '--') + '|\n'.repeat(300) + '\n').repeat(20); // about 18,000 characters
