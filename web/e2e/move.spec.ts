@@ -126,8 +126,8 @@ test('the selection bar moves several tasks with the same picker', async ({ page
   }
   const bar = page.locator('.bulk-bar');
   await bar.getByRole('button', { name: 'Move to list' }).click();
-  await bar.getByLabel('Find a list').fill(`to do ${stamp}`);
-  await bar.getByLabel('Find a list').press('Enter');
+  await page.getByLabel('Find a list').fill(`to do ${stamp}`);
+  await page.getByLabel('Find a list').press('Enter');
   await expect.poll(() => listOf(a.id)).toBe(todo);
   await expect.poll(() => listOf(b.id)).toBe(todo);
 });

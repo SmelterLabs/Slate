@@ -240,8 +240,8 @@ test('drawer editors: due date quick pick and time, tags with autocomplete, assi
 
   // Assign the agent.
   await drawer.getByRole('button', { name: '+ assign' }).click();
-  await drawer.getByLabel('Find someone').fill('agent');
-  await drawer.getByRole('checkbox', { name: /@agent(?![\w-])/ }).check();
+  await page.getByLabel('Find someone').fill('agent');
+  await page.getByRole('checkbox', { name: /@agent(?![\w-])/ }).check();
   await expect.poll(async () => (await got()).assignees.map((a) => a.handle)).toEqual(['agent']);
   await expect(drawer.locator('.assignee-picker .chip .avatar.agent svg')).toBeVisible();
   await shot(page, 'task-window-fields');
@@ -274,15 +274,15 @@ test('assignee picker: each tick saves at once, rows sit on one line, Escape and
   await signedIn(page, `/#/list/${list.id}`, { ready: true });
   await page.locator('.card', { hasText: 'Pick a helper' }).click();
   const drawer = page.locator('.tw');
-  const pop = drawer.locator('.assignee-picker .picker-pop');
+  const pop = page.locator('.assignee-picker-pop'); // floats over the page, not inside the window
 
   await drawer.getByRole('button', { name: '+ assign' }).click();
-  await expect(drawer.getByLabel('Find someone')).toBeFocused();
+  await expect(pop.getByLabel('Find someone')).toBeFocused();
   // No Done button: ticking saves, and the popover stays open for the next tick.
-  await expect(drawer.locator('.assignee-picker').getByRole('button', { name: 'Done' })).toHaveCount(0);
-  await drawer.getByRole('checkbox', { name: /@agent(?![\w-])/ }).check();
+  await expect(pop.getByRole('button', { name: 'Done' })).toHaveCount(0);
+  await pop.getByRole('checkbox', { name: /@agent(?![\w-])/ }).check();
   await expect.poll(handles).toEqual(['agent']);
-  await drawer.getByRole('checkbox', { name: /Alex/ }).check();
+  await pop.getByRole('checkbox', { name: /Alex/ }).check();
   await expect.poll(handles).toEqual(['agent', 'alex']);
   await expect(pop).toBeVisible();
 

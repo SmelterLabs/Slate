@@ -22,6 +22,7 @@ export default async function globalSetup() {
   const boot = await call<{ token: string }>('POST', '/bootstrap', null, {
     handle: 'alex',
     display_name: 'Alex',
+    seed_starter: false, // the specs seed their own sections, lists and cards
   });
   const alex = boot.token;
   const agentAcct = await call<{ id: string }>('POST', '/accounts', alex, {

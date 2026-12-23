@@ -17,7 +17,7 @@ from slate.settings import settings
 
 
 def _rule(db):
-    account, _, _ = accounts.bootstrap(db, handle="alex", display_name="Alex")
+    account, _, _ = accounts.bootstrap(db, handle="alex", display_name="Alex", seed_starter=False)
     actor = Actor(account_id=account.id, source=Source.api)
     section = sections.create_section(db, actor, name="Home", audience="personal")
     chores = lists.create_list(db, actor, section_id=section.id, name="Chores")

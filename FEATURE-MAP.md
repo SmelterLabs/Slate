@@ -266,7 +266,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 
 ### Notifications: channels and preferences
 
-[Notifications](docs/notifications.md) · [Email and messages](docs/notifications.md#email-notifications-and-the-messages-pill)
+[Notifications](docs/notifications.md) · [Email and delivery choices](docs/notifications.md#email-notifications-and-delivery-choices)
 
 - Turn push on or off for this device; Send a test; see and remove devices.
 - Install hint on iPhone; OS-permission hint after a test.
@@ -278,7 +278,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 - Watch tasks automatically (created, assigned, commented).
 - Planning prefs on the same page: Later window (`lead_days`) and sweep day.
 - Tap a notification to open its task, chat thread or doc.
-- Messages pill: unread chats and `@mentions`, Mark all read.
+- Unread chats and `@mentions` count on **Chat** in the sidebar.
 - Track delivery attempts, failures and dropped alerts separately from read status.
 
 ### Alert timing and escalation

@@ -1,15 +1,19 @@
 import { expect, test } from '@playwright/test';
-import { signedIn } from './support';
+import { signedIn, tokenForm } from './support';
 
-test('unauthenticated sign-in has one main landmark, Show/Hide toggle, collapsed guest help, and mobile fit', async ({ page }) => {
+test('unauthenticated sign-in has one main landmark, a folded token form with a Show/Hide toggle, and mobile fit', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
 
   await expect(page.locator('main')).toHaveCount(1);
-  await expect(page.getByRole('heading', { name: 'Slate' })).toBeVisible();
-  await expect(page.getByText(/Paste your Slate token once/)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Sign in to Slate' })).toBeVisible();
+  await expect(page.getByLabel('Email or handle')).toBeVisible();
+  await expect(page.getByLabel('Password', { exact: true })).toHaveAttribute('type', 'password');
 
-  const tokenInput = page.getByLabel('Token', { exact: true });
+  const fold = page.locator('details.token-guest-help');
+  await expect(fold).not.toHaveAttribute('open', '');
+  const { field: tokenInput } = await tokenForm(page);
+  await expect(fold).toHaveAttribute('open', '');
   await expect(tokenInput).toHaveAttribute('type', 'password');
   await tokenInput.fill('slate_demo_secret');
 
@@ -18,11 +22,6 @@ test('unauthenticated sign-in has one main landmark, Show/Hide toggle, collapsed
   await toggle.click();
   await expect(tokenInput).toHaveAttribute('type', 'text');
   await expect(page.getByRole('button', { name: 'Hide token' })).toHaveAttribute('aria-pressed', 'true');
-
-  const disclosure = page.locator('details.token-guest-help');
-  await expect(disclosure).not.toHaveAttribute('open', '');
-  await page.getByText('Signing in as a project guest?').click();
-  await expect(disclosure).toHaveAttribute('open', '');
 
   const noOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
   expect(noOverflow).toBe(true);
@@ -33,8 +32,7 @@ test('unauthenticated sign-in has one main landmark, Show/Hide toggle, collapsed
 
 test('sign-in classifies network failure, 502, 503, and 401 with distinct alerts and aria bindings', async ({ page }) => {
   await page.goto('/');
-  const tokenInput = page.getByLabel('Token', { exact: true });
-  const signInBtn = page.getByRole('button', { name: 'Sign in' });
+  const { field: tokenInput, submit: signInBtn } = await tokenForm(page);
   const alert = page.getByRole('alert');
 
   const outcomes: string[] = [];

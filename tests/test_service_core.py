@@ -20,7 +20,7 @@ from slate.service.core import (
 
 @pytest.fixture
 def alex(db) -> Actor:
-    account, _, _ = accounts.bootstrap(db, handle="alex", display_name="Alex")
+    account, _, _ = accounts.bootstrap(db, handle="alex", display_name="Alex", seed_starter=False)
     return Actor(account_id=account.id, source=Source.api, session_ref="sess-1")
 
 

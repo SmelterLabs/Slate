@@ -795,6 +795,11 @@
     right: auto;
     z-index: var(--z-pop);
   }
+  /* "Move to <section>" entries can outnumber the window's height. */
+  .menu-pop.floating {
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
+  }
 }
 .card-menu {
   min-width: 200px;
@@ -1366,11 +1371,11 @@
   }
   .card.cu .card-title,
   .card.cu .card-parent {
-    padding-right: 60px;
+    padding-right: 68px;
   }
   .card.cu:has(.card-run) .card-title,
   .card.cu:has(.card-run) .card-parent {
-    padding-right: 88px;
+    padding-right: 116px;
   }
   .card.cu .pills:has(> *)::after {
     display: none;

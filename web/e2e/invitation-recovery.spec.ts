@@ -10,7 +10,7 @@ test('an unavailable invitation offers recovery without asking for another perso
   await page.getByRole('button', { name: 'Accept invitation & sign in' }).click();
   await expect(page.getByRole('alert')).toContainText('invitation expired');
   await expect(page.getByText(/Ask the person who invited you for a fresh invitation link/)).toBeVisible();
-  await expect(page.getByLabel('Token', { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel('API token or invitation link', { exact: true })).toHaveCount(0);
 });
 
 test('temporary invitation service failure suggests retry, not replacing a valid invitation', async ({ page }) => {

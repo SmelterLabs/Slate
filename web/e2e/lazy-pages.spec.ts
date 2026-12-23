@@ -3,9 +3,6 @@
 import { expect, test } from '@playwright/test';
 import { signIn } from './support';
 
-// The service worker would fetch the chunk itself, out of reach of page.route.
-test.use({ serviceWorkers: 'block' });
-
 const PAGES = ['AgentsPage', 'DocsPage', 'MembersPage', 'AuditPage', 'HealthPage', 'ArchivePage', 'ChatPage'];
 
 test('the first load names no page chunk; the board works without one', async ({ page, request }) => {

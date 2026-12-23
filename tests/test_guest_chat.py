@@ -76,11 +76,14 @@ def test_escalation_only_uses_messages_the_guest_can_read(client, alex, db, proj
     client.patch(f"{API}/me/prefs", json={"escalate_after_minutes": 1}, headers=gh)
     _post(client, alex, key, "@my-agent please check the ledger")
     _post(client, ah, key, "Ledger checked")
-    _post(client, alex, key, "Morning all")
-    assert _bodies(client, gh, key) == ["Morning all"]
+    # Plain team chat no longer climbs (#287), so the one the guest can read mentions them.
+    _post(client, alex, key, "@guest morning all")
+    assert _bodies(client, gh, key) == ["@guest morning all"]
     escalate(db, utcnow() + timedelta(minutes=2))
     entries = client.get(f"{API}/inbox", headers=gh).json()
-    assert len([e for e in entries if e["event"]["type"] == "inbox.escalated"]) == 1
+    escalated = [e for e in entries if e["event"]["type"] == "inbox.escalated"]
+    assert len(escalated) == 1
+    assert "ledger" not in str(escalated).lower()
 
 
 def test_a_mention_never_confirms_a_handle_the_guest_cannot_see(client, alex, project):

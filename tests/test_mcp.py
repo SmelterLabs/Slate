@@ -1577,6 +1577,8 @@ async def test_report_and_agents_roster_through_mcp(alex, make_account):
             "by": acct["id"],
             "at": out["agent"]["at"],
             "note": "Have a look",
+            "reconciliation_required": False,
+            "retries_paused": False,
         }
         roster = ok(await call(client, "slate_agents"))
         assert roster[0]["account"]["handle"] == "agent"

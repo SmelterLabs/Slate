@@ -62,6 +62,17 @@ export async function signIn(page: Page, token = seed().alex): Promise<void> {
   await page.addInitScript((t) => localStorage.setItem('slate.token', t), token);
 }
 
+/** Open the sign-in screen's API-token form (folded by default); returns its field and button. */
+export async function tokenForm(page: Page): Promise<{ field: Locator; submit: Locator }> {
+  const fold = page.locator('details.token-guest-help');
+  await expect(fold).toBeVisible();
+  if ((await fold.getAttribute('open')) === null) await fold.locator('summary').click();
+  return {
+    field: page.getByLabel('API token or invitation link', { exact: true }),
+    submit: page.getByRole('button', { name: 'Sign in with token', exact: true }),
+  };
+}
+
 /**
  * Sign in and open `path`. With `ready`, also wait until the left menu shows Everything, the
  * sign that the board has loaded the workspace. With `live`, wait for the live stream too.

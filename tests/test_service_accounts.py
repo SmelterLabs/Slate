@@ -15,7 +15,9 @@ from slate.service.errors import Conflict, Forbidden, Gone, Invalid, NotFound
 
 @pytest.fixture
 def boot(db):
-    account, token, plaintext = accounts.bootstrap(db, handle="alex", display_name="Alex")
+    account, token, plaintext = accounts.bootstrap(
+        db, handle="alex", display_name="Alex", seed_starter=False
+    )
     return account, token, plaintext
 
 

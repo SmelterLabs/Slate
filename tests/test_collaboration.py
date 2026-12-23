@@ -35,10 +35,12 @@ def invite(client, alex, todo, **changes):
     return response.json()
 
 
-def test_an_invitation_grants_guest_edit_and_refuses_anything_wider(client, alex, todo):
-    """`role` and `level` on an invitation are not ignored: they state the only grant there is."""
-    assert invite(client, alex, todo, role="guest", level="edit")["role"] == "guest"
-    for wider in ({"role": "member"}, {"level": "view"}):
+def test_an_invitation_defaults_to_guest_edit_and_refuses_what_it_cannot_grant(client, alex, todo):
+    """`role` and `level` on an invitation are not ignored: what it cannot grant is refused, and
+    an invitation never turns an existing guest into a member."""
+    first = invite(client, alex, todo)
+    assert (first["role"], first["level"]) == ("guest", "edit")
+    for refused in ({"role": "owner"}, {"level": "view"}, {"handle": "guest", "role": "member"}):
         r = client.post(
             f"{API}/invitations",
             headers=alex,
@@ -46,7 +48,7 @@ def test_an_invitation_grants_guest_edit_and_refuses_anything_wider(client, alex
                 "section_id": todo["section_id"],
                 "handle": "guest2",
                 "display_name": "Guest",
-                **wider,
+                **refused,
             },
         )
         assert r.status_code == 422, r.text

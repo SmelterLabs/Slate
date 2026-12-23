@@ -52,7 +52,7 @@ test('mobile Everything board (390x844): single-row toolbar, readable quick-add,
   await expect(layoutDd).toContainText('Board');
 });
 
-test('desktop Everything board (1280x800): hides empty favorites bar, keeps Messages & Agents accessible, lifts first card', async ({
+test('desktop Everything board (1280x800): hides empty favorites bar, keeps Agents accessible, lifts first card', async ({
   page,
 }) => {
   for (const f of await api<{ id: string }[]>('GET', '/favorites')) {
@@ -63,7 +63,6 @@ test('desktop Everything board (1280x800): hides empty favorites bar, keeps Mess
 
   await expect(page.getByRole('toolbar', { name: 'Favorites' })).toHaveCount(0);
   const right = page.locator('.page-search-row-right');
-  await expect(right.locator('.waiting-bell')).toBeVisible();
   await expect(right.getByRole('button', { name: /^Chat with an agent/ })).toBeVisible();
 
   const firstCard = page.locator('.column[data-group="overdue"] .card').first();

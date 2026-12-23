@@ -32,7 +32,14 @@ export default defineConfig({
   retries: 0,
   reporter: process.env.CI ? 'github' : 'list',
   globalSetup: './e2e/global-setup.ts',
-  use: { baseURL: BASE_URL, timezoneId: WORKSPACE_TIMEZONE, trace: 'retain-on-failure' },
+  use: {
+    baseURL: BASE_URL,
+    timezoneId: WORKSPACE_TIMEZONE,
+    trace: 'retain-on-failure',
+    // A service worker that takes over mid-test hides requests from page.route, so a mocked
+    // answer never lands. mobile.spec.ts, which tests the worker, allows it.
+    serviceWorkers: 'block',
+  },
   projects: [
     {
       name: 'chromium',

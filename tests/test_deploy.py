@@ -21,6 +21,8 @@ from slate.settings import Settings
 PACK = Path(__file__).resolve().parents[1] / "deploy" / "server"
 SCRIPTS = ["deploy.sh", "rollback.sh", "backup.sh"]
 COMPOSE = "/usr/bin/docker compose -p slate"
+# --env-file: the settings file also fills the ${...} values in compose.yml.
+COMPOSE_UP = f"{COMPOSE} --env-file /opt/slate/.env up -d --build --remove-orphans"
 
 
 def _unit(name: str) -> configparser.ConfigParser:
@@ -57,7 +59,7 @@ def test_slate_service_unit():
     assert svc["Type"] == "oneshot"
     assert svc["RemainAfterExit"] == "yes"
     assert svc["WorkingDirectory"] == "/opt/slate/repo/deploy/server"
-    assert svc["ExecStart"] == f"{COMPOSE} up -d --build --remove-orphans"
+    assert svc["ExecStart"] == COMPOSE_UP
     assert svc["ExecReload"] == svc["ExecStart"]
     assert svc["ExecStop"] == f"{COMPOSE} down"
     assert unit["Install"]["WantedBy"] == "default.target"
@@ -113,8 +115,11 @@ def test_forwarded_for_comes_from_the_proxy_not_the_client():
 
     from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
-    trusted = _compose()["services"]["slate"]["environment"]["FORWARDED_ALLOW_IPS"]
-    assert trusted != "*"
+    configured = _compose()["services"]["slate"]["environment"]["FORWARDED_ALLOW_IPS"]
+    default = re.fullmatch(r"\$\{SLATE_FORWARDED_ALLOW_IPS:-(.+)\}", configured)
+    assert default, configured
+    trusted = default[1]
+    assert "*" not in trusted
     seen = []
 
     async def app(scope, receive, send):
@@ -310,7 +315,8 @@ def test_scripts_always_name_the_compose_project():
 
 def test_env_example_covers_every_setting():
     lines = (PACK / "env.example").read_text(encoding="utf-8").splitlines()
-    keys = {line.split("=", 1)[0] for line in lines if line and not line.startswith("#")}
+    # A setting left unset by default is listed commented out (`# SLATE_X=example`).
+    keys = {m[1] for line in lines if (m := re.match(r"(?:# )?(SLATE_\w+)=", line))}
     expected = {f"SLATE_{name.upper()}" for name in Settings.model_fields}
     assert expected <= keys, expected - keys
     assert "SLATE_SECRET_KEY" in keys

@@ -123,7 +123,7 @@ test.describe('desktop', () => {
     await panel.getByRole('link', { name: 'Open chat as a page' }).click();
     await expect(page).toHaveURL(new RegExp(`#/chat/${was.replace(':', '(:|%3A)')}`));
     await expect(panel).toBeHidden();
-    await page.getByRole('region', { name: /chat$/ }).getByRole('button', { name: 'Panel' }).click();
+    await page.getByRole('region', { name: /chat$/ }).getByRole('button', { name: 'Panel', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`#/docs/${doc.id}$`));
     await expect(panel).toBeVisible();
     await expect(panel).toHaveAttribute('data-chat-panel', was);
@@ -132,7 +132,7 @@ test.describe('desktop', () => {
     await page.goto('/#/chat');
     await expect(page.getByRole('region', { name: '#General chat' })).toBeVisible();
     await expect(panel).toBeHidden();
-    await page.getByRole('region', { name: '#General chat' }).getByRole('button', { name: 'Panel' }).click();
+    await page.getByRole('region', { name: '#General chat' }).getByRole('button', { name: 'Panel', exact: true }).click();
     await expect(page).toHaveURL(/#\/home$/);
     await expect(panel).toHaveAttribute('data-chat-panel', 'general');
   });
