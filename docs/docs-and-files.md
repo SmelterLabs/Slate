@@ -165,12 +165,13 @@ list. The same tree also holds **file docs**.
   `tests/test_doc_files.py::test_the_date_in_a_filename`,
   `::test_file_docs_are_dated_from_their_names`.
 - **Board**: `lib/docs.ts` `viewerKind` (pdf | image | docx | xlsx | text | table | other, by
-  content type then filename), `docGlyph` (the tree icon by type), `parseTable` (CSV/TSV);
+  content type then filename), `docGlyph` (the tree icon by type), `textPreview` and
+  `tablePreview` (the bounded part of a text or CSV file that is drawn);
   `lib/docs.svelte.ts` `createFile`, `uploadRevision`, `revisions`, `restoreRevision`, `fileText`,
   `download`. `components/docs/FileView.svelte` renders a revision (PDF in an `<iframe>` on an
   object URL fetched with the token, since frames cannot send the header; images; text; CSV as a
   table; a Word file as a page and a workbook as sheets through `components/files/DocumentPreview.svelte`
-  and `lib/office.ts`, parsed in the browser, the same preview as task attachments in
+  and `lib/office.ts`, parsed in a worker in the browser, the same preview as task attachments in
   `docs/task-window.md` "Media viewer"; a download card for the rest), `FileRevisions.svelte` is the history panel for files (note
   folded in a `<details>`, Download, Make current), `UploadRevision.svelte` the sheet (file +
   required note; `defaultNote` "First upload" for a new file). `DocPage` switches on `doc.kind`: the

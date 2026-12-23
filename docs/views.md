@@ -188,7 +188,10 @@ view code is in `web/`; the server's part is `comment_count` on `ItemOut` (batch
   attachments, due, start, priority, tags, status, assignees, list, waiting, recurrence,
   blocked` (`ALL_CARD_FIELDS` is the order a card shows them; server `CARD_FIELDS` must match).
   The keys `title_lines` (0 = whole title, 1-3) and `collapse_empty` (default true for Everything
-  and sections, false for lists; `normalizeConfig` fills it per scope). Checklist and attachment
+  and sections, false for lists; `normalizeConfig` fills it per scope). `normalizeConfig` also takes
+  out a stored rule value that is not plain text, a number, true or false, or a list of those, which
+  leaves an unfinished rule, and a relative day stays within the years 1 to 9999 (`when.addDays`), so
+  no shared view can break the page. Checklist and attachment
   pills read `checklist_done/checklist_total/attachment_count` on items (`docs/task-window.md`).
 - **Done column**: every grouping except status and status kind ends with a `done` group; closed
   items go there whatever their date (`dueBucket` returns `done`).

@@ -63,9 +63,9 @@ it:
   block the tab and nothing happens. Other files download, which is not blocked.
   **Documents:** Word (.docx), Excel (.xlsx), CSV and text attachments open in the same
   viewer, drawn by the board from the fetched blob: `lib/office.ts` (`officeKind`,
-  `sanitizeDocHtml`, `renderDocx` through **mammoth**, `readWorkbook` and `formatCell` through
-  **exceljs**, both `import()`ed on first use so the main bundle does not carry them; exceljs is a
-  930 kB chunk) and `components/files/DocumentPreview.svelte` (a Word file as a US-Letter page,
+  `sanitizeDocHtml`, `renderDocx` through **mammoth**, `readWorkbook` through **exceljs**, both
+  parsed in a worker, `office.worker.ts` over `lib/officeparse.ts`, which `import()`s the library it
+  needs so the main bundle does not carry them; exceljs is a 930 kB chunk) and `components/files/DocumentPreview.svelte` (a Word file as a US-Letter page,
   816px with an inch of padding; a workbook as a grid with column letters, row numbers, sticky
   headers, merges as spans, bold, right-aligned numbers, a tab per sheet, `SHEET_ROWS` 2000 then a
   note; CSV and text as in FileView). The HTML mammoth produces goes through an allowlist sanitizer
@@ -75,7 +75,20 @@ it:
   (by content type, then by extension, since some uploads arrive as octet-stream), and `FileView`
   shows those through the same component (`docs.fileBlob`). Rejected: a server-side converter
   (LibreOffice, rule 8) and SheetJS (its npm build is old with open advisories; its own CDN is a
-  fragile build-time dependency). Limits: `OFFICE_LIMIT` 25 MB, above which a download card. Not
+  fragile build-time dependency). Limits: `OFFICE_LIMIT` 25 MB, above which a download card.
+  **A file is made by whoever uploaded it, so none may hold the reader's tab.** The page ends the
+  worker after `OFFICE_TIME_MS` (30 s) or when the preview closes. Memory can run out sooner, so
+  `checkOfficeBounds` first reads the zip directory (refused when it is not exactly where and what
+  the end of the file says) and inflates every part, counting bytes (100 MB) and tags (12 million in
+  a workbook, 4 million in a document). `parseWorkbook` takes exceljs's parsed file before exceljs
+  makes objects of it, because that step writes out every merged, named and column range cell by
+  cell. What goes back to the page is bounded too: 50,000 merged cells, 1,000 sheets, 10 million grid
+  places and 30 million characters in a workbook, 32,767 characters in a cell; 300,000 elements and
+  20 million characters in a document, and 100 MB of pictures, past which a picture is left out. Past
+  any other limit the reader gets the same download card. A sheet of more than 40,000 cells goes on
+  the page a part at a time as the reader scrolls. Text draws 20,000 lines and a CSV 500 rows by 200
+  columns, then a note (`textPreview`, `tablePreview` in `lib/docs.ts`). The worker needs
+  `worker-src 'self'` in the board's Content-Security-Policy. Not
   read: .doc/.xls, PowerPoint. E2E `web/e2e/documents.spec.ts` with fixtures under
   `web/e2e/fixtures/` (`quote.xlsx` written by exceljs, `scope.docx` a minimal hand-built package).
   npm audit on exceljs flags transitive node-only packages (archiver's minimatch, uuid, deepmerge)
