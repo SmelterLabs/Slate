@@ -1,6 +1,6 @@
 // Presentation evidence, not a runner queue: Slate exposes reports and presence, not receipt,
 // capacity, queue position or an ETA. A passed due gate alone never means a request was sent.
-import type { AgentEntry, Item } from './types';
+import type { AgentEntry, AgentFlag, Item } from './types';
 import { workspaceDay } from './quickadd';
 import { agentStartTime, parseHHMM } from './timezone';
 import { workspaceInstant, isClosed } from './views';
@@ -10,14 +10,22 @@ export const PICKUP_WAIT_MS = 2 * 60_000;
 export const WORK_FRESH_MS = 6 * 60 * 60_000;
 export type WorkingItems = Record<string, string[]>;
 
+/** A `working` report nobody has refreshed for so long that the run is probably abandoned. */
+export function isStale(flag: AgentFlag, now: Date): boolean {
+  return flag.state === 'working' && now.getTime() - Date.parse(flag.at) > WORK_FRESH_MS;
+}
+
+/** Is the agent really working on this card now? The one rule for whether its card and pill move. */
+export function isWorking(flag: AgentFlag | null | undefined, item: Item | null, now: Date): boolean {
+  if (flag?.state !== 'working' || isStale(flag, now)) return false;
+  return !item || !(item.stalled || item.archived_at || isClosed(item));
+}
+
 /** Build once per board update, not one full-board scan per waiting card. */
 export function workingItems(items: Item[], now: Date): WorkingItems {
   const out: WorkingItems = {};
   for (const i of items) {
-    if (isClosed(i) || i.archived_at || i.agent?.state !== 'working') continue;
-    const age = now.getTime() - Date.parse(i.agent.at);
-    if (age < 0 || age >= WORK_FRESH_MS) continue;
-    (out[i.agent.by] ??= []).push(i.id);
+    if (i.agent && isWorking(i.agent, i, now)) (out[i.agent.by] ??= []).push(i.id);
   }
   return out;
 }

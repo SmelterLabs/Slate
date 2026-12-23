@@ -1,7 +1,8 @@
 <script lang="ts">
   // An agent's live report on an item: "My Agent · Working · 3 min ago" behind a robot icon (a percent and bar only when the
   // agent reported real progress), with the note as a
-  // tooltip (card) or underneath (task window). Working pulses; blocked is red; review amber.
+  // tooltip (card) or underneath (task window). Stripes move through the small pill while the agent
+  // works (the task window's dot pulses instead); blocked is red; review amber.
   // It is a flag over the history (AGENTS.md rule 4), so it sits beside the status, never as one.
   // Blocked reads "Waiting on Alex" when the agent named a person, "Agent blocked" when it named
   // nobody (lib/words.ts: one word per mechanism); a working badge shows how
@@ -10,7 +11,7 @@
   import { badgeLabel, safeAgentUrl, shortAge, shownProgress } from '../lib/conversation';
   import { ago } from '../lib/format';
   import { canStopRun } from '../lib/permissions';
-  import { WORK_FRESH_MS } from '../lib/pickup';
+  import { isStale, isWorking } from '../lib/pickup';
   import { board } from '../lib/store.svelte';
   import { task } from '../lib/task.svelte';
   import type { AgentFlag, Item } from '../lib/types';
@@ -25,9 +26,8 @@
   );
   const when = $derived(ago(flag.at, board.now));
   // A "working" report nobody has refreshed for six hours is probably abandoned: dim it.
-  const stale = $derived(
-    flag.state === 'working' && board.now.getTime() - new Date(flag.at).getTime() > WORK_FRESH_MS,
-  );
+  const stale = $derived(isStale(flag, board.now));
+  const striped = $derived(!full && isWorking(flag, item, board.now));
   const pct = $derived(shownProgress(flag.progress));
   const label = $derived(badgeLabel(flag, item, (id) => board.accounts[id], STATE_LABEL));
   const waitingOnMe = $derived(
@@ -71,11 +71,14 @@
   class:finished={flag.state === 'review' && flag.finished}
   class:full
   class:stale
+  class:striped
+  class:has-pct={pct != null}
   class:waiting-me={waitingOnMe}
   title={tip}
   data-agent-state={flag.state}
   data-agent-label={label}
 >
+  {#if striped}<span class="stripes" aria-hidden="true" data-agent-stripes><i></i></span>{/if}
   <span class="ab-row">
     <span class="dot" aria-hidden="true"></span>
     <span class="bot" aria-hidden="true"><Icon name="robot" size={12} /></span>
@@ -85,14 +88,14 @@
     {#if attempts != null}<span class="sep">·</span><span class="when" data-retry-attempts>Attempt {attempts}</span>{/if}
     {#if full && nextRetry}<span class="sep">·</span><span class="when" data-next-retry>{nextRetry}</span>{/if}
     {#if full}<span class="sep">·</span><span class="when">{when}</span>{:else if flag.state === 'working'}<span
-        class="sep">·</span><span class="when" data-agent-age>{shortAge(flag.at, board.now)}</span>{/if}
-    {#if safeUrl}<span class="sep">·</span><a
+        class="sep age">·</span><span class="when age" data-agent-age>{shortAge(flag.at, board.now)}</span>{/if}
+    {#if safeUrl}<span class="sep open-sep">·</span><a
         class="open"
         href={safeUrl}
         target={newTab ? '_blank' : null}
         rel="noopener noreferrer"
         title="Open where {who} is working"
-        onclick={(e) => e.stopPropagation()}>Open ↗</a
+        onclick={(e) => e.stopPropagation()}><span class="open-word">Open&nbsp;</span>↗</a
       >{/if}
   </span>
   {#if full && note}<span class="note" data-last-error={flag.state === 'failed' ? '' : null}>{note}</span>{/if}
@@ -249,6 +252,48 @@
   .ab-row > .what {
     min-width: 0;
   }
+  /* "Working" is the one word this pill is for: it is never cut. Where the card is a column wide the
+     link gives up its word, and a percent the age; in a compact column the dot and age go too, and in
+     the narrowest the robot and name (the tooltip has them all). `agent-pill` is the slot a card
+     or row gives the pill. */
+  @container agent-pill (max-width: 260px) {
+    .state-working .what {
+      flex-shrink: 0;
+    }
+    .ab-row {
+      gap: 3px;
+    }
+    .open-sep {
+      display: none;
+    }
+    .open {
+      margin: -3px -4px;
+      padding: 3px 4px;
+    }
+    .open-word {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    .has-pct .age {
+      display: none;
+    }
+  }
+  @container agent-pill (max-width: 190px) {
+    .state-working :is(.dot, .age) {
+      display: none;
+    }
+    .state-working .who {
+      min-width: 0;
+    }
+  }
+  @container agent-pill (max-width: 140px) {
+    .state-working :is(.bot, .who, .who + .sep) {
+      display: none;
+    }
+  }
   .who {
     font-weight: 600;
   }
@@ -275,7 +320,7 @@
     background: var(--tone);
     flex: none;
   }
-  .state-working:not(.stale) .dot {
+  .full.state-working:not(.stale) .dot {
     animation: pulse 1.6s ease-in-out infinite;
   }
   @keyframes pulse {
@@ -287,8 +332,41 @@
       box-shadow: 0 0 0 4px color-mix(in srgb, var(--tone) 0%, transparent);
     }
   }
+  .striped {
+    position: relative;
+    isolation: isolate;
+    background: color-mix(in srgb, var(--tone) 30%, transparent);
+  }
+  .striped :is(.sep, .when, .bot, .open) {
+    color: inherit;
+  }
+  .stripes {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    overflow: hidden;
+  }
+  /* One stripe and one gap are 24px, so moving by 24px ends where it began. */
+  .stripes i {
+    position: absolute;
+    inset: 0 -12px 0 -36px;
+    transform: skewX(-30deg);
+    background: repeating-linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--tone) 36%, transparent) 0 12px,
+      transparent 12px 24px
+    );
+    animation: stripes 2s linear infinite;
+  }
+  @keyframes stripes {
+    to {
+      translate: 24px 0;
+    }
+  }
   @media (prefers-reduced-motion: reduce) {
-    .state-working .dot {
+    .state-working .dot,
+    .stripes i {
       animation: none;
     }
   }

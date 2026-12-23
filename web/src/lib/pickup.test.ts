@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { item } from './fixtures';
-import { pickupSince, pickupStatus, workingItems } from './pickup';
+import { WORK_FRESH_MS, isWorking, pickupSince, pickupStatus, workingItems } from './pickup';
 import type { AgentEntry, AgentFlag } from './types';
 
 const now = new Date('2026-10-28T15:20:00Z');
@@ -71,6 +71,32 @@ describe('pickup evidence', () => {
     expect(pickupStatus(waiting, now.getTime(), ['P'], {}, roster, now.getTime(), now)).toMatchObject({
       state: 'requested', warning: false, text: 'Waiting for pickup…',
     });
+  });
+});
+
+describe('isWorking: when a card may move', () => {
+  const by = (ms: number): AgentFlag => ({ ...flag, at: new Date(now.getTime() - ms).toISOString() });
+
+  it('a fresh working report counts, one the board clock has not reached yet included', () => {
+    expect(isWorking(flag, working, now)).toBe(true);
+    expect(isWorking(by(WORK_FRESH_MS), working, now)).toBe(true);
+    // board.now ticks every 30 s, so a report that just arrived is ahead of it.
+    expect(isWorking(by(-20_000), working, now)).toBe(true);
+    expect(isWorking(flag, null, now)).toBe(true);
+  });
+
+  it('a stale report, a stalled, closed or archived card, or no report does not', () => {
+    expect(isWorking(by(WORK_FRESH_MS + 1), working, now)).toBe(false);
+    expect(isWorking(flag, { ...working, stalled: true }, now)).toBe(false);
+    expect(isWorking(flag, { ...working, archived_at: at }, now)).toBe(false);
+    for (const kind of ['done', 'cancelled'] as const) {
+      expect(isWorking(flag, { ...working, status: { ...working.status!, kind } }, now)).toBe(false);
+    }
+    expect(isWorking(null, waiting, now)).toBe(false);
+  });
+
+  it.each(['blocked', 'review', 'failed'] as const)('a %s report does not', (state) => {
+    expect(isWorking({ ...flag, state }, working, now)).toBe(false);
   });
 });
 

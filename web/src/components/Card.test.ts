@@ -221,3 +221,30 @@ describe('touch (hover: none) immediate CardMenu arming', () => {
   });
 });
 
+
+describe('a card an agent is working on', () => {
+  const flag = { state: 'working' as const, by: 'bot', at: '2026-10-29T11:58:00Z' };
+  const moving = (over = {}) => {
+    const target = document.createElement('div');
+    const app = mount(Card, { target, props: { item: item({ agent: flag, ...over }), config: defaultConfig({ kind: 'everything' }) } });
+    const seen = [!!target.querySelector('[data-agent-sweep]'), !!target.querySelector('[data-agent-stripes]')];
+    void unmount(app);
+    return seen;
+  };
+
+  it('has the light across the card and the striped pill, together', () => {
+    expect(moving()).toEqual([true, true]);
+  });
+
+  it('has neither once the work stops, goes stale or stalls, or the card closes', () => {
+    for (const over of [
+      { agent: null },
+      { agent: { ...flag, state: 'blocked' as const } },
+      { agent: { ...flag, state: 'review' as const } },
+      { agent: { ...flag, state: 'failed' as const } },
+      { agent: { ...flag, at: '2026-10-29T05:00:00Z' } },
+      { stalled: true },
+      { status: { ...item().status!, kind: 'done' as const } },
+    ]) expect(moving(over)).toEqual([false, false]);
+  });
+});

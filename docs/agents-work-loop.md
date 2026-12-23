@@ -377,8 +377,8 @@ Slate stays the doorbell: it never launches an agent.
   cleared by a non-idle report. `pickup.ts` also derives waiting for already-due tasks after reload
   and distinguishes visible work elsewhere from an unexplained wait; see “Due-task concurrency and
   pickup evidence” below. The same `RunNow.svelte` status appears on cards and beside the
-  task-window status. `AgentBadge` renders `url` as "Open ↗" (`target=_blank rel=noopener
-  noreferrer`, http(s) only).
+  task-window status. `AgentBadge` renders `url` as "Open ↗" (just "↗" on a
+  column-wide card; `target=_blank rel=noopener noreferrer`, http(s) only).
 - **Runner** (`clients/python/slate_runner.py`, docs/agents/runner.md): one file, `httpx` + stdlib,
   copyable like `slate_client.py`. **One runner per machine**: `--config runner.toml`
   (`load_config`, `serve`) runs one `Runner` per `[[agent]]` in one process, each with its own
