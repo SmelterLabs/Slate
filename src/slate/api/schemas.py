@@ -778,7 +778,9 @@ class AttachmentOut(_Out):
     filename: str
     content_type: str
     size: int
-    uploaded_by: str
+    uploaded_by: str | None = Field(
+        description="Null to a project's guest when a workspace agent did it"
+    )
     created_at: datetime
 
 
@@ -813,7 +815,9 @@ class VersionOut(_Out):
     item_id: str
     version_no: int
     body_md: str
-    author_id: str
+    author_id: str | None = Field(
+        description="Null to a project's guest when a workspace agent did it"
+    )
     created_at: datetime
     note: str | None
 

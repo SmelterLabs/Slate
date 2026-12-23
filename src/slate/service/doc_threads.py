@@ -443,8 +443,8 @@ def edit_comment(session: Session, actor: Actor, comment_id: str, *, body_md: st
             "doc.comment_edited",
             subject_id=c.doc_id,
             field="body_md",
-            before=before,
-            after=body,
+            before={"comment_id": c.id, "body_md": before},
+            after={"comment_id": c.id, "body_md": body},
             covers=[c],
         )
         _record_mentions(session, cx, doc, c, added, asked=None)

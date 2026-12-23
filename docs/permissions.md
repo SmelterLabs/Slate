@@ -154,7 +154,9 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   created or changed (`automations.clean_actions`). `EventGate.load` treats a disabled account or a revoked token as no
   access. Restricted callers bypass the item cache (`item_cache._restricted`): cached views are shared and theirs
   differ (filtered links).
-- **Links.** Blocking a task needs edit on that task as well as on the one that blocks it.
+- **Links.** Blocking a task needs edit on that task as well as on the one that blocks it. An event
+  about a link leaves out the id of a task the reader cannot see (`access._visible_links`).
+- **Templates** copy tasks, so a token limited to some lists neither sees nor saves one.
 - **Webhook addresses.** An automation's `webhook` action URL often carries a secret, so only the
   rule's author and admins read it in full; anyone else who sees the rule or its
   `automation.*` events gets `scheme://host[:port]` (`access.masked_hook_urls`,

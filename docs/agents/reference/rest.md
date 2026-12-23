@@ -2811,7 +2811,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### slate__api__schemas__VersionOut
 
-`id`: string, `item_id`: string, `version_no`: integer, `body_md`: string, `author_id`: string, `created_at`: date-time, `note`: string?
+`id`: string, `item_id`: string, `version_no`: integer, `body_md`: string, `author_id`: string?, `created_at`: date-time, `note`: string?
 
 ### ActivityOut
 
@@ -2843,7 +2843,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### AttachmentOut
 
-`id`: string, `item_id`: string, `filename`: string, `content_type`: string, `size`: integer, `uploaded_by`: string, `created_at`: date-time
+`id`: string, `item_id`: string, `filename`: string, `content_type`: string, `size`: integer, `uploaded_by`: string?, `created_at`: date-time
 
 ### TagOut
 
@@ -2855,7 +2855,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### ViewOut
 
-`id`: string, `name`: string, `scope_kind`: `everything` \| `section` \| `list`, `scope_id`: string?, `config`: object, `position`: integer, `owner_id`: string, `shared`: boolean, `can_edit`: boolean, `created_at`: date-time, `updated_at`: date-time, `archived_at`: date-time?
+`id`: string, `name`: string, `scope_kind`: `everything` \| `section` \| `list`, `scope_id`: string?, `config`: object, `position`: integer, `owner_id`: string?, `shared`: boolean, `can_edit`: boolean, `created_at`: date-time, `updated_at`: date-time, `archived_at`: date-time?
 
 ### FavoriteOut
 
@@ -2975,7 +2975,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### AutomationOut
 
-`id`: string, `name`: string, `list_id`: string?, `section_id`: string?, `trigger`: object, `conditions`: [object], `actions`: [object], `enabled`: boolean, `signed`: boolean, `webhook_secret`: string?, `description`: string, `created_by`: string, `created_at`: date-time, `updated_at`: date-time, `run_count`: integer, `last_run_at`: date-time?, `last_status`: `ok` \| `partial` \| `failed`?
+`id`: string, `name`: string, `list_id`: string?, `section_id`: string?, `trigger`: object, `conditions`: [object], `actions`: [object], `enabled`: boolean, `signed`: boolean, `webhook_secret`: string?, `description`: string, `created_by`: string?, `created_at`: date-time, `updated_at`: date-time, `run_count`: integer, `last_run_at`: date-time?, `last_status`: `ok` \| `partial` \| `failed`?
 
 ### RunOut
 

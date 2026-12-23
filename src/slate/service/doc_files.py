@@ -487,6 +487,8 @@ def promote_attachment(
 
     att, data = attachments_svc.read_bytes(session, attachment_id)
     item = session.get(Item, att.item_id)
+    if item is not None and parent_id is None and list_id is None and section_id is None:
+        list_id = item.list_id  # the place whose readers already have the file
     text = _note(note or (f"From task {item.title}" if item else "From a task"))
     # The file is read before the write lock; the four steps are then one change, so a step
     # the caller may not take (removing the attachment needs edit on the task's list) leaves

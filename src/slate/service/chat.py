@@ -868,7 +868,8 @@ def make_task(
     """File one item from a message and link them. The item lands in `list_id`, else the
     channel's own list (General and section channels need a `list_id`). Its description quotes
     the message and says where it came from, and the message's files are attached to it (the
-    message keeps its own). A message already made into a task is refused."""
+    message keeps its own). In a list guests read, a members-only message gives neither: only the
+    link to it, under a title of the task's own. A message already made into a task is refused."""
     unknown = set(fields) - TASK_FIELDS
     if unknown:
         raise Invalid(f"unknown field(s): {', '.join(sorted(unknown))}")
@@ -882,7 +883,13 @@ def make_task(
     if target is None:
         raise Invalid(f"#{ch.name} is not a list's channel: say which list_id the task goes in")
     author = session.get(Account, msg.author_id)
-    quote = "\n".join(f"> {line}" for line in msg.body_md.splitlines())
+    # A task has no members-only side: in a list guests read, a hidden message stays in chat.
+    withheld = msg.members_only and guests.read_here(session, target)
+    if withheld and not (fields.get("title") or "").strip():
+        raise Invalid(
+            "that message is hidden from the guests who read this list: give the task its own title"
+        )
+    quote = "" if withheld else "\n".join(f"> {line}" for line in msg.body_md.splitlines())
     thread_id = msg.parent_id or msg.id
     chat_url = f"/#/chat/{msg.channel}?thread={thread_id}&message={msg.id}"
     if guests.workspace_agent(author):
@@ -898,6 +905,7 @@ def make_task(
             .where(MessageFile.message_id == msg.id)
             .order_by(MessageFile.created_at, MessageFile.id)
         )
+        if not withheld
     ]
     fields = {k: v for k, v in fields.items() if v is not None}
     fields.setdefault("title", default_title(msg.body_md))

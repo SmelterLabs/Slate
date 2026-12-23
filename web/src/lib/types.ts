@@ -460,7 +460,8 @@ export interface Attachment {
   filename: string;
   content_type: string;
   size: number;
-  uploaded_by: string;
+  /** Null to a guest when a workspace agent uploaded it. */
+  uploaded_by: string | null;
   created_at: string;
 }
 
@@ -674,7 +675,7 @@ export interface Template {
   kind: 'task' | 'list';
   description: string | null;
   payload: Record<string, unknown>;
-  owner_id: string;
+  owner_id: string | null;
   shared: boolean;
   created_at: string;
   updated_at: string;
@@ -711,7 +712,7 @@ export interface SavedView {
   /** A ViewConfig (lib/views.ts); stored as JSON and validated by the server. */
   config: Record<string, unknown>;
   position: number;
-  owner_id: string;
+  owner_id: string | null;
   shared: boolean;
   can_edit?: boolean;
   created_at: string;

@@ -317,7 +317,8 @@ def notification_for(session: Session, ev: Event, reason: str) -> dict[str, Any]
     item = session.get(Item, ev.item_id) if ev.item_id else None
     title = item.title if item else "Slate"
     who = _name(session, ev.actor_id)
-    after = ev.after_json if isinstance(ev.after_json, dict) else {}
+    after = access.event_snapshots(session, ev)[1]  # as the person it goes to may read it
+    after = after if isinstance(after, dict) else {}
     url = f"/#/inbox?task={item.id}" if item else "/#/home"
     if ev.type.startswith("message."):
         # A chat message: open its channel at the message (or its thread).

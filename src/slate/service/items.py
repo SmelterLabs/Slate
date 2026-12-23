@@ -565,7 +565,7 @@ def item_detail(session: Session, item_id: str) -> dict[str, Any]:
     detail["subtasks"] = views(session, subtasks_of(session, item.id))
     detail["comments"] = comments.comment_views(session, comments_of(session, item.id))
     detail["checklists"] = checklists.checklists_of(session, item.id)
-    detail["attachments"] = attachments.attachments_of(session, item.id)
+    detail["attachments"] = attachments.attachment_views(session, item.id)
     detail["watchers"] = [
         {"id": a.id, "handle": a.handle, "display_name": a.display_name, "kind": a.kind}
         for a in watchers.watchers_of(session, item.id)

@@ -50,6 +50,7 @@ from slate.models import (
     Message,
     Role,
 )
+from slate.service import access
 from slate.service.comments import ask_headline, authorizing
 from slate.service.items import get_item
 
@@ -234,6 +235,7 @@ def files_note(session: Session, item_id: str) -> list[str]:
     ).all()
     if not files:
         return []
+    hidden = access.hidden_agents(session)[0]
     return [
         "",
         "Files on this task (read one with GET /api/v1/attachments/<id> and your Slate token; "
@@ -245,8 +247,8 @@ def files_note(session: Session, item_id: str) -> list[str]:
                     "filename": f.filename,
                     "content_type": f.content_type,
                     "bytes": f.size,
-                    "uploaded_by": handle,
-                    "uploader_role": role.value,
+                    "uploaded_by": None if f.uploaded_by in hidden else handle,
+                    "uploader_role": None if f.uploaded_by in hidden else role.value,
                 }
             )
             for f, handle, role in files

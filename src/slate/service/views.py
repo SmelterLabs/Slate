@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from slate.models import Role, ScopeKind, View, utcnow
+from slate.service import access
 from slate.service.core import Actor, apply_change
 from slate.service.errors import Forbidden, Invalid, NotFound
 
@@ -301,7 +302,7 @@ def can_edit(session: Session, account_id: str | None, view: View) -> bool:
 def view_out(
     view: View, *, session: Session | None = None, account_id: str | None = None
 ) -> dict[str, Any]:
-    return {
+    out = {
         "id": view.id,
         "name": view.name,
         "scope_kind": view.scope_kind.value,
@@ -315,6 +316,7 @@ def view_out(
         "updated_at": view.updated_at,
         "archived_at": view.archived_at,
     }
+    return access.scrub(session, out) if session is not None else out
 
 
 def get_view(session: Session, view_id: str) -> View:

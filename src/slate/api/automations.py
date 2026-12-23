@@ -59,7 +59,7 @@ class AutomationOut(BaseModel):
         description="The webhook signing secret: only in the response that made it, never again",
     )
     description: str = Field(description="The rule in one plain-English line")
-    created_by: str
+    created_by: str | None  # null to a guest when a workspace agent wrote it
     created_at: datetime
     updated_at: datetime
     run_count: int = Field(description="Runs in the last 30 days")

@@ -344,7 +344,8 @@ EVENT_DOCS: dict[str, str] = {
     "doc.commented": "A comment on a doc (page or file): `after` is the comment (`comment_id`, "
     "`surface` review|discussion, anchor fields, `anchor_revision`, `mentions`, `parent_id` "
     "for a reply).",
-    "doc.comment_edited": "A doc comment's body changed (before, after).",
+    "doc.comment_edited": "A doc comment's body changed (`before`, `after` = "
+    "`{comment_id, body_md}`; an older event holds only the text).",
     "doc.comment_resolved": "A review thread or Ask on a doc was resolved (`reason` resolved | "
     "replied | accepted) or reopened (`reason` reopened).",
     "doc.comment_assigned": "A doc comment was addressed to an account (an Ask); also on "
