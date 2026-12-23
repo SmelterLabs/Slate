@@ -125,7 +125,7 @@ def _require_full_power(session: Session, by: accounts.Principal, what: str) -> 
     caller = session.get(Token, by.token_id)
     full = "admin" if by.account.role in (Role.owner, Role.admin) else "write"
     if (caller is not None and caller.limit_json) or not by.has(full):
-        raise Forbidden(f"a limited token cannot {what}: sign in on the board to do that")
+        raise Forbidden(f"this token has less than your account's full access, so it cannot {what}")
 
 
 def set_password(
