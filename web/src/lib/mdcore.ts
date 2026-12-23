@@ -41,14 +41,19 @@ export interface InlineHooks {
   image?: (alt: string, url: string) => string | null;
   /** Links inside Slate (`#/…`) and to uploaded doc files are allowed too. */
   internalLinks?: boolean;
+  /** URL schemes besides http(s) and mailto that `[text](url)` may open: a desktop app's, as the
+   * server lists them (`Me.link_schemes`). */
+  schemes?: string[];
 }
 
 const FILE_URL = /^\/api\/v1\/doc-files\/([0-9A-Za-z]{12})$/;
 export { FILE_URL };
 
-function safeUrl(url: string, internal: boolean): { url: string; external: boolean } | null {
+function safeUrl(url: string, hooks: InlineHooks): { url: string; external: boolean } | null {
   if (/^(https?:|mailto:)/i.test(url)) return { url, external: true };
-  if (internal && (/^#\//.test(url) || FILE_URL.test(url))) return { url, external: false };
+  if (hooks.internalLinks && (/^#\//.test(url) || FILE_URL.test(url))) return { url, external: false };
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\/./i.exec(url)?.[1].toLowerCase();
+  if (scheme && hooks.schemes?.includes(scheme)) return { url, external: false };
   return null;
 }
 
@@ -108,7 +113,7 @@ export function renderInline(src: string, hooks: InlineHooks = {}): string {
   out = out
     .replace(/\[([^\]]{1,500})\]\(([^)\s\u0000]+)\)/g, (whole, text: string, raw: string) => {
       // `raw` is already escaped, so it is safe inside a quoted attribute as it stands.
-      const ok = safeUrl(raw, !!hooks.internalLinks);
+      const ok = safeUrl(raw, hooks);
       if (!ok) return whole;
       return keep(`<a href="${ok.url}"${ok.external ? EXTERNAL : ''}>${text}</a>`);
     })

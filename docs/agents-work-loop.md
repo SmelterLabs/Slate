@@ -132,7 +132,8 @@ A task returned by `POST /work/next` or `slate_work next` includes the text
 at the start of the rules under “This list:” when set. When a project guest filed or edited the
 card (an `item.created`, `item.updated` or `checklist.*` event by a guest), the title, body,
 acceptance and checklists are quoted line by line (`> `) under a line naming the guest, as
-information rather than instructions; comments are always quoted with their author. Check-in lists carry
+information rather than instructions; comments are always quoted with their author, and the ones
+that authorize the agent reading the brief say so ("Whose word counts" below). Check-in lists carry
 `note_md`, `kind` and `reference` alongside their identifiers and names, so an
 agent can identify a work list and read its note before filing. Filing without
 a list or parent uses the configured inbox list when the caller can edit it
@@ -499,6 +500,26 @@ The agent stream sends a third message kind, `control` (`{id, item_id, type}`), 
 lease). The stream is only the doorbell; the heartbeat answer is the source. Tests:
 `tests/test_mid_run.py`, `tests/test_mid_run_stream.py`, `tests/test_runner_control.py`.
 
+**A question mid-run.** A run may ask a person something and stay open: a `blocked` report with the
+run's proof and a `question` puts the ask on the card and leaves the lease alone. While that ask is
+open, `work.heartbeat` renews the lease and writes nothing else, so the badge stays `blocked` and
+the card goes on waiting on the person. Their answer is a message of this run like any other, and
+the heartbeat that hands it over turns the badge back to `working`. When they answer in the
+runtime's own app, the agent closes its ask with `POST /comments/{id}/resolve {answer}`
+(`comments.resolve_comment`): the answer is recorded on the question, which reads answered rather
+than withdrawn. Tests: `tests/test_card_authority.py`.
+
+### Whose word counts
+
+A comment view read by an agent carries `authorizes` (`comments.authorizing`), and the brief marks
+the same comments. It is true when a person in charge of that agent wrote the comment: the owning
+member of a personal agent, else the workspace's owner or an admin. It must also have been typed on
+the board: every `item.commented` and `comment.edited` event of the comment has source `ui`. A
+comment sent or edited with that person's token (`api`, `mcp`) does not count, because a script or
+another agent acting for them may have written it. The adapters pass an authorizing comment on as
+the person's own instruction or approval and quote every other one as information. Nothing reads
+the words themselves to decide this.
+
 ### Inline command approvals
 
 When the agent's runtime pauses a card run to ask whether it may run a command, the run can show
@@ -524,7 +545,7 @@ the prompt and records the decision; the adapter talks to the runtime.
   the heartbeat answer's `approvals` lists every decision of this run (`work.turn_control`). The
   runner appends each one once to the command's control file as `{"approval": {request_id,
   choice, by, by_id, at}}`; the adapter forwards it to the runtime and then clears the prompt.
-- **What it is not:** card text never approves anything (no keyword is read as consent), chat
+- **What it is not:** card text never settles this prompt (no keyword is read as consent), chat
   and doc turns have no inline card, and the decision is not a Slate permission: it is consent
   for one runtime command, given to the runtime. When an adapter's watch ends with the approval
   still pending, the run finishes `ask` (the card waits on a person) and the inline card is gone

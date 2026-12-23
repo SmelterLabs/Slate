@@ -74,10 +74,24 @@ def delete_comment(comment_id: str, auth: WriteAuth, session: DbSession) -> Resp
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+class ResolveIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    answer: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=2000,
+        description="For your own ask of one question: what the person answered in your own "
+        "app instead of on the card. Records it as the question's answer",
+    )
+
+
 @router.post("/comments/{comment_id}/resolve", response_model=CommentOut)
-def resolve(comment_id: str, auth: WriteAuth, session: DbSession) -> dict:
+def resolve(
+    comment_id: str, auth: WriteAuth, session: DbSession, body: ResolveIn | None = None
+) -> dict:
     """Close an Ask: for its assignee, its author or an admin. Idempotent."""
-    return _out(session, comments.resolve_comment(session, auth.actor, comment_id))
+    answer = body.answer if body else None
+    return _out(session, comments.resolve_comment(session, auth.actor, comment_id, answer=answer))
 
 
 class AnswerIn(BaseModel):

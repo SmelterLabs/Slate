@@ -35,7 +35,9 @@ the ask's options as its text, for the person waited on or an admin.
 
 Comment views carry `author_handle` and `author_kind` (`person`, `agent` or `guest`): an
 adapter passes only a person's comment to its agent as the user's turn, and quotes anything
-else as data.
+else as data. For an agent reading them they also carry `authorizes` (`authorizing()`): the
+comment was typed on the board by whoever is in charge of that agent, so what it says is an
+instruction and what it approves is approved.
 
 The `SLATE:` closing line (service/brief.py): with `closing_line=True` (REST and MCP
 replies; never a comment Slate writes itself, like a report's note) a comment whose last line
@@ -69,6 +71,7 @@ from slate.models import (
     Event,
     Item,
     Role,
+    Source,
     utcnow,
 )
 from slate.service import access, guests
@@ -208,8 +211,49 @@ def answered_of(session: Session, comments: Sequence[Comment]) -> dict[str, bool
     }
 
 
+def authorizing(
+    session: Session, comments: Sequence[Comment], agent_id: str | None
+) -> frozenset[str]:
+    """The ids of the comments that instruct and approve for the agent, as if said to it
+    directly: written by a person in charge of it (its owning member, else the workspace's owner
+    or an admin) and typed on the board. One written or edited with that person's token (an API
+    or MCP client) is not proof they said it, so it does not count. Empty for a person."""
+    agent = session.get(Account, agent_id) if agent_id else None
+    if agent is None or agent.kind != AccountKind.agent or not comments:
+        return frozenset()
+    in_charge = (
+        Account.id == agent.owner_account_id
+        if agent.owner_account_id
+        else Account.role.in_((Role.owner, Role.admin))
+    )
+    people = set(
+        session.scalars(
+            select(Account.id).where(
+                Account.id.in_({c.author_id for c in comments}),
+                Account.kind == AccountKind.person,
+                Account.disabled_at.is_(None),
+                in_charge,
+            )
+        )
+    )
+    theirs = [c.id for c in comments if c.author_id in people]
+    if not theirs:
+        return frozenset()
+    sources: dict[str, set[str]] = defaultdict(set)
+    for comment_id, source in session.execute(
+        select(Event.subject_id, Event.source).where(
+            Event.type.in_(("item.commented", "comment.edited")), Event.subject_id.in_(theirs)
+        )
+    ):
+        sources[comment_id].add(source)
+    return frozenset(cid for cid, seen in sources.items() if seen == {Source.ui})
+
+
 def comment_views(session: Session, comments: Sequence[Comment]) -> list[dict[str, Any]]:
-    """Comments as dicts with their reactions, mentions and author handle and kind."""
+    """Comments as dicts with their reactions, mentions, author handle and kind, and whether
+    each one authorizes the agent reading them."""
+    reader = access.caller(session)
+    authorizes = authorizing(session, comments, reader.account_id if reader else None)
     reactions = reactions_of(session, [c.id for c in comments])
     authors = authors_of(session, [c.author_id for c in comments])
     seen = seen_of(session, [c.id for c in comments if c.assignee_id])
@@ -228,6 +272,7 @@ def comment_views(session: Session, comments: Sequence[Comment]) -> list[dict[st
             "mentions": mentions_in(session, c.body_md),
             "author_handle": authors.get(c.author_id, (None, None))[0],
             "author_kind": authors.get(c.author_id, (None, None))[1],
+            "authorizes": c.id in authorizes,
         }
         for c in comments
     ]
@@ -750,11 +795,18 @@ def close_open_asks(cx: Any, item: Item) -> None:
 
 
 def resolve_comment(
-    session: Session, actor: Actor, comment_id: str, *, reason: str = "resolved"
+    session: Session,
+    actor: Actor,
+    comment_id: str,
+    *,
+    reason: str = "resolved",
+    answer: str | None = None,
 ) -> Comment:
     """Close an Ask: for its assignee, its author or an admin. Already resolved: no change.
     `reason` is `answered` when an agent's finish answered it. Closing an agent's question
-    this way withdraws it: the card stops waiting on the person asked."""
+    this way withdraws it: the card stops waiting on the person asked. `answer` is for the
+    agent that asked one question, when the person answered it in the agent's own app: it is
+    recorded as the question's answer, so the question reads answered, not withdrawn."""
     comment = get_comment(session, comment_id)
     if comment.assignee_id is None:
         raise Invalid("this comment is not addressed to anyone")
@@ -763,8 +815,16 @@ def resolve_comment(
     mine = actor.account_id in (comment.assignee_id, comment.author_id)
     if not mine and not access.is_admin(session, actor.account_id):
         raise Forbidden("only the assignee, the author or an admin can resolve it")
+    questions = _normalize_questions(comment.ask_json) if comment.ask_json is not None else []
+    if answer is not None and (len(questions) != 1 or actor.account_id != comment.author_id):
+        raise Invalid("answer goes with your own ask of one question")
     with apply_change(session, actor) as cx:
         _withdrawn(session, cx, comment)
+        if answer is not None:
+            reason = "answered"
+            comment.ask_json = {
+                "questions": [{**questions[0], "answer": answer, "status": "answered"}]
+            }
         _resolve(cx, comment, actor.account_id, reason)
     return comment
 

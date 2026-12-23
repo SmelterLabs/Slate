@@ -1235,6 +1235,9 @@ def heartbeat(
     a new `url` or a new `thread` it is also a `working` report (the badge updates live; no
     comment). `seen` names messages of this run (`turn_messages`) the running agent has now
     read: each is recorded once as `comment.seen`; any other id is ignored.
+    While the run waits on its own question to a person (a `blocked` report with the run's
+    proof), a heartbeat only keeps the lease: the card goes on saying whose move it is until
+    the question is answered or closed.
     `Conflict` when the lease was lost: another account has taken the task, so stop working
     on it."""
     seconds = lease_seconds(lease)
@@ -1255,7 +1258,11 @@ def heartbeat(
             note, progress = None, None
         elif note is None and progress == item.agent_progress:
             progress = None
-        if (
+        asking = (
+            item.agent_state == AgentState.blocked
+            and comments.asks_of(session, [item]).get(item.id, {}).get("by_id") == actor.account_id
+        )
+        if not asking and (
             note is not None
             or progress is not None
             or news
