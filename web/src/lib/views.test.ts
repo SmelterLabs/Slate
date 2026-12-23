@@ -444,6 +444,36 @@ describe('filters', () => {
   });
 });
 
+describe('stored views the board cannot read', () => {
+  const titled = (rule: unknown) => {
+    const raw = { filter: { op: 'and', rules: [rule] } } as unknown as Partial<ViewConfig>;
+    const config = normalizeConfig(raw, EVERYTHING);
+    const items = [
+      item({ id: 'a', title: 'near', due_at: '2026-10-24T22:00:00Z' }),
+      item({ id: 'b', title: 'old', due_at: '0500-06-01T18:00:00Z' }),
+    ];
+    const shown = runView(items, EVERYTHING, config, ctx()).flatMap((g) => g.items.map((i) => i.title));
+    return { shown: shown.sort(), active: ruleCount(config.filter) };
+  };
+
+  it('a value that is not plain text, a number or a list of them is an unfinished rule', () => {
+    const everything = { shown: ['near', 'old'], active: 0 };
+    for (const value of [{ toString: 1 }, [{ toString: 1 }], [[['x']]], { a: 'b' }]) {
+      expect(titled({ field: 'text', cmp: 'contains', value })).toEqual(everything);
+      expect(titled({ field: 'due', cmp: 'before', value })).toEqual(everything);
+    }
+    expect(titled(null)).toEqual(everything);
+    expect(titled({ field: 'text', cmp: 'contains', value: 'near' })).toEqual({ shown: ['near'], active: 1 });
+  });
+
+  it('a relative day past the calendar compares as its last day', () => {
+    expect(titled({ field: 'due', cmp: 'before', value: '+99999999999' }).shown).toEqual(['near', 'old']);
+    expect(titled({ field: 'due', cmp: 'after', value: '-99999999999' }).shown).toEqual(['near', 'old']);
+    expect(titled({ field: 'due', cmp: 'after', value: `+${'9'.repeat(400)}` }).shown).toEqual([]);
+    expect(titled({ field: 'due', cmp: 'next_n_days', value: 1e300 }).shown).toEqual(['near']);
+  });
+});
+
 describe('sorting', () => {
   it('multi-key, nulls last both ways, stable on position', () => {
     const items = [

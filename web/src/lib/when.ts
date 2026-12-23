@@ -19,10 +19,15 @@ export function weekday(ymd: string): number {
   return new Date(`${ymd}T12:00:00Z`).getUTCDay();
 }
 
+const FIRST_DAY = Date.parse('0001-01-01T12:00:00Z');
+const LAST_DAY = Date.parse('9999-12-31T12:00:00Z');
+
+/** `ymd` moved by `days`, kept within the years 1 to 9999: a saved filter can hold any number.
+ * Text that is not a date stays as it is. */
 export function addDays(ymd: string, days: number): string {
-  const d = new Date(`${ymd}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
+  const at = Date.parse(`${ymd}T12:00:00Z`) + days * 86_400_000;
+  if (Number.isNaN(at)) return ymd;
+  return new Date(Math.min(LAST_DAY, Math.max(FIRST_DAY, at))).toISOString().slice(0, 10);
 }
 
 /** A stored instant as the workspace date and time; `time` is '' for a date-only value: the item's
@@ -60,13 +65,12 @@ export function quickPicks(now: Date, current: string | null = null): QuickPick[
   ];
 }
 
-/** "Wed, Oct 28" (or the browser locale's equivalent) for a YYYY-MM-DD, independent of the viewer's zone. */
+/** "Wed, Oct 28" (or the browser locale's equivalent) for a YYYY-MM-DD, independent of the viewer's
+ * zone; '' when it is not a date. */
 export function longDay(ymd: string): string {
-  return dateFormatter(
-    undefined,
-    { weekday: 'short', month: 'short', day: 'numeric' },
-    'UTC',
-  ).format(new Date(`${ymd}T12:00:00Z`));
+  const at = new Date(`${ymd}T12:00:00Z`);
+  if (Number.isNaN(at.getTime())) return '';
+  return dateFormatter(undefined, { weekday: 'short', month: 'short', day: 'numeric' }, 'UTC').format(at);
 }
 
 /** "5:30 PM" or "17:30" for "17:30", following the display clock preference and browser locale. */

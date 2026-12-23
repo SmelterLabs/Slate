@@ -30,7 +30,7 @@ export interface QuickAdd {
   rrule: string | null;
 }
 
-import { resolvedDateOrder, workspaceFormatter } from './timezone';
+import { resolvedDateOrder, workspaceDate, workspaceFormatter } from './timezone';
 import { addDays, weekday } from './when';
 
 const PRIORITIES: Record<string, Priority> = {
@@ -61,12 +61,6 @@ const MONTHS = [
 /** Words that introduce a date; they are dropped with it. */
 const LEADS = new Set(['due', 'by', 'on']);
 
-// en-CA formats as YYYY-MM-DD. Cache per zone, resolving the workspace on every use.
-const ymdFmt = workspaceFormatter('en-CA', {
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
 const hmFmt = workspaceFormatter('en-GB', {
   hour: '2-digit',
   minute: '2-digit',
@@ -75,7 +69,7 @@ const hmFmt = workspaceFormatter('en-GB', {
 
 /** The workspace calendar date of an instant, as YYYY-MM-DD. */
 export function workspaceDay(at: Date): string {
-  return ymdFmt.format(at);
+  return workspaceDate(at);
 }
 
 function addMonths(ymd: string, months: number): string {
