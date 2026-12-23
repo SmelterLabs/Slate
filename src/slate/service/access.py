@@ -43,7 +43,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import Table, and_, exists, false, func, literal, or_, select, true, union_all
+from sqlalchemy import Table, and_, case, exists, false, func, literal, or_, select, true, union_all
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import FromStatement, ORMExecuteState, Session, with_loader_criteria
 from sqlalchemy.sql import visitors
@@ -304,6 +304,8 @@ def compute(session: Session, account: Account, token: Token | None = None) -> A
             )
         owner_access = compute(session, owner, token=None)
         cap = min(cap, owner_access.cap)
+        if owner_access.role == Role.guest:
+            role = Role.guest  # never more than its person: what a guest may not see, it may not
 
     full = role in (Role.owner, Role.admin) and not is_personal
     admin_scope = "admin" in scopes and not is_personal
@@ -485,7 +487,9 @@ def _project_agents(
     """Project agents (enabled guest-role agents): the caller's best level on the places one is
     shared into and the earliest such share's date, for those it can see (a project's guests
     read and talk in its agent's chat from the moment it joined the project; a share revoked and
-    granted again starts the clock over), plus the ids of all of them. An agent shared into
+    granted again starts the clock over), plus the ids of all of them, disabled ones too: what
+    was said in a project's chat does not become the workspace's when its agent is turned off or
+    erased. An agent shared into
     more than one project (`agent_projects`, which `permissions.share` refuses) has a chat
     nobody restricted reads: it would carry one project's talk to another's guests. A
     workspace agent is never a project agent (docs/collaboration.md "Members-only chat")."""
@@ -500,11 +504,7 @@ def _project_agents(
     ).all()
     ids = frozenset(
         session.scalars(
-            select(Account.id).where(
-                Account.kind == AccountKind.agent,
-                Account.role == Role.guest,
-                Account.disabled_at.is_(None),
-            )
+            select(Account.id).where(Account.kind == AccountKind.agent, Account.role == Role.guest)
         )
     )
     section_of = dict(session.execute(select(List.id, List.section_id)).all())
@@ -1280,6 +1280,10 @@ def hidden_agents(session: Session) -> tuple[frozenset[str], frozenset[str]]:
     return cached[1], cached[2]
 
 
+# Keys whose text is an account's handle.
+_HANDLE_KEYS = frozenset({"account", "agent", "assignee", "author_handle", "by_handle", "handle"})
+
+
 def _scrubbed(value: Any, ids: frozenset[str], handles: frozenset[str]) -> Any:
     if isinstance(value, str):
         return None if value in ids else value
@@ -1288,18 +1292,32 @@ def _scrubbed(value: Any, ids: frozenset[str], handles: frozenset[str]) -> Any:
             _scrubbed(v, ids, handles)
             for v in value
             if not (isinstance(v, str) and (v in ids or v in handles))
-            and not (isinstance(v, dict) and (v.get("id") in ids or v.get("account_id") in ids))
+            and not (
+                isinstance(v, dict)
+                and (
+                    v.get("id") in ids
+                    or v.get("account_id") in ids
+                    # A rule or view condition on it ("assignee is @my-agent").
+                    or (isinstance(v.get("value"), str) and v["value"] in handles)
+                )
+            )
         ]
     if isinstance(value, dict):
-        return {k: _scrubbed(v, ids, handles) for k, v in value.items()}
+        return {
+            k: None
+            if k in _HANDLE_KEYS and isinstance(v, str) and v in handles
+            else _scrubbed(v, ids, handles)
+            for k, v in value.items()
+        }
     return value
 
 
 def scrub(session: Session, value: Any) -> Any:
     """`value` (JSON-ready: a snapshot, a view, a list of them) as this session's caller may
-    read it. For a guest, a workspace agent's id becomes null; in a list, its id, its handle or
-    an entry naming it (`{"id": ...}`, `{"account_id": ...}`) drops out. Anyone else gets
-    `value` itself."""
+    read it. For a guest, a workspace agent's id becomes null, and so does its handle under a key
+    that holds one (`_HANDLE_KEYS`); in a list, its id, its handle or an entry naming it
+    (`{"id": ...}`, `{"account_id": ...}`, a condition's `{"value": ...}`) drops out. Anyone else
+    gets `value` itself."""
     ids, handles = hidden_agents(session)
     if not ids:
         return value
@@ -1381,19 +1399,27 @@ def _guest_criteria() -> list[Any]:
         ),
         with_loader_criteria(
             Event,
-            lambda c: and_(
-                c.actor_id.not_in(guests.workspace_agents()),
-                c.subject_id.not_in(_hidden_comments()),
-                or_(
-                    func.json_extract(c.after_json, "$.comment_id").is_(None),
-                    func.json_extract(c.after_json, "$.comment_id").not_in(_hidden_comments()),
-                ),
-                ~_assigns_only_agents(c),
-                ~_hidden_agent_transition(c),
-            ),
+            lambda c: and_(c.actor_id.not_in(guests.workspace_agents()), _shown_to_guests(c)),
             include_aliases=True,
         ),
     ]
+
+
+def _shown_to_guests(c: Any) -> Any:
+    """An event (`c`: `events` columns) that tells a guest nothing of a workspace agent, whoever
+    did it. One rule for history (`_guest_criteria`) and for the live gate
+    (`EventGate._for_guest`): two lists of it drifted apart."""
+    comment_id = func.json_extract(c.after_json, "$.comment_id")
+    return and_(
+        c.subject_id.not_in(_hidden_comments()),
+        or_(comment_id.is_(None), comment_id.not_in(_hidden_comments())),
+        # A members-only message, on the card made from it too.
+        c.subject_id.not_in(select(_messages.c.id).where(_messages.c.members_only.is_(True))),
+        # An older version recorded an edited page comment's text without saying which comment.
+        ~and_(c.type == "doc.comment_edited", comment_id.is_(None)),
+        ~_assigns_only_agents(c),
+        ~_hidden_agent_transition(c),
+    )
 
 
 def _hidden_agent_transition(c: Any) -> Any:
@@ -1406,13 +1432,22 @@ def _hidden_agent_transition(c: Any) -> Any:
         ~exists(select(targets.c.value).where(targets.c.value.not_in(hidden))),
     )
     queued = func.json_each(c.after_json, "$.queued").table_valued("value").alias("wake_queued")
+    # An agent whose runner is offline is named only here.
+    missed = (
+        func.json_each(c.after_json, "$.capability_mismatches")
+        .table_valued("value")
+        .alias("wake_missed")
+    )
+    missed_id = func.json_extract(missed.c.value, "$.account_id")
     wake_only_hidden = and_(
         or_(
             exists(select(targets.c.value).where(targets.c.value.in_(hidden))),
             exists(select(queued.c.value).where(queued.c.value.in_(hidden))),
+            exists(select(missed.c.value).where(missed_id.in_(hidden))),
         ),
         ~exists(select(targets.c.value).where(targets.c.value.not_in(hidden))),
         ~exists(select(queued.c.value).where(queued.c.value.not_in(hidden))),
+        ~exists(select(missed.c.value).where(missed_id.not_in(hidden))),
     )
     mentions = (
         func.json_each(c.after_json, "$.mentions").table_valued("value").alias("doc_mentions")
@@ -1428,7 +1463,23 @@ def _hidden_agent_transition(c: Any) -> Any:
     )
     work_starts = _events.alias("work_starts")
     work_agent = func.json_extract(c.after_json, "$.agent_id")
+
+    def about(snapshot: Any, key: str) -> Any:
+        return func.coalesce(func.json_extract(snapshot, f"$.{key}"), "").in_(hidden)
+
     return or_(
+        and_(
+            c.type.in_(("item.reminder", "item.reminder_set", "item.reminder_removed")),
+            or_(about(c.after_json, "account_id"), about(c.before_json, "account_id")),
+        ),
+        and_(
+            c.type.in_(("comment.assigned", "doc.comment_assigned")),
+            about(c.after_json, "assignee_id"),
+        ),
+        and_(
+            c.type.in_(("item.retries_paused", "item.retries_resumed")),
+            about(c.after_json, "agent_id"),
+        ),
         and_(
             c.type == "item.reported",
             or_(
@@ -1498,14 +1549,18 @@ def _assigns_only_agents(c: Any) -> Any:
 
 
 def _hidden_comments() -> Any:
-    """Card and page comments addressed to a workspace agent: hidden from guests, with their
-    events (the comment event comes before its Ask is set). A deleted card comment that was by
-    or addressed to one stays hidden: its row is gone, so its `comment.deleted` event says."""
+    """Card and page comments by or addressed to a workspace agent: hidden from guests, with
+    their events whoever they are by (the comment event comes before its Ask is set; a member
+    answers an agent's question). A deleted card comment stays hidden: its row is gone, so its
+    `comment.deleted` event says."""
     gone = _events.c.before_json
+    agents = guests.workspace_agents
     return union_all(
-        select(_comments.c.id).where(_comments.c.assignee_id.in_(guests.workspace_agents())),
+        select(_comments.c.id).where(
+            or_(_comments.c.assignee_id.in_(agents()), _comments.c.author_id.in_(agents()))
+        ),
         select(_doc_comments.c.id).where(
-            _doc_comments.c.assignee_id.in_(guests.workspace_agents())
+            or_(_doc_comments.c.assignee_id.in_(agents()), _doc_comments.c.author_id.in_(agents()))
         ),
         select(_events.c.subject_id).where(
             _events.c.type == "comment.deleted",
@@ -1602,9 +1657,15 @@ def _item_list(session: Session, item_id: str) -> str | None:
     return None
 
 
+# The place of a page that is gone: a list nobody restricted sees. `(None, None)` would be the
+# workspace itself, which every member reads.
+NO_PLACE = ("", "")
+
+
 def doc_place(session: Session, doc: Doc | str | None) -> tuple[str | None, str | None]:
     """The `(section_id, list_id)` of a page's top page, read past the caller's filter (a
-    page being created in this change is found among the session's new objects)."""
+    page being created in this change is found among the session's new objects), or `NO_PLACE`
+    for one that no longer exists."""
     seen: set[str] = set()
     # No autoflush: a change mid-way (fields set, event not yet recorded) must not flush here.
     with unrestricted(session), session.no_autoflush:
@@ -1614,6 +1675,8 @@ def doc_place(session: Session, doc: Doc | str | None) -> tuple[str | None, str 
                 doc = session.get(Doc, doc_id) or next(
                     (o for o in session.new if isinstance(o, Doc) and o.id == doc_id), None
                 )
+                if doc is None:
+                    return NO_PLACE
                 continue
             if doc.parent_id is None or doc.id in seen:
                 return doc.section_id, doc.list_id
@@ -2029,6 +2092,44 @@ def _scrub_mention_excerpt(type_: str, after: Any, handles: frozenset[str]) -> A
 IDENTITY_COLUMNS = frozenset({"email", "oidc_issuer", "oidc_sub"})
 
 
+_LINK_TYPES = ("item.linked", "item.unlinked", "item.blocked", "item.unblocked")
+_SAID_TYPES = ("message.posted", "message.edited", "message.deleted")
+
+
+def _visible_links(session: Session, reader: Access | None, value: Any) -> Any:
+    """A link event's snapshot without the ids of tasks in lists `reader` cannot see."""
+    if reader is None or reader.lists is None or not isinstance(value, dict):
+        return value
+
+    def shown(item_id: Any) -> bool:
+        return reader.list_level(_item_list(session, item_id)) > 0
+
+    return {
+        k: [i for i in v if shown(i)]
+        if isinstance(v, list)
+        else (v if k != "item_id" or shown(v) else None)
+        for k, v in value.items()
+    }
+
+
+def _message_gone(session: Session, message_id: str | None, reader: Access | None) -> bool:
+    """Whether a chat message was deleted, for a reader who is no admin: deleting is how a post
+    with something in it that should not be there is taken back."""
+    if reader is None or reader.is_admin or message_id is None:
+        return False
+    with unrestricted(session):
+        return (
+            session.scalar(select(_messages.c.deleted_at).where(_messages.c.id == message_id))
+            is not None
+        )
+
+
+def _unsaid(value: Any) -> Any:
+    if not isinstance(value, dict):
+        return value
+    return {k: v for k, v in value.items() if k not in ("body_md", "files", "mentions")}
+
+
 def without_identity(value: Any) -> Any:
     """An account or invitation snapshot without the person's sign-in identity."""
     if not isinstance(value, dict):
@@ -2063,6 +2164,14 @@ def event_snapshots(session: Session | None, ev: Event) -> tuple[Any, Any]:
             scrub(session, ev.before_json),
             scrub(session, ev.after_json),
         )
+    if ev.type in _LINK_TYPES:
+        reader = current(session)
+        return (
+            _visible_links(session, reader, ev.before_json),
+            _visible_links(session, reader, ev.after_json),
+        )
+    if ev.type in _SAID_TYPES and _message_gone(session, ev.subject_id, caller(session)):
+        return _unsaid(scrub(session, ev.before_json)), _unsaid(scrub(session, ev.after_json))
     if ev.type != "account.digest":
         before = ev.before_json
         if (
@@ -2114,8 +2223,7 @@ class EventGate:
         self._loaded = False
         self._connection_manager = False
         self._item_list: dict[str, str | None] = {}
-        self._hidden_message: dict[str, bool] = {}
-        self._hidden_comment: dict[str, bool] = {}
+        self._hidden_message: set[str] = set()
         self._agents: set[str] | None = None
         self._agent_handles: set[str] = set()
         self._doc_place: dict[str, tuple[str | None, str | None]] = {}
@@ -2124,7 +2232,6 @@ class EventGate:
         previous = self.access
         self._agents = None
         self._agent_handles = set()
-        self._hidden_comment.clear()
         account = session.get(Account, self.account_id)
         token = session.get(Token, self.token_id) if self.token_id else None
         owner_disabled = False
@@ -2199,23 +2306,38 @@ class EventGate:
         subject = payload.get("subject_id")
         if not subject or not str(payload.get("type", "")).startswith("message."):
             return False
-        if subject not in self._hidden_message:
-            with unrestricted(session):
-                self._hidden_message[subject] = bool(
-                    session.scalar(
-                        select(_messages.c.members_only).where(_messages.c.id == subject)
-                    )
-                )
-        return self._hidden_message[subject]
+        if subject in self._hidden_message:
+            return True
+        with unrestricted(session):
+            hidden = bool(
+                session.scalar(select(_messages.c.members_only).where(_messages.c.id == subject))
+            )
+        if hidden:  # an edit can hide a message, never show it again: only this is remembered
+            self._hidden_message.add(subject)
+        return hidden
 
     def _place_of(self, session: Session, doc_id: str) -> tuple[str | None, str | None]:
         if doc_id not in self._doc_place:
-            self._doc_place[doc_id] = doc_place(session, doc_id)
+            place = doc_place(session, doc_id)
+            if place == NO_PLACE:
+                return place
+            self._doc_place[doc_id] = place
         return self._doc_place[doc_id]
 
     def project(self, session: Session, payload: dict[str, Any]) -> dict[str, Any] | None:
         if not self._allows_outer(session, payload):
             return None
+        type_ = str(payload.get("type", ""))
+        if type_ in _LINK_TYPES and self.access is not None:
+            payload = {
+                **payload,
+                **{
+                    k: _visible_links(session, self.access, payload.get(k))
+                    for k in ("before", "after")
+                },
+            }
+        if type_ in _SAID_TYPES and _message_gone(session, payload.get("subject_id"), self.reader):
+            payload = {**payload, **{k: _unsaid(payload.get(k)) for k in ("before", "after")}}
         if self.access is not None and self.access.role == Role.guest:
             payload = self._for_guest(session, payload)
             if payload is None:
@@ -2247,25 +2369,37 @@ class EventGate:
             "before": digest_snapshot(session, before, self.access) if before is not None else None,
         }
 
-    # What a workspace agent says or does as an agent, which a guest never hears of; its plain
-    # edits to a card (status, title, a new card) still reach the guest, anonymously.
-    _AGENT_TALK = (
-        "item.commented",
-        "item.mentioned",
-        "item.reported",
-        "item.activity",
-        "item.work_",
-        "item.run_requested",
-        "item.run_failed",
-        "item.stalled",
-        "item.stop_requested",
-        "item.approval_decided",
-        "item.watched",
-        "item.unwatched",
-        "comment.",
-        "doc.",
-        "message.",
-        "inbox.",
+    # A workspace agent's plain edits to the work, which reach a guest anonymously so their board
+    # stays right. Anything else it does (comments, reports, runs, pages, chat, whatever comes
+    # next) is not shown.
+    _AGENT_EDITS = (
+        "item.created",
+        "item.updated",
+        "item.status_changed",
+        "item.assigned",
+        "item.moved",
+        "item.archived",
+        "item.unarchived",
+        "item.trashed",
+        "item.restored",
+        "item.deleted",
+        "item.purged",
+        "item.split",
+        "item.linked",
+        "item.unlinked",
+        "item.blocked",
+        "item.unblocked",
+        "item.attachment_",
+        "item.unparked",
+        "checklist.",
+        "recurrence.",
+        "list.",
+        "section.",
+        "status.",
+        "share.",
+        "tag.",
+        "view.",
+        "account.",
     )
 
     def _for_guest(self, session: Session, payload: dict[str, Any]) -> dict[str, Any] | None:
@@ -2280,40 +2414,25 @@ class EventGate:
                 )
         type_ = str(payload.get("type", ""))
         by_agent = payload.get("actor_id") in self._agents
-        if by_agent and type_.startswith(self._AGENT_TALK):
+        if by_agent and not type_.startswith(self._AGENT_EDITS):
+            return None
+        with unrestricted(session):
+            shown = session.scalar(
+                select(case((_shown_to_guests(_events.c), 1), else_=0)).where(
+                    _events.c.id == str(payload.get("id"))
+                )
+            )
+        if shown == 0:  # None: a message with no stored event; what follows judges its payload
             return None
         before, after = payload.get("before"), payload.get("after")
         subject = payload.get("subject_id")
-        if type_.startswith(("item.commented", "comment.", "doc.commented", "doc.comment_")):
-            comment_key = (
-                after.get("comment_id")
-                if type_.startswith("doc.")
-                and isinstance(after, dict)
-                and isinstance(after.get("comment_id"), str)
-                else subject
-            )
-            if comment_key:
-                if type_ in ("comment.assigned", "doc.comment_assigned") and isinstance(
-                    after, dict
-                ):
-                    self._hidden_comment[comment_key] = after.get("assignee_id") in self._agents
-                elif comment_key not in self._hidden_comment:
-                    with unrestricted(session):
-                        self._hidden_comment[comment_key] = bool(
-                            session.scalar(
-                                select(_comments.c.id).where(
-                                    _comments.c.id == comment_key,
-                                    _comments.c.assignee_id.in_(self._agents),
-                                )
-                            )
-                            or session.scalar(
-                                select(_doc_comments.c.id).where(
-                                    _doc_comments.c.id == comment_key,
-                                    _doc_comments.c.assignee_id.in_(self._agents),
-                                )
-                            )
-                        )
-                if self._hidden_comment[comment_key]:
+        if shown is None and type_.startswith(
+            ("item.commented", "comment.", "doc.commented", "doc.comment_")
+        ):
+            inner = after.get("comment_id") if isinstance(after, dict) else None
+            comment_id = inner if type_.startswith("doc.") and isinstance(inner, str) else subject
+            with unrestricted(session):
+                if session.scalar(select(literal(comment_id).in_(_hidden_comments()))):
                     return None
         if type_ == "item.reported":
             if isinstance(after, dict) and after.get("by") in self._agents:

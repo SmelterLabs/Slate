@@ -46,6 +46,20 @@ describe('writes', () => {
     expect(writes().at(-1)?.body).toEqual({ body_md: 'Can you check?', assignee: 'my-agent' });
   });
 
+  it('a file moved to Docs & Files stays in a private list, else goes to the section', async () => {
+    routes.set('POST /attachments/A1/promote', () => ({ id: 'D1' }));
+    const listId = Object.keys(board.lists)[0];
+    const list = board.lists[listId];
+    for (const [isPrivate, place] of [
+      [true, { list_id: listId }],
+      [false, { section_id: list.section_id }],
+    ] as const) {
+      board.lists[listId] = { ...list, private: isPrivate };
+      expect(await task.promoteAttachment(file('A1', 'text/plain'), listId)).toBe('D1');
+      expect(writes().at(-1)?.body).toEqual(place);
+    }
+  });
+
   it("a refused write shows Slate's reason, returns false and reads nothing again", async () => {
     routes.set('POST /comments/C1/resolve', () => ({ status: 403, body: { detail: 'Only its assignee can close this' } }));
     const before = detailReads();

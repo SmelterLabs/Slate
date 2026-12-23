@@ -97,7 +97,7 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 | `doc.agent_turn` | An agent's doc turn (`after.agent`, subject = the doc): `state` started (taken with /work/next), done (`reply_id` = its comment, or none), released (given up, nothing posted; `reconciled` as for chat, with `/work/doc/clear`), expired (the lease ran out; actor `slate`, `reconciliation_required`) or dropped (the agent can no longer answer there: `reason`); `pending` true when a mention arrived during the turn and waits for the next take. |
 | `doc.archived` | A doc (and the subpages under it) was archived. |
 | `doc.comment_assigned` | A doc comment was addressed to an account (an Ask); also on `doc.mentioned` with `asked`. |
-| `doc.comment_edited` | A doc comment's body changed (before, after). |
+| `doc.comment_edited` | A doc comment's body changed (`before`, `after` = `{comment_id, body_md}`; an older event holds only the text). |
 | `doc.comment_resolved` | A review thread or Ask on a doc was resolved (`reason` resolved | replied | accepted) or reopened (`reason` reopened). |
 | `doc.commented` | A comment on a doc (page or file): `after` is the comment (`comment_id`, `surface` review|discussion, anchor fields, `anchor_revision`, `mentions`, `parent_id` for a reply). |
 | `doc.created` | A doc page was created (or duplicated); `after` is the page. |

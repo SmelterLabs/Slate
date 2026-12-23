@@ -12,7 +12,7 @@ import base64
 import binascii
 import mimetypes
 import re
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -28,7 +28,8 @@ from slate.models import (
     Role,
     utcnow,
 )
-from slate.service.core import Actor, Change, apply_change
+from slate.service import access
+from slate.service.core import Actor, Change, apply_change, snapshot
 from slate.service.errors import Invalid, NotFound
 from slate.service.items import get_item
 from slate.settings import settings
@@ -81,6 +82,11 @@ def attachments_of(session: Session, item_id: str) -> list[Attachment]:
             select(Attachment).where(Attachment.item_id == item_id).order_by(Attachment.created_at)
         )
     )
+
+
+def attachment_views(session: Session, item_id: str) -> list[dict[str, Any]]:
+    """`attachments_of` as the caller may read it: a guest is not told a workspace agent's."""
+    return access.scrub(session, [snapshot(a) for a in attachments_of(session, item_id)])
 
 
 def read_bytes(session: Session, attachment_id: str) -> tuple[Attachment, bytes]:

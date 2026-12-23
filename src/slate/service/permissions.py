@@ -95,6 +95,16 @@ def set_role(
         _one_project_for_guest_role(session, account)
     with apply_change(session, actor) as cx:
         cx.set(account, "role", new, "account.role_changed")
+        if new == Role.guest and account.kind == AccountKind.person:
+            # A guest has no agent of their own (accounts.create_personal_agent); an admin can
+            # turn one back on, and it then sees what its person sees.
+            owned = session.scalars(
+                select(Account).where(
+                    Account.owner_account_id == account.id, Account.disabled_at.is_(None)
+                )
+            ).all()
+            for agent in owned:
+                cx.set(agent, "disabled_at", utcnow(), "account.disabled")
         if new == Role.owner:
             me = get_account(session, by.account.id)
             cx.set(me, "role", Role.admin, "account.role_changed")

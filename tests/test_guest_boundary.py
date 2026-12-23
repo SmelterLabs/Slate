@@ -15,12 +15,14 @@ from datetime import timedelta
 import pytest
 
 from conftest import API
+from slate.db import SessionLocal
 from slate.models import ChatWake, DocWake, Event, Item, Source, WorkLease, utcnow
 from slate.service import access, attention, due, turns, work
 from slate.service.core import Actor, apply_change, event_payload
 from test_mcp import call, http_mcp, ok
 
 STREAMS = {"/api/v1/events/stream", "/api/v1/checkin/stream"}
+SECRET = "between-members"  # in what passes between members and the workspace agent
 
 
 def _account(client, alex, handle, kind, role):
@@ -290,9 +292,122 @@ def world(client, alex):
         )
     )
 
+    # What the agent leaves on a card besides comments, and what members say to it: none of it
+    # carries the agent's name, so the walk looks for the words too.
+    _ok(client.patch(url, json={"body_md": "Body the agent wrote"}, headers=ah))
+    _ok(
+        client.post(
+            f"{url}/attachments",
+            params={"filename": "notes.txt"},
+            content=b"x",
+            headers={**ah, "content-type": "text/plain"},
+        )
+    )
+    _ok(
+        client.post(
+            f"{API}/items/{made['id']}/report",
+            json={"state": "blocked", "waiting_on": "alex", "question": f"{SECRET} question?"},
+            headers=ah,
+        )
+    )
+    asked = _ok(client.get(f"{API}/items/{made['id']}/comments", headers=alex))[-1]
+    _ok(
+        client.post(
+            f"{API}/comments/{asked['id']}/answer",
+            json={"answers": {asked["ask"]["questions"][0]["id"]: f"{SECRET} answer"}},
+            headers=alex,
+        )
+    )
+    told = _ok(
+        client.post(
+            f"{API}/docs/{shared_page['id']}/comments",
+            json={"body_md": f"{SECRET} first", "assignee": "my-agent"},
+            headers=alex,
+        )
+    )
+    _ok(
+        client.patch(
+            f"{API}/doc-comments/{told['id']}", json={"body_md": f"{SECRET} then"}, headers=alex
+        )
+    )
+    moved = _ok(
+        client.post(
+            f"{url}/comments", json={"body_md": "Who?", "assignee": "my-agent"}, headers=alex
+        )
+    )
+    _ok(client.patch(f"{API}/comments/{moved['id']}", json={"assignee": "guest"}, headers=alex))
+    taken_back = _ok(client.post(msgs, json={"body_md": f"{SECRET} pasted"}, headers=alex))
+    _ok(client.delete(f"{API}/messages/{taken_back['id']}", headers=alex), 200, 204)
+    rule = _ok(
+        client.post(
+            f"{API}/automations",
+            json={
+                "name": "Route",
+                "list_id": todo["id"],
+                "trigger": {"type": "assignee_added", "account": "my-agent"},
+                "conditions": [{"field": "assignee", "op": "is", "value": "my-agent"}],
+                "actions": [{"type": "assign", "account": "my-agent"}],
+            },
+            headers=alex,
+        )
+    )
+    view = _ok(
+        client.post(
+            f"{API}/views",
+            json={
+                "name": "Theirs",
+                "scope_kind": "list",
+                "scope_id": todo["id"],
+                "shared": True,
+                "config": {
+                    "filter": {
+                        "op": "and",
+                        "rules": [{"field": "assignee", "cmp": "is", "value": ["my-agent"]}],
+                    }
+                },
+            },
+            headers=alex,
+        )
+    )
+    secret_card = _ok(
+        client.post(
+            f"{API}/items", json={"list_id": hidden["id"], "title": "Elsewhere too"}, headers=alex
+        )
+    )
+    _ok(
+        client.post(
+            f"{API}/items/{made['id']}/links",
+            json={"kind": "blocked_by", "item_id": secret_card["id"]},
+            headers=alex,
+        )
+    )
+    with SessionLocal() as s:
+        alex_id = _ok(client.get(f"{API}/me", headers=alex))["account"]["id"]
+        actor = Actor(alex_id, Source.api)
+        with apply_change(s, actor) as cx:
+            shared = {"agent_id": agent["id"], "note": f"{SECRET} retry"}
+            cx.record("item.retries_paused", item_id=card["id"], after=shared)
+            # An agent whose runner was offline when a member asked it something on a page.
+            cx.record(
+                "doc.mentioned_agent",
+                subject_id=shared_page["id"],
+                after={
+                    "doc_id": shared_page["id"],
+                    "excerpt": f"{SECRET} ask again",
+                    "for": [],
+                    "queued": [],
+                    "capability_mismatches": [{"account_id": agent["id"], "handle": "my-agent"}],
+                },
+            )
+        with apply_change(s, Actor(agent["id"], Source.api)) as cx:
+            cx.record(
+                "item.late_result_retained", item_id=card["id"], after={"reply": f"{SECRET} late"}
+            )
+
     return {
         "agent": agent,
         "agent_headers": ah,
+        "elsewhere_card": secret_card["id"],
         "hidden_ids": [elsewhere["id"], hidden["id"]],
         "guests": {"guest": gh, "other-agent": hh},
         "drawer_id": drawer["id"],
@@ -304,6 +419,8 @@ def world(client, alex):
             "file_id": [frev1["id"], frev2["id"]],
             "comment_id": [rev_comment["id"]],
             "recurrence_id": [rec["id"]],
+            "automation_id": [rule["id"]],
+            "view_id": [view["id"]],
             "key": [key, f"agent:{helper['id']}"],
             "message_id": [question["id"]],
             "account_id": [guest["id"], helper["id"]],
@@ -313,7 +430,7 @@ def world(client, alex):
 
 
 def _leaks(text: str, agent: dict) -> list[str]:
-    return [m for m in (agent["id"], agent["handle"]) if m.lower() in text.lower()]
+    return [m for m in (agent["id"], agent["handle"], SECRET) if m.lower() in text.lower()]
 
 
 def _calls(client, ids):
@@ -1279,7 +1396,7 @@ def test_event_gate_cache_reset_on_reload_and_immediate_comment_reassignment(
     gate = access.EventGate(guest_id)
     gate.load(db)
 
-    # Warm EventGate caches (_agents, _agent_handles, _hidden_comment).
+    # Warm EventGate caches (_agents, _agent_handles).
     comment = _ok(
         client.post(
             f"{API}/items/{card_id}/comments",

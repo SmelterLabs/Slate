@@ -86,12 +86,16 @@ the guest's (`brief._guest_writers`).
 
 Tests: `tests/test_guest_steering.py`, `tests/test_guest_reach.py`. Read side, guests only:
 `access._guest_criteria` hides Comment and DocComment rows by or addressed to a workspace agent,
-its CommentReaction and MessageReaction rows, its ItemAssignee rows, its events (plus the events
-of comments addressed to it), an `item.assigned` whose only change is a workspace agent, and its
+its CommentReaction and MessageReaction rows, its ItemAssignee rows and its events. What others
+did that tells of it is one rule, `_shown_to_guests`, asked by history and by the live gate alike:
+the events of comments by or addressed to it (a member's answer to its question included), an
+`item.assigned` whose only change is a workspace agent, its reminders, and its
 supervision, wake and run transitions recorded under someone else (`_hidden_agent_transition`):
+`item.retries_paused` and `item.retries_resumed`,
 `item.run_requested`, `item.stop_requested`, and `item.approval_decided` whose `after.for` targets
 only workspace agents (for any reason: `now`, `due`, `retry`, `stalled`), `doc.mentioned_agent` /
-`message.mentioned_agent` targeting only workspace agents, `doc.agent_turn` / `message.agent_turn`
+`message.mentioned_agent` targeting only workspace agents (one whose runner is offline is named in
+`capability_mismatches`), `doc.agent_turn` / `message.agent_turn`
 for workspace agents, `doc.mentioned` mentioning only workspace agents, `item.reported` whose
 `after.by` is a workspace agent (including `lease_expired`) or whose `after.state` returns to
 `idle` from a workspace agent `before.by`, and `item.work_finished` whose `after.agent_id` is a
@@ -102,7 +106,8 @@ agent badge, session links, waits and `created_by` (guest views are never cached
 visible editor so workspace-agent saves do not surface as `edited by Someone`.
 
 What a visible row says about a workspace agent is blanked in one place, `access.scrub`: its id
-becomes null, and its id, its handle or an entry naming it drops out of a list (so mixed-target
+becomes null, its handle too under a key that holds one (`_HANDLE_KEYS`), and its id, its handle or
+an entry naming it (a rule's or a view's condition on it) drops out of a list (so mixed-target
 events drop workspace agents from `after.for`, `after.nudge`, and `after.notify` while keeping
 project guest agents intact).
 `access.event_snapshots` applies it to every stored event's `before` and `after`, and
@@ -110,18 +115,26 @@ project guest agents intact).
 stored row) blanks a workspace agent's `actor_id`, so history, `GET /events`, the audit log and
 its CSV, the inbox, the activity feed, the check-in, a guest agent's work context and the export
 all carry the same scrub. Views that hold account ids call it too: checklist entries, pages
-(`created_by`, `updated_by`, versions, revisions), the export's raw rows (whose tags are
+(`created_by`, `updated_by`, versions, revisions), a task's body versions, comments and files,
+saved views, automations, the export's raw rows (whose tags are
 `tags.list_tags`, and whose links leave out an end the reader cannot see). The live gate
-`EventGate._for_guest` applies the same target-based supervision rules and
-`_scrubbed` on what the bus carries, drops its talk events and events of hidden comments, updates
-`_hidden_comment` immediately on `comment.assigned` and `doc.comment_assigned`, and
-blanks its `actor_id`. `EventGate.load` resets `_agents`, `_agent_handles`, and
-`_hidden_comment` on every reload so open guest streams pick up newly created or promoted
+`EventGate._for_guest` asks `_shown_to_guests` about the stored event, lets through only a
+workspace agent's plain edits to the work (`_AGENT_EDITS`, with its `actor_id` blanked; any other
+type is dropped, a new one too), applies the same target rules to messages with no stored event,
+and runs `_scrubbed` on what is left. `EventGate.load` resets `_agents` and
+`_agent_handles` on every reload so open guest streams pick up newly created or promoted
 workspace agents without reconnecting. `tests/test_guest_boundary.py` calls every GET route as a guest person
-and as a guest agent and fails when a workspace agent's handle or id appears, so a new route
-cannot forget the rule. Other tests: `tests/test_members_only_chat.py`,
+and as a guest agent and fails when a workspace agent's handle or id appears, or words that passed
+between it and a member, so a new route cannot forget the rule. `tests/test_guest_sight.py` holds
+the live gate to what history shows. Other tests: `tests/test_members_only_chat.py`,
 `tests/test_guest_steering.py`, `tests/test_guest_chat.py`, `tests/test_guest_doors.py` (event
 replay and error messages), `tests/test_revert_guest.py`.
+
+**Words that leave the chat or a private list.** A task made from a members-only message in a list
+a guest reads takes only a title of its own, not the message, its files or a link to it
+(`chat.make_task`). A file moved to Docs & Files from a private list stays in that list, and a page
+in a private list does not become a drawer. A member made a guest has their own agents turned off
+(`permissions.set_role`); one an admin turns back on sees what its person sees.
 
 ## Digest privacy and extraction bounds
 

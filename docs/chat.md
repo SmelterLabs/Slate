@@ -60,7 +60,8 @@ One channel per list and per section, plus `general` (`service/chat.py`, `api/ch
   the thread).
 - **Edit and delete.** Only the author edits a message; the author or an owner or admin deletes
   one (`chat.delete`, the same rule as card comments; the board's message menu offers it to an
-  admin as "Delete <name>'s message"). `message.deleted` keeps the text in `before`; the row stays
+  admin as "Delete <name>'s message"). `message.deleted` keeps the text in `before`, which only an admin reads, as they do the
+  earlier events of that message (`access._unsaid`); the row stays
   (body emptied, `deleted_at` set) so its thread holds. A message body is at most 20,000
   characters (`chat.MAX_BODY`).
 - **Members-only messages.** A message a guest must not read (a workspace agent's post, a

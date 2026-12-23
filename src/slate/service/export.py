@@ -247,7 +247,12 @@ def export_csv(
     views = items_svc.views(session, rows)
     lists = {lst.id: lst for lst in session.scalars(select(List))}
     sections = {s.id: s.name for s in session.scalars(select(Section))}
-    handles = dict(session.execute(select(Account.id, Account.handle)).all())
+    reach = access.participant_ids(session)  # as `export_json`: nobody outside what is shared
+    handles = {
+        i: h
+        for i, h in session.execute(select(Account.id, Account.handle))
+        if reach is None or i in reach
+    }
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(CSV_COLUMNS)
@@ -272,7 +277,7 @@ def export_csv(
                 _iso(v["completed_at"]),
                 handles.get(v["waiting_on_account_id"], "") if v["waiting_on_account_id"] else "",
                 _iso(v["created_at"]),
-                handles.get(v["created_by"], v["created_by"]),
+                handles.get(v["created_by"], ""),
                 _iso(v["archived_at"]),
                 v["external_ref"] or "",
                 v["body_md"],

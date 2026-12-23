@@ -27,10 +27,27 @@ def _is_guest(session: Session) -> bool:
     return caller is not None and caller.role == Role.guest
 
 
+def _confined(session: Session) -> bool:
+    """A token limited to some lists. A template is a copy of tasks from lists it may not reach."""
+    caller = access.caller(session)
+    return (
+        caller is not None and caller.role != Role.guest and caller.limited and not caller.general
+    )
+
+
+def _refuse_save(session: Session, shared: bool) -> None:
+    if _confined(session):
+        raise Forbidden("a token limited to some lists cannot use templates")
+    if shared and _is_guest(session):
+        raise Forbidden("guests cannot create shared workspace templates")
+
+
 def _can_see(session: Session, tpl: Template) -> bool:
     caller = access.caller(session)
     if caller is None:
         return True
+    if _confined(session):
+        return False
     if tpl.owner_id == caller.account_id:
         return True
     return bool(tpl.shared and caller.role != Role.guest)
@@ -57,6 +74,8 @@ def list_templates(session: Session, *, kind: str | None = None) -> list[dict[st
     """Templates visible to the caller (own templates plus workspace-shared for non-guests)."""
     if kind is not None and kind not in VALID_KINDS:
         raise Invalid("kind must be 'task' or 'list'")
+    if _confined(session):
+        return []
     q = select(Template)
     if kind is not None:
         q = q.where(Template.kind == kind)
@@ -118,8 +137,7 @@ def save_task_template(
     shared: bool = False,
 ) -> Template:
     """Save an existing visible task as a reusable task template."""
-    if shared and _is_guest(session):
-        raise Forbidden("guests cannot create shared workspace templates")
+    _refuse_save(session, shared)
     item = items.get_item(session, item_id)
     tpl_name = _clean_name(name, item.title)
     desc = (description or "").strip()[:500] or None
@@ -150,8 +168,7 @@ def save_list_template(
     include_tasks: bool = True,
 ) -> Template:
     """Save an existing visible list (statuses and optional active tasks) as a list template."""
-    if shared and _is_guest(session):
-        raise Forbidden("guests cannot create shared workspace templates")
+    _refuse_save(session, shared)
     lst = lists.get_list(session, list_id)
     tpl_name = _clean_name(name, lst.name)
     desc = (description or "").strip()[:500] or None

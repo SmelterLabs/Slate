@@ -259,7 +259,7 @@ def comment_views(session: Session, comments: Sequence[Comment]) -> list[dict[st
     seen = seen_of(session, [c.id for c in comments if c.assignee_id])
     steps = run_steps_of(session, [c.id for c in comments])
     answered = answered_of(session, comments)
-    return [
+    views = [
         {
             **snapshot(c),
             "created_at": c.created_at,
@@ -276,6 +276,7 @@ def comment_views(session: Session, comments: Sequence[Comment]) -> list[dict[st
         }
         for c in comments
     ]
+    return access.scrub(session, views)
 
 
 def seen_of(session: Session, comment_ids: Sequence[str]) -> dict[str, tuple[Any, str]]:

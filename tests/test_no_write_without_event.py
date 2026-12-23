@@ -284,6 +284,7 @@ READS = {
         "check_storage",
         "decode_base64",
         "get_attachment",
+        "attachment_views",
         "attachments_of",
         "read_bytes",
         "split_pasted",

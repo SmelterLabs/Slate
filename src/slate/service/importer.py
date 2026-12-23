@@ -10,8 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from slate.dates import parse_when
-from slate.models import Account, Priority, Role
-from slate.service import access, guests, items, lists
+from slate.models import Account, Priority
+from slate.service import access, items, lists
 from slate.service.core import Actor, apply_change
 from slate.service.errors import Invalid
 
@@ -59,12 +59,12 @@ def _parse_rows(
     cols = _map_headers(list(reader.fieldnames) if reader.fieldnames else None)
 
     statuses = {st.name.lower(): st.name for st in lists.statuses_of(session, list_id)}
-    caller = access.caller(session)
-    is_guest = caller is not None and caller.role == Role.guest
+    # Only the accounts the caller reaches: the answer must not tell which other handles exist.
+    reach = access.participant_ids(session)
     accts_by_handle = {
         a.handle.lower(): a.handle
         for a in session.scalars(select(Account).where(Account.disabled_at.is_(None)))
-        if not (is_guest and guests.workspace_agent(a))
+        if reach is None or a.id in reach
     }
 
     parsed: list[dict[str, Any]] = []

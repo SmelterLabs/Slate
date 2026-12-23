@@ -330,7 +330,13 @@
     const t = title.replace(/\s+/g, ' ').trim();
     if (!d) return;
     if (!t) title = d.title;
-    else if (t !== d.title) void save({ title: t });
+    else if (t !== d.title) {
+      const id = d.id;
+      void save({ title: t }).then((ok) => {
+        // Refused: show the title it still has, not the one that was not saved.
+        if (!ok && d?.id === id && !titleFor) title = d.title;
+      });
+    }
   }
 
   let idCopied = $state(false);

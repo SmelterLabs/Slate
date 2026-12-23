@@ -28,8 +28,8 @@ from slate.api.schemas import (
     When,
 )
 from slate.db import release
-from slate.models import BodyVersion
 from slate.service import (
+    access,
     activity,
     aiadd,
     item_cache,
@@ -40,7 +40,7 @@ from slate.service import (
     work,
 )
 from slate.service import brief as brief_svc
-from slate.service.core import Actor, event_payload
+from slate.service.core import Actor, event_payload, snapshot
 
 router = APIRouter(tags=["items"])
 JSON = "application/json"
@@ -359,9 +359,9 @@ def item_events(item_id: str, _: ReadAuth, session: DbSession) -> list[Any]:
 
 
 @router.get("/items/{item_id}/versions", response_model=list[VersionOut])
-def item_versions(item_id: str, _: ReadAuth, session: DbSession) -> list[BodyVersion]:
+def item_versions(item_id: str, _: ReadAuth, session: DbSession) -> list[dict]:
     """Every body version, oldest first."""
-    return items.body_versions(session, item_id)
+    return access.scrub(session, [snapshot(v) for v in items.body_versions(session, item_id)])
 
 
 @router.get("/items/{item_id}/activity", response_model=list[ActivityOut])

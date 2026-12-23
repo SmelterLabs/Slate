@@ -25,8 +25,8 @@ router = APIRouter(tags=["attachments"])
 
 
 @router.get("/items/{item_id}/attachments", response_model=list[AttachmentOut])
-def list_attachments(item_id: str, _: ReadAuth, session: DbSession) -> list[Attachment]:
-    return attachments.attachments_of(session, get_item(session, item_id).id)
+def list_attachments(item_id: str, _: ReadAuth, session: DbSession) -> list[dict]:
+    return attachments.attachment_views(session, get_item(session, item_id).id)
 
 
 @router.post(

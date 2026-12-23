@@ -219,11 +219,13 @@ class TaskWindow {
     return this.#write(() => api<void>('DELETE', `/attachments/${id}`));
   }
 
-  /** Move an attachment into Docs & Files as a file doc (revision 1) in the task's section;
-   * the task keeps a comment linking it. Returns the new doc's id. */
+  /** Move an attachment into Docs & Files as a file doc (revision 1) in the task's section, or
+   * in the task's own list when that is private: the file keeps its readers. The task keeps a
+   * comment linking it. Returns the new doc's id. */
   async promoteAttachment(a: Attachment, listId: string): Promise<string | null> {
-    const sectionId = board.lists[listId]?.section_id;
-    const doc = await this.#write(() => post<{ id: string }>(`/attachments/${a.id}/promote`, sectionId ? { section_id: sectionId } : {}));
+    const list = board.lists[listId];
+    const place = list && !list.private ? { section_id: list.section_id } : { list_id: listId };
+    const doc = await this.#write(() => post<{ id: string }>(`/attachments/${a.id}/promote`, place));
     if (!doc) return null;
     void board.refreshDetail();
     board.flash(`${a.filename} moved to Docs & Files`, { label: 'Open', run: () => (location.hash = `#/docs/${doc.id}`) });

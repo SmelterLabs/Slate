@@ -1606,6 +1606,11 @@ def to_drawer(session: Session, actor: Actor, doc_id: str) -> List:
         section_id = get_list(session, doc.list_id).section_id
     if section_id is None:
         raise Invalid("a workspace page has no section to hold a drawer; move it first")
+    if doc.list_id is not None and get_list(session, doc.list_id).private:
+        raise Invalid(
+            "this page is in a private list, and the new drawer would show it to everyone in the "
+            "section; move it to a list they may see first"
+        )
     docs = all_docs(session)
     children = tree_order([d for d in docs if d.parent_id == doc.id and d.archived_at is None])
 

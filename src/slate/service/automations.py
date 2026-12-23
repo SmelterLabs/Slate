@@ -487,7 +487,10 @@ def automation_view(
     actions = rule.actions_json
     if not access.reads_hook_urls(session, rule.created_by):
         actions = access.masked_hook_urls(actions)
-    return {
+    description = describe(session, rule)
+    for handle in access.hidden_agents(session)[1]:
+        description = re.sub(rf"@?\b{re.escape(handle)}\b", "someone", description)
+    view = {
         "id": rule.id,
         "name": rule.name,
         "list_id": rule.list_id,
@@ -498,12 +501,13 @@ def automation_view(
         "enabled": rule.enabled,
         "signed": bool(rule.secret_enc),
         "webhook_secret": getattr(rule, "new_secret", None),
-        "description": describe(session, rule),
+        "description": description,
         "created_by": rule.created_by,
         "created_at": rule.created_at,
         "updated_at": rule.updated_at,
         **stats,
     }
+    return access.scrub(session, view)
 
 
 def automation_views(session: Session, rules: Sequence[Automation]) -> list[dict[str, Any]]:
@@ -534,7 +538,9 @@ def list_runs(
                 view["triggered_by"] = None
             view["results"] = [
                 {**r, "detail": r["action"]}
-                if any(f"@{h}" in str(r.get("detail") or "") for h in handles)
+                if any(
+                    re.search(rf"\b{re.escape(h)}\b", str(r.get("detail") or "")) for h in handles
+                )
                 else r
                 for r in view["results"]
             ]

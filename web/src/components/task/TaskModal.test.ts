@@ -880,3 +880,30 @@ describe('TaskModal history synchronization', () => {
     expect(location.hash).toBe('#/inbox');
   });
 });
+
+it('a refused title goes back to the one the task still has', async () => {
+  const detail = makeDetail();
+  board.detail = detail;
+  board.openId = 'I1';
+  const update = vi.spyOn(board, 'update').mockResolvedValue(false);
+  const target = document.createElement('div');
+  document.body.appendChild(target);
+  const app = mount(TaskModal, { target });
+  try {
+    flushSync();
+    const box = target.querySelector<HTMLTextAreaElement>('textarea[aria-label="Title"]')!;
+    box.focus();
+    box.value = 'Not allowed';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    box.blur();
+    await vi.waitFor(() => {
+      flushSync();
+      expect(box.value).toBe('Import data');
+    });
+    expect(update).toHaveBeenCalledWith('I1', { title: 'Not allowed' });
+  } finally {
+    update.mockRestore();
+    await unmount(app);
+    target.remove();
+  }
+});

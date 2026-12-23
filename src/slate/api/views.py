@@ -43,7 +43,7 @@ class ViewOut(BaseModel):
     scope_id: str | None
     config: dict[str, Any]
     position: int
-    owner_id: str
+    owner_id: str | None  # null to a guest when it is a workspace agent's
     shared: bool
     can_edit: bool
     created_at: datetime
