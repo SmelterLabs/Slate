@@ -60,8 +60,8 @@ describe('global stylesheets', () => {
     expect(chatCss).not.toContain('.topbar');
     expect(appCss).not.toMatch(/\.topbar\s+\.where\s*\{[^}]*display:\s*none/);
 
-    // Coarse-pointer targets keep .select/.check compact with ::after inset and exclude checkboxes/radios from 44px inflation.
-    expect(appCss).toMatch(/\.select::after,\s*\.check::after\s*\{[^}]*inset:\s*-11px/);
+    // Coarse-pointer targets keep .select/.check compact with a 44px ::after (22px less its 1px borders, plus 12px a side) and exclude checkboxes/radios from 44px inflation.
+    expect(appCss).toMatch(/\.select::after,\s*\.check::after\s*\{[^}]*inset:\s*-12px/);
     expect(appCss).toContain("input:not([type='hidden'], [type='checkbox'], [type='radio'])");
 
     // NeedsBadge breakpoint matches the 760px phone shell breakpoint.
