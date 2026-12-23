@@ -39,7 +39,7 @@ from slate.models import (
 )
 from slate.service import accounts
 from slate.service.core import Actor, Change, apply_change
-from slate.service.errors import Conflict, Forbidden, Gone, Invalid, NotFound, Unavailable
+from slate.service.errors import Busy, Conflict, Forbidden, Gone, Invalid, NotFound, Unavailable
 from slate.settings import settings
 
 log = logging.getLogger(__name__)
@@ -56,6 +56,9 @@ _ARGON2_MEMORY_KIB = 65536
 _ARGON2_LANES = 1
 _ARGON2_LENGTH = 32
 _DUMMY_SALT = b"slate-dummy-salt"
+# Each derivation holds 64 MiB and a core, and anyone who reaches the sign-in page starts one.
+_deriving = threading.BoundedSemaphore(4)
+_DERIVE_WAIT_SECONDS = 3.0
 
 
 def normalize_email(email: str | None) -> str | None:
@@ -79,7 +82,12 @@ def _derive_argon2id(
         lanes=lanes,
         memory_cost=memory_cost,
     )
-    return kdf.derive(password.encode("utf-8"))
+    if not _deriving.acquire(timeout=_DERIVE_WAIT_SECONDS):
+        raise Busy("too many people are signing in at once; try again in a moment")
+    try:
+        return kdf.derive(password.encode("utf-8"))
+    finally:
+        _deriving.release()
 
 
 def hash_password(password: str) -> str:

@@ -274,7 +274,7 @@ def test_replay_live_and_notifications_after_share_removed(project_world, client
     from slate.api.events import Filters, _gate_check, _read_page
 
     def read_after(since, gate):
-        return _read_page(since, Filters(), gate)
+        return _read_page(since, Filters(), gate)[0]
 
     _visible = _gate_check
     from slate.service.access import EventGate

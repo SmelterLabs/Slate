@@ -78,6 +78,8 @@ AGENT = "agent"
 MAX_BODY = 20_000
 PAGE = 50
 MAX_PAGE = 200
+MAX_REFS = 50  # tasks one message links
+MAX_REPLIES = 500  # of one thread, read at once
 # Exact exposures kept beyond the read cursor. Past this, the oldest become the cursor: a
 # message skipped while this many later ones were read counts as read.
 EXPOSED_KEEP = 500
@@ -176,8 +178,9 @@ def get_message(session: Session, message_id: str) -> Message:
 
 
 def item_refs(body_md: str) -> list[str]:
-    """Item ids a body names (`?task=<id>` links and `#<id>`), first-named first."""
-    return list(dict.fromkeys(ITEM_REF_RE.findall(body_md or "")))
+    """Item ids a body names (`?task=<id>` links and `#<id>`), first-named first, at most
+    MAX_REFS: each one is looked up whenever the message is read."""
+    return list(dict.fromkeys(ITEM_REF_RE.findall(body_md or "")))[:MAX_REFS]
 
 
 # `[[doc:<id>]]` / `[[list:<id>]]`: the board's `#` picker links pages and lists with these.
@@ -191,7 +194,7 @@ def readable(session: Session, body_md: str) -> str:
     "a page" / "a list": the text goes to whoever is notified, who may not see that page, so
     its title is never resolved here (the board resolves it with the reader's own index)."""
     body = TOKEN_RE.sub(lambda m: TOKEN_WORDS[m.group(1)], body_md or "")
-    ids = set(HASH_REF_RE.findall(body))
+    ids = set(HASH_REF_RE.findall(body)[:MAX_REFS])
     if not ids:
         return body
     titles = dict(session.execute(select(Item.id, Item.title).where(Item.id.in_(ids))).all())
@@ -324,13 +327,16 @@ def messages(
 
 
 def thread(session: Session, message_id: str) -> list[Message]:
-    """A thread: its first message, then every reply, oldest first."""
+    """A thread: its first message, then its replies, oldest first (the newest MAX_REPLIES)."""
     msg = get_message(session, message_id)
     root = get_message(session, msg.parent_id) if msg.parent_id else msg
     replies = session.scalars(
-        select(Message).where(Message.parent_id == root.id).order_by(Message.id)
-    )
-    return [root, *replies]
+        select(Message)
+        .where(Message.parent_id == root.id)
+        .order_by(Message.id.desc())
+        .limit(MAX_REPLIES)
+    ).all()
+    return [root, *reversed(replies)]
 
 
 def unread_messages(session: Session, account: Account) -> list[Message]:

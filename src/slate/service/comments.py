@@ -94,15 +94,43 @@ def mentions_in(session: Session, body_md: str) -> list[str]:
     """Handles of real accounts `@mentioned` in `body_md`, in first-mention order. For a
     restricted caller, only accounts it can see (`access.participant_ids`): a mention must not
     tell it which other handles exist."""
-    wanted = list(dict.fromkeys(m.lower() for m in MENTION_RE.findall(body_md or "")))
-    if not wanted:
-        return []
-    q = select(Account.handle).where(Account.handle.in_(wanted))
+    return mentions_of(session, [body_md])[0]
+
+
+def mentions_of(session: Session, bodies: Sequence[str | None]) -> list[list[str]]:
+    """`mentions_in` for each of `bodies`, the accounts read once for all of them."""
+    wanted = [
+        list(dict.fromkeys(m.lower() for m in MENTION_RE.findall(body or ""))) for body in bodies
+    ]
+    if not any(wanted):
+        return wanted
+    q = select(Account.handle)
     visible = access.participant_ids(session)
     if visible is not None:
         q = q.where(Account.id.in_(visible))
     known = set(session.scalars(q))
-    return [h for h in wanted if h in known]
+    return [[h for h in handles if h in known] for handles in wanted]
+
+
+# What one account may write on one task or page. Every reader loads the whole discussion, and
+# the limit is each writer's own, so nobody can fill a card up for the others.
+MAX_COMMENTS_EACH = 1_000
+MAX_COMMENT_CHARS_EACH = 5_000_000
+
+
+def check_share(session: Session, model: Any, place: Any, author_id: str, adding: int) -> None:
+    """Refuse a comment past its author's share of the discussion at `place` (a condition on
+    `model`, which is `Comment` or `DocComment`)."""
+    count, chars = session.execute(
+        select(func.count(), func.coalesce(func.sum(func.length(model.body_md)), 0)).where(
+            place, model.author_id == author_id
+        )
+    ).one()
+    if count >= MAX_COMMENTS_EACH or chars + adding > MAX_COMMENT_CHARS_EACH:
+        raise Invalid(
+            f"one account writes at most {MAX_COMMENTS_EACH:,} comments in one discussion; "
+            "carry on in a new task or page"
+        )
 
 
 def get_comment(session: Session, comment_id: str) -> Comment:
@@ -276,6 +304,7 @@ def comment_views(session: Session, comments: Sequence[Comment]) -> list[dict[st
     seen = seen_of(session, [c.id for c in comments if c.assignee_id])
     steps = run_steps_of(session, [c.id for c in comments])
     answered = answered_of(session, comments)
+    mentions = mentions_of(session, [c.body_md for c in comments])
     views = [
         {
             **snapshot(c),
@@ -286,12 +315,12 @@ def comment_views(session: Session, comments: Sequence[Comment]) -> list[dict[st
             "run_steps": steps.get(c.id),
             "ask": ask_view(c.ask_json, answered.get(c.id)) if c.ask_json is not None else None,
             "reactions": reactions.get(c.id, []),
-            "mentions": mentions_in(session, c.body_md),
+            "mentions": named,
             "author_handle": authors.get(c.author_id, (None, None))[0],
             "author_kind": authors.get(c.author_id, (None, None))[1],
             "authorizes": c.id in authorizes,
         }
-        for c in comments
+        for c, named in zip(comments, mentions, strict=True)
     ]
     return access.scrub(session, views)
 
@@ -482,6 +511,7 @@ def add_comment(
     agent's ask."""
     item = get_item(session, item_id)
     body, pasted = split_pasted(_body(body_md))
+    check_share(session, Comment, Comment.item_id == item.id, actor.account_id, len(body))
     comment_id = _id or new_id()
     replying = reply_target(session, item, actor.account_id)
     if replying is not None and guests.guest_barred(session, actor.account_id, replying):

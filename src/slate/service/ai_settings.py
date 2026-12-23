@@ -118,9 +118,7 @@ def _probe_bridge(token: str) -> dict[str, Any]:
     found = _NO_BRIDGE
     for base in BRIDGE_CANDIDATES:
         try:
-            with httpx.Client(
-                transport=transport, timeout=0.8, follow_redirects=False, trust_env=False
-            ) as client:
+            with outbound.local_client(timeout=0.8, transport=transport) as client:
                 if client.get(base + "/health").status_code != 401:
                     continue  # nothing there, or something that answers anyone
                 if not token:
@@ -903,12 +901,7 @@ def discover_models(
                 client_cm = (
                     outbound.pinned_client(endpoint, timeout=8.0, transport=transport)
                     if base
-                    else httpx.Client(
-                        transport=transport,
-                        timeout=8.0,
-                        follow_redirects=False,
-                        trust_env=False,
-                    )
+                    else outbound.local_client(timeout=8.0, transport=transport)
                 )
                 with client_cm as client:
                     r = client.get(
@@ -936,12 +929,7 @@ def discover_models(
                 client_cm = (
                     outbound.pinned_client(endpoint, timeout=8.0, transport=transport)
                     if base
-                    else httpx.Client(
-                        transport=transport,
-                        timeout=8.0,
-                        follow_redirects=False,
-                        trust_env=False,
-                    )
+                    else outbound.local_client(timeout=8.0, transport=transport)
                 )
                 with client_cm as client:
                     r = client.get(

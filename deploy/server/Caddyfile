@@ -1,5 +1,14 @@
 # Opt-in HTTPS reverse proxy for `docker compose --profile https up -d`.
 # Set SLATE_DOMAIN (for example slate.example.com) and SLATE_PUBLIC_URL=https://slate.example.com in .env.
+{
+	servers {
+		timeouts {
+			read_header 15s
+			read_body 10m
+		}
+	}
+}
+
 {$SLATE_DOMAIN} {
 	encode zstd gzip
 	reverse_proxy slate:8000 {

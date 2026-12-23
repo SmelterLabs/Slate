@@ -9,6 +9,7 @@ from fastapi import APIRouter, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from slate.api.auth import DbSession, ReadAuth, WriteAuth
+from slate.api.schemas import Position
 from slate.service import views
 
 router = APIRouter(tags=["views"])
@@ -23,7 +24,7 @@ class ViewIn(BaseModel):
     scope_kind: ScopeKind
     scope_id: str | None = None
     config: dict[str, Any]
-    position: int | None = None
+    position: Position | None = None
     shared: bool = True
 
 
@@ -32,7 +33,7 @@ class ViewPatch(BaseModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=100)
     config: dict[str, Any] | None = None
-    position: int | None = None
+    position: Position | None = None
     shared: bool | None = None
 
 

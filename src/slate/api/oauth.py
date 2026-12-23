@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from slate.api.accounts import Scope
 from slate.api.auth import AdminAuth, DbSession, ReadAuth, parse_bearer
@@ -374,7 +375,10 @@ async def _read_form_or_json(request: Request) -> tuple[dict[str, Any], bool]:
         data = await request.json()
         return (data if isinstance(data, dict) else {}), True
     raw = (await request.body()).decode("utf-8", errors="replace")
-    return parse_qs(raw, keep_blank_values=False), False
+    try:
+        return parse_qs(raw, keep_blank_values=False, max_num_fields=1000), False
+    except ValueError:
+        raise Invalid("the form has too many fields") from None
 
 
 def _one(data: dict[str, Any], is_json: bool, key: str, default: str = "") -> str:
@@ -398,7 +402,12 @@ def _many(data: dict[str, Any], is_json: bool, key: str) -> list[str]:
 @root_router.post("/oauth/authorize", include_in_schema=False)
 async def authorize_post(request: Request, session: DbSession) -> Any:
     """Process human consent approval or denial and redirect to `redirect_uri`."""
+    _authorize_attempts.take(client_key(request))
     data, is_json = await _read_form_or_json(request)
+    return await run_in_threadpool(_decide, request, session, data, is_json)
+
+
+def _decide(request: Request, session: DbSession, data: dict[str, Any], is_json: bool) -> Any:
     pending_id = _one(data, is_json, "pending_id")
     csrf_token = _one(data, is_json, "csrf_token")
     decision = _one(data, is_json, "decision", "approve")
@@ -463,7 +472,8 @@ async def token_endpoint(request: Request, session: DbSession) -> JSONResponse:
     _token_attempts.take(client_key(request))
     data, is_json = await _read_form_or_json(request)
     try:
-        payload = oauth.exchange_code(
+        payload = await run_in_threadpool(
+            oauth.exchange_code,
             session,
             grant_type=_one(data, is_json, "grant_type"),
             code=_one(data, is_json, "code"),
@@ -484,10 +494,11 @@ async def token_endpoint(request: Request, session: DbSession) -> JSONResponse:
 @root_router.post("/oauth/revoke", include_in_schema=False)
 async def revoke_endpoint(request: Request, session: DbSession) -> JSONResponse:
     """RFC 7009 token revocation."""
+    _token_attempts.take(client_key(request))
     data, is_json = await _read_form_or_json(request)
     token = _one(data, is_json, "token")
     if token:
-        oauth.revoke_token(session, token)
+        await run_in_threadpool(oauth.revoke_token, session, token)
     return JSONResponse({"revoked": True}, status_code=200, headers=_TOKEN_HEADERS)
 
 
@@ -618,7 +629,9 @@ async def oauth_token(request: Request, session: DbSession, response: Response) 
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST, detail="unsupported_grant_type: only authorization_code"
         )
-    token, plaintext, expires_in = oauth_server.exchange_code(
+    # Off the event loop: the exchange waits for the write lock.
+    token, plaintext, expires_in = await run_in_threadpool(
+        oauth_server.exchange_code,
         session,
         client_id=str(data.get("client_id") or ""),
         code=str(data.get("code") or ""),

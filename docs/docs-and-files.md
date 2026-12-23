@@ -335,7 +335,10 @@ list. The same tree also holds **file docs**.
   input) bounds every parser that reads inside an upload; it never blocks an upload (a small
   workspace uploads few spreadsheets and should meet no friction): an over-cap file is stored and
   viewable and simply not indexed (`has_text` false, like an unreadable file).
-  `doc_files.extract(name, ctype, data) -> (text, tables)` reads a revision once at upload:
+  `doc_files.extract(name, ctype, data) -> (text, tables)` reads a revision once at upload, in a
+  child process (`slate/extract.py`) that is ended after `READ_SECONDS` (40) and, on Linux, may
+  not map more than `MEMORY_BYTES` (1 GiB), at most `READERS` (2) at once; plain text is only
+  decoded and needs none. In the child:
   `_check_archive` measures an XLSX's zip
   members (declared sizes, total, a 200x inflation ratio over 4 MiB, then a chunked inflate under
   the same budget) before `openpyxl` opens it (openpyxl loads `xl/sharedStrings.xml` whole even
@@ -351,8 +354,7 @@ list. The same tree also holds **file docs**.
   pages and at each piece of text inside one, and before opening a page measures its content streams and nested form XObjects through
   their whole filter chain (abbreviated names such as `/Fl` normalised as pypdf reads them; Flate
   inflated with an output cap) against `min(cap, PDF_CONTENT_BYTES)` (16 MiB); a stream it cannot
-  measure (LZW, run-length, broken data) leaves that page unread. Extraction still runs in the
-  server process: a subprocess with OS limits would bound it harder. CSV/TSV/XLSX
+  measure (LZW, run-length, broken data) leaves that page unread. CSV/TSV/XLSX
   tables are stored as JSON in `doc_files.tables_json` (`[[sheet, rows], ...]`,
   64 sheets max); **`compare` reads only `text` and `tables_json` and never opens a file** (opening
   two 2 MB workbooks measured 7 s per GET): a revision with either NULL answers `kind: none` with a

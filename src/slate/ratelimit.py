@@ -6,6 +6,9 @@ continuously, with a burst of the same size (a full minute's worth at once is fi
 flood is not). `0` turns a bucket off. Over the limit, REST answers 429 with `Retry-After`
 and MCP returns an error result saying how long to wait.
 
+`Slots` limits what goes on at the same moment instead: work that holds a thread, a connection
+or a lot of memory for seconds, where a count per minute says little.
+
 Buckets live in this process only (Slate is one process), so a restart forgives everyone.
 `throttled` counts refusals per account for `GET /api/v1/agents`; `requests` counts every
 request per token and kind (`read`/`write`) for `GET /api/v1/accounts/{id}/usage`. Both start
@@ -17,9 +20,12 @@ from __future__ import annotations
 import math
 import threading
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 
+from slate.service.errors import Busy
 from slate.settings import settings
 
 
@@ -93,3 +99,31 @@ class Limiter:
 
 
 limiter = Limiter()
+
+
+class Slots:
+    """At most `each` of something at once for one key (an account), and `total` for everyone."""
+
+    def __init__(self, what: str, *, each: int, total: int) -> None:
+        self.what, self.each, self.total = what, each, total
+        self._lock = threading.Lock()
+        self._held: Counter[str] = Counter()
+
+    @contextmanager
+    def hold(self, key: str) -> Iterator[None]:
+        """Raises `Busy` when there is no room; counted and taken in one step."""
+        with self._lock:
+            if self._held[key] >= self.each:
+                raise Busy(
+                    f"this account already has {self.each} {self.what}; try again when one ends"
+                )
+            if self._held.total() >= self.total:
+                raise Busy(f"Slate already has {self.total} {self.what}; try again shortly")
+            self._held[key] += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._held[key] -= 1
+                if not self._held[key]:
+                    del self._held[key]

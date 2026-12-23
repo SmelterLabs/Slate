@@ -27,6 +27,7 @@ from slate.api.events import (
     Ready,
     payloads,
     stream_auth,
+    stream_read,
     streaming,
 )
 from slate.api.items import parse_fields
@@ -363,7 +364,7 @@ async def _agent_stream(
     generation: str | None = None,
     controls: bool = False,
 ) -> AsyncIterator[ServerSentEvent]:
-    me = await run_in_threadpool(_me, gate.account_id)
+    me = await stream_read(_me, gate.account_id)
     hinted: set[str] = set()  # during the replay, one hint per task is enough
     emit_controls = controls or (generation is not None)
     sent = time.monotonic()
@@ -400,8 +401,8 @@ async def _agent_stream(
                     yield ServerSentEvent(comment="heartbeat")
                 continue
             if str(payload["type"]).startswith("account.") and payload["subject_id"] == me.id:
-                me = await run_in_threadpool(_me, me.id)  # a new handle changes mentions
-            for message in await run_in_threadpool(_judge, gate, me, pool, payload, hinted):
+                me = await stream_read(_me, me.id)  # a new handle changes mentions
+            for message in await stream_read(_judge, gate, me, pool, payload, hinted):
                 yield message
                 sent = time.monotonic()
             if time.monotonic() - sent > events_api.PING_SECONDS:

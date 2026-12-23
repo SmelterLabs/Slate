@@ -41,6 +41,8 @@ import json
 import logging
 import re
 import secrets
+import time
+from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from datetime import datetime, timedelta
@@ -1012,6 +1014,21 @@ def _get_receipt(
     )
 
 
+# Every rule's webhooks go out one after another, each waiting up to TIMEOUT_SECONDS, so slow
+# receivers of one author's rules would hold up everyone's. Past this much sending in the window
+# the author's webhooks fail at once instead; the run log says so.
+AUTHOR_SECONDS = 60.0
+AUTHOR_WINDOW = 600.0
+_sending: dict[str, deque[tuple[float, float]]] = {}  # author -> (started, seconds)
+
+
+def _spent(author: str) -> float:
+    recent = _sending.get(author)
+    while recent and recent[0][0] < time.monotonic() - AUTHOR_WINDOW:
+        recent.popleft()
+    return sum(seconds for _, seconds in recent or ())
+
+
 def _deliver_outbox(
     session: Session,
     outbox: WebhookOutbox,
@@ -1034,7 +1051,15 @@ def _deliver_outbox(
     ok = False
     uncertain = False
     detail = ""
-    if sender is send:
+    rule = session.get(Automation, outbox.automation_id)
+    author = rule.created_by if rule is not None else ""
+    started = time.monotonic()
+    if _spent(author) >= AUTHOR_SECONDS:
+        detail = (
+            f"not sent: the webhooks of this rule's author took over {AUTHOR_SECONDS:g} seconds in "
+            f"the last {AUTHOR_WINDOW / 60:g} minutes"
+        )
+    elif sender is send:
         ok, uncertain, detail = _send_classified(
             outbox.url, outbox.payload_json, secret, idempotency_key=outbox.idempotency_key
         )
@@ -1047,6 +1072,7 @@ def _deliver_outbox(
             uncertain = _is_ambiguous_exc(exc)
             detail = f"{type(exc).__name__}: {exc}"[:300]
 
+    _sending.setdefault(author, deque()).append((started, time.monotonic() - started))
     now = utcnow()
     outbox.attempts = (outbox.attempts or 0) + 1
     outbox.updated_at = now

@@ -114,7 +114,7 @@ class Calls:
                 "status": status,
                 "ms": round(ms, 1),
             }
-            if status >= 500:
+            if status >= 500 and status != 503:  # 503: a feature that is off, or busy
                 b.server_errors += 1
             elif status >= 400:
                 b.client_errors += 1

@@ -188,6 +188,8 @@ class ItemCache:
     def begin(self, session: Session) -> int:
         """The token to store views read from now on. Drops everything if the database holds
         events this process never saw."""
+        if _uncommitted(session):
+            return self._seq
         newest = session.scalar(select(func.max(Event.id))) or ""
         with self._lock:
             if newest != self._newest:
@@ -243,6 +245,14 @@ class ItemCache:
 cache = ItemCache()
 
 
+def _uncommitted(session: Session) -> bool:
+    """Is a change open on `session` (a read inside an atomic batch)? What it sees may yet be
+    rolled back, so it goes to the batch alone and never into the shared cache."""
+    from slate.service import core  # core imports this module
+
+    return core.in_change(session)
+
+
 def render(
     session: Session,
     ids: Sequence[str],
@@ -254,7 +264,7 @@ def render(
     """The `ItemOut` JSON of each id, in order: cached ones as they are, the rest built with
     `views` (one batch per `CHUNK`) and stored under `token` (from `cache.begin()`, taken
     before `ids` was read). `wanted` projects each item to that field set (None keeps it whole)."""
-    if _restricted(session):
+    if _restricted(session) or _uncommitted(session):
         # The cache is shared by every caller, but a restricted caller's view is not the
         # same view (links to items it cannot see are absent): neither serve nor store it.
         entries = _build(session, ids, [None] * len(ids), list(ids), views, adapter, None)

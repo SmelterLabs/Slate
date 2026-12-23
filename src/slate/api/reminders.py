@@ -12,6 +12,7 @@ from slate import mailer, webpush
 from slate.api.auth import Auth, DbSession, ReadAuth, WriteAuth
 from slate.api.collaboration import Attempts
 from slate.models import AccountKind
+from slate.ratelimit import Slots
 from slate.service import accounts, email, push, reminders
 from slate.service.errors import Forbidden, Unavailable
 
@@ -234,12 +235,16 @@ def unsubscribe_endpoint(body: EndpointIn, auth: WriteAuth, session: DbSession) 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+_testing = Slots("notification tests under way", each=1, total=4)
+
+
 @router.post("/push/test", response_model=list[PushTestOut])
 def push_test(auth: WriteAuth, session: DbSession) -> list[dict]:
     """Send a test notification to each of your devices now."""
     if not webpush.enabled():
         raise Unavailable("push is off: the server has no SLATE_SECRET_KEY")
-    return push.send_test(session, auth.account.id, webpush.send)
+    with _testing.hold(auth.account.id):
+        return push.send_test(session, auth.account.id, webpush.send)
 
 
 def _may_mail(auth: Auth, session: DbSession) -> None:

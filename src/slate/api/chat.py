@@ -18,7 +18,7 @@ from starlette.concurrency import run_in_threadpool
 
 from slate.api.attachments import Base64In
 from slate.api.auth import DbSession, ReadAuth, WriteAuth
-from slate.api.schemas import ItemOut, ReactionIn, ReactionOut
+from slate.api.schemas import AccountRefs, ItemOut, ReactionIn, ReactionOut, TagNames
 from slate.api.uploads import file_response, read_body
 from slate.service import attachments, chat, chat_files, items
 
@@ -190,8 +190,8 @@ class TaskIn(BaseModel):
     due_at: str | None = None
     priority: str | None = None
     status: str | None = None
-    assignees: list[str] | None = Field(default=None, description="Handles or account ids")
-    tags: list[str] | None = None
+    assignees: AccountRefs | None = Field(default=None, description="Handles or account ids")
+    tags: TagNames | None = None
 
 
 def _views(session: DbSession, msgs: list) -> list[dict]:

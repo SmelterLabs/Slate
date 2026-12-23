@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+from collections.abc import Iterator
 from typing import Any
 
 from sqlalchemy import select
@@ -18,6 +19,8 @@ from slate.service.errors import Invalid
 MAX_CSV_BYTES = 1_000_000  # 1 MiB
 MAX_CSV_ROWS = 500
 PREVIEW_LIMIT = 10
+MAX_PER_CELL = 50  # tags or assignees named in one cell
+MAX_ERRORS = 200  # reported; past that the file has one thing wrong with it, not two hundred
 
 _HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "title": ("title", "name", "task", "summary"),
@@ -46,6 +49,13 @@ def _map_headers(fieldnames: list[str] | None) -> dict[str, str]:
     return mapped
 
 
+def _records(reader: csv.DictReader) -> Iterator[dict[str, Any]]:
+    try:
+        yield from reader
+    except csv.Error as exc:  # a cell longer than the reader takes, a stray NUL
+        raise Invalid(f"the CSV cannot be read: {exc}") from None
+
+
 def _parse_rows(
     session: Session, *, list_id: str, csv_text: str
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
@@ -71,7 +81,7 @@ def _parse_rows(
     errors: list[dict[str, Any]] = []
     total = 0
 
-    for idx, raw in enumerate(reader, start=2):
+    for idx, raw in enumerate(_records(reader), start=2):
         # Skip completely blank lines
         if not any((v or "").strip() for v in raw.values() if isinstance(v, str)):
             continue
@@ -135,34 +145,27 @@ def _parse_rows(
             else:
                 priority_val = raw_priority
 
-        raw_tags = cell("tags")
-        tags = (
-            [t.strip() for t in raw_tags.replace(";", ",").split(",") if t.strip()]
-            if raw_tags
-            else []
-        )
-
-        raw_assignee = cell("assignee")
+        names: dict[str, list[str]] = {}
+        for key in ("tags", "assignee"):
+            found = [p.strip() for p in cell(key).replace(";", ",").split(",") if p.strip()]
+            if len(found) > MAX_PER_CELL:
+                message = f"names {len(found)}; at most {MAX_PER_CELL} fit one task"
+                row_errors.append({"row": idx, "field": key, "message": message})
+                found = []
+            names[key] = found
+        tags = names["tags"]
         assignees: list[str] = []
-        if raw_assignee:
-            for part in raw_assignee.replace(";", ",").split(","):
-                handle = part.strip().lstrip("@").lower()
-                if not handle:
-                    continue
-                resolved = accts_by_handle.get(handle)
-                if resolved is None:
-                    row_errors.append(
-                        {
-                            "row": idx,
-                            "field": "assignee",
-                            "message": f"unknown assignee '{part.strip()}'",
-                        }
-                    )
-                elif resolved not in assignees:
-                    assignees.append(resolved)
+        for part in names["assignee"]:
+            resolved = accts_by_handle.get(part.lstrip("@").lower())
+            if resolved is None:
+                row_errors.append(
+                    {"row": idx, "field": "assignee", "message": f"unknown assignee '{part}'"}
+                )
+            elif resolved not in assignees:
+                assignees.append(resolved)
 
         if row_errors:
-            errors.extend(row_errors)
+            errors.extend(row_errors[: MAX_ERRORS - len(errors)])
         else:
             parsed.append(
                 {

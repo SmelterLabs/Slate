@@ -7,7 +7,7 @@ import re
 import secrets
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from slate.ids import new_id
@@ -51,18 +51,13 @@ def _fold_ics_line(line: str) -> str:
     if len(raw) <= 75:
         return line
     parts: list[str] = []
-    buf = ""
-    limit = 75
-    for ch in line:
-        ch_bytes = len(ch.encode("utf-8"))
-        if len(buf.encode("utf-8")) + ch_bytes > limit:
-            parts.append(buf)
-            buf = ch
-            limit = 74  # account for leading space on continuation lines
-        else:
-            buf += ch
-    if buf:
-        parts.append(buf)
+    start, limit = 0, 75
+    while start < len(raw):
+        end = min(start + limit, len(raw))
+        while end < len(raw) and raw[end] & 0xC0 == 0x80:
+            end -= 1  # never inside a character
+        parts.append(raw[start:end].decode("utf-8"))
+        start, limit = end, 74  # account for leading space on continuation lines
     return "\r\n ".join(parts)
 
 
@@ -205,7 +200,13 @@ def render_ics_for_token(
             ),
         )
         q = (
-            select(Item)
+            select(
+                Item.id,
+                Item.title,
+                Item.due_at,
+                Item.due_date_only,
+                func.substr(Item.body_md, 1, 2000).label("body_md"),
+            )
             .join(List, List.id == Item.list_id)
             .join(Section, Section.id == List.section_id)
             .outerjoin(Status, Status.id == Item.status_id)
@@ -223,7 +224,7 @@ def render_ics_for_token(
                 )
             )
         rows = list(
-            session.scalars(q.order_by(Item.due_at.asc(), Item.id.asc()).limit(MAX_FEED_ITEMS))
+            session.execute(q.order_by(Item.due_at.asc(), Item.id.asc()).limit(MAX_FEED_ITEMS))
         )
 
     dtstamp = _fmt_utc(now)

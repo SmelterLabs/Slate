@@ -33,19 +33,20 @@ def run_batch(body: batch.BatchIn, auth: ReadAuth, session: DbSession, request: 
     string param `$ref.field` uses an earlier op's result. `atomic` (default) commits all or
     nothing: on a failure the answer is that op's error status with `failed_op` (its index) and
     nothing is written. `atomic: false` runs each op on its own and reports each slot. Each op
-    needs its own scope (a read token can batch reads), and each mutating op consumes one write
-    rate-limit unit. An op that long-polls (`wait` above 0) is refused: a batch never waits."""
-    write_cost = batch.mutating_op_count(body.ops)
-    if write_cost > 0:
-        verdict = limiter.take(
-            auth.principal.token_id, auth.principal.account.id, "write", cost=write_cost
-        )
+    needs its own scope (a read token can batch reads) and takes one rate-limit unit, a read or a
+    write. An op that long-polls (`wait` above 0) is refused: a batch never waits."""
+    costs = batch.op_costs(body.ops)
+    costs["read"] -= 1  # the request itself was charged as one read
+    for kind, cost in costs.items():
+        if cost <= 0:
+            continue
+        verdict = limiter.take(auth.principal.token_id, auth.principal.account.id, kind, cost=cost)
         request.state.ratelimit = verdict
         if not verdict.allowed:
             raise HTTPException(
                 status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=f"rate limit: {verdict.limit} writes per minute for this token "
-                f"(batch needs {write_cost}); retry in {verdict.retry_after} s",
+                detail=f"rate limit: {verdict.limit} {kind}s per minute for this token "
+                f"(batch needs {cost}); retry in {verdict.retry_after} s",
                 headers={
                     "Retry-After": str(verdict.retry_after),
                     "X-RateLimit-Limit": str(verdict.limit),

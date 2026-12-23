@@ -36,6 +36,8 @@ batch would hold the write lock while it waited.
 from __future__ import annotations
 
 import re
+import time
+from contextlib import nullcontext
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -53,6 +55,15 @@ EXCLUDED = {
     ("slate_batch", "run"),
     ("slate_automation", "run"),
 }
+# Reading an uploaded file takes seconds: never under the write lock an atomic batch holds.
+READS_FILES = {
+    ("slate_doc", "upload"),
+    ("slate_doc", "restore_revision"),
+    ("slate_item", "promote_attachment"),
+}
+# An atomic batch that has held the write lock this long is given up and rolled back.
+ATOMIC_SECONDS = 20.0
+MAX_REFERENCE_CHARS = 1_000_000  # what one batch's `$ref`s may paste in, all together
 _REF = re.compile(r"^\$([a-z][a-z0-9_]{0,31})((?:\.[A-Za-z0-9_]+)*)$")
 
 
@@ -103,7 +114,28 @@ class BatchFailed(ServiceError):
         self.cause = cause
 
 
-def _resolve(value: Any, refs: dict[str, Any], session: Any) -> Any:
+class Refs(dict[str, Any]):
+    """The results later ops may name, and how much of them has been pasted in: a result that
+    is pasted twice into an op whose own result is pasted twice doubles at every step."""
+
+    pasted = 0
+
+    def paste(self, value: Any) -> Any:
+        self.pasted += _size(value)
+        if self.pasted > MAX_REFERENCE_CHARS:
+            raise Invalid("`$ref`s paste in too much; name the one field each op needs")
+        return value
+
+
+def _size(value: Any) -> int:
+    if isinstance(value, dict):
+        return sum(len(str(k)) + _size(v) for k, v in value.items()) + 1
+    if isinstance(value, list):
+        return sum(map(_size, value)) + 1
+    return len(value) if isinstance(value, str) else 1
+
+
+def _resolve(value: Any, refs: Refs, session: Any) -> Any:
     if isinstance(value, str):
         m = _REF.match(value)
         if not m:
@@ -124,7 +156,7 @@ def _resolve(value: Any, refs: dict[str, Any], session: Any) -> Any:
                 out = out[int(key)]
             else:
                 raise Invalid(f"`{value}`: the result of `{name}` has no `{key}`")
-        return _now(session, out)
+        return refs.paste(_now(session, out))
     if isinstance(value, dict):
         return {k: _resolve(v, refs, session) for k, v in value.items()}
     if isinstance(value, list):
@@ -188,8 +220,14 @@ def _finish(session: Any, results: list[dict[str, Any]]) -> list[dict[str, Any]]
     return _fill(results, built)
 
 
+def op_costs(ops: list[Op]) -> dict[str, int]:
+    """The rate-limit units a batch takes: one read or one write for each op."""
+    writes = mutating_op_count(ops)
+    return {"read": len(ops) - writes, "write": writes}
+
+
 def mutating_op_count(ops: list[Op]) -> int:
-    """How many ops in `ops` require write/admin scope (charged one write rate-limit unit each)."""
+    """How many ops in `ops` require write/admin scope."""
     from slate.mcp_tools import TOOLS, single_action
 
     count = 0
@@ -206,7 +244,7 @@ def mutating_op_count(ops: list[Op]) -> int:
 
 
 def _prepare(
-    session: Any, op: Op, refs: dict[str, Any], principal: Principal
+    session: Any, op: Op, refs: Refs, principal: Principal, locked: bool
 ) -> tuple[Any, BaseModel]:
     from slate.mcp_tools import TOOLS, ToolError, single_action
 
@@ -222,6 +260,11 @@ def _prepare(
         raise Invalid(f"unknown action '{action_name}' for {name}")
     if (name, action_name) in EXCLUDED or action.local is None:
         raise Invalid(f"{name} {action_name} cannot run inside a batch")
+    if locked and (name, action_name) in READS_FILES:
+        raise Invalid(
+            f"{name} {action_name} reads a file, which would hold up every other write; call it "
+            "on its own, or send the batch with atomic false"
+        )
     if not principal.has(action.scope):
         raise Forbidden(f"this token lacks the '{action.scope}' scope for {name} {action_name}")
     try:
@@ -257,11 +300,17 @@ def _waits(params: BaseModel) -> bool:
 
 
 def _run_one(
-    session: Any, principal: Principal, actor: Actor, op: Op, refs: dict, final: bool
+    session: Any,
+    principal: Principal,
+    actor: Actor,
+    op: Op,
+    refs: Refs,
+    final: bool,
+    locked: bool = False,
 ) -> Any:
     from slate.mcp_tools import Local, ToolError
 
-    action, params = _prepare(session, op, refs, principal)
+    action, params = _prepare(session, op, refs, principal, locked)
     # Only writes defer their views: a read answers with what it saw at its point.
     later = [] if final and action.scope != "read" else None
     try:
@@ -288,13 +337,18 @@ def run_batch(
     `views="final"` builds the tasks write ops answer with after the commit (see the module).
     """
     final = views == "final"
-    refs: dict[str, Any] = {}
+    refs = Refs()
     results: list[dict[str, Any]] = []
     if atomic:
-        with apply_change(session, actor):
+        # A batch that only reads changes nothing: it takes no lock and holds nobody up.
+        writes = mutating_op_count(ops) > 0
+        with apply_change(session, actor) if writes else nullcontext():
+            started = time.monotonic()
             for i, op in enumerate(ops):
                 try:
-                    result = _run_one(session, principal, actor, op, refs, final)
+                    if writes and time.monotonic() - started > ATOMIC_SECONDS:
+                        raise Invalid("the batch is taking too long; send it in smaller parts")
+                    result = _run_one(session, principal, actor, op, refs, final, writes)
                 except ServiceError as exc:
                     raise BatchFailed(i, exc) from exc
                 results.append({"ok": True, "result": result})

@@ -549,7 +549,7 @@ Revert the reversible item changes of an agent run or session newest-to-oldest i
 
 Scope: `read`
 
-The audit log with the same filters, as CSV (newest first, up to 50,000 rows).
+The audit log with the same filters, as CSV (newest first, up to 50,000 rows or 50 million characters).
 
 - Query: `actor`, `actor_kind`, `source`, `type`, `item_id`, `list_id`, `section_id`, `since`, `until`, `q`
 - Returns: `200`
@@ -753,7 +753,7 @@ The only way to create several subtasks at once.
 
 Scope: `read` · ETag · MCP: `slate_item history`
 
-The item's full history, oldest first.
+The item's history, oldest first: the newest 1,000 events, fewer when they hold very long texts.
 
 - Returns: `200` [list of slate__api__schemas__EventOut](#slate__api__schemas__eventout)
 
@@ -761,7 +761,7 @@ The item's full history, oldest first.
 
 Scope: `read` · ETag · MCP: `slate_item versions`
 
-Every body version, oldest first.
+Body versions, oldest first: the newest 1,000, fewer when they are very long.
 
 - Returns: `200` [list of slate__api__schemas__VersionOut](#slate__api__schemas__versionout)
 
@@ -1464,7 +1464,7 @@ Request latency per route (time to first byte, last 1,000 requests of each route
 
 Scope: `read` · MCP: `slate_batch run`
 
-Up to 100 operations in one round trip. Each op is an MCP call: `{tool, action, params, ref?}` (tool `item`, `comment`, `list`...; see docs/agents/reference/mcp.md); a string param `$ref.field` uses an earlier op's result. `atomic` (default) commits all or nothing: on a failure the answer is that op's error status with `failed_op` (its index) and nothing is written. `atomic: false` runs each op on its own and reports each slot. Each op needs its own scope (a read token can batch reads), and each mutating op consumes one write rate-limit unit. An op that long-polls (`wait` above 0) is refused: a batch never waits.
+Up to 100 operations in one round trip. Each op is an MCP call: `{tool, action, params, ref?}` (tool `item`, `comment`, `list`...; see docs/agents/reference/mcp.md); a string param `$ref.field` uses an earlier op's result. `atomic` (default) commits all or nothing: on a failure the answer is that op's error status with `failed_op` (its index) and nothing is written. `atomic: false` runs each op on its own and reports each slot. Each op needs its own scope (a read token can batch reads) and takes one rate-limit unit, a read or a write. An op that long-polls (`wait` above 0) is refused: a batch never waits.
 
 - Body: `BatchIn`: `ops`\*, `atomic`, `views`
 - Returns: `200` [BatchOut](#batchout)
@@ -1985,7 +1985,7 @@ Copy a page (and its subpages) next to the original.
 
 Scope: `read` · ETag · MCP: `slate_doc versions`
 
-Page history, newest first, without bodies (one version per sitting of edits).
+Page history, newest first, without bodies (one version per sitting of edits; the newest 1,000).
 
 - Returns: `200` [list of slate__api__docs__VersionOut](#slate__api__docs__versionout)
 
@@ -2351,7 +2351,7 @@ Revoke the signed-in account's read-only ICS calendar feed URL.
 
 Scope: `none`
 
-Read-only RFC 5545 `.ics` calendar feed for the account owning `token`.
+Read-only RFC 5545 `.ics` calendar feed for the account owning `token`. A calendar asks a few times an hour; past ten times a minute the answer is 429.
 
 - Query: `scope`
 - Returns: `200`

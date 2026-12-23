@@ -26,13 +26,13 @@ import json
 import logging
 import re
 import time
-from collections import Counter
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass, replace
 from typing import Annotated, Any, Literal
 from weakref import WeakKeyDictionary
 
+import anyio
 from fastapi import (
     APIRouter,
     Depends,
@@ -48,16 +48,17 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 from sse_starlette import EventSourceResponse, ServerSentEvent
-from starlette.concurrency import run_in_threadpool
 
 from slate import db
 from slate.api.auth import DbSession, ReadAuth, WriteAuth, unauthorized
 from slate.api.schemas import ItemOut
+from slate.db import page_within
 from slate.models import Account, AccountKind, Event, Token, utcnow
 from slate.presence import presence
+from slate.ratelimit import Slots
 from slate.service import access, accounts, items, revert
 from slate.service.bus import bus
-from slate.service.core import event_payload
+from slate.service.core import EVENT_SIZE, event_payload
 
 router = APIRouter(tags=["events"])
 
@@ -113,10 +114,10 @@ def resolve_actor(session: Session, actor: str | None) -> str | None:
 
 def read_events(
     session: Session, since: str | None, filters: Filters, limit: int, *, tail: bool = False
-) -> list[dict[str, Any]]:
-    """Events after `since`, oldest first; `tail` takes the newest `limit` instead of the
-    oldest (still returned oldest first)."""
-    q = select(Event).order_by(Event.id.desc() if tail else Event.id).limit(limit)
+) -> tuple[list[dict[str, Any]], bool]:
+    """`(events after since, oldest first, whether there are more)`; `tail` takes the newest
+    `limit` instead of the oldest (still returned oldest first)."""
+    q = select(Event)
     if since is not None:
         q = q.where(Event.id > since)
     if filters.actor_kind is not None:
@@ -131,8 +132,9 @@ def read_events(
         q = q.where(Event.item_id == filters.item_id)
     if filters.actor_id is not None:
         q = q.where(Event.actor_id == filters.actor_id)
-    rows = [event_payload(ev) for ev in session.scalars(q)]
-    return rows[::-1] if tail else rows
+    found, more = page_within(session, q, Event.id, EVENT_SIZE, limit, newest=tail)
+    rows = [event_payload(ev) for ev in found]
+    return (rows[::-1] if tail else rows), more
 
 
 # --- polling -------------------------------------------------------------------------------
@@ -162,15 +164,11 @@ def poll(
     session: Session, since: str | None, filters: Filters, limit: int, *, tail: bool = False
 ) -> dict[str, Any]:
     """One page of `/events` (REST and MCP `slate_events`)."""
-    if tail:
-        page = read_events(session, since, filters, limit, tail=True)
-        return {"events": page, "next_since": page[-1]["id"] if page else since, "has_more": False}
-    rows = read_events(session, since, filters, limit + 1)
-    page = rows[:limit]
+    page, more = read_events(session, since, filters, limit, tail=tail)
     return {
         "events": page,
         "next_since": page[-1]["id"] if page else since,
-        "has_more": len(rows) > limit,
+        "has_more": more and not tail,
     }
 
 
@@ -223,10 +221,11 @@ def stream_auth(
         Query(description="For EventSource, which cannot set headers. Prefer the header."),
     ] = None,
     authorization: Annotated[str | None, Header()] = None,
-) -> access.EventGate:
-    """Read access from a bearer header, legacy query token, or HttpOnly browser session.
+) -> Iterator[access.EventGate]:
+    """Read access from a bearer header, legacy query token, or HttpOnly browser session, and
+    one of the account's live streams (`open_streams`), held until the response has ended.
 
-    Runs before response start so failures are plain 401/403. Uses a short session rather
+    Runs before response start so failures are plain 401/403/429. Uses a short session rather
     than keeping a request-scoped database session open for the life of the stream.
     """
     scheme, _, header_token = (authorization or "").partition(" ")
@@ -249,23 +248,26 @@ def stream_auth(
             raise unauthorized("invalid or revoked token")
         if not principal.has("read"):
             raise HTTPException(status.HTTP_403_FORBIDDEN, detail="token lacks 'read' scope")
+        owner_id = principal.account.owner_account_id or principal.account.id
         gate = access.EventGate(principal.account.id, principal.token_id)
         mark = _reach_mark()  # before computing: a change meanwhile reloads next time
         gate.load(session)
     _fresh(gate, mark)
-    if _open_streams[principal.token_id] >= MAX_STREAMS_PER_TOKEN:
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"this token already has {MAX_STREAMS_PER_TOKEN} live streams open; "
-            "close one first",
-        )
-    return gate
+    with open_streams.hold(owner_id):
+        yield gate
 
 
-# A token holds at most this many live streams (`/events/stream` and `/checkin/stream`) in
-# this process: each one is a task, a bus queue and a recheck per event.
-MAX_STREAMS_PER_TOKEN = 10
-_open_streams: Counter[str] = Counter()
+# Live streams (`/events/stream` and `/checkin/stream`) open in this process, a person's and
+# their personal agents' together: each one is a task, a bus queue and a recheck per event.
+open_streams = Slots("live streams open", each=30, total=500)
+# Their reads run beside the ordinary requests, never in the threads those need.
+_READERS = anyio.CapacityLimiter(8)
+
+
+async def stream_read[T](fn: Callable[..., T], *args: Any) -> T:
+    return await anyio.to_thread.run_sync(fn, *args, limiter=_READERS)
+
+
 # Live delivery rechecks the token and the account on every event, but recomputes the
 # caller's whole reach only when something that may change it has happened since the last
 # computation (any event outside `CONTENT_FAMILIES`, anywhere in Slate, whether this stream
@@ -319,14 +321,16 @@ def _lapsed(session: Session, gate: access.EventGate) -> bool:
     )
 
 
-def _read_page(since: str, filters: Filters, gate: access.EventGate | None = None) -> list[dict]:
+def _read_page(
+    since: str, filters: Filters, gate: access.EventGate | None = None
+) -> tuple[list[dict], bool]:
     with db.SessionLocal() as session:
         if gate is not None:
             mark = _reach_mark()
             gate.load(session)
             _fresh(gate, mark)
             if gate.denied:
-                return []
+                return [], False
             # Always bound, unrestricted callers too: an unbound replay skipped the personal-
             # event filter and the webhook-address mask that `GET /events` applies.
             access.attach(session, gate.reader)
@@ -384,16 +388,12 @@ def _read_live_batch(
     Returns `(projected_payloads, next_cursor, has_more, cut_off)`.
     """
     with db.SessionLocal() as session:
-        rows = list(
-            session.scalars(
-                select(Event).where(Event.id > since).order_by(Event.id).limit(REPLAY_PAGE)
-            )
-        )
+        newer = select(Event).where(Event.id > since)
+        rows, has_more = page_within(session, newer, Event.id, EVENT_SIZE, REPLAY_PAGE)
         if not rows:
             return [], since, False, False
         raw_payloads = [event_payload(ev) for ev in rows]
         next_cursor = rows[-1].id
-        has_more = len(rows) >= REPLAY_PAGE
         if gate is None:
             return raw_payloads, next_cursor, has_more, False
         out: list[dict[str, Any]] = []
@@ -424,10 +424,10 @@ async def _replay(
     since: str, filters: Filters, gate: access.EventGate | None = None
 ) -> AsyncIterator[dict[str, Any]]:
     while True:
-        page = await run_in_threadpool(_read_page, since, filters, gate)
+        page, more = await stream_read(_read_page, since, filters, gate)
         for payload in page:
             yield payload
-        if len(page) < REPLAY_PAGE:
+        if not more or not page:
             return
         since = page[-1]["id"]
 
@@ -449,20 +449,9 @@ async def _stream(
 
 @asynccontextmanager
 async def streaming(gate: access.EventGate | None) -> AsyncIterator[None]:
-    """Count an open stream in the caller's presence (the Agents page's live streams) and
-    against its token's `MAX_STREAMS_PER_TOKEN`."""
-    account_id = gate.account_id if gate is not None else None
-    token_id = gate.token_id if gate is not None else None
-    if token_id:
-        _open_streams[token_id] += 1
-    try:
-        with presence.streaming(account_id) if account_id else nullcontext():
-            yield
-    finally:
-        if token_id:
-            _open_streams[token_id] -= 1
-            if _open_streams[token_id] <= 0:
-                del _open_streams[token_id]
+    """Count an open stream in the caller's presence (the Agents page's live streams)."""
+    with presence.streaming(gate.account_id) if gate is not None else nullcontext():
+        yield
 
 
 @dataclass(frozen=True)
@@ -500,12 +489,12 @@ async def payloads(
     gate and filters, and never move the cursor."""
     async with bus.subscribe(live=live) as sub:
         if since is None:
-            cursor, generation, _, lapsed = await run_in_threadpool(_db_state, None, gate)
+            cursor, generation, _, lapsed = await stream_read(_db_state, None, gate)
             if lapsed:
                 return
             yield Ready(cursor=cursor, generation=generation, reset=False)
         else:
-            newest, generation, valid, lapsed = await run_in_threadpool(_db_state, since, gate)
+            newest, generation, valid, lapsed = await stream_read(_db_state, since, gate)
             if lapsed:
                 return
             if expected_generation and expected_generation != generation:
@@ -531,7 +520,7 @@ async def payloads(
                 first = None
 
             if first is None:
-                newest, current_gen, valid, lapsed = await run_in_threadpool(
+                newest, current_gen, valid, lapsed = await stream_read(
                     _db_state, cursor if cursor else None, gate
                 )
                 if lapsed:
@@ -544,7 +533,7 @@ async def payloads(
                 if current_gen and not generation:
                     generation = current_gen
                 while newest > cursor:
-                    batch, cursor, has_more, cut_off = await run_in_threadpool(
+                    batch, cursor, has_more, cut_off = await stream_read(
                         _read_live_batch, cursor, gate
                     )
                     if cut_off:
@@ -570,7 +559,7 @@ async def payloads(
             if check_durable:
                 saw_any = False
                 while True:
-                    batch, next_cursor, has_more, cut_off = await run_in_threadpool(
+                    batch, next_cursor, has_more, cut_off = await stream_read(
                         _read_live_batch, cursor, gate
                     )
                     if cut_off:
@@ -584,7 +573,7 @@ async def payloads(
                     if not has_more:
                         break
                 if not saw_any:
-                    newest, current_gen, valid, lapsed = await run_in_threadpool(
+                    newest, current_gen, valid, lapsed = await stream_read(
                         _db_state, cursor if cursor else None, gate
                     )
                     if lapsed:
@@ -595,13 +584,13 @@ async def payloads(
                         yield Ready(cursor=cursor, generation=generation, reset=True)
                         continue
                 elif not generation:
-                    _, current_gen, _, _ = await run_in_threadpool(_db_state, None, None)
+                    _, current_gen, _, _ = await stream_read(_db_state, None, None)
                     if current_gen:
                         generation = current_gen
 
             for m in transient:
                 if gate is not None:
-                    projected = await run_in_threadpool(_gate_check, gate, m)
+                    projected = await stream_read(_gate_check, gate, m)
                     if gate.denied or gate.narrowed:
                         return
                     if projected is None:
@@ -697,7 +686,7 @@ async def stream_events(
     as `: ready` and `: heartbeat` SSE comments so older event-only clients see only event data.
     One token holds at most 10 open streams (429 beyond that).
     """
-    actor_id = await run_in_threadpool(_actor_id, actor) if actor else None
+    actor_id = await stream_read(_actor_id, actor) if actor else None
     headers = (
         {
             "Deprecation": "true",
@@ -722,24 +711,26 @@ async def stream_events(
 
 # --- access-log redaction ------------------------------------------------------------------
 
-_TOKEN_IN_QUERY = re.compile(r"(?<=[?&]token=)[^&\s\"]*")
+# A stream's `?token=`, and a calendar feed's address, whose last part is its only credential.
+_TOKEN_IN_URL = re.compile(r"((?<=[?&]token=)|(?<=/feeds/ics/))[^&?\s\"]*")
 
 
-class RedactTokenQuery(logging.Filter):
-    """Blanks `token=` query values in uvicorn access-log lines (args: addr, method, path...)."""
+class RedactTokens(logging.Filter):
+    """Blanks the credentials an address may carry in uvicorn's access-log lines (whose args are
+    the client, the method, the path...)."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.args, tuple):
             record.args = tuple(
-                _TOKEN_IN_QUERY.sub("REDACTED", a) if isinstance(a, str) else a for a in record.args
+                _TOKEN_IN_URL.sub("REDACTED", a) if isinstance(a, str) else a for a in record.args
             )
         elif isinstance(record.msg, str):
-            record.msg = _TOKEN_IN_QUERY.sub("REDACTED", record.msg)
+            record.msg = _TOKEN_IN_URL.sub("REDACTED", record.msg)
         return True
 
 
 def install(app: FastAPI) -> None:
     app.include_router(router, prefix="/api/v1")
     access = logging.getLogger("uvicorn.access")
-    if not any(isinstance(f, RedactTokenQuery) for f in access.filters):
-        access.addFilter(RedactTokenQuery())
+    if not any(isinstance(f, RedactTokens) for f in access.filters):
+        access.addFilter(RedactTokens())

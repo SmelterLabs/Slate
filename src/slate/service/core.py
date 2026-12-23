@@ -19,6 +19,9 @@ Enforcement (AGENTS.md rule 3), hooked onto every SQLAlchemy `Session` by `slate
   inside the block was not passed through `create`/`set`/`delete`/`record(covers=...)`.
 - `do_orm_execute` raises `WriteOutsideChange` for bulk INSERT/UPDATE/DELETE outside a block.
 - Events can never be modified or deleted (also enforced by database triggers).
+- A change past `MAX_CHANGE_EVENTS` or `MAX_CHANGE_CHARS` is refused and rolled back: it holds
+  the write lock, so every other write waits for it. What an account writes in a day is
+  counted too (`attachments.check_written`). The scheduler's own changes are not limited.
 - `agent_rules.check()` runs before each create/set/delete/record (not `derive`): the
   workspace's agent deny-list refuses an agent actor whatever its token.
 
@@ -41,7 +44,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import event, inspect
+from sqlalchemy import event, func, inspect
 from sqlalchemy.orm import ORMExecuteState, Session, object_session
 
 from slate.connection_models import AgentConnection
@@ -70,9 +73,12 @@ from slate.models import (
 )
 from slate.service import access, agent_rules
 from slate.service.bus import bus
+from slate.service.errors import Invalid
 from slate.service.item_cache import cache as item_views
 
 _SCOPE_KEY = "slate.change"
+MAX_CHANGE_EVENTS = 20_000
+MAX_CHANGE_CHARS = 60_000_000  # text and JSON in the rows one change writes, history included
 log = logging.getLogger(__name__)
 write_lock = threading.RLock()
 # (waited, held) seconds of the last LOCK_SAMPLES outermost changes: write contention, for /stats.
@@ -161,6 +167,12 @@ def snapshot(obj: Any) -> dict[str, Any]:
     }
 
 
+# What an event weighs in a page of history (`db.page_within`): the values it recorded.
+EVENT_SIZE = func.coalesce(func.length(Event.before_json), 0) + func.coalesce(
+    func.length(Event.after_json), 0
+)
+
+
 def event_payload(ev: Event) -> dict[str, Any]:
     """The shape published on the bus (and on SSE)."""
     session = object_session(ev)
@@ -196,6 +208,7 @@ class Change:
     events: list[Event] = field(default_factory=list)
     _covered: set[int] = field(default_factory=set)
     _bulk: bool = False
+    chars: int = 0  # of text and JSON written so far (`_weigh`)
     # Set when something ends the transaction under the open block (see ChangeRolledBack).
     _ended: str | None = None
     _closing: bool = False
@@ -248,6 +261,8 @@ class Change:
         )
         self.session.add(ev)
         self.events.append(ev)
+        if len(self.events) > MAX_CHANGE_EVENTS and self.actor.source != Source.system:
+            raise Invalid("this changes too much at once; do it in smaller parts")
         return ev
 
     def derive(
@@ -387,6 +402,10 @@ def apply_change(session: Session, actor: Actor) -> Iterator[Change]:
                     session.flush()
             if change._bulk and not change.events:
                 raise WriteWithoutEvent("bulk write inside apply_change() recorded no event")
+            if actor.source != Source.system:
+                from slate.service import attachments  # attachments imports this module
+
+                attachments.check_written(session, actor.account_id, change)
             change._closing = True
             session.commit()
         except BaseException:
@@ -478,8 +497,33 @@ def _is_bookkeeping(obj: Any) -> bool:
     return bool(changed) and all((type(obj), key) in BOOKKEEPING for key in changed)
 
 
+def _chars(value: Any) -> int:
+    """Characters of text in a column's value, JSON included."""
+    if isinstance(value, str):
+        return len(value)
+    if isinstance(value, dict):
+        return sum(len(k) + _chars(v) for k, v in value.items())
+    if isinstance(value, list):
+        return sum(_chars(v) for v in value) + len(value)
+    return 0
+
+
+def _weigh(session: Session) -> None:
+    """Count the text this flush writes, and refuse a change that has grown past the limit."""
+    change: Change | None = session.info.get(_SCOPE_KEY)
+    if change is None or change.actor.source == Source.system:
+        return
+    for obj in session.new:
+        change.chars += sum(_chars(v) for v in vars(obj).values())
+    for obj in session.dirty:
+        change.chars += sum(_chars(getattr(obj, key)) for key in _changed_attrs(obj))
+    if change.chars > MAX_CHANGE_CHARS:
+        raise Invalid("this writes too much text at once; do it in smaller parts")
+
+
 def guard_flush(session: Session, _flush_context: Any, _instances: Any) -> None:
     _check_flush(session)
+    _weigh(session)
     session.info[_FLUSH_KEY] = True  # checked object by object; guard_cursor lets it by
 
 

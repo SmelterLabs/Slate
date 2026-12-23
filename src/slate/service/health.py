@@ -545,7 +545,11 @@ def _checks(r: dict[str, Any], uptime: float) -> list[dict[str, Any]]:
         if e["key"] != "scheduler":  # the scheduler line above already covers it
             out.append(_check(f"engine:{e['key']}", e["label"], e["status"], e["detail"]))
     tokens = r["agents"]["tokens"]
-    server = sum(t["server_errors"] for t in tokens)
+    failing = [t for t in tokens if t["server_errors"]]
+    server = sum(t["server_errors"] for t in failing)
+    # One caller can send something that breaks; several cannot all be to blame, so only that
+    # turns the public verdict.
+    spread = len({t["account_id"] for t in failing}) > 1
     noisy = [
         t
         for t in tokens
@@ -554,7 +558,10 @@ def _checks(r: dict[str, Any], uptime: float) -> list[dict[str, Any]]:
     if server:
         out.append(
             _check(
-                "agents:errors", "Agent errors", "fail", f"{server} server errors in the last hour"
+                "agents:errors",
+                "Agent errors",
+                "fail" if spread else "warn",
+                f"{server} server errors in the last hour",
             )
         )
     elif noisy:

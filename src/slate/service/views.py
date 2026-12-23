@@ -6,9 +6,11 @@ stores it, and emits `view.*` events so every connected board updates live.
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Any, Literal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from slate.models import Role, ScopeKind, View, utcnow
@@ -17,6 +19,12 @@ from slate.service.core import Actor, apply_change
 from slate.service.errors import Forbidden, Invalid, NotFound
 
 MAX_FILTER_DEPTH = 3
+# Every board load fetches every view its reader can see, settings and all.
+MAX_CONFIG_CHARS = 32_000
+MAX_VIEWS_PER_ACCOUNT = 200
+MAX_VALUE_CHARS = 500  # one value a filter rule compares with
+MAX_RELATIVE_DAYS = 36_500
+_RELATIVE_DAY = re.compile(r"^[+-]\d+$", re.ASCII)
 
 FILTER_FIELDS = {
     "status": {"is", "is_not"},
@@ -194,6 +202,8 @@ def validate_config(config: Any, *, scope_kind: str) -> dict[str, Any]:
     if unknown:
         raise Invalid(f"unknown config key(s): {', '.join(sorted(unknown))}")
 
+    if len(json.dumps(config, default=str)) > MAX_CONFIG_CHARS:
+        raise Invalid(f"a view's settings are at most {MAX_CONFIG_CHARS} characters")
     layout = config.get("layout", "board")
     if layout in REMOVED_LAYOUTS:
         raise Invalid(f"the {layout} layout is no longer available; use 'board', 'list' or 'table'")
@@ -250,6 +260,19 @@ def validate_config(config: Any, *, scope_kind: str) -> dict[str, Any]:
     }
 
 
+def _check_value(value: Any) -> None:
+    """A rule compares with a word, a number, a yes/no, or a short list of them. Anything else
+    has no meaning on the board, and one stored in a shared view breaks it for every reader."""
+    for v in value if isinstance(value, list) else [value]:
+        if v is not None and not isinstance(v, str | int | float | bool):
+            raise Invalid("a filter value is text, a number, true/false, or a list of those")
+        if isinstance(v, str) and len(v) > MAX_VALUE_CHARS:
+            raise Invalid(f"a filter value is at most {MAX_VALUE_CHARS} characters")
+        days = int(v) if isinstance(v, str) and _RELATIVE_DAY.match(v) else v
+        if isinstance(days, int | float) and not abs(days) <= MAX_RELATIVE_DAYS:
+            raise Invalid(f"a relative date is at most {MAX_RELATIVE_DAYS} days away")
+
+
 def _check_filter(node: Any, *, depth: int) -> None:
     if depth > MAX_FILTER_DEPTH:
         raise Invalid(f"filter nesting deeper than {MAX_FILTER_DEPTH} levels")
@@ -270,6 +293,7 @@ def _check_filter(node: Any, *, depth: int) -> None:
             raise Invalid(f"unknown filter field {rule.get('field')!r}")
         if rule.get("cmp") not in allowed:
             raise Invalid(f"filter {rule['field']} does not support cmp {rule.get('cmp')!r}")
+        _check_value(rule.get("value"))
 
 
 def _read_config(config: Any) -> Any:
@@ -403,6 +427,12 @@ def create_view(
     if position is None:
         position = len(
             list_views(session, scope_kind=kind.value, scope_id=scope_id, include_archived=True)
+        )
+    own = select(func.count()).select_from(View).where(View.owner_id == actor.account_id)
+    if session.scalar(own.where(View.archived_at.is_(None))) >= MAX_VIEWS_PER_ACCOUNT:
+        raise Invalid(
+            f"you have {MAX_VIEWS_PER_ACCOUNT} saved views, the most one account keeps; "
+            "archive one first"
         )
     with apply_change(session, actor) as cx:
         view = cx.create(

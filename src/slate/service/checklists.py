@@ -18,6 +18,9 @@ from slate.service.core import Actor, apply_change
 from slate.service.errors import Invalid, NotFound
 from slate.service.items import get_item, resolve_account
 
+MAX_CHECKLISTS = 50  # on one task
+MAX_ENTRIES = 500  # on one task, over all its checklists
+
 
 def _name(value: str | None, what: str = "name", limit: int = 200) -> str:
     name = (value or "").strip()
@@ -91,6 +94,16 @@ def _next_position(session: Session, model: Any, column: Any, value: str) -> int
     return 0 if top is None else top + 1
 
 
+def _room(
+    session: Session, item_id: str, model: Any, most: int, what: str, adding: int = 1
+) -> None:
+    """Refuse to take a task past what one card can hold: every entry is a row and an event,
+    copied to each card a repeating rule or a template makes from it."""
+    have = session.scalar(select(func.count()).select_from(model).where(model.item_id == item_id))
+    if have + adding > most:
+        raise Invalid(f"a task holds at most {most} {what}; this one has {have}")
+
+
 def create_checklist(
     session: Session,
     actor: Actor,
@@ -103,6 +116,8 @@ def create_checklist(
     item = get_item(session, item_id)
     name = _name(name)
     titles = [_name(t, "entry", 500) for t in items]
+    _room(session, item.id, Checklist, MAX_CHECKLISTS, "checklists")
+    _room(session, item.id, ChecklistItem, MAX_ENTRIES, "checklist entries", len(titles))
     with apply_change(session, actor) as cx:
         cl = cx.create(
             Checklist(
@@ -164,6 +179,7 @@ def add_entry(
 ) -> ChecklistItem:
     cl = get_checklist(session, checklist_id)
     title = _name(title, "entry", 500)
+    _room(session, cl.item_id, ChecklistItem, MAX_ENTRIES, "checklist entries")
     assignee_id = resolve_account(session, assignee).id if assignee else None
     if position is None:
         position = _next_position(session, ChecklistItem, ChecklistItem.checklist_id, cl.id)

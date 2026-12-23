@@ -92,6 +92,7 @@ _STATUS = {
     errors.Invalid: 422,
     errors.Forbidden: 403,
     errors.Gone: 410,
+    errors.Busy: 429,
     errors.Unavailable: 503,
 }
 

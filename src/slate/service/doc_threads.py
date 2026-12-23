@@ -39,7 +39,7 @@ from sqlalchemy.orm import Session
 from slate.ids import new_id
 from slate.models import Doc, DocComment, DocFile, Event, utcnow
 from slate.service import access, doc_files, doc_pages, guests
-from slate.service.comments import authors_of, mentions_in
+from slate.service.comments import authors_of, check_share, mentions_in, mentions_of
 from slate.service.core import Actor, Change, apply_change, event_payload, snapshot
 from slate.service.errors import Forbidden, Invalid, NotFound
 from slate.service.items import resolve_account
@@ -106,8 +106,9 @@ def views(session: Session, doc: Doc, comments: Sequence[DocComment]) -> list[di
     they were written on is no longer the doc's current one)."""
     authors = authors_of(session, [c.author_id for c in comments])
     now = current_revision(session, doc)
+    mentions = mentions_of(session, [c.body_md for c in comments])
     out = []
-    for c in comments:
+    for c, named in zip(comments, mentions, strict=True):
         handle, kind = authors.get(c.author_id, (None, None))
         out.append(
             {
@@ -116,7 +117,7 @@ def views(session: Session, doc: Doc, comments: Sequence[DocComment]) -> list[di
                 "edited_at": c.edited_at,
                 "accepted_at": c.accepted_at,
                 "resolved_at": c.resolved_at,
-                "mentions": mentions_in(session, c.body_md),
+                "mentions": named,
                 "author_handle": handle,
                 "author_kind": kind,
                 "outdated": (
@@ -351,6 +352,7 @@ def add_comment(
             raise Invalid("suggestion is too long")
     target = resolve_account(session, assignee) if assignee else None
     guests.refuse(session, actor.account_id, target)
+    check_share(session, DocComment, DocComment.doc_id == doc.id, actor.account_id, len(body))
     mentions = guests.reachable_handles(session, actor.account_id, mentions_in(session, body))
     asked = None
     if target is not None and target.handle not in mentions:
@@ -583,6 +585,20 @@ NOT_INDEXED = (
 )
 
 
+MAX_CHANGED_CELLS = 5_000  # listed in one compare; past that a reader wants the file
+
+
+def _by_name(tables: list[Any]) -> dict[str, list[list[str]]]:
+    """A revision's sheets by name. A file may name two sheets alike; each keeps its own entry."""
+    out: dict[str, list[list[str]]] = {}
+    for name, rows in tables:
+        label, n = str(name), 2
+        while label in out:
+            label, n = f"{name} ({n})", n + 1
+        out[label] = rows
+    return out
+
+
 def _table_diff(name: str, before: list[list[str]], after: list[list[str]]) -> dict[str, Any]:
     """Rows aligned by index (a spreadsheet re-saved keeps its shape); changed cells, rows only
     in one side. Good enough for a quote that changed a price; not a merge algorithm."""
@@ -642,20 +658,22 @@ def compare(
             if rev.tables_json is None:
                 out["message"] = NOT_INDEXED.format(no=rev.revision_no)
                 return access.scrub(session, out)
-        before = [(str(n), r) for n, r in old.tables_json]
-        after = [(str(n), r) for n, r in new.tables_json]
-        names = [n for n, _ in after] + [n for n, _ in before if n not in {x for x, _ in after}]
-        b_by = dict(before)
-        a_by = dict(after)
-        sheets = []
-        for name in names:
-            sheets.append(_table_diff(name, b_by.get(name, []), a_by.get(name, [])))
-        if len(before) == 1 and len(after) == 1 and before[0][0] != after[0][0]:
-            # A CSV renamed between uploads is still one table.
-            sheets = [_table_diff(after[0][0], before[0][1], after[0][1])]
+        before, after = _by_name(old.tables_json), _by_name(new.tables_json)
+        if len(before) == 1 and len(after) == 1:
+            before = dict(zip(after, before.values(), strict=True))  # a renamed CSV is one table
+        sheets = [
+            _table_diff(name, before.get(name, []), after.get(name, []))
+            for name in dict.fromkeys([*after, *before])
+        ]
         out.update(kind="table", sheets=sheets)
         out["added"] = sum(len(s["changed"]) + len(s["added_rows"]) for s in sheets)
         out["removed"] = sum(len(s["removed_rows"]) for s in sheets)
+        left = MAX_CHANGED_CELLS
+        for s in sheets:
+            if len(s["changed"]) > left:
+                out["message"] = f"Only the first {MAX_CHANGED_CELLS:,} changed cells are marked."
+            s["changed"] = s["changed"][:left]
+            left -= len(s["changed"])
         return access.scrub(session, out)
     if kind_old != "none" and kind_new != "none":
         for rev in (old, new):

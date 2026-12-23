@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import difflib
 import re
+import time
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import and_, delete, func, or_, select
-from sqlalchemy.orm import Session, load_only, undefer
+from sqlalchemy.orm import Session, defer, load_only, undefer
 
 from slate.db import contains, contains_all, fts_match, fts_query, text_matches_all
 from slate.ids import new_id
@@ -31,6 +32,7 @@ from slate.models import (
     utcnow,
 )
 from slate.service import access, doc_files, guests
+from slate.service import attachments as attachments_svc
 from slate.service import lists as lists_svc
 from slate.service import tags as tags_svc
 from slate.service.comments import mentions_in
@@ -40,6 +42,11 @@ from slate.service.lists import get_list
 from slate.service.sections import get_section
 
 MAX_BODY = 500_000
+MAX_EMBEDS = 1_000  # tasks, and as many pages, one page links to
+MAX_VERSIONS_LISTED = 1_000
+# One duplicate copies at most this much: all of it is written in one change.
+MAX_COPIED_DOCS = 500
+MAX_COPIED_BYTES = 200 * 1024 * 1024
 FOLD_MINUTES = 10
 EMBED_RE = re.compile(r"\[\[(task|doc):([0-9A-Za-z]{12})\]\]")
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
@@ -124,13 +131,13 @@ def _body(value: Any) -> str:
 
 
 def embeds_in(body: str) -> dict[str, list[str]]:
-    tasks: list[str] = []
-    docs: list[str] = []
+    """The tasks and pages a body embeds or links, first-named first (at most MAX_EMBEDS of
+    each: every one is looked up whenever the page is read)."""
+    found: dict[str, dict[str, None]] = {"task": {}, "doc": {}}
     for kind, ref in EMBED_RE.findall(body):
-        bucket = tasks if kind == "task" else docs
-        if ref not in bucket:
-            bucket.append(ref)
-    return {"tasks": tasks, "docs": docs}
+        if len(found[kind]) < MAX_EMBEDS:
+            found[kind][ref] = None
+    return {"tasks": list(found["task"]), "docs": list(found["doc"])}
 
 
 def outline(body: str) -> list[dict[str, Any]]:
@@ -182,15 +189,18 @@ def body_ref(body: str, version_no: int) -> dict[str, int]:
     return {"version_no": version_no, "chars": len(body)}
 
 
-def versions_of(session: Session, doc_id: str) -> list[DocVersion]:
+def versions_of(session: Session, doc_id: str) -> list[dict[str, Any]]:
+    """Page history without bodies, newest first, at most MAX_VERSIONS_LISTED (an older one is
+    still read by its number)."""
     get_doc(session, doc_id)
-    return list(
-        session.scalars(
-            select(DocVersion)
-            .where(DocVersion.doc_id == doc_id)
-            .order_by(DocVersion.version_no.desc())
-        )
+    rows = session.execute(
+        select(DocVersion, func.length(DocVersion.body_md))
+        .options(defer(DocVersion.body_md))
+        .where(DocVersion.doc_id == doc_id)
+        .order_by(DocVersion.version_no.desc())
+        .limit(MAX_VERSIONS_LISTED)
     )
+    return [_version_row(v, chars) for v, chars in rows]
 
 
 def get_version(session: Session, doc_id: str, version_no: int) -> DocVersion:
@@ -203,8 +213,12 @@ def get_version(session: Session, doc_id: str, version_no: int) -> DocVersion:
     return v
 
 
-def version_out(v: DocVersion, *, body: bool = True) -> dict[str, Any]:
-    out = {
+def version_out(v: DocVersion) -> dict[str, Any]:
+    return {**_version_row(v, len(v.body_md)), "body_md": v.body_md}
+
+
+def _version_row(v: DocVersion, chars: int) -> dict[str, Any]:
+    return {
         "id": v.id,
         "doc_id": v.doc_id,
         "version_no": v.version_no,
@@ -213,11 +227,8 @@ def version_out(v: DocVersion, *, body: bool = True) -> dict[str, Any]:
         "created_at": v.created_at,
         "updated_at": v.updated_at,
         "note": v.note,
-        "chars": len(v.body_md),
+        "chars": chars,
     }
-    if body:
-        out["body_md"] = v.body_md
-    return out
 
 
 def diff(
@@ -246,14 +257,40 @@ def diff(
 
 
 MAX_DIFF_LINES = 3000  # per side; difflib's cost grows much faster than the line count
+DIFF_SECONDS = 1.0
+
+
+class _Matcher(difflib.SequenceMatcher):
+    """Gives up after DIFF_SECONDS. difflib scans the lines again after each match it finds, so
+    text laid out for it costs minutes at any line count worth comparing."""
+
+    deadline = 0.0
+
+    def find_longest_match(self, *args: Any, **kwargs: Any) -> Any:
+        if time.monotonic() > self.deadline:
+            raise TimeoutError
+        return super().find_longest_match(*args, **kwargs)
+
+
+def _comparable(old: list[str], new: list[str]) -> bool:
+    if max(len(old), len(new)) > MAX_DIFF_LINES:
+        return False
+    matcher = _Matcher(None, old, new)
+    matcher.deadline = time.monotonic() + DIFF_SECONDS
+    try:
+        matcher.get_matching_blocks()
+    except TimeoutError:
+        return False
+    return True
 
 
 def unified(before: str, after: str, from_label: str, to_label: str) -> tuple[str, int, int]:
     """A line-by-line unified diff and its added and removed line counts. Page versions and
     file revisions (`doc_threads.compare`) are compared by the same rule. Past MAX_DIFF_LINES
-    lines on a side there is no line diff, only the counts of lines found on one side alone."""
+    lines on a side, or DIFF_SECONDS of work, there is no line diff, only the counts of lines
+    found on one side alone."""
     old, new = before.splitlines(), after.splitlines()
-    if max(len(old), len(new)) > MAX_DIFF_LINES:
+    if not _comparable(old, new):
         gone, came = Counter(old) - Counter(new), Counter(new) - Counter(old)
         added, removed = sum(came.values()), sum(gone.values())
         return (
@@ -723,6 +760,7 @@ def duplicate_doc(
     parsed while the write lock is held."""
 
     src = get_doc(session, doc_id)
+    access.check_object(session, src)  # asked again by the change; here before the copying work
     docs = all_docs(session)
     group = siblings(docs, src.parent_id, src.section_id, src.list_id)
     at = next(n for n, d in enumerate(group) if d.id == src.id) + 1
@@ -739,11 +777,23 @@ def duplicate_doc(
             if child.id not in copied:
                 copied[child.id] = child
                 stack.append(child.id)
+    if len(copied) > MAX_COPIED_DOCS:
+        raise Invalid(
+            f"this page has {len(copied) - 1} documents under it; at most {MAX_COPIED_DOCS} are "
+            "copied at once, so duplicate a smaller part or leave the subpages out"
+        )
+    current = doc_files.current_revisions(session, list(copied.values()))
+    size = sum(f.size for f in current.values())
+    if size > MAX_COPIED_BYTES:
+        raise Invalid(
+            f"the files to copy add up to {size // 2**20} MB; at most {MAX_COPIED_BYTES // 2**20} "
+            "MB are copied at once"
+        )
+    attachments_svc.check_storage(session, actor.account_id, size)
     full = {d_id: session.get(Doc, d_id) for d_id in copied}
     for d in full.values():
         d.body_md  # noqa: B018 - load bodies before the change (no queries inside it)
 
-    current = doc_files.current_revisions(session, list(copied.values()))
     if current:  # bytes, text and tables of the copied revisions, in one query, before the change
         session.scalars(
             select(DocFile)
@@ -1478,17 +1528,19 @@ def _set_tags(cx: Change, doc: Doc, names: Sequence[str]) -> None:
     )
 
 
+def _texts(session: Session, key: Any, column: Any, ids: list[str]) -> Iterator[Any]:
+    """`(id, whole text)` a few at a time, so a search never holds every page in memory."""
+    for n in range(0, len(ids), 20):
+        yield from session.execute(select(key, column).where(key.in_(ids[n : n + 20])))
+
+
 def summaries(session: Session, docs: Sequence[Doc], q: str | None = None) -> list[dict[str, Any]]:
     current = doc_files.current_revisions(session, docs)
     out = _with_counts(session, [doc_summary(d, current.get(d.id)) for d in docs])
     if q and docs:
-        bodies = dict(
-            session.execute(
-                select(Doc.id, Doc.body_md).where(Doc.id.in_([d.id for d in docs]))
-            ).all()
-        )
-        for row in out:
-            row["snippet"] = snippet(bodies.get(row["id"], ""), q)
+        by_id = {row["id"]: row for row in out}
+        for doc_id, body in _texts(session, Doc.id, Doc.body_md, list(by_id)):
+            by_id[doc_id]["snippet"] = snippet(body, q)
         # A file: the hit is in its current revision's extracted text, read for those alone.
         need = {
             current[row["id"]].id: row
@@ -1496,9 +1548,7 @@ def summaries(session: Session, docs: Sequence[Doc], q: str | None = None) -> li
             if row["snippet"] is None and getattr(current.get(row["id"]), "has_text", False)
         }
         if need:
-            for file_id, text in session.execute(
-                select(DocFile.id, DocFile.text).where(DocFile.id.in_(list(need)))
-            ):
+            for file_id, text in _texts(session, DocFile.id, DocFile.text, list(need)):
                 need[file_id]["snippet"] = snippet(text or "", q)
     return out
 
@@ -1699,6 +1749,7 @@ def doc_out(session: Session, doc: Doc) -> dict[str, Any]:
     tasks = list(
         session.scalars(select(Item).where(Item.id.in_(refs["tasks"]), Item.trashed_at.is_(None)))
     )
+    found = {t.id for t in tasks}
     order = {ref: n for n, ref in enumerate(refs["tasks"])}
     tasks.sort(key=lambda i: order[i.id])
     linked = [by_id[ref] for ref in refs["docs"] if ref in by_id]
@@ -1724,7 +1775,7 @@ def doc_out(session: Session, doc: Doc) -> dict[str, Any]:
         outline=outline(doc.body_md),
         facts=parse_facts(doc.body_md),
         tasks=items_svc.views(session, tasks),
-        missing_tasks=[ref for ref in refs["tasks"] if ref not in {t.id for t in tasks}],
+        missing_tasks=[ref for ref in refs["tasks"] if ref not in found],
         docs=[doc_ref(d) for d in linked],
         backlinks=[
             {"id": d["id"], "title": d["title"], "icon": d["icon"]}

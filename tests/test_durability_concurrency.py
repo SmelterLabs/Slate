@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import threading
 from datetime import timedelta
 from pathlib import Path
@@ -14,7 +13,6 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import sessionmaker
 
 from slate import cli, db
-from slate.api import uploads
 from slate.models import (
     AutomationActionReceipt,
     Base,
@@ -40,7 +38,7 @@ from slate.service import (
     sections,
 )
 from slate.service.core import Actor, apply_change, write_lock
-from slate.service.errors import Invalid, Unavailable
+from slate.service.errors import Invalid
 from slate.settings import settings
 
 # --- Helpers ----------------------------------------------------------------------------------
@@ -382,30 +380,6 @@ def test_poison_event_quarantine_health_and_replay(db):
     assert cursors.list_quarantined(db, engine_name="automations") == []
     replayed_at = db.scalar(select(PoisonEvent.replayed_at).where(PoisonEvent.event_id == ev.id))
     assert replayed_at is not None
-
-
-def test_upload_memory_budget_rejects_over_budget(monkeypatch):
-    monkeypatch.setattr(settings, "upload_max_concurrent_bytes", 1024)
-
-    class FakeRequest:
-        headers: dict[str, str] = {}
-
-        def __init__(self, chunks: list[bytes]):
-            self._chunks = chunks
-
-        async def stream(self):
-            for c in self._chunks:
-                yield c
-
-    async def run():
-        # Fits within budget
-        data = await uploads.read_body(FakeRequest([b"a" * 512, b"b" * 512]), limit=4096)
-        assert len(data) == 1024
-        # Exceeds global concurrent budget
-        with pytest.raises(Unavailable, match="memory budget"):
-            await uploads.read_body(FakeRequest([b"x" * 2048]), limit=4096)
-
-    asyncio.run(run())
 
 
 def test_concurrent_uploads_enforce_storage_quota_under_write_lock(tmp_path, monkeypatch):

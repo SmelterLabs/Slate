@@ -110,21 +110,15 @@ class LocalBackend:
         if not principal.has(action.scope):
             raise ToolError(f"this token lacks the '{action.scope}' scope for {spec.name} {name}")
         # Before the access computation, as for REST (api.auth.require).
-        write_cost = (
-            batch.mutating_op_count(params.ops)
-            if spec.name == "slate_batch" and params is not None and hasattr(params, "ops")
-            else 0
-        )
-        if write_cost > 0:
-            verdict = limiter.take(
-                principal.token_id, principal.account.id, "write", cost=write_cost
-            )
+        if spec.name == "slate_batch" and params is not None and hasattr(params, "ops"):
+            costs = batch.op_costs(params.ops)
         else:
-            verdict = limiter.take(
-                principal.token_id,
-                principal.account.id,
-                "read" if action.scope == "read" else "write",
-            )
+            costs = {"read" if action.scope == "read" else "write": 1}
+        for kind, cost in costs.items():
+            if cost:
+                verdict = limiter.take(principal.token_id, principal.account.id, kind, cost=cost)
+                if not verdict.allowed:
+                    break
         route = f"{spec.name} {name}"
         if not verdict.allowed:
             msg = (
@@ -648,6 +642,16 @@ class BearerGate:
                     {"detail": detail},
                     status_code=401,
                     headers={"WWW-Authenticate": www_auth},
+                )
+                await response(scope, receive, send)
+                return
+            if scope["method"] != "POST":
+                # GET opens a stream for messages the server starts; Slate starts none, so it
+                # would hold a connection for nothing. (MCP lets a server answer 405.)
+                response = JSONResponse(
+                    {"detail": "Slate's MCP endpoint answers POST only"},
+                    status_code=405,
+                    headers={"Allow": "POST"},
                 )
                 await response(scope, receive, send)
                 return

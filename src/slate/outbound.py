@@ -31,7 +31,7 @@ import hmac
 import ipaddress
 import socket
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -43,6 +43,7 @@ from slate.service.errors import Invalid
 from slate.settings import settings
 
 RESPONSE_CAP_BYTES = 64 * 1024
+ANSWER_CAP_BYTES = 1024 * 1024  # an answer that is read (an AI provider's, a model list)
 _PRIVATE_SUFFIXES = (".ts.net", ".local", ".internal", ".lan", ".home.arpa")
 
 
@@ -238,14 +239,79 @@ class _Pinned(httpcore.SyncBackend):
         raise error
 
 
-class _PinnedTransport(httpx.HTTPTransport):
-    def __init__(self, addresses: list[str], deadline: float) -> None:
+class _Timed(httpcore.SyncBackend):
+    """Resolves names itself, under one deadline for the whole request."""
+
+    def __init__(self, deadline: float) -> None:
+        self._deadline = deadline
+
+    def connect_tcp(
+        self, host: str, port: int, timeout: float | None = None, **options: Any
+    ) -> httpcore.NetworkStream:
+        timeout = _bounded(timeout, self._deadline)
+        return _Deadline(
+            super().connect_tcp(host, port, timeout=timeout, **options), self._deadline
+        )
+
+
+class _PooledTransport(httpx.HTTPTransport):
+    def __init__(self, backend: httpcore.NetworkBackend) -> None:
         super().__init__(trust_env=False)
         self._pool = httpcore.ConnectionPool(
             ssl_context=httpx.create_ssl_context(trust_env=False),
             max_connections=1,
-            network_backend=_Pinned(addresses, deadline),
+            network_backend=backend,
         )
+
+
+class _Capped(httpx.BaseTransport):
+    """Every answer as it was sent, and no more of it than ANSWER_CAP_BYTES: httpx inflates a
+    compressed answer before anyone can count it, so none is asked for and none is inflated."""
+
+    def __init__(self, inner: httpx.BaseTransport) -> None:
+        self._inner = inner
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        request.headers["Accept-Encoding"] = "identity"
+        response = self._inner.handle_request(request)
+        response.headers.pop("content-encoding", None)
+        response.stream = _CappedStream(response.stream, request)
+        return response
+
+    def close(self) -> None:
+        self._inner.close()
+
+
+class _CappedStream(httpx.SyncByteStream):
+    def __init__(self, inner: Any, request: httpx.Request) -> None:
+        self._inner = inner
+        self._request = request
+
+    def __iter__(self) -> Iterator[bytes]:
+        got = 0
+        for chunk in self._inner:
+            got += len(chunk)
+            if got > ANSWER_CAP_BYTES:
+                raise httpx.ReadError("the answer is too long", request=self._request)
+            yield chunk
+
+    def close(self) -> None:
+        self._inner.close()
+
+
+def _client(transport: httpx.BaseTransport, timeout: float) -> httpx.Client:
+    return httpx.Client(
+        transport=_Capped(transport), timeout=timeout, follow_redirects=False, trust_env=False
+    )
+
+
+def local_client(*, timeout: float, transport: httpx.BaseTransport | None = None) -> httpx.Client:
+    """A client for a helper on this machine, at an address of Slate's own choosing: nothing to
+    check or pin, the same bounds on time and size."""
+    if transport is None:
+        backend = _Timed(time.monotonic() + max(timeout, 2.0))
+        transport = _PooledTransport(backend)
+    return _client(transport, timeout)
 
 
 def _client_for(
@@ -257,10 +323,8 @@ def _client_for(
 ) -> httpx.Client:
     addresses = check_target(url)
     if transport is None:
-        transport = _PinnedTransport(addresses, deadline)
-    return httpx.Client(
-        transport=transport, timeout=timeout, follow_redirects=False, trust_env=False
-    )
+        transport = _PooledTransport(_Pinned(addresses, deadline))
+    return _client(transport, timeout)
 
 
 def pinned_client(

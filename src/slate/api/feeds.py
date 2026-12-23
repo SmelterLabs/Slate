@@ -9,9 +9,11 @@ from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel
 
 from slate.api.auth import DbSession, ReadAuth, WriteAuth
+from slate.api.collaboration import Attempts
 from slate.service import feeds as feeds_svc
 
 router = APIRouter(tags=["feeds"])
+_reads = Attempts()  # per feed address
 
 
 class CalendarFeedStatusOut(BaseModel):
@@ -80,7 +82,9 @@ def get_ics_feed(
     session: DbSession,
     scope: Literal["mine", "all"] = "mine",
 ) -> Response:
-    """Read-only RFC 5545 `.ics` calendar feed for the account owning `token`."""
+    """Read-only RFC 5545 `.ics` calendar feed for the account owning `token`. A calendar asks a
+    few times an hour; past ten times a minute the answer is 429."""
+    _reads.take(token)
     ics = feeds_svc.render_ics_for_token(session, token, scope=scope)
     return Response(
         content=ics,

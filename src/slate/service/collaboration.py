@@ -194,6 +194,10 @@ def accept(
     match = INVITE_RE.fullmatch(secret)
     if not match:
         raise Gone("This invitation is invalid, expired, or already used. Ask for a new link.")
+    known = session.get(Invitation, match[1])
+    if known is None or not hmac.compare_digest(known.secret_hash, accounts.hash_token(secret)):
+        # Before the password is hashed, which is costly: a made-up link costs nothing.
+        raise Gone("This invitation is invalid, expired, or already used. Ask for a new link.")
     pw_hash = human_auth.hash_password(password) if password is not None else None
     # apply_change's process-wide writer lock spans validation, consumption, grant, and session.
     # Refresh under that lock: concurrent requests cannot both consume a cached pending row.
