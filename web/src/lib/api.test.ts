@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { authHeaders } from './api';
+import { describe, expect, it, vi } from 'vitest';
+import { authHeaders, post } from './api';
 import { COOKIE_SESSION } from './collaboration';
 
 describe('authHeaders', () => {
@@ -11,5 +11,22 @@ describe('authHeaders', () => {
     }
     expect(authHeaders('slate_x_y').Authorization).toBe('Bearer slate_x_y');
     expect(authHeaders(COOKIE_SESSION).Authorization).toBeUndefined();
+  });
+});
+
+describe('a path that climbs out of its endpoint', () => {
+  it('is never sent', async () => {
+    const sent = vi.fn(async (_url: string) => new Response('{}', { status: 200 }));
+    vi.stubGlobal('fetch', sent);
+    try {
+      for (const id of ['../trash/empty?', '%2E%2e/trash/empty?', '..\\trash\\empty?']) {
+        await expect(post(`/items/${id}/read`)).rejects.toThrow('not valid');
+      }
+      expect(sent).not.toHaveBeenCalled();
+      await post('/items/I1/read?name=a/../b');
+      expect(sent).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

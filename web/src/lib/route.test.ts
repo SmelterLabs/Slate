@@ -4,6 +4,7 @@ import {
   docOf,
   isKiosk,
   isTaskHistoryState,
+  linkId,
   markTaskHistoryState,
   PAGE_LABELS,
   pageOf,
@@ -160,5 +161,20 @@ describe('routeTitle', () => {
     expect(routeTitle({ page: 'inbox', taskTitle: null })).toBe('Inbox');
     expect(routeTitle({ page: null, scopeName: 'Garage', taskTitle: '' })).toBe('Garage');
     expect(routeTitle({ page: 'docs', docTitle: 'Runbook', taskTitle: 'Audit backups' })).toBe('Audit backups');
+  });
+});
+
+describe('ids from a link', () => {
+  it('drops anything that is not an id, so a link cannot aim a request elsewhere', () => {
+    for (const bad of ['../trash/empty?', 'I1/archive?', '..', 'I1#x', '%2e%2e', 'a b', 'I1\\x']) {
+      const raw = encodeURIComponent(bad);
+      expect(linkId(raw)).toBeNull();
+      expect(taskOf(`#/home?task=${raw}`)).toBeNull();
+      expect(docOf(`#/docs/${raw}`)).toBeNull();
+      expect(parseRoute(`#/list/${raw}`).scope).toEqual({ kind: 'everything' });
+    }
+    expect(docOf('#/docs/%E0%A4%A')).toBeNull();
+    expect(linkId('list%3AL1')).toBe('list:L1');
+    expect(taskOf('#/home?task=AbCdEfGhIjKl')).toBe('AbCdEfGhIjKl');
   });
 });

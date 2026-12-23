@@ -11,6 +11,7 @@
   import { docs } from '../../lib/docs.svelte';
   import { trapFocus } from '../../lib/focustrap';
   import { ago } from '../../lib/format';
+  import { linkId } from '../../lib/route';
   import { board } from '../../lib/store.svelte';
   import Icon from '../Icon.svelte';
   import Menu from '../Menu.svelte';
@@ -92,7 +93,7 @@
   // `?comment=<id>` (a push, the inbox, a copied link) opens the panel on that thread.
   $effect(() => {
     void doc.id;
-    const q = new URLSearchParams(location.hash.split('?')[1] ?? '').get('comment');
+    const q = linkId(new URLSearchParams(location.hash.split('?')[1] ?? '').get('comment'));
     if (q) {
       docs.focusComment = q;
       window.history.replaceState(null, '', location.hash.split('?')[0]);

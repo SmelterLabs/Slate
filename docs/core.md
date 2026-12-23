@@ -210,7 +210,7 @@ service error is 400, and a failed batch takes its cause's status. The body is
   blocker whose status is neither done nor cancelled holds up work. Related and duplicate links
   do not. Changing a blocker can update a different card in the same transaction.
 
-**The date rule (`src/slate/dates.py`):** `due_at`, `start_at`, `due_before`, `due_after` accept ISO
+**The date rule (`src/slate/dates.py`; years 1970 to 9998, so arithmetic on a stored date cannot overflow):** `due_at`, `start_at`, `due_before`, `due_after` accept ISO
 8601 or date-only `YYYY-MM-DD`. Date-only means 17:00 that day in the workspace timezone
 (`SLATE_TIMEZONE`, an IANA name, default `UTC`; with `America/Chicago`, say, that is 22:00Z in
 summer and 23:00Z in winter). A naive ISO datetime is read as workspace time, not UTC. Stored as
@@ -331,8 +331,9 @@ route's query parameters); (7) to expose it to agents, bind the handler as an ac
   (optionally keeping the current session).
 - **Human sign-in (`service/human_auth.py`, `api/auth_human.py`):** local Argon2id passwords
   (`POST /auth/login`, `PUT /auth/password`, `PUT /auth/email`; changing a password revokes the
-  account's other browser sessions, and limited non-browser tokens cannot change passwords or
-  email), optional 15-minute single-use emailed magic links when SMTP is configured
+  account's other browser sessions; both need a browser session or a token with its person's
+  full power, so a list-limited token, or an owner's or admin's `write` token, changes neither;
+  ten tries a minute per account at the current password), optional 15-minute single-use emailed magic links when SMTP is configured
   (`POST /auth/magic-link`, `POST /auth/magic-link/verify`), optional OIDC + PKCE sign-in
   (`GET /auth/oidc/start`, `GET /auth/oidc/callback`, bound to the initiating browser via an
   HttpOnly `slate_oidc_state` cookie), and unified member/admin/guest invite links

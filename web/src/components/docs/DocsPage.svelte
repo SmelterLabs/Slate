@@ -24,6 +24,7 @@
   import { docs } from '../../lib/docs.svelte';
   import { ago } from '../../lib/format';
   import { inbox } from '../../lib/inbox.svelte';
+  import { linkId } from '../../lib/route';
   import { board } from '../../lib/store.svelte';
   import EmptyState from '../EmptyState.svelte';
   import Icon from '../Icon.svelte';
@@ -183,7 +184,7 @@
   }
   function openNew(place?: Place) {
     const fromDoc = docs.current ? placeOf(docs.byId[docs.current.path[0]?.id ?? docs.current.id] ?? docs.current) : null;
-    const q = new URLSearchParams(location.hash.split('?')[1] ?? '').get('in');
+    const q = linkId(new URLSearchParams(location.hash.split('?')[1] ?? '').get('in'));
     newPlace = place ? placeKey(place) : (q ?? (fromDoc ? placeKey(fromDoc) : 'ws'));
     creating = true;
   }
@@ -220,7 +221,7 @@
   function checkNew() {
     const q = new URLSearchParams(location.hash.split('?')[1] ?? '');
     if (q.get('upload')) {
-      newPlace = q.get('in') ?? 'ws';
+      newPlace = linkId(q.get('in')) ?? 'ws';
       openUpload();
     } else if (q.get('new')) openNew();
     else return;

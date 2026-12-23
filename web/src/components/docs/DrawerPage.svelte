@@ -25,6 +25,7 @@
   } from '../../lib/docs';
   import { docs } from '../../lib/docs.svelte';
   import { ago, fullStamp, shortDate } from '../../lib/format';
+  import { linkId } from '../../lib/route';
   import { board } from '../../lib/store.svelte';
   import Icon from '../Icon.svelte';
   import DocPage from './DocPage.svelte';
@@ -42,8 +43,8 @@
 
   function readHash() {
     const q = new URLSearchParams(location.hash.split('?')[1] ?? '');
-    folderId = q.get('folder');
-    docId = q.get('doc');
+    folderId = linkId(q.get('folder'));
+    docId = linkId(q.get('doc'));
   }
   function setHash(next: { folder?: string | null; doc?: string | null }) {
     const q = new URLSearchParams(location.hash.split('?')[1] ?? '');

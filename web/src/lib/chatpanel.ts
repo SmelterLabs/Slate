@@ -4,6 +4,8 @@
 // the empty space beside it; a board is covered on its right). The full Chat page (`#/chat`)
 // stays for phones and for links. The pure parts live here; the live state is chatpanel.svelte.ts.
 
+import { linkId } from './route';
+
 export const STORAGE_KEY = 'slate.chatPanel';
 
 /** Narrower than this, chat opens as the full page: the panel would cover everything. */
@@ -71,8 +73,8 @@ export const FLASH_MS = 1500;
 /** `?chat=<key>[&thread=<id>]` on any hash: a link that opens the panel on that channel. */
 export function chatPanelOf(hash: string): { channel: string; thread: string | null } | null {
   const q = new URLSearchParams(hash.split('?')[1] ?? '');
-  const channel = q.get('chat');
-  return channel ? { channel, thread: q.get('thread') } : null;
+  const channel = linkId(q.get('chat'));
+  return channel ? { channel, thread: linkId(q.get('thread')) } : null;
 }
 
 /** Whether a screen this wide gets the panel (else the full Chat page). */

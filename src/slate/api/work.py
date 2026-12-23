@@ -910,8 +910,18 @@ class ApprovalPromptIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     request_id: str = Field(min_length=1, max_length=128)
     tool: str | None = Field(default=None, max_length=120)
-    command: str | None = Field(default=None, max_length=1000)
-    description: str | None = Field(default=None, max_length=1000)
+    command: str | None = Field(
+        default=None,
+        max_length=liveactivity.APPROVAL_TEXT_MAX,
+        description="The whole command, exactly as it would run. If it is longer than the limit, "
+        "cut it and set `truncated`",
+    )
+    description: str | None = Field(default=None, max_length=liveactivity.APPROVAL_TEXT_MAX)
+    truncated: bool = Field(
+        default=False,
+        description="The command or description was cut to fit. The prompt then offers only "
+        "`deny` on the board: nobody approves what they cannot read",
+    )
     choices: list[Literal["once", "session", "deny"]] = Field(
         default_factory=lambda: ["once", "deny"],
         max_length=3,
@@ -938,6 +948,7 @@ class ApprovalPromptOut(BaseModel):
     tool: str | None = None
     command: str | None = None
     description: str | None = None
+    truncated: bool = False
     choices: list[Literal["once", "session", "deny"]]
     at: datetime
     decided: ApprovalDecidedOut | None = None

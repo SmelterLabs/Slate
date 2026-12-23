@@ -461,3 +461,40 @@ def test_date_only_runs_at_6am_and_is_not_overdue_until_midnight(db, world):
     day = today_svc.today(db, world["actor"].account_id, now=midnight)
     assert [i.id for i in day["overdue"]] == [item.id]
     assert day["today"] == []
+
+
+def test_one_card_with_an_ancient_date_does_not_stop_the_others(client, alex, todo):
+    """A date no arithmetic can go below is refused at the door, and a row stored before that
+    rule is left out of the pass instead of failing it for the whole workspace."""
+    from datetime import UTC, datetime, timedelta
+
+    from slate.db import SessionLocal, engine
+    from slate.models import utcnow
+    from slate.service import due, reminders
+
+    def make(title, due_at):
+        return client.post(
+            "/api/v1/items",
+            json={"list_id": todo["id"], "title": title, "due_at": due_at},
+            headers=alex,
+        )
+
+    assert make("ancient", "0001-01-01T00:00:00Z").status_code == 422
+    assert make("old", "1969-12-31T00:00:00Z").status_code == 422
+    now = utcnow()
+    old = make("stored before", "2026-01-01T00:00:00Z").json()
+    make("today", (now - timedelta(minutes=5)).isoformat())
+    r = client.post(
+        f"/api/v1/items/{old['id']}/reminders", json={"before_minutes": 60}, headers=alex
+    )
+    assert r.status_code == 201, r.text
+    raw = engine.raw_connection()
+    raw.execute(
+        "UPDATE items SET due_at = ? WHERE id = ?", ("0001-01-01T00:00:00.000000Z", old["id"])
+    )
+    raw.commit()
+    raw.close()
+    with SessionLocal() as s:
+        assert due.emit_due_events(s, now=now) >= 1
+    with SessionLocal() as s:
+        assert reminders.fire_reminders(s, now=datetime.now(UTC)) == 0

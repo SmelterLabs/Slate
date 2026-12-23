@@ -63,13 +63,13 @@ from slate.models import (
     utcnow,
 )
 from slate.rrule_text import describe
-from slate.service import access
+from slate.service import access, guests
 from slate.service import items as items_svc
 from slate.service import lists as lists_svc
 from slate.service import reminders as reminders_svc
 from slate.service import tags as tags_svc
 from slate.service.core import Actor, Change, apply_change
-from slate.service.errors import Conflict, Invalid, NotFound
+from slate.service.errors import Conflict, Forbidden, Invalid, NotFound
 
 log = logging.getLogger(__name__)
 
@@ -405,6 +405,24 @@ def get_recurrence(session: Session, rule_id: str) -> Recurrence:
     return rule
 
 
+def _require_edit(session: Session, rule: Recurrence, what: str) -> None:
+    """The caller may change this rule: edit on its list and, for a guest, no workspace agent
+    working its cards. The scheduler files those cards as the rule's creator, so what a guest
+    put in the rule would reach the agent as a member's words (service/guests.py)."""
+    access.require_list_level(session, rule.list_id, access.EDIT, what)
+    if not guests.viewer_is_guest(session):
+        return
+    with access.unrestricted(session):
+        ids = rule.assignee_ids_json or [
+            lists_svc.get_list(session, rule.list_id).default_assignee_id
+        ]
+        if set(ids) & guests.workspace_agent_ids(session):
+            raise Forbidden(
+                "the workspace's members set what this repeating rule asks and when it runs; "
+                "comment on one of its tasks to suggest a change"
+            )
+
+
 def list_recurrences(
     session: Session, *, list_id: str | None = None, include_ended: bool = False
 ) -> list[Recurrence]:
@@ -738,9 +756,7 @@ def adopt_instance(
     now = now or utcnow()
     rule = get_recurrence(session, rule_id)
     item = items_svc.get_item(session, item_id)
-    access.require_list_level(
-        session, rule.list_id, access.EDIT, "adopt an item into this repeating rule"
-    )
+    _require_edit(session, rule, "adopt an item into this repeating rule")
     access.require_list_level(
         session, item.list_id, access.EDIT, "adopt this item into a repeating rule"
     )
@@ -792,7 +808,7 @@ def update_recurrence(
     """
     now = now or utcnow()
     rule = get_recurrence(session, rule_id)
-    access.require_list_level(session, rule.list_id, access.EDIT, "change this repeating rule")
+    _require_edit(session, rule, "change this repeating rule")
     tz = _zone(changes.get("timezone", rule.timezone))
     values = _clean(session, changes, tz, now)
     if "list_id" in values:
@@ -824,7 +840,7 @@ def pause_recurrence(
 ) -> Recurrence:
     """Stop spawning until resumed. Already paused: no change."""
     rule = get_recurrence(session, rule_id)
-    access.require_list_level(session, rule.list_id, access.EDIT, "pause this repeating rule")
+    _require_edit(session, rule, "pause this repeating rule")
     if rule.ended_at is not None:
         raise Invalid("this rule has ended; it cannot be paused")
     if rule.paused_at is None:
@@ -839,7 +855,7 @@ def resume_recurrence(
     """Start spawning again from today; occurrences that fell inside the pause are not spawned."""
     now = now or utcnow()
     rule = get_recurrence(session, rule_id)
-    access.require_list_level(session, rule.list_id, access.EDIT, "resume this repeating rule")
+    _require_edit(session, rule, "resume this repeating rule")
     if rule.ended_at is not None:
         raise Invalid("this rule has ended; create a new rule instead")
     if rule.paused_at is not None:
@@ -854,7 +870,7 @@ def end_recurrence(
 ) -> Recurrence:
     """End the rule for good. Spawned instances stay. Already ended: no change."""
     rule = get_recurrence(session, rule_id)
-    access.require_list_level(session, rule.list_id, access.EDIT, "end this repeating rule")
+    _require_edit(session, rule, "end this repeating rule")
     if rule.ended_at is None:
         with apply_change(session, actor) as cx:
             cx.set(rule, "ended_at", now or utcnow(), "recurrence.ended")
@@ -867,7 +883,7 @@ def run_now(
 ) -> list[Item]:
     """Materialize this rule immediately (same window and policy as the scheduler), as `actor`."""
     rule = get_recurrence(session, rule_id)
-    access.require_list_level(session, rule.list_id, access.EDIT, "run this repeating rule")
+    _require_edit(session, rule, "run this repeating rule")
     if rule.ended_at is not None:
         raise Invalid("this rule has ended")
     if rule.paused_at is not None:

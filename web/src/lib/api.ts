@@ -61,6 +61,8 @@ export async function apiMeta<T>(
   body?: unknown,
   token: string | null = config.token(),
 ): Promise<{ data: T; headers: Headers }> {
+  // `..` in a path means an id was not an id: the browser would resolve it to another endpoint.
+  if (/(^|[\\/])(\.|%2e){1,2}([\\/?#]|$)/i.test(path.split('?')[0])) throw new ApiError(400, 'That link is not valid');
   const headers: Record<string, string> = { Accept: 'application/json', ...authHeaders(token) };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   let res: Response;

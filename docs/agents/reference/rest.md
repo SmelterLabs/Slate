@@ -231,7 +231,7 @@ Sign in with handle or email + password; sets the HttpOnly `slate_session` cooki
 
 Scope: `write`
 
-Set or change the signed-in person's local password.
+Set or change the signed-in person's local password. Needs a browser session, or a token with its person's full power (`admin` for an owner or admin, and no limit).
 
 - Body: `PasswordChangeIn`: `current_password`, `new_password`\*
 - Returns: `204`
@@ -240,7 +240,7 @@ Set or change the signed-in person's local password.
 
 Scope: `write`
 
-Set or clear the signed-in person's sign-in email address.
+Set or clear the signed-in person's sign-in email address. Needs the same credential as `PUT /auth/password`.
 
 - Body: `EmailUpdateIn`: `email`
 - Returns: `204`

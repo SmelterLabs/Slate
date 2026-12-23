@@ -63,6 +63,21 @@ def send_invite_email(to_email: str, secret: str, *, role: str) -> None:
     mailer.send(to_email, "You are invited to Slate", body)
 
 
+def _require_vouch(session: Session, by: Account, account: Account) -> None:
+    """A link signs its holder in as `account`, with its role's full power. An admin hands a new
+    person their first way in; once that person has any, only the owner issues another (the
+    rule `accounts.create_token` keeps for tokens). A guest is re-invited by any admin: that
+    is how one gets back in, and a guest reaches only the sections admins share."""
+    if by.role == Role.owner or account.role == Role.guest:
+        return
+    if account.password_hash or session.scalar(
+        select(Token.id).where(Token.account_id == account.id).limit(1)
+    ):
+        raise Forbidden(
+            "only the workspace owner can issue another sign-in link for a person who has joined"
+        )
+
+
 def issue(
     session: Session,
     actor: Actor,
@@ -106,6 +121,7 @@ def issue(
             raise Invalid(f"account '{handle}' already exists with role '{account.role.value}'")
         if email_norm and account.email and account.email != email_norm:
             raise Conflict("email does not match existing account email")
+        _require_vouch(session, by.account, account)
     if email_norm:
         taken = session.scalar(
             select(Account.id).where(
@@ -176,7 +192,7 @@ def accept(
             account is None
             or account.disabled_at
             or account.kind != AccountKind.person
-            or (is_guest_invite and account.role != Role.guest)
+            or account.role != row.role  # promoted or demoted since: the link was for that role
             or (is_guest_invite and (section is None or section.archived_at or not section.private))
         ):
             raise Gone("This invitation is no longer available. Ask for a new link.")
@@ -184,6 +200,10 @@ def accept(
         if inviter is None or inviter.disabled_at or inviter.role not in (Role.owner, Role.admin):
             # Only a current owner or admin vouches for a guest or member.
             raise Gone("This invitation is no longer available. Ask for a new link.")
+        try:
+            _require_vouch(session, inviter, account)  # they may have joined by another link
+        except Forbidden:
+            raise Gone("This invitation is no longer available. Ask for a new link.") from None
         cx.actor = Actor(account.id, Source.ui)
         if pw_hash is not None:
             cx.set(account, "password_hash", pw_hash, "account.password_changed")
@@ -264,13 +284,14 @@ def reissue(
         section = session.get(Section, old.section_id) if old.section_id else None
         if account is None or account.disabled_at or account.kind != AccountKind.person:
             raise Invalid("invitations are only for active person accounts")
+        if account.role != old.role:
+            raise Invalid(f"this person is now '{account.role.value}'; invite them again as that")
         if old.role == Role.guest:
-            if account.role != Role.guest:
-                raise Invalid("invitations are only for active guest person accounts")
             if section is None or section.archived_at or not section.private:
                 raise Invalid("choose an active private section before inviting a guest")
         elif old.role == Role.admin and by.account.role != Role.owner:
             raise Forbidden("only the workspace owner can reissue admin invitations")
+        _require_vouch(session, by.account, account)
         ident = new_id()
         secret = f"invite_{ident}_{secrets.token_urlsafe(32)}"
         row = Invitation(

@@ -13,6 +13,7 @@ what a workspace agent wrote on a card (chat between members and it is hidden fr
 - on a task assigned to it, what the task asks and when it runs (title, description,
   acceptance, checklists, due and start dates, Later/Parked, reopening it once done):
   `Forbidden`, in the write check (`access._refuse_steering`), so no write path skips it.
+  The same holds for a repeating rule whose cards go to it (`recurrences._require_edit`).
   A guest's comments reach its brief only quoted, as information; everything else on the card
   (status, priority, tags, comments, files) stays the guest's to change.
 

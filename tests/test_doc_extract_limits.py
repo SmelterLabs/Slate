@@ -273,3 +273,89 @@ def test_the_pdf_deadline_holds_inside_a_page(monkeypatch):
     monkeypatch.setattr(doc_files.time, "monotonic", lambda: next(ticks, 10_000.0))
     text = doc_files._pdf_text(_pdf(2, b"BT /F1 12 Tf 20 100 Td (Quarterly total) Tj ET", "/Fl"))
     assert "Quarterly total" not in text
+
+
+def _rebuilt(book: bytes, change) -> bytes:
+    """`book` with each part passed through `change(name, data)`."""
+    out = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(book)) as src,
+        zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst,
+    ):
+        for info in src.infolist():
+            dst.writestr(info.filename, change(info.filename, src.read(info)))
+    return out.getvalue()
+
+
+def _unread(book: bytes) -> bool:
+    return doc_compare.extract("a.xlsx", XLSX, book) == (None, None)
+
+
+def test_many_sheets_cannot_share_one_part():
+    """Each `<sheet>` costs a full parse of the part it names, so a small file naming one big
+    part thousands of times would hold a worker for days."""
+    book = _shared_string_book(3, 3, 5)
+    one = b'<sheet name="S" sheetId="1" r:id="rId1"/>'
+    many = b"".join(
+        f'<sheet name="S{n}" sheetId="{n + 1}" r:id="rId1"/>'.encode() for n in range(5000)
+    )
+
+    def change(name, data):
+        return data.replace(one, many) if name == "xl/workbook.xml" else data
+
+    assert not _unread(book)
+    assert _unread(_rebuilt(book, change))
+
+
+def test_only_the_sheets_that_are_kept_are_opened(monkeypatch):
+    from openpyxl import Workbook
+
+    monkeypatch.setattr(doc_compare, "MAX_TABLE_SHEETS", 2)
+    wb = Workbook()
+    for n in range(4):
+        wb.create_sheet(f"T{n}")["A1"] = n
+    buf = io.BytesIO()
+    wb.save(buf)
+    assert [name for name, _ in doc_compare._xlsx_sheets(buf.getvalue())] == ["Sheet", "T0"]
+
+
+def test_a_row_wider_than_a_spreadsheet_is_refused():
+    wide = b"<row>" + b"<c/>" * 20_000 + b"</row></sheetData>"
+
+    def change(name, data):
+        return data.replace(b"</sheetData>", wide) if "worksheets/" in name else data
+
+    assert _unread(_rebuilt(_shared_string_book(3, 3, 5), change))
+
+
+def test_a_part_that_is_read_whole_has_an_element_limit(monkeypatch):
+    monkeypatch.setattr(doc_compare, "MAX_TREE_ELEMENTS", 50)
+    padded = b"<workbook>" + b"<x/>" * 60 + b"</workbook>"
+    book = _shared_string_book(3, 3, 5)
+
+    def change(name, data):
+        return padded if name == "xl/workbook.xml" else data
+
+    with pytest.raises(ValueError) as refused:
+        doc_compare._xlsx_sheets(_rebuilt(book, change))
+    assert "over 50 elements" in str(refused.value.__cause__)
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
+def test_a_hidden_doctype_is_still_refused(encoding):
+    """Behind a long comment, or in another encoding, a DOCTYPE still defines entities."""
+    declared = (
+        "<!--" + "x" * 5000 + "-->" + '<!DOCTYPE sst [<!ENTITY a "boom">]>'
+        f'<sst xmlns="{NS}"><si><t>&a;</t></si></sst>'
+    ).encode(encoding)
+
+    def change(name, data):
+        return declared if name == "xl/sharedStrings.xml" else data
+
+    with pytest.raises(ValueError, match="DOCTYPE"):
+        doc_compare._xlsx_sheets(_rebuilt(_shared_string_book(3, 3, 5), change))
+
+
+def test_reading_a_workbook_stops_at_the_time_limit(monkeypatch):
+    monkeypatch.setattr(doc_compare, "XLSX_SECONDS", -1.0)
+    assert _unread(_shared_string_book(3, 3, 5))

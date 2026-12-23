@@ -18,7 +18,10 @@
   const decided = $derived(approval.decided ?? null);
   const busy = $derived(submitting !== null || decided !== null);
   const canDecide = $derived(canDecideApproval(board.me, listId));
-  const allowSession = $derived(approval.choices.includes('session'));
+  const allowOnce = $derived(approval.choices.includes('once') && !approval.truncated);
+  const allowSession = $derived(approval.choices.includes('session') && !approval.truncated);
+  /** A command this long scrolls inside its box: say so, or its end goes unread. */
+  const longCommand = $derived((approval.command?.length ?? 0) > 600 || (approval.command?.split('\n').length ?? 0) > 12);
 
   async function pick(choice: ApprovalChoice) {
     if (busy || !canDecide) return;
@@ -55,20 +58,33 @@
     <p class="approval-desc" data-approval-description>{approval.description}</p>
   {/if}
   {#if approval.command}
-    <pre class="approval-cmd" data-approval-command><code>{approval.command}</code></pre>
+    {#if longCommand && !approval.truncated}
+      <p class="approval-note" data-approval-long>
+        Long command ({approval.command.length.toLocaleString()} characters). Scroll to read all of it before you decide.
+      </p>
+    {/if}
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (a long command scrolls, so the keyboard must reach it) -->
+    <pre class="approval-cmd" data-approval-command tabindex={longCommand ? 0 : undefined}><code>{approval.command}</code></pre>
+  {/if}
+  {#if approval.truncated}
+    <p class="approval-note" data-approval-truncated>
+      This request is too long to show in full, so it cannot be approved here. Approve it in the agent's own app, or deny it.
+    </p>
   {/if}
   {#if !decided}
     {#if canDecide}
       <div class="approval-actions">
-        <button
-          type="button"
-          class="primary"
-          data-approval-choice="once"
-          disabled={busy}
-          onclick={() => pick('once')}
-        >
-          {submitting === 'once' ? 'Approving…' : 'Approve Once'}
-        </button>
+        {#if allowOnce}
+          <button
+            type="button"
+            class="primary"
+            data-approval-choice="once"
+            disabled={busy}
+            onclick={() => pick('once')}
+          >
+            {submitting === 'once' ? 'Approving…' : 'Approve Once'}
+          </button>
+        {/if}
         {#if allowSession}
           <button
             type="button"
@@ -143,6 +159,11 @@
     line-height: 1.45;
     overflow-wrap: anywhere;
   }
+  .approval-note {
+    margin: 0 0 6px;
+    font-weight: 600;
+    line-height: 1.45;
+  }
   .approval-cmd {
     margin: 0 0 8px;
     padding: 6px 8px;
@@ -154,7 +175,7 @@
     line-height: 1.45;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    max-height: 140px;
+    max-height: 260px;
     overflow-y: auto;
   }
   .approval-actions {
