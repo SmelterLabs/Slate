@@ -249,7 +249,8 @@ def files_note(session: Session, item_id: str) -> list[str]:
                     "bytes": f.size,
                     "uploaded_by": None if f.uploaded_by in hidden else handle,
                     "uploader_role": None if f.uploaded_by in hidden else role.value,
-                }
+                },
+                ensure_ascii=False,
             )
             for f, handle, role in files
         ],
