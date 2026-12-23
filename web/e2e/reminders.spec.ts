@@ -25,6 +25,7 @@ test('remind me from the task window, then remove it', async ({ page }) => {
   const chip = modal.locator('.rem-chip');
   await expect(chip).toHaveText(/1 day before due · Autopay is off/);
   await expect(page.getByRole('alert')).toContainText('Reminder set');
+  await expect(page.getByRole('alert')).toHaveClass(/soft/); // good news is not red
   await page.keyboard.press('Escape'); // before-due toggles keep the menu open for more
 
   const saved = await api<{ before_minutes: number; note: string }[]>('GET', `/items/${item.id}/reminders`);

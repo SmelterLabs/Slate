@@ -199,7 +199,7 @@
       copied = what;
       setTimeout(() => (copied = copied === what ? null : copied), 1600);
     } catch {
-      board.flash('Copy failed: select the text and copy it by hand');
+      board.fail('Copy failed: select the text and copy it by hand');
     }
   }
 </script>

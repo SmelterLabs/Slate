@@ -106,7 +106,7 @@ export class BoardStream extends BoardLoad {
 
   async logout() {
     if (this.token === COOKIE_SESSION) {
-      try { await post('/session/logout'); } catch (e) { this.flash(String(e)); return; }
+      try { await post('/session/logout'); } catch (e) { this.fail(e); return; }
     }
     // This browser stops showing the account's notifications along with the sign-in that added
     // it. Best effort: the server drops the device too, once that sign-in is revoked.
@@ -483,7 +483,7 @@ export class BoardStream extends BoardLoad {
     try {
       ev = JSON.parse(m.data);
     } catch {
-      this.flash('Could not read a live board update.');
+      this.fail('Could not read a live board update.');
       return;
     }
     // Not an event: what an agent is doing now. No id, so no cursor, no reducer, no refetch.

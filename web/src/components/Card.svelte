@@ -102,7 +102,7 @@
   let copiedTimer: ReturnType<typeof setTimeout> | undefined;
   async function copyId(e: MouseEvent) {
     e.stopPropagation();
-    if (!(await copyText(item.id))) return board.flash('Could not copy the ID');
+    if (!(await copyText(item.id))) return board.fail('Could not copy the ID');
     copied = true;
     clearTimeout(copiedTimer);
     copiedTimer = setTimeout(() => (copied = false), 1400);

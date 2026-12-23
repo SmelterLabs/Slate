@@ -68,7 +68,7 @@
     } catch (e) {
       if (gen === generation) {
         drawer = null;
-        board.flash((e as Error).message);
+        board.fail(e);
       }
     }
   }

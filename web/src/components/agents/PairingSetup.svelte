@@ -55,7 +55,7 @@
   });
   async function copy(text: string) {
     try { await navigator.clipboard.writeText(text); copied = true; }
-    catch { board.flash('Copy failed. Select the text and copy it by hand.'); }
+    catch { board.fail('Copy failed. Select the text and copy it by hand.'); }
   }
   async function renew() {
     busy = true; error = null;

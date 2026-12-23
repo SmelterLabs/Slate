@@ -42,7 +42,7 @@
       agentStart = res.agent_start_time;
       loaded = true;
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
 
@@ -81,7 +81,7 @@
       }
       board.flash('Workspace schedule saved');
     } catch (err) {
-      board.flash(err instanceof Error ? err.message : String(err));
+      board.fail(err);
     } finally {
       saving = false;
     }

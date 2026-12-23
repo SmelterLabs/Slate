@@ -362,7 +362,7 @@
       await api('DELETE', `/items/${d.id}`);
       board.close();
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
 
@@ -379,7 +379,7 @@
         onselect: () => {
           void api('POST', `/templates/from-item/${d.id}`, { name: d.title, shared: false })
             .then(() => board.flash(`Saved "${d.title}" as a template`))
-            .catch((e) => board.flash(e instanceof Error ? e.message : String(e)));
+            .catch((e) => board.fail(e));
         },
       },
     ];

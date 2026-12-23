@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
   flash: vi.fn(),
+  fail: vi.fn(),
   refetchItems: vi.fn(),
 }));
 
@@ -37,6 +38,7 @@ vi.mock('../../lib/store.svelte', () => ({
     listsOf: () => [],
     onEvent: () => () => {},
     flash: mocks.flash,
+    fail: mocks.fail,
     loadFailed: vi.fn(),
     open: vi.fn(),
     refetchItems: mocks.refetchItems,

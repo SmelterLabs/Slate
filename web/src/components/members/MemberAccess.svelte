@@ -33,7 +33,7 @@
       shares = s;
       eff = e;
     } catch (err) {
-      board.flash(err instanceof Error ? err.message : String(err));
+      board.fail(err);
     }
   }
   $effect(() => {
@@ -67,7 +67,7 @@
       });
       await load();
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     } finally {
       busy = false;
     }

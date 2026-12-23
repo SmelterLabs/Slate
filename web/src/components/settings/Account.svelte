@@ -172,7 +172,7 @@
       }
       board.flash(updated.timezone ? `Timezone set to ${updated.timezone}` : 'Using workspace timezone');
     } catch (err) {
-      board.flash(err instanceof Error ? err.message : String(err));
+      board.fail(err);
     } finally {
       tzSaving = false;
     }
@@ -188,7 +188,7 @@
       }
       board.flash('Sign-in email updated');
     } catch (err) {
-      board.flash(err instanceof Error ? err.message : String(err));
+      board.fail(err);
     } finally {
       emailSaving = false;
     }
@@ -207,7 +207,7 @@
       board.flash('Password updated; other browser sessions were signed out.');
       await loadExtras();
     } catch (err) {
-      board.flash(err instanceof Error ? err.message : String(err));
+      board.fail(err);
     } finally {
       pwSaving = false;
     }
@@ -220,7 +220,7 @@
       board.flash('Session signed out');
       await loadExtras();
     } catch (err) {
-      board.flash(err instanceof Error ? err.message : String(err));
+      board.fail(err);
     } finally {
       sessionsBusy = false;
     }
@@ -233,7 +233,7 @@
       board.flash(res.revoked ? `Signed out ${res.revoked} other device(s)` : 'No other active sessions');
       await loadExtras();
     } catch (err) {
-      board.flash(err instanceof Error ? err.message : String(err));
+      board.fail(err);
     } finally {
       sessionsBusy = false;
     }
@@ -252,7 +252,7 @@
       };
       board.flash('Calendar feed URL generated');
     } catch (err) {
-      board.flash(err instanceof Error ? err.message : String(err));
+      board.fail(err);
     } finally {
       feedBusy = false;
     }
@@ -266,7 +266,7 @@
       feedStatus = { active: false, id: null, created_at: null, last_used_at: null };
       board.flash('Calendar feed revoked');
     } catch (err) {
-      board.flash(err instanceof Error ? err.message : String(err));
+      board.fail(err);
     } finally {
       feedBusy = false;
     }
@@ -278,7 +278,7 @@
       await navigator.clipboard.writeText(feedCreated.url);
       feedCopied = true;
     } catch {
-      board.flash('Copy failed: select the URL and copy it manually');
+      board.fail('Copy failed: select the URL and copy it manually');
     }
   }
 
@@ -293,7 +293,7 @@
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      board.flash(err instanceof Error ? err.message : String(err));
+      board.fail(err);
     }
   }
 
@@ -304,7 +304,7 @@
       board.signOut();
       location.reload();
     } catch (err) {
-      board.flash(err instanceof Error ? err.message : String(err));
+      board.fail(err);
     } finally {
       erasing = false;
     }

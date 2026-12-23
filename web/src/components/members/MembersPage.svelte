@@ -65,7 +65,7 @@
       members = await get<Member[]>('/members');
     } catch (e) {
       members = [];
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
   $effect(() => {
@@ -90,7 +90,7 @@
       if (done) board.flash(done);
       await load();
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
       await load();
     } finally {
       busy = false;
@@ -161,7 +161,7 @@
       inviting = false;
       await load();
     } catch (err) {
-      board.flash(err instanceof Error ? err.message : String(err));
+      board.fail(err);
     } finally {
       busy = false;
     }
@@ -172,7 +172,7 @@
       await navigator.clipboard.writeText(text);
       copied = true;
     } catch {
-      board.flash('Copy failed: select the token and copy it by hand');
+      board.fail('Copy failed: select the token and copy it by hand');
     }
   }
 

@@ -4,7 +4,7 @@ import type { Doc } from './docs';
 
 const mocks = vi.hoisted(() => ({
   board: { token: 'test-only', me: { account: { id: 'Alice' } } as { account: { id: string } } | null,
-    flash: vi.fn(), onEvent: vi.fn(() => () => {}), onSignOut: vi.fn<(fn: () => void) => void>() },
+    flash: vi.fn(), fail: vi.fn(), onEvent: vi.fn(() => () => {}), onSignOut: vi.fn<(fn: () => void) => void>() },
   get: vi.fn(), patch: vi.fn(), post: vi.fn(),
 }));
 vi.mock('./store.svelte', () => ({ board: mocks.board }));

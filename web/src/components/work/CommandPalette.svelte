@@ -458,7 +458,7 @@
         return;
       }
       const listId = targetList();
-      if (!listId) return board.flash('Pick a list to add to first');
+      if (!listId) return board.fail('Pick a list to add to first');
       void board.quickAdd(listId, create);
       return;
     }

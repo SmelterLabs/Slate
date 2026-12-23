@@ -71,6 +71,7 @@ describe('optimistic edits', () => {
     expect(board.items.I1.priority).toBeNull();
     expect(plain('I1')?.priority).toBeNull();
     expect(board.toast).toBe('Read-only list');
+    expect(board.toastFailed).toBe(true);
   });
 
   it("an accepted change keeps the server's copy, and Undo sends the old value back", async () => {
@@ -89,6 +90,7 @@ describe('optimistic edits', () => {
     expect(board.items.I1.priority).toBeNull();
     expect(board.undoDepth).toBe(0);
     expect(board.toast).toBe('Undone: Changed priority on task');
+    expect(board.toastFailed).toBe(false);
   });
 
   it('changing lead_days refetches items so later is recomputed with the new pref', async () => {

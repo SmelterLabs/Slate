@@ -24,7 +24,7 @@
       inboxId = res.inbox_list_id;
       loaded = true;
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
 
@@ -44,7 +44,7 @@
       const res = await put<{ inbox_list_id: string | null }>('/settings/inbox', { inbox_list_id: value });
       inboxId = res.inbox_list_id;
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
       await load();
     } finally {
       busy = false;

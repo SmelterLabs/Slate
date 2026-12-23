@@ -193,6 +193,7 @@ test('a refused drag snaps back and says why', async ({ page }) => {
   const card = page.locator('.card', { hasText: 'Pay the water bill' });
   await card.dragTo(page.locator('.column[data-status="Done"]'));
   await expect(page.getByRole('alert')).toContainText('nope, not today');
+  await expect(page.getByRole('alert')).not.toHaveClass(/soft/);
   await expect(
     page.locator('.column[data-status="Open"] .card', { hasText: 'Pay the water bill' }),
   ).toBeVisible();
