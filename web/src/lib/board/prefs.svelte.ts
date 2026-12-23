@@ -59,7 +59,7 @@ export abstract class BoardPrefs extends BoardState {
       if (this.me) this.me.prefs = this.takePrefs(saved);
       return true;
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.fail(e);
       // Show what is saved, unless a newer change to the same setting is on its way. A view
       // change stays: it is this device's draft, sent again with the next one.
       const now = me.prefs as Record<string, unknown>;

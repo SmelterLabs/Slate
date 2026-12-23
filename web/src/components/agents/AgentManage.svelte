@@ -41,7 +41,7 @@
       await api('DELETE', `/tokens/${id}`);
       board.flash('Token revoked');
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
     await reload();
   }
@@ -53,7 +53,7 @@
       board.flash(`${account.display_name} is disabled; its tokens stopped working`);
       ondisabled();
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
 </script>

@@ -173,7 +173,7 @@
         if (backupProvider) void refreshModels('backup');
       }
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
 
@@ -287,7 +287,7 @@
       applyView(v);
       board.flash('AI settings saved');
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     } finally {
       busy = false;
     }
@@ -334,7 +334,7 @@
       oauthCallback = '';
       window.open(res.authorize_url, '_blank', 'noopener,noreferrer');
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     } finally {
       oauthBusy = false;
     }
@@ -354,7 +354,7 @@
       board.flash('Signed in with ChatGPT');
       void refreshModels('primary');
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     } finally {
       oauthBusy = false;
     }
@@ -368,7 +368,7 @@
       applyView(v);
       board.flash('Disconnected ChatGPT account');
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     } finally {
       oauthBusy = false;
     }

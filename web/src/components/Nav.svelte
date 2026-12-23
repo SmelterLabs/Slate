@@ -242,7 +242,7 @@
     try {
       board.flash(`Downloaded ${await download(exportPath(format, scope), board.token, `slate.${format}`)}`);
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
 

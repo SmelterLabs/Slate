@@ -58,7 +58,7 @@
       open = false;
       draft.value = '';
     } catch (e) {
-      board.flash(e instanceof ApiError ? e.detail : String(e));
+      board.fail(e);
     } finally {
       busy = false;
     }

@@ -41,7 +41,7 @@
       rows = r;
       members = m;
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
   $effect(() => {
@@ -66,7 +66,7 @@
       await fn();
       await load();
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     } finally {
       busy = false;
     }

@@ -212,7 +212,7 @@ export class BoardViews extends BoardPrefs {
       delete this.viewLenses[a.key];
       this.#setDraft(a.key, null);
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.fail(e);
     }
   }
 
@@ -233,7 +233,7 @@ export class BoardViews extends BoardPrefs {
       this.goToView(v.id);
       return v;
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.fail(e);
       return null;
     }
   }
@@ -242,7 +242,7 @@ export class BoardViews extends BoardPrefs {
     try {
       this.views[id] = await patch<SavedView>(`/views/${id}`, { name });
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.fail(e);
     }
   }
 
@@ -259,7 +259,7 @@ export class BoardViews extends BoardPrefs {
       this.views[copy.id] = copy;
       this.goToView(copy.id);
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.fail(e);
     }
   }
 
@@ -269,7 +269,7 @@ export class BoardViews extends BoardPrefs {
       if (this.prefs.view_drafts?.[id]) this.#setDraft(id, null);
       if (this.viewId === id) this.goToView(null);
     } catch (e) {
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.fail(e);
     }
   }
 

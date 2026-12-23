@@ -32,6 +32,8 @@ One look across every screen, ClickUp-style, with a violet brand.
   entrances, skeletons, empty states and `.sr-only`. The sidebar, favorites bar, toast, reconnect
   banner, sign-in screen and view bar are styled once, in their own sheet. `app.css` is the shell
   and the features, `board.css` the board.
+- **Toasts**: `board.flash(message)` says what happened, in the calm style; `board.fail(error or
+  sentence)` says what went wrong or was refused, in red with the warning icon. Red means nothing else.
 - **Motion rules**: animate only `opacity` and the individual `scale`/`translate` properties, never
   `transform` (the sheet, list settings and toast centre themselves with `transform`; the task
   window uses `translate`). The task window only fades, because the phone e2e measures it right

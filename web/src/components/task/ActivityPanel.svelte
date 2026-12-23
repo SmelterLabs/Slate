@@ -328,7 +328,7 @@
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (e instanceof ApiError && e.status === 409) revertBlocked[ev.id] = msg;
-      board.flash(msg);
+      board.fail(msg);
     } finally {
       reverting = null;
     }

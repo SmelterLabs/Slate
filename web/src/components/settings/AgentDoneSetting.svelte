@@ -13,7 +13,7 @@
       hold = (await get<{ hold: boolean }>('/settings/agent-done')).hold;
       loaded = true;
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
 

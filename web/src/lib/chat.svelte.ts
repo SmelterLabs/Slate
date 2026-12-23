@@ -185,7 +185,7 @@ class Chat {
       this.pages[key] = page;
       this.older[key] = page.length >= PAGE;
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
 
@@ -199,7 +199,7 @@ class Chat {
       this.pages[key] = [...page, ...(this.pages[key] ?? [])];
       this.older[key] = page.length >= PAGE;
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
 
@@ -210,7 +210,7 @@ class Chat {
       this.threads[msgs[0].id] = msgs;
       return msgs[0].id;
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
       return null;
     }
   }
@@ -251,7 +251,7 @@ class Chat {
       this.#counts(30);
       board.flash('Message marked read');
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
 
@@ -276,7 +276,7 @@ class Chat {
     try {
       await post('/channels/read-all');
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
       void this.refreshChannels();
     }
   }
@@ -323,7 +323,7 @@ class Chat {
       if (f.content_type.startsWith('image/')) this.rememberThumb(f, file);
       return f;
     } catch (e) {
-      board.flash(`Could not attach ${name}: ${e instanceof Error ? e.message : String(e)}`);
+      board.fail(`Could not attach ${name}: ${e instanceof Error ? e.message : String(e)}`);
       return null;
     }
   }
@@ -395,7 +395,7 @@ class Chat {
       return true;
     } catch (e) {
       drop();
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
       return false;
     }
   }
@@ -405,7 +405,7 @@ class Chat {
       this.#place(await patch<ChatMessage>(`/messages/${m.id}`, { body_md: body }));
       return true;
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
       return false;
     }
   }
@@ -414,7 +414,7 @@ class Chat {
     try {
       this.#place(await api<ChatMessage>('DELETE', `/messages/${m.id}`));
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
 
@@ -431,7 +431,7 @@ class Chat {
       );
     } catch (e) {
       this.#place(m);
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
     }
   }
 
@@ -442,7 +442,7 @@ class Chat {
       await post('/work/chat/clear', { channel, thread_id: threadId, agent_id: agentId });
       return true;
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
       return false;
     }
   }
@@ -482,7 +482,7 @@ class Chat {
       board.flash(`Task created: ${item.title}`, { label: 'Open', run: () => void board.open(item.id) });
       return item;
     } catch (e) {
-      board.flash(e instanceof Error ? e.message : String(e));
+      board.fail(e);
       return null;
     }
   }

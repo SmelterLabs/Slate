@@ -619,7 +619,7 @@
       const link = `From doc [[doc:${docId}]]`;
       const body_md = form.body ? `${form.body}\n\n${link}` : link;
       const item = await post<Item>('/items', { list_id: listId, title, body_md }).catch((e) => {
-        board.flash((e as Error).message);
+        board.fail(e);
         return null;
       });
       if (!item) return;

@@ -243,7 +243,7 @@ export class BoardEditors extends BoardRun {
       await api<void>('DELETE', `/favorites/${id}`);
     } catch (e) {
       this.favorites = was;
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.fail(e);
     }
   }
 
@@ -268,7 +268,7 @@ export class BoardEditors extends BoardRun {
       this.favorites = await put<Favorite[]>('/favorites/order', { ids: order });
     } catch (e) {
       this.favorites = was;
-      this.flash(e instanceof Error ? e.message : String(e));
+      this.fail(e);
     }
   }
 }

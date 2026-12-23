@@ -67,7 +67,7 @@ export class BoardRun extends BoardItems {
     try {
       text = (await get<{ text: string }>(`/items/${item.id}/brief`)).text;
     } catch (e) {
-      this.flash(e instanceof ApiError ? e.message : 'Could not build the brief');
+      this.fail(e instanceof ApiError ? e.message : 'Could not build the brief');
       return;
     }
     try {
@@ -87,7 +87,7 @@ export class BoardRun extends BoardItems {
       await post(`/items/${id}/run`);
     } catch (e) {
       delete this.runRequested[id];
-      this.flash(e instanceof ApiError ? e.message : 'Could not ask the agent to run it');
+      this.fail(e instanceof ApiError ? e.message : 'Could not ask the agent to run it');
       return;
     }
     void agents.refreshRoster((what, e) => this.loadFailed(what, e));
@@ -99,7 +99,7 @@ export class BoardRun extends BoardItems {
       await post(`/items/${id}/stop`);
       return true;
     } catch (e) {
-      this.flash(e instanceof ApiError ? e.message : 'Could not ask the agent to stop');
+      this.fail(e instanceof ApiError ? e.message : 'Could not ask the agent to stop');
       return false;
     }
   }
@@ -110,7 +110,7 @@ export class BoardRun extends BoardItems {
       await post(`/items/${id}/approval`, { request_id: requestId, choice });
       return true;
     } catch (e) {
-      this.flash(e instanceof ApiError ? e.message : 'Could not send approval decision');
+      this.fail(e instanceof ApiError ? e.message : 'Could not send approval decision');
       return false;
     }
   }
@@ -132,7 +132,7 @@ export class BoardRun extends BoardItems {
       if (this.openId === id) void this.refreshDetail();
       return true;
     } catch (e) {
-      this.flash(e instanceof ApiError ? e.message : 'Could not update retry settings');
+      this.fail(e instanceof ApiError ? e.message : 'Could not update retry settings');
       return false;
     }
   }
