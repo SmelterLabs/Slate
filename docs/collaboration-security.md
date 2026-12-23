@@ -52,7 +52,13 @@ answers `kind: none` with a `message` naming the unindexed revision instead of p
   10-50x); then each member is inflated in 64 KiB chunks under the same running budget, because
   a central directory can lie. A hand-built 1 MB workbook whose shared strings inflate to
   300 MB (146 s, +1.5 GB RSS when opened) is refused from the headers in milliseconds, under
-  4 MB traced. Sheets are capped at `MAX_TABLE_SHEETS` 64.
+  4 MB traced. Bytes do not bound the work, so `_count_elements` then walks each part once as a
+  stream and refuses a DOCTYPE (found by the parser, whatever the encoding or part name) and a
+  row of over `MAX_ROW_CELLS` (16,384) cells, and `_open_workbook` opens the first
+  `MAX_TABLE_SHEETS` (64) sheets only, refuses two sheets that name one part (openpyxl parses a
+  part once per sheet that names it) and refuses a part it would load whole as a tree with over
+  `MAX_TREE_ELEMENTS` (250,000) elements. All of it runs under one `XLSX_SECONDS` (15 s)
+  deadline.
 - **DOCX** uses a streaming reader; its part limit is the same setting.
 - **PDF** (`_pdf_text`): before a page is opened, its `/Contents` streams and form XObjects are
   measured with `zlib.decompressobj().decompress(raw, remaining + 1)`, so a stream past the

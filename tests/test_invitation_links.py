@@ -134,3 +134,58 @@ def test_a_fresh_link_after_removal_still_works(client, alex, todo):
     _, r = _device(again.json())
     assert r.status_code == 200, r.text
     assert [s["level"] for s in _shares(client, alex, first["account_id"])] == ["edit"]
+
+
+def _invite_person(client, headers, handle, role):
+    return client.post(
+        f"{API}/invitations",
+        json={"handle": handle, "display_name": handle.title(), "role": role},
+        headers=headers,
+    )
+
+
+@pytest.fixture
+def staff(client, alex):
+    """An admin who is not the owner, and a member who has joined: (admin headers, invitation)."""
+    admin = client.post(
+        f"{API}/accounts",
+        json={"handle": "other-admin", "display_name": "Other", "kind": "person", "role": "admin"},
+        headers=alex,
+    ).json()
+    tok = client.post(
+        f"{API}/accounts/{admin['id']}/tokens", json={"scopes": ["admin"]}, headers=alex
+    ).json()
+    sam = _invite_person(client, alex, "sam", "member").json()
+    assert _device(sam)[1].status_code == 200
+    return {"Authorization": f"Bearer {tok['token']}"}, sam
+
+
+def test_an_admin_cannot_sign_in_as_a_member_who_joined(client, alex, staff):
+    admin, sam = staff
+    r = _invite_person(client, admin, "sam", "member")
+    assert r.status_code == 403, r.text
+    r = client.post(f"{API}/invitations/{sam['id']}/reissue", headers=admin)
+    assert r.status_code == 403, r.text
+    # The owner still can: a person who lost every device needs a way back in.
+    again = client.post(f"{API}/invitations/{sam['id']}/reissue", headers=alex)
+    assert again.status_code == 201, again.text
+    assert _device(again.json())[1].status_code == 200
+
+
+def test_a_spare_link_dies_once_the_person_has_joined(client, alex, staff):
+    admin, _ = staff
+    first = _invite_person(client, admin, "kim", "member")
+    spare = _invite_person(client, admin, "kim", "member")
+    assert first.status_code == spare.status_code == 201, spare.text
+    assert _device(first.json())[1].status_code == 200
+    assert _device(spare.json())[1].status_code == 410
+
+
+def test_an_invitation_never_outlives_the_role_it_was_for(client, alex, staff):
+    _, sam = staff
+    spare = client.post(f"{API}/invitations/{sam['id']}/reissue", headers=alex).json()
+    r = client.put(f"{API}/accounts/{sam['account_id']}/role", json={"role": "admin"}, headers=alex)
+    assert r.status_code == 200, r.text
+    assert _device(spare)[1].status_code == 410
+    r = client.post(f"{API}/invitations/{sam['id']}/reissue", headers=alex)
+    assert r.status_code == 422, r.text

@@ -527,9 +527,13 @@ that question in the task window and take a person's decision back. Slate stays 
 the prompt and records the decision; the adapter talks to the runtime.
 
 - **Publish** (`POST /work/{id}/approval {run_id, approval: {request_id, tool?, command?,
-  description?, choices}}`, 204; `approval: null` clears it): needs the caller's live lease
+  description?, truncated?, choices}}`, 204; `approval: null` clears it): needs the caller's live
+  lease
   (`work.holds`, as for live activity). `choices` is a subset of `once`, `session`, `deny`
-  (default `once` and `deny`). The prompt lives in memory with the run's live lines
+  (default `once` and `deny`). `command` is the whole command, up to
+  `liveactivity.APPROVAL_TEXT_MAX` (20,000) characters; a client that has to cut it or the
+  description sets `truncated`, and the prompt then offers only `deny`, because nobody approves
+  what they cannot read. The prompt lives in memory with the run's live lines
   (`liveactivity.live.set_approval`), is sent to open boards as an id-less `item.activity`
   message (`after.approval`), and is returned by `GET /work/{id}/activity` as `approval`. It
   writes no event; a restart or the run's finish (`liveactivity.live.clear`) forgets it. The
@@ -540,7 +544,8 @@ the prompt and records the decision; the adapter talks to the runtime.
   It records `item.approval_decided` (`after = {for: [lease holder], request_id, choice}`); the
   same `request_id` again in the same run returns the first decision. The board's
   `task/InlineApprovalCard.svelte` shows the tool, command and description with **Approve Once**,
-  **Allow Session** (when offered) and **Deny**, and the decision once made.
+  **Allow Session** (when offered) and **Deny**, and the decision once made. A command longer
+  than its box says so above it, and a cut one says it can only be approved in the agent's app.
 - **Delivery:** the event is a `control` message on the holder's agent stream (as Stop is), and
   the heartbeat answer's `approvals` lists every decision of this run (`work.turn_control`). The
   runner appends each one once to the command's control file as `{"approval": {request_id,

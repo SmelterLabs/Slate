@@ -28,9 +28,11 @@ _DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _HHMM = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 
 
-# The last year a date may fall in: one year short of datetime's limit, so the day, week and
-# reminder arithmetic done on a stored date never overflows.
+# The years a date may fall in, well inside datetime's own limits at both ends, so the day, week
+# and reminder arithmetic done on a stored date never overflows.
+MIN_YEAR = 1970
 MAX_YEAR = 9998
+EARLIEST = datetime(MIN_YEAR, 1, 1, tzinfo=UTC)
 
 
 def validate_hhmm(value: str, label: str = "time") -> time:
@@ -97,7 +99,7 @@ def reset_workspace_defaults() -> None:
 
 def parse_when(value: str | datetime | None) -> datetime | None:
     """ISO 8601 or date-only string -> aware UTC datetime. None passes through. Anything else,
-    or a date outside years 1-9998, is `Invalid`."""
+    or a date outside MIN_YEAR-MAX_YEAR, is `Invalid`."""
     if value is None:
         return None
     if isinstance(value, datetime):
@@ -119,8 +121,8 @@ def parse_when(value: str | datetime | None) -> datetime | None:
         out = dt.astimezone(UTC)
     except OverflowError:
         out = None
-    if out is None or out.year > MAX_YEAR:
-        raise Invalid(f"'{value}' is out of range: dates run from year 1 to {MAX_YEAR}")
+    if out is None or not MIN_YEAR <= out.year <= MAX_YEAR:
+        raise Invalid(f"'{value}' is out of range: dates run from {MIN_YEAR} to {MAX_YEAR}")
     return out
 
 

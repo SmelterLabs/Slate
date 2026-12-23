@@ -1048,10 +1048,13 @@ def run_turn(
             active_approval_payload = {
                 "request_id": str(request_id),
                 "tool": str(tool)[:120] if tool else None,
-                "command": str(command)[:1000] if command else None,
-                "description": str(description)[:1000] if description else None,
+                "command": str(command)[:APPROVAL_TEXT_MAX] if command else None,
+                "description": str(description)[:APPROVAL_TEXT_MAX] if description else None,
                 "choices": _normalize_choices(choices),
             }
+            if max(len(str(command or "")), len(str(description or ""))) > APPROVAL_TEXT_MAX:
+                # A person approves only a command they can read to its end.
+                active_approval_payload |= {"truncated": True, "choices": ["deny"]}
             control.register_approval(record)
             emit({"approval": active_approval_payload})
         notes("Waiting for approval", force=True)
@@ -1790,6 +1793,7 @@ def _machine(note: str, ref: str | None, env: dict[str, str]) -> dict[str, Any]:
     return out
 
 
+APPROVAL_TEXT_MAX = 20_000  # what Slate shows of a command; a longer one is marked as cut
 APPROVAL_APP_DEFAULT = "your Hermes app"
 APPROVAL_QUESTION = (
     f"Hermes is waiting for you to approve or deny a command. "
