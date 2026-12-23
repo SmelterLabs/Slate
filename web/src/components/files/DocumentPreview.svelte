@@ -4,7 +4,7 @@
   // line numbers. Used full-screen by the task viewer (MediaViewer) and in place by Docs &
   // Files (FileView). Light on any background, like paper; scrolls inside itself.
   import { fileSize } from '../../lib/activity';
-  import { parseTable } from '../../lib/docs';
+  import { tablePreview, textPreview } from '../../lib/docs';
   import { columnLetter, OFFICE_LIMIT, readWorkbook, renderDocx, TooLargeToPreview, type Sheet } from '../../lib/office';
   import Icon from '../Icon.svelte';
 
@@ -60,8 +60,8 @@
     };
   });
 
-  const rows = $derived(kind === 'table' && text !== null ? parseTable(text) : []);
-  const lines = $derived(kind === 'text' && text !== null ? text.split('\n') : []);
+  const table = $derived(tablePreview(kind === 'table' ? (text ?? '') : ''));
+  const plain = $derived(textPreview(kind === 'text' ? (text ?? '') : ''));
   const sheet = $derived(sheets?.[sheetAt] ?? null);
 </script>
 
@@ -123,7 +123,7 @@
     <div class="docprev-sheet">
       <table class="docprev-grid">
         <tbody>
-          {#each rows as row, r (r)}
+          {#each table.rows as row, r (r)}
             <tr>
               <th scope="row">{r + 1}</th>
               {#each row as cell, c (c)}
@@ -133,11 +133,12 @@
           {/each}
         </tbody>
       </table>
-      {#if rows.length >= 500}<p class="muted small docprev-more">Showing the first 500 rows.</p>{/if}
+      {#if table.note}<p class="muted small docprev-more">{table.note}</p>{/if}
     </div>
   {:else}
-    <pre class="docprev-text">{#each lines as line, n (n)}<span class="docprev-line"><span class="docprev-ln">{n + 1}</span>{line}
+    <pre class="docprev-text">{#each plain.lines as line, n (n)}<span class="docprev-line"><span class="docprev-ln">{n + 1}</span>{line}
 </span>{/each}</pre>
+    {#if plain.note}<p class="muted small docprev-more">{plain.note}</p>{/if}
   {/if}
 </div>
 

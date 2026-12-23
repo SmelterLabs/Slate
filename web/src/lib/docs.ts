@@ -360,7 +360,7 @@ export function docGlyph(d: Pick<DocSummary, 'kind' | 'file'>): string {
 }
 
 /** Split a CSV or TSV into rows (quotes and doubled quotes as in RFC 4180). */
-export function parseTable(text: string, max = 500): string[][] {
+export function parseTable(text: string, max: number): string[][] {
   const sep = text.includes('\t') && !text.split('\n')[0]?.includes(',') ? '\t' : ',';
   const rows: string[][] = [];
   let row: string[] = [];
@@ -392,6 +392,34 @@ export function parseTable(text: string, max = 500): string[][] {
     rows.push(row);
   }
   return rows;
+}
+
+/** Lines of a text file, and rows and columns of a CSV, the board draws. Each is elements on the
+ * page, and a small file can be nothing but line breaks or commas. */
+const PREVIEW_LINES = 20_000;
+const PREVIEW_ROWS = 500;
+const PREVIEW_COLUMNS = 200;
+
+const shownFirst = (what: string) => `Showing the first ${what}; download the file to see it all.`;
+
+/** A text file as the lines to draw, with a note when there are more. */
+export function textPreview(text: string): { lines: string[]; note: string } {
+  const lines = text.split('\n', PREVIEW_LINES + 1);
+  if (lines.length <= PREVIEW_LINES) return { lines, note: '' };
+  return { lines: lines.slice(0, PREVIEW_LINES), note: shownFirst(`${PREVIEW_LINES.toLocaleString()} lines`) };
+}
+
+/** A CSV or TSV as the cells to draw, with a note when there are more. */
+export function tablePreview(text: string): { rows: string[][]; note: string } {
+  const rows = parseTable(text, PREVIEW_ROWS + 1);
+  const cut = [
+    rows.length > PREVIEW_ROWS ? `${PREVIEW_ROWS} rows` : '',
+    rows.some((r) => r.length > PREVIEW_COLUMNS) ? `${PREVIEW_COLUMNS} columns` : '',
+  ].filter(Boolean);
+  return {
+    rows: rows.slice(0, PREVIEW_ROWS).map((r) => r.slice(0, PREVIEW_COLUMNS)),
+    note: cut.length ? shownFirst(cut.join(' and ')) : '',
+  };
 }
 
 // --- discussion and review threads ----------------------------------------------------------

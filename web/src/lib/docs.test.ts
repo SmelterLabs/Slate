@@ -9,6 +9,8 @@ import {
   matchCommands,
   occurrenceAt,
   parseTable,
+  tablePreview,
+  textPreview,
   pathOf,
   taskIdFromLink,
   threadsOf,
@@ -141,15 +143,28 @@ describe('file docs', () => {
   });
 
   it('parses CSV with quotes and TSV', () => {
-    expect(parseTable('a,b\n"x, y","say ""hi"""\n')).toEqual([
+    expect(parseTable('a,b\n"x, y","say ""hi"""\n', 9)).toEqual([
       ['a', 'b'],
       ['x, y', 'say "hi"'],
     ]);
-    expect(parseTable('a\tb\r\n1\t2')).toEqual([
+    expect(parseTable('a\tb\r\n1\t2', 9)).toEqual([
       ['a', 'b'],
       ['1', '2'],
     ]);
     expect(parseTable('a,b\n1,2\n3,4', 2)).toHaveLength(2);
+  });
+
+  it('draws a bounded part of a file of line breaks or commas, and says so', () => {
+    const lines = textPreview('\n'.repeat(2_000_000));
+    expect(lines.lines).toHaveLength(20_000);
+    expect(lines.note).toBe('Showing the first 20,000 lines; download the file to see it all.');
+    expect(textPreview('a\nb')).toEqual({ lines: ['a', 'b'], note: '' });
+
+    const wide = tablePreview(`${','.repeat(1_000_000)}\n${'a\n'.repeat(600)}`);
+    expect(wide.rows).toHaveLength(500);
+    expect(wide.rows[0]).toHaveLength(200);
+    expect(wide.note).toBe('Showing the first 500 rows and 200 columns; download the file to see it all.');
+    expect(tablePreview('a,b\n'.repeat(500))).toMatchObject({ note: '' });
   });
 });
 

@@ -4,7 +4,7 @@
   // numbers, a CSV/TSV as a table, or a download card for anything else (DWG, ZIP, PPTX…). Bytes are fetched once with the token (docs.fileUrl) because
   // <iframe> and <img> cannot send the Authorization header themselves.
   import { fileSize } from '../../lib/activity';
-  import { parseTable, threadsOf, viewerKind, type DocRevision } from '../../lib/docs';
+  import { tablePreview, textPreview, threadsOf, viewerKind, type DocRevision } from '../../lib/docs';
   import { docs } from '../../lib/docs.svelte';
   import DocumentPreview from '../files/DocumentPreview.svelte';
   import Icon from '../Icon.svelte';
@@ -62,8 +62,8 @@
     };
   });
 
-  const rows = $derived(kind === 'table' && text !== null ? parseTable(text) : []);
-  const lines = $derived(kind === 'text' && text !== null ? text.split('\n') : []);
+  const table = $derived(tablePreview(kind === 'table' ? (text ?? '') : ''));
+  const plain = $derived(textPreview(kind === 'text' ? (text ?? '') : ''));
 </script>
 
 <div class="file-view" data-kind={kind} data-revision={revision.revision_no}>
@@ -122,7 +122,7 @@
       <div class="file-table-wrap">
         <table class="file-table">
           <tbody>
-            {#each rows as row, r (r)}
+            {#each table.rows as row, r (r)}
               <tr>
                 <th scope="row" class="file-rownum">{r + 1}</th>
                 {#each row as cell, c (c)}
@@ -132,7 +132,7 @@
             {/each}
           </tbody>
         </table>
-        {#if rows.length >= 500}<p class="muted small">Showing the first 500 rows.</p>{/if}
+        {#if table.note}<p class="muted small">{table.note}</p>{/if}
       </div>
     {/if}
   {:else if kind === 'text'}
@@ -143,8 +143,9 @@
         <div class="file-loading" aria-busy="true"><div class="sk-line"></div></div>
       {/if}
     {:else}
-      <pre class="file-text">{#each lines as line, n (n)}<span class="file-line"><span class="file-ln">{n + 1}</span>{line}
+      <pre class="file-text">{#each plain.lines as line, n (n)}<span class="file-line"><span class="file-ln">{n + 1}</span>{line}
 </span>{/each}</pre>
+      {#if plain.note}<p class="muted small">{plain.note}</p>{/if}
     {/if}
   {:else}
     <div class="file-card">
