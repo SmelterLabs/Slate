@@ -12,9 +12,11 @@ from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
 from sqlalchemy import select
 
 from conftest import API, raw_write, workspace_events
+from slate import webpush
 from slate.api import oauth as oauth_api
 from slate.db import SessionLocal
 from slate.models import Account, PushDelivery, PushSubscription, Token, utcnow
@@ -23,11 +25,11 @@ from slate.service import push
 from slate.settings import settings
 
 CALLBACK = "https://assistant.example.com/callback"
-KEYS = {
-    "p256dh": (
-        "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"
+KEYS = {  # a made-up browser's
+    "p256dh": webpush.b64url(
+        webpush._raw_public(ec.generate_private_key(ec.SECP256R1()).public_key())
     ),
-    "auth": "BTBZMqHH6r4Tts7J_aSIgg",
+    "auth": webpush.b64url(secrets.token_bytes(16)),
 }
 
 
@@ -355,11 +357,14 @@ def test_choosing_one_list_grants_only_that_list(client, alex, todo):
     assert [row["name"] for row in seen] == ["Chosen"]
 
 
-def test_consent_with_every_scope_unticked_grants_nothing(client, alex):
+def test_consent_with_every_scope_unticked_grants_nothing(client, alex, todo):
     _, challenge = _pkce()
     _, hidden = _consent(client, alex, challenge)
-    refused = _approve(client, alex, hidden, scope=[])
+    refused = _approve(client, alex, hidden, scope=[], list_ids=[todo["id"]], level="view")
     assert refused.status_code == 422 and "tick at least one scope" in refused.text
+    # What was picked stays picked, so the next press does not grant every list.
+    assert re.findall(r'value="([^"]*)" checked', refused.text) == [todo["id"]]
+    assert re.findall(r'value="([^"]*)" selected', refused.text) == ["view"]
     assert _approve(client, alex, hidden).status_code == 302  # the request still stands
 
 

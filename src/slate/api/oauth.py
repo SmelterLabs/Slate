@@ -50,6 +50,7 @@ def _consent_page(
     *,
     session_token: str | None = None,
     error: str | None = None,
+    picked: dict[str, Any] | None = None,
     status_code: int = 200,
 ) -> HTMLResponse:
     """The consent page. Its form answers with a redirect to the assistant, which a browser holds
@@ -59,7 +60,7 @@ def _consent_page(
         "form-action 'self'", f"form-action 'self' {back.scheme}://{back.netloc}"
     )
     return HTMLResponse(
-        _render_consent_page(ctx, session_token=session_token, error=error),
+        _render_consent_page(ctx, session_token=session_token, error=error, picked=picked),
         status_code=status_code,
         headers={**_CONSENT_HEADERS, "Content-Security-Policy": policy},
     )
@@ -194,9 +195,24 @@ SCOPE_MEANING = {
 
 
 def _render_consent_page(
-    ctx: dict[str, Any], *, session_token: str | None = None, error: str | None = None
+    ctx: dict[str, Any],
+    *,
+    session_token: str | None = None,
+    error: str | None = None,
+    picked: dict[str, Any] | None = None,
 ) -> str:
+    """`picked` is what a refused form held, shown again as it was: a page that forgot the lists
+    someone chose would grant all of them on the next press."""
     esc = html.escape
+    picked = picked or {"scopes": ctx["pending"].scopes}
+    held = {str(v) for key in ("scopes", "section_ids", "list_ids") for v in picked.get(key) or ()}
+
+    def tick(value: str) -> str:
+        return " checked" if value in held else ""
+
+    def chosen(key: str, value: str) -> str:
+        return " selected" if picked.get(key) == value else ""
+
     err_html = f'<p class="err" role="alert">{esc(error)}</p>' if error else ""
     pending: oauth.PendingConsent = ctx["pending"]
     account = ctx["account"]
@@ -206,13 +222,14 @@ def _render_consent_page(
     guardrails = ctx["guardrails"]
 
     scope_boxes = "\n".join(
-        f'<label class="row"><input type="checkbox" name="scope" value="{esc(s)}" checked> '
+        f'<label class="row"><input type="checkbox" name="scope" value="{esc(s)}"{tick(s)}> '
         f"{esc(SCOPE_MEANING[s])}</label>"
         for s in pending.scopes
     )
     section_boxes = (
         "\n".join(
-            f'<label class="row"><input type="checkbox" name="section_ids" value="{esc(s["id"])}"> '
+            f'<label class="row"><input type="checkbox" name="section_ids" '
+            f'value="{esc(s["id"])}"{tick(s["id"])}> '
             f"{esc(s['name'])}{' (Project)' if s['project'] else ''}</label>"
             for s in sections
         )
@@ -220,7 +237,8 @@ def _render_consent_page(
     )
     list_boxes = (
         "\n".join(
-            f'<label class="row"><input type="checkbox" name="list_ids" value="{esc(lst["id"])}"> '
+            f'<label class="row"><input type="checkbox" name="list_ids" '
+            f'value="{esc(lst["id"])}"{tick(lst["id"])}> '
             f"{esc(lst['name'])}</label>"
             for lst in lists
         )
@@ -232,7 +250,8 @@ def _render_consent_page(
     ]
     for agent in agents:
         agent_options.append(
-            f'<option value="{esc(agent["id"])}">@{esc(agent["handle"])} '
+            f'<option value="{esc(agent["id"])}"{chosen("account_id", agent["id"])}>'
+            f"@{esc(agent['handle'])} "
             f"({esc(agent['display_name'])}, agent)</option>"
         )
     guardrail_items = (
@@ -278,9 +297,9 @@ button{{padding:9px 16px;border-radius:6px;border:0;cursor:pointer;font-weight:6
 <h2>Access level cap</h2>
 <select name="level">
 <option value="">Account / scope default</option>
-<option value="view">view (read only)</option>
-<option value="comment">comment (read + comment)</option>
-<option value="edit">edit (full list edits)</option>
+<option value="view"{chosen("level", "view")}>view (read only)</option>
+<option value="comment"{chosen("level", "comment")}>comment (read + comment)</option>
+<option value="edit"{chosen("level", "edit")}>edit (full list edits)</option>
 </select>
 <h2>Exact project / section scope</h2>
 <p class="muted">Leave unchecked to allow all projects and lists you can reach,
@@ -416,6 +435,12 @@ async def authorize_post(request: Request, session: DbSession) -> Any:
             ctx,
             session_token=form_token,
             error="Nothing was approved: tick at least one scope, or choose Deny.",
+            picked={
+                "account_id": account_id,
+                "section_ids": section_ids,
+                "list_ids": list_ids,
+                "level": level,
+            },
             status_code=422,
         )
     _code, redirect_url = oauth.approve_consent(
