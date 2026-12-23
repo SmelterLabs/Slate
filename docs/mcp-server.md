@@ -126,7 +126,7 @@ the consent page are limited per client address (an IPv6 /64 counts as one), and
 replaces only its own oldest registration.
 
 **Transport settings** (`install()`): stateless (no server-held MCP sessions; every POST stands
-alone) and JSON responses (no SSE on `/mcp`; Slate never sends server-initiated requests).
+alone) and JSON responses (no SSE on `/mcp`: anything but `POST` is a 405, because Slate never sends server-initiated requests).
 DNS-rebinding protection is off: by default the SDK accepts only `Host: localhost/127.0.0.1`, which
 would 421 every request that arrives through a reverse proxy under the server's real host name,
 and a rebinding page cannot supply a bearer token anyway.

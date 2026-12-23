@@ -59,8 +59,10 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 | `webpush.py` | Web Push protocol: VAPID, ES256 JWT, aes128gcm. |
 | `mailer.py` | SMTP delivery for the email notification engine (`service/email.py`). |
 | `fastlane.py` | `Timing`, GZip, `Conditional` (ETags from the event cursor, `CACHEABLE`). |
+| `wire.py` | The HTTP connection below the app: a client that sends no request is cut off, and how many connections are open at once. |
+| `extract.py` | Reading an uploaded file's text and tables, run as a process of its own with limits on time and memory ([`docs/collaboration-security.md`](docs/collaboration-security.md#extraction-cap)). |
 | `batch.py` | `/batch` and `slate_batch`: many MCP actions in one request, atomic by default. |
-| `ratelimit.py`, `presence.py`, `monitor.py` | In-memory per-token buckets, who is around, what the Health page counts. |
+| `ratelimit.py`, `presence.py`, `monitor.py` | In-memory per-token buckets and `Slots` (how much one account, and everyone, has going on at once), who is around, what the Health page counts. |
 | `liveactivity.py` | In-memory lines a run posts about what it is doing now; sent to boards as id-less `item.activity`, and kept with the run's answer when it finishes (`comment_runs`). |
 | `mcp_tools.py`, `mcp_server.py` | The MCP tool table and the server ([`docs/mcp-server.md`](docs/mcp-server.md)). |
 | `docgen.py` | Generates [`docs/agents/reference/`](docs/agents/reference/) (`uv run slate docs`); `EVENT_DOCS`. |
@@ -69,7 +71,7 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 | `connection_models.py`, `runner_compat.py` | Agent connection rows; the runner protocol floor (426 for old runners). |
 | `service/core.py` | `apply_change()`, `Actor`, the write guard, `BOOKKEEPING`, `event_payload()`. |
 | `service/bus.py` | In-process pub/sub the stream and engines wake on. |
-| `service/errors.py` | `NotFound`/`Conflict`/`Invalid`/`Forbidden`/`Gone`/`Unavailable` → 404/409/422/403/410/503. |
+| `service/errors.py` | `NotFound`/`Conflict`/`Invalid`/`Forbidden`/`Gone`/`Busy`/`Unavailable` → 404/409/422/403/410/429/503. |
 | `service/accounts.py`, `sessions.py`, `collaboration.py`, `connections.py`, `human_auth.py`, `oauth.py`, `oauth_server.py` | Accounts, expiring tokens, human browser sessions, bootstrap guard and owner recovery; guest-session expiry notices; unified member/guest invitations and cookie sign-in; agent pairing; Argon2id passwords, magic links and OIDC sign-in; OAuth 2.1 PKCE client registration, consent and code exchange for remote MCP and OAuth server primitives. |
 | `service/access.py`, `permissions.py`, `audit.py` | Roles, shares, token limits and the two enforcing hooks; the writes behind them; the audit log ([`docs/permissions.md`](docs/permissions.md)). |
 | `service/agent_rules.py` | The agent deny-list: a fixed vocabulary of actions agent accounts may never do, whatever their token or role (`check`, `check_read`); people are never affected. Served at `GET`/`PUT /settings/agents`. |

@@ -1,9 +1,11 @@
 """Request body caps, raw uploads and the response a stored file is served with.
 
-`BodyLimit` caps every request body in the app at `MAX_REQUEST_BYTES` (a declared
-`Content-Length` over it gets 413 before any byte is read; a body with no length, or one
-that lies, is counted as it arrives and refused with 413 the moment it passes the cap). The
-cap fits the largest upload Slate takes, a 25 MB file sent as base64 JSON.
+`BodyLimit` caps every request body in the app (a declared `Content-Length` over the cap gets
+413 before any byte is read; a body with no length, or one that lies, is counted as it arrives
+and refused with 413 the moment it passes the cap): `MAX_REQUEST_BYTES` where a file may come,
+which fits the largest upload Slate takes, a 25 MB file sent as base64 JSON; `MAX_JSON_BYTES`
+elsewhere; `MAX_ANONYMOUS_BYTES` without a valid credential. It also bounds how long a body may
+take to arrive (408) and how much of them is held in memory at once (503).
 
 Reading a body under a size cap without trusting `Content-Length`: a chunked request carries
 no length, and `await request.body()` would buffer the whole thing before the service's own
@@ -18,6 +20,8 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
+from collections import Counter
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -27,16 +31,26 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from slate.api import auth
 from slate.service import attachments
-from slate.service.errors import Invalid, Unavailable
+from slate.service.errors import Invalid
 from slate.settings import settings
 
 # A 25 MB file as base64 (the JSON upload routes), and the whole request with room to spare.
 BASE64_MAX_CHARS = math.ceil(attachments.MAX_BYTES / 3) * 4
 MAX_REQUEST_BYTES = 36 * 1024 * 1024
+# Any other request is JSON with at most one long text, a page of a million characters.
+MAX_JSON_BYTES = 8 * 1024 * 1024
+_CARRIES_FILES = re.compile(
+    r"/mcp/?$|/api/v1/batch$|/api/v1/.+/(attachments|files|revisions)(/base64)?$"
+)
 # A request with no verified credential (bootstrap, accepting an invitation, an agent pairing
 # exchange, or a stranger) carries a few small fields; its body is refused past this before
 # anything parses it, so nobody without a valid token can make the server hold a large body.
 MAX_ANONYMOUS_BYTES = 64 * 1024
+# How long a body may take: without a byte, and as a whole (25 MB on a slow phone line fits).
+IDLE_SECONDS = 30.0
+BODY_SECONDS = 600.0
+ANONYMOUS_BODY_SECONDS = 15.0
+UPLOAD_WAIT_SECONDS = 20.0  # for room in memory among the other uploads
 
 
 def _over(limit: int) -> str:
@@ -45,27 +59,114 @@ def _over(limit: int) -> str:
     return f"request body is larger than {limit // (1024 * 1024)} MB"
 
 
-async def _authenticated(headers: list[tuple[bytes, bytes]]) -> bool:
-    cred = auth.extract_credential(headers)
-    if cred is None:
-        return False
-    token, cookie_auth = cred
-    return await run_in_threadpool(auth.verify_credential, token, cookie=cookie_auth)
+class BodyRefused(HTTPException):
+    """The request body will not be read (any further): too large, too slow, or no room."""
 
 
-class BodyTooLarge(HTTPException):
-    def __init__(self, limit: int) -> None:
-        super().__init__(status_code=413, detail=_over(limit))
+class _Budget:
+    """Request bytes held in memory at once, all requests together
+    (`SLATE_UPLOAD_MAX_CONCURRENT_BYTES`), and about half of that by one account, so nobody's
+    uploads keep everyone else's out. A body waits its turn a while before it is refused."""
+
+    def __init__(self) -> None:
+        self._held: Counter[str] = Counter()
+        self._freed = asyncio.Event()
+
+    def _fits(self, account_id: str, size: int, cap: int) -> bool:
+        share = max(cap // 2, min(cap, MAX_REQUEST_BYTES))  # always room for one whole upload
+        return self._held.total() + size <= cap and self._held[account_id] + size <= share
+
+    async def take(self, account_id: str, size: int) -> None:
+        cap = settings.upload_max_concurrent_bytes
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + UPLOAD_WAIT_SECONDS
+        while cap and not self._fits(account_id, size, cap):
+            freed = self._freed
+            try:
+                async with asyncio.timeout_at(deadline):
+                    await freed.wait()
+            except TimeoutError:
+                raise BodyRefused(503, "too many uploads in progress; try again shortly") from None
+        self._held[account_id] += size
+
+    def give(self, account_id: str, size: int) -> None:
+        self._held[account_id] -= size
+        if self._held[account_id] <= 0:
+            del self._held[account_id]
+        self._freed.set()  # wake whoever waits now; the next to wait gets a new event
+        self._freed = asyncio.Event()
+
+
+budget = _Budget()
+
+
+class _Body:
+    """One request's body as it arrives: counted against its cap, its share of memory and the
+    clock. `receive` raises `BodyRefused` out of wherever the app is reading it (FastAPI's JSON
+    parsing, `read_body`, the MCP transport)."""
+
+    def __init__(self, scope: Scope, receive: Receive) -> None:
+        self._receive = receive
+        self._headers = scope.get("headers") or []
+        path = scope.get("path", "")
+        self._most = (
+            MAX_ANONYMOUS_BYTES
+            if path.startswith("/oauth/")  # a few small fields, whoever sends them
+            else MAX_REQUEST_BYTES
+            if _CARRIES_FILES.match(path)
+            else MAX_JSON_BYTES
+        )
+        self._account_id: str | None = None
+        self._limit = MAX_ANONYMOUS_BYTES
+        self._seen = self._held = 0
+        self._started: float | None = None
+        self._done = False
+
+    async def allow(self, size: int) -> None:
+        """Refuse a body of `size` bytes, looking at who sends it only past the anonymous cap."""
+        if size > self._limit and self._account_id is None:
+            cred = auth.extract_credential(self._headers)
+            if cred is not None:
+                token, cookie = cred
+                self._account_id = await run_in_threadpool(
+                    auth.verify_credential, token, cookie=cookie
+                )
+            if self._account_id is not None:
+                self._limit = self._most
+        if size > self._limit:
+            raise BodyRefused(413, _over(self._limit))
+
+    async def receive(self) -> Message:
+        if self._done:
+            return await self._receive()  # waiting for the client to leave: a stream may, long
+        loop = asyncio.get_running_loop()
+        self._started = self._started or loop.time()
+        whole = BODY_SECONDS if self._account_id else ANONYMOUS_BODY_SECONDS
+        until = min(loop.time() + IDLE_SECONDS, self._started + whole)
+        try:
+            async with asyncio.timeout_at(until):
+                message = await self._receive()
+        except TimeoutError:
+            raise BodyRefused(408, "the request body took too long to arrive") from None
+        if message["type"] != "http.request":
+            return message
+        self._done = not message.get("more_body", False)
+        self._seen += len(message.get("body", b""))
+        await self.allow(self._seen)
+        if self._account_id is not None and self._seen > MAX_ANONYMOUS_BYTES:
+            await budget.take(self._account_id, self._seen - self._held)
+            self._held = self._seen
+        return message
+
+    def release(self) -> None:
+        if self._held:
+            budget.give(self._account_id or "", self._held)
 
 
 class BodyLimit:
-    """Refuse a request body over `MAX_REQUEST_BYTES` with 413, declared or streamed.
-
-    Unauthenticated requests are capped at `MAX_ANONYMOUS_BYTES`; credentials are verified
-    lazily only once a declared or streamed body exceeds that cap. A streamed body raises
-    `BodyTooLarge` out of `receive`, wherever the app is reading it (FastAPI's JSON parsing,
-    `read_body`, the MCP transport); FastAPI renders it as 413, and a caller that swallowed
-    it still gets the 413 here if nothing was sent yet."""
+    """Every request body in the app, read through `_Body`. A length declared over the cap is
+    refused before any byte is read; a caller that swallowed a refusal still gets it here if
+    nothing was sent yet."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -74,41 +175,8 @@ class BodyLimit:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        headers = scope.get("headers") or []
-        limit = MAX_ANONYMOUS_BYTES
-        checked = False
-
-        async def lift_if_authenticated() -> None:
-            nonlocal limit, checked
-            if checked:
-                return
-            checked = True
-            if await _authenticated(headers):
-                limit = MAX_REQUEST_BYTES
-
-        for name, value in headers:
-            if name == b"content-length":
-                stripped = value.strip()
-                if stripped.isdigit():
-                    declared = int(stripped)
-                    if declared > limit:
-                        await lift_if_authenticated()
-                        if declared > limit:
-                            await JSONResponse({"detail": _over(limit)}, 413)(scope, receive, send)
-                            return
-        seen = 0
+        body = _Body(scope, receive)
         started = False
-
-        async def counted() -> Message:
-            nonlocal seen
-            message = await receive()
-            if message["type"] == "http.request":
-                seen += len(message.get("body", b""))
-                if seen > limit:
-                    await lift_if_authenticated()
-                    if seen > limit:
-                        raise BodyTooLarge(limit)
-            return message
 
         async def watched(message: Message) -> None:
             nonlocal started
@@ -116,11 +184,16 @@ class BodyLimit:
             await send(message)
 
         try:
-            await self.app(scope, counted, watched)
-        except BodyTooLarge:
+            for name, value in scope.get("headers") or []:
+                if name == b"content-length" and value.strip().isdigit():
+                    await body.allow(int(value))
+            await self.app(scope, body.receive, watched)
+        except BodyRefused as exc:
             if started:
                 raise
-            await JSONResponse({"detail": _over(limit)}, 413)(scope, receive, send)
+            await JSONResponse({"detail": exc.detail}, exc.status_code)(scope, receive, send)
+        finally:
+            body.release()
 
 
 def install(app: FastAPI) -> None:
@@ -131,62 +204,10 @@ def too_large(limit: int) -> str:
     return f"file is larger than {limit // (1024 * 1024)} MB"
 
 
-UPLOAD_BUDGET_WAIT_SECONDS = 5.0
-
-
-class _UploadMemoryBudget:
-    """Process-wide in-flight upload byte budget across concurrent `read_body()` calls."""
-
-    def __init__(self) -> None:
-        self._used = 0
-        self._cond: asyncio.Condition | None = None
-        self._loop: asyncio.AbstractEventLoop | None = None
-
-    def _condition(self) -> asyncio.Condition:
-        loop = asyncio.get_running_loop()
-        if self._cond is None or self._loop is not loop:
-            self._cond = asyncio.Condition()
-            self._loop = loop
-            self._used = 0
-        return self._cond
-
-    async def reserve(self, nbytes: int) -> int:
-        cap = settings.upload_max_concurrent_bytes
-        if not cap or nbytes <= 0:
-            return 0
-        if nbytes > cap:
-            raise Unavailable("upload exceeds concurrent upload memory budget; try again shortly")
-        cond = self._condition()
-        deadline = asyncio.get_running_loop().time() + UPLOAD_BUDGET_WAIT_SECONDS
-        async with cond:
-            while self._used + nbytes > cap:
-                remaining = deadline - asyncio.get_running_loop().time()
-                if remaining <= 0:
-                    raise Unavailable("too many uploads in progress; try again shortly")
-                try:
-                    await asyncio.wait_for(cond.wait(), timeout=remaining)
-                except TimeoutError:
-                    raise Unavailable("too many uploads in progress; try again shortly") from None
-            self._used += nbytes
-        return nbytes
-
-    async def release(self, nbytes: int) -> None:
-        if nbytes <= 0:
-            return
-        cond = self._condition()
-        async with cond:
-            self._used = max(0, self._used - nbytes)
-            cond.notify_all()
-
-
-_upload_budget = _UploadMemoryBudget()
-
-
 async def read_body(request: Request, limit: int, message: str | None = None) -> bytes:
-    """The request body, at most `limit` bytes, bounded by the process-wide concurrent upload
-    memory budget (`SLATE_UPLOAD_MAX_CONCURRENT_BYTES`). A declared length over the cap is
-    refused before any byte is read; otherwise the stream is counted and budgeted as it arrives
-    and dropped the moment it passes the cap."""
+    """The request body, at most `limit` bytes. A declared length over the cap is refused before
+    any byte is read; otherwise the stream is counted as it arrives and dropped the moment it
+    passes the cap."""
     message = message or too_large(limit)
     declared = request.headers.get("content-length")
     if declared is not None:
@@ -199,16 +220,11 @@ async def read_body(request: Request, limit: int, message: str | None = None) ->
         except ValueError:
             raise Invalid("content-length is not a number") from None
     buf = bytearray()
-    reserved = 0
-    try:
-        async for chunk in request.stream():
-            if len(buf) + len(chunk) > limit:
-                raise Invalid(message)
-            reserved += await _upload_budget.reserve(len(chunk))
-            buf += chunk
-        return bytes(buf)
-    finally:
-        await _upload_budget.release(reserved)
+    async for chunk in request.stream():
+        if len(buf) + len(chunk) > limit:
+            raise Invalid(message)
+        buf += chunk
+    return bytes(buf)
 
 
 # Uploaded HTML or SVG must never run scripts as this origin.

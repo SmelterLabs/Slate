@@ -60,6 +60,9 @@ class Settings(BaseSettings):
     # Stored files (attachments, doc files and revisions, chat files) one member, guest or agent
     # may upload in total; owners and admins are not limited. 0 turns the limit off.
     storage_per_account_bytes: int = 2 * 1024**3
+    # Characters of text (task and page saves with their history, comments, messages) one member,
+    # guest or agent may write in a day; owners and admins are not limited. 0 = no limit.
+    text_per_account_per_day: int = 200_000_000
     # Total in-flight upload body bytes allowed across concurrent upload requests (0 = unlimited).
     upload_max_concurrent_bytes: int = 100 * 1024 * 1024
     rate_limit_enabled: bool = True

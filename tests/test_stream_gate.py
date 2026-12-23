@@ -60,8 +60,10 @@ def test_a_revoked_token_is_cut_off_at_the_next_event(client, alex, make_account
     assert gate.denied
 
 
-def test_one_token_holds_a_bounded_number_of_streams(client, alex, monkeypatch):
-    _, token_id = _gate(client, alex)
-    monkeypatch.setitem(events_api._open_streams, token_id, events_api.MAX_STREAMS_PER_TOKEN)
-    r = client.get(f"{API}/events/stream", headers=alex)
-    assert r.status_code == 429 and "streams" in r.json()["detail"]
+def test_one_account_holds_a_bounded_number_of_streams(client, alex, monkeypatch):
+    gate, _ = _gate(client, alex)
+    monkeypatch.setattr(events_api.open_streams, "each", 1)
+    with events_api.open_streams.hold(gate.account_id):
+        for path in ("events", "checkin"):  # one count for both doors
+            r = client.get(f"{API}/{path}/stream", headers=alex)
+            assert r.status_code == 429 and "streams" in r.json()["detail"]

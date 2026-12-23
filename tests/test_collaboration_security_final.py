@@ -10,14 +10,16 @@ import pytest
 from sqlalchemy import select
 
 from conftest import API
+from slate import extract as parsers
 from slate.db import SessionLocal
 from slate.models import Account, Event, utcnow
-from slate.service import access, push, reminders
-from slate.service import doc_files as doc_compare
+from slate.service import access, doc_files, push, reminders
 from slate.service.core import event_payload
 from test_assigned_comments import _item
 from test_collaboration_attention import guest
 from test_push import Browser
+
+CAP = 64 * 1024 * 1024
 
 
 def setup_digest(client, alex, todo, db, monkeypatch, partial=False):
@@ -216,7 +218,7 @@ def test_docx_nested_paragraphs_rejected_without_amplification():
     data = docx(xml)
     tracemalloc.start()
     try:
-        result = doc_compare.extract("hostile.docx", "", data)[0]
+        result = doc_files.extract("hostile.docx", "", data)[0]
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
@@ -225,7 +227,7 @@ def test_docx_nested_paragraphs_rejected_without_amplification():
 
 
 def test_docx_output_budget_applies_before_join(monkeypatch):
-    monkeypatch.setattr(doc_compare, "MAX_TEXT", 1000)
+    monkeypatch.setattr(parsers, "MAX_TEXT", 1000)
     xml = (
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
         + ("<w:p><w:r><w:t>" + "A" * 10000 + "</w:t></w:r></w:p>") * 100
@@ -234,7 +236,7 @@ def test_docx_output_budget_applies_before_join(monkeypatch):
     data = docx(xml)
     tracemalloc.start()
     try:
-        result = doc_compare._docx_text(data)
+        result = parsers._docx_text(data, CAP)
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
@@ -252,7 +254,7 @@ def test_digest_live_projection_is_per_recipient(client, alex, todo, db, monkeyp
     assert projected["after"]["counts"]["overdue"] == 1
     assert "CONFIDENTIAL" not in json.dumps(projected)
     assert "CONFIDENTIAL" in json.dumps(payload)
-    replay = _read_page("0", Filters.parse("account.digest", None), guest_gate)
+    replay, _more = _read_page("0", Filters.parse("account.digest", None), guest_gate)
     assert replay[0]["after"] == projected["after"]
     owner_id = client.get(API + "/me", headers=alex).json()["account"]["id"]
     assert _gate_check(access.EventGate(owner_id), payload) == payload
@@ -291,19 +293,19 @@ def test_docx_rejects_deep_or_nested_text(inner):
             + "</w:p></w:document>"
         ).encode()
     )
-    assert doc_compare.extract("hostile.docx", "", data)[0] is None
+    assert doc_files.extract("hostile.docx", "", data)[0] is None
 
 
 def test_docx_budget_preserves_paragraphs_and_validates_tail(monkeypatch):
-    monkeypatch.setattr(doc_compare, "MAX_TEXT", 5)
+    monkeypatch.setattr(parsers, "MAX_TEXT", 5)
     prefix = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
     valid = (
         prefix
         + "<w:p><w:r><w:t>AB</w:t></w:r></w:p><w:p><w:r><w:t>CDmore</w:t></w:r></w:p></w:document>"
     )
-    assert doc_compare._docx_text(docx(valid.encode())) == "AB\nCD"
+    assert parsers._docx_text(docx(valid.encode()), CAP) == "AB\nCD"
     invalid = valid[:-13] + "<w:p><w:p/></w:p></w:document>"
-    assert doc_compare.extract("invalid.docx", "", docx(invalid.encode()))[0] is None
+    assert doc_files.extract("invalid.docx", "", docx(invalid.encode()))[0] is None
 
 
 _OOXML = "http://schemas.openxmlformats.org"
@@ -370,32 +372,25 @@ def test_xlsx_shared_strings_bomb_is_refused_before_openpyxl_inflates_it(monkeyp
     def never(*_a, **_k):
         raise AssertionError("openpyxl must not open a workbook over the extraction cap")
 
-    monkeypatch.setattr("openpyxl.load_workbook", never)
-    import time
-
+    monkeypatch.setattr("openpyxl.reader.excel.ExcelReader", never)
     tracemalloc.start()
-    started = time.perf_counter()
     try:
-        text, tables = doc_compare.extract(
-            "hostile.xlsx",
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            data,
-        )
+        with pytest.raises(ValueError, match="over cap"):
+            parsers.read("xlsx", data, 8 * 1024 * 1024)
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
-    assert time.perf_counter() - started < 1.0
-    assert (text, tables) == (None, None)
     assert peak < 4_000_000
+    assert doc_files.extract("hostile.xlsx", "", data) == (None, None)
 
 
-def test_xlsx_absurd_inflation_ratio_is_refused_under_the_cap(monkeypatch):
+def test_xlsx_absurd_inflation_ratio_is_refused_under_the_cap():
     # Well under the byte cap, but a 6 MiB part from a few KB is not a spreadsheet anyone made.
     body = b"<sst>" + b"\x00" * (6 * 1024 * 1024) + b"</sst>"
     data = xlsx_package(body)
     assert len(data) < 20_000
     with pytest.raises(ValueError, match="inflates"):
-        doc_compare._check_archive(data)
+        parsers._check_archive(data, CAP)
 
 
 def test_a_small_xlsx_still_indexes_its_cells_and_table():
@@ -408,18 +403,15 @@ def test_a_small_xlsx_still_indexes_its_cells_and_table():
     ws.append(["Banner", 12.5])
     buf = io.BytesIO()
     wb.save(buf)
-    text, tables = doc_compare.extract("quote.xlsx", "", buf.getvalue())
+    text, tables = doc_files.extract("quote.xlsx", "", buf.getvalue())
     assert text == "## Quote\nItem\tPrice\nBanner\t12.5"
     assert tables == [["Quote", [["Item", "Price"], ["Banner", "12.5"]]]]
 
 
-def test_pdf_extraction_stops_at_the_inflated_byte_budget(monkeypatch):
+def test_pdf_extraction_stops_at_the_inflated_byte_budget():
     from pypdf import PdfWriter
     from pypdf.generic import DecodedStreamObject, NameObject
 
-    from slate.settings import settings
-
-    monkeypatch.setattr(settings, "doc_extract_max_bytes", 1024 * 1024)
     w = PdfWriter()
     for _ in range(3):
         page = w.add_blank_page(width=200, height=200)
@@ -430,6 +422,6 @@ def test_pdf_extraction_stops_at_the_inflated_byte_budget(monkeypatch):
     w.write(buf)
     data = buf.getvalue()
     assert len(data) < 20_000
-    text = doc_compare._pdf_text(data)
+    text = parsers._pdf_text(data, 1024 * 1024)
     assert "--- page 1 ---" in text
     assert "--- page 2 ---" not in text  # the second page would pass 1 MiB inflated

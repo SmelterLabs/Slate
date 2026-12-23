@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from slate.api.auth import DbSession, ReadAuth, WriteAuth
 from slate.api.lists import list_out
-from slate.api.schemas import PAGE_BODY_MAX, ChildIn, ItemOut, ListOut
+from slate.api.schemas import PAGE_BODY_MAX, ChildIn, ItemOut, ListOut, TagNames
 from slate.api.uploads import BASE64_MAX_CHARS, file_response, read_body
 from slate.models import DOC_TITLE_MAX
 from slate.service import access, doc_files, doc_pages, doc_threads
@@ -51,7 +51,7 @@ class DocIn(BaseModel):
         description="`file`: an uploaded file with revisions (POST /docs/{id}/revisions next), "
         "its body a description; `folder`: a container inside a drawer",
     )
-    tags: list[str] | None = Field(default=None, description="Tag names; unknown ones are made")
+    tags: TagNames | None = Field(default=None, description="Tag names; unknown ones are made")
 
 
 class ReplaceSection(BaseModel):
@@ -87,7 +87,7 @@ class DocPatch(BaseModel):
     note: str | None = Field(
         default=None, max_length=200, description="Name the version this save closes"
     )
-    tags: list[str] | None = Field(default=None, description="Replaces the doc's tags (names)")
+    tags: TagNames | None = Field(default=None, description="Replaces the doc's tags (names)")
 
 
 class DocMoveIn(BaseModel):
@@ -109,9 +109,13 @@ class DocDuplicateIn(BaseModel):
 class DocTaskIn(ChildIn):
     list_id: str | None = Field(default=None, description="Default: the doc's list")
     replace: str | None = Field(
-        default=None, description="Text in the doc that becomes the task's embed (a selection)"
+        default=None,
+        max_length=20_000,
+        description="Text in the doc that becomes the task's embed (a selection)",
     )
-    occurrence: int = Field(default=0, ge=0, description="Which appearance of `replace`, from 0")
+    occurrence: int = Field(
+        default=0, ge=0, le=10_000, description="Which appearance of `replace`, from 0"
+    )
     base_revision: int | None = Field(default=None, description="409 if the doc changed since")
 
 
@@ -524,9 +528,9 @@ def duplicate_doc(doc_id: str, body: DocDuplicateIn, auth: WriteAuth, session: D
 
 @router.get("/docs/{doc_id}/versions", response_model=list[VersionOut])
 def versions(doc_id: str, _: ReadAuth, session: DbSession) -> list[dict]:
-    """Page history, newest first, without bodies (one version per sitting of edits)."""
-    rows = [doc_pages.version_out(v, body=False) for v in doc_pages.versions_of(session, doc_id)]
-    return access.scrub(session, rows)
+    """Page history, newest first, without bodies (one version per sitting of edits; the newest
+    1,000)."""
+    return access.scrub(session, doc_pages.versions_of(session, doc_id))
 
 
 @router.get("/docs/{doc_id}/versions/{version_no}", response_model=VersionOut)

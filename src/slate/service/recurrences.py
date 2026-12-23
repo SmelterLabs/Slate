@@ -82,6 +82,13 @@ WEEK_AHEAD = 7  # days; see `default_lead_days`
 MAX_SPAWN_PER_TICK = 100
 MIN_DTSTART_YEAR = 1970
 NEXT_SHOWN = 5
+# A rule is walked day by day from its start, in Python, once for each BYSETPOS it names.
+MAX_RRULE_CHARS = 500
+MAX_SETPOS = 10
+MAX_YEARS_AHEAD = 10  # how far off `upcoming` looks
+# Events one tick may record for one rule before it leaves the rest to the next: a long
+# checklist copied onto many cards would otherwise hold every other write until it is done.
+MAX_TICK_EVENTS = 2000
 FREQS = {YEARLY: "YEARLY", MONTHLY: "MONTHLY", WEEKLY: "WEEKLY", DAILY: "DAILY"}
 
 FIELDS = frozenset(
@@ -187,6 +194,8 @@ def _clean_rrule(value: str | None) -> str:
         text = text[len("RRULE:") :]
     if not text:
         raise Invalid("rrule is required, e.g. FREQ=WEEKLY;INTERVAL=2;BYDAY=WE")
+    if len(text) > MAX_RRULE_CHARS:
+        raise Invalid(f"rrule is longer than {MAX_RRULE_CHARS} characters")
     if "\n" in text or "\r" in text or ":" in text:
         raise Invalid("rrule is a single RRULE line (FREQ=...;...); set dtstart separately")
     if "FREQ=" not in text:
@@ -201,6 +210,8 @@ def _clean_rrule(value: str | None) -> str:
         # dateutil accepts INTERVAL=0 and then yields the same instant for ever: the
         # scheduler would loop inside the write lock and every write in Slate would hang.
         raise Invalid("rrule INTERVAL must be at least 1")
+    if len(rule._bysetpos or ()) > MAX_SETPOS:
+        raise Invalid(f"rrule may name at most {MAX_SETPOS} BYSETPOS")
     if "BYMINUTE=" in text or "BYSECOND=" in text or (rule._byhour and len(rule._byhour) > 1):
         # Sub-daily is refused as a FREQ; these are the same thing through the back door
         # (BYHOUR=0..23;BYMINUTE=0..59 is 1,440 items a day, spawned in one transaction).
@@ -261,6 +272,8 @@ def occurrences(rule: Recurrence, start: datetime) -> Iterator[Occurrence]:
         if prev is not None and naive <= prev:
             return  # a rule that stopped advancing (INTERVAL=0) would otherwise loop for ever
         prev = naive
+        if naive.year > dates.MAX_YEAR:
+            return  # the end of what a date can say; weekend and zone arithmetic needs room
         if skip:
             if naive.weekday() >= 5:
                 naive += timedelta(days=7 - naive.weekday())
@@ -655,6 +668,8 @@ def upcoming(
         raise Invalid("end is before start")
     if (end - start).days > MAX_UPCOMING_DAYS:
         raise Invalid(f"ask for at most {MAX_UPCOMING_DAYS} days at a time")
+    if start.year > utcnow().year + MAX_YEARS_AHEAD:
+        raise Invalid(f"ask for dates in the next {MAX_YEARS_AHEAD} years")
     q = select(Recurrence).where(
         Recurrence.paused_at.is_(None),
         Recurrence.ended_at.is_(None),
@@ -1078,7 +1093,8 @@ def _materialize_rule(session: Session, actor: Actor, rule_id: str, now: datetim
                 cx.set(rule, "next_run_at", None, "recurrence.advanced")
             return spawned
         for occ in occurrences(rule, rule.next_run_at):
-            if occ.at > horizon or len(spawned) >= MAX_SPAWN_PER_TICK:
+            full = len(spawned) >= MAX_SPAWN_PER_TICK or len(cx.events) > MAX_TICK_EVENTS
+            if occ.at > horizon or full:
                 cursor = occ.at
                 break
             taken = session.scalar(

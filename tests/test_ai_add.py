@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from conftest import API
+from slate import outbound
 from slate.service import aiadd
 from slate.settings import settings
 
@@ -430,13 +431,15 @@ def test_anthropic_and_ollama_transports_and_size_cap(monkeypatch):
     # Oversized answer is refused
     huge = (
         b'{"content": [{"type": "tool_use", "input": {"title": "'
-        + b"x" * (aiadd.MAX_ANSWER_BYTES + 10)
+        + b"x" * (outbound.ANSWER_CAP_BYTES + 10)
         + b'"}}]}'
     )
     monkeypatch.setattr(
-        aiadd, "transport", httpx.MockTransport(lambda r: httpx.Response(200, content=huge))
+        aiadd,
+        "transport",
+        httpx.MockTransport(lambda r: httpx.Response(200, stream=httpx.ByteStream(huge))),
     )
-    with pytest.raises(ValueError, match="too long"):
+    with pytest.raises(httpx.ReadError, match="too long"):
         aiadd.call_model("system", "words")
 
     # Ollama response still works

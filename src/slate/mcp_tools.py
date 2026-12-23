@@ -17,6 +17,7 @@ stdio. See docs/mcp-server.md.
 
 from __future__ import annotations
 
+import functools
 import inspect
 import json
 import sys
@@ -2192,24 +2193,27 @@ def description(spec: ToolSpec) -> str:
 def tool_list(names: list[str] | tuple[str, ...] | None = None) -> list[mcp_types.Tool]:
     """The tools `names` names, in that order. None lists every tool."""
     if names is None:
-        specs = list(TOOLS.values())
-    else:
-        missing = [name for name in names if name not in TOOLS]
-        if missing:
-            raise ToolError(f"unknown tool '{missing[0]}'; tools: {', '.join(TOOLS)}")
-        specs = [TOOLS[name] for name in names]
-    return [
-        mcp_types.Tool(
-            name=spec.name,
+        names = list(TOOLS)
+    missing = [name for name in names if name not in TOOLS]
+    if missing:
+        raise ToolError(f"unknown tool '{missing[0]}'; tools: {', '.join(TOOLS)}")
+    return [_listed(name) for name in names]
+
+
+@functools.cache
+def _listed(name: str) -> mcp_types.Tool:
+    """One tool as clients see it. Kept: building its schema from the code takes milliseconds,
+    and a client may ask for all of them with every call."""
+    spec = TOOLS[name]
+    return mcp_types.Tool(
+        name=spec.name,
+        title=spec.title,
+        description=description(spec),
+        input_schema=input_schema(spec),
+        annotations=mcp_types.ToolAnnotations(
             title=spec.title,
-            description=description(spec),
-            input_schema=input_schema(spec),
-            annotations=mcp_types.ToolAnnotations(
-                title=spec.title,
-                read_only_hint=spec.read_only,
-                destructive_hint=None if spec.read_only else spec.destructive,
-                open_world_hint=False,
-            ),
-        )
-        for spec in specs
-    ]
+            read_only_hint=spec.read_only,
+            destructive_hint=None if spec.read_only else spec.destructive,
+            open_world_hint=False,
+        ),
+    )

@@ -247,6 +247,8 @@ READS = {
         "ask_headline",
         "ask_view",
         "authorizing",
+        "check_share",
+        "mentions_of",
         "typed_in_charge",
         "get_comment",
         "clean_emoji",
@@ -285,6 +287,7 @@ READS = {
     "slate.service.checklists": {"get_checklist", "get_entry", "checklists_of"},
     "slate.service.attachments": {
         "check_storage",
+        "check_written",
         "decode_base64",
         "get_attachment",
         "attachment_views",

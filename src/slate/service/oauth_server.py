@@ -161,6 +161,8 @@ def exchange_code(
     match = CODE_RE.fullmatch((code or "").strip())
     if not match or not PKCE_RE.fullmatch(code_verifier or ""):
         raise Invalid("invalid authorization code or code_verifier")
+    if session.get(OAuthAuthCode, match[1]) is None:  # a made-up code never waits for the lock
+        raise Gone("authorization code is invalid, expired, or already used")
     with apply_change(session, Actor("pending", Source.api)) as cx:
         row = session.get(OAuthAuthCode, match[1], populate_existing=True)
         if (

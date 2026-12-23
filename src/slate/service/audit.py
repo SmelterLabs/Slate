@@ -19,6 +19,7 @@ from typing import Any
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from slate.db import page_within
 from slate.models import (
     Account,
     AccountKind,
@@ -33,12 +34,13 @@ from slate.models import (
 )
 from slate.service import access, agent_rules, guests, revert
 from slate.service.access import event_snapshots
-from slate.service.core import jsonable
+from slate.service.core import EVENT_SIZE, jsonable
 from slate.service.errors import Invalid
 from slate.service.export import csv_cell
 
 MAX_PAGE = 500
 EXPORT_MAX = 50_000
+EXPORT_CHARS = 50_000_000  # an export also ends here; narrow the filter for the rest
 
 
 @dataclass(frozen=True)
@@ -371,9 +373,7 @@ def page(
     q = _query(session, f)
     if before:
         q = q.where(Event.id < before)
-    events = list(session.scalars(q.order_by(Event.id.desc()).limit(limit + 1)))
-    more = len(events) > limit
-    events = events[:limit]
+    events, more = page_within(session, q, Event.id, EVENT_SIZE, limit, newest=True)
     return {
         "entries": _rows(session, events),
         "next_before": events[-1].id if more else None,
@@ -417,14 +417,14 @@ CSV_COLUMNS = (
 
 
 def export_csv(session: Session, f: AuditFilter) -> str:
-    """The filtered log as CSV, newest first, up to `EXPORT_MAX` rows."""
+    """The filtered log as CSV, newest first, up to `EXPORT_MAX` rows or `EXPORT_CHARS`."""
     agent_rules.check_read(session, "export")
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(CSV_COLUMNS)
     before: str | None = None
     sent = 0
-    while sent < EXPORT_MAX:
+    while sent < EXPORT_MAX and buf.tell() < EXPORT_CHARS:
         chunk = page(session, f, before=before, limit=MAX_PAGE)
         for r in chunk["entries"]:
             item = r["item"] or {}

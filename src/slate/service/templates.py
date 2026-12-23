@@ -8,9 +8,10 @@ workspace templates.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from slate.models import Item, ItemTag, Role, Tag, Template
@@ -20,6 +21,8 @@ from slate.service.errors import Forbidden, Invalid, NotFound
 
 VALID_KINDS = ("task", "list")
 MAX_TEMPLATE_TASKS = 100
+MAX_TEMPLATE_CHARS = 1_000_000  # everything one template holds
+MAX_TEMPLATES = 200  # one account's own
 
 
 def _is_guest(session: Session) -> bool:
@@ -118,6 +121,23 @@ def _snapshot_task(session: Session, item: Item) -> dict[str, Any]:
     }
 
 
+def _save(session: Session, actor: Actor, tpl: Template) -> Template:
+    own = select(func.count()).select_from(Template).where(Template.owner_id == actor.account_id)
+    if session.scalar(own) >= MAX_TEMPLATES:
+        raise Invalid(f"you have {MAX_TEMPLATES} templates, the most one account keeps")
+    if len(json.dumps(tpl.payload_json, ensure_ascii=False)) > MAX_TEMPLATE_CHARS:
+        raise Invalid(
+            f"this is too much text for one template (at most {MAX_TEMPLATE_CHARS:,} characters)"
+        )
+    with apply_change(session, actor) as cx:
+        return cx.create(tpl, "template.created", after=_summary(tpl))
+
+
+def _summary(tpl: Template) -> dict[str, Any]:
+    """What history records of a template: which one, never the copy of the tasks it holds."""
+    return {"name": tpl.name, "kind": tpl.kind, "owner_id": tpl.owner_id, "shared": tpl.shared}
+
+
 def _clean_name(value: str | None, fallback: str) -> str:
     cleaned = (value if value is not None else fallback).strip()
     if not cleaned:
@@ -142,19 +162,18 @@ def save_task_template(
     tpl_name = _clean_name(name, item.title)
     desc = (description or "").strip()[:500] or None
     payload = _snapshot_task(session, item)
-    with apply_change(session, actor) as cx:
-        tpl = cx.create(
-            Template(
-                name=tpl_name,
-                kind="task",
-                description=desc,
-                payload_json=payload,
-                owner_id=actor.account_id,
-                shared=bool(shared),
-            ),
-            "template.created",
-        )
-    return tpl
+    return _save(
+        session,
+        actor,
+        Template(
+            name=tpl_name,
+            kind="task",
+            description=desc,
+            payload_json=payload,
+            owner_id=actor.account_id,
+            shared=bool(shared),
+        ),
+    )
 
 
 def save_list_template(
@@ -196,19 +215,18 @@ def save_list_template(
         "statuses": statuses,
         "tasks": tasks,
     }
-    with apply_change(session, actor) as cx:
-        tpl = cx.create(
-            Template(
-                name=tpl_name,
-                kind="list",
-                description=desc,
-                payload_json=payload,
-                owner_id=actor.account_id,
-                shared=bool(shared),
-            ),
-            "template.created",
-        )
-    return tpl
+    return _save(
+        session,
+        actor,
+        Template(
+            name=tpl_name,
+            kind="list",
+            description=desc,
+            payload_json=payload,
+            owner_id=actor.account_id,
+            shared=bool(shared),
+        ),
+    )
 
 
 def _materialize_task(
@@ -303,4 +321,5 @@ def delete_template(
     if tpl.owner_id != by.account.id and not by.is_admin:
         raise Forbidden("only the template owner or an admin can delete this template")
     with apply_change(session, actor) as cx:
-        cx.delete(tpl, "template.deleted")
+        cx.record("template.deleted", subject_id=tpl.id, before=_summary(tpl), covers=[tpl])
+        session.delete(tpl)

@@ -25,7 +25,7 @@ def _chunks(total: int, size: int = 64 * 1024):
 
 @pytest.fixture
 def small_cap(monkeypatch):
-    monkeypatch.setattr(uploads, "MAX_REQUEST_BYTES", 64 * 1024)
+    monkeypatch.setattr(uploads, "MAX_JSON_BYTES", 64 * 1024)
     return 64 * 1024
 
 
@@ -251,7 +251,7 @@ def test_small_requests_and_malformed_tokens_skip_bodylimit_db_lookups(client, m
     calls: list[tuple[str, bool]] = []
     real_verify = auth.verify_credential
 
-    def spy(token: str, *, cookie: bool = False) -> bool:
+    def spy(token: str, *, cookie: bool = False) -> str | None:
         calls.append((token, cookie))
         return real_verify(token, cookie=cookie)
 

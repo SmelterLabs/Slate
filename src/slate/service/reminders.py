@@ -29,7 +29,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from slate import dates
@@ -56,7 +56,7 @@ from slate.service.core import Actor, apply_change, jsonable
 from slate.service.errors import Forbidden, Invalid, NotFound
 from slate.service.lists import WORK_LIST, on_work_list
 
-MAX_PER_ITEM = 20
+MAX_PER_ITEM = 20  # for each account; ten times that for everyone together
 MAX_BEFORE_MINUTES = 60 * 24 * 60  # 60 days
 DEFAULT_DIGEST_HOUR = 7
 DIGEST_ITEMS = 10  # per group, in the event
@@ -168,9 +168,12 @@ def add_reminder(
             return same
     if note is not None and len(note) > 280:
         raise Invalid("note is limited to 280 characters")
-    count = len(list(session.scalars(select(Reminder.id).where(Reminder.item_id == item.id))))
-    if count >= MAX_PER_ITEM:
-        raise Invalid(f"an item keeps at most {MAX_PER_ITEM} reminders")
+    on_item = select(func.count()).select_from(Reminder).where(Reminder.item_id == item.id)
+    # Each account has its own share, so nobody's reminders keep another from setting one.
+    if session.scalar(on_item.where(Reminder.account_id == account_id)) >= MAX_PER_ITEM:
+        raise Invalid(f"an account keeps at most {MAX_PER_ITEM} reminders on one item")
+    if session.scalar(on_item) >= 10 * MAX_PER_ITEM:
+        raise Invalid(f"an item keeps at most {10 * MAX_PER_ITEM} reminders")
     reminder = Reminder(
         id=new_id(),
         item_id=item.id,
@@ -186,12 +189,16 @@ def add_reminder(
 
 
 def remove_reminder(session: Session, actor: Actor, reminder_id: str) -> None:
-    """Its target or its creator may remove a reminder."""
+    """Its target, its creator, an owner or an admin may remove a reminder."""
     r = session.get(Reminder, reminder_id)
     if r is None:
         raise NotFound(f"reminder {reminder_id} not found")
-    if actor.account_id not in (r.account_id, r.created_by):
-        raise Forbidden("only the reminded account or whoever set it can remove a reminder")
+    if actor.account_id not in (r.account_id, r.created_by) and not access.is_admin(
+        session, actor.account_id
+    ):
+        raise Forbidden(
+            "only the reminded account, whoever set it or an admin can remove a reminder"
+        )
     with apply_change(session, actor) as cx:
         cx.delete(r, "item.reminder_removed")
 

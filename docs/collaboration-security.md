@@ -45,8 +45,19 @@ the revision is simply not indexed (`has_text` false, the same contract as an un
 file). Revisions say so (`has_text`, "not searchable" in the history panel) and compare
 answers `kind: none` with a `message` naming the unindexed revision instead of parsing.
 
+**The parsers run in a process of their own** (`slate/extract.py`, started by
+`doc_files.extract`): checks made beforehand bound the ways a hostile file is known to cost
+hours or gigabytes, and the process bounds the rest. It is ended after `READ_SECONDS` (40 s);
+on Linux it may map at most `MEMORY_BYTES` (1 GiB) and use `CPU_SECONDS` (30); at most
+`READERS` (2) run at once, and an upload that waits over `READ_WAIT_SECONDS` for its turn is
+a 503 to try again. The child gets the file on stdin and none of Slate's environment, so it
+holds no secret. A child that dies or is ended leaves the file unindexed. The caller's right to
+store the file is checked before it is read, and an atomic batch, which holds the write lock,
+refuses the ops that read one.
+
 - **XLSX** (`_check_archive`, before `openpyxl.load_workbook`, which loads
-  `xl/sharedStrings.xml` whole even read-only; the row/column limits apply only after that): every
+  `xl/sharedStrings.xml` whole even read-only; the row/column limits apply only after that): only
+  stored and deflated members are read (Python inflates the other methods without a limit); every
   zip member's declared `file_size` and their total must fit the cap; a member over 4 MiB that
   inflates 200x or more from its `compress_size` is a bomb, not a workbook (real OOXML deflates
   10-50x); then each member is inflated in 64 KiB chunks under the same running budget, because
@@ -59,7 +70,9 @@ answers `kind: none` with a `message` naming the unindexed revision instead of p
   part once per sheet that names it) and refuses a part it would load whole as a tree with over
   `MAX_TREE_ELEMENTS` (250,000) elements. All of it runs under one `XLSX_SECONDS` (15 s)
   deadline.
-- **DOCX** uses a streaming reader; its part limit is the same setting.
+- **DOCX** uses a streaming reader; its part limit is the same setting, with the same rules for
+  a member, at most `MAX_WORD_ELEMENTS` (2 million) elements and `DOCX_SECONDS` (15 s).
+- **CSV/TSV**: a row that runs on past `MAX_ROW_CHARS` (2 million characters) ends the table there.
 - **PDF** (`_pdf_text`): before a page is opened, its `/Contents` streams and form XObjects are
   measured with `zlib.decompressobj().decompress(raw, remaining + 1)`, so a stream past the
   budget costs at most the budget to find out; pages past it are not opened, and the `MAX_TEXT`
@@ -80,8 +93,12 @@ answers `kind: none` with a `message` naming the unindexed revision instead of p
   and both doc upload routes stream `request.stream()` with a running count and stop at the cap with a 422,
   so a chunked request (no `Content-Length`) cannot skip the pre-check and be buffered whole; a
   non-numeric length is a 422, not a 500.
-- **Every request body is capped** (`api/uploads.BodyLimit`, outermost middleware): 36 MB, which
-  fits a 25 MB file sent as base64 JSON. A declared `Content-Length` over it is a 413 before any
+- **Every request body is capped** (`api/uploads.BodyLimit`, outermost middleware): 36 MB on the
+  routes a file may come through (`/mcp`, `/batch`, attachments, files and revisions), which
+  fits a 25 MB file sent as base64 JSON; 8 MB on every other route; 64 KB on the OAuth forms. A
+  body that sends nothing for 30 s, or takes over 10 minutes, is a 408. Bodies over 64 KB share
+  `SLATE_UPLOAD_MAX_CONCURRENT_BYTES` (100 MB) of memory, about half of it for any one account;
+  one that finds no room in 20 s is a 503. A declared `Content-Length` over it is a 413 before any
   byte is read; a chunked body is counted as it arrives and refused with 413 at the cap, so no
   JSON route buffers an unbounded body. The long text fields have their own limits
   (`api/schemas.py`): a task's body and acceptance 200,000 characters, a comment 50,000, a page
@@ -95,31 +112,65 @@ answers `kind: none` with a `message` naming the unindexed revision instead of p
 - **Stored files per account** (attachments, doc files and revisions, chat files, summed by
   `uploaded_by`) are capped at `SLATE_STORAGE_PER_ACCOUNT_BYTES` (default 2 GB, 0 = off) for
   members, guests and agents (`attachments.check_storage`, called by every upload); owners and
-  admins are not limited.
+  admins are not limited. A member and their personal agents (at most 20) share one allowance.
+- **Text written per account** is capped at `SLATE_TEXT_PER_ACCOUNT_PER_DAY` characters (default
+  200 million, 0 = off; `attachments.check_written`, called by `apply_change` as it commits):
+  history keeps every version, so text fills a disk as files do. Counted in memory, for the same
+  accounts as stored files.
 - **Served files** (`uploads.file_response`): an inline text file is sent as `text/plain`, so an
   uploaded script never loads as one from Slate's address; `+xml` types and everything else not
   shown inline download as `application/octet-stream`.
 - **Conditional GETs** answer 304 only to the exact ETag (never `*`), and only with a bearer
   header (the tag is derived from the token), so a made-up token learns nothing.
 
-Tests: `tests/test_collaboration_security_final.py` (xlsx bomb refused before openpyxl, in under
-a second and under 4 MB traced; absurd ratio; a small workbook still indexes; PDF budget),
+Tests: `tests/test_collaboration_security_final.py` (xlsx bomb refused before openpyxl, under
+4 MB traced; absurd ratio; a small workbook still indexes; PDF budget),
 `tests/test_doc_compare.py` (compare reads stored tables with every parser monkeypatched to
 fail; the not-indexed message; an over-cap upload succeeds, opens, is unindexed),
 `tests/test_uploads.py` (chunked bodies through httpx), `tests/test_body_limits.py` (the app
 cap, declared and chunked; 25 MB raw and base64 uploads still pass; the field limits),
 `tests/test_doc_extract_limits.py` (the per-format extraction budgets).
 
+## What one caller may use
+
+Slate is one process with one writer, so what one request costs everyone waits for. The rate
+limits (`ratelimit.Limiter`) count requests; these bound what a single one may do:
+
+| What | Limit | Where |
+| --- | --- | --- |
+| Tags or assignees named in one request; statuses of a list | 50 | `api/schemas.py` |
+| Checklist entries on a task; checklists | 500; 50 | `service/checklists.py` |
+| Reminders on a task, for one account | 20 | `service/reminders.py` |
+| A repeating rule's text; `BYSETPOS` entries; how far `upcoming` looks | 500 characters; 10; 10 years | `service/recurrences.py` |
+| A saved view's settings; one filter value; views per account | 32,000 characters; 500; 200 | `service/views.py` |
+| A template; templates per account | 1 million characters; 200 | `service/templates.py` |
+| One duplicate of a page | 500 documents, 200 MB of files | `service/doc_pages.py` |
+| Comments by one account on one task or page | 1,000, 5 million characters | `comments.check_share` |
+| One change | 20,000 events, 60 million characters | `service/core.py` |
+| One batch | 20 s under the write lock; 1 million characters pasted by `$ref` | `batch.py` |
+| One page of events or history | its `limit`, or 10 million characters | `db.page_within` |
+| Words of a search matched as text | 10 | `db._terms` |
+| Live streams; long-polls waiting; automation runs; audit exports, for one account | 30; 50; 2; 1 | `ratelimit.Slots` |
+| Webhook sending time for one author's rules | 60 s in 10 minutes | `service/automations.py` |
+| Passwords being checked at once, everyone together | 4 | `service/human_auth.py` |
+| Opening a connection to the end of the request's headers | 15 s | `wire.py` |
+
+A limit refuses with a 422 that says what to do instead, a 429 when the same request works in
+a moment. A batch that only reads takes no lock, and each of its ops is charged. Streams and
+long-polls read in threads of their own, beside the ones ordinary requests use. The scheduler's
+own changes are not limited by size; a rule that copies a long checklist leaves the rest to its
+next tick. Tests: `tests/test_write_limits.py`, `tests/test_request_load.py`.
+
 ## DOCX resource contract
 
-`doc_files._docx_text` reads only `word/document.xml`, in 64 KiB chunks, under the
+`extract._docx_text` reads only `word/document.xml`, in 64 KiB chunks, under the
 extraction cap above. A custom XML target builds no tree and never rescans descendants.
 Text and paragraph separators consume a running `MAX_TEXT` budget **before** StringIO writes;
 there is no full-output join followed by truncation. Parsing continues after the output cap
 so a malformed tail cannot bypass rejection. Nested paragraphs/text elements and nesting
 over 128 elements are rejected; DTD/entity declarations are rejected. Normal paragraph
 order, table paragraphs and split runs are retained. Invalid uploads stay unindexed via the
-`extract` failure contract, without affecting the uploaded original.
+`doc_files.extract` failure contract, without affecting the uploaded original.
 
 The nested-paragraph test in `tests/test_collaboration_security_final.py` uses a
 1,000-deep / 10,000-character input and requires rejection with

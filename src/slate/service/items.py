@@ -18,7 +18,7 @@ from sqlalchemy import and_, func, or_, select, type_coerce
 from sqlalchemy.orm import Session, aliased
 
 from slate.dates import is_date_only_input, parse_when
-from slate.db import contains_all, fts_match, fts_query
+from slate.db import contains_all, fts_match, fts_query, page_within
 from slate.ids import new_id
 from slate.models import (
     ITEM_TITLE_MAX,
@@ -49,7 +49,7 @@ from slate.service import links as links_svc
 from slate.service import lists as lists_svc
 from slate.service import tags as tags_svc
 from slate.service import trash as trash_svc
-from slate.service.core import Actor, Change, apply_change, event_payload
+from slate.service.core import EVENT_SIZE, Actor, Change, apply_change, event_payload
 from slate.service.errors import Conflict, ExternalRefTaken, Invalid, NotFound
 
 UNDO_WINDOW = timedelta(minutes=10)
@@ -481,24 +481,26 @@ def _move_id(
     return None
 
 
-def item_events(session: Session, item_id: str, *, limit: int | None = None) -> list[Event]:
-    """The item's history in order. With `limit`, the most recent `limit` events."""
+MAX_HISTORY = 1_000  # events, or body versions, one read of a task's history returns
+
+
+def item_events(
+    session: Session, item_id: str, *, limit: int = MAX_HISTORY, types: Iterable[str] = ()
+) -> list[Event]:
+    """The item's history in order: the most recent `limit` events (`db.page_within`), without
+    those of `types`."""
     get_item(session, item_id)
-    q = select(Event).where(Event.item_id == item_id).order_by(Event.id.desc())
-    if limit is not None:
-        q = q.limit(limit)
-    return list(reversed(list(session.scalars(q))))
+    q = select(Event).where(Event.item_id == item_id, Event.type.not_in(types))
+    rows, _more = page_within(session, q, Event.id, EVENT_SIZE, limit, newest=True)
+    return rows[::-1]
 
 
 def body_versions(session: Session, item_id: str) -> list[BodyVersion]:
     get_item(session, item_id)
-    return list(
-        session.scalars(
-            select(BodyVersion)
-            .where(BodyVersion.item_id == item_id)
-            .order_by(BodyVersion.version_no)
-        )
-    )
+    q = select(BodyVersion).where(BodyVersion.item_id == item_id)
+    size = func.length(BodyVersion.body_md)
+    rows, _more = page_within(session, q, BodyVersion.version_no, size, MAX_HISTORY, newest=True)
+    return rows[::-1]
 
 
 def comments_of(session: Session, item_id: str) -> list[Comment]:
@@ -817,7 +819,7 @@ def _set_assignees(
     wanted = (
         {list_default.id: list_default}
         if list_default is not None
-        else {a.id: a for a in (resolve_account(session, r) for r in refs)}
+        else {a.id: a for a in (resolve_account(session, r) for r in dict.fromkeys(refs))}
     )
     rows = list(session.scalars(select(ItemAssignee).where(ItemAssignee.item_id == item.id)))
     current = {r.account_id for r in rows}
@@ -899,7 +901,8 @@ def _new_item(
     position = fields.get("position")
     if position is None:
         last = session.scalar(select(func.max(Item.position)).where(Item.list_id == lst.id))
-        position = (last or 0) + 1
+        # A position saved before positions were bounded must not leave the list without room.
+        position = min((last or 0) + 1, 2**31)
     item = Item(
         id=new_id(),
         list_id=lst.id,

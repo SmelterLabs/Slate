@@ -91,8 +91,9 @@ POST /api/v1/batch
   `{ok: true, result}` or `{ok: false, error, status}`.
 - Up to 100 ops. Each op needs its own scope (a read token can batch reads). A batch cannot
   contain another batch or a long-poll (an op with `wait` above 0: check-in,
-  `work next`). For rate limiting it costs one read, plus one write for each op that changes
-  something.
+  `work next`). For rate limiting each op costs one read, or one write when it changes
+  something. An atomic batch holds up everyone else's writes while it runs, so it is given up
+  after 20 seconds and refuses ops that read an uploaded file (send those with `atomic: false`).
 
 ### Which state of a task a result shows: `views`
 

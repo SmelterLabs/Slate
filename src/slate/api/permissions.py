@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from slate.api.accounts import AccountOut
 from slate.api.auth import AdminAuth, DbSession, ReadAuth, WriteAuth
+from slate.ratelimit import Slots
 from slate.service import accounts, audit, permissions, revert
 
 router = APIRouter(tags=["permissions"])
@@ -348,13 +349,16 @@ def revert_run(body: RunRevertIn, auth: WriteAuth, session: DbSession) -> dict:
     )
 
 
+_exporting = Slots("exports under way", each=1, total=3)
+
+
 @router.get(
     "/audit.csv",
     response_class=Response,
     responses={200: {"content": {"text/csv": {}}, "description": "CSV download"}},
 )
 def audit_csv(
-    _: ReadAuth,
+    auth: ReadAuth,
     session: DbSession,
     actor: ActorQ = None,
     actor_kind: KindQ = None,
@@ -367,10 +371,13 @@ def audit_csv(
     until: datetime | None = None,
     q: TextQ = None,
 ) -> Response:
-    """The audit log with the same filters, as CSV (newest first, up to 50,000 rows)."""
+    """The audit log with the same filters, as CSV (newest first, up to 50,000 rows or 50 million
+    characters)."""
     f = _filter(actor, actor_kind, source, type, item_id, list_id, section_id, since, until, q)
+    with _exporting.hold(auth.account.id):
+        text = audit.export_csv(session, f)
     return Response(
-        audit.export_csv(session, f),
+        text,
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="slate-audit.csv"'},
     )

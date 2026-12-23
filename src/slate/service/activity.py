@@ -11,13 +11,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from slate.models import Event
 from slate.service.comments import comment_views
 from slate.service.core import event_payload
-from slate.service.items import comments_of, get_item
+from slate.service.items import MAX_HISTORY, comments_of, get_item, item_events
 
 FOLDED = frozenset(
     {"item.commented", "comment.reacted", "comment.unreacted", "comment.edited", "comment.seen"}
@@ -37,11 +35,7 @@ def activity(
         for c in comment_views(session, comments_of(session, item.id)):
             entries.append({"kind": "comment", "at": c["created_at"], "comment": c})
     if include in ("all", "events"):
-        for ev in session.scalars(
-            select(Event)
-            .where(Event.item_id == item.id, Event.type.not_in(FOLDED))
-            .order_by(Event.id)
-        ):
+        for ev in item_events(session, item.id, limit=limit or MAX_HISTORY, types=FOLDED):
             entries.append({"kind": "event", "at": ev.at, "event": event_payload(ev)})
     entries.sort(key=lambda e: e["at"])
     if limit is not None:

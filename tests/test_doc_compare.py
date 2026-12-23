@@ -74,9 +74,9 @@ def _pdf(text: str) -> bytes:
 
 
 def test_workbook_compare_keeps_actual_shape():
-    from slate.service.doc_files import _xlsx_sheets
+    from slate.extract import _xlsx_sheets
 
-    assert _xlsx_sheets(_xlsx([["Only cell"]])) == [("Quote", [["Only cell"]])]
+    assert _xlsx_sheets(_xlsx([["Only cell"]]), 1024 * 1024) == [("Quote", [["Only cell"]])]
 
 
 def test_formula_changes_are_compared_without_cached_values(client, alex):
@@ -229,8 +229,7 @@ def test_compare_reads_stored_tables_and_never_parses_on_read(client, alex, monk
     def never(*_a, **_k):
         raise AssertionError("compare must read what upload stored, not parse the file")
 
-    for name in ("_xlsx_sheets", "_csv_rows", "_pdf_text", "_docx_text", "extract"):
-        monkeypatch.setattr(doc_compare, name, never)
+    monkeypatch.setattr(doc_compare, "extract", never)
     for doc in (x, d):
         out = _compare(client, alex, doc["id"], 1)
         assert out["kind"] == "table" and out["message"] is None

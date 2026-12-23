@@ -99,7 +99,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "serve":
         import uvicorn
 
-        uvicorn.run("slate.app:app", host=args.host, port=args.port)
+        from slate import wire
+
+        uvicorn.run(
+            "slate.app:app",
+            host=args.host,
+            port=args.port,
+            http=wire.Protocol,
+            limit_concurrency=wire.MAX_CONNECTIONS,
+        )
         return 0
     if args.cmd == "migrate":
         from alembic import command

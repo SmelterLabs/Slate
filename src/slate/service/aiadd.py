@@ -57,7 +57,7 @@ MAX_LISTS = 40
 MAX_NOTE_CHARS = 240
 # Parses waiting or running, process-wide; overflow falls back to local parsing.
 MAX_QUEUED = 16
-MAX_ANSWER_BYTES = 1024 * 1024
+MAX_TAG_WORDS = 100  # `#words` looked at in one text; at most ten tags are kept
 ANTHROPIC_URL = "https://api.anthropic.com"
 ANTHROPIC_VERSION = "2023-06-01"
 DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
@@ -565,26 +565,33 @@ def prompt(a: Ask, now: datetime | None = None) -> str:
     )
 
 
-def _read_bounded(r: httpx.Response) -> bytes:
-    raw = bytearray()
-    for chunk in r.iter_bytes():
-        raw += chunk
-        if len(raw) > MAX_ANSWER_BYTES:
-            raise ValueError("model answer is too long")
-    return bytes(raw)
+def _without_thoughts(raw: str) -> str:
+    """`raw` without its closed `<think>` blocks, read in one pass however many are never
+    closed (a pattern that looks for each one's end takes hours over a megabyte of them)."""
+    out, at, opened = [], 0, None
+    for tag in re.finditer(r"<(/?)think>", raw, re.I):
+        if not tag[1]:
+            opened = tag.start() if opened is None else opened
+        elif opened is not None:
+            out.append(raw[at:opened])
+            at, opened = tag.end(), None
+    return "".join([*out, raw[at:]])
 
 
 def _extract_json(raw: str) -> dict[str, Any]:
-    cleaned = re.sub(r"<think>[\s\S]*?</think>", "", raw, flags=re.I).strip()
+    cleaned = _without_thoughts(raw).strip()
     try:
         parsed = json.loads(cleaned)
         if isinstance(parsed, dict):
             return parsed
     except ValueError:
         pass
-    m = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned) or re.search(r"(\{[\s\S]*\})", cleaned)
-    if m:
-        parsed = json.loads(m.group(1))
+    _, fence, rest = cleaned.partition("```")
+    block, closed, _ = rest.partition("```")
+    if not (fence and closed):
+        block = cleaned[cleaned.find("{") : cleaned.rfind("}") + 1]
+    if block:
+        parsed = json.loads(block.removeprefix("json"))
         if isinstance(parsed, dict):
             return parsed
     raise ValueError("model answer did not contain a JSON object")
@@ -611,7 +618,7 @@ def _call_anthropic(system: str, text: str, cfg: ai_settings.ResolvedAI) -> dict
         client.stream("POST", url, headers=headers, json=body) as r,
     ):
         r.raise_for_status()
-        data = json.loads(_read_bounded(r))
+        data = json.loads(r.read())
     for block in data.get("content") or []:
         if isinstance(block, dict) and block.get("type") == "tool_use":
             inp = block.get("input")
@@ -644,7 +651,7 @@ def _call_openai_chat(
         client.stream("POST", url, headers=headers, json=body) as r,
     ):
         r.raise_for_status()
-        data = json.loads(_read_bounded(r))
+        data = json.loads(r.read())
     content = (data.get("choices") or [{}])[0].get("message", {}).get("content") or ""
     return _extract_json(str(content))
 
@@ -669,7 +676,7 @@ def _call_chatgpt_oauth(system: str, text: str, cfg: ai_settings.ResolvedAI) -> 
         client.stream("POST", url, headers=headers, json=body) as r,
     ):
         r.raise_for_status()
-        data = json.loads(_read_bounded(r))
+        data = json.loads(r.read())
     if isinstance(data.get("output_text"), str) and data["output_text"].strip():
         return _extract_json(data["output_text"])
     for item in data.get("output") or []:
@@ -695,7 +702,7 @@ def _call_gemini(system: str, text: str, cfg: ai_settings.ResolvedAI) -> dict[st
         client.stream("POST", url, headers={"x-goog-api-key": cfg.api_key}, json=body) as r,
     ):
         r.raise_for_status()
-        data = json.loads(_read_bounded(r))
+        data = json.loads(r.read())
     parts = ((data.get("candidates") or [{}])[0].get("content") or {}).get("parts") or []
     raw_text = "".join(str(p.get("text") or "") for p in parts if isinstance(p, dict))
     return _extract_json(raw_text)
@@ -716,7 +723,7 @@ def _call_ollama(system: str, text: str, cfg: ai_settings.ResolvedAI) -> dict[st
         client.stream("POST", url, json=body) as r,
     ):
         r.raise_for_status()
-        data = json.loads(_read_bounded(r))
+        data = json.loads(r.read())
     out = json.loads(data["message"]["content"])
     if not isinstance(out, dict):
         raise ValueError("model answered something other than an object")
@@ -754,19 +761,14 @@ def _call_cli(
         client_cm = (
             outbound.pinned_client(url, timeout=settings.ai_timeout + 5, transport=transport)
             if cfg.url
-            else httpx.Client(
-                transport=transport,
-                timeout=settings.ai_timeout + 5,
-                follow_redirects=False,
-                trust_env=False,
-            )
+            else outbound.local_client(timeout=settings.ai_timeout + 5, transport=transport)
         )
         with (
             client_cm as client,
             client.stream("POST", url, headers=headers, json=payload) as r,
         ):
             r.raise_for_status()
-            data = json.loads(_read_bounded(r))
+            data = json.loads(r.read())
         return _extract_json(str(data.get("text") or ""))
 
     # The caller's words reach the model; the model must reach nothing. Every tool is off, the
@@ -1183,10 +1185,12 @@ def fallback_parse(a: Ask) -> dict[str, Any]:
     tags: list[str] = []
     assignees: list[str] = []
     tokens_out: list[str] = []
+    tag_words = 0
     for word in work.split():
         low = word.lower().rstrip(".,;:")
         if len(word) > 1 and word.startswith("#"):
-            t = _tag(a, low[1:])
+            tag_words += 1
+            t = _tag(a, low[1:]) if tag_words <= MAX_TAG_WORDS else None
             if t and t not in tags:
                 tags.append(t)
             continue
@@ -1360,7 +1364,7 @@ def clean(a: Ask, raw: dict[str, Any]) -> dict[str, Any]:
 
     tags = raw.get("tags")
     if isinstance(tags, list):
-        names = [n for n in (_tag(a, t) for t in tags) if n]
+        names = [n for n in (_tag(a, t) for t in tags[:MAX_TAG_WORDS]) if n]
         if names:
             out["tags"] = list(dict.fromkeys(names))[:10]
     return out
@@ -1445,10 +1449,11 @@ async def parse_async(a: Ask) -> tuple[dict[str, Any], bool]:
     """
     global _queued
     with _queued_lock:
-        if _queued >= MAX_QUEUED:
-            log.warning("ai add: %d parses waiting, using local fallback", _queued)
-            return fallback_parse(a), True
-        _queued += 1
+        full = _queued >= MAX_QUEUED
+        _queued += not full
+    if full:
+        log.warning("ai add: %d parses waiting, using local fallback", MAX_QUEUED)
+        return await anyio.to_thread.run_sync(fallback_parse, a), True
     try:
         return await anyio.to_thread.run_sync(_run_model, a, limiter=_worker())
     finally:

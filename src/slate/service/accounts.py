@@ -496,6 +496,9 @@ def _normalize_agent_scope(session: Session, scope: dict[str, Any] | None) -> di
     return out or None
 
 
+MAX_PERSONAL_AGENTS = 20
+
+
 def create_personal_agent(
     session: Session,
     actor: Actor,
@@ -520,6 +523,9 @@ def create_personal_agent(
     account_wake = _wake(wake)
     if session.scalar(select(Account.id).where(Account.handle == handle)):
         raise Conflict(f"handle '{handle}' is taken")
+    mine = list_personal_agents(session, by.account.id)
+    if sum(a.disabled_at is None for a in mine) >= MAX_PERSONAL_AGENTS:
+        raise Invalid(f"one person keeps at most {MAX_PERSONAL_AGENTS} personal agents")
     scope_json = _normalize_agent_scope(session, scope)
     with apply_change(session, actor) as cx:
         return cx.create(

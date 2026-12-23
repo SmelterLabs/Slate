@@ -20,11 +20,13 @@ import threading
 import weakref
 from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import (
     ColumnElement,
     Connection,
     Engine,
+    Select,
     and_,
     bindparam,
     create_engine,
@@ -69,7 +71,12 @@ class SerialCursor(sqlite3.Cursor):
         # The statement runs (up to its first row) without the lock: a long aggregate or sort
         # steps once, without the GIL, and must not hold up anyone else. Only the row-by-row
         # fetch, where the convoy happens, takes turns.
-        super().execute(sql, parameters)
+        try:
+            super().execute(sql, parameters)
+        except OverflowError:  # a number no column can hold, from an offset, an id, a version
+            from slate.service.errors import Invalid  # slate.service imports this module
+
+            raise Invalid("a number in this request is too large") from None
         rows: list = []
         if self.description is not None:
             while True:
@@ -246,6 +253,37 @@ def _seed_event_clock(dbapi_connection, _record) -> None:  # noqa: ANN001
         cursor.close()
 
 
+PAGE_CHARS = 10_000_000  # text in one page of history
+
+
+def page_within(
+    session: Session,
+    q: Select,
+    key: ColumnElement,
+    size: ColumnElement,
+    limit: int,
+    *,
+    newest: bool = False,
+) -> tuple[list[Any], bool]:
+    """`(rows, more)`: the rows of `q` (one mapped class, not ordered yet) in `key` order from
+    the oldest, or from the `newest`; at most `limit`, and fewer once they hold PAGE_CHARS of
+    text by `size`. An event or a version can carry hundreds of thousands of characters and a
+    query loads all of its rows at once, so the sizes are read first."""
+    order = key.desc() if newest else key
+    sizes = session.execute(q.with_only_columns(key, size).order_by(order).limit(limit + 1)).all()
+    taken = chars = 0
+    for _, n in sizes[:limit]:
+        chars += n or 0
+        if taken and chars > PAGE_CHARS:
+            break
+        taken += 1
+    if not taken:
+        return [], False
+    edge = sizes[taken - 1][0]
+    rows = session.scalars(q.where(key >= edge if newest else key <= edge).order_by(order))
+    return list(rows), len(sizes) > taken
+
+
 def like_pattern(q: str) -> str:
     """`%q%`, lower-cased, with the caller's `%`, `_` and `\\` escaped (use with `escape="\\"`)."""
     body = q.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -253,6 +291,7 @@ def like_pattern(q: str) -> str:
 
 
 MAX_QUERY = 200  # characters a text search may look for
+MAX_TERMS = 10  # words of it that are matched as text
 _FTS_TOKEN_RE = re.compile(r"[^\W_]+", flags=re.UNICODE)
 _PLAIN_WORD_RE = re.compile(r"^[^\W_]+$", flags=re.UNICODE)
 # CJK scripts (Hiragana, Katakana, Han, Hangul) are indexed as unbroken runs by unicode61, so
@@ -278,9 +317,16 @@ def contains_all(columns: Sequence[ColumnElement], q: str) -> ColumnElement[bool
     """Match rows where every whitespace-separated term in `q` appears in at least one of
     `columns` (Unicode case-insensitive substring match; `%` and `_` stay literal)."""
     _check_query_length(q)
-    terms = q.split() or [q]
-    clauses = [or_(*(contains(col, term) for col in columns)) for term in terms]
+    clauses = [or_(*(contains(col, term) for col in columns)) for term in _terms(q)]
     return and_(*clauses) if len(clauses) > 1 else clauses[0]
+
+
+def _terms(q: str) -> list[str]:
+    """The words of `q`, each once whatever its case, at most MAX_TERMS (the longest, which say
+    the most): every one lower-cases and scans each text it is looked for in."""
+    words = list(dict.fromkeys(q.lower().split())) or [q]
+    kept = set(sorted(words, key=len, reverse=True)[:MAX_TERMS])
+    return [w for w in words if w in kept]
 
 
 def fts_query(q: str, *, column: str | None = None) -> str | None:
@@ -306,7 +352,7 @@ def punctuation_terms(q: str) -> list[str]:
     """Whitespace-delimited terms in `q` that include non-word punctuation (such as `%`, `_` or
     `-`). FTS5's `unicode61` tokenizer treats punctuation as separators, so these terms are
     additionally verified with `contains()` to keep punctuation literal."""
-    return [term for term in q.split() if not _PLAIN_WORD_RE.match(term)]
+    return [term for term in _terms(q) if not _PLAIN_WORD_RE.match(term)]
 
 
 def fts_match(

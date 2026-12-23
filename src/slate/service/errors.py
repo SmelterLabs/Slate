@@ -47,5 +47,9 @@ class Gone(ServiceError):
     pass
 
 
+class Busy(ServiceError):
+    """Too much of one costly thing is going on at once: the same request works in a moment."""
+
+
 class Unavailable(ServiceError):
     """A feature needs configuration that is missing."""

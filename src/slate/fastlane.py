@@ -93,11 +93,12 @@ class _Stats:
 
     def snapshot(self) -> list[dict[str, Any]]:
         with self._lock:
-            rows = [(k, sorted(v), self._counts[k]) for k, v in self._samples.items()]
+            rows = [(k, list(v), self._counts[k]) for k, v in self._samples.items()]
         out = []
         for key, xs, count in rows:
             if not xs:
                 continue
+            xs.sort()
             method, _, route = key.partition(" ")
             out.append(
                 {
@@ -116,7 +117,8 @@ class _Stats:
     def overall(self) -> dict[str, Any]:
         """Percentiles over every kept sample of every route together (the Health page)."""
         with self._lock:
-            xs = sorted(v for d in self._samples.values() for v in d)
+            xs = [v for d in self._samples.values() for v in d]
+        xs.sort()  # after letting go: `add` takes the lock on the event loop
         if not xs:
             return {"samples": 0}
         return {
@@ -142,10 +144,13 @@ def latency() -> dict[str, Any]:
 
 def _route_key(scope: Scope) -> str:
     route = scope.get("route")
+    served = getattr(route, "methods", None) or {"GET", "POST"}
+    # A method the route does not serve (405) is one line for them all, not one line each.
+    method = scope["method"] if scope["method"] in served else "OTHER"
     path = getattr(route, "path", None) or ("/mcp" if scope["path"].startswith("/mcp") else "?")
     if scope["path"].startswith("/api/v1/") and not path.startswith("/api/v1/"):
         path = "/api/v1" + path  # FastAPI leaves the router prefix off nested routes
-    return f"{scope['method']} {path}"
+    return f"{method} {path}"
 
 
 class Timing:
@@ -231,7 +236,7 @@ def _valid_bearer(authorization: str) -> bool:
     token = auth.parse_bearer(authorization)
     if not token:
         return False
-    return auth.verify_credential(token, cookie=False)
+    return auth.verify_credential(token, cookie=False) is not None
 
 
 def _matches(if_none_match: str, etag: str) -> bool:

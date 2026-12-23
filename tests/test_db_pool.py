@@ -20,7 +20,6 @@ import uvicorn
 from sqlalchemy.orm import sessionmaker
 
 from slate import db as slate_db
-from slate.api.events import MAX_STREAMS_PER_TOKEN
 from slate.app import create_app
 from slate.db import Base, make_engine
 from slate.service import accounts
@@ -130,7 +129,7 @@ def test_waiting_requests_do_not_hold_connections(server):
 
     threads = [
         threading.Thread(target=f) for f in (upload, long_poll) for _ in range(WAITERS // 2)
-    ] + [threading.Thread(target=stream) for _ in range(MAX_STREAMS_PER_TOKEN)]
+    ] + [threading.Thread(target=stream) for _ in range(10)]
     for t in threads:
         t.start()
     try:

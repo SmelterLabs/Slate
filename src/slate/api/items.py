@@ -353,14 +353,15 @@ def split_item(item_id: str, body: SplitIn, auth: WriteAuth, session: DbSession)
 
 @router.get("/items/{item_id}/events", response_model=list[EventOut])
 def item_events(item_id: str, _: ReadAuth, session: DbSession) -> list[Any]:
-    """The item's full history, oldest first."""
+    """The item's history, oldest first: the newest 1,000 events, fewer when they hold very long
+    texts."""
     # A guest's copy is scrubbed of workspace agents in event_payload (service/guests.py).
     return [event_payload(e) for e in items.item_events(session, item_id)]
 
 
 @router.get("/items/{item_id}/versions", response_model=list[VersionOut])
 def item_versions(item_id: str, _: ReadAuth, session: DbSession) -> list[dict]:
-    """Every body version, oldest first."""
+    """Body versions, oldest first: the newest 1,000, fewer when they are very long."""
     return access.scrub(session, [snapshot(v) for v in items.body_versions(session, item_id)])
 
 

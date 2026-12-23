@@ -29,6 +29,15 @@ ITEM_BODY_MAX = 200_000  # a task's body_md and acceptance_md, a recurrence's te
 COMMENT_MAX = 50_000  # a task comment (agents post long reports)
 PAGE_BODY_MAX = 1_000_000  # a doc page's body_md
 SPLIT_MAX = 100  # children in one split
+# How many of a thing one request may name. Each entry costs queries, a row or an event while
+# every other write waits, so the counts stay near what a board uses.
+STATUSES_MAX = 50  # columns of one list
+CHECKLIST_ENTRIES_MAX = 200  # first entries of a new checklist
+
+TagNames = Annotated[list[str], Field(max_length=50)]
+AccountRefs = Annotated[list[str], Field(max_length=50)]  # handles or ids
+# A place in an order. Bounded, so "after the last one" always has room.
+Position = Annotated[int, Field(ge=-(2**31), le=2**31)]
 
 Audience = Literal["personal", "ai", "work", "family"]
 StatusKind = Literal["open", "active", "done", "cancelled"]
@@ -48,14 +57,14 @@ class _Out(BaseModel):
 class SectionIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     audience: Audience
-    position: int | None = None
+    position: Position | None = None
     color: str | None = Field(default=None, max_length=16)
 
 
 class SectionPatch(BaseModel):
     whiteboard_url: str | None = Field(default=None, max_length=2048)
     name: str | None = Field(default=None, min_length=1, max_length=100)
-    position: int | None = None
+    position: Position | None = None
     audience: Audience | None = None
     archived: bool | None = None
     color: str | None = Field(default=None, max_length=16, description="Null or empty clears it")
@@ -124,9 +133,11 @@ class _ListFields(BaseModel):
 class ListIn(_ListFields):
     section_id: str
     name: str = Field(min_length=1, max_length=100)
-    position: int | None = None
+    position: Position | None = None
     statuses: list[StatusIn] | None = Field(
-        default=None, description="Omit for the default To do -> In progress -> Done"
+        default=None,
+        max_length=STATUSES_MAX,
+        description="Omit for the default To do -> In progress -> Done",
     )
     kind: Literal["tasks", "drawer"] = Field(
         default="tasks",
@@ -147,7 +158,7 @@ class ListPatch(_ListFields):
     section_id: str | None = Field(
         default=None, description="Move to this section (to its end unless position is given)"
     )
-    position: int | None = None
+    position: Position | None = None
     default_status: str | None = Field(default=None, description="Status id or name")
     archived: bool | None = None
     private: bool | None = Field(
@@ -156,7 +167,7 @@ class ListPatch(_ListFields):
 
 
 class StatusesPut(BaseModel):
-    statuses: list[StatusIn] = Field(min_length=1)
+    statuses: list[StatusIn] = Field(min_length=1, max_length=STATUSES_MAX)
     fallback: str | None = Field(
         default=None,
         description="Status (name or id, in the new set) for items on a removed status",
@@ -224,11 +235,11 @@ class _ItemFields(BaseModel):
     )
     waiting_on_account_id: str | None = Field(default=None, description="Account id or handle")
     acceptance_md: str | None = Field(default=None, max_length=ITEM_BODY_MAX)
-    position: int | None = None
+    position: Position | None = None
     kind: ItemKind | None = None
     external_ref: str | None = Field(default=None, max_length=200)
-    assignees: list[str] | None = Field(default=None, description="Account handles or ids")
-    tags: list[str] | None = Field(default=None, description="Tag names; new ones are created")
+    assignees: AccountRefs | None = Field(default=None, description="Account handles or ids")
+    tags: TagNames | None = Field(default=None, description="Tag names; new ones are created")
 
 
 class ChildIn(_ItemFields):
@@ -287,8 +298,8 @@ class BulkChanges(ItemPatch):
     bulk-only ones. Unknown fields are refused."""
 
     due_date_only: StrictBool | None = None
-    add_tags: list[str] | None = None
-    remove_tags: list[str] | None = None
+    add_tags: TagNames | None = None
+    remove_tags: TagNames | None = None
     archive: StrictBool | None = None
     trash: StrictBool | None = None
     list_id: str | None = None
@@ -745,14 +756,18 @@ class ChecklistIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(default="Checklist", min_length=1, max_length=200)
-    items: list[str] = Field(default_factory=list, description="First entries, in order")
+    items: list[str] = Field(
+        default_factory=list,
+        max_length=CHECKLIST_ENTRIES_MAX,
+        description="First entries, in order",
+    )
 
 
 class ChecklistPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=200)
-    position: int | None = None
+    position: Position | None = None
 
 
 class ChecklistEntryIn(BaseModel):
@@ -760,7 +775,7 @@ class ChecklistEntryIn(BaseModel):
 
     title: str = Field(min_length=1, max_length=500)
     assignee: str | None = Field(default=None, description="Account handle or id")
-    position: int | None = None
+    position: Position | None = None
 
 
 class ChecklistEntryPatch(BaseModel):
@@ -769,7 +784,7 @@ class ChecklistEntryPatch(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=500)
     done: bool | None = None
     assignee: str | None = Field(default=None, description="Account handle or id; null clears")
-    position: int | None = None
+    position: Position | None = None
 
 
 class AttachmentOut(_Out):
@@ -785,7 +800,7 @@ class AttachmentOut(_Out):
 
 
 class WatchersIn(BaseModel):
-    watchers: list[str] = Field(description="Account handles or ids; replaces the set")
+    watchers: AccountRefs = Field(description="Account handles or ids; replaces the set")
 
 
 class WatchIn(BaseModel):

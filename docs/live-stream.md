@@ -80,15 +80,16 @@ caller's whole reach (`access.compute`) is recomputed only when something that m
 been published since the last computation (any event outside `events.CONTENT_FAMILIES`, such as a
 share, account, token, section or list event, on any stream or none; the bus keeps the newest id
 per family in `bus.last_id_by_family`), or `GATE_TTL_SECONDS` (10) after it, not for every message
-on every stream. A token holds at most
-`MAX_STREAMS_PER_TOKEN` (10) open streams (`/events/stream` and `/checkin/stream` together) in
-the process; one more is a 429 before the stream starts.
+on every stream. An account holds at most 30 open streams (`events.open_streams`:
+`/events/stream` and `/checkin/stream` together, a person's and their personal agents' together),
+and the process 500; one more is a 429 before the stream starts. Their database reads run in
+threads of their own (`events.stream_read`), so they never keep an ordinary request waiting.
 
 **Token in the query string.** `?token=` exists only because browsers' EventSource cannot set
 headers; the polling endpoint does not accept it. It goes through the same
 `accounts.authenticate()` path as the header. The bearer header wins, then a query token, then the browser session cookie. Auth runs as a dependency in its own
 short-lived session before the response starts, so failures are ordinary 401/403 JSON, never an
-opened stream. `RedactTokenQuery` (installed on the `uvicorn.access` logger) replaces the value with
+opened stream. `RedactTokens` (installed on the `uvicorn.access` logger) replaces the value with
 `REDACTED` in access-log lines. Anything else that logs URLs (a reverse proxy, Tailscale Serve) is
 outside Slate; keep their access logs off or redacted too.
 

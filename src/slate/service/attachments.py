@@ -12,9 +12,10 @@ import base64
 import binascii
 import mimetypes
 import re
+import time
 from typing import Any, NamedTuple
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from slate.ids import new_id
@@ -111,20 +112,34 @@ def add_attachment(
         return _attach(cx, item, filename, data, content_type)
 
 
+def _limited(session: Session, account_id: str) -> Account | None:
+    """Whose allowance `account_id` uses: its own, or its owner's for a personal agent (so
+    registering another agent buys no more room). None for owners and admins: not limited."""
+    account = session.get(Account, account_id)
+    if account is not None and account.owner_account_id is not None:
+        account = session.get(Account, account.owner_account_id)
+    return None if account is None or account.role in (Role.owner, Role.admin) else account
+
+
 def check_storage(session: Session, account_id: str, adding: int) -> None:
     """Refuse an upload that takes `account_id` past `SLATE_STORAGE_PER_ACCOUNT_BYTES` of stored
-    files (task attachments, doc files and their revisions, chat files). Owners and admins are
-    not limited; 0 turns the limit off. Every upload calls this before its row is written."""
+    files (task attachments, doc files and their revisions, chat files), a member and their
+    personal agents together. Owners and admins are not limited; 0 turns the limit off. Every
+    upload calls this before its row is written."""
     cap = settings.storage_per_account_bytes
-    account = session.get(Account, account_id)
-    if not cap or account is None or account.role in (Role.owner, Role.admin):
+    if not cap:
         return
-    from slate.service import access  # access imports this module's neighbours
 
     with access.unrestricted(session):  # the account's own files, wherever they now are
+        account = _limited(session, account_id)
+        if account is None:
+            return
+        mine = select(Account.id).where(
+            or_(Account.id == account.id, Account.owner_account_id == account.id)
+        )
         used = sum(
             session.scalar(
-                select(func.coalesce(func.sum(m.size), 0)).where(m.uploaded_by == account_id)
+                select(func.coalesce(func.sum(m.size), 0)).where(m.uploaded_by.in_(mine))
             )
             or 0
             for m in (Attachment, DocFile, MessageFile)
@@ -134,6 +149,36 @@ def check_storage(session: Session, account_id: str, adding: int) -> None:
             f"this upload would pass your storage limit of {cap // 2**20} MB "
             f"({used // 2**20} MB used); remove files you no longer need or ask an admin"
         )
+
+
+# account id -> [when its day began, characters written since]. In memory, so a restart forgives.
+_written: dict[str, list[float]] = {}
+EVENT_CHARS = 500  # what an event and its row weigh beside their text
+
+
+def check_written(session: Session, account_id: str, change: Change) -> None:
+    """Refuse a change that takes `account_id` past `SLATE_TEXT_PER_ACCOUNT_PER_DAY` characters
+    in a day: history keeps every version of a task or a page, so text saved again and again
+    fills the disk as surely as files do. Called by `apply_change` as it commits, under the
+    write lock. Owners and admins are not limited; 0 turns the limit off."""
+    cap = settings.text_per_account_per_day
+    if not cap or not change.events:
+        return
+    with access.unrestricted(session):
+        account = _limited(session, account_id)
+    if account is None:
+        return
+    now = time.monotonic()
+    day = _written.setdefault(account.id, [now, 0])
+    if now - day[0] >= 86_400:
+        day[:] = [now, 0]
+    weight = change.chars + EVENT_CHARS * len(change.events)
+    if day[1] + weight > cap:
+        raise Invalid(
+            f"this account has written its {cap // 10**6} million characters for today; "
+            "try again tomorrow or ask an admin"
+        )
+    day[1] += weight
 
 
 def clean(

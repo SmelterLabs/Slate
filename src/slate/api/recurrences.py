@@ -12,7 +12,7 @@ from fastapi import APIRouter, FastAPI, Query, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from slate.api.auth import DbSession, ReadAuth, WriteAuth
-from slate.api.schemas import ITEM_BODY_MAX, ItemOut, Priority
+from slate.api.schemas import ITEM_BODY_MAX, AccountRefs, ItemOut, Priority, TagNames
 from slate.service import items, recurrences
 from slate.service.errors import Invalid
 
@@ -31,8 +31,8 @@ class _RuleFields(BaseModel):
         description="Markdown; {date} and {iso_date} are filled in",
     )
     priority: Priority | None = None
-    tags: list[str] | None = Field(default=None, description="Tag names for each instance")
-    assignees: list[str] | None = Field(default=None, description="Account handles or ids")
+    tags: TagNames | None = Field(default=None, description="Tag names for each instance")
+    assignees: AccountRefs | None = Field(default=None, description="Account handles or ids")
     dtstart: str | None = Field(
         default=None,
         description="First occurrence anchor: YYYY-MM-DD (midnight in timezone) or ISO 8601",

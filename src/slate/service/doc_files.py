@@ -2,28 +2,27 @@
 
 from __future__ import annotations
 
-import csv
-import io
+import json
 import logging
+import os
 import re
-import time
-import xml.etree.ElementTree as ET
-import zipfile
-import zlib
+import subprocess
+import sys
+import threading
 from collections.abc import Sequence
 from datetime import UTC, date, datetime
 from typing import Any
-from xml.parsers import expat
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, load_only
 
+from slate import extract as extract_mod
 from slate.ids import new_id
 from slate.models import Doc, DocFile, Item, utcnow
+from slate.service import access, doc_pages
 from slate.service import attachments as attachments_svc
-from slate.service import doc_pages
 from slate.service.core import Actor, apply_change
-from slate.service.errors import Invalid, NotFound
+from slate.service.errors import Invalid, NotFound, Unavailable
 from slate.settings import settings
 
 MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -418,6 +417,8 @@ def add_revision(
     from the history as it stands then, so two uploads at once get consecutive numbers."""
     doc = _file_doc(session, doc_id)
     text = _note(note)
+    # Asked again by the change itself; here so that nobody makes Slate read a file it will refuse.
+    access.check_object(session, doc)
     rev = revision_row(
         session, actor, doc.id, filename, data, content_type, 0, text, restored_from, extracted
     )
@@ -490,6 +491,7 @@ def promote_attachment(
     if item is not None and parent_id is None and list_id is None and section_id is None:
         list_id = item.list_id  # the place whose readers already have the file
     text = _note(note or (f"From task {item.title}" if item else "From a task"))
+    access.check_object(session, att)  # as in `add_revision`: refuse before reading the file
     # The file is read before the write lock; the four steps are then one change, so a step
     # the caller may not take (removing the attachment needs edit on the task's list) leaves
     # nothing behind.
@@ -522,72 +524,12 @@ def promote_attachment(
 
 log = logging.getLogger(__name__)
 
-MAX_TEXT = 300_000  # characters kept per revision
-MAX_TABLE_ROWS = 2_000
-MAX_TABLE_COLS = 200
-MAX_TABLE_SHEETS = 64
-# Characters kept per cell and in all of a revision's tables together. A workbook's cells can
-# all point at one long shared string, so the inflated-size check alone does not bound what
-# reading the cells out produces; this does. Past the budget the tables are cut short.
-MAX_CELL = 1_000
-MAX_TABLE_CHARS = 4_000_000
-# Cells kept in all of a revision's tables, empty ones included: a sparse sheet whose last cell
-# sits far out cost nothing against the character budget yet filled millions of empty cells.
-MAX_TABLE_CELLS = 400_000
-# A PDF is read for at most this many pages and seconds, and at most PDF_CONTENT_BYTES of
-# decoded page content (pypdf parses about a megabyte a second in pure Python, and the
-# deadline is only checked between pages), whatever its streams claim to weigh.
-MAX_PDF_PAGES = 300
-PDF_SECONDS = 15.0
-PDF_CONTENT_BYTES = 16 * 1024 * 1024
-MAX_FORM_DEPTH = 8
-XLSX_SECONDS = 15.0
-MAX_ROW_CELLS = 16_384  # the columns a spreadsheet has
-MAX_TREE_ELEMENTS = 250_000  # XML elements in a workbook part that is loaded as one tree
-# A zip member this much bigger than its compressed bytes is a bomb, not a spreadsheet: real
-# OOXML parts deflate 10-50x. Only members over RATIO_FLOOR count (a tiny part may be anything).
-MAX_INFLATE_RATIO = 200
-RATIO_FLOOR = 4 * 1024 * 1024
-
-
-def _cap() -> int:
-    """Inflated bytes the server reads out of one upload (`SLATE_DOC_EXTRACT_MAX_BYTES`)."""
-    return settings.doc_extract_max_bytes
-
-
-def _check_archive(data: bytes) -> None:
-    """Refuse an OOXML package before any parser inflates it: every member's declared size and
-    their total must fit the cap, no member may inflate absurdly, and the declared sizes are
-    then verified by inflating each member in chunks under the same budget (a central directory
-    can lie). Raises ValueError, the failure `extract` turns into "not indexed"."""
-    cap = _cap()
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        total = 0
-        for info in archive.infolist():
-            if info.file_size > cap:
-                raise ValueError(f"{info.filename} inflates to {info.file_size} bytes, over cap")
-            total += info.file_size
-            if total > cap:
-                raise ValueError(f"the package inflates to over {cap} bytes")
-            if info.file_size > RATIO_FLOOR and info.file_size > MAX_INFLATE_RATIO * max(
-                info.compress_size, 1
-            ):
-                raise ValueError(f"{info.filename} inflates {MAX_INFLATE_RATIO}x or more")
-        seen = 0
-        for info in archive.infolist():
-            xml = info.filename.lower().endswith((".xml", ".rels"))
-            with archive.open(info) as source:
-                head = b""
-                while chunk := source.read(64 * 1024):
-                    seen += len(chunk)
-                    if seen > cap:
-                        raise ValueError(f"the package inflates to over {cap} bytes")
-                    if xml and len(head) < 4096:
-                        head += chunk[: 4096 - len(head)]
-            # OOXML never declares a DOCTYPE; one here exists to define entities (expansion).
-            if xml and b"<!doctype" in head.lower():
-                raise ValueError(f"{info.filename} declares a DOCTYPE, which OOXML never does")
-
+# Uploads read at once, how long one may take (its own limits in `slate.extract` cut an honest
+# file short well before), and how long an upload waits for its turn.
+READERS = 2
+READ_SECONDS = 40.0
+READ_WAIT_SECONDS = 20.0
+_reading = threading.BoundedSemaphore(READERS)
 
 _TEXT_EXT = re.compile(
     r"\.(txt|md|markdown|json|ya?ml|toml|xml|log|gcode|nc|ini|cfg|py|js|ts|sh|sql|html?|css|svg)$",
@@ -624,436 +566,40 @@ def text_kind(filename: str, content_type: str) -> str:
     return "none"
 
 
-def _decode(data: bytes) -> str:
-    for enc in ("utf-8-sig", "utf-8", "cp1252"):
-        try:
-            return data.decode(enc)
-        except UnicodeDecodeError:
-            continue
-    return data.decode("utf-8", errors="replace")
-
-
-class _Budget:
-    """Characters left for one revision's tables (`MAX_TABLE_CHARS`), shared by every sheet."""
-
-    def __init__(self) -> None:
-        self.left = MAX_TABLE_CHARS
-        self.cells_left = MAX_TABLE_CELLS
-
-    def cells(self, values: Any) -> list[str] | None:
-        """One row's cells, each cut to `MAX_CELL`; None once either budget is spent."""
-        if self.left <= 0 or self.cells_left <= 0:
-            return None
-        out = []
-        for v in values:
-            cell = "" if v is None else str(v)[:MAX_CELL]
-            self.left -= len(cell)
-            out.append(cell)
-        self.cells_left -= len(out)
-        return out
-
-
-def _csv_rows(text: str) -> list[list[str]]:
-    budget = _Budget()
-    sample = text[:4096]
-    delim = "\t" if "\t" in sample and sample.count("\t") >= sample.count(",") else ","
-    rows = []
-    for row in csv.reader(io.StringIO(text), delimiter=delim):
-        cells = budget.cells(row[:MAX_TABLE_COLS])
-        if cells is None:
-            break
-        rows.append(cells)
-        if len(rows) >= MAX_TABLE_ROWS:
-            break
-    return rows
-
-
-def _in_time(deadline: float) -> None:
-    if time.monotonic() > deadline:
-        raise ValueError(f"the workbook takes over {XLSX_SECONDS:g} seconds to read")
-
-
-def _count_elements(data: bytes, deadline: float) -> dict[str, int]:
-    """Walk every part of the package once, as a stream: part name -> XML elements in it.
-    Refuses a DOCTYPE (it defines entities; the parser itself finds it, so no encoding, comment
-    or part name hides one) and a row with more cells than a spreadsheet has columns (openpyxl
-    builds a whole row before Slate cuts it)."""
-    counts: dict[str, int] = {}
-
-    def doctype(*_: Any) -> None:
-        raise ValueError("a part declares a DOCTYPE, which OOXML never does")
-
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        for info in archive.infolist():
-            elements = cells = 0
-
-            def start(tag: str, _attrs: Any) -> None:
-                nonlocal elements, cells
-                elements += 1
-                name = tag.rpartition(":")[2]
-                if name == "row":
-                    cells = 0
-                elif name == "c":
-                    cells += 1
-                    if cells > MAX_ROW_CELLS:
-                        raise ValueError(f"a row has over {MAX_ROW_CELLS} cells")
-
-            parser = expat.ParserCreate()
-            parser.StartDoctypeDeclHandler = doctype
-            parser.StartElementHandler = start
-            with archive.open(info) as source:
-                try:
-                    while chunk := source.read(64 * 1024):
-                        _in_time(deadline)
-                        parser.Parse(chunk, False)
-                except expat.ExpatError:
-                    pass  # not XML (an image, a macro): openpyxl's parser stops there too
-            counts[info.filename] = max(elements, counts.get(info.filename, 0))
-    return counts
-
-
-class _Timed:
-    """A part openpyxl reads as a stream: every chunk checks the deadline."""
-
-    def __init__(self, source: Any, deadline: float) -> None:
-        self._source = source
-        self._deadline = deadline
-
-    def read(self, n: int = -1) -> bytes:
-        _in_time(self._deadline)
-        return self._source.read(n)
-
-    def close(self) -> None:
-        self._source.close()
-
-    def __enter__(self) -> _Timed:
-        return self
-
-    def __exit__(self, *_: Any) -> None:
-        self.close()
-
-
-def _open_workbook(data: bytes, deadline: float) -> Any:
-    """`openpyxl.load_workbook(read_only=True)` within Slate's limits. openpyxl streams the
-    sheets and shared strings (`archive.open`) and loads every other part whole as a tree
-    (`archive.read`). It parses a sheet's part once per `<sheet>` that names it, so only the
-    sheets Slate keeps are opened, and two naming one part (no spreadsheet program writes that)
-    are refused."""
-    from openpyxl.reader.excel import ExcelReader
-
-    counts = _count_elements(data, deadline)
-
-    class Reader(ExcelReader):
-        def read_worksheets(self) -> None:
-            sheets = [(s, r) for s, r in self.parser.find_sheets() if "chartsheet" not in r.Type]
-            sheets = sheets[:MAX_TABLE_SHEETS]
-            if len({rel.target for _, rel in sheets}) < len(sheets):
-                raise ValueError("two sheets share one part")
-            self.parser.sheets = [sheet for sheet, _ in sheets]
-            super().read_worksheets()
-
-    reader = Reader(io.BytesIO(data), read_only=True, keep_links=False)
-    archive = reader.archive
-    stream, whole = archive.open, archive.read
-
-    def tree(name: str) -> bytes:
-        if counts.get(name, 0) > MAX_TREE_ELEMENTS:
-            raise ValueError(f"{name} has over {MAX_TREE_ELEMENTS} elements")
-        _in_time(deadline)
-        # `read` opens the part through the archive's own `open`, which is timed below.
-        return whole(name)
-
-    archive.open = lambda *args, **kw: _Timed(stream(*args, **kw), deadline)
-    archive.read = tree
-    reader.read()
-    return reader.wb
-
-
-def _xlsx_sheets(data: bytes) -> list[tuple[str, list[list[str]]]]:
-    # openpyxl loads xl/sharedStrings.xml whole even read-only; the row and column limits
-    # below only apply after that, so the package is measured first.
-    deadline = time.monotonic() + XLSX_SECONDS
-    _check_archive(data)
-    budget = _Budget()
-    wb = _open_workbook(data, deadline)
-    out: list[tuple[str, list[list[str]]]] = []
-    for ws in wb.worksheets:
-        if budget.left <= 0 or budget.cells_left <= 0:
-            break
-        rows: list[list[str]] = []
-        for row in ws.iter_rows(
-            values_only=True,
-            max_row=min(ws.max_row or MAX_TABLE_ROWS, MAX_TABLE_ROWS),
-            max_col=min(ws.max_column or MAX_TABLE_COLS, MAX_TABLE_COLS),
-        ):
-            cells = budget.cells(row[:MAX_TABLE_COLS])
-            if cells is None:
-                break
-            while cells and cells[-1] == "":
-                cells.pop()
-            rows.append(cells)
-            if len(rows) >= MAX_TABLE_ROWS:
-                break
-        while rows and not rows[-1]:
-            rows.pop()
-        out.append((ws.title, rows))
-    wb.close()
-    return out
-
-
-def _tables_text(sheets: list[tuple[str, list[list[str]]]]) -> str:
-    """The sheets as searchable text, written up to `MAX_TEXT` characters and no further."""
-    out = io.StringIO()
-    left = MAX_TEXT
-    for n, (name, rows) in enumerate(sheets):
-        for part in ("\n\n" if n else "", f"## {name}\n", *_lines(rows)):
-            if left <= 0:
-                return out.getvalue()
-            out.write(part[:left])
-            left -= len(part)
-    return out.getvalue()
-
-
-def _lines(rows: list[list[str]]) -> Any:
-    for n, r in enumerate(rows):
-        yield ("\n" if n else "") + "\t".join(r)
-
-
-def _docx_text(data: bytes) -> str:
-    # Streaming target: no XML tree, descendant rescans, or unbounded output join.
-    # Continue parsing after the output cap to reject malformed/DTD-bearing tails too.
-    ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
-
-    class TextTarget:
-        def __init__(self):
-            self.out = io.StringIO()
-            self.remaining = MAX_TEXT
-            self.depth = 0
-            self.paragraph = False
-            self.text = False
-            self.seen_paragraph = False
-
-        def append(self, value):
-            kept = value[: self.remaining]
-            self.out.write(kept)
-            self.remaining -= len(kept)
-
-        def start(self, tag, attrs):
-            self.depth += 1
-            if self.depth > 128:
-                raise ValueError("Word XML nesting is too deep")
-            if tag == ns + "p":
-                if self.paragraph:
-                    raise ValueError("Nested Word paragraphs are not supported")
-                self.paragraph = True
-                if self.seen_paragraph:
-                    self.append("\n")
-                self.seen_paragraph = True
-            if tag == ns + "t":
-                if self.text:
-                    raise ValueError("Nested Word text is not supported")
-                self.text = True
-
-        def end(self, tag):
-            if tag == ns + "t":
-                self.text = False
-            if tag == ns + "p":
-                self.paragraph = False
-            self.depth -= 1
-
-        def data(self, value):
-            if self.paragraph and self.text and self.remaining:
-                self.append(value)
-
-        def doctype(self, name, pubid, system):
-            raise ValueError("DOCTYPE is not allowed in OOXML")
-
-        def close(self):
-            return self.out.getvalue()
-
-    parser = ET.XMLParser(target=TextTarget())
-    cap = _cap()
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        part = archive.getinfo("word/document.xml")
-        if part.file_size > cap:
-            raise ValueError("Word text part is too large")
-        with archive.open(part) as source:
-            size = 0
-            while chunk := source.read(64 * 1024):
-                size += len(chunk)
-                if size > cap:
-                    raise ValueError("Word text part is too large")
-                parser.feed(chunk)
-    return parser.close()
-
-
-def _streams_of(page: Any) -> list[Any]:
-    """The content streams pypdf decodes to read a page's text: its `/Contents` (one stream
-    or an array) and every form XObject its resources draw, nested forms included (each
-    object once, at most `MAX_FORM_DEPTH` levels down)."""
-    found: list[Any] = []
-    contents = page.get("/Contents")
-    contents = contents.get_object() if contents is not None else None
-    if isinstance(contents, list):
-        found.extend(c.get_object() for c in contents)
-    elif contents is not None:
-        found.append(contents)
-    seen: set[int] = set()
-
-    def forms(holder: Any, depth: int) -> None:
-        resources = holder.get("/Resources")
-        resources = resources.get_object() if resources is not None else None
-        xobjects = resources.get("/XObject") if resources is not None else None
-        if xobjects is None:
-            return
-        if depth >= MAX_FORM_DEPTH:
-            raise ValueError("form XObjects nest too deep")
-        for ref in xobjects.get_object().values():
-            obj = ref.get_object()
-            if id(obj) in seen or obj.get("/Subtype") != "/Form":
-                continue
-            seen.add(id(obj))
-            found.append(obj)
-            forms(obj, depth + 1)
-
-    forms(page, 0)
-    return found
-
-
-# Short names some writers give a stream's filter (PDF 32000-1, table 94); pypdf reads only
-# the full ones.
-_FILTER_NAMES = {
-    "/Fl": "/FlateDecode",
-    "/AHx": "/ASCIIHexDecode",
-    "/A85": "/ASCII85Decode",
-    "/LZW": "/LZWDecode",
-    "/RL": "/RunLengthDecode",
-    "/CCF": "/CCITTFaxDecode",
-    "/DCT": "/DCTDecode",
-}
-# Image codecs: pypdf does not decode them to read text, so their bytes cost what they weigh.
-_IMAGE_FILTERS = {"/CCITTFaxDecode", "/DCTDecode", "/JBIG2Decode", "/JPXDecode"}
-
-
-def _filters(stream: Any) -> list[str]:
-    """The stream's filters by their full names, which are also written back to the stream so
-    pypdf reads the page the same way it was measured."""
-    from pypdf.generic import ArrayObject, NameObject
-
-    value = stream.get("/Filter")
-    value = value.get_object() if value is not None else None
-    if value is None:
-        return []
-    given = [str(n) for n in (value if isinstance(value, list) else [value])]
-    names = [_FILTER_NAMES.get(n, n) for n in given]
-    if names != given:
-        stream[NameObject("/Filter")] = ArrayObject(NameObject(n) for n in names)
-    return names
-
-
-def _decoded_size(stream: Any, remaining: int) -> int:
-    """How many bytes `stream` decodes to, through its whole filter chain with the names
-    normalised as pypdf reads them. Flate output is capped at `remaining + 1`, so a stream
-    over the budget costs at most that much to measure; the ASCII filters only shrink or
-    expand their input a little. A filter that cannot be measured cheaply (LZW, run-length,
-    an unknown name) or a stream that will not decode raises ValueError: the page is then
-    not read."""
-    data = getattr(stream, "_data", b"") or b""
-    for name in _filters(stream):
-        if name in _IMAGE_FILTERS:
-            break
-        if name == "/FlateDecode":
-            try:
-                data = zlib.decompressobj().decompress(data, remaining + 1)
-            except zlib.error as e:
-                raise ValueError(f"a content stream does not inflate: {e}") from None
-        elif name == "/ASCIIHexDecode":
-            from pypdf.filters import ASCIIHexDecode
-
-            data = ASCIIHexDecode.decode(data)
-        elif name == "/ASCII85Decode":
-            from pypdf.filters import ASCII85Decode
-
-            data = ASCII85Decode.decode(data)
-        else:
-            raise ValueError(f"content stream filter {name} is not measured")
-        if len(data) > remaining:
-            break
-    return len(data)
-
-
-class _OverBudget(Exception):
-    pass
-
-
-def _pdf_text(data: bytes) -> str:
-    """Pages' text, within fixed limits on the work: `MAX_TEXT` characters, `MAX_PDF_PAGES`
-    pages, `PDF_SECONDS` of reading (checked between pages and at each piece of text inside
-    one), and the inflated-byte cap. pypdf decodes each page's
-    content streams to read it, so they are measured first and pages past the budget are
-    never opened; a page whose streams cannot be measured is skipped."""
-    from pypdf import PdfReader
-
-    reader = PdfReader(io.BytesIO(data))
-    pages = []
-    chars = 0
-    remaining = min(_cap(), PDF_CONTENT_BYTES)
-    deadline = time.monotonic() + PDF_SECONDS
-
-    def on_time(*_: Any) -> None:
-        # Called by pypdf for each piece of text: the deadline holds inside a page too, not
-        # only between pages (one page can hold all of a file's work).
-        if time.monotonic() >= deadline:
-            raise _OverBudget()
-
-    for n, page in enumerate(reader.pages, 1):
-        if n > MAX_PDF_PAGES or time.monotonic() >= deadline:
-            break
-        try:
-            for stream in _streams_of(page):
-                remaining -= _decoded_size(stream, remaining)
-                if remaining < 0:
-                    raise _OverBudget()
-            text = page.extract_text(visitor_text=on_time) or ""
-        except _OverBudget:
-            break
-        except Exception:  # noqa: BLE001 - a broken page must not sink the upload
-            text = ""
-        pages.append(f"--- page {n} ---\n{text.strip()}")
-        chars += len(pages[-1])
-        if chars > MAX_TEXT:
-            break
-    return "\n".join(pages)
-
-
-Tables = list[list[Any]]  # [[sheet name, rows], ...]: the JSON in `doc_files.tables_json`
-
-
-def extract(filename: str, content_type: str, data: bytes) -> tuple[str | None, Tables | None]:
+def extract(
+    filename: str, content_type: str, data: bytes
+) -> tuple[str | None, extract_mod.Tables | None]:
     """What a revision keeps for search and compare, read once on upload: its searchable text
     (None for a type that has none) and, for a CSV/TSV/XLSX, its tables as JSON so compare
-    never parses the file again. Never raises: a file that cannot be read, or one over the
-    `SLATE_DOC_EXTRACT_MAX_BYTES` inflated-byte cap, is uploaded all the same, unindexed."""
+    never parses the file again. A file that cannot be read, or that takes more time, memory or
+    inflated bytes (`SLATE_DOC_EXTRACT_MAX_BYTES`) than Slate allows, is uploaded all the same,
+    unindexed. The parsers run in a process of their own (`slate.extract`)."""
     kind = text_kind(filename, content_type)
-    tables: Tables | None = None
-    try:
-        if kind == "text":
-            text = _decode(data)
-        elif kind == "table":
-            text = _decode(data)
-            tables = [[filename, _csv_rows(text)]]
-        elif kind == "xlsx":
-            sheets = _xlsx_sheets(data)
-            tables = [[name, rows] for name, rows in sheets]
-            text = _tables_text(sheets)
-        elif kind == "docx":
-            text = _docx_text(data)
-        elif kind == "pdf":
-            text = _pdf_text(data)
-        else:
-            return None, None
-    except Exception as e:  # noqa: BLE001
-        log.info("no text from %s (%s): %s", filename, content_type, e)
+    if kind == "none":
         return None, None
-    text = text.replace("\x00", "")
-    return (text[:MAX_TEXT] if text.strip() else None), tables
+    cap = settings.doc_extract_max_bytes
+    if kind == "text":  # decoded and nothing more: no parser to keep apart
+        return extract_mod.read(kind, data, cap)
+    if not _reading.acquire(timeout=READ_WAIT_SECONDS):
+        raise Unavailable("other files are still being read; try this upload again shortly")
+    try:
+        child = subprocess.run(  # noqa: S603 - this interpreter, a file of ours, no user input
+            [sys.executable, "-I", extract_mod.__file__, kind, str(cap)],
+            input=data,
+            capture_output=True,
+            timeout=READ_SECONDS,
+            env={k: os.environ[k] for k in ("SYSTEMROOT", "PATH") if k in os.environ},
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log.info("no text from %s (%s): %s", filename, content_type, type(e).__name__)
+        return None, None
+    finally:
+        _reading.release()
+    if child.returncode:
+        why = child.stderr.decode("utf-8", "replace").strip().rpartition("\n")[2]
+        log.info("no text from %s (%s): %s", filename, content_type, why or child.returncode)
+        return None, None
+    text, tables = json.loads(child.stdout)
+    if kind == "table":
+        tables[0][0] = filename
+    return text, tables

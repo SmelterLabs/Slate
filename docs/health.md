@@ -59,7 +59,9 @@ first tick), `board` and `min_runner_protocol`. The report has no table of its o
   collection is behind for every channel; the `email` cursor is moved to the newest event on
   each step and stays near 0. The page's tiles show engine lag; pending counts appear only in
   the Queues check's detail once they warn.
-- **Agent errors and latency checks:** any 5xx in the last hour fails `agents:errors`; a token
+- **Agent errors and latency checks:** 5xx answers in the last hour to more than one account fail
+  `agents:errors`, and to one account warn (one caller can send something that breaks; the public
+  verdict does not turn on it). A 503 is not counted: a feature that is off, or busy. A token
   with at least 10 calls and an error rate of 20 % or more warns; p95 at or over
   `SLATE_HEALTH_SLOW_MS` warns `latency`.
 - **Backups.** `backup.sh` and `slate backup` record every run in `backup-status.json` next to

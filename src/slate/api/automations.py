@@ -9,6 +9,7 @@ from fastapi import APIRouter, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
 from slate.api.auth import DbSession, ReadAuth, WriteAuth
+from slate.ratelimit import Slots
 from slate.service import automations
 
 router = APIRouter(tags=["automations"])
@@ -167,12 +168,17 @@ def delete_automation(automation_id: str, auth: WriteAuth, session: DbSession) -
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+# A run waits for each receiver in turn, holding a thread every other request needs too.
+_running = Slots("automation runs under way", each=2, total=8)
+
+
 @router.post("/automations/{automation_id}/run", response_model=RunOut)
 def run_automation(automation_id: str, body: RunNowIn, auth: WriteAuth, session: DbSession) -> dict:
     """Run the rule's actions on one item now (trigger and conditions skipped)."""
-    run = automations.run_now(
-        session, auth.actor, automation_id, item_id=body.item_id, send=automations.send
-    )
+    with _running.hold(auth.account.id):
+        run = automations.run_now(
+            session, auth.actor, automation_id, item_id=body.item_id, send=automations.send
+        )
     return automations.run_views(session, [run])[0]
 
 

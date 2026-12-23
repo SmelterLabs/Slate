@@ -95,12 +95,13 @@ def extract_credential(headers: list[tuple[bytes, bytes]]) -> tuple[str, bool] |
     return token, cookie_auth
 
 
-def verify_credential(token: str, *, cookie: bool = False) -> bool:
-    """Check a syntactically valid token without updating `last_used_at`."""
+def verify_credential(token: str, *, cookie: bool = False) -> str | None:
+    """The account a token is good for, or None, without updating `last_used_at`."""
     if not accounts.TOKEN_RE.match(token):
-        return False
+        return None
     with db.SessionLocal() as session:
-        return accounts.authenticate(session, token, cookie=cookie, touch=False) is not None
+        principal = accounts.authenticate(session, token, cookie=cookie, touch=False)
+        return principal.account.id if principal is not None else None
 
 
 def request_source(request: Request, claimed: str | None) -> Source:

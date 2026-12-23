@@ -19,6 +19,7 @@ import contextlib
 import fnmatch
 import logging
 import math
+import time
 from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -55,6 +56,7 @@ MAX_PER_ACCOUNT = 20
 MAX_FAILURES = 10
 MAX_ATTEMPTS = 5
 DELIVERY_BATCH = 100
+TEST_SECONDS = 20.0  # for all of an account's devices, each of which may take ten
 DELIVERY_WINDOW = timedelta(days=1)
 DEFAULT_REASONS = (
     "mention",
@@ -135,7 +137,9 @@ def subscribe(
     that registers it (`PushSubscription.token_id`); the board registers again on every start."""
     accounts.require_account_power(session, "add a device for notifications")
     parts = urlsplit(endpoint)
-    if parts.scheme != "https" or not parts.netloc:
+    # On the usual port and no other: one that never answers would hold up every send.
+    host = parts.hostname or ""
+    if parts.scheme != "https" or not host or parts.netloc.lower().removesuffix(":443") != host:
         raise Invalid("endpoint must be the browser's https push URL")
     if not endpoint_allowed(parts.hostname or ""):
         raise Invalid(
@@ -603,10 +607,14 @@ def _note_for(
 
 
 def _drain(session: Session, send: Sender, now: datetime) -> int:
+    due = (PushDelivery.next_attempt_at, PushDelivery.event_id)
+    # Each account's first, then each one's second...: one account's hundred alerts do not make
+    # everyone else wait behind them.
+    turn = func.row_number().over(partition_by=PushDelivery.account_id, order_by=due)
     rows = session.scalars(
         select(PushDelivery)
         .where(PushDelivery.next_attempt_at <= now)
-        .order_by(PushDelivery.next_attempt_at, PushDelivery.event_id)
+        .order_by(turn, *due)
         .limit(DELIVERY_BATCH)
     ).all()
     sent = 0
@@ -700,7 +708,12 @@ def send_test(session: Session, account_id: str, send: Sender) -> list[dict[str,
     }
     subs = _live_devices(session, list_subscriptions(session, account_id))
     by_account = {account_id: list(subs)}
+    deadline = time.monotonic() + TEST_SECONDS
     for sub in subs:
+        if time.monotonic() > deadline:
+            late = "not tried: the devices before it took too long to answer"
+            out.append({**subscription_view(sub), "ok": False, "error": late})
+            continue
         status, error, _ = _send(send, sub, note)
         view = subscription_view(sub)
         _record(session, sub, status, error, by_account)
