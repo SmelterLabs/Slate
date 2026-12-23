@@ -117,7 +117,13 @@ PKCE flow (`service/oauth.py`, `api/oauth.py`): RFC 9728 protected resource meta
 (`/oauth/register`), a human consent screen (`/oauth/authorize`) showing the exact project/list
 scope, optional BYO agent choice and active workspace action guardrails, PKCE S256 token
 exchange (`/oauth/token`, minting an expiring Slate `Token` row via `accounts.create_token`),
-and RFC 7009 revocation (`/oauth/revoke`). OAuth tokens never carry `admin` scope.
+and RFC 7009 revocation (`/oauth/revoke`). OAuth tokens never carry `admin` scope, follow the
+agent action deny-list even when they act as a person, and cannot change the account behind them
+(`docs/core.md`). The approver's right to grant is checked again at the exchange, and the token
+ends no later than the token that approved it. A redirect address with a user name, a backslash
+or a control character is refused, so the host shown is where the browser goes. Registration and
+the consent page are limited per client address (an IPv6 /64 counts as one), and one address
+replaces only its own oldest registration.
 
 **Transport settings** (`install()`): stateless (no server-held MCP sessions; every POST stands
 alone) and JSON responses (no SSE on `/mcp`; Slate never sends server-initiated requests).

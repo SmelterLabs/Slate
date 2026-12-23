@@ -7,7 +7,7 @@ from __future__ import annotations
 import html
 from datetime import datetime
 from typing import Any, Literal
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response, status
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from slate.api.accounts import Scope
 from slate.api.auth import AdminAuth, DbSession, ReadAuth, parse_bearer
-from slate.api.collaboration import Attempts
+from slate.api.collaboration import Attempts, client_key
 from slate.models import OAuthClient
 from slate.service import accounts, oauth, oauth_server
 from slate.service.accounts import Principal
@@ -24,6 +24,7 @@ from slate.service.errors import Forbidden, Invalid, ServiceError
 root_router = APIRouter(tags=["oauth"])
 router = APIRouter(tags=["oauth"])
 _register_attempts = Attempts()
+_authorize_attempts = Attempts()
 _token_attempts = Attempts()
 token_attempts = Attempts()
 
@@ -44,8 +45,25 @@ def _origin(request: Request) -> str:
     return str(request.base_url).rstrip("/")
 
 
-def _client_key(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+def _consent_page(
+    ctx: dict[str, Any],
+    *,
+    session_token: str | None = None,
+    error: str | None = None,
+    picked: dict[str, Any] | None = None,
+    status_code: int = 200,
+) -> HTMLResponse:
+    """The consent page. Its form answers with a redirect to the assistant, which a browser holds
+    to `form-action` as well, so that one address is allowed beside this page's own."""
+    back = urlsplit(ctx["pending"].redirect_uri)
+    policy = _CONSENT_HEADERS["Content-Security-Policy"].replace(
+        "form-action 'self'", f"form-action 'self' {back.scheme}://{back.netloc}"
+    )
+    return HTMLResponse(
+        _render_consent_page(ctx, session_token=session_token, error=error, picked=picked),
+        status_code=status_code,
+        headers={**_CONSENT_HEADERS, "Content-Security-Policy": policy},
+    )
 
 
 def _authenticate_person(
@@ -115,7 +133,7 @@ def authorization_server_metadata(request: Request) -> JSONResponse:
 @root_router.post("/oauth/register", status_code=201, include_in_schema=False)
 def register(body: RegisterIn, request: Request) -> JSONResponse:
     """RFC 7591 dynamic registration for public OAuth 2.1 PKCE MCP clients."""
-    _register_attempts.take(_client_key(request))
+    _register_attempts.take(client_key(request))
     client = oauth.register_client(
         client_name=body.client_name,
         redirect_uris=body.redirect_uris,
@@ -123,6 +141,7 @@ def register(body: RegisterIn, request: Request) -> JSONResponse:
         response_types=body.response_types,
         token_endpoint_auth_method=body.token_endpoint_auth_method,
         scope=body.scope,
+        address=client_key(request),
     )
     return JSONResponse(
         {
@@ -169,8 +188,32 @@ and action guardrails.</p>
 </form></div></body></html>"""
 
 
-def _render_consent_page(ctx: dict[str, Any], *, session_token: str | None = None) -> str:
+SCOPE_MEANING = {
+    "read": "read (see tasks, comments and documents)",
+    "write": "write (add and change them)",
+}
+
+
+def _render_consent_page(
+    ctx: dict[str, Any],
+    *,
+    session_token: str | None = None,
+    error: str | None = None,
+    picked: dict[str, Any] | None = None,
+) -> str:
+    """`picked` is what a refused form held, shown again as it was: a page that forgot the lists
+    someone chose would grant all of them on the next press."""
     esc = html.escape
+    picked = picked or {"scopes": ctx["pending"].scopes}
+    held = {str(v) for key in ("scopes", "section_ids", "list_ids") for v in picked.get(key) or ()}
+
+    def tick(value: str) -> str:
+        return " checked" if value in held else ""
+
+    def chosen(key: str, value: str) -> str:
+        return " selected" if picked.get(key) == value else ""
+
+    err_html = f'<p class="err" role="alert">{esc(error)}</p>' if error else ""
     pending: oauth.PendingConsent = ctx["pending"]
     account = ctx["account"]
     sections = ctx["sections"]
@@ -179,13 +222,14 @@ def _render_consent_page(ctx: dict[str, Any], *, session_token: str | None = Non
     guardrails = ctx["guardrails"]
 
     scope_boxes = "\n".join(
-        f'<label class="row"><input type="checkbox" name="scope" value="{esc(s)}" checked> '
-        f"{esc(s)}</label>"
+        f'<label class="row"><input type="checkbox" name="scope" value="{esc(s)}"{tick(s)}> '
+        f"{esc(SCOPE_MEANING[s])}</label>"
         for s in pending.scopes
     )
     section_boxes = (
         "\n".join(
-            f'<label class="row"><input type="checkbox" name="section_ids" value="{esc(s["id"])}"> '
+            f'<label class="row"><input type="checkbox" name="section_ids" '
+            f'value="{esc(s["id"])}"{tick(s["id"])}> '
             f"{esc(s['name'])}{' (Project)' if s['project'] else ''}</label>"
             for s in sections
         )
@@ -193,7 +237,8 @@ def _render_consent_page(ctx: dict[str, Any], *, session_token: str | None = Non
     )
     list_boxes = (
         "\n".join(
-            f'<label class="row"><input type="checkbox" name="list_ids" value="{esc(lst["id"])}"> '
+            f'<label class="row"><input type="checkbox" name="list_ids" '
+            f'value="{esc(lst["id"])}"{tick(lst["id"])}> '
             f"{esc(lst['name'])}</label>"
             for lst in lists
         )
@@ -205,11 +250,12 @@ def _render_consent_page(ctx: dict[str, Any], *, session_token: str | None = Non
     ]
     for agent in agents:
         agent_options.append(
-            f'<option value="{esc(agent["id"])}">@{esc(agent["handle"])} '
+            f'<option value="{esc(agent["id"])}"{chosen("account_id", agent["id"])}>'
+            f"@{esc(agent['handle'])} "
             f"({esc(agent['display_name'])}, agent)</option>"
         )
     guardrail_items = (
-        "".join(f"<li>Agents may not {esc(g)}</li>" for g in guardrails)
+        "".join(f"<li>It may not {esc(g)}</li>" for g in guardrails)
         or "<li>No workspace agent restrictions configured.</li>"
     )
     hidden_token = (
@@ -234,10 +280,12 @@ h2{{font-size:1rem;margin:18px 0 6px}}
 button{{padding:9px 16px;border-radius:6px;border:0;cursor:pointer;font-weight:600}}
 .approve{{background:#111;color:#fff}}
 .deny{{background:#e4e4e7;color:#111}}
+.err{{color:#b91c1c;font-weight:600}}
 </style></head><body><div class="card">
 <h1>Authorize {esc(pending.client_name)}</h1>
 <p class="muted">Redirect host: <strong>{esc(ctx["redirect_host"])}</strong>
  · Signed in as <strong>@{esc(account["handle"])}</strong></p>
+{err_html}
 <form method="post" action="/oauth/authorize">
 <input type="hidden" name="pending_id" value="{esc(pending.pending_id)}">
 <input type="hidden" name="csrf_token" value="{esc(pending.csrf_token)}">
@@ -249,9 +297,9 @@ button{{padding:9px 16px;border-radius:6px;border:0;cursor:pointer;font-weight:6
 <h2>Access level cap</h2>
 <select name="level">
 <option value="">Account / scope default</option>
-<option value="view">view (read only)</option>
-<option value="comment">comment (read + comment)</option>
-<option value="edit">edit (full list edits)</option>
+<option value="view"{chosen("level", "view")}>view (read only)</option>
+<option value="comment"{chosen("level", "comment")}>comment (read + comment)</option>
+<option value="edit"{chosen("level", "edit")}>edit (full list edits)</option>
 </select>
 <h2>Exact project / section scope</h2>
 <p class="muted">Leave unchecked to allow all projects and lists you can reach,
@@ -261,8 +309,9 @@ or pick specific ones.</p>
 {list_boxes}
 <div class="box">
 <h2>Action guardrails</h2>
-<p class="muted">OAuth MCP tokens never carry admin scope, expire in 30 days,
-and can be revoked anytime. Active workspace agent guardrails:</p>
+<p class="muted">This access never carries admin scope, ends within 30 days,
+and can be revoked anytime. It cannot change how you sign in, where your notifications go or
+your other tokens. The workspace's agent rules apply whichever account it acts as:</p>
 <ul>{guardrail_items}</ul>
 </div>
 <div class="actions">
@@ -286,6 +335,7 @@ def authorize_get(
     resource: str | None = None,
 ) -> HTMLResponse:
     """OAuth 2.1 authorization endpoint: renders the human consent screen."""
+    _authorize_attempts.take(client_key(request))
     try:
         pending = oauth.start_authorize(
             client_id=client_id,
@@ -315,7 +365,7 @@ def authorize_get(
             status_code=403,
             headers=_CONSENT_HEADERS,
         )
-    return HTMLResponse(_render_consent_page(ctx), headers=_CONSENT_HEADERS)
+    return _consent_page(ctx)
 
 
 async def _read_form_or_json(request: Request) -> tuple[dict[str, Any], bool]:
@@ -370,9 +420,7 @@ async def authorize_post(request: Request, session: DbSession) -> Any:
                 headers=_CONSENT_HEADERS,
             )
         ctx = oauth.consent_context(session, principal, pending)
-        return HTMLResponse(
-            _render_consent_page(ctx, session_token=form_token), headers=_CONSENT_HEADERS
-        )
+        return _consent_page(ctx, session_token=form_token)
 
     if decision == "deny":
         redirect_url = oauth.deny_consent(pending_id=pending_id, csrf_token=csrf_token)
@@ -381,6 +429,20 @@ async def authorize_post(request: Request, session: DbSession) -> Any:
     principal = _authenticate_person(request, session, form_token=form_token)
     if principal is None:
         return JSONResponse({"detail": "authentication required"}, status_code=401)
+    if scopes is None and not is_json:  # a browser sends nothing for boxes left empty
+        ctx = oauth.consent_context(session, principal, oauth.get_pending(pending_id, csrf_token))
+        return _consent_page(
+            ctx,
+            session_token=form_token,
+            error="Nothing was approved: tick at least one scope, or choose Deny.",
+            picked={
+                "account_id": account_id,
+                "section_ids": section_ids,
+                "list_ids": list_ids,
+                "level": level,
+            },
+            status_code=422,
+        )
     _code, redirect_url = oauth.approve_consent(
         session,
         principal,
@@ -398,7 +460,7 @@ async def authorize_post(request: Request, session: DbSession) -> Any:
 @root_router.post("/oauth/token", include_in_schema=False)
 async def token_endpoint(request: Request, session: DbSession) -> JSONResponse:
     """OAuth 2.1 token endpoint (`authorization_code` + PKCE S256)."""
-    _token_attempts.take(_client_key(request))
+    _token_attempts.take(client_key(request))
     data, is_json = await _read_form_or_json(request)
     try:
         payload = oauth.exchange_code(
@@ -515,7 +577,7 @@ def list_oauth_clients(
 
 @router.delete("/oauth/clients/{client_id}", status_code=status.HTTP_204_NO_CONTENT)
 def revoke_oauth_client(client_id: str, auth: AdminAuth, session: DbSession) -> Response:
-    """Revoke an OAuth 2.1 PKCE client (admin only)."""
+    """Revoke an OAuth 2.1 PKCE client and every token it was issued (admin only)."""
     oauth_server.revoke_client(session, auth.actor, by=auth.principal, client_id=client_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -545,7 +607,7 @@ async def oauth_token(request: Request, session: DbSession, response: Response) 
 
     Accepts `application/x-www-form-urlencoded` (RFC 6749) or `application/json`.
     """
-    token_attempts.take(request.client.host if request.client else "unknown")
+    token_attempts.take(client_key(request))
     content_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
     if content_type == "application/json":
         data = await request.json()

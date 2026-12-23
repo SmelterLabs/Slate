@@ -14,7 +14,7 @@ from starlette.concurrency import run_in_threadpool
 from slate import mailer
 from slate.api.accounts import AccountOut
 from slate.api.auth import DbSession, WriteAuth, check_browser_write
-from slate.api.collaboration import Attempts, set_session_cookie
+from slate.api.collaboration import Attempts, client_key, set_session_cookie
 from slate.db import release
 from slate.service import accounts, human_auth
 
@@ -117,7 +117,7 @@ def login_password(
 ) -> AuthSessionOut:
     """Sign in with handle or email + password; sets the HttpOnly `slate_session` cookie."""
     check_browser_write(request)
-    login_attempts.take(request.client.host if request.client else "unknown")
+    login_attempts.take(client_key(request))
     account, token, plaintext = human_auth.login_with_password(
         session,
         identifier=body.identifier,
@@ -171,7 +171,7 @@ async def request_magic_link(
 ) -> dict[Literal["sent"], bool]:
     """Email a 15-minute single-use sign-in link when SMTP is configured (no account enum)."""
     check_browser_write(request)
-    magic_attempts.take(request.client.host if request.client else "unknown")
+    magic_attempts.take(client_key(request))
     issued = human_auth.request_magic_link(session, email=body.email)
     release(session)
     if issued is not None:
@@ -186,7 +186,7 @@ def verify_magic_link(
 ) -> AuthSessionOut:
     """Consume a single-use magic link and set the HttpOnly `slate_session` cookie."""
     check_browser_write(request)
-    magic_attempts.take(request.client.host if request.client else "unknown")
+    magic_attempts.take(client_key(request))
     account, token, plaintext = human_auth.verify_magic_link(
         session,
         token=body.token,

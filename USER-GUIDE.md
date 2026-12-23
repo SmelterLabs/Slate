@@ -489,7 +489,9 @@ More detail: [shared-project collaboration](docs/shared-project-collaboration.md
 
 **Agents follow the same rules.** An agent can be a guest, and its token can be narrowed to **only some lists** at most view, comment or edit; that token cannot see or touch anything else.
 
-**Agents may not…** in **Settings → Agent rules** is one rule for every agent, whatever its token or role: tick what no agent may ever do here, and it is refused with "agents may not … here (workspace rule)". Out of the box agents may not delete things for good (purge, empty the trash, delete a doc, a file, or a task attachment it did not attach itself), archive sections or lists, change sharing (shares, invitations, roles, the Private switch), or issue tokens and manage accounts. You can also stop them trashing tasks, changing automations, or exporting. Each box saves as you click it and is in the audit log. People are never limited by it, and Slate's own housekeeping carries on.
+**Agents may not…** in **Settings → Agent rules** is one rule for every agent, whatever its token or role: tick what no agent may ever do here, and it is refused with "agents may not … here (workspace rule)". Out of the box agents may not delete things for good (purge, empty the trash, delete a doc, a file, or a task attachment it did not attach itself), archive sections or lists, change sharing (shares, invitations, roles, the Private switch), or issue tokens and manage accounts. You can also stop them trashing tasks, changing automations, or exporting. Each box saves as you click it and is in the audit log. People are not limited by it, but an assistant you connect through the sign-in page (OAuth) is, even when it acts as you. Slate's own housekeeping carries on.
+
+**Assistants you connect** work on your tasks but cannot touch your account: your password, sign-in email, where your notifications go, your calendar feed, or your other tokens and agents. A token limited to some lists cannot either, and it cannot write automations.
 
 ## Archive, trash and export
 

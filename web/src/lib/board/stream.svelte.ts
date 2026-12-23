@@ -16,6 +16,7 @@ import { applyLook } from '../theme';
 import { liveActivity } from '../liveactivity.svelte';
 import { updates } from '../updates.svelte';
 import { clearDrafts } from '../drafts';
+import { disablePush } from '../push';
 import type { Me, Prefs, SlateEvent } from '../types';
 import { COOKIE_SESSION, inviteSecretFrom } from '../collaboration';
 import { workspaceDay } from '../quickadd';
@@ -107,6 +108,9 @@ export class BoardStream extends BoardLoad {
     if (this.token === COOKIE_SESSION) {
       try { await post('/session/logout'); } catch (e) { this.flash(String(e)); return; }
     }
+    // This browser stops showing the account's notifications along with the sign-in that added
+    // it. Best effort: the server drops the device too, once that sign-in is revoked.
+    await disablePush().catch(() => {});
     this.signOut();
     location.reload(); // discard every scoped store and pending callback on account switch
   }

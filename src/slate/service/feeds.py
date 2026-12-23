@@ -20,12 +20,11 @@ from slate.models import (
     Section,
     Status,
     StatusKind,
-    Token,
     utcnow,
 )
 from slate.service import access, accounts
 from slate.service.core import Actor, apply_change
-from slate.service.errors import Forbidden, Invalid, NotFound
+from slate.service.errors import Invalid, NotFound
 from slate.service.lists import WORK_LIST
 
 FEED_RE = re.compile(r"^cal_([0-9A-Za-z]{12})_([A-Za-z0-9_-]{20,})$")
@@ -91,9 +90,7 @@ def create_or_rotate_feed(
     accounts.require_self_or_admin(by, account_id)
     account = accounts.get_account(session, account_id)
     accounts._require_outranks(by, account, "manage the calendar feed of")
-    caller = session.get(Token, by.token_id)
-    if caller is not None and caller.limit_json and not caller.browser_session:
-        raise Forbidden("a limited API token cannot create or rotate a calendar feed")
+    accounts.require_account_power(session, "make a calendar feed", token_id=by.token_id)
     if account.disabled_at is not None:
         raise Invalid("account is disabled")
 
@@ -132,9 +129,7 @@ def revoke_feed(
     accounts.require_self_or_admin(by, account_id)
     account = accounts.get_account(session, account_id)
     accounts._require_outranks(by, account, "revoke the calendar feed of")
-    caller = session.get(Token, by.token_id)
-    if caller is not None and caller.limit_json and not caller.browser_session:
-        raise Forbidden("a limited API token cannot revoke a calendar feed")
+    accounts.require_account_power(session, "revoke a calendar feed", token_id=by.token_id)
     active = list(
         session.scalars(
             select(CalendarFeed).where(

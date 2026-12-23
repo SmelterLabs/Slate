@@ -50,7 +50,13 @@ a token not limited to some lists); tokens and changes for an admin or the owner
 The handle `slate` is Slate's own account and takes no tokens. Any account can list its own
 tokens, read its own usage, and revoke its own token. Disabling an account stops all its tokens
 at once and takes it off the roster; its history and assignments stay, and
-`{"disabled": false}` brings it back. You cannot disable yourself.
+`{"disabled": false}` brings it back (only an admin does, if an admin disabled it; an erased
+account never comes back). You cannot disable yourself.
+
+A token limited to some lists or a level cannot change what belongs to the whole account: its
+password and sign-in email, `email_to` and `email_reasons`, push devices, the calendar feed, its
+erasure, or automations (a rule runs with its author's full access). A token made with an expiring
+token ends no later than that one.
 
 Over MCP these are `slate_account` actions: `me`, `list`, `create`, `create_token`, `tokens`,
 `usage`, `update`, `revoke_token`.

@@ -167,7 +167,10 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   A personal agent never receives workspace `admin` scope; narrowing or revoking the owner's shares
   or disabling the owner immediately narrows or stops the agent (including live SSE streams via
   `EventGate`). Owning members can always disable their personal agent, revoke its tokens, and
-  disconnect its connections even when `allow_member_byo` is turned off.
+  disconnect its connections even when `allow_member_byo` is turned off; one an admin disabled
+  stays off until an admin turns it back on. No agent changes its own `scope_json`, and an agent
+  whose scope names lists, sections or a level is never an admin, whatever its role
+  (`access.scope_narrows`).
 - **Effective-access preview.** `GET /accounts/{id}/effective-access` (optional `?token_id=`)
   returns the exact active projects/lists with levels, actions allowed/denied (annotated by
   `workspace` or `owner`), and active human-sign-off rules (`hold_done`, `completion_mode`,
@@ -188,8 +191,10 @@ Members), `lib/permissions.ts` (`toggleDenied`, `changesAgentRules`).
 
 Everything above limits what a token *reaches*. This limits what an **agent** may *do* at all:
 one workspace rule, so an agent on an unlimited admin token, or a project agent a guest is
-driving, cannot take an action the owner has ruled out. People are never limited by it, owners and
-admins included.
+driving, cannot take an action the owner has ruled out. People are not limited by it, owners and
+admins included, but an assistant a person connected through OAuth is, whichever account it acts
+as (`tokens.oauth_client`). An invitation link signs its holder in, so issuing one needs both
+`share` and `tokens` open.
 
 - **Vocabulary** (`agent_rules.ACTIONS`, fixed; each key names the event types it covers,
   `type:field` where one type means several things):
