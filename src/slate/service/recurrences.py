@@ -997,12 +997,18 @@ def _filer(rule: Recurrence) -> Actor:
 
 def _may_file(session: Session, rule: Recurrence) -> bool:
     """Whether the rule's creator, with their rights as they are now, may still file here."""
+    return _reaches(session, rule, rule.list_id, access.EDIT)
+
+
+def _reaches(session: Session, rule: Recurrence, list_id: str, level: int) -> bool:
+    """Whether the rule's creator has `level` on `list_id` now. A card of the rule may have been
+    moved where they have none: the rule neither reads nor changes it there."""
     creator = session.get(Account, rule.created_by)
     with access.unrestricted(session):
         return (
             creator is not None
             and creator.disabled_at is None
-            and access.compute(session, creator).list_level(rule.list_id) >= access.EDIT
+            and access.compute(session, creator).list_level(list_id) >= level
         )
 
 
@@ -1024,6 +1030,8 @@ def _spawn(cx: Change, rule: Recurrence, occ: Occurrence, source: Item | None = 
 def _file(cx: Change, rule: Recurrence, occ: Occurrence, source: Item | None) -> Item:
     if source is None:
         source = _previous_instance(cx.session, rule, occ.at)
+    if source is not None and not _reaches(cx.session, rule, source.list_id, access.VIEW):
+        source = None
     day = occ.local.date()
     fields = {
         "title": render(rule.title_template, day),
@@ -1105,6 +1113,8 @@ def _materialize_rule(session: Session, actor: Actor, rule_id: str, now: datetim
             open_ = None
             if rule.missed_policy != MissedPolicy.spawn_always:
                 open_ = _open_instance(session, rule)
+                if open_ is not None and not _reaches(session, rule, open_.list_id, access.EDIT):
+                    open_ = None
             if open_ is None:
                 spawned.append(_spawn(cx, rule, occ))
             elif rule.missed_policy == MissedPolicy.skip_if_open and occ.due_at <= now:

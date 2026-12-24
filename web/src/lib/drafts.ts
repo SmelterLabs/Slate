@@ -3,6 +3,8 @@
 // helpers live here so they can be tested without Svelte; the reactive layer is drafts.svelte.ts.
 
 export const DRAFT_PREFIX = 'slate.draft.';
+/** A page's text that did not reach the server (docs.svelte.ts), then the account and the page. */
+export const PAGE_DRAFT_PREFIX = 'slate.doc-draft:';
 /** A draft nobody came back to in this long is dropped. */
 export const DRAFT_TTL_MS = 30 * 24 * 3600 * 1000;
 /** A runaway paste is not worth filling the browser's storage with. */
@@ -98,18 +100,27 @@ export function itemDraftKeys(itemId: string): string[] {
   return [draftKey.comment(itemId), draftKey.subtask(itemId), draftKey.handoff(itemId)];
 }
 
+function keysUnder(prefix: string, store: DraftStore | null): string[] {
+  try {
+    return Array.from({ length: store?.length ?? 0 }, (_, i) => store?.key(i) ?? '').filter((k) => k.startsWith(prefix));
+  } catch {
+    return []; // unreadable storage: nothing there
+  }
+}
+
 /** Forget every draft (sign-out): they belong to the account that wrote them, and the next
  *  person in this browser must not open them. */
 export function clearDrafts(store = storage()): void {
-  if (!store) return;
-  try {
-    const keys: string[] = [];
-    for (let i = 0; i < store.length; i++) {
-      const k = store.key(i);
-      if (k?.startsWith(DRAFT_PREFIX)) keys.push(k);
-    }
-    for (const k of keys) store.removeItem(k);
-  } catch {
-    // unreadable storage: nothing to clear
-  }
+  for (const k of keysUnder(DRAFT_PREFIX, store)) store?.removeItem(k);
+}
+
+/** Whether this browser holds page text of `account` that the server does not have. */
+export function hasPageDrafts(account: string, store = storage()): boolean {
+  return keysUnder(`${PAGE_DRAFT_PREFIX}${account}:`, store).length > 0;
+}
+
+/** Forget every page's unsaved text, whoever's it is: someone pressed Sign out. (A session that
+ *  ends by itself keeps it for its account's next sign-in.) */
+export function clearPageDrafts(store = storage()): void {
+  for (const k of keysUnder(PAGE_DRAFT_PREFIX, store)) store?.removeItem(k);
 }

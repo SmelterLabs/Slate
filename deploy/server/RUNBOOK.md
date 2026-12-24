@@ -311,7 +311,10 @@ use the host procedure in section 6, not the portable image command shown by the
 
 `deploy/server/slate-push.service` runs `integrations/push/bridge.py`, which posts one
 account's notifications to a push-notification webhook. It is not installed by `deploy.sh`;
-see `integrations/push/README.md`.
+see `integrations/push/README.md`. It keeps its place in `~/.local/state/slate-push/`, not in
+`$SLATE_HOME/data`: the container can write to `data/`, and a program on the host should not
+trust a path there. When you move an installed one, copy its state file first, or it starts from
+the newest alert.
 
 ## AI add (optional)
 
@@ -331,7 +334,9 @@ and use **Test primary**. If using a backup provider, choose it and use **Test b
   `slate_default` Docker subnet only if a host firewall is active, and in **Settings** set the
   Bridge URL to `http://host.docker.internal:11435`; give Slate the same value, either as
   `SLATE_BRIDGE_TOKEN` in its `.env` or pasted as the Bridge token (that one wins).
-  The CLI runs with every tool off in an empty folder, so it only turns words into a task.
+  The CLI runs with every tool off in an empty folder and is given no `@` (some CLIs read the file
+  an `@path` names), so it only turns words into a task. Restart the unit after an update: it runs
+  the script from the checkout.
 - **Environment-variable defaults (`.env`):** you can still seed AI add via `SLATE_AI_API_KEY`
   (Anthropic Claude, default `claude-sonnet-5-5`) or `SLATE_AI_URL` (e.g.
   `http://host.docker.internal:11434` for local Ollama). For host Ollama behind a firewall, allow

@@ -4,6 +4,9 @@ import {
   DRAFT_MAX_CHARS,
   DRAFT_PREFIX,
   DRAFT_TTL_MS,
+  PAGE_DRAFT_PREFIX,
+  clearPageDrafts,
+  hasPageDrafts,
   draftKey,
   itemDraftKeys,
   liveDraftKeys,
@@ -81,6 +84,17 @@ describe('drafts', () => {
   it('a card is marked for its comment, subtask and hand-off drafts', () => {
     expect(itemDraftKeys('i1')).toEqual([draftKey.comment('i1'), draftKey.subtask('i1'), draftKey.handoff('i1')]);
     expect(draftKey.chat('list:abc', null)).not.toBe(draftKey.chat('list:abc', 'm1'));
+  });
+
+  it('pressing Sign out clears unsaved page text, which a session ending by itself keeps', () => {
+    const store = memory();
+    store.setItem(`${PAGE_DRAFT_PREFIX}Alice:page`, '{"title":"Plan"}');
+    expect(hasPageDrafts('Alice', store)).toBe(true);
+    expect(hasPageDrafts('Ali', store)).toBe(false);
+    clearDrafts(store);
+    expect(hasPageDrafts('Alice', store)).toBe(true);
+    clearPageDrafts(store);
+    expect(store.length).toBe(0);
   });
 
   it('sign-out clears every draft and nothing else', () => {

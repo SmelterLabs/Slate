@@ -196,22 +196,20 @@ def clear_flag(cx: Any, item: Item) -> None:
     )
 
 
-def hold_agent_close(cx: Any, item: Item) -> None:
-    """Hold an agent-owned closing transition open under a `review` flag marked `finished`,
+def hold_agent_close(cx: Any, item: Item, agent_id: str) -> None:
+    """Hold `agent_id`'s closing transition open under a `review` flag marked `finished`,
     for the person who asked this turn (else the owner), when `holds_done` is active."""
     before = flag_of(item)
-    reviewer = _asker(cx.session, cx.actor, item.id)
+    reviewer = _asker(cx.session, agent_id, item.id)
     now = utcnow()
-    same_agent = item.agent_state_by == cx.actor.account_id
+    same_agent = item.agent_state_by == agent_id
     standing = (
-        item.standing_line
-        if (item.standing_by == cx.actor.account_id and item.standing_line)
-        else "Finished"
+        item.standing_line if (item.standing_by == agent_id and item.standing_line) else "Finished"
     )
     note = item.agent_note if same_agent else None
     url = item.agent_url if same_agent else None
     item.agent_state = AgentState.review
-    item.agent_state_by = cx.actor.account_id
+    item.agent_state_by = agent_id
     item.agent_state_at = now
     item.agent_note = note
     item.agent_progress = None
@@ -219,11 +217,11 @@ def hold_agent_close(cx: Any, item: Item) -> None:
     item.agent_finished = True
     item.review_for = reviewer.id
     item.standing_line = standing
-    item.standing_by = cx.actor.account_id
+    item.standing_by = agent_id
     item.standing_at = now
     if item.stalled_at is not None:
         item.stalled_at = None
-    if item.waiting_on_account_id == cx.actor.account_id:
+    if item.waiting_on_account_id == agent_id:
         cx.set(item, "waiting_on_account_id", None, "item.updated")
     cx.record(
         "item.reported",
@@ -235,7 +233,7 @@ def hold_agent_close(cx: Any, item: Item) -> None:
             "finished": True,
             "note": note,
             "progress": None,
-            "by": cx.actor.account_id,
+            "by": agent_id,
             "url": url,
             "status": standing,
         },
@@ -381,13 +379,13 @@ def refuse_person_wait(session: Session, actor: Actor, ref: str | None) -> None:
         raise Invalid(f"an agent cannot set a card waiting on a person; {ASK_ADVICE}")
 
 
-def _asker(session: Session, actor: Actor, item_id: str) -> Account:
+def _asker(session: Session, agent_id: str, item_id: str) -> Account:
     """Who an ask names nobody waits on: the person whose Ask started this turn, else the
     workspace owner."""
     from slate.service import work
     from slate.service.brief import default_ask
 
-    asks = work.turn_asks(session, actor.account_id, item_id)
+    asks = work.turn_asks(session, agent_id, item_id)
     return resolve_account(session, default_ask(session, asks[0].author_id if asks else None))
 
 
@@ -461,11 +459,11 @@ def report(
         waiting = resolve_account(session, waiting_on) if waiting_on else None
         reviewer = None
         if state == "review":
-            reviewer, waiting = waiting or _asker(session, actor, item.id), None
+            reviewer, waiting = waiting or _asker(session, actor.account_id, item.id), None
             if reviewer.kind != AccountKind.person:
                 raise Invalid("a review is for a person: waiting_on names who checks it")
         if ask is not None and waiting is None:
-            waiting = _asker(session, actor, item.id)
+            waiting = _asker(session, actor.account_id, item.id)
         if waiting is not None and waiting.kind == AccountKind.person and ask is None:
             raise Invalid(f"blocked cannot wait on a person without a question: {ASK_ADVICE}")
         if ask is not None and waiting.kind != AccountKind.person:
@@ -477,7 +475,7 @@ def report(
             finished = done_status(session, item)
             if finished is not None and by_agent and holds_done(session):
                 # Held for a person's OK: their close finishes it.
-                reviewer, finished = _asker(session, actor, item.id), None
+                reviewer, finished = _asker(session, actor.account_id, item.id), None
     # What goes on the badge: a held done shows as a review.
     flag = "review" if reviewer is not None else state
     held_done = flag != state

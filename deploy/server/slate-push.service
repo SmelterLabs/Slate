@@ -7,7 +7,9 @@ Description=Slate push bridge for one account's alerts
 After=slate.service network-online.target
 
 [Service]
-ExecStart=/usr/bin/python3 /opt/slate/repo/integrations/push/bridge.py --slate http://127.0.0.1:18448 --token-file /opt/slate/secrets/push.token --broker https://push.example.com --key-file /opt/slate/secrets/push-key --board-url https://slate.example.com --state /opt/slate/data/push-bridge.json
+# %S/slate-push (~/.local/state/slate-push), never data/: the container can write there.
+StateDirectory=slate-push
+ExecStart=/usr/bin/python3 /opt/slate/repo/integrations/push/bridge.py --slate http://127.0.0.1:18448 --token-file /opt/slate/secrets/push.token --broker https://push.example.com --key-file /opt/slate/secrets/push-key --board-url https://slate.example.com --state %S/slate-push/state.json
 Restart=always
 RestartSec=15
 

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 import sqlite3
 from datetime import datetime
 from pathlib import Path
@@ -288,14 +289,19 @@ def export_csv(
 
 # A cell starting with one of these is a formula to Excel and Sheets (OWASP "CSV injection").
 _FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+_FORMULA_INSIDE = re.compile(r"([;\t\r\n] *)(?=[=+@]|-\S)")
 
 
 def csv_cell(value: object) -> object:
     """A CSV cell a spreadsheet shows as text: a leading `'` defuses a formula. Dates (which
-    start with a digit) and numbers pass unchanged."""
-    if isinstance(value, str) and value.startswith(_FORMULA_START):
-        return "'" + value
-    return value
+    start with a digit) and numbers pass unchanged. A spreadsheet that separates cells with
+    semicolons starts new ones inside the text, so what would be a formula there gets one too
+    (a list's `- ` does not: a dash and a space is no formula)."""
+    if not isinstance(value, str):
+        return value
+    if value.startswith(_FORMULA_START):
+        value = "'" + value
+    return _FORMULA_INSIDE.sub(r"\1'", value)
 
 
 def _iso(value: datetime | None) -> str:

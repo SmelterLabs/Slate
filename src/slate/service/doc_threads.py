@@ -540,6 +540,7 @@ def accept_suggestion(session: Session, actor: Actor, comment_id: str) -> tuple[
     if c.accepted_at is not None:
         raise Invalid("this suggestion was already accepted")
     doc = doc_pages.get_doc(session, c.doc_id)
+    access.check_object(session, doc)  # accepting is an edit, also when it changes no letter
     if doc.kind == "file" or not c.anchor_quote:
         raise Invalid("a suggestion applies to quoted page text only")
     if c.anchor_page_revision != doc.revision:

@@ -20,6 +20,6 @@ test('a task of unclosed links opens without holding the page', async ({ page })
     }
     return gap;
   }, `#/list/${list.id}?task=${task.id}`);
-  await expect(page.getByRole('dialog')).toContainText('Crafted text');
+  await expect(page.getByRole('dialog')).toContainText('[a](');
   expect(longest).toBeLessThan(4000); // it held the page for over 20 seconds
 });

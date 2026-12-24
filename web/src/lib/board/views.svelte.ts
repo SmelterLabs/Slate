@@ -255,6 +255,7 @@ export class BoardViews extends BoardPrefs {
         scope_kind: v.scope_kind,
         scope_id: v.scope_id,
         config: $state.snapshot(applyDiff(normalizeConfig(v.config, this.selection), this.prefs.view_drafts?.[id])),
+        shared: v.shared,
       });
       this.views[copy.id] = copy;
       this.goToView(copy.id);

@@ -730,6 +730,14 @@ def _call_ollama(system: str, text: str, cfg: ai_settings.ResolvedAI) -> dict[st
     return out
 
 
+def cli_prompt(system: str, prompt: str) -> str:
+    """What a CLI is given. One may add the file an `@path` names to the prompt before any tool
+    switch counts, so no at sign reaches it. (`scripts/ai_cli_bridge.py` has the same function; a
+    test keeps the two equal.)"""
+    whole = f"{system}\n\n---\n\n{prompt}".replace("@", "\\u0040")
+    return f"In this message \\u0040 stands for the at sign; write the sign itself.\n\n{whole}"
+
+
 def _call_cli(
     cli: Literal["claude", "codex"],
     system: str,
@@ -785,7 +793,7 @@ def _call_cli(
         env["XDG_CONFIG_HOME"] = empty
         proc = subprocess.run(
             cmd,
-            input=f"{sys_json}\n\n---\n\n{text}",
+            input=cli_prompt(sys_json, text),
             capture_output=True,
             text=True,
             timeout=settings.ai_timeout,

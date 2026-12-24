@@ -56,6 +56,7 @@ from slate import __version__, crypto, dates, outbound
 from slate.ids import new_id
 from slate.models import (
     Account,
+    AccountKind,
     Automation,
     AutomationActionReceipt,
     AutomationRun,
@@ -66,6 +67,7 @@ from slate.models import (
     Priority,
     Role,
     Section,
+    Source,
     Status,
     StatusKind,
     Token,
@@ -851,13 +853,24 @@ def _in_scope(rule: Automation, item: Item, section_of: Mapping[str, str]) -> bo
 # --- Running -------------------------------------------------------------------------------
 
 
-def system_actor_for(session: Session, rule: Automation) -> Actor:
+def system_actor_for(session: Session, rule: Automation, chosen_by: Sequence[str] = ()) -> Actor:
+    """Slate's own account, acting for the rule. `chosen_by`: who wrote it, and who pressed Run
+    now. An agent among them is named on the actor, so a card its rule finishes waits for a
+    person's OK where the agent's own done would (`lists.move_item_to_status`)."""
     from slate.service.due import system_actor
 
     with access.unrestricted(session):
         base = system_actor(session)
+        agent_id = session.scalar(
+            select(Account.id)
+            .where(Account.id.in_(chosen_by), Account.kind == AccountKind.agent)
+            .limit(1)
+        )
     return Actor(
-        account_id=base.account_id, source=base.source, session_ref=SESSION_PREFIX + rule.id
+        account_id=base.account_id,
+        source=base.source,
+        session_ref=SESSION_PREFIX + rule.id,
+        agent_id=agent_id,
     )
 
 
@@ -907,7 +920,10 @@ def _do(
     if guest_id is not None:
         _refuse_for_guest(session, action, item)
     if kind == "set_status":
-        items_svc.update_item(session, actor, item.id, {"status": action["status"]})
+        wanted = lists_svc.resolve_status(session, item.list_id, action["status"])
+        moved = items_svc.update_item(session, actor, item.id, {"status": action["status"]})
+        if moved.status_id != wanted.id:
+            return "held open for a person's OK"  # an agent's done, where a person closes
         return f"status {action['status']}"
     if kind == "set_priority":
         value = None if action["priority"] == "none" else action["priority"]
@@ -1158,7 +1174,8 @@ def run_rule(
     access). Manual runs (`caller_rights=True`) run under the caller's active access instead of
     escalating to the author's rights.
     """
-    actor = system_actor_for(session, rule)
+    chosen_by = [rule.created_by, *([triggered_by] if caller_rights and triggered_by else [])]
+    actor = system_actor_for(session, rule, chosen_by)
     cause = session.get(Account, triggered_by) if triggered_by else None
     # A guest who reads the card never learns that a workspace agent set the rule off.
     named = cause is not None and not (
@@ -1168,18 +1185,15 @@ def run_rule(
     guest_id = next(
         (i for i in (triggered_by, rule.created_by) if guests.is_guest(session, i)), None
     )
-    chosen_by = [rule.created_by, *([triggered_by] if caller_rights and triggered_by else [])]
     results: list[dict[str, Any]] = []
+    author = session.get(Account, rule.created_by)
+    gone = "the rule's author is no longer an enabled account"
+    lost = author is None or author.disabled_at is not None
+    refusal = gone if lost and not caller_rights else None
     if caller_rights:
-        refusal = None
         rights_ctx = nullcontext(access.current(session))
     else:
-        author = session.get(Account, rule.created_by)
-        if author is None or author.disabled_at is not None:
-            refusal = "the rule's author is no longer an enabled account"
-        else:
-            refusal = None
-        rights_ctx = access.reading_as(session, author) if refusal is None else nullcontext()
+        rights_ctx = nullcontext() if lost else access.reading_as(session, author)
     with rights_ctx as rights:
         if rights is not None and rights.list_level(item.list_id) < access.VIEW:
             refusal = (
@@ -1218,15 +1232,21 @@ def run_rule(
                         select(WebhookOutbox).where(WebhookOutbox.idempotency_key == idem_key)
                     )
                     if outbox is None:
-                        # What the author can read, not what the engine can (links to lists the
-                        # author cannot see, a workspace agent hidden from a guest author).
-                        payload = jsonable(
-                            {
-                                "automation": {"id": rule.id, "name": rule.name},
-                                "event": event_payload(event) if event is not None else None,
-                                "item": items_svc.views(session, [item])[0],
-                            }
-                        )
+                        # It goes to an address the author chose, so it holds what the author can
+                        # read now, whoever pressed Run now: not what the engine or the caller
+                        # can (a list the author cannot see, an agent hidden from a guest).
+                        if lost:
+                            raise Forbidden(gone)
+                        with access.reading_as(session, author) as reader:
+                            if reader.list_level(item.list_id) < access.VIEW:
+                                raise Forbidden("the rule's author can no longer see this task")
+                            payload = jsonable(
+                                {
+                                    "automation": {"id": rule.id, "name": rule.name},
+                                    "event": event_payload(event) if event is not None else None,
+                                    "item": items_svc.views(session, [item])[0],
+                                }
+                            )
                         now = utcnow()
                         outbox = WebhookOutbox(
                             id=new_id(),
@@ -1312,7 +1332,7 @@ def run_rule(
             except Exception as exc:  # a bug must not stop the engine; log and keep going
                 session.rollback()
                 log.exception("automation %s action %s crashed", rule.id, kind)
-                detail = f"error: {exc}"
+                detail = f"error: the action failed ({type(exc).__name__})"  # the log has the rest
                 if event is not None and _get_receipt(session, rule.id, event.id, idx) is None:
                     session.add(
                         AutomationActionReceipt(
@@ -1434,7 +1454,7 @@ def process(session: Session, *, now: datetime | None = None, send: Sender | Non
         if (
             ev.type not in wanted
             or not ev.item_id
-            or (ev.session_ref or "").startswith(SESSION_PREFIX)
+            or (ev.source == Source.system and (ev.session_ref or "").startswith(SESSION_PREFIX))
         ):
             return False
         count = _handle(session, rules, ev, send)

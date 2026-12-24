@@ -15,7 +15,7 @@ import { dotsChangedBy } from '../commentdots';
 import { applyLook } from '../theme';
 import { liveActivity } from '../liveactivity.svelte';
 import { updates } from '../updates.svelte';
-import { clearDrafts } from '../drafts';
+import { clearDrafts, clearPageDrafts, hasPageDrafts } from '../drafts';
 import { disablePush } from '../push';
 import type { Me, Prefs, SlateEvent } from '../types';
 import { COOKIE_SESSION, inviteSecretFrom } from '../collaboration';
@@ -105,6 +105,9 @@ export class BoardStream extends BoardLoad {
   }
 
   async logout() {
+    // Signing out is what people do on a computer others use, so nothing they wrote stays in it.
+    const unsaved = !!this.me && hasPageDrafts(this.me.account.id);
+    if (unsaved && !confirm('A page has text that was not saved. Sign out and delete it from this browser?')) return;
     if (this.token === COOKIE_SESSION) {
       try { await post('/session/logout'); } catch (e) { this.fail(e); return; }
     }
@@ -112,6 +115,7 @@ export class BoardStream extends BoardLoad {
     // it. Best effort: the server drops the device too, once that sign-in is revoked.
     await disablePush().catch(() => {});
     this.signOut();
+    clearPageDrafts();
     location.reload(); // discard every scoped store and pending callback on account switch
   }
 
@@ -136,7 +140,7 @@ export class BoardStream extends BoardLoad {
     this.ready = false;
     this.dbGeneration = '';
     this.#stop();
-    this.runRequested = {};
+    this.forget();
     agents.resetRoster();
     liveActivity.reset();
     updates.reset();

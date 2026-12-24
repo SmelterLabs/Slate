@@ -199,6 +199,32 @@ export class BoardState {
     this.rev++;
   }
 
+  /** Drop everything one account could see. A session that ended by itself does not reload the
+   * page, and the next account to sign in on it must find none of it, an open task included. */
+  protected forget() {
+    this.openId = null;
+    this.detail = null;
+    this.items = {};
+    this.syncAll([]);
+    this.lists = {};
+    this.sections = [];
+    this.accounts = {};
+    this.recurrences = {};
+    this.views = {};
+    this.viewId = null;
+    this.favorites = [];
+    this.tags = [];
+    this.sectionAgents = {};
+    this.commentDots = {};
+    this.runRequested = {};
+    this.archivedSections = [];
+    this.archivedLists = [];
+    this.listSettingsId = null;
+    this.shareTarget = null;
+    this.aiReceipt = null;
+    this.q = '';
+  }
+
   /** Top-level items on a list's board: not archived, not finished before today. */
   boardItems(listId: string): Item[] {
     return this.plainItems

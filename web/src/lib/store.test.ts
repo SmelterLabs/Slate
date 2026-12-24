@@ -479,6 +479,17 @@ describe('parallel startup and progressive accounts', () => {
     expect(FakeEventSource.all).toHaveLength(1);
   });
 
+  it('leaves nothing of one account for the next to sign in on the same page', async () => {
+    routes.set('/me', () => ADMIN_ME);
+    routes.set('/sections', () => [PRIVATE_SECTION]);
+    await startLive();
+    board.openId = 'T1';
+    board.detail = { id: 'T1', title: 'Private task' } as typeof board.detail;
+    board.signOut();
+    expect([board.openId, board.detail, board.sections, board.lists, board.items, board.accounts]).toEqual([null, null, [], {}, {}, {}]);
+    expect(board.plainItems).toEqual([]);
+  });
+
   it('discards stale background /accounts and project participant responses after signOut', async () => {
     const accountsDef = deferred<Account[]>();
     const projectDef = deferred<{ participants: Account[] }>();

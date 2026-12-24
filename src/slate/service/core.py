@@ -144,6 +144,20 @@ class Actor:
     account_id: str
     source: Source
     session_ref: str | None = None
+    # The agent whose choice a change by Slate's own account carries out (an automation it wrote
+    # or ran): what an agent may not do itself, it may not do through one.
+    agent_id: str | None = None
+
+
+# Slate marks its own work with these: an automation's changes fire no rules, and history names
+# the rule or the undone change.
+RESERVED_REFS = ("automation:", "recurrence:", "revert:")
+
+
+def check_session_ref(ref: str | None) -> None:
+    """Refuse a caller's session ref that would pass for Slate's own."""
+    if ref is not None and ref.strip().startswith(RESERVED_REFS):
+        raise Invalid(f"a session ref cannot start with {', '.join(RESERVED_REFS)}")
 
 
 def jsonable(value: Any) -> Any:

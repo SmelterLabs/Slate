@@ -56,8 +56,8 @@ Paths like `service/items.py` are relative to [src/slate](../src/slate/). See th
 
 Rule 3 (every change is an event with an actor) is enforced in code, not by convention.
 
-**`Actor(account_id, source, session_ref=None)`** says who and through which door
-(`ui|api|mcp|system`). The API builds it per request in `require()`; MCP and the scheduler
+**`Actor(account_id, source, session_ref=None, agent_id=None)`** says who and through which door
+(`ui|api|mcp|system`); `agent_id` is the agent an automation acts for. The API builds it per request in `require()`; MCP and the scheduler
 (`source=system`) build their own.
 
 **`apply_change(session, actor)`** is a context manager yielding a `Change`:
@@ -170,7 +170,8 @@ accounts, accounts, permissions, agent pairing, data and settings) `admin`. A fe
 touch the caller's own credential (revoking a token or connection, signing out) need only `read`,
 and `POST /batch` checks each op's scope. Service errors map to HTTP in `api/__init__.py`
 (`_STATUS`): `NotFound` 404, `Conflict` 409 (something already exists or is held: a slug, tag,
-handle, `external_ref`, a work lease), `Invalid` 422 with a plain-English `detail` (rule
+handle, `external_ref`, a work lease; a section or list the caller cannot see is never named so: the
+new one takes the next free slug, `sections.free_slug`), `Invalid` 422 with a plain-English `detail` (rule
 violations: depth, stranded statuses, bad dates, undo window), `Forbidden` 403 (the caller's role,
 token or ownership does not allow it), `Gone` 410 (bootstrap after the first run, a used pairing
 code or invitation), `Unavailable` 503 (a feature switched off by configuration); any other
@@ -382,7 +383,8 @@ route's query parameters); (7) to expose it to agents, bind the handler as an ac
   the token is over its per-minute read or write limit. Returns `Auth(principal, actor)`;
   `auth.actor` goes to service writes.
 - **`session_ref`**: optional `X-Slate-Session-Ref` header (≤200 chars) on any request; lands in
-  every event that request writes.
+  every event that request writes. One starting `automation:`, `recurrence:` or `revert:` is refused
+  (422): those say Slate did it.
 - **Bootstrap:** `POST /api/v1/bootstrap {handle, display_name}` with no auth, only while no
   account other than `slate` exists (checked again under the write lock): creates a `person`
   account with the `owner` role and an `admin` token, and seeds the default views (the new account

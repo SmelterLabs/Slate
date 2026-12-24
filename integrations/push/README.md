@@ -26,6 +26,7 @@ uv run pytest -q integrations/push
 `--slate` defaults to `SLATE_URL` or `http://127.0.0.1:8000` (the port used by the recommended Docker setup).
 
 The example systemd user unit is `deploy/server/slate-push.service`. The first run saves the
-current release cursor from `X-Slate-Cursor` and starts from there. An older bridge state file
+current release cursor from `X-Slate-Cursor` and starts from there. Keep `--state` outside any
+folder Slate's container can write to; the unit uses `~/.local/state/slate-push/`. An older bridge state file
 with a timestamp and event IDs bootstraps the same way. After a broker failure, the next pass
 retries from the last cursor saved. The Slate server must provide `/inbox/alerts`.

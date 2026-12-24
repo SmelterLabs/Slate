@@ -162,7 +162,8 @@ next one on or before the finished one's occurrence. With `reopen` the same item
 (start keeps its distance), the list's default open status, unticked checklist entries and
 `recurrence.reopened`; otherwise `_spawn` runs with the done item as checklist source. A rule with
 no date left ends (`recurrence.ended`). `copy_checklists` copies the previous instance's checklists
-into each spawned item. `on_done` views have empty `next_occurrences`; `preview(trigger=on_done)`
+into each spawned item. A card moved to a list the rule's creator cannot see is no checklist source,
+and one moved where they cannot edit is not rolled forward (`_reaches`). `on_done` views have empty `next_occurrences`; `preview(trigger=on_done)`
 shows the chain "if each is done on its due day, from today". `GET
 /recurrences/upcoming?start&end&list_id` (≤ 400 days, ≤ 1000 rows; MCP `upcoming`) lists dates
 active `schedule` rules will fill from their cursor on, for an agent or client that draws future

@@ -9,6 +9,7 @@ import { authHeaders } from './api';
 import { api, ApiError, get, patch, post } from './api';
 import { DOC_TURN_EVENTS, applyTurnEvent, dismissTurn as dropTurn, type AgentTurn } from './chat';
 import type { Anchor, Doc, DocComment, DocDiff, DocEvent, DocFile, DocRevision, DocSummary, DocTemplate, DocVersion, Drawer, Place, RevisionCompare, SectionDocuments } from './docs';
+import { PAGE_DRAFT_PREFIX } from './drafts';
 import { withStorage } from './storage';
 import { board } from './store.svelte';
 import type { Item, SlateEvent } from './types';
@@ -88,7 +89,7 @@ class Docs {
   }
 
   #draftKey(id: string) {
-    return `slate.doc-draft:${this.#account}:${id}`;
+    return `${PAGE_DRAFT_PREFIX}${this.#account}:${id}`;
   }
 
   #remember() {

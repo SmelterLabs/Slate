@@ -63,12 +63,15 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   General gets `tag.*` and `account.*` from both.
 - **Personal events** (`access.is_personal`: `account.prefs_changed`, `account.digest`,
   `channel.read`, `item.read`, `inbox.*`, `push.*`, `token.*`, `favorite.*`,
-  `session.*`, `agent.connection_*`, and the historical `webhook.*`) are about one account's own
+  `session.*`, `agent.connection_*`, `message.file_uploaded|discarded` (a file not posted yet) and
+  the historical `webhook.*`) are about one account's own
   settings and bookkeeping. Only that
   account and an admin read them, whatever else the caller reaches and whether or not anything is
   private: a criterion `read_criteria` adds for every bound non-admin caller (`_owned`: the
   subject is the caller, the payload's `account_id` is, or the subject is a token,
-  favorite or push device it owns), and `EventGate._owns` for live events.
+  favorite or push device it owns), and `EventGate._owns` for live events. `health.*` and
+  `updates.*` are an admin's alone, and an unshared template's `template.*` its owner's
+  (`_template_events`).
 - **Chat.** `parse_channel` 404s a channel the caller cannot read; General is hidden from guests and
   list-limited tokens; a section seen only through one of its lists has no section channel.
 - **A project agent stays in one project.** A list shared with one cannot move to another section
@@ -100,7 +103,8 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   guest). A view with `shared` false is its owner's alone, admins included: a `View` criterion and
   a `view.*` event criterion for every bound caller, and `EventGate._sees_view`. Changing or
   archiving a view is for its owner or an admin, a landing view for an admin only
-  (`views._require_may_change`). `DocTag` follows the doc (`_visible_docs`).
+  (`views._require_may_change`). The owner of a shared view who can no longer edit where it is
+  shared can only stop sharing it. `DocTag` follows the doc (`_visible_docs`).
 - **Tags.** The catalog is workspace-wide and `item_tags.tag_id` cascades, so
   renaming, recolouring, merging or deleting a tag touches items outside a restricted caller's reach
   with no event for those rows: `tags.update_tag`, `merge_tag` and `delete_tag` call

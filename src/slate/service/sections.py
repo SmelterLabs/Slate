@@ -9,7 +9,7 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, select, true
+from sqlalchemy import Select, or_, select, true
 from sqlalchemy.orm import Session
 
 from slate.ids import slugify
@@ -45,12 +45,25 @@ def _name(value: str) -> str:
     return name
 
 
-def _check_slug_free(session: Session, slug: str, exclude_id: str | None = None) -> None:
-    q = select(Section.id).where(Section.slug == slug)
-    if exclude_id:
-        q = q.where(Section.id != exclude_id)
-    if session.scalar(q):
-        raise Conflict(f"a section with slug '{slug}' already exists")
+def free_slug(session: Session, taken: Select, column: Any, slug: str, what: str) -> str:
+    """`slug`, when no row of `taken` has it. A `Conflict` when one the caller can see does; for
+    one it cannot see, the next free `slug-2`: the answer must not tell that it is there. (Shared
+    by sections and lists.)"""
+    if session.scalar(taken.where(column == slug)):
+        raise Conflict(f"{what} with slug '{slug}' already exists")
+    from slate.service import access
+
+    with access.unrestricted(session):
+        used = set(session.scalars(taken.with_only_columns(column)))
+    free, n = slug, 2
+    while free in used:
+        free, n = f"{slug[:90]}-{n}", n + 1
+    return free
+
+
+def _free_slug(session: Session, slug: str, exclude_id: str | None = None) -> str:
+    others = select(Section.id).where(Section.id != (exclude_id or ""))
+    return free_slug(session, others, Section.slug, slug, "a section")
 
 
 # --- Reads ---------------------------------------------------------------------------------
@@ -228,8 +241,7 @@ def create_section(
 ) -> Section:
     name = _name(name)
     color = clean_color(color)
-    slug = slugify(name)
-    _check_slug_free(session, slug)
+    slug = _free_slug(session, slugify(name))
     if position is None:
         position = len(list_sections(session, include_archived=True))
     with apply_change(session, actor) as cx:
@@ -266,8 +278,7 @@ def update_section(
             cx.set(section, "whiteboard_url", validate_url(whiteboard_url), "section.updated")
         if name is not None:
             name = _name(name)
-            slug = slugify(name)
-            _check_slug_free(session, slug, exclude_id=section.id)
+            slug = _free_slug(session, slugify(name), exclude_id=section.id)
             cx.set(section, "name", name, "section.updated")
             cx.set(section, "slug", slug, "section.updated")
         if position is not None:

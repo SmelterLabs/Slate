@@ -35,6 +35,12 @@ waits = Slots("requests waiting for news", each=50, total=500)
 _LOOKERS = anyio.CapacityLimiter(8)
 
 
+def _again[T](attempt: Callable[[], T | None], session: Session) -> T | None:
+    """A later look, by a caller whose token or share may have been taken away meanwhile."""
+    access.refresh(session)
+    return attempt()
+
+
 def _waiting(session: Session) -> contextlib.AbstractContextManager[None]:
     caller = access.caller(session)
     return waits.hold(caller.account_id if caller is not None else "")
@@ -62,7 +68,7 @@ async def wait_async[T](attempt: Callable[[], T | None], wait: float, session: S
                     await asyncio.wait_for(sub.__anext__(), left)
                     await asyncio.sleep(0.02)  # let a change's burst of events land, then
                     sub.drain()  # look once for all of them
-                out = await anyio.to_thread.run_sync(attempt, limiter=_LOOKERS)
+                out = await anyio.to_thread.run_sync(_again, attempt, session, limiter=_LOOKERS)
                 if out is not None:
                     return out
     return None
@@ -80,7 +86,7 @@ def wait_sync[T](attempt: Callable[[], T | None], wait: float, session: Session)
             session.rollback()
             bus.wait_sync(seq, left)
             seq = bus.seq
-            out = attempt()
+            out = _again(attempt, session)
             if out is not None:
                 return out
     return None
