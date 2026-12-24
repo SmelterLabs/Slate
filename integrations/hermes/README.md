@@ -236,7 +236,15 @@ turn lost in a restart, and queues everything sent to it without running it. So 
 turn ended with its gateway (or the marker names no gateway), the next run opens a new session,
 gives it the whole brief, names the earlier session and tells the agent to check what was already
 done before it repeats anything with an effect. Chat and doc turns move to a new session the same
-way. The old session is left as it is.
+way. The old session is left as it is. The new one's title names the session it replaces
+(`· after <end of its id> ·`), because Hermes keeps titles unique and a create that finds its title
+taken adopts the session holding it.
+
+**A session that refuses to start a turn is left at once.** A session paused on a lost turn
+accepts a message, answers the stream with an `error` event and leaves the run `queued`. On that
+event the adapter withdraws the run (`POST /v1/runs/{run_id}/cancel`, which the gateway refuses once
+a run has started). When that succeeds nothing ran, and the turn goes to a new session as above.
+When it does not, the run's own status decides as after any lost stream.
 
 The answer of a card turn that ended unwatched is not lost. When the gateway still holds the
 run's `output`, a Run now with no new message reports that answer as the run's result without

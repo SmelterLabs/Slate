@@ -4,10 +4,11 @@ it. Against the fake gateway; never a live Hermes."""
 
 from __future__ import annotations
 
+import httpx
 import pytest
 import run_task
 from test_hermes_adapter import ITEM
-from test_late_turn import DONE, REPLY, chat, go, strand
+from test_late_turn import DONE, REPLY, Runs, chat, go, strand
 
 RESTARTED = "2026-11-08T22:00:00Z"
 CARD = {"item": ITEM, "thread": {"ref": "sess-new"}}
@@ -53,6 +54,8 @@ def test_a_cut_off_card_goes_on_in_a_new_session_that_knows_why(tmp_path, reply)
     made = len(gw.created)
     out, _, _ = go(gw, tmp_path, {**CARD, **({"reply": reply} if reply else {})})
     assert out["outcome"] == "done" and len(gw.created) == made + 1
+    assert out["thread"]["ref"] == gw.asked[-1] == "sess-new-2"
+    assert gw.created[-1]["title"].endswith("· after sess-new · it1")
     assert gw.turns[-1]["message"].startswith(run_task.CUT_OFF.format(session="sess-new"))
     assert run_task.load_pending(settings, "it1") is None
 
@@ -76,12 +79,56 @@ def test_a_turn_that_ended_by_itself_keeps_its_session(tmp_path):
 
 
 def test_a_cut_off_chat_goes_on_in_a_new_session(tmp_path):
-    from test_late_turn import Runs
-
     gw = Runs(stream=[[(0, ("run.started", {"run_id": "r1"})), (61, None)]])
     assert chat(gw, tmp_path)["outcome"] == "release"
     made = len(gw.created)
     gw.health = [RESTARTED]
     gw.events = [("assistant.completed", {"content": DONE}), ("run.completed", {})]
     assert chat(gw, tmp_path) == {"outcome": "done", "reply": "Sent it."}
-    assert len(gw.created) == made + 1
+    assert len(gw.created) == made + 1 and gw.asked[-1] == "sess-new-2"
+
+
+# --- A session that takes the message and never starts it ----------------------------------------
+
+
+class Paused(Runs):
+    """A gateway whose first session is paused on a lost turn: it accepts the message, answers
+    `error` and leaves the run queued. `started`: the run had begun, so it cannot be withdrawn."""
+
+    def __init__(self, *, started=False):
+        refused = [("run.started", {"run_id": "r1"}), ("error", {"message": "unknown_execution"})]
+        super().__init__(stream=[[(0, event) for event in [*refused, ("done", {})]]])
+        self.runs["r1"] = {"status": "running" if started else "queued"}
+        self.events = [("assistant.completed", {"content": DONE}), ("run.completed", {})]
+
+    def handle(self, req):
+        if req.url.path == "/v1/runs/r1/cancel":
+            if self.runs["r1"]["status"] != "queued":
+                return httpx.Response(409, json={"error": {"code": "run_not_cancellable"}})
+            self.runs["r1"] = {"status": "cancelled"}
+            return httpx.Response(200, json={"status": "cancelled"})
+        return super().handle(req)
+
+
+@pytest.mark.parametrize("reply", [None, REPLY])
+def test_a_card_whose_session_refuses_the_turn_moves_to_a_new_one_at_once(tmp_path, reply):
+    gw = Paused()
+    out, lines, settings = go(gw, tmp_path, {"item": ITEM, "reply": reply})
+    assert out["outcome"] == "done" and out["thread"]["ref"] == "sess-new-2"
+    assert gw.asked == ["sess-new", "sess-new-2"] and gw.clock.t == 0
+    assert gw.turns[-1]["message"].startswith(run_task.CUT_OFF.format(session="sess-new"))
+    assert {"ref": "sess-new-2"} in [ln.get("thread") for ln in lines]
+    assert run_task.load_pending(settings, "it1") is None
+
+
+def test_a_turn_that_had_started_is_never_sent_twice(tmp_path):
+    gw = Paused(started=True)
+    out, _, _ = go(gw, tmp_path)
+    assert out["outcome"] == "failed" and gw.asked == ["sess-new"]
+
+
+def test_a_chat_whose_session_refuses_the_turn_moves_to_a_new_one_and_stays_there(tmp_path):
+    gw = Paused()
+    assert chat(gw, tmp_path) == {"outcome": "done", "reply": "Sent it."}
+    assert gw.asked == ["sess-new", "sess-new-2"]
+    assert chat(gw, tmp_path)["outcome"] == "done" and gw.asked[-1] == "sess-new-2"

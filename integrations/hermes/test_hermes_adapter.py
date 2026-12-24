@@ -68,6 +68,7 @@ class Gateway:
         self.messages = list(messages or [])
         self.stream_status = stream_status
         self.sessions = {"sess-old"}
+        self.titles: dict[str, str] = {}  # a title names one session, as on a real gateway
         self.created: list[dict] = []
         self.turns: list[dict] = []
         self.patched: list[tuple[str, dict]] = []
@@ -94,8 +95,14 @@ class Gateway:
                     self.create_status,
                     json={"error": {"message": self.create_error}},
                 )
-            self.sessions.add("sess-new")
-            return httpx.Response(201, json={"id": "sess-new", "title": body.get("title")})
+            title = body.get("title")
+            if title in self.titles:
+                held = f"Title '{title}' is already in use by session {self.titles[title]}"
+                return httpx.Response(400, json={"error": {"message": held}})
+            made = f"sess-new-{len(self.titles) + 1}" if self.titles else "sess-new"
+            self.titles[title] = made
+            self.sessions.add(made)
+            return httpx.Response(201, json={"id": made, "title": title})
         parts = path.strip("/").split("/")
         sid = parts[2] if len(parts) > 2 else ""
         if sid not in self.sessions:
