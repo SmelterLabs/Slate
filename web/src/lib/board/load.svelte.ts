@@ -346,7 +346,8 @@ export class BoardLoad extends BoardViews {
 
   async loadRules() {
     try {
-      const rules = await get<Recurrence[]>('/recurrences');
+      // Ended rules too: the Repeating page lists them, and their cards no longer say they repeat.
+      const rules = await get<Recurrence[]>('/recurrences?include_ended=true');
       this.recurrences = Object.fromEntries(rules.map((r) => [r.id, r]));
     } catch (e) {
       this.loadFailed('load repeat rules', e);

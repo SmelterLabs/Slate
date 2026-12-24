@@ -69,7 +69,8 @@ Details in `docs/board.md`.
   "Make recurring" posts the rule with the item's title, body, priority, tags, assignees and
   `adopt_item_id`.
 - **Reducer**: `section.unarchived`/`list.unarchived` reload everything (the default item load
-  leaves out items of archived lists). `item.moved` is in `EVENT_TYPES`. Recurrence events refresh
+  leaves out items of archived lists). Archiving reloads only the sections and lists: their cards drop
+  out of `liveItems`/`workItems` with the list (`docs/board.md`). `item.moved` is in `EVENT_TYPES`. Recurrence events refresh
   a rule the store already holds; the task window loads rules with `GET /recurrences/{id}`.
 - **Layout**: the store methods are in the `// --- structure & editors` block of the `Board`
   class; the CSS is the "structure from the nav, list settings, drawer editors, recurrence editor"

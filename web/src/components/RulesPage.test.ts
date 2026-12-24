@@ -94,4 +94,27 @@ describe('RulesPage', () => {
       unmount(app);
     }
   });
+
+  it('keeps an ended rule under Ended, with nothing left to do to it', () => {
+    vi.spyOn(board, 'loadRules').mockResolvedValue();
+    board.recurrences = {
+      R1: makeRule('R1', 'Weekly review'),
+      R3: makeRule('R3', 'Old newsletter', { ended_at: '2026-12-01T00:00:00Z', next_occurrences: [] }),
+    };
+    const app = mount(RulesPage, { target });
+    try {
+      expect(target.querySelector('[data-rule="R3"]')).toBeNull();
+      const tab = [...target.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((b) => b.textContent?.includes('Ended'))!;
+      expect(tab.querySelector('.count')?.textContent).toBe('1');
+      tab.click();
+      flushSync();
+      const card = target.querySelector('[data-rule="R3"]')!;
+      expect(card.textContent).toContain('Ended');
+      expect(card.textContent).not.toContain('Next:');
+      expect(card.querySelectorAll('.rule-actions button')).toHaveLength(0);
+      expect(target.querySelector('[data-rule="R1"]')).toBeNull();
+    } finally {
+      unmount(app);
+    }
+  });
 });

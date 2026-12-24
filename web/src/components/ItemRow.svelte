@@ -90,7 +90,7 @@
             data-section-pill
             >{#if section.color}<span class="section-dot"></span>{/if}{section.name}</span
           >{/if}
-        {#if item.recurrence_id && show.has('recurrence')}<span class="badge" title="Recurring"><Icon name="repeat" size={12} /></span>{/if}
+        {#if board.repeats(item) && show.has('recurrence')}<span class="badge" title="Recurring"><Icon name="repeat" size={12} /></span>{/if}
         {#if item.subtask_count && show.has('subtasks')}<span class="badge" title="Subtasks"><Icon name="subtask" size={12} /> {item.subtask_count}</span>{/if}
         {#if item.agent}<span class="agent-slot"><AgentBadge flag={item.agent} {item} /></span>{/if}
         {#if item.stalled}<StalledBadge {item} />{/if}

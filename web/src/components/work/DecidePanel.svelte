@@ -36,7 +36,7 @@
   const items = $derived(
     fetched
       .map((f) => board.items[f.id] ?? f)
-      .filter((i) => !i.archived_at && isOpen(i) && !i.later && !isParked(i) && !board.lists[i.list_id]?.reference),
+      .filter((i) => !i.archived_at && isOpen(i) && !i.later && !isParked(i) && board.isLiveList(i.list_id) && !board.lists[i.list_id].reference),
   );
 
   async function thisWeek(item: Item) {

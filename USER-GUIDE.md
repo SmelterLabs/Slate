@@ -60,7 +60,7 @@ Use the left menu to organize work:
 - Hover a list for its **⋯**, or right-click it: rename, **List settings…**, move up or down, **Move to** another section, archive.
 - **Drag a section heading** above or below another to reorder sections, or use **⋯ → Move up / Move down**. Guests cannot reorder sections.
 - **Drag a list** onto another list to put it just above, or onto a section's name to put it at the end of that section.
-- **Archive** asks first, then hides the section or list and its items. Nothing is deleted: open **More → Archive → Lists and sections** and choose **Restore**.
+- **Archive** asks first, then hides the section or list and its items. Nothing is deleted: open **More → Archive → Lists and sections** and choose **Restore**. Its tasks also leave **My Work**, **Needs you**, the counts and the task pickers at once, and return when you restore it.
 
 **Colour…** in a section's ⋯ menu gives the section a colour: pick one of twelve, or **No colour**
 to clear it. The colour fills the section's letter mark in the left menu and its switch in **Show cards from**,
@@ -384,7 +384,7 @@ For a scheduled repeat, set **If one is missed** and **Create each one** (days a
 - A repeat without a time is due for the whole day. Check the preview dates and times, especially around daylight saving changes.
 - **Skip weekends** moves a Saturday or Sunday date to the Monday after. **Carry checklists over** (on by default) gives each new item the last one's checklists, unticked. Before-due alerts always carry over.
 - The item you started from stays the current one with its own date; the rule makes the next ones. On an item that repeats, the Repeats control on the field bar (and **More → Repeating** for every rule across your workspace) has **Edit** (future items only), **Pause** / **Resume** (resuming starts from today without catching up) and **End** (final; items already made stay).
-- Cards show what repeats (**↻ Weekly**, **↻ Every 2 weeks**, **↻ Monthly · when done**; hover for the whole rule).
+- Cards show what repeats (**↻ Weekly**, **↻ Every 2 weeks**, **↻ Monthly · when done**; hover for the whole rule). Once a rule has ended, its cards no longer show it, and the rule stays listed under **More → Repeating → Ended**.
 
 If a scheduled repeat stops appearing, check whether the rule is paused and whether its creator still has permission to file in that list. Restore access before resuming it. For an every-other-week schedule, pick the first date you want to anchor the pattern.
 

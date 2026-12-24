@@ -169,7 +169,9 @@ shows the chain "if each is done on its due day, from today". `GET
 /recurrences/upcoming?start&end&list_id` (≤ 400 days, ≤ 1000 rows; MCP `upcoming`) lists dates
 active `schedule` rules will fill from their cursor on, for an agent or client that draws future
 repeats on a calendar; the board does not call it. The board loads every rule at start
-(`board.loadRules`) for the card label (`lib/rrule.ts` `shortRule`).
+(`board.loadRules`, with `include_ended=true`) for the card label (`lib/rrule.ts` `shortRule`) and the
+Repeating page, whose Ended tab lists the ended ones. An item keeps its `recurrence_id` after its rule
+ends, so the board asks `board.repeats(item)` before it marks a card as repeating.
 
 **REST** (`/api/v1/recurrences`): `GET` (filters `list_id`, `include_ended`), `POST` (201),
 `PATCH /recurrences/{id}` (any field on an active rule; `ended: true` ends the rule for good,

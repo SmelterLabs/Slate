@@ -98,6 +98,8 @@ export function withCursor(cursor: string, body: unknown, extraHeaders: Record<s
 export const routes = new Map<string, (body: unknown) => Answer>();
 /** Every path asked for, in order. */
 export const calls: string[] = [];
+/** Every URL asked for with its query, in order. */
+export const urls: string[] = [];
 /** Every request with its method and body, in order. */
 export const requests: { method: string; path: string; body: unknown }[] = [];
 
@@ -106,6 +108,7 @@ async function fetchStub(url: string, init: RequestInit = {}): Promise<Response>
   const method = init.method ?? 'GET';
   const body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body;
   calls.push(path);
+  urls.push(url);
   requests.push({ method, path, body });
   const route = routes.get(`${method} ${path}`) ?? routes.get(path);
   const answer = await (route?.(body) ?? []);
@@ -143,6 +146,7 @@ export async function freshBoard(): Promise<Board> {
   FakeEventSource.all = [];
   routes.clear();
   calls.length = 0;
+  urls.length = 0;
   requests.length = 0;
   routes.set('/me', () => ME);
   routes.set('/lists', () => [LIST]);

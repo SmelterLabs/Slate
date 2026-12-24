@@ -993,6 +993,13 @@ def test_guest_recurrences_hide_workspace_agents(client, alex, world, who):
     )
     assert alex_up and all(agent["id"] in occ["assignee_ids"] for occ in alex_up)
 
+    # The board reads every rule, ended ones too, with no list named.
+    _ok(client.patch(f"{API}/recurrences/{rec_id}", json={"ended": True}, headers=alex))
+    ended = _ok(client.get(f"{API}/recurrences?include_ended=true", headers=headers))
+    assert [r["id"] for r in ended if r["ended_at"]] == [rec_id]
+    assert {r["list_id"] for r in ended} <= {list_id}
+    assert _leaks(str(ended), agent) == []
+
 
 def test_guest_audit_summary_hides_workspace_agents(client, alex, db, world):
     card_id = world["ids"]["item_id"][0]
