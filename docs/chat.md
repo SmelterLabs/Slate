@@ -117,14 +117,17 @@ One channel per list and per section, plus `general` (`service/chat.py`, `api/ch
   take the mention, is in the event's `capability_mismatches` (`{account_id, reason, required,
   detail, …}`, `connections.dispatch_mismatch`) and reads **can’t answer here** with the reason
   (state `unsupported`), until a person clears it or a later mention there reaches it. Clearing takes away
-  only the notice: a turn the server still holds open there (it leaves that turn as it was) shows again. No channel
+  only the line it was pressed on (`dismissTurn`, by agent, thread and state): a turn the server still holds open
+  under the notice (it leaves that turn as it was) shows again, and a working or expired turn is never taken away. A
+  waiting turn of an agent since set to Manual reads **can’t answer here** too; clearing it is local, the server
+  keeps the mention, so a later list may show it again. No channel
   list carries that or an `unable` end, so a refreshed list keeps the ones held
   (`lib/chat.ts` `withOpenTurns`). A guest's copy of the event has no entry for a workspace agent,
   and no `capability_mismatches` at all when that leaves none (`access._scrub_mention`). The agent's own post does not clear it: a runner-taken turn is fenced (`run_id`), so only
   `/work/chat/finish` ends it, and its `done` arrives in the same change as the reply; an interim
   message mid-turn keeps the line. Race: the turn events heard, and the notices cleared here, while a channel list is being
   fetched are applied again on top of it (`lib/chat.ts` `TurnLog`), so the list never undoes one and
-  one never hides another agent's turn; a page does the same. The two event types do not refetch a message.
+  one never hides another agent's turn; a page does the same. A turn the list shows taken after a mention stands over that mention. The two event types do not refetch a message.
   The board's tests read real events from `web/src/lib/server-payloads.json`, which
   `tests/test_board_payloads.py` checks against the API.
   Tests: `tests/test_chat_wake.py` (`agent_turns`), `lib/chat.test.ts`, `lib/chat-turns.test.ts`,

@@ -11,6 +11,6 @@
 <AgentTurnStatus
   {turns}
   onclear={(t) => chat.clearTurn(channel, t.thread_id, t.agent_id)}
-  onretry={(t, who) => chat.retryTurn(channel, t.thread_id, who, t.state === 'expired')}
-  ondismiss={(t) => chat.dismissTurn(channel, t.thread_id, t.agent_id)}
+  onretry={(t, who) => chat.retryTurn(channel, t, who.handle)}
+  ondismiss={(t) => chat.dismissTurn(channel, t)}
 />

@@ -792,27 +792,22 @@ class Docs {
     }
   }
 
-  /** Dismiss a local `unable` or `unsupported` doc turn notice. */
-  dismissTurn(docId: string, threadId: string | null, agentId: string) {
-    this.#change({ place: docId, apply: (turns) => dropTurn(turns, agentId, threadId) });
+  /** Clear a line that says an agent cannot answer, here only (`dismissTurn` in chat.ts). */
+  dismissTurn(docId: string, line: AgentTurn) {
+    this.#change({ place: docId, apply: (turns) => dropTurn(turns, line) });
   }
 
   /** Retry an agent's failed or expired doc turn by clearing if expired and re-asking in the thread. */
-  async retryTurn(
-    docId: string,
-    threadId: string | null,
-    agent: { id: string; handle: string },
-    expired: boolean,
-  ): Promise<boolean> {
-    if (expired) {
-      const ok = await this.clearTurn(docId, threadId, agent.id);
+  async retryTurn(docId: string, line: AgentTurn, handle: string): Promise<boolean> {
+    if (line.state === 'expired') {
+      const ok = await this.clearTurn(docId, line.thread_id, line.agent_id);
       if (!ok) return false;
     } else {
-      this.dismissTurn(docId, threadId, agent.id);
+      this.dismissTurn(docId, line);
     }
-    const c = await this.comment(docId, `@${agent.handle} Please try again.`, {
-      parent_id: threadId ?? undefined,
-      assignee: agent.handle,
+    const c = await this.comment(docId, `@${handle} Please try again.`, {
+      parent_id: line.thread_id ?? undefined,
+      assignee: handle,
     });
     return !!c;
   }

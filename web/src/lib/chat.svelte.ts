@@ -457,25 +457,20 @@ class Chat {
     }
   }
 
-  /** Dismiss a local `unable` or `unsupported` turn notice in a channel or thread. */
-  dismissTurn(channel: string, threadId: string | null, agentId: string) {
-    this.#change({ place: channel, apply: (turns) => dropTurn(turns, agentId, threadId) });
+  /** Clear a line that says an agent cannot answer, here only (`dismissTurn` in chat.ts). */
+  dismissTurn(channel: string, line: AgentTurn) {
+    this.#change({ place: channel, apply: (turns) => dropTurn(turns, line) });
   }
 
   /** Retry an agent's failed or expired turn: clears an expired lease first, then re-mentions. */
-  async retryTurn(
-    channel: string,
-    threadId: string | null,
-    agent: { id: string; handle: string },
-    expired: boolean,
-  ): Promise<boolean> {
-    if (expired) {
-      const ok = await this.clearTurn(channel, threadId, agent.id);
+  async retryTurn(channel: string, line: AgentTurn, handle: string): Promise<boolean> {
+    if (line.state === 'expired') {
+      const ok = await this.clearTurn(channel, line.thread_id, line.agent_id);
       if (!ok) return false;
     } else {
-      this.dismissTurn(channel, threadId, agent.id);
+      this.dismissTurn(channel, line);
     }
-    return this.send(channel, `@${agent.handle} Please try again.`, threadId);
+    return this.send(channel, `@${handle} Please try again.`, line.thread_id);
   }
 
   /** Turn a message into a task; opens it so it can be finished off. */

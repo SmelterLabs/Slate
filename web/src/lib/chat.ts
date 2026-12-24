@@ -118,10 +118,11 @@ export function safeFailureSummary(after: {
  * the server holds. */
 const isNotice = (t: AgentTurn) => t.state === 'unable' || t.state === 'unsupported';
 
-/** Remove one agent's turn notice from a turn list. An open turn stays, or shows again from under
- * the notice: only the server ends it. */
-export function dismissTurn(turns: AgentTurn[], agentId: string, threadId: string | null): AgentTurn[] {
-  const cleared = (t: AgentTurn) => isNotice(t) && t.agent_id === agentId && t.thread_id === threadId;
+/** Take away the line a person cleared: the turn with its agent, thread and state, so whatever has
+ * taken its place since stays. The open turn under a notice shows again. A `waiting` turn is
+ * cleared here only (an agent set to Manual shows it as a notice): the server keeps the mention. */
+export function dismissTurn(turns: AgentTurn[], line: AgentTurn): AgentTurn[] {
+  const cleared = (t: AgentTurn) => t.agent_id === line.agent_id && t.thread_id === line.thread_id && t.state === line.state;
   return turns.some(cleared) ? turns.flatMap((t) => (cleared(t) ? (t.over ?? []) : t)) : turns;
 }
 
@@ -210,7 +211,14 @@ export function applyTurnEvent(turns: AgentTurn[], ev: TurnEvent): AgentTurn[] {
     out = [...rest, nextTurn];
   };
   if (ev.type === 'message.mentioned_agent' || ev.type === 'doc.mentioned_agent') {
-    for (const id of a.for ?? []) set(id, 'waiting');
+    // A list read since may already have the turn this mention led to.
+    const taken = (id: string) =>
+      out.some(
+        (t) =>
+          t.agent_id === id && t.thread_id === thread && (t.state === 'working' || t.state === 'expired') &&
+          !!t.since && !!ev.at && Date.parse(t.since) > Date.parse(ev.at),
+      );
+    for (const id of a.for ?? []) if (!taken(id)) set(id, 'waiting');
     for (const id of a.queued ?? []) set(id, 'working');
     for (const m of a.capability_mismatches ?? []) {
       set(m.account_id, 'unsupported', { summary: mismatchSummary(m), reason: m.reason });

@@ -11,6 +11,6 @@
 <AgentTurnStatus
   {turns}
   onclear={(t) => docs.clearTurn(docId, t.thread_id, t.agent_id)}
-  onretry={(t, who) => docs.retryTurn(docId, t.thread_id, who, t.state === 'expired')}
-  ondismiss={(t) => docs.dismissTurn(docId, t.thread_id, t.agent_id)}
+  onretry={(t, who) => docs.retryTurn(docId, t, who.handle)}
+  ondismiss={(t) => docs.dismissTurn(docId, t)}
 />
