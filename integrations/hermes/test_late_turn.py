@@ -29,6 +29,7 @@ class Runs(Gateway):
         self.runs: dict[str, dict | None] = {}  # None: the gateway forgot the run
         self.active = 1  # another API run is always in flight
         self.run_route = True
+        self.asked: list[str] = []  # the session each turn was sent to
 
     def handle(self, req: httpx.Request) -> httpx.Response:
         path = req.url.path
@@ -44,6 +45,8 @@ class Runs(Gateway):
                 error = {"message": f"Run not found: {parts[2]}", "code": "run_not_found"}
                 return httpx.Response(404, json={"error": error})
             return httpx.Response(200, json={"object": "hermes.run", "run_id": parts[2], **state})
+        if path.endswith("/chat/stream"):
+            self.asked.append(parts[2])
         if path.endswith("/chat/stream") and self.stream:
             self.turns.append(json.loads(req.content))
             return httpx.Response(200, stream=Timed(self.clock, self.stream.pop(0)))

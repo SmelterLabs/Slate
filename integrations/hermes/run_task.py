@@ -126,8 +126,9 @@ MISSED = (
     "(results, questions), say it again in this answer."
 )
 CUT_OFF = (
-    "Your earlier session on this card, {session}, was cut off when Hermes restarted, so this is "
-    "a new session. Part of the work may already be done. Before you send, publish, buy, change "
+    "Your earlier session on this card, {session}, was cut off and cannot go on (usually Hermes "
+    "restarted), so this is a new session. Part of the work may already be done, and an earlier "
+    "message on the card may never have reached you. Before you send, publish, buy, change "
     "or delete anything, check whether that session already did it, and carry on from there."
 )
 CONTROL_POLL = 1.0
@@ -155,6 +156,11 @@ class Stopped(Exception):
         self.not_submitted = not_submitted
         # Nothing is asked of anyone: another run carries on (the turn ran out of steps).
         self.resumable = resumable
+
+
+class Unstarted(Stopped):
+    """The session took the message but never started it, and the message was withdrawn:
+    nothing ran, so it can go to a new session."""
 
 
 class Notes:
@@ -452,6 +458,15 @@ def step_limit(why: str) -> Stopped | None:
     )
 
 
+def withdraw(hermes: httpx.Client, run_id: str) -> bool:
+    """Take back a run its session has not started (`POST /v1/runs/{run_id}/cancel`). The gateway
+    refuses once a run has started or ended, so True proves nothing of it ran."""
+    try:
+        return hermes.post(f"/v1/runs/{run_id}/cancel", json={}, timeout=15).is_success
+    except httpx.HTTPError:
+        return False
+
+
 def turn_settled(hermes: httpx.Client, pending: dict[str, Any]) -> bool:
     """Does the runtime prove an unconfirmed turn is over? Only on hard evidence: the gateway
     restarted since the turn began (no turn survives a restart); the turn's own run, when the
@@ -537,10 +552,11 @@ MAX_TITLE = 100  # the gateway answers 500 (ValueError: Title too long) above th
 PREFIX = "[Slate] "  # marks a session Slate opened, so it never reads as one a person started
 
 
-def session_title(title: str, item_id: str) -> str:
+def session_title(title: str, item_id: str, *, after: str | None = None) -> str:
     """`[Slate] <task title> · <slate id>`, with the task title cut short so the whole fits
-    MAX_TITLE."""
-    tail = f" · {item_id}"
+    MAX_TITLE. A session that replaces another names it (`after`): Hermes keeps titles unique,
+    and `create_session` would otherwise find the old session by its title and go back to it."""
+    tail = f" · after {after[-8:]} · {item_id}" if after else f" · {item_id}"
     title = " ".join(title.split())
     room = MAX_TITLE - len(PREFIX) - len(tail)
     if len(title) > room:
@@ -1158,6 +1174,13 @@ def run_turn(
                         )
                     reply = _text_of(data) or reply
                     ended = True
+                elif kind == "error" and run_id and withdraw(hermes, run_id):
+                    # A session paused on a lost turn takes the message, answers with an error
+                    # and never starts it.
+                    if control is not None:
+                        control.not_read()
+                        control.detach()
+                    raise Unstarted("The Hermes session did not start the turn.", terminal=True)
                 elif kind == "done":
                     break  # transport end alone does not prove success
     except httpx.HTTPStatusError as e:
@@ -1585,7 +1608,7 @@ def chat_session_path(env: dict[str, str], chat: dict[str, Any], agent_id: str) 
     return base.with_name(base.name + ".chat-sessions") / f"{key}.json"
 
 
-def chat_title(chat: dict[str, Any], scope: str) -> str:
+def chat_title(chat: dict[str, Any], scope: str, *, after: str | None = None) -> str:
     """`[Slate] chat: <channel> · <scope>`: names are not unique (two pages may share a title), so
     the end says which place this is (`chat_session_path`'s key)."""
     name = (
@@ -1593,7 +1616,7 @@ def chat_title(chat: dict[str, Any], scope: str) -> str:
         if "doc_id" in chat
         else "chat: " + str(chat.get("channel_name") or chat["channel"])
     )
-    return session_title(name, scope[:12])
+    return session_title(name, scope[:12], after=after)
 
 
 def save_chat_session(
@@ -1676,7 +1699,7 @@ def run_chat(
             else chat
         )
         path = chat_session_path(env, where, agent_id)
-        known = None
+        known = replaces = None
         try:
             stored = json.loads(path.read_text(encoding="utf-8"))
             if not isinstance(stored, dict):
@@ -1693,17 +1716,25 @@ def run_chat(
                     "confirmation. Card/chat replies cannot settle it."
                 )
             lost = stored if stored.get("unconfirmed_turn") else control
-            if isinstance(stored.get("session_id"), str) and not (lost and cut_off(hermes, lost)):
-                known = stored["session_id"]
+            if isinstance(stored.get("session_id"), str):
+                if lost and cut_off(hermes, lost):
+                    replaces = stored["session_id"]
+                else:
+                    known = stored["session_id"]
         except FileNotFoundError:
             pass
+
+        def open_session(after: str | None) -> str:
+            title = chat_title(chat, path.stem, after=after)
+            made = create_session(hermes, title, cwd=env.get("HERMES_CWD"))
+            # Fail closed before sending the turn if its session cannot be remembered.
+            save_chat_session(path, made)
+            return made
+
         session_id = known if known and session_exists(hermes, known) else None
         fresh = session_id is None
         if fresh:
-            title = chat_title(chat, path.stem)
-            session_id = create_session(hermes, title, cwd=env.get("HERMES_CWD"))
-            # Fail closed before sending the turn if its session cannot be remembered.
-            save_chat_session(path, session_id)
+            session_id = open_session(replaces)
         notes = Notes(
             emit, every=max(1.0, float(env.get("HERMES_NOTE_EVERY") or NOTE_EVERY)), clock=clock
         )
@@ -1716,9 +1747,7 @@ def run_chat(
                 text = "Hermes chat requires approval"
             notes(text[:280], force=text == "Hermes chat requires approval")
 
-        # A crash or failed approval write cannot make an active turn disappear.
         gateway_at = gateway_stamp(hermes)
-        save_chat_session(path, session_id, observing=True, gateway=gateway_at)
 
         def remember_run(run_id: str) -> None:
             with suppress(OSError):  # the marker already stands; it just names no run
@@ -1726,21 +1755,30 @@ def run_chat(
                     path, session_id, observing=True, gateway=gateway_at, run_id=run_id
                 )
 
-        reply, approvals = run_turn(
-            hermes,
-            session_id,
-            prompt,
-            progress,
-            timeout=float(env.get("HERMES_TURN_TIMEOUT") or 3600),
-            grace=float(env.get("HERMES_DOWN_GRACE") or DOWN_GRACE),
-            note_every=max(1.0, float(env.get("HERMES_NOTE_EVERY") or NOTE_EVERY)),
-            sleep=sleep,
-            clock=clock,
-            on_approval=lambda pending: save_chat_session(
-                path, session_id, pending, observing=True, gateway=gateway_at
-            ),
-            on_run=remember_run,
-        )
+        def turn() -> tuple[str | None, list[dict[str, Any]]]:
+            # A crash or failed approval write cannot make an active turn disappear.
+            save_chat_session(path, session_id, observing=True, gateway=gateway_at)
+            return run_turn(
+                hermes,
+                session_id,
+                prompt,
+                progress,
+                timeout=float(env.get("HERMES_TURN_TIMEOUT") or 3600),
+                grace=float(env.get("HERMES_DOWN_GRACE") or DOWN_GRACE),
+                note_every=max(1.0, float(env.get("HERMES_NOTE_EVERY") or NOTE_EVERY)),
+                sleep=sleep,
+                clock=clock,
+                on_approval=lambda pending: save_chat_session(
+                    path, session_id, pending, observing=True, gateway=gateway_at
+                ),
+                on_run=remember_run,
+            )
+
+        try:
+            reply, approvals = turn()
+        except Unstarted:
+            session_id = open_session(session_id)
+            reply, approvals = turn()
         if approvals:
             save_chat_session(path, session_id, approvals[-1], gateway=gateway_at)
         else:
@@ -2053,7 +2091,7 @@ def run(
             fresh = session_id is None
             if fresh:
                 session_id = create_session(
-                    hermes, session_title(title, item_id), cwd=env.get("HERMES_CWD")
+                    hermes, session_title(title, item_id, after=lost), cwd=env.get("HERMES_CWD")
                 )
             elif archive_on_close(env):
                 # A closed card was reopened: bring its archived session back to active.
@@ -2152,7 +2190,26 @@ def run(
 
     try:
         with control.watching():
-            reply, approvals = turn(prompt, timeout)
+            try:
+                reply, approvals = turn(prompt, timeout)
+            except Unstarted:
+                lost = session_id
+                try:
+                    session_id = create_session(
+                        hermes,
+                        session_title(title, item_id, after=lost),
+                        cwd=env.get("HERMES_CWD"),
+                    )
+                except (httpx.HTTPError, RuntimeError) as e:
+                    raise Stopped(f"Could not open a Hermes session: {e}", terminal=True) from e
+                emit(
+                    {
+                        "note": "The earlier session did not start; went on in a new one",
+                        "thread": thread_ref(session_id, env),
+                    }
+                )
+                prompt = f"{CUT_OFF.format(session=lost)}\n\n{brief}\n\n{ENDINGS}"
+                reply, approvals = turn(prompt, timeout)
             # A message the run ended without reading is one more turn. An answer with no
             # closing line is `answered`; nothing asks the agent to add one.
             while reply is not None and not approvals and not control.stop_asked():
