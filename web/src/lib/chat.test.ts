@@ -248,6 +248,20 @@ describe('agent turns (applyTurnEvent)', () => {
     }
   });
 
+  it('clearing takes away a notice and never an open turn, not even one the notice covers', () => {
+    const at = (state: AgentTurn['state']): AgentTurn[] => [{ agent_id: 'MY_AGENT', thread_id: null, state }];
+    for (const state of ['unable', 'unsupported'] as const) expect(dismissTurn(at(state), 'MY_AGENT', null)).toEqual([]);
+    for (const state of ['waiting', 'working', 'expired'] as const) {
+      const open = at(state);
+      expect(dismissTurn(open, 'MY_AGENT', null)).toBe(open);
+      const covered = applyTurnEvent(open, payloads['message.mentioned_agent']).filter((t) => t.agent_id === 'MY_AGENT');
+      expect(states(covered)).toEqual(['MY_AGENT/-/unsupported']);
+      expect(dismissTurn(covered, 'MY_AGENT', null)).toEqual(open);
+      // The server has since listed the open turns without it: it ended, and stays ended.
+      expect(dismissTurn(withOpenTurns(covered, []), 'MY_AGENT', null)).toEqual([]);
+    }
+  });
+
   // server-payloads.json is what the server really sent (tests/test_board_payloads.py).
   it.each([
     ['message.mentioned_agent', '-', 'Its runner does not answer in chat'],

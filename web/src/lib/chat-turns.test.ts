@@ -141,6 +141,49 @@ describe('chat store agent turns', () => {
     });
   });
 
+  // One agent in one thread: what the list says of it, against what happened while the list was on
+  // its way (docs/chat.md, "Race"). Clear and Retry take away a notice, which no list carries, so
+  // what the list says shows. A turn event is newer than the list, so it wins.
+  describe('one agent’s line once the list lands', () => {
+    const me = { agent_id: 'MY_AGENT', thread_id: null };
+    const mention = () =>
+      chat.applyTurn({ ...ev('message.mentioned_agent', {}), after: { ...payloads['message.mentioned_agent'].after, channel: 'list:L1' } });
+    const turn = (state: string) => chat.applyTurn(ev('message.agent_turn', { agent: 'MY_AGENT', state }));
+    const clear = () => chat.dismissTurn('list:L1', null, 'MY_AGENT');
+    const retry = () => chat.retryTurn('list:L1', null, { id: 'MY_AGENT', handle: 'my-agent' }, false);
+    const listed = ['nothing', 'waiting', 'working', 'expired'] as const;
+    const asListed = [...listed];
+    /** What happened, whether the notice was there before the list was asked for, the line expected
+     * for each of `listed`; null where the rules do not say (a notice and an open turn at once). */
+    const table: [string, boolean, () => unknown, (string | null)[]][] = [
+      ['Clear', true, clear, asListed],
+      ['Retry on the notice', true, retry, asListed],
+      ['a mention it cannot take, then Clear', false, () => (mention(), clear()), asListed],
+      ['a mention it cannot take, then Retry', false, () => (mention(), retry()), asListed],
+      ['a mention it cannot take, twice, then Clear', false, () => (mention(), mention(), clear()), asListed],
+      ['a mention it cannot take', false, mention, ['unsupported', null, null, null]],
+      ['started', false, () => turn('started'), ['working', 'working', 'working', 'working']],
+      ['expired', false, () => turn('expired'), ['expired', 'expired', 'expired', 'expired']],
+      ['finished', false, () => turn('done'), ['nothing', 'nothing', 'nothing', 'nothing']],
+    ];
+    const pairs = table.flatMap(([what, before, act, lines]) =>
+      listed.flatMap((says, i) => (lines[i] ? [[what, says, lines[i], before, act] as const] : [])));
+
+    it.each(pairs)('%s, and the list says %s: %s', async (_what, says, line, before, act) => {
+      if (before) mention();
+      const release = serve([channel({ agent_turns: says === 'nothing' ? [] : [{ ...me, state: says }] })]);
+      const list = fetch;
+      vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) =>
+        init?.method === 'POST' ? Promise.resolve(new Response(JSON.stringify({ id: 'M2', channel: 'list:L1' }))) : list(url, init)));
+      const refresh = chat.refreshChannels();
+      await act();
+      release();
+      await refresh;
+      const mine = chat.turns['list:L1'].filter((t) => t.agent_id === 'MY_AGENT');
+      expect(mine.map((t) => t.state)).toEqual(line === 'nothing' ? [] : [line]);
+    });
+  });
+
   it('a channel list fetched before a turn event does not undo it', async () => {
     const release = serve([channel({ agent_turns: [{ agent_id: 'A1', thread_id: null, state: 'waiting' }] })]);
     const refresh = chat.refreshChannels();

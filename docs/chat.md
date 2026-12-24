@@ -116,7 +116,8 @@ One channel per list and per section, plus `general` (`service/chat.py`, `api/ch
   person (`chat.clearTurn`, `POST /work/chat/clear`). An agent the server did not start, because its paired runner cannot
   take the mention, is in the event's `capability_mismatches` (`{account_id, reason, required,
   detail, …}`, `connections.dispatch_mismatch`) and reads **can’t answer here** with the reason
-  (state `unsupported`), until a person clears it or a later mention there reaches it. No channel
+  (state `unsupported`), until a person clears it or a later mention there reaches it. Clearing takes away
+  only the notice: a turn the server still holds open there (it leaves that turn as it was) shows again. No channel
   list carries that or an `unable` end, so a refreshed list keeps the ones held
   (`lib/chat.ts` `withOpenTurns`). A guest's copy of the event has no entry for a workspace agent,
   and no `capability_mismatches` at all when that leaves none (`access._scrub_mention`). The agent's own post does not clear it: a runner-taken turn is fenced (`run_id`), so only

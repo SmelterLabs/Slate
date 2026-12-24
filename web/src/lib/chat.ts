@@ -48,6 +48,9 @@ export interface AgentTurn {
   summary?: string | null;
   /** Machine reason code from the turn event, if any. */
   reason?: string | null;
+  /** The open turn an `unsupported` notice covers: the server keeps it, so clearing the notice
+   * shows it again. */
+  over?: AgentTurn;
 }
 
 /** The chat-turn events the chat store reduces (service/chatwake.py). */
@@ -111,21 +114,25 @@ export function safeFailureSummary(after: {
   return null;
 }
 
-/** Remove one agent's turn notice from a turn list (used when dismissing `unable` / `unsupported`). */
+/** A line only the events tell of, which a person clears here; every other state is an open turn
+ * the server holds. */
+const isNotice = (t: AgentTurn) => t.state === 'unable' || t.state === 'unsupported';
+
+/** Remove one agent's turn notice from a turn list. An open turn stays, or shows again from under
+ * the notice: only the server ends it. */
 export function dismissTurn(turns: AgentTurn[], agentId: string, threadId: string | null): AgentTurn[] {
-  const next = turns.filter((t) => !(t.agent_id === agentId && t.thread_id === threadId));
-  return next.length === turns.length ? turns : next;
+  const cleared = (t: AgentTurn) => isNotice(t) && t.agent_id === agentId && t.thread_id === threadId;
+  return turns.some(cleared) ? turns.flatMap((t) => (cleared(t) ? (t.over ?? []) : t)) : turns;
 }
 
 /** The turns to show once the server has listed the open ones: those, plus the notices held here
- * (`unable`, `unsupported`), which no list carries, unless that agent has a new turn there. */
+ * (`unable`, `unsupported`), which no list carries, unless that agent has a new turn there. A
+ * turn such a notice covered is not open any more. */
 export function withOpenTurns(held: AgentTurn[] | undefined, open: AgentTurn[] | undefined): AgentTurn[] {
   const now = open ?? [];
-  const notices = (held ?? []).filter(
-    (t) =>
-      (t.state === 'unable' || t.state === 'unsupported') &&
-      !now.some((o) => o.agent_id === t.agent_id && o.thread_id === t.thread_id),
-  );
+  const notices = (held ?? [])
+    .filter((t) => isNotice(t) && !now.some((o) => o.agent_id === t.agent_id && o.thread_id === t.thread_id))
+    .map((t) => ({ ...t, over: undefined }));
   return [...now, ...notices];
 }
 
@@ -197,6 +204,9 @@ export function applyTurnEvent(turns: AgentTurn[], ev: TurnEvent): AgentTurn[] {
     const nextTurn: AgentTurn = { agent_id: agent, thread_id: thread, state, since: ev.at };
     if (summary) nextTurn.summary = summary;
     if (reason) nextTurn.reason = reason;
+    // The server did not touch the turn this agent has open there.
+    const over = was && isNotice(was) ? was.over : was;
+    if (state === 'unsupported' && over) nextTurn.over = over;
     out = [...rest, nextTurn];
   };
   if (ev.type === 'message.mentioned_agent' || ev.type === 'doc.mentioned_agent') {
