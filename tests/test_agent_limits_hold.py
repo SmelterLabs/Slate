@@ -58,7 +58,8 @@ def test_an_agent_cannot_finish_a_held_card_with_a_rule(client, alex, todo, agen
     for who in (headers, alex):  # its own rule, and a person's rule it runs
         rule = _rule(client, who, todo, FINISH)
         run = {"item_id": held["id"]}
-        _ok(client.post(f"{API}/automations/{rule['id']}/run", json=run, headers=headers))
+        ran = _ok(client.post(f"{API}/automations/{rule['id']}/run", json=run, headers=headers))
+        assert ran["results"][0]["detail"] == "held open for a person's OK"
         _is_held(client, alex, held, account["id"])
 
 

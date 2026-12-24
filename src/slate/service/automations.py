@@ -920,7 +920,10 @@ def _do(
     if guest_id is not None:
         _refuse_for_guest(session, action, item)
     if kind == "set_status":
-        items_svc.update_item(session, actor, item.id, {"status": action["status"]})
+        wanted = lists_svc.resolve_status(session, item.list_id, action["status"])
+        moved = items_svc.update_item(session, actor, item.id, {"status": action["status"]})
+        if moved.status_id != wanted.id:
+            return "held open for a person's OK"  # an agent's done, where a person closes
         return f"status {action['status']}"
     if kind == "set_priority":
         value = None if action["priority"] == "none" else action["priority"]

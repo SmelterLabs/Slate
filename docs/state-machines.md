@@ -31,8 +31,8 @@ Read: `reports.flag_of(item)`. Shown: the card's badge, `agent` on the item view
 review would be for. An agent's later `idle` (an `answered` finish) leaves it on; a person's
 close, move or Clear, or the agent's next `working`, `review` or `blocked` report, takes it
 off. The hold applies across every closing path (`reports.report(state="done")`, `/work/{id}/finish`
-with `outcome="done"`, closing lines, and direct status transitions via `PATCH /items/{id}` or
-`POST /items/bulk`).
+with `outcome="done"`, closing lines, direct status transitions via `PATCH /items/{id}` or
+`POST /items/bulk`, and an automation the agent wrote or ran).
 
 A `blocked` report that waits on a person carries a structured ask of one to four questions.
 Reported by a run that is still going, it stays until the ask is answered or closed: heartbeats

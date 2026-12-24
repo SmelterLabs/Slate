@@ -62,6 +62,7 @@ READS = {
     "slate.service.item_reads": {"comment_dots"},
     # AI add: context, prompt, parsing and provider checks read only; `commit` is in MUTATIONS.
     "slate.service.aiadd": {
+        "cli_prompt",
         "call_model",
         "clean",
         "enabled",
@@ -184,6 +185,7 @@ READS = {
         "render_ics_for_token",
     },
     "slate.service.sections": {
+        "free_slug",
         "get_section",
         "list_sections",
         "next_step_for",
@@ -544,6 +546,7 @@ INFRASTRUCTURE = {
     # it touches no row, so it records nothing itself.
     "slate.service.colors": {"clean_color"},
     "slate.service.core": {
+        "check_session_ref",
         "apply_change",
         "jsonable",
         "snapshot",
