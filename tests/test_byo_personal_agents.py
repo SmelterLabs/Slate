@@ -610,3 +610,116 @@ def test_guest_never_sees_member_personal_agent_or_capability_mismatches(client,
     assert [e["after"]["for"] for e in history] == [[helper["id"]]]
     assert all("capability_mismatches" not in e["after"] for e in history)
     assert bot["id"] not in str(history)
+
+
+# --- 6. What the owning member manages ---------------------------------------------------------
+
+
+def _roster(client, headers) -> dict:
+    r = client.get(f"{API}/agents", headers=headers)
+    assert r.status_code == 200, r.text
+    return {row["account"]["handle"]: row["account"] for row in r.json()}
+
+
+@pytest.fixture
+def owned(client, alex, todo):
+    """A member with a personal agent, another member, and a guest who shares a project."""
+    member, mh = _make_person(client, alex, "member-owner")
+    _, oh = _make_person(client, alex, "member-other")
+    guest, gh = _make_person(client, alex, "guest-owner", role="guest")
+    _share(client, alex, guest["id"], "list", todo["id"], "edit")
+    bot = client.post(
+        f"{API}/me/agents", json={"handle": "my-agent", "display_name": "My Agent"}, headers=mh
+    ).json()
+    return {"member": member, "bot": bot, "owner": mh, "other": oh, "guest": gh}
+
+
+def test_the_roster_says_whose_a_personal_agent_is(client, alex, todo, make_account, owned):
+    make_account("other-agent")
+    for who in (alex, owned["owner"], owned["other"]):
+        roster = _roster(client, who)
+        assert roster["my-agent"]["owner_account_id"] == owned["member"]["id"]
+        assert roster["other-agent"]["owner_account_id"] is None
+    # A guest knows no workspace agent, nor from here that someone has one.
+    assert "my-agent" not in _roster(client, owned["guest"])
+    assert owned["bot"]["id"] not in client.get(f"{API}/agents", headers=owned["guest"]).text
+    # Only the roster's account carries it: an assignee stays an assignee.
+    item = client.post(
+        f"{API}/items",
+        json={"list_id": todo["id"], "title": "Mine", "assignees": ["my-agent"]},
+        headers=owned["owner"],
+    ).json()
+    assert set(item["assignees"][0]) == {"id", "handle", "display_name", "kind"}
+
+
+def test_the_roster_names_no_owner_its_caller_cannot_see(client, alex, owned):
+    """A limited token sees who is on the cards it reaches: the agent assigned there, and its
+    owner only where that member belongs to what the token covers."""
+    sec, lst = _make_section_and_list(client, alex, "Apart", "ApartList", private=True)
+    _share(client, alex, owned["member"]["id"], "section", sec["id"], "edit")
+    me = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
+    card = client.post(
+        f"{API}/items", json={"list_id": lst["id"], "title": "Card"}, headers=alex
+    ).json()
+    client.patch(
+        f"{API}/items/{card['id']}", json={"assignees": ["my-agent"]}, headers=owned["owner"]
+    ).raise_for_status()
+
+    def owner_seen_with(limit):
+        token = client.post(
+            f"{API}/accounts/{me}/tokens",
+            json={"scopes": ["read"], "limit": {**limit, "level": "view"}},
+            headers=alex,
+        ).json()["token"]
+        roster = _roster(client, {"Authorization": f"Bearer {token}"})
+        return roster["my-agent"]["owner_account_id"]
+
+    assert owner_seen_with({"section_ids": [sec["id"]]}) == owned["member"]["id"]
+    assert owner_seen_with({"list_ids": [lst["id"]]}) is None
+
+
+def test_the_owner_reads_its_agents_usage_and_nobody_else_does(client, alex, todo, owned):
+    url = f"{API}/accounts/{owned['bot']['id']}/usage"
+    token = client.post(
+        f"{API}/accounts/{owned['bot']['id']}/tokens",
+        json={"scopes": ["write"], "label": "laptop"},
+        headers=owned["owner"],
+    ).json()
+    agent = {"Authorization": f"Bearer {token['token']}"}
+    client.post(f"{API}/items", json={"list_id": todo["id"], "title": "Did it"}, headers=agent)
+    for headers in (owned["owner"], agent, alex):
+        r = client.get(url, headers=headers)
+        assert r.status_code == 200, r.text
+        assert r.json()["top_types"] == [{"type": "item.created", "count": 1}]
+        assert [t["label"] for t in r.json()["tokens"]] == ["laptop"]
+    for headers in (owned["other"], owned["guest"]):
+        assert client.get(url, headers=headers).status_code == 403
+    # The owner's own usage is still theirs; an agent does not read its owner's.
+    theirs = f"{API}/accounts/{owned['member']['id']}/usage"
+    assert client.get(theirs, headers=owned["owner"]).status_code == 200
+    assert client.get(theirs, headers=agent).status_code == 403
+
+
+def test_an_owners_limited_token_reads_no_agents_usage(client, alex, todo, owned):
+    """Usage counts everything the agent did, wherever: more than a limited token reaches."""
+    limited = client.post(
+        f"{API}/accounts/{owned['member']['id']}/tokens",
+        json={"scopes": ["read"], "limit": {"list_ids": [todo["id"]], "level": "view"}},
+        headers=alex,
+    ).json()
+    headers = {"Authorization": f"Bearer {limited['token']}"}
+    assert (
+        client.get(f"{API}/accounts/{owned['bot']['id']}/usage", headers=headers).status_code == 403
+    )
+    own = client.get(f"{API}/accounts/{owned['member']['id']}/usage", headers=headers)
+    assert own.status_code == 200, own.text
+
+
+def test_the_reply_to_a_delivery_change_says_what_was_saved(client, owned):
+    url = f"{API}/accounts/{owned['bot']['id']}"
+    r = client.patch(url, json={"wake": "manual"}, headers=owned["owner"])
+    assert r.status_code == 200, r.text
+    assert (r.json()["id"], r.json()["wake"]) == (owned["bot"]["id"], "manual")
+    assert client.get(f"{API}/accounts", headers=owned["owner"]).status_code == 403
+    for who in ("other", "guest"):
+        assert client.patch(url, json={"wake": "push"}, headers=owned[who]).status_code == 403

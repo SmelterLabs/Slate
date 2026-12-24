@@ -18,10 +18,12 @@ architecture and the index.
   gone), or a hand-written page names a route that does not exist. **Any PR that adds or changes a
   route, an MCP action, a docstring or an event type must run `uv run slate docs` and commit the
   result.** `slate.api.MODULES` is the router mount order the reference follows.
-- **Account admin API:** `GET /accounts/{id}/tokens` (admin or self; never the hash), `PATCH
+- **Account admin API:** `GET /accounts/{id}/tokens` (an admin, the account itself or a
+  personal agent's owner; never the hash), `PATCH
   /accounts/{id}` (`display_name`, `disabled`; events `account.updated|disabled|enabled`; you cannot
   disable yourself), `GET /accounts/{id}/usage?days=` (events per local day by source, top types,
-  live tokens with `last_used_at` plus in-process request counts, `throttled`, the limits). MCP
+  live tokens with `last_used_at` plus in-process request counts, `throttled`, the limits; the same
+  callers, and a limited token only for its own account). MCP
   `slate_account` has `tokens`, `usage`, `update`, `revoke_token`. Token lists and usage are not
   in `CACHEABLE` (bookkeeping columns change without events).
 - **Board:** Agents page → **Add my agent** (`components/agents/ConnectAgent.svelte`: account +

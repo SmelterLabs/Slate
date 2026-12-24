@@ -172,7 +172,7 @@ it('filters lists by selected project, resets checks on switch, and submits atom
 
 it('hides the list picker and allows immediate submit for existing manual agent', async () => {
   const agent = { id: 'A1', handle: 'my-agent', display_name: 'My Agent', kind: 'agent', role: 'guest', wake: 'push' } as const;
-  vi.mocked(get).mockResolvedValue([{ ...agent, wake: 'manual' }]);
+  vi.mocked(patch).mockResolvedValue({ ...agent, wake: 'manual' });
   const target = document.createElement('div');
   document.body.appendChild(target);
   const app = mount(ConnectAgent, {
@@ -219,5 +219,62 @@ it('keeps multi-section list picking for new member MCP agents', async () => {
   } finally {
     await unmount(app);
     target.remove();
+  }
+});
+
+const MEMBER = {
+  account: { id: 'M1', handle: 'member', display_name: 'Member', kind: 'person', role: 'member' },
+  scopes: ['read', 'write'], prefs: {}, token_id: 'T2', allow_member_byo: true,
+  access: { all: true, level: 'edit', manage: false, general: true, sections: {}, lists: {} },
+} as unknown as NonNullable<typeof board.me>;
+const MINE = { id: 'A1', handle: 'my-agent', display_name: 'My Agent', kind: 'agent', owner_account_id: 'M1' } as const;
+const THEIRS = { id: 'A2', handle: 'other-agent', display_name: 'Other Agent', kind: 'agent', owner_account_id: 'M2' } as const;
+
+/** The dialog on "I will pass tasks to it myself", as the owning member opens it on their agent. */
+function manual(preset: string | null = MINE.id) {
+  board.me = MEMBER;
+  const target = document.createElement('div');
+  document.body.appendChild(target);
+  const app = mount(ConnectAgent, { target, props: { agents: [THEIRS, MINE], preset, intent: 'manual', onclose: vi.fn(), oncreated: vi.fn() } });
+  flushSync();
+  const submit = () => target.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  return { target, submit, close: async () => { await unmount(app); target.remove(); } };
+}
+
+it('confirms an owner’s switch to manual from the reply, without the admins’ account list', async () => {
+  vi.mocked(patch).mockResolvedValue({ ...MINE, wake: 'manual' });
+  vi.mocked(get).mockRejectedValue(new Error('this needs an admin'));
+  const { target, submit, close } = manual();
+  try {
+    submit();
+    await vi.waitFor(() => expect(target.querySelector('[aria-label="Manual agent added"]')).not.toBeNull());
+    expect(patch).toHaveBeenCalledWith('/accounts/A1', { wake: 'manual' });
+    expect(get).not.toHaveBeenCalled();
+    expect(target.textContent).toContain('Agent set to manual delivery.');
+  } finally {
+    await close();
+  }
+});
+
+it('says so when the reply does not show the change', async () => {
+  vi.mocked(patch).mockResolvedValue({ ...MINE, wake: 'push' });
+  const { target, submit, close } = manual();
+  try {
+    submit();
+    await vi.waitFor(() => expect(target.textContent).toContain('could not be confirmed'));
+    expect(target.querySelector('[aria-label="Manual agent added"]')).toBeNull();
+  } finally {
+    await close();
+  }
+});
+
+it('offers a member only their own agents to connect', async () => {
+  const { target, close } = manual(null);
+  try {
+    target.querySelector<HTMLInputElement>('input[type="radio"][value="existing"]')!.click();
+    flushSync();
+    expect([...target.querySelectorAll('label.field select option')].map((o) => o.textContent?.trim())).toEqual(['My Agent (@my-agent)']);
+  } finally {
+    await close();
   }
 });

@@ -152,7 +152,8 @@
           {@const p = presence(a)}
           {@const open = managing === a.account.id}
           {@const showAccess = accessOpen === a.account.id}
-          {@const allowed = canManageAgent(board.me, a.account) || board.me?.account.id === a.account.id}
+          {@const canManage = canManageAgent(board.me, a.account)}
+          {@const allowed = canManage || board.me?.account.id === a.account.id}
           {@const readiness = agentReadiness(a, connections.byAccount[a.account.id], board.now, { allowed })}
           <article class="agent" class:on={p.tone === 'on'} class:picked={only === a.account.id} class:wide={open}>
             <header>
@@ -218,13 +219,13 @@
             {#if a.account.kind === 'agent'}
               <AgentConnections
                 entry={a}
-                {admin}
+                {canManage}
                 {readiness}
                 onconnect={() => (connect = { preset: a.account.id, intent: 'local' })}
               >
                 {#snippet delivery()}
                   {#if !privatePresence}
-                    <AgentWake account={a.account} wake={a.wake ?? 'push'} {admin} onchange={() => void agents.load()} />
+                    <AgentWake account={a.account} wake={a.wake ?? 'push'} {canManage} onchange={() => void agents.load()} />
                   {/if}
                 {/snippet}
               </AgentConnections>
@@ -235,7 +236,7 @@
             {#if open}
               <AgentManage
                 account={a.account}
-                {admin}
+                {canManage}
                 onnewtoken={() => (connect = { preset: a.account.id, intent: 'mcp' })}
                 ondisabled={() => {
                   managing = null;

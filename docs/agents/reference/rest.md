@@ -145,7 +145,7 @@ An account's tokens, newest first, with `last_used_at` (never the secret). Admin
 
 Scope: `read` · MCP: `slate_account usage`
 
-What an account has been doing: events per day by source (`ui`, `api`, `mcp`, `system`), its busiest event types, and each live token's last use and request counts. Request counts and `throttled` are since the server last started. Admin, or yourself.
+What an account has been doing: events per day by source (`ui`, `api`, `mcp`, `system`), its busiest event types, and each live token's last use and request counts. Request counts and `throttled` are since the server last started. Admins, the owning member of a personal agent, or the account itself (a limited token reads only its own).
 
 - Query: `days`
 - Returns: `200` [UsageOut](#usageout)
@@ -2919,7 +2919,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### AgentOut
 
-`account`: AssigneeOut, `last_seen_at`: date-time?, `last_seen_via`: string?, `online`: boolean, `live_streams`: integer, `working`: [WorkOut], `open_assigned`: integer, `events_24h`: integer, `last_event_at`: date-time?, `throttled`: integer, `wake`: `push` \| `pull` \| `manual`
+`account`: RosterAccountOut, `last_seen_at`: date-time?, `last_seen_via`: string?, `online`: boolean, `live_streams`: integer, `working`: [WorkOut], `open_assigned`: integer, `events_24h`: integer, `last_event_at`: date-time?, `throttled`: integer, `wake`: `push` \| `pull` \| `manual`
 
 ### CheckinOut
 

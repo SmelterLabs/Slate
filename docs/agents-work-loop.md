@@ -76,7 +76,8 @@ clients, the skill), `docs/chat.md` (chat), `docs/notifications.md` (push).
   to token `last_used_at`. Never persisted: it is bookkeeping, not a change, so it has no event and
   `/agents` is not in `CACHEABLE`.
 - **Roster** (`service/agents.py`, `GET /agents?kind=agent|person|all`, MCP `slate_agents`): one row
-  per account with presence, what it is on (items whose flag it set), open assignments, events in
+  per account with presence, whose personal agent it is (`account.owner_account_id`), what it is on
+  (items whose flag it set), open assignments, events in
   the last 24 h (index `ix_events_actor_id_id`) and how often the rate limit refused it. "What it
   is on" lists only flagged items that are not archived, not trashed and not in a done or
   cancelled status, the same rule as Needs you (`web/src/lib/attention.ts`).
@@ -607,7 +608,8 @@ The agent-facing version is `docs/agents/pull-agents.md`.
 
 - **`accounts.wake`** (`push` | `pull` | `manual`, default `push`): set on
   create/PATCH (`accounts.WAKE_MODES`, an `account.updated` event) and on the Agents page
-  (`agents/AgentWake.svelte`, with the saved prompt for `pull`). `GET /agents` rows carry `wake`.
+  (`agents/AgentWake.svelte`, with the saved prompt for `pull`). `GET /agents` rows carry `wake`. An admin
+  sets it, or the member a personal agent belongs to.
   Nothing in core branches on it except who a run request notifies.
 - **Nudge** (`work.nudge_fields`): `item.run_requested` (Run now, or the 06:00 run stage in
   `service/due.py`) carries `nudge: [{id, name, wake}]` and `notify: [account ids]` when an agent

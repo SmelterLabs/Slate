@@ -144,6 +144,10 @@ def roster(
                     "handle": a.handle,
                     "display_name": a.display_name,
                     "kind": a.kind.value,
+                    # Whose a personal agent is, to a caller who sees that person.
+                    "owner_account_id": a.owner_account_id
+                    if visible is None or a.owner_account_id in visible
+                    else None,
                 },
                 "last_seen_at": last_seen,
                 "last_seen_via": live.source if live else None,

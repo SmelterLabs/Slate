@@ -2,7 +2,7 @@
   // Explicit local, app/API or manual setup. New identities begin guest/manual;
   // only the local executor's successful test can establish readiness.
   import { onMount, tick, untrack } from 'svelte';
-  import { get, patch, post } from '../../lib/api';
+  import { patch, post } from '../../lib/api';
   import { handleFrom, HANDLE_RE, SCOPES, snippets, type CreatedToken, type Scope, type SnippetKey } from '../../lib/agentkit';
   import { board } from '../../lib/store.svelte';
   import type { Account } from '../../lib/types';
@@ -11,6 +11,7 @@
   import {
     ADAPTER_OPTIONS,
     canConnectPersonalAgent,
+    canManageAgent,
     canManageConnections,
     type AdapterKey,
     type Pairing,
@@ -36,7 +37,9 @@
   const isAdmin = $derived(canManageConnections(board.me));
   const isPersonalOnly = $derived(!isAdmin && canConnectPersonalAgent(board.me));
   const canConnect = $derived(isAdmin || isPersonalOnly);
-  const start = untrack(() => ({ preset, intent, first: agents[0]?.id ?? '' }));
+  /** The existing agents this person may connect: all for an admin, a member's own otherwise. */
+  const mine = $derived(agents.filter((a) => canManageAgent(board.me, a)));
+  const start = untrack(() => ({ preset, intent, first: mine[0]?.id ?? '' }));
   let mode = $state<'new' | 'existing'>(start.preset ? 'existing' : 'new');
   let method = $state<'local' | 'mcp' | 'manual' | null>(start.intent ?? null);
   let adapter = $state<AdapterKey | null>(null);
@@ -157,7 +160,7 @@
         createdAccount = account;
         board.accounts[account.id] = account;
       } else {
-        account = agents.find((a) => a.id === pick)!;
+        account = mine.find((a) => a.id === pick)!;
       }
       if (method === 'local') {
         pairing = await post<Pairing>('/agent-connections/pairings', {
@@ -168,9 +171,8 @@
       }
       if (method === 'manual') {
         if (mode === 'existing') {
-          await patch(`/accounts/${account.id}`, { wake: 'manual' });
-          const accounts = await get<Account[]>('/accounts');
-          if (accounts.find((a) => a.id === account.id)?.wake !== 'manual') {
+          const saved = await patch<Account>(`/accounts/${account.id}`, { wake: 'manual' });
+          if (saved.wake !== 'manual') {
             throw new Error('The delivery change could not be confirmed. Try again.');
           }
         }
@@ -304,7 +306,7 @@
       {/if}
       {#if method}
       <fieldset class="scopes" disabled={!!createdAccount || busy}>
-      {#if agents.length}
+      {#if mine.length}
         <div class="ca-seg" role="radiogroup" aria-label="Account">
           <label><input type="radio" bind:group={mode} value="new" /> New agent</label>
           <label><input type="radio" bind:group={mode} value="existing" /> Existing agent</label>
@@ -337,7 +339,7 @@
         <label class="field">
           <span>Agent</span>
           <select bind:value={pick}>
-            {#each agents as a (a.id)}<option value={a.id}>{a.display_name} (@{a.handle})</option>{/each}
+            {#each mine as a (a.id)}<option value={a.id}>{a.display_name} (@{a.handle})</option>{/each}
           </select>
         </label>
       {/if}

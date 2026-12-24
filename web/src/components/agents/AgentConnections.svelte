@@ -3,19 +3,20 @@
   import { untrack, type Snippet } from 'svelte';
   import type { AgentReadiness, CapabilityStatus } from '../../lib/agent-readiness';
   import { connections } from '../../lib/connection-data.svelte';
-  import { canManageAgent, connectionStatus } from '../../lib/connections';
+  import { connectionStatus } from '../../lib/connections';
   import { board } from '../../lib/store.svelte';
   import type { AgentEntry } from '../../lib/types';
 
   let {
     entry,
-    admin,
+    canManage,
     readiness,
     onconnect,
     delivery,
   }: {
     entry: AgentEntry;
-    admin: boolean;
+    /** An admin, or the member whose personal agent it is (`canManageAgent`). */
+    canManage: boolean;
     readiness: AgentReadiness;
     onconnect: () => void;
     delivery?: Snippet;
@@ -24,7 +25,6 @@
   let confirm = $state<string | null>(null);
   let busy = $state(false);
   let error = $state<string | null>(null);
-  const canManage = $derived(admin || canManageAgent(board.me, entry.account));
   const allowed = $derived(canManage || board.me?.account.id === entry.account.id);
   const data = $derived(connections.byAccount[entry.account.id]);
   const rows = $derived(data?.rows ?? []);
