@@ -28,8 +28,9 @@ same number as `default_lead_days`; the board's editor shows it until the person
 "every day" stays at the same local hour across DST; the UTC instant moves by an hour. A wall time
 that does not exist (02:30 on spring-forward day) resolves to the pre-transition offset (03:30 CDT
 in `America/Chicago`, say).
-Each occurrence has `at` (the instant, stored as the item's `occurrence_at`) and `due_at`: 17:00
-local on the occurrence's date, unless the rule carries a time (`BYHOUR` in the rrule, or a
+Each occurrence has `at` (the instant, stored as the item's `occurrence_at`) and `due_at`: the
+occurrence's date as a date with no time (`dates.date_only_at`: 17:00 in the workspace's zone, so it
+is the same calendar day as any other date-only due date even when the rule's zone differs), unless the rule carries a time (`BYHOUR` in the rrule, or a
 `dtstart` that is not local midnight), in which case `due_at = at`. Templates: `{date}` -> `Wed Nov
 11`, `{iso_date}` -> `2026-11-11`, both the occurrence's local date; any other text, braces
 included, is literal.
@@ -198,7 +199,9 @@ UNTIL), skip weekends, reopen (When done only), carry checklists, the title temp
 assignees, and for a schedule rule `missed_policy` and `lead_days` (When done hides both). A
 rule's line has Edit, Pause/Resume and End (`PATCH ended: true`, after a confirm). API and MCP
 only: a rule's own run now, `upcoming`, a standalone `adopt`, `GET /recurrences/{id}`, and a
-rule's timezone or `dtstart` other than what the editor derives.
+rule's timezone or `dtstart` other than what the editor derives. A rule made on the board, there or
+by quick add, gets the zone the board shows that person (`workspaceTimezone()`); it keeps that zone
+when edited.
 
 **Testing recurrence:** service functions take `now=` so tests never sleep or freeze the clock.
 `tests/test_recurrence_properties.py` gives each hypothesis example its own in-memory engine

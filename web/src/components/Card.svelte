@@ -8,7 +8,7 @@
   import { DOT_TITLE } from '../lib/commentdots';
   import { copyText } from '../lib/clipboard';
   import { itemHasDraft } from '../lib/drafts.svelte';
-  import { blockedTitle, isParked, openBlockers, shortDate } from '../lib/format';
+  import { blockedTitle, isParked, openBlockers, whenDate } from '../lib/format';
   import { shortRule } from '../lib/rrule';
   import { board } from '../lib/store.svelte';
   import type { Item, Tag } from '../lib/types';
@@ -167,7 +167,7 @@
 
   {#if standing}<span class="card-standing"><StandingLine {standing} /></span>{/if}
   {#if item.parked_until && item.parked_note}
-    <span class="card-parked" data-parked>Waiting on {item.parked_note} until {shortDate(item.parked_until, board.now)}</span>
+    <span class="card-parked" data-parked>Waiting on {item.parked_note} until {whenDate(item.parked_until, board.now)}</span>
   {/if}
 
   {#if item.agent}<span class="card-agent"><AgentBadge flag={item.agent} {item} /></span>{/if}

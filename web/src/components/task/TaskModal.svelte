@@ -56,8 +56,8 @@
   import AutoText from './AutoText.svelte';
   import Checklists from './Checklists.svelte';
   import Icon from '../Icon.svelte';
-  import { dateInput, fullStamp, isOpen, openBlockers, shortDate } from '../../lib/format';
-  import { workspaceDay } from '../../lib/quickadd';
+  import { dateInput, fullStamp, isOpen, openBlockers, whenDate } from '../../lib/format';
+  import { scheduleTimezone, workspaceDate } from '../../lib/timezone';
   import { addDays } from '../../lib/when';
   import { DEPENDS_ON, LEAVES, PUT_AWAY, waitingOn } from '../../lib/words';
   import { waitingContext } from '../../lib/conversation';
@@ -176,7 +176,7 @@
     if (!d) return [];
     const out: string[] = [];
     if (d.waiting_on_account_id) out.push(waitingOn(board.accounts[d.waiting_on_account_id]));
-    if (d.parked_until) out.push(`Parked until ${shortDate(d.parked_until, board.now)}`);
+    if (d.parked_until) out.push(`Parked until ${whenDate(d.parked_until, board.now)}`);
     if (depTotal) out.push(`${depTotal} link${depTotal > 1 ? 's' : ''}`);
     return out;
   });
@@ -195,7 +195,7 @@
   let showDone = $state(false);
   let parkNote = $state('');
   let parkDate = $state('');
-  const minParkDate = $derived(addDays(workspaceDay(board.now), 1));
+  const minParkDate = $derived(addDays(workspaceDate(board.now, scheduleTimezone()), 1));
   const canPark = $derived(!!parkNote.trim() && !!parkDate && parkDate >= minParkDate);
   // Doc pages that embed or link this task, so a task filed from a meeting note leads back to it.
   let inDocs = $state<DocSummary[]>([]);

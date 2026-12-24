@@ -39,23 +39,23 @@ describe('whenText', () => {
 
 describe('presets', () => {
   it('offers fixed times; due-relative ones are the Before due toggles', () => {
-    const now = new Date(2030, 0, 9, 10, 0); // a Wednesday morning, local time
+    const now = new Date('2030-01-09T16:00:00Z'); // Wednesday 10:00 in Chicago
     expect(presets(now).map((p) => p.key)).toEqual(['20m', '1h', '3h', 'eve', 'tom', 'mon']);
   });
 
-  it('computes tomorrow 9 AM and next Monday 9 AM on the local clock', () => {
-    const now = new Date(2030, 0, 9, 19, 0); // Wednesday evening: no "this evening"
+  it('computes tomorrow 9 AM and next Monday 9 AM on the board’s clock', () => {
+    const now = new Date('2030-01-10T01:00:00Z'); // Wednesday 19:00: no "this evening"
     const by = Object.fromEntries(presets(now).map((p) => [p.key, p.body.at]));
     expect(by.eve).toBeUndefined();
-    expect(new Date(by.tom!)).toEqual(new Date(2030, 0, 10, 9, 0));
-    expect(new Date(by.mon!)).toEqual(new Date(2030, 0, 14, 9, 0));
+    expect(by.tom).toBe('2030-01-10T15:00:00.000Z');
+    expect(by.mon).toBe('2030-01-14T15:00:00.000Z');
     expect(new Date(by['1h']!).getTime() - now.getTime()).toBe(3_600_000);
   });
 
   it('next Monday from a Monday is a week out', () => {
-    const now = new Date(2030, 0, 14, 8, 0);
+    const now = new Date('2030-01-14T14:00:00Z');
     const mon = presets(now).find((p) => p.key === 'mon')!;
-    expect(new Date(mon.body.at!)).toEqual(new Date(2030, 0, 21, 9, 0));
+    expect(mon.body.at).toBe('2030-01-21T15:00:00.000Z');
   });
 });
 
@@ -63,7 +63,7 @@ describe('small helpers', () => {
   it('reads a datetime-local value as an instant', () => {
     expect(fromLocalInput('')).toBeNull();
     expect(fromLocalInput('nonsense')).toBeNull();
-    expect(fromLocalInput('2030-01-09T09:00')).toBe(new Date(2030, 0, 9, 9, 0).toISOString());
+    expect(fromLocalInput('2030-01-09T09:00')).toBe('2030-01-09T15:00:00.000Z'); // Chicago, the board's zone
   });
 
   it('summarises a digest', () => {

@@ -576,7 +576,8 @@ export class BoardStream extends BoardLoad {
         agent_start_time?: string;
       } | null;
       if (next) {
-        setWorkspaceSchedule(next);
+        setWorkspaceSchedule({ ...next, workspace_timezone: next.timezone ?? this.me.workspace_timezone });
+        this.me.workspace_timezone = next.timezone ?? this.me.workspace_timezone;
         this.me.default_due_time = next.default_due_time ?? this.me.default_due_time;
         this.me.agent_start_time = next.agent_start_time ?? this.me.agent_start_time;
         if (next.timezone && !this.me.account.timezone) {
@@ -701,6 +702,7 @@ export class BoardStream extends BoardLoad {
       if (this.me) me.prefs = this.me.prefs;
       this.me = me;
       setWorkspaceTimezone(me.timezone);
+      setWorkspaceSchedule(me);
       await this.loadAll();
     } catch (e) {
       this.loadFailed('refresh board access', e);

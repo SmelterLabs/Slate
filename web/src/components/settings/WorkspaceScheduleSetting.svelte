@@ -69,12 +69,13 @@
       timezoneFromEnv = res.timezone_from_env;
       defaultDue = res.default_due_time;
       agentStart = res.agent_start_time;
-      setWorkspaceSchedule(res);
+      setWorkspaceSchedule({ ...res, workspace_timezone: res.timezone });
       if (board.me) {
         board.me = {
           ...board.me,
           default_due_time: res.default_due_time,
           agent_start_time: res.agent_start_time,
+          workspace_timezone: res.timezone,
           timezone: board.me.account.timezone ? board.me.timezone : res.timezone,
         };
         if (!board.me.account.timezone) setWorkspaceTimezone(res.timezone);

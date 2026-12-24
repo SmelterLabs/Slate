@@ -2,7 +2,10 @@
 // ("Tomorrow 9:00 AM", "1 hour before due"), and the daily digest's one-line summary. The
 // server fires them (service/reminders.py); the board only sets, lists and removes.
 
-import { dueLabel } from "./format";
+import { momentLabel } from "./format";
+import { workspaceDay } from "./quickadd";
+import { clockTime, workspaceInstant } from "./timezone";
+import { addDays, joinWhen, weekday } from "./when";
 
 export interface Reminder {
   id: string;
@@ -50,27 +53,16 @@ export function whenText(
   r: Pick<Reminder, "remind_at" | "before_minutes" | "at">,
   now = new Date(),
 ): string {
-  if (r.remind_at)
-    return dueLabel(r.remind_at, now).replace(
-      /^(Today|Tomorrow)$/,
-      "$1 5:00 PM",
-    );
+  if (r.remind_at) return momentLabel(r.remind_at, now);
   return leadText(r.before_minutes ?? 0);
 }
 
-function at(d: Date, hour: number, minute = 0): Date {
-  const x = new Date(d);
-  x.setHours(hour, minute, 0, 0);
-  return x;
-}
-
-/** The one-click fixed times, relative to now (before-due ones are BEFORE_DUE). Times are
- * the device's local clock, usually the same zone as Slate's display zone. */
+/** The one-click fixed times, relative to now (before-due ones are BEFORE_DUE), on the board's
+ * clock. */
 export function presets(now: Date): Preset[] {
   const iso = (d: Date) => d.toISOString();
-  const tomorrow = at(new Date(now.getTime() + 86_400_000), 9);
-  const monday = new Date(now);
-  monday.setDate(now.getDate() + ((8 - now.getDay()) % 7 || 7));
+  const today = workspaceDay(now);
+  const monday = addDays(today, (8 - weekday(today)) % 7 || 7);
   const out: Preset[] = [
     {
       key: "20m",
@@ -88,22 +80,22 @@ export function presets(now: Date): Preset[] {
       body: { at: iso(new Date(now.getTime() + 3 * 3_600_000)) },
     },
   ];
-  if (now.getHours() < 17)
+  if (clockTime(now) < "17:00")
     out.push({
       key: "eve",
       label: "This evening (6 PM)",
-      body: { at: iso(at(now, 18)) },
+      body: { at: iso(workspaceInstant(today, 18)) },
     });
   out.push(
     {
       key: "tom",
       label: "Tomorrow morning (9 AM)",
-      body: { at: iso(tomorrow) },
+      body: { at: iso(workspaceInstant(addDays(today, 1), 9)) },
     },
     {
       key: "mon",
       label: "Next Monday (9 AM)",
-      body: { at: iso(at(monday, 9)) },
+      body: { at: iso(workspaceInstant(monday, 9)) },
     },
   );
   return out;
@@ -135,11 +127,10 @@ export function customLead(amount: number | string, unit: LeadUnit): number | nu
   return m <= MAX_LEAD_MINUTES ? m : null;
 }
 
-/** A `datetime-local` input's value as an ISO instant (the device's zone), or null. */
+/** A `datetime-local` input's value as an ISO instant on the board's clock, or null. */
 export function fromLocalInput(value: string): string | null {
-  if (!value) return null;
-  const d = new Date(value);
-  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(value);
+  return m && joinWhen(m[1], m[2]);
 }
 
 export interface DigestCounts {

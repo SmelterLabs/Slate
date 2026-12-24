@@ -1,6 +1,9 @@
-// Workspace-wide display/input zone and date/time preferences. UTC instants and stored rule
-// zones never change. Display formatters pass `undefined` as locale so dates and times follow
-// the browser's language by default, with optional 12/24-hour and day/month order overrides.
+// The zones the board shows and reads, and the date/time preferences. `workspaceTimezone()` is the
+// display/input zone: the person's own when they set one, else the workspace's. A time shown,
+// picked or typed is on that clock. `scheduleTimezone()` is always the workspace's own zone: a date
+// with no time is a day on that calendar. UTC instants and stored rule zones never change. Display
+// formatters pass `undefined` as locale so dates and times follow the browser's language by
+// default, with optional 12/24-hour and day/month order overrides.
 import { SvelteMap } from 'svelte/reactivity';
 
 export const DEFAULT_TIMEZONE = 'UTC';
@@ -13,6 +16,7 @@ const HHMM_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 
 const workspace = new SvelteMap<string, string>([
   ['timezone', DEFAULT_TIMEZONE],
+  ['scheduleTimezone', ''],
   ['defaultDueTime', DEFAULT_DUE_TIME],
   ['agentStartTime', DEFAULT_AGENT_START_TIME],
   ['timeFormat', 'auto'],
@@ -37,6 +41,7 @@ function safeZone(zone?: string | null): string {
   return valid;
 }
 
+/** The zone the board shows and reads times in: the person's own, else the workspace's. */
 export function workspaceTimezone(): string {
   return workspace.get('timezone')!;
 }
@@ -44,6 +49,11 @@ export function workspaceTimezone(): string {
 /** Missing metadata (old servers or sign-out) and invalid IANA names fall back safely. */
 export function setWorkspaceTimezone(zone?: string | null): void {
   workspace.set('timezone', safeZone(zone));
+}
+
+/** The workspace's own zone; the display zone when the server did not name it. */
+export function scheduleTimezone(): string {
+  return workspace.get('scheduleTimezone') || workspaceTimezone();
 }
 
 function safeHHMM(value: string | null | undefined, fallback: string): string {
@@ -65,9 +75,11 @@ export function parseHHMM(hhmm: string): [number, number] {
 }
 
 export function setWorkspaceSchedule(schedule?: {
+  workspace_timezone?: string | null;
   default_due_time?: string | null;
   agent_start_time?: string | null;
 }): void {
+  workspace.set('scheduleTimezone', schedule?.workspace_timezone ? safeZone(schedule.workspace_timezone) : '');
   workspace.set('defaultDueTime', safeHHMM(schedule?.default_due_time, DEFAULT_DUE_TIME));
   workspace.set('agentStartTime', safeHHMM(schedule?.agent_start_time, DEFAULT_AGENT_START_TIME));
 }
@@ -174,6 +186,85 @@ export function workspaceFormatter(locale: string | undefined, options: Intl.Dat
  * padded, since a year before 1000 comes out shorter and would neither parse nor sort. */
 export function workspaceDate(at: Date, zone = workspaceTimezone()): string {
   return dateFormatter('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' }, zone).format(at).padStart(10, '0');
+}
+
+// --- wall clocks and instants ---------------------------------------------------------------------
+
+const DAY_MS = 86_400_000;
+
+/** A wall-clock reading as if it were UTC, in ms (`Date.UTC` reads years 0 to 99 as 19xx). */
+function wallMs(y: number, mo: number, d: number, h: number, mi: number, s = 0): number {
+  return new Date(Date.UTC(2000, mo - 1, d, h, mi, s)).setUTCFullYear(y);
+}
+
+/** How far `zone`'s clock is ahead of UTC at an instant given in whole seconds, in ms. */
+function offsetAt(at: number, zone: string): number {
+  const parts = dateFormatter(
+    'en-US',
+    { hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' },
+    zone,
+  ).formatToParts(at);
+  const n = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === type)!.value);
+  return wallMs(n('year'), n('month'), n('day'), n('hour'), n('minute'), n('second')) - at;
+}
+
+/** The instant a clock in `zone` (default: the board's) shows this day and time. Where a clock
+ * change repeats that time it is the first one, and where it skips it the time moves on by what
+ * was skipped (2:30 becomes 3:30), as the server reads them. */
+export function workspaceInstant(ymd: string, hour: number, minute = 0, zone = workspaceTimezone()): Date {
+  const [y, mo, d] = ymd.split('-').map(Number);
+  const wall = wallMs(y, mo, d, hour, minute);
+  const before = offsetAt(wall - DAY_MS, zone);
+  const after = offsetAt(wall + DAY_MS, zone);
+  const early = wall - before;
+  const late = wall - after;
+  return new Date(offsetAt(early, zone) !== before && offsetAt(late, zone) === after ? late : early);
+}
+
+/** The time of day at an instant, as 24-hour HH:MM. */
+export function clockTime(at: Date, zone = workspaceTimezone()): string {
+  return dateFormatter('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }, zone).format(at);
+}
+
+// --- due and start dates --------------------------------------------------------------------------
+
+/** Text that is a date with no time: `YYYY-MM-DD`. */
+export function isBareDate(value: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
+/** The instant the server stores for a date with no time: the default due time in the workspace. */
+export function bareInstant(ymd: string): Date {
+  return workspaceInstant(ymd, ...parseHHMM(defaultDueTime()), scheduleTimezone());
+}
+
+/** How a due or start date reads on this board. A time is its own moment. A date with no time
+ * (`bare`) is a day on the workspace's calendar, the same day for everyone, so `at` is moved to
+ * that day in the board's zone and every formatter here names it right. `dateOnly` is the item's
+ * `due_date_only`; without it (start dates have no flag) the workspace's default due time to the
+ * second reads as no time. A bare `YYYY-MM-DD` is taken as it is. */
+export function shownWhen(value: string, dateOnly?: boolean): { at: Date; bare: boolean } {
+  const onBoard = (ymd: string) => ({ at: workspaceInstant(ymd, ...parseHHMM(defaultDueTime())), bare: true });
+  if (isBareDate(value)) return onBoard(value);
+  const at = new Date(value);
+  const zone = scheduleTimezone();
+  const bare = dateOnly ?? (at.getTime() % 60_000 === 0 && clockTime(at, zone) === defaultDueTime());
+  return bare && zone !== workspaceTimezone() ? onBoard(workspaceDate(at, zone)) : { at, bare };
+}
+
+// Item dates repeat across renders: cache the day of each.
+const dayCache = new Map<string, string>();
+
+/** The calendar day (YYYY-MM-DD) a due or start date names on this board; see `shownWhen`. */
+export function whenDay(value: string, dateOnly?: boolean): string {
+  const key = `${workspaceTimezone()}|${scheduleTimezone()}|${defaultDueTime()}|${dateOnly}|${value}`;
+  let day = dayCache.get(key);
+  if (day === undefined) {
+    day = workspaceDate(shownWhen(value, dateOnly).at);
+    if (dayCache.size > 50_000) dayCache.clear();
+    dayCache.set(key, day);
+  }
+  return day;
 }
 
 const FALLBACK_TIMEZONES = [

@@ -33,6 +33,7 @@ import weakref
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 import anyio
 import anyio.to_thread
@@ -314,6 +315,12 @@ class Ask:
     now: datetime = field(default_factory=utcnow)
     ai_config: ai_settings.ResolvedAI | None = None
     is_guest: bool = False
+    # The zone the text's days and times are in; None is the workspace's.
+    timezone: str | None = None
+
+    @property
+    def tz(self) -> ZoneInfo:
+        return dates.zone_for(self.timezone)
 
     def list_by_id(self, list_id: str | None) -> ListOption | None:
         if not list_id:
@@ -406,6 +413,7 @@ def prepare(
     defaults: dict[str, Any] | None = None,
     *,
     route: bool | None = None,
+    timezone: str | None = None,
     now: datetime | None = None,
 ) -> Ask:
     """Gather the access-scoped context for one AI add before releasing the DB session."""
@@ -490,6 +498,7 @@ def prepare(
         known_tags=known_tags,
         defaults=dict(defaults or {}),
         now=now or utcnow(),
+        timezone=dates.validate_timezone(timezone),
         ai_config=ai_settings.resolve(session),
         is_guest=is_guest,
     )
@@ -519,10 +528,7 @@ def _calendar_block(now_local: datetime) -> str:
 
 
 def prompt(a: Ask, now: datetime | None = None) -> str:
-    from slate import dates
-
-    tz = dates.workspace_zone()
-    local_now = (now or a.now).astimezone(tz)
+    local_now = (now or a.now).astimezone(a.tz)
     if a.route_mode == "auto" and len(a.lists) > 1:
         list_lines = []
         for lst in a.lists:
@@ -555,7 +561,7 @@ def prompt(a: Ask, now: datetime | None = None) -> str:
 
     return FENCE + PROMPT.format(
         today=f"{local_now:%A %Y-%m-%d %H:%M}",
-        tz=dates.workspace_timezone(),
+        tz=a.tz.key,
         calendar=_calendar_block(local_now),
         me=a.me,
         people=", ".join(f"{h}: {n}" for h, n in sorted(a.people.items())) or "(only them)",
@@ -1182,10 +1188,7 @@ def _extract_date(text: str, today: date) -> tuple[str | None, str]:
 
 def fallback_parse(a: Ask) -> dict[str, Any]:
     """Deterministic local parser used when the AI provider is down, slow, or full."""
-    from slate import dates
-
-    tz = dates.workspace_zone()
-    today = a.now.astimezone(tz).date()
+    today = a.now.astimezone(a.tz).date()
     work = a.text.strip()
     out: dict[str, Any] = {}
 
@@ -1295,7 +1298,7 @@ def _drop_past_recurring_due(out: dict[str, Any], a: Ask) -> None:
     if not due or TODAY_WORD.search(a.text):
         return
     try:
-        due_dt = dates.parse_when(due)
+        due_dt = dates.parse_when(due, a.tz)
     except ValueError:
         out.pop("due_at", None)
         return
@@ -1483,6 +1486,13 @@ def commit(session: Session, actor: Actor, a: Ask, parsed: dict[str, Any]) -> It
     for key in ("title", "body_md", "assignees", "due_at", "start_at", "priority", "status"):
         if key in parsed:
             merged[key] = parsed[key]
+    for key in ("due_at", "start_at"):
+        if key in parsed and not dates.is_date_only_input(parsed[key]):
+            at = dates.parse_when(parsed[key], a.tz)
+            # A start has no date-only flag: the default due time reads as no time (docs/core.md).
+            if key == "start_at" and at == dates.date_only_at(dates.day_named(at, True, a.tz)):
+                at += timedelta(seconds=1)
+            merged[key] = at
     if not merged.get("title"):
         merged["title"] = first_sentence(a.text)
     if "body_md" not in merged:
@@ -1496,19 +1506,20 @@ def commit(session: Session, actor: Actor, a: Ask, parsed: dict[str, Any]) -> It
 
     rrule = parsed.get("rrule")
     if rrule:
-        from slate import dates
-
-        tz = dates.workspace_zone()
         dtstart: str | None = None
         if item.due_at is not None:
-            local_due = item.due_at.astimezone(tz)
-            dtstart = local_due.date().isoformat() if item.due_date_only else local_due.isoformat()
+            dtstart = (
+                dates.day_named(item.due_at, True, a.tz).isoformat()
+                if item.due_date_only
+                else item.due_at.isoformat()
+            )
         view = items.views(session, [item])[0]
         rule_fields: dict[str, Any] = {
             "list_id": item.list_id,
             "title_template": item.title,
             "rrule": rrule,
             "dtstart": dtstart,
+            "timezone": a.tz.key,
             "adopt_item_id": item.id,
             "now": a.now,
         }

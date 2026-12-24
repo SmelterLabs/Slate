@@ -9,7 +9,7 @@
 
 import { ApiError } from '../api';
 import { withStorage } from '../storage';
-import { workspaceTimezone } from '../timezone';
+import { scheduleTimezone, whenDay, workspaceTimezone } from '../timezone';
 import { SvelteSet } from 'svelte/reactivity';
 import { hiddenAsFinished, isOpen, isParked } from '../format';
 import { attention, byList, projectAttention, type Attention, type Need, type ProjectNeed } from '../attention';
@@ -33,7 +33,7 @@ import type {
   SlateEvent,
   Tag,
 } from '../types';
-import { dayOf, type Scope, type ViewConfig } from '../views';
+import { type Scope, type ViewConfig } from '../views';
 
 export const TOKEN_KEY = 'slate.token';
 const MAX_APPLIED_EVENTS = 4000;
@@ -247,7 +247,7 @@ export class BoardState {
     void this.rev;
     const now = this.now;
     const meId = this.me?.account.id ?? '';
-    const key = `${this.rev}|${now.getTime()}|${workspaceTimezone()}|${Object.keys(this.lists).length}|${[...this.referenceListIds()].join(',')}|${this.everythingScope}|${meId}`;
+    const key = `${this.rev}|${now.getTime()}|${workspaceTimezone()}|${scheduleTimezone()}|${Object.keys(this.lists).length}|${[...this.referenceListIds()].join(',')}|${this.everythingScope}|${meId}`;
     if (key === this.#tallyKey) return;
     this.#tallyKey = key;
     const today = workspaceDay(now);
@@ -270,11 +270,11 @@ export class BoardState {
       ) {
         continue;
       }
-      if (i.due_at && (i.due_date_only ? dayOf(i.due_at) < today : i.due_at < nowIso)) overdue++;
+      if (i.due_at && (i.due_date_only ? whenDay(i.due_at, true) < today : i.due_at < nowIso)) overdue++;
       // Everything's badge: open, in a live list, due by the end of today (workspace time),
       // scoped to the viewer's own work by default (or all workspace tasks when toggled to All).
       const live = list && !list.archived_at;
-      if (live && i.due_at && dayOf(i.due_at) <= today) due++;
+      if (live && i.due_at && whenDay(i.due_at, !!i.due_date_only) <= today) due++;
     }
     this.#open = open;
     this.#overdue = overdue;

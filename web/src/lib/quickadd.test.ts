@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { workspaceDay, matchList, noteHelp, parseQuickAdd } from './quickadd';
+import { isBareDate } from './timezone';
+import { splitWhen } from './when';
 
 // Thursday 2026-10-22, 15:00 in Chicago (CDT, UTC-5).
 const THU = new Date('2026-10-22T20:00:00Z');
+
+/** What was read, as the board's day and clock time (the instants: personal-zone.test.ts). */
+function wall(when: string | null): string | null {
+  if (!when) return null;
+  const { date, time } = splitWhen(when, isBareDate(when));
+  return time ? `${date}T${time}` : date;
+}
 
 describe('noteHelp', () => {
   it('is the first non-empty line of the list note, without markdown marks', () => {
@@ -93,7 +102,7 @@ describe('parseQuickAdd', () => {
 });
 
 describe('natural language', () => {
-  const due = (text: string, now = THU) => parseQuickAdd(text, now).due;
+  const due = (text: string, now = THU) => wall(parseQuickAdd(text, now).due);
   const title = (text: string) => parseQuickAdd(text, THU).title;
 
   it('reads the line from the brief', () => {
@@ -101,7 +110,7 @@ describe('natural language', () => {
       title: 'Call the bank',
       tags: ['personal'],
       priority: 'high',
-      due: '2026-10-23T16:00',
+      due: '2026-10-23T21:00:00.000Z', // 4 pm in Chicago
     });
   });
 
@@ -214,7 +223,7 @@ describe('repeats', () => {
   ])('%s', (text, rrule, due) => {
     const r = rep(text);
     expect(r.rrule).toBe(rrule);
-    if (due !== null) expect(r.due).toBe(due);
+    if (due !== null) expect(wall(r.due)).toBe(due);
     if (!text.includes('starting')) expect(r.title).toBe('x');
   });
 
@@ -248,7 +257,7 @@ describe('repeats', () => {
     expect(rep('Standup daily at 9am')).toMatchObject({
       title: 'Standup',
       rrule: 'FREQ=DAILY',
-      due: '2026-10-23T09:00',
+      due: '2026-10-23T14:00:00.000Z',
     });
     expect(rep('Send report every week')).toMatchObject({ title: 'Send report', rrule: 'FREQ=WEEKLY' });
   });

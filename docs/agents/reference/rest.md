@@ -663,7 +663,7 @@ Scope: `write`
 
 AI add: parse plain words with the configured AI model (Anthropic Claude or Ollama) into one task — choosing the list (when routing is enabled), title, description, assignees, dates, recurrence, priority, status and tags — and file it once. Falls back to local parsing in the default list if the model is unreachable or times out (`X-Slate-AI-Fallback: 1`). 409 when AI add is off (`GET /me` `ai_add`).
 
-- Body: `AiItemIn`: `list_id`, `text`\*, `defaults`, `route`
+- Body: `AiItemIn`: `list_id`, `text`\*, `defaults`, `route`, `timezone`
 - Returns: `201` [ItemOut](#itemout)
 
 ### `GET /items/{item_id}`
@@ -2703,7 +2703,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### MeOut
 
-`account`: AccountOut, `scopes`: [`read` \| `write` \| `admin`], `token_id`: string, `prefs`: object, `access`: MyAccess?, `ai_add`: boolean, `inbox_list_id`: string?, `email`: boolean, `timezone`: string, `default_due_time`: string, `agent_start_time`: string, `link_schemes`: [string], `session_expires_at`: date-time?, `account_email`: string?, `has_password`: boolean, `allow_member_byo`: boolean
+`account`: AccountOut, `scopes`: [`read` \| `write` \| `admin`], `token_id`: string, `prefs`: object, `access`: MyAccess?, `ai_add`: boolean, `inbox_list_id`: string?, `email`: boolean, `timezone`: string, `workspace_timezone`: string, `default_due_time`: string, `agent_start_time`: string, `link_schemes`: [string], `session_expires_at`: date-time?, `account_email`: string?, `has_password`: boolean, `allow_member_byo`: boolean
 
 ### AccountOut
 

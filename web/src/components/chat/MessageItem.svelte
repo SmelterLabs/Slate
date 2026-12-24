@@ -81,6 +81,7 @@
       status: live?.status?.name ?? l.status,
       done: live ? live.status?.kind === 'done' || live.status?.kind === 'cancelled' : l.done,
       due: live ? live.due_at : l.due_at,
+      dateOnly: live?.due_date_only,
       overdue: live ? isOverdue(live, board.now) : false,
       list: board.lists[live?.list_id ?? l.list_id]?.name,
       assignees: live?.assignees ?? [],
@@ -239,7 +240,7 @@
               <span class="chat-task-sub muted small">
                 {#if m.item_id === c.id}<span class="chat-made">Made from this message</span>{' · '}{/if}{c.list ??
                   ''}{#if c.status}{' · '}{c.status}{/if}{#if c.due}{' · '}<span class:overdue={c.overdue}
-                    >{dueLabel(c.due, board.now)}</span
+                    >{dueLabel(c.due, board.now, c.dateOnly)}</span
                   >{/if}
               </span>
             </span>

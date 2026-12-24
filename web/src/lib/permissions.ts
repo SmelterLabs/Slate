@@ -1,7 +1,8 @@
 // Roles, sharing levels and the audit log, as the board shows them. Pure helpers: the server
 // (service/access.py) decides what anyone can do; these only decide what the board offers.
 
-import { workspaceDate, workspaceFormatter } from './timezone';
+import { workspaceDate, workspaceFormatter, workspaceInstant } from './timezone';
+import { addDays } from './when';
 import type { Account, AuditActor, AuditEntry, Level, Me, MyAccess, Role, SlateEvent } from './types';
 
 export const ROLES: Role[] = ['owner', 'admin', 'member', 'guest'];
@@ -138,10 +139,9 @@ export const NO_FILTERS: AuditFilters = {
   q: '',
 };
 
-/** A local date at midnight as a UTC ISO instant; `next` moves to the following midnight. */
-function dayStart(day: string, next = false): string {
-  const [y, m, d] = day.split('-').map(Number);
-  return new Date(y, m - 1, d + (next ? 1 : 0)).toISOString();
+/** Midnight at the start of a day on the board's clock, as a UTC ISO instant. */
+function dayStart(day: string): string {
+  return workspaceInstant(day, 0).toISOString();
 }
 
 /** Query string for GET /audit and /audit.csv. */
@@ -154,7 +154,7 @@ export function auditQuery(f: AuditFilters, extra: Record<string, string> = {}):
   if (f.list) q.set('list_id', f.list);
   else if (f.section) q.set('section_id', f.section);
   if (f.since) q.set('since', dayStart(f.since));
-  if (f.until) q.set('until', dayStart(f.until, true));
+  if (f.until) q.set('until', dayStart(addDays(f.until, 1)));
   if (f.q.trim()) q.set('q', f.q.trim());
   for (const [k, v] of Object.entries(extra)) q.set(k, v);
   const s = q.toString();

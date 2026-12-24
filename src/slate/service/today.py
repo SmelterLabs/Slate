@@ -16,7 +16,8 @@ Cards in a reference list (`list.reference`) are excluded from all work views.
 `today()` returns four groups of open, non-later, non-parked, non-reference items:
 
 - `overdue`: due before now.
-- `today`: due between now and the end of today in the workspace timezone.
+- `today`: due between now and the end of the viewer's today. A date with no time counts by the
+  day it names (`dates.day_named`), here and in `overdue`.
 - `waiting`: `waiting_on_account_id` is the caller (any due date, or none).
 - `asked`: open items with an open Ask (assigned comment) addressed to the caller, oldest first.
 
@@ -32,7 +33,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from slate.dates import local_day_bounds
+from slate.dates import day_bounds, day_named, local_day_bounds, local_today, workspace_zone
 from slate.models import (
     Account,
     Comment,
@@ -91,8 +92,7 @@ def is_later(
         return False
     start_at = getattr(item, "start_at", None)
     if start_at is not None:
-        _, end = local_day_bounds(now, tz)
-        return start_at >= end
+        return day_named(start_at, None, tz or workspace_zone()) > local_today(now, tz)
     due_at = getattr(item, "due_at", None)
     if lead_days > 0 and due_at is not None:
         return due_at > now + timedelta(days=lead_days)
@@ -137,7 +137,13 @@ def today(
     from slate.service import accounts as accounts_svc
 
     tz = accounts_svc.timezone_of(acct)
-    start, end = local_day_bounds(now, tz)
+    _, end = local_day_bounds(now, tz)
+    # A date with no time is a day on the workspace's calendar: the viewer's today, over there.
+    day_start, day_end = day_bounds(local_today(now, tz))
+    due_by_today = or_(
+        and_(Item.due_date_only, Item.due_at < day_end),
+        and_(~Item.due_date_only, Item.due_at < end),
+    )
     lead_days = lead_days_for(acct)
     cols = (
         (Item.id, Item.priority, Item.due_at, Item.start_at, Item.due_date_only)
@@ -162,11 +168,11 @@ def today(
             and_(Item.created_by == account_id, ~has_any_assignee),
         )
         plate_where = or_(
-            and_(Item.due_at < end, mine_cond),
+            and_(due_by_today, mine_cond),
             Item.waiting_on_account_id == account_id,
         )
     else:
-        plate_where = or_(Item.due_at < end, Item.waiting_on_account_id == account_id)
+        plate_where = or_(due_by_today, Item.waiting_on_account_id == account_id)
     rows = session.execute(
         select(*cols)
         .join(List, List.id == Item.list_id)
@@ -179,10 +185,10 @@ def today(
         if is_later(item, now=now, lead_days=lead_days, tz=tz):
             continue
         if item.due_at is not None and (
-            item.due_at < start if item.due_date_only else item.due_at < now
+            item.due_at < day_start if item.due_date_only else item.due_at < now
         ):
             groups["overdue"].append(item)
-        elif item.due_at is not None and item.due_at < end:
+        elif item.due_at is not None and item.due_at < (day_end if item.due_date_only else end):
             groups["today"].append(item)
         else:
             groups["waiting"].append(item)

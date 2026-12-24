@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { dueLabel, isOverdue, shortDate } from '../lib/format';
+  import { dueLabel, isOverdue, whenDate } from '../lib/format';
   import { priorityLabel } from '../lib/priority';
   import { rowHandlers } from '../lib/itemrow';
   import { pointer } from '../lib/pointer.svelte';
@@ -95,7 +95,7 @@
         {#if item.agent}<span class="agent-slot"><AgentBadge flag={item.agent} {item} /></span>{/if}
         {#if item.stalled}<StalledBadge {item} />{/if}
       </span>
-    {#if item.parked_until && item.parked_note}<span class="muted small" data-parked>Waiting on {item.parked_note} until {shortDate(item.parked_until, board.now)}</span>{/if}
+    {#if item.parked_until && item.parked_note}<span class="muted small" data-parked>Waiting on {item.parked_note} until {whenDate(item.parked_until, board.now)}</span>{/if}
       {#if item.standing}<StandingLine standing={item.standing} />{/if}
     </span>
     {#if isArmed}<QuickActions {item} /><CardMenu {item} bind:open={menuOpen} />{/if}

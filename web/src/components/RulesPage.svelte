@@ -3,11 +3,11 @@
   // by status tabs (Active, Paused, Ended, All), with Pause/Resume, Edit and End controls.
   import { onMount } from 'svelte';
   import { ApiError } from '../lib/api';
-  import { describeRrule, shortDate } from '../lib/format';
+  import { describeRrule, shortDate, whenDate } from '../lib/format';
   import { atLeast } from '../lib/permissions';
   import { priorityLabel } from '../lib/priority';
   import { board } from '../lib/store.svelte';
-  import { workspaceTimezone } from '../lib/timezone';
+  import { clockTime, workspaceDate, workspaceTimezone } from '../lib/timezone';
   import type { Assignee, MissedPolicy, Priority, RecurTrigger, Recurrence, RulePreview } from '../lib/types';
   import { longDay } from '../lib/when';
   import AssigneePicker from './AssigneePicker.svelte';
@@ -90,6 +90,13 @@
 
   function accountsOf(ids: string[] | undefined): Assignee[] {
     return (ids ?? []).map((id) => board.accounts[id]).filter((a): a is Assignee => !!a);
+  }
+
+  /** A rule with no time runs on a day of its own zone, kept at that zone's midnight; one with a
+   * time runs at that moment. */
+  function nextRun(at: string, zone: string): string {
+    const d = new Date(at);
+    return clockTime(d, zone) === '00:00' ? whenDate(workspaceDate(d, zone), board.now) : shortDate(d, board.now);
   }
 
   function startEdit(r: Recurrence) {
@@ -302,7 +309,7 @@
                   <a class="link" href="#/list/{list.id}">{list.name}</a>
                 {/if}
                 {#if state === 'active' && r.next_run_at}
-                  <span>· Next: {shortDate(r.next_run_at, board.now)}</span>
+                  <span>· Next: {nextRun(r.next_run_at, r.timezone)}</span>
                 {:else if state === 'paused' && r.paused_at}
                   <span>· Paused {shortDate(r.paused_at, board.now)}</span>
                 {:else if state === 'ended' && r.ended_at}

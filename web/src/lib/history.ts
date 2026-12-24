@@ -2,7 +2,7 @@
 
 import { shownProgress } from './conversation';
 import { priorityLabel } from './priority';
-import { ago, shortDate } from './format';
+import { ago, shortDate, whenDate } from './format';
 import { digestText, leadText, type DigestCounts } from './reminders';
 import type { Priority, SlateEvent } from './types';
 
@@ -53,7 +53,7 @@ function diff(before: unknown, after: unknown): [string[], string[]] {
 }
 
 function dateChange(label: string, after: unknown, now?: Date): string {
-  return after ? `set the ${label} to ${shortDate(String(after), now)}` : `cleared the ${label}`;
+  return after ? `set the ${label} to ${whenDate(String(after), now)}` : `cleared the ${label}`;
 }
 
 /** What happened, without the actor: "moved this to Ready". */
@@ -282,7 +282,7 @@ export function verb(ev: SlateEvent, ctx: HistoryContext): string {
       return 'rolled this forward to the next occurrence';
     case 'recurrence.reopened': {
       const due = (ev.after as { due_at?: string } | null)?.due_at;
-      return due ? `reopened this for the next time, due ${shortDate(due, new Date())}` : 'reopened this for the next time';
+      return due ? `reopened this for the next time, due ${whenDate(due)}` : 'reopened this for the next time';
     }
     case 'recurrence.advanced':
       return 'scheduled the next occurrence';
@@ -316,7 +316,7 @@ export function verb(ev: SlateEvent, ctx: HistoryContext): string {
     case 'completed_at':
       return ev.after ? 'marked this complete' : 'reopened this';
     case 'parked_until':
-      return ev.after ? `parked this until ${shortDate(String(ev.after), ctx.now)}` : 'took this out of parked';
+      return ev.after ? `parked this until ${whenDate(String(ev.after), ctx.now)}` : 'took this out of parked';
     case 'parked_note':
       return ev.after ? `noted what this waits on: ${String(ev.after)}` : 'cleared what this waits on';
     case 'waiting_on_account_id': {

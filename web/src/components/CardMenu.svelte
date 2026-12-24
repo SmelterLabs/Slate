@@ -6,7 +6,7 @@
   import { priorityLong } from '../lib/priority';
   import type { Item } from '../lib/types';
   import { copyText } from '../lib/clipboard';
-  import { dateInput, shortDate } from '../lib/format';
+  import { dateInput, whenDate } from '../lib/format';
   import { PRIORITIES, isClosed, quickDays } from '../lib/views';
   import Dropdown from './Dropdown.svelte';
   import Icon from './Icon.svelte';
@@ -36,8 +36,8 @@
   });
   const days = $derived(quickDays(board.now));
   const closed = $derived(isClosed(item));
-  // The due day as YYYY-MM-DD in workspace time, so the row can show which choice is current.
-  const dueDay = $derived(dateInput(item.due_at));
+  // The due day as YYYY-MM-DD, so the row can show which choice is current.
+  const dueDay = $derived(dateInput(item.due_at, item.due_date_only));
   const picked = $derived(!!dueDay && dueDay !== days.today && dueDay !== days.tomorrow);
   let dateEl: HTMLInputElement | undefined = $state();
 
@@ -86,7 +86,7 @@
       >
       <span class="menu-pick">
         <button class:on={picked} title="Pick a date" aria-label="Pick a date" onclick={pickDate}
-          ><Icon name="calendar" size={13} />{picked && item.due_at ? shortDate(item.due_at, board.now) : 'Date'}</button
+          ><Icon name="calendar" size={13} />{picked && item.due_at ? whenDate(item.due_at, board.now, item.due_date_only) : 'Date'}</button
         >
         <input
           bind:this={dateEl}

@@ -256,6 +256,11 @@ class MeOut(BaseModel):
         "Email column in Notifications",
     )
     timezone: str = Field(default="UTC", description="Effective IANA timezone for this account")
+    workspace_timezone: str = Field(
+        default="UTC",
+        description="The workspace's IANA timezone: a date with no time, and a time sent with "
+        "no offset, are read in it",
+    )
     default_due_time: str = Field(
         default="17:00",
         description="Workspace default HH:MM clock time for date-only due dates",
@@ -635,6 +640,7 @@ def me_view(session, principal: accounts.Principal) -> MeOut:
         email=mailer.enabled(),
         link_schemes=safe_link_schemes(settings.link_schemes),
         timezone=accounts.timezone_name(principal.account),
+        workspace_timezone=dates.workspace_timezone(),
         default_due_time=dates.format_hhmm(dates.default_due_time()),
         agent_start_time=dates.format_hhmm(dates.agent_start_time()),
         session_expires_at=token.expires_at if token and token.browser_session else None,

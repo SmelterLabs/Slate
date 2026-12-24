@@ -5,9 +5,9 @@
   // asks Slate for a live preview (next dates + the rule in words) before anything is saved.
   import { untrack } from 'svelte';
   import { ApiError } from '../lib/api';
-  import { describeRrule, shortDate } from '../lib/format';
+  import { describeRrule, whenDate } from '../lib/format';
   import { trapFocus } from '../lib/focustrap';
-  import { workspaceDate, workspaceTimezone } from '../lib/timezone';
+  import { whenDay, workspaceDate, workspaceTimezone } from '../lib/timezone';
   import {
     DAYS,
     DAY_NAMES,
@@ -96,12 +96,15 @@
   let preview = $state<RulePreview | null>(null);
   let previewError = $state('');
 
+  /** The item's due day in the rule's zone; a date with no time is its own day in every zone. */
+  const dueDay = (due: string) => (item.due_date_only ? whenDay(due, true) : workspaceDate(new Date(due), TZ));
+
   /** The local date the rule is anchored on: the rule's start, else the item's due day, else today. */
   const anchor = $derived(
     rule?.dtstart
       ? workspaceDate(new Date(rule.dtstart), TZ)
       : item.due_at
-        ? workspaceDate(new Date(item.due_at), TZ)
+        ? dueDay(item.due_at)
         : workspaceDate(board.now, TZ),
   );
   const rrule = $derived(kind === 'custom' ? raw.trim() : toRrule({ preset, ends }));
@@ -200,7 +203,7 @@
   });
 
   /** The preview's dates, minus the one this item already is. */
-  const itemDay = $derived(item.due_at ? workspaceDate(new Date(item.due_at), TZ) : null);
+  const itemDay = $derived(item.due_at ? dueDay(item.due_at) : null);
   const upcoming = $derived.by(() => {
     const days = (preview?.occurrences ?? []).map((o) => o.local.slice(0, 10));
     if (rule || trigger === 'on_done') return days.slice(0, 5);
@@ -246,7 +249,7 @@
     const next = rule.next_occurrences[0];
     const state = rule.ended_at ? ' · ended' : rule.paused_at ? ' · paused' : '';
     const how = rule.trigger === 'on_done' && rule.reopen ? ' · reopens this task' : '';
-    return `${words}${next && !rule.ended_at ? ` · next ${shortDate(next.due_at, board.now)}` : ''}${how}${state}`;
+    return `${words}${next && !rule.ended_at ? ` · next ${whenDate(next.due_at, board.now)}` : ''}${how}${state}`;
   });
 </script>
 

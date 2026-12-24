@@ -1,11 +1,11 @@
 <script lang="ts">
-  // A date with an optional time, workspace calendar. Quick picks apply at once; a bare date is
-  // sent as YYYY-MM-DD (flagged date-only), and its time is not shown. Time can be typed
+  // A date with an optional time on the board's clock. Quick picks apply at once. A bare date is
+  // sent as YYYY-MM-DD (flagged date-only) and shows no time; a time is sent as its instant, typed
   // naturally ("930a", "2:30pm", "14:30") or picked with one click.
   import { workspaceDay } from '../lib/quickadd';
   import { popover } from '../lib/popover';
   import { board } from '../lib/store.svelte';
-  import { longDay, joinWhen, quickPicks, splitWhen, timeLabel } from '../lib/when';
+  import { asStart, longDay, joinWhen, quickPicks, splitWhen, timeLabel } from '../lib/when';
   import TimePicker from './TimePicker.svelte';
 
   let {
@@ -27,7 +27,7 @@
   let root = $state<HTMLDivElement | null>(null);
   let trigger = $state<HTMLButtonElement | null>(null);
   const parts = $derived(splitWhen(value, dateOnly));
-  const picks = $derived(quickPicks(board.now, value));
+  const picks = $derived(quickPicks(board.now, value, dateOnly));
 
   const shown = $derived(
     parts.date ? `${longDay(parts.date)}${parts.time ? ` · ${timeLabel(parts.time)}` : ''}` : '',
@@ -35,7 +35,7 @@
 
   function set(date: string, time: string) {
     const next = joinWhen(date, time);
-    if (next !== joinWhen(parts.date, parts.time)) onchange(next);
+    if (next !== joinWhen(parts.date, parts.time)) onchange(dateOnly === undefined ? asStart(next) : next);
   }
 
   function setTime(time: string) {

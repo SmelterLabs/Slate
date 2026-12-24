@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
+from slate import dates
 from slate.ids import new_id
 from slate.models import (
     Account,
@@ -243,7 +244,7 @@ def render_ics_for_token(
         lines.append(f"UID:{item.id}@slate")
         lines.append(f"DTSTAMP:{dtstamp}")
         if item.due_date_only:
-            day = item.due_at.astimezone(tz).date()
+            day = dates.day_named(item.due_at, True, tz)
             next_day = day + timedelta(days=1)
             lines.append(f"DTSTART;VALUE=DATE:{day.strftime('%Y%m%d')}")
             lines.append(f"DTEND;VALUE=DATE:{next_day.strftime('%Y%m%d')}")

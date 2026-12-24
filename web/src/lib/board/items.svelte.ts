@@ -5,10 +5,11 @@ import { api, apiMeta, patch, post } from '../api';
 import { cursorOf } from '../cursor';
 import { describeRrule } from '../format';
 import { type QuickAdd, workspaceDay } from '../quickadd';
+import { bareInstant, isBareDate, whenDay, workspaceTimezone } from '../timezone';
 import { changeLabel, groupReverts, revertPatch } from '../undo';
 import { LEAVES } from '../words';
 import type { Item, LinkKind, List, Status } from '../types';
-import { dayOf, isClosed, onDay, quickDays, reopenStatus, statusOfKind, workspaceInstant, type Drop } from '../views';
+import { isClosed, onDay, quickDays, reopenStatus, statusOfKind, type Drop } from '../views';
 import { BoardStream } from './stream.svelte';
 
 function writtenFieldsFor(changes: Record<string, unknown>): string[] {
@@ -158,6 +159,7 @@ export class BoardItems extends BoardStream {
             q.start ??
             (typeof body.due_at === 'string' ? body.due_at : undefined) ??
             workspaceDay(new Date()),
+          timezone: workspaceTimezone(), // its days and times are on the clock they were typed on
         };
         for (const k of ['tags', 'assignees', 'priority']) if (body[k]) rule[k] = body[k];
         if (typeof body.body_md === 'string' && body.body_md) rule.body_template_md = body.body_md;
@@ -205,7 +207,7 @@ export class BoardItems extends BoardStream {
     opts: { route?: boolean } = {},
   ): Promise<boolean> {
     if (!this.aiReady || !text.trim()) return false;
-    const payload: Record<string, unknown> = { text: text.trim(), defaults: extra };
+    const payload: Record<string, unknown> = { text: text.trim(), defaults: extra, timezone: workspaceTimezone() };
     if (listId) payload.list_id = listId;
     if (opts.route !== undefined) payload.route = opts.route;
     this.aiWorking += 1;
@@ -700,7 +702,7 @@ export class BoardItems extends BoardStream {
     }
   }
 
-  /** Move to a workspace day keeping the time of day, or keeping it date-only; null clears. */
+  /** Move to another day keeping the time of day, or keeping it date-only; null clears. */
   async reschedule(id: string, day: string | null) {
     const item = this.items[id];
     if (!item) return;
@@ -713,18 +715,13 @@ export class BoardItems extends BoardStream {
     );
   }
 
-  /** Set or clear a card's due date + optional time ("YYYY-MM-DD", "YYYY-MM-DDTHH:MM", or null). */
+  /** Set or clear a card's due date, given what `joinWhen` makes: a bare day, an instant, or null. */
   async setDue(id: string, when: string | null) {
     const item = this.items[id];
     if (!item) return;
     if (!when) return this.reschedule(id, null);
-    const match = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}):(\d{2}))?$/.exec(when);
-    if (!match) return;
-    const [, day, hh, mm] = match;
-    const dateOnly = hh === undefined;
-    const due = dateOnly
-      ? workspaceInstant(day).toISOString()
-      : workspaceInstant(day, Number(hh), Number(mm)).toISOString();
+    const dateOnly = isBareDate(when);
+    const due = dateOnly ? bareInstant(when).toISOString() : when;
     if (due === item.due_at && dateOnly === !!item.due_date_only) return;
     await this.#optimistic(id, { due_at: due, due_date_only: dateOnly }, () =>
       this.update(id, { due_at: when }),
@@ -736,12 +733,12 @@ export class BoardItems extends BoardStream {
     const item = this.items[id];
     if (!item) return;
     const day = quickDays(this.now).tomorrow;
-    if (item.due_at && dayOf(item.due_at) === day) return this.flash(`“${item.title}” is already due tomorrow`);
+    if (item.due_at && whenDay(item.due_at, !!item.due_date_only) === day) return this.flash(`“${item.title}” is already due tomorrow`);
     const prev = this.#undo.at(-1);
     await this.reschedule(id, day);
     const entry = this.#undo.at(-1) !== prev ? this.#undo.at(-1) : undefined;
-    const now = this.items[id]?.due_at;
-    if (now && dayOf(now) === day) {
+    const now = this.items[id];
+    if (now?.due_at && whenDay(now.due_at, !!now.due_date_only) === day) {
       this.flash(`Snoozed “${item.title}” to tomorrow`, {
         label: 'Undo',
         run: () => {

@@ -229,7 +229,20 @@ an `item.updated`: nobody is notified and the task does not count as postponed.
 internal callers such as recurrences pass `due_date_only` themselves), and
 a change of the flag alone is its own `item.updated` event (field `due_date_only`). The board hides
 the time and sends bare dates for date-only due dates; an explicit 17:00 stays a time.
-`start_at` has no flag (17:00 reads as "no time" there). A date-only deadline has
+`start_at` has no flag: exactly 17:00:00 workspace time reads as "no time" there, so the board and
+AI add send a start time that falls on it one second later.
+
+**Two zones.** An account may set its own zone (`PUT /me/timezone`). `GET /me` names both:
+`timezone` is the one this account sees times in (its own, else the workspace's) and
+`workspace_timezone` the workspace's. A date with no time is a day on the workspace's calendar and
+names the same day to everyone: `dates.day_named(at, date_only, tz)` is the one reading of which day
+a stored date is for a viewer, used by Today, Later, the calendar feed and repeating rules. A time
+falls on whatever day it is in the viewer's zone. The account's zone never changes how the API or
+MCP reads input: a time sent with no offset is workspace time whoever sends it, so the board sends
+every time a person picks or types as its instant (`docs/views.md`). `POST /items/ai` takes a
+`timezone` for the days and times in its text (default the workspace's); the board sends its own.
+
+A date-only deadline has
 three distinct boundaries: agent run at 06:00 on that day, stored instant at 17:00, overdue
 at the next local midnight. Explicitly timed work uses its actual instant. See [due events](recurrence.md).
 
@@ -280,7 +293,7 @@ is stored as null. Recurrences never copy `external_ref`.
 
 **Today (`GET /today`, `service/today.py`):** visible open work, excluding archived tasks and containers, reference lists, Parked and Later cards (not just the caller’s assignments) in three groups, each item in the first that
 fits: `overdue` (due before midnight at the start of today for date-only due dates, else due before
-now), `today` (due before midnight workspace time), `waiting`
+now), `today` (due before the viewer's midnight; a date-only due date by the day it names), `waiting`
 (`waiting_on_account_id` is the caller). Each sorted by priority (urgent, high, normal, low,
 none), then soonest due. A fourth group, `asked`, holds open items with an open Ask addressed to
 the caller, oldest Ask first; an item can be in `asked` and in one of the three. Also returns

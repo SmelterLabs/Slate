@@ -2,6 +2,7 @@
 // waiting on someone for and what they finished lately. Pure; the page feeds it plain items.
 
 import { workspaceDay } from './quickadd';
+import { whenDay } from './timezone';
 import { addDays } from './when';
 import { isOpen, isParked } from './format';
 import type { Item } from './types';
@@ -37,7 +38,7 @@ export function bucketOf(item: Item, now: Date): Bucket {
   if (!item.due_at) return 'none';
   const due = new Date(item.due_at);
   const today = workspaceDay(now);
-  const day = workspaceDay(due);
+  const day = whenDay(item.due_at, !!item.due_date_only);
   if (day < today || (!item.due_date_only && due < now)) return 'overdue';
   if (day === today) return 'today';
   if (day === addDays(today, 1)) return 'tomorrow';

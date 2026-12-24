@@ -35,7 +35,7 @@
         >Pick <input
           type="date"
           aria-label="Pick a date"
-          value={dateInput(item.due_at)}
+          value={dateInput(item.due_at, item.due_date_only)}
           onchange={(e) => e.currentTarget.value && due(e.currentTarget.value)}
         /></label
       >

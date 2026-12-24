@@ -201,6 +201,11 @@ class AiItemIn(BaseModel):
         description="Whether AI may choose the destination list from the caller's editable lists. "
         "Defaults to true when list_id is omitted and false when list_id is given.",
     )
+    timezone: str | None = Field(
+        default=None,
+        max_length=64,
+        description="IANA zone the days and times in the text are in; default the workspace's",
+    )
 
 
 def _commit_ai_item(
@@ -228,7 +233,15 @@ async def create_item_ai(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from e
 
     def _prepare() -> aiadd.Ask:
-        ask = aiadd.prepare(session, auth.actor, body.list_id, body.text, extra, route=body.route)
+        ask = aiadd.prepare(
+            session,
+            auth.actor,
+            body.list_id,
+            body.text,
+            extra,
+            route=body.route,
+            timezone=body.timezone,
+        )
         release(session)
         return ask
 

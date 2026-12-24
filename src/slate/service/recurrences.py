@@ -284,11 +284,7 @@ def occurrences(rule: Recurrence, start: datetime) -> Iterator[Occurrence]:
         at = local.astimezone(UTC)
         if at < start:
             continue
-        due = (
-            at
-            if timed
-            else datetime.combine(naive.date(), dates.default_due_time(), tzinfo=tz).astimezone(UTC)
-        )
+        due = at if timed else dates.date_only_at(naive.date())
         yield Occurrence(at=at, due_at=due, local=local, date_only=not timed)
 
 
@@ -474,9 +470,11 @@ def next_occurrences(
     if rule.ended_at is not None:
         return []
     now = now or utcnow()
-    # Start a day back so an occurrence whose instant passed but whose due time has not is kept.
+    # Start two days back so an occurrence whose instant passed but whose due time has not is
+    # kept: a date with no time is due on the workspace's clock, up to 41 hours after the day
+    # starts in the rule's zone.
     out = []
-    for occ in occurrences(rule, max(rule.dtstart, now - timedelta(days=1))):
+    for occ in occurrences(rule, max(rule.dtstart, now - timedelta(days=2))):
         if occ.due_at < now:
             continue
         out.append(occ)
@@ -523,11 +521,7 @@ def _to_weekday(occ: Occurrence, tz: ZoneInfo) -> Occurrence:
     local = naive.replace(tzinfo=tz)
     at = local.astimezone(UTC)
     timed = not occ.date_only
-    due = (
-        at
-        if timed
-        else datetime.combine(naive.date(), dates.default_due_time(), tzinfo=tz).astimezone(UTC)
-    )
+    due = at if timed else dates.date_only_at(naive.date())
     return Occurrence(at=at, due_at=due, local=local, date_only=occ.date_only)
 
 
@@ -540,7 +534,7 @@ def _done_chain(rule: Recurrence, now: datetime, n: int) -> list[Occurrence]:
         if occ is None:
             break
         out.append(occ)
-        at = occ.due_at
+        at = occ.at
     return out
 
 
@@ -738,7 +732,7 @@ def create_recurrence(
     if adopt_item_id is not None and dtstart is None:
         adopted = items_svc.get_item(session, adopt_item_id)
         if adopted.due_at is not None:
-            dtstart = adopted.due_at.astimezone(tz).date().isoformat()
+            dtstart = dates.day_named(adopted.due_at, adopted.due_date_only, tz).isoformat()
     values = _clean(
         session,
         actor,
@@ -805,7 +799,7 @@ def adopt_instance(
     tz = ZoneInfo(rule.timezone)
     due, date_only = item.due_at, item.due_date_only
     if due is not None:
-        day = due.astimezone(tz).date()
+        day = dates.day_named(due, date_only, tz)
         start = datetime.combine(day, time(0), tzinfo=tz).astimezone(UTC)
         occ = next(occurrences(rule, max(start, rule.dtstart)), None)
         at = occ.at if occ and occ.local.date() == day else due

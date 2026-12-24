@@ -166,7 +166,7 @@
         board.me = {
           ...board.me,
           account: { ...board.me.account, timezone: updated.timezone ?? null },
-          timezone: updated.timezone ?? board.me.timezone,
+          timezone: updated.timezone ?? board.me.workspace_timezone ?? board.me.timezone,
         };
         setWorkspaceTimezone(board.me.timezone);
       }
@@ -337,7 +337,7 @@
 
     <section class="acct-block" aria-label="Personal timezone">
       <h2>Timezone</h2>
-      <p class="muted small">Used for Today, daily digests, and quiet hours. Leave blank for the workspace default.</p>
+      <p class="muted small">The times you see and pick are in this zone, and so are Today, daily digests and quiet hours. Leave blank for the workspace default.</p>
       <form class="inline-form" onsubmit={saveTimezone}>
         <div class="tz-combo">
           <input

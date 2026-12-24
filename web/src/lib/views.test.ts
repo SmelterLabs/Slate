@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { LIST, item } from './fixtures';
+import { workspaceInstant } from './timezone';
 import type { Account, Item, List, Section } from './types';
 import {
-  workspaceInstant,
   comparator,
   daysLate,
   defaultConfig,
