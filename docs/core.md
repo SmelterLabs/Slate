@@ -161,7 +161,9 @@ filing defaults (`lists.update_list`). The usual guest projection applies to the
 With neither a list nor a parent, filing uses the workspace's `inbox_list_id`
 when the caller can edit that active work list. Owners and admins manage it through
 `GET /settings/inbox` and `PUT /settings/inbox`. Work queries share
-`service/lists.py`'s `WORK_LIST` predicate to exclude reference lists. Due events,
+`service/lists.py`'s `WORK_LIST` predicate to exclude reference lists, or `LIVE_WORK_LIST` to
+exclude archived lists and sections with them (the agents roster, `/stats` `open_items` and the
+Inbox's due entries). Due events,
 failed-run retries and due-relative reminders check the item's current list again
 under the write lock before they record an event.
 
@@ -229,7 +231,20 @@ an `item.updated`: nobody is notified and the task does not count as postponed.
 internal callers such as recurrences pass `due_date_only` themselves), and
 a change of the flag alone is its own `item.updated` event (field `due_date_only`). The board hides
 the time and sends bare dates for date-only due dates; an explicit 17:00 stays a time.
-`start_at` has no flag (17:00 reads as "no time" there). A date-only deadline has
+`start_at` has no flag: exactly 17:00:00 workspace time reads as "no time" there, so the board and
+AI add send a start time that falls on it one second later.
+
+**Two zones.** An account may set its own zone (`PUT /me/timezone`). `GET /me` names both:
+`timezone` is the one this account sees times in (its own, else the workspace's) and
+`workspace_timezone` the workspace's. A date with no time is a day on the workspace's calendar and
+names the same day to everyone: `dates.day_named(at, date_only, tz)` is the one reading of which day
+a stored date is for a viewer, used by Today, Later, the calendar feed and repeating rules. A time
+falls on whatever day it is in the viewer's zone. The account's zone never changes how the API or
+MCP reads input: a time sent with no offset is workspace time whoever sends it, so the board sends
+every time a person picks or types as its instant (`docs/views.md`). `POST /items/ai` takes a
+`timezone` for the days and times in its text (default the workspace's); the board sends its own.
+
+A date-only deadline has
 three distinct boundaries: agent run at 06:00 on that day, stored instant at 17:00, overdue
 at the next local midnight. Explicitly timed work uses its actual instant. See [due events](recurrence.md).
 
@@ -280,7 +295,7 @@ is stored as null. Recurrences never copy `external_ref`.
 
 **Today (`GET /today`, `service/today.py`):** visible open work, excluding archived tasks and containers, reference lists, Parked and Later cards (not just the caller’s assignments) in three groups, each item in the first that
 fits: `overdue` (due before midnight at the start of today for date-only due dates, else due before
-now), `today` (due before midnight workspace time), `waiting`
+now), `today` (due before the viewer's midnight; a date-only due date by the day it names), `waiting`
 (`waiting_on_account_id` is the caller). Each sorted by priority (urgent, high, normal, low,
 none), then soonest due. A fourth group, `asked`, holds open items with an open Ask addressed to
 the caller, oldest Ask first; an item can be in `asked` and in one of the three. Also returns
@@ -289,7 +304,8 @@ the caller, oldest Ask first; an item can be in `asked` and in one of the three.
 Do not conflate the two meanings of stale. `GET /today/sweep` selects the viewer’s assigned
 open work more than 14 days overdue, oldest due first, with the same exclusions. `GET /items?stale=true`
 uses the push-count or inactivity rule in the table. A start date after today (in the viewer’s timezone) takes precedence for Later — a start time later today keeps the card on today’s board and plate while still holding agent pickup until `start_at`;
-without a start, the viewer’s due lead is 14 days by default, 0 to disable it. This is **not**
+without a start, the viewer’s due lead is 14 days by default, 0 to disable it. The board asks for its cards again when
+the zone it reads in changes (`board.useTimezone`), since `later` goes by that zone’s day. This is **not**
 the recurrence creation lead. `GET /projects` computes a next step from eligible visible assigned
 cards with deadlines, skipping blocked work; earliest deadline wins, then priority and position.
 

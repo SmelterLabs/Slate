@@ -506,6 +506,10 @@
   width: 100%;
   justify-self: start;
 }
+/* The agents answering here (DocTurns): in line with the title above and the text below. */
+.doc-main > .chat-working {
+  margin-inline: 0;
+}
 .doc-crumbs {
   display: flex;
   flex-wrap: wrap;

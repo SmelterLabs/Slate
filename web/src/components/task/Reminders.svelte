@@ -7,7 +7,7 @@
   // reminder event on this task reloads the chips, so every open window agrees.
   import { onDestroy } from 'svelte';
   import { api, get, post } from '../../lib/api';
-  import { dueLabel } from '../../lib/format';
+  import { momentLabel } from '../../lib/format';
   import {
     BEFORE_DUE,
     customLead,
@@ -45,7 +45,7 @@
   // The before-due alert this panel's target already has at a lead, if any.
   const alertAt = (minutes: number) =>
     list.find((r) => r.before_minutes === minutes && r.remind_at === null && r.account_id === target);
-  const firesText = (r: Reminder) => (r.at ? `Goes off ${dueLabel(r.at, board.now, false)}` : (r.note ?? ''));
+  const firesText = (r: Reminder) => (r.at ? `Goes off ${momentLabel(r.at, board.now)}` : (r.note ?? ''));
   const pending = $derived(list.filter((r) => !r.fired));
   const nameOf = (r: Reminder) => (r.account_id === me ? '' : `${board.accountName(r.account_id) ?? r.account} · `);
 

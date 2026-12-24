@@ -2,7 +2,7 @@
 // store keeps the stack (Ctrl/Cmd+Z, and the Undo button on a toast).
 
 import type { Item } from './types';
-import { splitWhen } from './when';
+import { whenDay } from './timezone';
 
 /** Fields the board can put back. Anything else in a change makes it not undoable. */
 const PLAIN = ['title', 'body_md', 'priority', 'due_at', 'start_at', 'acceptance_md'] as const;
@@ -15,7 +15,7 @@ export function revertPatch(before: Item, changes: Record<string, unknown>): Rec
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(changes)) {
     if (key === 'due_at' && before.due_at && before.due_date_only) {
-      out.due_at = splitWhen(before.due_at, true).date; // a bare date keeps it date-only
+      out.due_at = whenDay(before.due_at, true); // a bare date keeps it date-only
     } else if ((PLAIN as readonly string[]).includes(key)) {
       out[key] = (before as unknown as Record<string, unknown>)[key] ?? null;
     } else if (key === 'status' || key === 'status_kind') {

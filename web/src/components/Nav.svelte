@@ -37,7 +37,7 @@
   }: { onpick?: () => void; page?: Page | null; docId?: string | null } = $props();
 
   import { COOKIE_SESSION, moreDestination } from '../lib/collaboration';
-  import { shortDate } from '../lib/format';
+  import { shortDate, whenDate } from '../lib/format';
   const moreKey = $derived(`slate.nav.more.${board.me?.account.id ?? ''}`);
   let moreOpen = $state(false);
   $effect(() => {
@@ -502,7 +502,7 @@
               e.preventDefault();
               onpick();
               void board.open(step.item_id);
-            }}>Next: {step.title}{#if who}{' · '}{who}{/if} · {shortDate(step.due_at, board.now)}</a
+            }}>Next: {step.title}{#if who}{' · '}{who}{/if} · {whenDate(step.due_at, board.now, board.items[step.item_id]?.due_date_only)}</a
           >
         {:else}
           <a class="nav-next nav-next-none" href="#/section/{section.id}" data-no-next-step={section.id} onclick={onpick}

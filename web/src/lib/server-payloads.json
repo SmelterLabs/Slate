@@ -1,0 +1,97 @@
+{
+  "GET /docs/{id} agent_turns": [
+    {
+      "agent_id": "OTHER_AGENT",
+      "since": "2026-11-04T15:00:00Z",
+      "state": "waiting",
+      "thread_id": "THREAD"
+    }
+  ],
+  "GET /health viewer checks": [
+    {
+      "detail": "0",
+      "key": "push_failed_24h",
+      "label": "Your push failures in the past day",
+      "status": "ok"
+    },
+    {
+      "detail": "0",
+      "key": "push_removed_7d",
+      "label": "Your push devices removed in the past week",
+      "status": "ok"
+    },
+    {
+      "detail": "0",
+      "key": "questions_open_24h",
+      "label": "Your questions open for more than a day",
+      "status": "ok"
+    }
+  ],
+  "doc.mentioned_agent": {
+    "actor_id": "ALEX",
+    "after": {
+      "capability_mismatches": [
+        {
+          "account_id": "MY_AGENT",
+          "declared": [
+            "tasks"
+          ],
+          "detail": "Connected runner does not declare the 'docs' capability.",
+          "handle": "my-agent",
+          "healthy_connections": 1,
+          "reason": "missing_capability",
+          "required": "docs"
+        }
+      ],
+      "comment_id": "THREAD",
+      "doc_id": "PAGE",
+      "excerpt": "@my-agent and @other-agent, read this",
+      "for": [
+        "OTHER_AGENT"
+      ],
+      "queued": [],
+      "thread_id": "THREAD",
+      "title": "Plan"
+    },
+    "at": "2026-11-04T15:00:00Z",
+    "before": null,
+    "field": null,
+    "item_id": null,
+    "source": "api",
+    "subject_id": "PAGE",
+    "type": "doc.mentioned_agent"
+  },
+  "message.mentioned_agent": {
+    "actor_id": "ALEX",
+    "after": {
+      "capability_mismatches": [
+        {
+          "account_id": "MY_AGENT",
+          "declared": [
+            "tasks"
+          ],
+          "detail": "Connected runner does not declare the 'chat' capability.",
+          "handle": "my-agent",
+          "healthy_connections": 1,
+          "reason": "missing_capability",
+          "required": "chat"
+        }
+      ],
+      "channel": "list:LIST",
+      "channel_name": "Todo",
+      "for": [
+        "OTHER_AGENT"
+      ],
+      "message_id": "MESSAGE",
+      "queued": [],
+      "thread_id": null
+    },
+    "at": "2026-11-04T15:00:00Z",
+    "before": null,
+    "field": null,
+    "item_id": null,
+    "source": "api",
+    "subject_id": "MESSAGE",
+    "type": "message.mentioned_agent"
+  }
+}

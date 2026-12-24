@@ -8,7 +8,6 @@
   import { ago, shortDate } from '../../lib/format';
   import {
     filterTimezones,
-    setWorkspaceTimezone,
     supportedTimezones,
     type DateOrder,
     type TimeFormat,
@@ -162,14 +161,7 @@
     tzSaving = true;
     try {
       const updated = await put<Account>('/me/timezone', { timezone: tzValue || null });
-      if (board.me) {
-        board.me = {
-          ...board.me,
-          account: { ...board.me.account, timezone: updated.timezone ?? null },
-          timezone: updated.timezone ?? board.me.timezone,
-        };
-        setWorkspaceTimezone(board.me.timezone);
-      }
+      board.useTimezone(updated.timezone ?? null);
       board.flash(updated.timezone ? `Timezone set to ${updated.timezone}` : 'Using workspace timezone');
     } catch (err) {
       board.fail(err);
@@ -337,7 +329,7 @@
 
     <section class="acct-block" aria-label="Personal timezone">
       <h2>Timezone</h2>
-      <p class="muted small">Used for Today, daily digests, and quiet hours. Leave blank for the workspace default.</p>
+      <p class="muted small">The times you see and pick are in this zone, and so are Today, daily digests and quiet hours. Leave blank for the workspace default.</p>
       <form class="inline-form" onsubmit={saveTimezone}>
         <div class="tz-combo">
           <input

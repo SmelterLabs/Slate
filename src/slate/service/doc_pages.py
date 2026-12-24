@@ -1740,8 +1740,9 @@ def backlinks(session: Session, doc_id: str, docs: list[Doc] | None = None) -> l
 
 def doc_out(session: Session, doc: Doc) -> dict[str, Any]:
     """The whole page: body, path, outline, embedded tasks (as item views), linked pages,
-    pages that link here, and uploaded files."""
+    pages that link here, uploaded files and the agent turns open on it."""
     from slate.service import items as items_svc
+    from slate.service import turns  # turns reads pages through this module
 
     docs = all_docs(session)
     by_id = {d.id: d for d in docs}
@@ -1784,6 +1785,7 @@ def doc_out(session: Session, doc: Doc) -> dict[str, Any]:
         files=[doc_files.file_out(f) for f in files],
         revisions=[doc_files.revision_out(f) for f in revisions],
         words=len(doc.body_md.split()),
+        agent_turns=turns.doc_turns(session, doc.id),
     )
     return access.scrub(session, out)
 

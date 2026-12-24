@@ -24,6 +24,7 @@ from slate.models import (
     Item,
     ItemAssignee,
     List,
+    Section,
     Status,
     StatusKind,
     Token,
@@ -31,7 +32,7 @@ from slate.models import (
 )
 from slate.presence import presence
 from slate.service import access
-from slate.service.lists import WORK_LIST
+from slate.service.lists import LIVE_WORK_LIST
 
 ONLINE_WINDOW = timedelta(minutes=2)
 ACTIVITY_WINDOW = timedelta(hours=24)
@@ -45,7 +46,8 @@ def roster(
     throttled: dict[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """One entry per account (agents only by default; `kind=None` for everyone), most recently
-    active first: presence, current reports, open assignments, last-24h event count."""
+    active first: presence, current reports, open assignments, last-24h event count. Cards in
+    an archived list or section, or in a reference list, are left out."""
     now = now or utcnow()
     q = select(Account).where(Account.disabled_at.is_(None))
     if kind is not None:
@@ -89,10 +91,11 @@ def roster(
             select(ItemAssignee.account_id, func.count())
             .join(Item, Item.id == ItemAssignee.item_id)
             .join(List, List.id == Item.list_id)
+            .join(Section, Section.id == List.section_id)
             .outerjoin(Status, Status.id == Item.status_id)
             .where(
                 ItemAssignee.account_id.in_(ids),
-                WORK_LIST,
+                LIVE_WORK_LIST,
                 Item.archived_at.is_(None),
                 Item.completed_at.is_(None),
                 (Status.kind.is_(None))
@@ -105,9 +108,10 @@ def roster(
     for item in session.scalars(
         select(Item)
         .join(List, List.id == Item.list_id)
+        .join(Section, Section.id == List.section_id)
         .where(
             Item.agent_state_by.in_(ids),
-            WORK_LIST,
+            LIVE_WORK_LIST,
             Item.agent_state.is_not(None),
             Item.archived_at.is_(None),
             Item.trashed_at.is_(None),
@@ -144,6 +148,10 @@ def roster(
                     "handle": a.handle,
                     "display_name": a.display_name,
                     "kind": a.kind.value,
+                    # Whose a personal agent is, to a caller who sees that person.
+                    "owner_account_id": a.owner_account_id
+                    if visible is None or a.owner_account_id in visible
+                    else None,
                 },
                 "last_seen_at": last_seen,
                 "last_seen_via": live.source if live else None,

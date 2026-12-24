@@ -1,7 +1,7 @@
 <script lang="ts">
   // Pre-update confirmation and progress dialog (owners and admins only). Mounted once at the
   // App.svelte root so both the mobile topbar icon and desktop pill open the same visible dialog.
-  import { onDestroy } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import { copyText } from '../lib/clipboard';
   import { trapFocus } from '../lib/focustrap';
   import { board } from '../lib/store.svelte';
@@ -12,6 +12,22 @@
   let copiedTimer: ReturnType<typeof setTimeout> | null = null;
   const s = $derived(updates.status);
   const summary = $derived(targetSummary(s));
+  const noPassword = $derived(updates.needsPassword && board.me?.has_password === false);
+  let password = $state('');
+  let problem = $state<string | null>(null);
+  let passwordEl = $state<HTMLInputElement>();
+
+  async function start(e: SubmitEvent) {
+    e.preventDefault();
+    const once = password;
+    password = ''; // sent once: a refusal asks for it again
+    problem = null;
+    const failed = await updates.apply(once || undefined);
+    if (!failed || !updates.needsPassword) return;
+    problem = failed;
+    await tick();
+    passwordEl?.focus();
+  }
 
   onDestroy(() => {
     if (copiedTimer) clearTimeout(copiedTimer);
@@ -102,6 +118,9 @@
           <pre class="upd-notes">{s.notes_md}</pre>
         {/if}
 
+        {#if !updates.isRunning && !problem && s.updater_status?.state === 'failed'}
+          <p class="upd-problem" role="alert">The last update did not finish: {s.updater_status.error ?? 'see the updater log in Settings → Updates.'}</p>
+        {/if}
         {#if updates.isRunning}
           <div class="upd-progress" role="status">
             <Icon name="refresh" size={14} />
@@ -123,11 +142,33 @@
 
     {#if s && !updates.isRunning && s.available}
       {#if s.updater_configured}
-        <div class="upd-actions">
-          <button type="button" class="primary" disabled={updates.checking} onclick={() => void updates.apply()}>
-            <Icon name="download" size={14} />
-            <span>Update now</span>
-          </button>
+        <form class="upd-actions" onsubmit={start}>
+          {#if noPassword}
+            <p class="upd-ask">
+              You are signed in with a token, so updating needs your password, and this account has none. Set one in
+              <a href="#/settings/account" onclick={() => updates.closeDialog()}>Settings → Account</a>, then come back here.
+            </p>
+          {:else if updates.needsPassword}
+            <label class="upd-ask">
+              <span>You are signed in with a token, so confirm this with your password.</span>
+              <input
+                type="password"
+                autocomplete="current-password"
+                maxlength="128"
+                placeholder="Password"
+                aria-invalid={!!problem}
+                bind:this={passwordEl}
+                bind:value={password}
+              />
+            </label>
+            {#if problem}<p class="upd-problem" role="alert">{problem}</p>{/if}
+          {/if}
+          {#if !noPassword}
+            <button class="primary" disabled={updates.checking || (updates.needsPassword && !password)}>
+              <Icon name="download" size={14} />
+              <span>Update now</span>
+            </button>
+          {/if}
           <button type="button" class="secondary" onclick={() => updates.closeDialog()}>Cancel</button>
           {#if s.release_url}
             <a
@@ -137,7 +178,7 @@
               rel="noopener noreferrer"
             >View on GitHub</a>
           {/if}
-        </div>
+        </form>
       {:else}
         <div class="upd-actions">
           <button type="button" class="secondary" onclick={() => updates.closeDialog()}>Close</button>
@@ -239,6 +280,33 @@
   .upd-actions button,
   .upd-actions a {
     white-space: nowrap;
+  }
+  .upd-ask {
+    flex-basis: 100%;
+    display: grid;
+    gap: 6px;
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  .upd-actions .upd-ask a {
+    white-space: normal;
+  }
+  .upd-ask input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 7px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+  }
+  .upd-problem {
+    flex-basis: 100%;
+    margin: 0;
+    font-size: 13px;
+    color: var(--danger-ink);
   }
   .upd-link {
     margin-left: auto;

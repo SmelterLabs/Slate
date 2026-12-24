@@ -901,6 +901,15 @@ def test_updates_ref_validation_and_step_up_auth(
         f"{API}/settings/updates/apply", json={"ref": "v0.2.5"}, headers=admin_bearer
     )
     assert r_bearer.status_code == 403
+    assert "confirm_password" in r_bearer.json()["detail"]
+    # Nor with a wrong one, which the answer names without repeating it.
+    r_wrong = client.post(
+        f"{API}/settings/updates/apply",
+        json={"ref": "v0.2.5", "confirm_password": "not-the-password"},
+        headers=admin_bearer,
+    )
+    assert r_wrong.status_code == 403
+    assert r_wrong.json() == {"detail": "That password is not right. Slate was not updated."}
 
     # Mock updater HTTP response
     def handler(request: httpx.Request) -> httpx.Response:

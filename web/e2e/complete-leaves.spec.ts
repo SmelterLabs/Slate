@@ -6,7 +6,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { workspaceInstant } from '../src/lib/views';
+import { workspaceInstant } from '../src/lib/timezone';
 import { addDays } from '../src/lib/when';
 import { today } from './seed';
 import { api, signIn } from './support';

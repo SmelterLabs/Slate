@@ -94,7 +94,7 @@ existing model/provider settings.
    `SLATE: done: <status>`, `SLATE: review: <status>`, `SLATE: later: <status>`,
    `SLATE: answered: <status>`, or `SLATE: ask <handle>: <question>`. The status is one
    line of where the card stands. Review is for inspecting finished work and requires a
-   status. A bare review is `done`. Use ask for each decision a person must make, even
+   status. A review line with no text (`SLATE: review` or `SLATE: review:`) is `done`. Use ask for each decision a person must make, even
    after the work is finished. Put one question per trailing line, up to four for the
    same person. A question written only in your reply is not shown to anyone as a question.
    The adapter sends `questions` for several and `question` for one. A runtime notice the

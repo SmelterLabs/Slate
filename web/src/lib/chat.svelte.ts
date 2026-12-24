@@ -8,7 +8,9 @@ import { ApiError, api, authHeaders, get, patch, post } from './api';
 import { toggleReaction } from './activity';
 import {
   TURN_EVENTS,
+  TurnLog,
   applyTurnEvent,
+  withOpenTurns,
   dismissTurn as dropTurn,
   EXPOSE_BATCH_MS,
   exposureBatches,
@@ -18,6 +20,7 @@ import {
   type Channel,
   type ChatFile,
   type ChatMessage,
+  type TurnChange,
   pastedName,
 } from './chat';
 import { board } from './store.svelte';
@@ -38,8 +41,8 @@ class Chat {
   /** Each channel's open agent turns ("My Agent is working…"): seeded from `GET /channels`, then
    * kept by the `message.mentioned_agent` / `message.agent_turn` events. */
   turns = $state<Record<string, AgentTurn[]>>({});
-  /** Bumped by every turn event, so a channel list fetched before one cannot undo it. */
-  #turnSeq = 0;
+  /** So a channel list cannot undo a turn change made while it was being fetched. */
+  #turnLog = new TurnLog();
   #off: (() => void) | null = null;
   #countTimer: ReturnType<typeof setTimeout> | undefined;
   /** Exact exposures this session, also used for matching Inbox entries. */
@@ -106,10 +109,10 @@ class Chat {
 
   async refreshChannels() {
     try {
-      const seq = this.#turnSeq;
-      const found = await get<Channel[]>('/channels');
+      const [found, meanwhile] = await this.#turnLog.during(get<Channel[]>('/channels'));
       this.channels = found;
-      if (seq === this.#turnSeq) this.turns = Object.fromEntries(found.map((c) => [c.key, c.agent_turns ?? []]));
+      this.turns = Object.fromEntries(found.map((c) => [c.key, withOpenTurns(this.turns[c.key], c.agent_turns)]));
+      for (const change of meanwhile) this.#setTurns(change);
       this.loaded = true;
     } catch (e) {
       board.loadFailed('refresh chat channels', e);
@@ -150,11 +153,18 @@ class Chat {
 
   /** One chat-turn event into its channel's turns (idempotent: see `applyTurnEvent`). */
   applyTurn(ev: SlateEvent) {
-    const key = (ev.after as { channel?: string } | null)?.channel;
-    if (!key) return;
-    this.#turnSeq++;
-    const next = applyTurnEvent(this.turns[key] ?? [], ev);
-    if (next !== this.turns[key]) this.turns[key] = next;
+    const place = (ev.after as { channel?: string } | null)?.channel;
+    if (place) this.#change({ place, apply: (turns) => applyTurnEvent(turns, ev) });
+  }
+
+  #change(change: TurnChange) {
+    this.#turnLog.add(change);
+    this.#setTurns(change);
+  }
+
+  #setTurns({ place, apply }: TurnChange) {
+    const next = apply(this.turns[place] ?? []);
+    if (next !== this.turns[place]) this.turns[place] = next;
   }
 
   async #refetch(id: string, channel?: string, parent?: string | null) {
@@ -447,28 +457,20 @@ class Chat {
     }
   }
 
-  /** Dismiss a local `unable` or `unsupported` turn notice in a channel or thread. */
-  dismissTurn(channel: string, threadId: string | null, agentId: string) {
-    const cur = this.turns[channel];
-    if (!cur?.length) return;
-    const next = dropTurn(cur, agentId, threadId);
-    if (next !== cur) this.turns[channel] = next;
+  /** Clear a line that says an agent cannot answer, here only (`dismissTurn` in chat.ts). */
+  dismissTurn(channel: string, line: AgentTurn) {
+    this.#change({ place: channel, apply: (turns) => dropTurn(turns, line) });
   }
 
   /** Retry an agent's failed or expired turn: clears an expired lease first, then re-mentions. */
-  async retryTurn(
-    channel: string,
-    threadId: string | null,
-    agent: { id: string; handle: string },
-    expired: boolean,
-  ): Promise<boolean> {
-    if (expired) {
-      const ok = await this.clearTurn(channel, threadId, agent.id);
+  async retryTurn(channel: string, line: AgentTurn, handle: string): Promise<boolean> {
+    if (line.state === 'expired') {
+      const ok = await this.clearTurn(channel, line.thread_id, line.agent_id);
       if (!ok) return false;
     } else {
-      this.dismissTurn(channel, threadId, agent.id);
+      this.dismissTurn(channel, line);
     }
-    return this.send(channel, `@${agent.handle} Please try again.`, threadId);
+    return this.send(channel, `@${handle} Please try again.`, line.thread_id);
   }
 
   /** Turn a message into a task; opens it so it can be finished off. */

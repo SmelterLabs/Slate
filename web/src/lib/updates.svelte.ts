@@ -1,5 +1,6 @@
 // Shared reactive state for Slate self-update checks, channel toggle, and one-click updates.
 import { get, post, put } from './api';
+import { COOKIE_SESSION } from './collaboration';
 import { board } from './store.svelte';
 import type { SlateEvent } from './types';
 
@@ -190,23 +191,37 @@ class UpdatesStore {
     this.dialogOpen = false;
   }
 
-  async apply(): Promise<void> {
-    if (!board.canManage || this.applying || this.checking) return;
+  /** Whether the server asks for the person's password before an update: it does unless this is a
+   * browser session, whose cookie no script can read. A token could have been copied. */
+  get needsPassword(): boolean {
+    return board.token !== null && board.token !== COOKIE_SESSION;
+  }
+
+  /** Start the update. `password` goes out in this one request and is kept nowhere. Returns why
+   * it did not start, or null; with a password the dialog says it, else a toast does. */
+  async apply(password?: string): Promise<string | null> {
+    if (!board.canManage || this.applying || this.checking) return null;
     this.applying = true;
     this.error = null;
     this.baselineCommit = this.status?.current_commit ?? null;
+    const last = this.status?.updater_status ?? null; // the helper's word on the try before this
+    if (this.status) this.status = { ...this.status, updater_status: { state: 'running', stage: 'starting' } };
     try {
       const job = await post<UpdaterJobStatus>('/settings/updates/apply', {
         ref: this.status?.target_ref ?? undefined,
+        ...(password ? { confirm_password: password } : {}),
       });
       if (this.status) {
         this.status = { ...this.status, updater_status: job };
       }
       this.schedulePoll();
+      return null;
     } catch (e) {
       this.applying = false;
+      if (this.status) this.status = { ...this.status, updater_status: last };
       this.error = e instanceof Error ? e.message : String(e);
-      board.fail(this.error);
+      if (!password) board.fail(this.error);
+      return this.error;
     }
   }
 

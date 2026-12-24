@@ -2,7 +2,7 @@
   // Floating translucent confirmation bubble after AI add: shows what was filed, which list
   // Claude routed it to, due/recurrence details, and lets you move it to another list, open it,
   // or undo right from the bubble.
-  import { shortDate } from '../lib/format';
+  import { whenDate } from '../lib/format';
   import { saveControl } from '../lib/control';
   import { board } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
@@ -11,7 +11,7 @@
   const item = $derived(receipt ? board.items[receipt.itemId] ?? null : null);
   const currentListId = $derived(item?.list_id ?? receipt?.listId ?? '');
   const rule = $derived(item?.recurrence_id ? board.recurrences[item.recurrence_id] ?? null : null);
-  const dueLabel = $derived(item?.due_at ? shortDate(item.due_at) : null);
+  const dueLabel = $derived(item?.due_at ? whenDate(item.due_at, new Date(), item.due_date_only) : null);
 
   const choices = $derived(
     board.sections

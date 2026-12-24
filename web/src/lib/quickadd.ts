@@ -21,7 +21,8 @@ export interface QuickAdd {
   tags: string[];
   assignees: string[];
   priority: Priority | null;
-  /** `YYYY-MM-DD` (Slate reads it as 17:00 in the workspace zone) or workspace `YYYY-MM-DDTHH:MM`. */
+  /** Ready to send: `YYYY-MM-DD` when no time was typed, else the instant of that time on the
+   * board's clock (`joinWhen`). */
   due: string | null;
   start: string | null;
   /** The `~list` word as typed (without the ~); the caller resolves it to a list. */
@@ -30,8 +31,8 @@ export interface QuickAdd {
   rrule: string | null;
 }
 
-import { resolvedDateOrder, workspaceDate, workspaceFormatter } from './timezone';
-import { addDays, weekday } from './when';
+import { clockTime, resolvedDateOrder, workspaceDate } from './timezone';
+import { addDays, asStart, joinWhen, weekday } from './when';
 
 const PRIORITIES: Record<string, Priority> = {
   urgent: 'urgent',
@@ -60,12 +61,6 @@ const MONTHS = [
 ];
 /** Words that introduce a date; they are dropped with it. */
 const LEADS = new Set(['due', 'by', 'on']);
-
-const hmFmt = workspaceFormatter('en-GB', {
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-});
 
 /** The workspace calendar date of an instant, as YYYY-MM-DD. */
 export function workspaceDay(at: Date): string {
@@ -128,6 +123,8 @@ function nextWeeks(today: string, target: number): string {
 interface When {
   date?: string;
   time?: string;
+  /** The moment itself, when it was counted from now ("in 2 hours"). */
+  at?: Date;
   /** Only a time was typed; the date was inferred (today if still ahead, else tomorrow). */
   timeOnly?: boolean;
   /** Words consumed. */
@@ -174,7 +171,7 @@ function readTime(w: string[], afterAt: boolean): When | null {
 
 /** Today if `time` is still ahead in workspace time, otherwise tomorrow. */
 function dayFor(time: string, today: string, now: Date): string {
-  return time > hmFmt.format(now) ? today : addDays(today, 1);
+  return time > clockTime(now) ? today : addDays(today, 1);
 }
 
 function hhmm(h: number, m: number): string {
@@ -219,8 +216,8 @@ function readDate(w: string[], today: string, now: Date, loose: boolean): When |
       if (unit === 'year') return { date: addMonths(today, 12 * count), n: 3 };
       if (unit === 'hour' || unit === 'hr' || unit === 'minute' || unit === 'min') {
         const ms = count * (unit.startsWith('h') ? 3_600_000 : 60_000);
-        const at = new Date(now.getTime() + ms);
-        return { date: workspaceDay(at), time: hmFmt.format(at), n: 3 };
+        const at = new Date(Math.floor((now.getTime() + ms) / 60_000) * 60_000);
+        return { date: workspaceDay(at), time: clockTime(at), at, n: 3 };
       }
     }
   }
@@ -278,7 +275,7 @@ function readWhen(w: string[], today: string, now: Date, explicit = false): When
         n += t.n + (at ? 1 : 0);
       }
     }
-    return { date: date.date, time, n };
+    return { date: date.date, time, at: date.at, n };
   }
   // A time alone ("4pm", "at 4", "by noon"): today if still ahead, otherwise tomorrow.
   const at = rest[0] === 'at';
@@ -441,8 +438,7 @@ function readRepeat(w: string[], today: string, allowBareCadence = true): Repeat
 }
 
 function join(when: When): string | null {
-  if (!when.date) return null;
-  return when.time ? `${when.date}T${when.time}` : when.date;
+  return when.at?.toISOString() ?? joinWhen(when.date ?? '', when.time ?? '');
 }
 
 /** A list note's first line as quick-add help: the first non-empty line, markdown marks off. */
@@ -520,7 +516,7 @@ export function parseQuickAdd(
         if (prefixed[1] === 'due') {
           due = when;
           out.due = join(when);
-        } else out.start = join(when);
+        } else out.start = asStart(join(when));
         i += when.n;
         continue;
       }

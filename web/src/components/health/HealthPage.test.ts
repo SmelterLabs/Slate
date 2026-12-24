@@ -8,34 +8,29 @@ vi.mock('../../lib/store.svelte', () => ({
   board: { canManage: true, now: new Date('2026-11-21T14:00:00Z'), onEvent: () => () => {} },
 }));
 
+import payloads from '../../lib/server-payloads.json';
 import HealthPage from './HealthPage.svelte';
 
-it('shows notification counts including zero and omits absent or null counts', async () => {
-  const base = {
-    status: 'ok', at: '2026-11-21T14:00:00Z', uptime_s: 0,
-    checks: [], pollers: [], engines: [], scheduler: { enabled: false },
+// The viewer's own counts come as three checks (tests/test_board_payloads.py keeps them real).
+const mine = payloads['GET /health viewer checks'];
+
+it('shows each of your counts once, among the checks, zero included', async () => {
+  const checks = mine.map((c) => (c.key === 'questions_open_24h' ? { ...c, detail: '5', status: 'warn' } : c));
+  get.mockResolvedValueOnce({
+    status: 'warn', at: '2026-11-21T14:00:00Z', uptime_s: 0,
+    checks, pollers: [], engines: [], scheduler: { enabled: false },
     agents: { tokens: [], recent_errors: [], slow_calls: [] },
     latency: { samples: 0, slowest: [] }, automations: { recent: [] },
     queues: { engine_lag: {} }, db: { items: 0, events: 0 },
-  };
-  get.mockResolvedValueOnce({
-    ...base, pushes_failed_1d: 0, push_registrations_removed_7d: 3, questions_open_over_24h: 5,
-  }).mockResolvedValueOnce({ ...base, pushes_failed_1d: null, questions_open_over_24h: 1 })
-    .mockResolvedValueOnce({
-      ...base, pushes_failed_1d: null, push_registrations_removed_7d: null, questions_open_over_24h: null,
-    });
+  });
   const target = document.createElement('div');
   const app = mount(HealthPage, { target });
   try {
-    await vi.waitFor(() => expect(target.querySelector('[aria-label="Your notifications"]')?.textContent).toContain('0'));
-    const counts = () => [...target.querySelectorAll('[aria-label="Your notifications"] strong')].map((n) => n.textContent);
-    expect(counts()).toEqual(['0', '3', '5']);
-    expect(target.querySelector('[aria-label="Your notifications"]')?.textContent).toContain('Questions open more than 24 hours');
-    const refresh = target.querySelector<HTMLButtonElement>('.work-head button')!;
-    refresh.click();
-    await vi.waitFor(() => expect(counts()).toEqual(['1']));
-    refresh.click();
-    await vi.waitFor(() => expect(target.querySelector('[aria-label="Your notifications"]')).toBeNull());
+    await vi.waitFor(() => expect(target.querySelector('[data-key="push_failed_24h"]')).not.toBeNull());
+    expect(target.querySelector('[data-key="push_failed_24h"] .health-detail')?.textContent).toBe('0');
+    expect(target.querySelector('[data-key="questions_open_24h"] .health-detail')?.textContent).toBe('5');
+    for (const c of mine) expect(target.textContent?.split(c.label)).toHaveLength(2); // once each
+    expect(target.querySelector('[aria-label="Your notifications"]')).toBeNull();
   } finally {
     await unmount(app);
   }

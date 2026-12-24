@@ -65,6 +65,21 @@ def test_create_refuses_a_bad_rrule_in_plain_words(client, alex, todo):
     assert "FREQ" in r.json()["detail"]
 
 
+def test_a_rule_says_whether_its_dates_carry_a_time(client, alex, todo):
+    """Its times alone cannot: midnight and the default due time can both be explicit."""
+
+    def date_only(rrule, dtstart):
+        rule = _create(client, alex, todo, title_template="Standup", rrule=rrule, dtstart=dtstart)
+        assert client.get(f"{API}/recurrences/{rule['id']}", headers=alex).json() == rule
+        return rule["date_only"]
+
+    assert date_only("FREQ=DAILY", "2030-01-02") is True
+    assert date_only("FREQ=DAILY;BYHOUR=0", "2030-01-02") is False
+    assert date_only("FREQ=DAILY;BYHOUR=17", "2030-01-02") is False
+    assert date_only("FREQ=DAILY", "2030-01-02T17:00") is False
+    assert date_only("FREQ=DAILY;BYHOUR=8", "2030-01-02") is False
+
+
 def test_list_and_filter(client, alex, todo):
     a = _create(client, alex, todo, **BULK_TRASH)
     _create(client, alex, todo, title_template="Daily", rrule="FREQ=DAILY")

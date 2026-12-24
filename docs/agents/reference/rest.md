@@ -145,7 +145,7 @@ An account's tokens, newest first, with `last_used_at` (never the secret). Admin
 
 Scope: `read` · MCP: `slate_account usage`
 
-What an account has been doing: events per day by source (`ui`, `api`, `mcp`, `system`), its busiest event types, and each live token's last use and request counts. Request counts and `throttled` are since the server last started. Admin, or yourself.
+What an account has been doing: events per day by source (`ui`, `api`, `mcp`, `system`), its busiest event types, and each live token's last use and request counts. Request counts and `throttled` are since the server last started. Admins, the owning member of a personal agent, or the account itself (a limited token reads only its own).
 
 - Query: `days`
 - Returns: `200` [UsageOut](#usageout)
@@ -663,7 +663,7 @@ Scope: `write`
 
 AI add: parse plain words with the configured AI model (Anthropic Claude or Ollama) into one task — choosing the list (when routing is enabled), title, description, assignees, dates, recurrence, priority, status and tags — and file it once. Falls back to local parsing in the default list if the model is unreachable or times out (`X-Slate-AI-Fallback: 1`). 409 when AI add is off (`GET /me` `ai_add`).
 
-- Body: `AiItemIn`: `list_id`, `text`\*, `defaults`, `route`
+- Body: `AiItemIn`: `list_id`, `text`\*, `defaults`, `route`, `timezone`
 - Returns: `201` [ItemOut](#itemout)
 
 ### `GET /items/{item_id}`
@@ -2703,7 +2703,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### MeOut
 
-`account`: AccountOut, `scopes`: [`read` \| `write` \| `admin`], `token_id`: string, `prefs`: object, `access`: MyAccess?, `ai_add`: boolean, `inbox_list_id`: string?, `email`: boolean, `timezone`: string, `default_due_time`: string, `agent_start_time`: string, `link_schemes`: [string], `session_expires_at`: date-time?, `account_email`: string?, `has_password`: boolean, `allow_member_byo`: boolean
+`account`: AccountOut, `scopes`: [`read` \| `write` \| `admin`], `token_id`: string, `prefs`: object, `access`: MyAccess?, `ai_add`: boolean, `inbox_list_id`: string?, `email`: boolean, `timezone`: string, `workspace_timezone`: string, `default_due_time`: string, `agent_start_time`: string, `link_schemes`: [string], `session_expires_at`: date-time?, `account_email`: string?, `has_password`: boolean, `allow_member_byo`: boolean
 
 ### AccountOut
 
@@ -2919,7 +2919,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### AgentOut
 
-`account`: AssigneeOut, `last_seen_at`: date-time?, `last_seen_via`: string?, `online`: boolean, `live_streams`: integer, `working`: [WorkOut], `open_assigned`: integer, `events_24h`: integer, `last_event_at`: date-time?, `throttled`: integer, `wake`: `push` \| `pull` \| `manual`
+`account`: RosterAccountOut, `last_seen_at`: date-time?, `last_seen_via`: string?, `online`: boolean, `live_streams`: integer, `working`: [WorkOut], `open_assigned`: integer, `events_24h`: integer, `last_event_at`: date-time?, `throttled`: integer, `wake`: `push` \| `pull` \| `manual`
 
 ### CheckinOut
 
@@ -3019,7 +3019,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### DocOut
 
-`id`: string, `kind`: `page` \| `file` \| `folder`, `file`: DocRevisionOut?, `pinned`: PinnedOut?, `pinned_to_top`: PinnedTopOut?, `title`: string, `icon`: string?, `parent_id`: string?, `section_id`: string?, `list_id`: string?, `position`: integer, `revision`: integer, `version_no`: integer, `created_by`: string?, `created_at`: date-time, `updated_by`: string?, `updated_at`: date-time, `archived_at`: date-time?, `comment_count`: integer, `open_threads`: integer, `tags`: [string], `snippet`: string?, `body_md`: string, `path`: [DocRef], `children`: [DocSummaryOut], `outline`: [HeadingOut], `facts`: [FactOut], `tasks`: [ItemOut], `missing_tasks`: [string], `docs`: [DocRef], `backlinks`: [DocRef], `files`: [DocFileOut], `revisions`: [DocRevisionOut], `words`: integer
+`id`: string, `kind`: `page` \| `file` \| `folder`, `file`: DocRevisionOut?, `pinned`: PinnedOut?, `pinned_to_top`: PinnedTopOut?, `title`: string, `icon`: string?, `parent_id`: string?, `section_id`: string?, `list_id`: string?, `position`: integer, `revision`: integer, `version_no`: integer, `created_by`: string?, `created_at`: date-time, `updated_by`: string?, `updated_at`: date-time, `archived_at`: date-time?, `comment_count`: integer, `open_threads`: integer, `tags`: [string], `snippet`: string?, `body_md`: string, `path`: [DocRef], `children`: [DocSummaryOut], `outline`: [HeadingOut], `facts`: [FactOut], `tasks`: [ItemOut], `missing_tasks`: [string], `docs`: [DocRef], `backlinks`: [DocRef], `files`: [DocFileOut], `revisions`: [DocRevisionOut], `words`: integer, `agent_turns`: [AgentTurnOut]
 
 ### DeletedOut
 
@@ -3151,7 +3151,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### RecurrenceOut
 
-`id`: string, `list_id`: string, `title_template`: string, `body_template_md`: string?, `priority`: `urgent` \| `high` \| `normal` \| `low`?, `tags`: [string], `assignee_ids`: [string], `rrule`: string, `description`: string, `dtstart`: date-time, `timezone`: string, `lead_days`: integer, `missed_policy`: `spawn_always` \| `roll_forward` \| `skip_if_open`, `next_run_at`: date-time?, `created_by`: string?, `paused_at`: date-time?, `ended_at`: date-time?, `trigger`: `schedule` \| `on_done`, `skip_weekends`: boolean, `reopen`: boolean, `copy_checklists`: boolean, `can_edit`: boolean, `next_occurrences`: [OccurrenceOut]
+`id`: string, `list_id`: string, `title_template`: string, `body_template_md`: string?, `priority`: `urgent` \| `high` \| `normal` \| `low`?, `tags`: [string], `assignee_ids`: [string], `rrule`: string, `description`: string, `dtstart`: date-time, `timezone`: string, `lead_days`: integer, `missed_policy`: `spawn_always` \| `roll_forward` \| `skip_if_open`, `date_only`: boolean, `next_run_at`: date-time?, `created_by`: string?, `paused_at`: date-time?, `ended_at`: date-time?, `trigger`: `schedule` \| `on_done`, `skip_weekends`: boolean, `reopen`: boolean, `copy_checklists`: boolean, `can_edit`: boolean, `next_occurrences`: [OccurrenceOut]
 
 ### PreviewOut
 

@@ -2094,15 +2094,17 @@ def _escalation_source(session: Session, after: Any) -> Event | None:
     )
 
 
-def _scrub_mention_excerpt(type_: str, after: Any, handles: frozenset[str]) -> Any:
+def _scrub_mention(type_: str, after: Any, handles: frozenset[str]) -> Any:
     """Drop hidden workspace-agent entries from the per-handle `excerpts` / `anchors` maps of
     `doc.mentioned` / `doc.mentioned_agent` events, and replace the top-level `excerpt` when it
-    carried a hidden handle so a guest never sees a workspace agent."""
-    if (
-        type_ not in ("doc.mentioned", "doc.mentioned_agent")
-        or not handles
-        or not isinstance(after, dict)
-    ):
+    carried a hidden handle so a guest never sees a workspace agent. `capability_mismatches` is
+    there only when an agent could not be reached, so an emptied one goes too: it would say one
+    was named."""
+    if not handles or not isinstance(after, dict):
+        return after
+    if type_.endswith(".mentioned_agent") and after.get("capability_mismatches") == []:
+        after = {k: v for k, v in after.items() if k != "capability_mismatches"}
+    if type_ not in ("doc.mentioned", "doc.mentioned_agent"):
         return after
     low_handles = {h.lower() for h in handles}
     out = dict(after)
@@ -2220,7 +2222,7 @@ def event_snapshots(session: Session | None, ev: Event) -> tuple[Any, Any]:
             and before.get("by") in hidden_agents(session)[0]
         ):
             before = None
-        return scrub(session, before), _scrub_mention_excerpt(
+        return scrub(session, before), _scrub_mention(
             ev.type, scrub(session, ev.after_json), hidden_agents(session)[1]
         )
     reader = current(session)
@@ -2543,7 +2545,7 @@ class EventGate:
             **{k: _scrubbed(payload[k], ids, handles) for k in ("before", "after") if k in payload},
         }
         if "after" in out:
-            out["after"] = _scrub_mention_excerpt(type_, out["after"], handles)
+            out["after"] = _scrub_mention(type_, out["after"], handles)
         if by_agent:
             out = {**out, "actor_id": None, "session_ref": None}
         if type_ == "item.assigned" and out.get("before") == out.get("after"):

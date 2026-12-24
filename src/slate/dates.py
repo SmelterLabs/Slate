@@ -97,9 +97,10 @@ def reset_workspace_defaults() -> None:
     AGENT_RUN_AT = DEFAULT_AGENT_RUN_AT
 
 
-def parse_when(value: str | datetime | None) -> datetime | None:
+def parse_when(value: str | datetime | None, tz: ZoneInfo | None = None) -> datetime | None:
     """ISO 8601 or date-only string -> aware UTC datetime. None passes through. Anything else,
-    or a date outside MIN_YEAR-MAX_YEAR, is `Invalid`."""
+    or a date outside MIN_YEAR-MAX_YEAR, is `Invalid`. A time with no zone is in `tz` (default:
+    workspace); a date-only one is always on the workspace's calendar."""
     if value is None:
         return None
     if isinstance(value, datetime):
@@ -108,7 +109,7 @@ def parse_when(value: str | datetime | None) -> datetime | None:
         text = value.strip()
         try:
             if _DATE_ONLY.match(text):
-                dt = datetime.combine(date.fromisoformat(text), DATE_ONLY_AT)
+                dt = datetime.combine(date.fromisoformat(text), DATE_ONLY_AT, tzinfo=LOCAL)
             else:
                 dt = datetime.fromisoformat(text)
         except ValueError:
@@ -116,7 +117,7 @@ def parse_when(value: str | datetime | None) -> datetime | None:
     else:
         raise _not_a_date(value)
     if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=LOCAL)
+        dt = dt.replace(tzinfo=tz or LOCAL)
     try:
         out = dt.astimezone(UTC)
     except OverflowError:
@@ -164,13 +165,33 @@ def local_today(now: datetime | None = None, tz: ZoneInfo | None = None) -> date
     return (now or datetime.now(UTC)).astimezone(tz or LOCAL).date()
 
 
+def day_bounds(day: date, tz: ZoneInfo | None = None) -> tuple[datetime, datetime]:
+    """[start, end) of a calendar day in `tz` (default: workspace), in UTC."""
+    zone = tz or LOCAL
+    start = datetime.combine(day, time(0), tzinfo=zone)
+    end = datetime.combine(day + timedelta(days=1), time(0), tzinfo=zone)
+    return start.astimezone(UTC), end.astimezone(UTC)
+
+
 def local_day_bounds(now: datetime, tz: ZoneInfo | None = None) -> tuple[datetime, datetime]:
     """[start, end) of the calendar day containing `now` in `tz` (default: workspace), in UTC."""
-    zone = tz or LOCAL
-    local = now.astimezone(zone).date()
-    start = datetime.combine(local, time(0), tzinfo=zone)
-    end = datetime.combine(local + timedelta(days=1), time(0), tzinfo=zone)
-    return start.astimezone(UTC), end.astimezone(UTC)
+    return day_bounds(local_today(now, tz), tz)
+
+
+def date_only_at(day: date) -> datetime:
+    """The instant a date with no time is stored at: the workspace's default due time that day."""
+    return datetime.combine(day, DATE_ONLY_AT, tzinfo=LOCAL).astimezone(UTC)
+
+
+def day_named(at: datetime, date_only: bool | None, tz: ZoneInfo) -> date:
+    """The calendar day a stored date names to someone in `tz`. One with no time is a day on the
+    workspace's calendar, the same for everyone; a time falls on the day it is in `tz`.
+    `date_only` None (a start date, which has no flag): the default due time, to the second,
+    reads as no time."""
+    local = at.astimezone(LOCAL)
+    if date_only is None:
+        date_only = local.time() == DATE_ONLY_AT
+    return local.date() if date_only else at.astimezone(tz).date()
 
 
 def is_date_only_input(value: object) -> bool:

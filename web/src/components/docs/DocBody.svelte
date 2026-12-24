@@ -532,8 +532,7 @@
   let picking = $state<'task' | 'page' | null>(null);
 
   const taskOptions = $derived.by((): PickerOption[] =>
-    Object.values(board.items)
-      .filter((i) => !i.archived_at)
+    board.liveItems
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
       .map((i) => ({ id: i.id, label: i.title, hint: board.lists[i.list_id]?.name ?? '', icon: i.status?.kind === 'done' ? '✓' : '◯' })),
   );

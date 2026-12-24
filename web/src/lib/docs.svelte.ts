@@ -7,7 +7,7 @@ import { authHeaders } from './api';
 // Pure helpers are in docs.ts.
 
 import { api, ApiError, get, patch, post } from './api';
-import { DOC_TURN_EVENTS, applyTurnEvent, dismissTurn as dropTurn, type AgentTurn } from './chat';
+import { DOC_TURN_EVENTS, TurnLog, applyTurnEvent, dismissTurn as dropTurn, withOpenTurns, type AgentTurn, type TurnChange } from './chat';
 import type { Anchor, Doc, DocComment, DocDiff, DocEvent, DocFile, DocRevision, DocSummary, DocTemplate, DocVersion, Drawer, Place, RevisionCompare, SectionDocuments } from './docs';
 import { PAGE_DRAFT_PREFIX } from './drafts';
 import { withStorage } from './storage';
@@ -60,7 +60,7 @@ class Docs {
   focusComment = $state<string | null>(null);
   /** Per-doc agent turns ("My Agent is working…", unable, expired, unsupported). */
   turns = $state<Record<string, AgentTurn[]>>({});
-  #turnSeq = 0;
+  #turnLog = new TurnLog();
   #activityTimer: ReturnType<typeof setTimeout> | undefined;
   #saved: Text | null = null;
   #saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -232,10 +232,11 @@ class Docs {
     this.draft = null;
     this.#saved = null;
     try {
-      const seq = this.#turnSeq;
-      const d = await get<Doc>(`/docs/${encodeURIComponent(id)}`);
+      const [d, meanwhile] = await this.#turnLog.during(get<Doc>(`/docs/${encodeURIComponent(id)}`));
       if (generation !== this.#openGeneration) return;
-      this.#show(d, true, seq === this.#turnSeq);
+      this.#show(d, true);
+      this.turns[d.id] = withOpenTurns(this.turns[d.id], d.agent_turns);
+      for (const change of meanwhile) this.#setTurns(change);
       this.saveFailed = false;
       this.#recover(d);
       void this.loadActivity(id);
@@ -280,12 +281,9 @@ class Docs {
   }
 
   /** Show `d` as the open page; the draft follows unless it holds unsaved edits. */
-  #show(d: Doc, replace = false, seedTurns = false) {
+  #show(d: Doc, replace = false) {
     const keep = !replace && this.current?.id === d.id && this.dirty;
     this.current = d;
-    if (seedTurns && d.agent_turns) {
-      this.turns[d.id] = d.agent_turns;
-    }
     if (!keep) {
       this.#saved = textOf(d);
       this.draft = textOf(d);
@@ -769,12 +767,18 @@ class Docs {
 
   /** Apply one `doc.mentioned_agent` / `doc.agent_turn` event into `turns[docId]`. */
   applyTurn(ev: SlateEvent) {
-    const after = (ev.after ?? {}) as { doc_id?: string };
-    const docId = after.doc_id ?? ev.subject_id;
-    if (!docId) return;
-    this.#turnSeq++;
-    const next = applyTurnEvent(this.turns[docId] ?? [], ev);
-    if (next !== this.turns[docId]) this.turns[docId] = next;
+    const place = ((ev.after ?? {}) as { doc_id?: string }).doc_id ?? ev.subject_id;
+    if (place) this.#change({ place, apply: (turns) => applyTurnEvent(turns, ev) });
+  }
+
+  #change(change: TurnChange) {
+    this.#turnLog.add(change);
+    this.#setTurns(change);
+  }
+
+  #setTurns({ place, apply }: TurnChange) {
+    const next = apply(this.turns[place] ?? []);
+    if (next !== this.turns[place]) this.turns[place] = next;
   }
 
   /** Clear an agent's expired doc turn (`POST /work/doc/clear`). */
@@ -788,30 +792,22 @@ class Docs {
     }
   }
 
-  /** Dismiss a local `unable` or `unsupported` doc turn notice. */
-  dismissTurn(docId: string, threadId: string | null, agentId: string) {
-    const cur = this.turns[docId];
-    if (!cur?.length) return;
-    const next = dropTurn(cur, agentId, threadId);
-    if (next !== cur) this.turns[docId] = next;
+  /** Clear a line that says an agent cannot answer, here only (`dismissTurn` in chat.ts). */
+  dismissTurn(docId: string, line: AgentTurn) {
+    this.#change({ place: docId, apply: (turns) => dropTurn(turns, line) });
   }
 
   /** Retry an agent's failed or expired doc turn by clearing if expired and re-asking in the thread. */
-  async retryTurn(
-    docId: string,
-    threadId: string | null,
-    agent: { id: string; handle: string },
-    expired: boolean,
-  ): Promise<boolean> {
-    if (expired) {
-      const ok = await this.clearTurn(docId, threadId, agent.id);
+  async retryTurn(docId: string, line: AgentTurn, handle: string): Promise<boolean> {
+    if (line.state === 'expired') {
+      const ok = await this.clearTurn(docId, line.thread_id, line.agent_id);
       if (!ok) return false;
     } else {
-      this.dismissTurn(docId, threadId, agent.id);
+      this.dismissTurn(docId, line);
     }
-    const c = await this.comment(docId, `@${agent.handle} Please try again.`, {
-      parent_id: threadId ?? undefined,
-      assignee: agent.handle,
+    const c = await this.comment(docId, `@${handle} Please try again.`, {
+      parent_id: line.thread_id ?? undefined,
+      assignee: handle,
     });
     return !!c;
   }

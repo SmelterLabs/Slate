@@ -7,6 +7,7 @@ import { cursorOf } from '../cursor';
 import { agents } from '../agents.svelte';
 import { applyEvent } from '../reducer';
 import type { CommentDot } from '../commentdots';
+import { setWorkspaceTimezone, workspaceTimezone } from '../timezone';
 import type {
   Account,
   Favorite,
@@ -24,7 +25,6 @@ import { BoardViews } from './views.svelte';
 const REFETCH_RETRY_MS = 2000;
 
 export class BoardLoad extends BoardViews {
-  /** `later` on every held item was computed with the old lead_days: fetch them again. */
   override async setPrefs(changes: Partial<Record<keyof Prefs, unknown>>) {
     const token = this.token;
     const saved = await super.setPrefs(changes);
@@ -32,6 +32,18 @@ export class BoardLoad extends BoardViews {
     return saved;
   }
 
+  /** Read and show times in the person's own zone, or with none (null) in the workspace's. */
+  useTimezone(own: string | null) {
+    if (!this.me) return;
+    const before = workspaceTimezone();
+    this.me.account.timezone = own;
+    this.me.timezone = own ?? this.me.workspace_timezone ?? this.me.timezone;
+    setWorkspaceTimezone(this.me.timezone);
+    if (workspaceTimezone() !== before) this.refreshLater();
+  }
+
+  /** `later` on every held item came from the server for the old lead_days or the old zone's day:
+   * fetch them again. */
   protected refreshLater() {
     void this.refetchItems(Object.keys(this.items));
   }
@@ -346,7 +358,8 @@ export class BoardLoad extends BoardViews {
 
   async loadRules() {
     try {
-      const rules = await get<Recurrence[]>('/recurrences');
+      // Ended rules too: the Repeating page lists them, and their cards no longer say they repeat.
+      const rules = await get<Recurrence[]>('/recurrences?include_ended=true');
       this.recurrences = Object.fromEntries(rules.map((r) => [r.id, r]));
     } catch (e) {
       this.loadFailed('load repeat rules', e);

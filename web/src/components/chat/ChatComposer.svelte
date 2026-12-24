@@ -99,7 +99,7 @@
     const list = channel.startsWith('list:') ? board.lists[channel.slice(5)] : undefined;
     const sectionId = list?.section_id ?? (channel.startsWith('section:') ? channel.slice(8) : null);
     return hashPicks(taskRef.query, {
-      tasks: board.plainItems,
+      tasks: board.liveItems,
       docs: docs.list,
       lists: Object.values(board.lists),
       here: { listId: list?.id ?? null, sectionId },

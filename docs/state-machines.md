@@ -111,7 +111,7 @@ A `working` badge with no lease and no report for 30 minutes is cleared by the s
 ## Chat and doc turns (an agent mentioned in a channel or on a page)
 
 Declared: `turns.STATES`. Read: `turns.state(row, now)` for both tables (`chat_wakes`,
-`doc_wakes`). Shown: `agent_turns[].state` on a channel, which the chat's agent line follows
+`doc_wakes`). Shown: `agent_turns[].state` on a channel and on a page, which the agent line there follows
 (`web/src/lib/chat.ts` keeps it current from the turn events).
 
 | State | Means | Leaves by |

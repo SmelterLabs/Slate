@@ -52,20 +52,7 @@ describe('myWork', () => {
     expect(w.waitingOnMe.map((i) => i.id)).toEqual(['g']);
     expect(w.openCount).toBe(3);
   });
-  it('reference list cards are not my work', () => {
-    const items = [
-      item({ id: 'a', list_id: 'L2', assignees: [ME], status: OPEN, due_at: '2026-10-22T22:00:00Z' }),
-      item({ id: 'g', list_id: 'L2', assignees: [OTHER], status: OPEN, waiting_on_account_id: 'me' }),
-      item({ id: 'n', assignees: [ME], status: OPEN }),
-    ];
-    const w = myWork(items, 'me', NOW, new Set(['L2']));
-    expect(w.buckets.today).toEqual([]);
-    expect(w.waitingOnMe).toEqual([]);
-    expect(w.buckets.none.map((i) => i.id)).toEqual(['n']);
-    expect(w.openCount).toBe(1);
-  });
-
-  it('excludes later, parked, and reference-list cards from My Work and never marks parked cards overdue', () => {
+  it('excludes later and parked cards from My Work and never marks parked cards overdue', () => {
     const parked = item({
       id: 'p',
       assignees: [ME],
@@ -75,11 +62,10 @@ describe('myWork', () => {
       parked_note: 'Vendor reply',
     });
     const later = item({ id: 'l', assignees: [ME], status: OPEN, due_at: '2026-12-01T22:00:00Z', later: true });
-    const refCard = item({ id: 'r', list_id: 'L_REF', assignees: [ME], status: OPEN, due_at: '2026-10-22T22:00:00Z' });
     const normal = item({ id: 'n', assignees: [ME], status: OPEN, due_at: '2026-10-22T22:00:00Z' });
 
     expect(isOverdue(parked, NOW)).toBe(false);
-    const w = myWork([parked, later, refCard, normal], 'me', NOW, new Set(['L_REF']));
+    const w = myWork([parked, later, normal], 'me', NOW);
     expect(w.buckets.today.map((i) => i.id)).toEqual(['n']);
     expect(w.buckets.overdue).toEqual([]);
     expect(w.buckets.later).toEqual([]);

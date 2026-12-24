@@ -8,12 +8,13 @@
 import { addDays, longDay, weekday } from './when';
 import { workspaceDay } from './quickadd';
 import { priorityLong } from './priority';
-import { defaultDueTime, parseHHMM, workspaceFormatter, workspaceTimezone } from './timezone';
+import { bareInstant, clockTime, parseHHMM, whenDay, workspaceInstant, workspaceTimezone } from './timezone';
 import type {
   Account,
   Item,
   List,
   Priority,
+  Recurrence,
   Section,
   Status,
   StatusKind,
@@ -119,6 +120,8 @@ export interface Ctx {
   sections: Section[];
   accounts: Record<string, Account>;
   me: Account | null;
+  /** The repeating rules the board knows, ended ones included: what `repeats` reads. */
+  recurrences?: Record<string, Pick<Recurrence, 'ended_at'>>;
   /** Free-text search from the toolbar: not part of the saved view. */
   q?: string;
   alsoShow?: AlsoShowSetting;
@@ -321,48 +324,11 @@ export function dayOf(iso: string): string {
   return d;
 }
 
-const partsFmt = workspaceFormatter('en-US', {
-  hourCycle: 'h23',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-});
-
-function wallClock(at: Date): { ymd: string; h: number; m: number; s: number } {
-  const p = Object.fromEntries(partsFmt.formatToParts(at).map((x) => [x.type, x.value]));
-  return {
-    ymd: `${p.year}-${p.month}-${p.day}`,
-    h: Number(p.hour) % 24,
-    m: Number(p.minute),
-    s: Number(p.second),
-  };
-}
-
-/** The instant of a workspace wall-clock time. DST-safe: the offset is read at the result. */
-export function workspaceInstant(ymd: string, h?: number, m?: number): Date {
-  const [defH, defM] = parseHHMM(defaultDueTime());
-  const hour = h ?? defH;
-  const minute = m ?? defM;
-  const [y, mo, d] = ymd.split('-').map(Number);
-  const asUtc = Date.UTC(y, mo - 1, d, hour, minute);
-  let guess = asUtc;
-  for (let i = 0; i < 2; i++) {
-    const w = wallClock(new Date(guess));
-    const [wy, wmo, wd] = w.ymd.split('-').map(Number);
-    const shown = Date.UTC(wy, wmo - 1, wd, w.h, w.m);
-    guess += asUtc - shown;
-  }
-  return new Date(guess);
-}
-
-/** Move an instant to another workspace day, keeping its workspace time of day. */
+/** Move a due date to another day: with `keepTimeOf`, at that instant's time of day on the board's
+ * clock; without, as a date with no time (the instant the server stores for it). */
 export function onDay(ymd: string, keepTimeOf: string | null): string {
-  if (!keepTimeOf) return workspaceInstant(ymd).toISOString();
-  const w = wallClock(new Date(keepTimeOf));
-  return workspaceInstant(ymd, w.h, w.m).toISOString();
+  if (!keepTimeOf) return bareInstant(ymd).toISOString();
+  return workspaceInstant(ymd, ...parseHHMM(clockTime(new Date(keepTimeOf)))).toISOString();
 }
 
 /** "Sat Oct 24" (or the browser locale's equivalent) for a YYYY-MM-DD. */
@@ -407,17 +373,25 @@ export function alsoShowMatches(item: Item, everyone: boolean, me: Account | nul
 const asArray = (v: unknown): unknown[] => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]);
 const asBool = (v: unknown): boolean => v === true || v === 'true';
 
-function dateRule(iso: string | null, cmp: string, value: unknown, item: Item, ctx: Ctx, today: string): boolean {
+function dateRule(
+  iso: string | null,
+  dateOnly: boolean | undefined,
+  cmp: string,
+  value: unknown,
+  item: Item,
+  ctx: Ctx,
+  today: string,
+): boolean {
   if (cmp === 'empty') return !iso;
   if (cmp === 'not_empty') return !!iso;
   if (!iso) return false;
-  const day = dayOf(iso);
+  const day = whenDay(iso, dateOnly);
   const v = asArray(value).map(String);
   switch (cmp) {
     case 'overdue':
       return (
         !isClosed(item) &&
-        (item.due_date_only && iso === item.due_at ? day < today : Date.parse(iso) < ctx.now.getTime())
+        (dateOnly ? day < today : Date.parse(iso) < ctx.now.getTime())
       );
     case 'today':
       return day === today;
@@ -477,6 +451,12 @@ export function isActiveRule(rule: FilterRule): boolean {
     : values.some(filled);
 }
 
+/** Does this card still repeat? Not once its rule has ended; a rule not loaded yet still runs as
+ * far as the board knows. The badge and the Recurring filter both ask this. */
+export function repeats(item: Pick<Item, 'recurrence_id'>, rules: Ctx['recurrences'] = {}): boolean {
+  return !!item.recurrence_id && !rules[item.recurrence_id]?.ended_at;
+}
+
 export function matchRule(item: Item, rule: FilterRule, ctx: Ctx, today: string): boolean {
   if (!isActiveRule(rule)) return true;
   const v = asArray(rule.value);
@@ -510,9 +490,9 @@ export function matchRule(item: Item, rule: FilterRule, ctx: Ctx, today: string)
       return rule.cmp === 'is_not' ? !hit : hit;
     }
     case 'due':
-      return dateRule(item.due_at, rule.cmp, rule.value, item, ctx, today);
+      return dateRule(item.due_at, !!item.due_date_only, rule.cmp, rule.value, item, ctx, today);
     case 'start':
-      return dateRule(item.start_at, rule.cmp, rule.value, item, ctx, today);
+      return dateRule(item.start_at, undefined, rule.cmp, rule.value, item, ctx, today);
     case 'list': {
       const hit = strs.includes(item.list_id);
       return rule.cmp === 'is_not' ? !hit : hit;
@@ -526,7 +506,7 @@ export function matchRule(item: Item, rule: FilterRule, ctx: Ctx, today: string)
       return !q || item.title.toLowerCase().includes(q) || item.body_md.toLowerCase().includes(q);
     }
     case 'recurring':
-      return !!item.recurrence_id === asBool(rule.value);
+      return repeats(item, ctx.recurrences) === asBool(rule.value);
     case 'has_subtasks':
       return item.subtask_count > 0 === asBool(rule.value);
     case 'waiting_on': {
@@ -692,7 +672,7 @@ function windowEnd(today: string, window: number): string {
 export function dueBucket(item: Item, today: string, window: number): string {
   if (isClosed(item)) return 'done';
   if (!item.due_at) return 'none';
-  const day = dayOf(item.due_at);
+  const day = whenDay(item.due_at, !!item.due_date_only);
   if (day < today) return 'overdue';
   if (day === today) return 'today';
   if (day > windowEnd(today, window)) return 'future';
@@ -969,7 +949,7 @@ export function daysLate(item: Item, now: Date): number {
   if (!item.due_at || isClosed(item) || item.parked_until) return 0;
   const due = new Date(item.due_at);
   if (due >= now) return 0;
-  const a = new Date(`${workspaceDay(due)}T12:00:00Z`).getTime();
+  const a = new Date(`${whenDay(item.due_at, !!item.due_date_only)}T12:00:00Z`).getTime();
   const b = new Date(`${workspaceDay(now)}T12:00:00Z`).getTime();
   return Math.round((b - a) / 86_400_000);
 }

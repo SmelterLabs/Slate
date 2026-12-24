@@ -96,6 +96,7 @@ describe('QuickAddBar list note help and AI routing', () => {
       text: 'Every Tuesday remind me to take medication',
       defaults: {},
       route: true,
+      timezone: 'America/Chicago',
     });
 
     await unmount(app);

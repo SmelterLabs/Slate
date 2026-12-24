@@ -264,7 +264,10 @@ EVENT_DOCS: dict[str, str] = {
     "`push`, and they may post in the channel) in a chat message: `after.for` = their account "
     "ids (a `work` hint with `channel`, `thread_id`, `message_id` on each one's stream; a "
     "runner takes it with `POST /work/next {channel, thread_id}`), `after.queued` = agents "
-    "whose turn there is already open (the mention joins it, no second run). An agent's "
+    "whose turn there is already open (the mention joins it, no second run). "
+    "`after.capability_mismatches`, only when an agent's paired runner cannot take it: one "
+    "entry per agent (`account_id`, `reason` no_healthy_connection, missing_capability or "
+    "list_not_connected, `detail`); it was not started. An agent's "
     "mention of an agent never wakes it.",
     "message.agent_turn": "An agent's chat turn (`after.agent`): `state` started (taken with "
     "/work/next), done (`reply_id` = its message, or none), released (given up, nothing "
@@ -278,7 +281,8 @@ EVENT_DOCS: dict[str, str] = {
     "doc): `after.for` = their account ids (a `work` hint with `doc_id`, `thread_id`, "
     "`comment_id` on each one's stream; a runner takes it with `POST /work/next {doc_id, "
     "thread_id}`), `after.queued` = agents whose turn there is already open (the mention "
-    "joins it). `thread_id` is null for a mention in the page body. An agent's mention of an "
+    "joins it), `after.capability_mismatches` as for chat. `thread_id` is null for a mention "
+    "in the page body. An agent's mention of an "
     "agent never wakes it. `doc.mentioned` is still recorded for the inbox and check-in.",
     "doc.agent_turn": "An agent's doc turn (`after.agent`, subject = the doc): `state` started "
     "(taken with /work/next), done (`reply_id` = its comment, or none), released (given up, "

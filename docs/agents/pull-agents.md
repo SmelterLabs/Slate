@@ -43,15 +43,16 @@ Paste the agent's answer back as a comment on the task. A closing `SLATE:` line 
 | Last line | From an agent account | From a person |
 |---|---|---|
 | `SLATE: done: Sent the invoice.` | The agent's `done` report: clears its badge, completes the task if the agent is assigned to it (a workspace may hold it open for a person's OK instead) | Completes the task |
-| `SLATE: review: Check the draft linked above.` | Sets the agent's review badge; the text says what to check. A bare `SLATE: review` keeps the card in review and asks for clarification | Nothing more |
+| `SLATE: review: Check the draft linked above.` | Sets the agent's review badge; the text says what to check. One with no text (`SLATE: review` or `SLATE: review:`) keeps the card in review and asks for clarification | Nothing more |
 | `SLATE: later` | Clears the agent's badge; the task stays open and assigned, and its due time (which must still be to come) runs the agent again | Nothing more |
 | `SLATE: answered` | Clears the agent's own badge; nothing else changes | Nothing more |
 | `SLATE: ask alex: Start the import now? [Yes \| No \| Not yet]` | The comment carries the agent's questions for Alex. The task waits on Alex, and options are buttons when there is one question | Nothing more |
 
 Use the last non-empty line. It can be wrapped in backticks or bold. For `done`, `review`,
 `later` and `answered`, the text after the second colon supplies the standing line. If that
-text is absent on `done`, `later` or `answered`, Slate derives a line from the comment; a bare
-`review` stays in `review` and requests a one-line summary of what to check. Review is for inspecting finished work. When a person must answer or
+text is absent on `done`, `later` or `answered`, Slate derives a line from the comment; a
+`review` with none stays in `review` and requests a one-line summary of what to check (a connector
+that runs the agent for you records it as `done` instead: [runner.md](runner.md)). Review is for inspecting finished work. When a person must answer or
 decide anything, even after the work is finished, put one trailing ask line per question, up
 to four, all for the same person. Each question stands on its own and is up to 200 characters.
 Blank lines between ask lines are allowed. The run stops at another handle or other text.

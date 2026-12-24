@@ -64,6 +64,7 @@ from slate.models import (
     ItemAssignee,
     List,
     Role,
+    Section,
     Watcher,
     WorkLease,
     utcnow,
@@ -71,7 +72,7 @@ from slate.models import (
 from slate.service import attention
 from slate.service.core import Actor, apply_change, event_payload
 from slate.service.errors import Invalid
-from slate.service.lists import WORK_LIST
+from slate.service.lists import LIVE_WORK_LIST
 
 WINDOW = timedelta(days=30)
 MAX_ENTRIES = 500
@@ -139,11 +140,12 @@ class Follows:
 
 
 def follows(session: Session, account_id: str) -> Follows:
-    can_alert_due = WORK_LIST & Item.parked_until.is_(None)
+    can_alert_due = LIVE_WORK_LIST & Item.parked_until.is_(None)
     assignments = session.execute(
         select(ItemAssignee.item_id, can_alert_due)
         .join(Item, Item.id == ItemAssignee.item_id)
         .join(List, List.id == Item.list_id)
+        .join(Section, Section.id == List.section_id)
         .where(ItemAssignee.account_id == account_id)
     ).all()
     assigned = frozenset(item_id for item_id, _ in assignments)
@@ -160,6 +162,7 @@ def follows(session: Session, account_id: str) -> Follows:
         select(Event.item_id)
         .join(Item, Item.id == Event.item_id)
         .join(List, List.id == Item.list_id)
+        .join(Section, Section.id == List.section_id)
         .where(
             Event.type.in_(DUE_TYPES),
             Event.at >= utcnow() - WINDOW,

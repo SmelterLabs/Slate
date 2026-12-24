@@ -2,14 +2,13 @@
 // a tag pill, and whether a column is folded. Pure.
 
 import { workspaceDay } from './quickadd';
-import { defaultDueTime, workspaceFormatter } from './timezone';
+import { shownWhen, workspaceFormatter } from './timezone';
 import type { Tag } from './types';
 import { addDays } from './when';
 
 export type DueTone = 'overdue' | 'today' | 'soon' | 'later' | 'done';
 
 const time = workspaceFormatter(undefined, { hour: 'numeric', minute: '2-digit' });
-const hm24 = workspaceFormatter('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 const weekdayFmt = workspaceFormatter(undefined, { weekday: 'short' });
 const monthDay = workspaceFormatter(undefined, { month: 'short', day: 'numeric' });
 const monthDayYear = workspaceFormatter(undefined, {
@@ -18,10 +17,8 @@ const monthDayYear = workspaceFormatter(undefined, {
   year: 'numeric',
 });
 
-/** "4:00 pm" / "16:00", or '' for 17:00 when date-only status is unknown (Slate's stand-in for "no time"). */
-function clock(d: Date, dateOnly?: boolean): string {
-  if (dateOnly === true) return '';
-  if (dateOnly !== false && hm24.format(d) === defaultDueTime()) return '';
+/** "4:00 pm" / "16:00". */
+function clock(d: Date): string {
   return time.format(d).replace(' AM', ' am').replace(' PM', ' pm');
 }
 
@@ -36,10 +33,10 @@ export function cardDue(
   closed = false,
   dateOnly?: boolean,
 ): { text: string; tone: DueTone } {
-  const d = new Date(iso);
+  const { at: d, bare } = shownWhen(iso, dateOnly);
   const day = workspaceDay(d);
   const today = workspaceDay(now);
-  const t = clock(d, dateOnly);
+  const t = bare ? '' : clock(d);
   const withTime = (s: string) => (t ? `${s}, ${t}` : s);
   const tone = (open: DueTone): DueTone => (closed ? 'done' : open);
   if (day === today) {

@@ -13,6 +13,8 @@ import {
   supportedTimezones,
   uses24Hour,
   workspaceFormatter,
+  bareInstant,
+  workspaceInstant,
   workspaceTimezone,
 } from './timezone';
 import { workspaceDay, parseQuickAdd } from './quickadd';
@@ -21,7 +23,7 @@ import { chatDay } from './chat';
 import { filterTimeSlots, splitWhen, timeLabel, timePresets } from './when';
 import { cardDue } from './cards';
 import { stamp } from './activity';
-import { workspaceInstant, dayOf } from './views';
+import { dayOf } from './views';
 import { dueRunAt } from './pickup';
 
 const boundary = new Date('2030-01-01T23:30:00Z');
@@ -52,8 +54,8 @@ describe('workspace timezone', () => {
     expect(dayOf(boundary.toISOString())).toBe('2030-01-02');
     expect(workspaceInstant('2030-01-02', 9).toISOString()).toBe('2030-01-02T00:00:00.000Z');
     expect(dateInput(boundary.toISOString())).toBe('2030-01-02');
-    expect(parseQuickAdd('Call today at 9am', boundary).due).toBe('2030-01-02T09:00');
-    expect(parseQuickAdd('Call at 8am', boundary).due).toBe('2030-01-03T08:00');
+    expect(parseQuickAdd('Call today at 9am', boundary).due).toBe('2030-01-02T00:00:00.000Z');
+    expect(parseQuickAdd('Call at 8am', boundary).due).toBe('2030-01-02T23:00:00.000Z');
     expect(shortDate(boundary.toISOString(), boundary)).toBe('Jan 2');
     expect(dueLabel(boundary.toISOString(), boundary, false)).toBe('Today 8:30 AM');
     expect(splitWhen(boundary.toISOString(), false)).toEqual({ date: '2030-01-02', time: '08:30' });
@@ -164,7 +166,7 @@ describe('date and time preferences', () => {
     expect(agentStartTime()).toBe('08:15');
 
     // 14:30 CDT on 2026-10-23 is 19:30Z.
-    expect(workspaceInstant('2026-10-23').toISOString()).toBe('2026-10-23T19:30:00.000Z');
+    expect(bareInstant('2026-10-23').toISOString()).toBe('2026-10-23T19:30:00.000Z');
     expect(splitWhen('2026-10-23T19:30:00Z')).toEqual({ date: '2026-10-23', time: '' });
     expect(dueLabel('2026-10-23T19:30:00Z', sampleNow)).toBe('Today');
     expect(cardDue('2026-10-23T19:30:00Z', sampleNow)).toEqual({ text: 'Today', tone: 'today' });

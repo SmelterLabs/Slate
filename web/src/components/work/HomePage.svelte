@@ -19,7 +19,7 @@
   // (agents included), what is new in my inbox, and what I finished this week. Waiting on me
   // and Asked of you are groups of Needs you, so they have no card of their own here.
   const meId = $derived(board.me?.account.id ?? '');
-  const work = $derived(myWork(board.plainItems, meId, board.now, board.referenceListIds()));
+  const work = $derived(myWork(board.workItems, meId, board.now));
   const sweepToday = $derived(isSweepDay(board.now, board.prefs.sweep_weekday ?? 4));
   const fresh = $derived(groupEntries(inbox.entries.filter((e) => !e.read && !isActivityEntry(e))).slice(0, 6));
 

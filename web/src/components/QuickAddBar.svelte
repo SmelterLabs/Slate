@@ -3,7 +3,9 @@
   import { priorityLabel } from '../lib/priority';
   import { draftKey } from '../lib/drafts';
   import { persisted } from '../lib/drafts.svelte';
-  import { describeRrule, shortDate } from '../lib/format';
+  import { describeRrule, whenDate } from '../lib/format';
+  import { isBareDate } from '../lib/timezone';
+  import { splitWhen } from '../lib/when';
   import { board } from '../lib/store.svelte';
   import { share } from '../lib/share.svelte';
   import type { Scope } from '../lib/views';
@@ -96,8 +98,8 @@
   const shareNote = $derived(share.body?.split('\n')[0] ?? '');
 
   function whenLabel(v: string): string {
-    const [date, time] = v.split('T');
-    const day = shortDate(`${date}T12:00:00Z`);
+    const { time } = splitWhen(v, isBareDate(v));
+    const day = whenDate(v, new Date(), false);
     if (!time) return day;
     const [h, m] = time.split(':').map(Number);
     const hour = h % 12 || 12;

@@ -115,6 +115,9 @@ class RecurrenceOut(BaseModel):
     timezone: str
     lead_days: int
     missed_policy: MissedPolicy
+    date_only: bool = Field(
+        description="The rule carries no time: each date is a whole day, the same for everyone"
+    )
     next_run_at: datetime | None = Field(description="The next occurrence not yet materialized")
     created_by: str | None
     paused_at: datetime | None

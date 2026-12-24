@@ -101,6 +101,37 @@ def live(row: Any, now: datetime) -> bool:
     return state(row, now) == "working"
 
 
+def turn_view(row: Any, now: datetime) -> dict[str, Any]:
+    """An open turn as the board shows it, on a channel or a page (`agent_turns`): `waiting`
+    (mentioned, no runner has taken it), `working` (taken, lease live) or `expired` (taken, the
+    lease ran out: it waits for its runner to reconcile, or for a person's Clear)."""
+    now_is = state(row, now)
+    return {
+        "agent_id": row.account_id,
+        "thread_id": row.thread_id or None,
+        "state": now_is,
+        "since": row.created_at if now_is == "waiting" else row.claimed_at,
+    }
+
+
+def doc_turns(session: Session, doc_id: str) -> list[dict[str, Any]]:
+    """The page's open turns, for a board that opens it mid-turn. The session's caller sees the
+    rows it may read (`access.read_criteria`: a guest none of a workspace agent's), and none in
+    a thread it cannot read."""
+    rows = session.scalars(
+        select(DocWake)
+        .where(DocWake.doc_id == doc_id)
+        .order_by(DocWake.thread_id, DocWake.account_id)
+    ).all()
+    if not rows:
+        return []
+    threads = set(
+        session.scalars(select(DocComment.id).where(DocComment.id.in_([r.thread_id for r in rows])))
+    )
+    now = utcnow()
+    return [turn_view(r, now) for r in rows if not r.thread_id or r.thread_id in threads]
+
+
 def lease_view(row: Any) -> dict[str, Any]:
     return {
         "account_id": row.account_id,

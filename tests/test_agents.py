@@ -106,6 +106,30 @@ def test_roster_shows_presence_work_and_activity(client, alex, todo, make_accoun
     assert [r["account"]["handle"] for r in people] == ["alex"]
 
 
+@pytest.mark.parametrize("where", ["lists", "sections"])
+def test_archived_work_is_not_current_work(client, alex, todo, make_account, where):
+    _, ch = make_account("agent")
+    for state in ("working", "review"):
+        item = _item(client, alex, todo["id"], assignees=["agent"])
+        _report(client, ch, item["id"], state=state, status="Check the draft")
+
+    def counts():
+        row = client.get(f"{API}/agents", headers=alex).json()[0]
+        stats = client.get(f"{API}/stats", headers=alex).json()
+        return (
+            row["open_assigned"],
+            sorted(w["state"] for w in row["working"]),
+            stats["open_items"],
+        )
+
+    place = f"{API}/{where}/{todo['id'] if where == 'lists' else todo['section_id']}"
+    assert counts() == (2, ["review", "working"], 2)
+    client.patch(place, headers=alex, json={"archived": True}).raise_for_status()
+    assert counts() == (0, [], 0)
+    client.patch(place, headers=alex, json={"archived": False}).raise_for_status()
+    assert counts() == (2, ["review", "working"], 2)
+
+
 def test_events_filter_by_actor_is_an_audit_trail(client, alex, todo, make_account):
     _, ch = make_account("agent")
     item = _item(client, alex, todo["id"])

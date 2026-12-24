@@ -8,7 +8,7 @@
   import { DOT_TITLE } from '../lib/commentdots';
   import { copyText } from '../lib/clipboard';
   import { itemHasDraft } from '../lib/drafts.svelte';
-  import { blockedTitle, isParked, openBlockers, shortDate } from '../lib/format';
+  import { blockedTitle, isParked, openBlockers, whenDate } from '../lib/format';
   import { shortRule } from '../lib/rrule';
   import { board } from '../lib/store.svelte';
   import type { Item, Tag } from '../lib/types';
@@ -61,6 +61,7 @@
   // Why this card is in the viewer's "Needs you" (the same rule as the pill and the sidebar
   // count): the card gets that tone's edge, and a wait on the viewer gets its own chip under the
   // title, whatever the card's field settings, unless the agent badge already says it.
+  const repeats = $derived(board.repeats(item));
   const need = $derived(needOf(item, board.me?.account.id ?? '', board.accounts));
   const waitsOnMe = $derived(need === 'waiting' && !waitingInBadge);
   const blockers = $derived(item.blocked && !closed ? openBlockers(item, board.items) : []);
@@ -167,7 +168,7 @@
 
   {#if standing}<span class="card-standing"><StandingLine {standing} /></span>{/if}
   {#if item.parked_until && item.parked_note}
-    <span class="card-parked" data-parked>Waiting on {item.parked_note} until {shortDate(item.parked_until, board.now)}</span>
+    <span class="card-parked" data-parked>Waiting on {item.parked_note} until {whenDate(item.parked_until, board.now)}</span>
   {/if}
 
   {#if item.agent}<span class="card-agent"><AgentBadge flag={item.agent} {item} /></span>{/if}
@@ -215,12 +216,12 @@
       {#if isArmed}
         <DuePicker {item}>
           <span class="due tone-{due.tone}" class:overdue={due.tone === 'overdue'}
-            ><Icon name="calendar" />{#if item.recurrence_id}<Icon name="repeat" size={12} />{/if}{due.text}</span
+            ><Icon name="calendar" />{#if repeats}<Icon name="repeat" size={12} />{/if}{due.text}</span
           >
         </DuePicker>
       {:else}
         <span class="pill due tone-{due.tone}" class:overdue={due.tone === 'overdue'}
-          ><Icon name="calendar" />{#if item.recurrence_id}<Icon name="repeat" size={12} />{/if}{due.text}</span
+          ><Icon name="calendar" />{#if repeats}<Icon name="repeat" size={12} />{/if}{due.text}</span
         >
       {/if}
     {/if}
@@ -270,7 +271,7 @@
         ><Icon name="hourglass" />{waitingOn(waitingFor)}</span
       >
     {/if}
-    {#if show.has('recurrence') && item.recurrence_id}
+    {#if show.has('recurrence') && item.recurrence_id && repeats}
       {@const rule = board.recurrences[item.recurrence_id]}
       <span class="pill muted-pill" title={rule?.description ? `Repeats ${rule.description}` : 'Recurring'} data-repeat
         ><Icon name="repeat" />{rule ? shortRule(rule) : 'Recurring'}</span

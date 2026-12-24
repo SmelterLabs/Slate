@@ -28,8 +28,8 @@
     const t = q.trim().toLowerCase();
     if (!adding || t.length < 2) return [];
     const taken = new Set([live.id, ...KEYS.flatMap((k) => live[k] ?? [])]);
-    return board.plainItems
-      .filter((i) => !taken.has(i.id) && !i.archived_at && i.title.toLowerCase().includes(t))
+    return board.liveItems
+      .filter((i) => !taken.has(i.id) && i.title.toLowerCase().includes(t))
       .sort((a, b) => Number(isClosed(a)) - Number(isClosed(b)) || a.title.localeCompare(b.title))
       .slice(0, 8);
   });

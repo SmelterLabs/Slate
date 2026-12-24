@@ -35,8 +35,8 @@ Runtime status takes precedence over answer text. A completed run can end with
 `SLATE: later: Runs Friday at 9.`,
 `SLATE: answered: It is waiting on the bank, not on you.`, or
 `SLATE: ask alex: Start the import now? [Yes | No | Not yet]`. The words after the colon are
-the status, one line of where the card stands. Review needs them; a review line with none is
-`done`. Review is for inspecting finished work. Use ask for anything a person must decide
+the status, one line of where the card stands. Review needs them; a review line with none
+(`SLATE: review` or `SLATE: review:`) is `done`. Review is for inspecting finished work. Use ask for anything a person must decide
 or answer, even after the work is finished. Put one question per trailing line, up to four
 for the same person. A question written only in your reply is not shown to anyone as a question.
 Bracketed options are optional. The adapter sends `questions` for

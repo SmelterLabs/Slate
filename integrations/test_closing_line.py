@@ -62,7 +62,7 @@ def test_multiple_questions_cross_both_adapters_and_the_earlier_reply_path():
 
 # The grammar the server seat is told to use. Adapters keep their own copy of this string.
 CONTRACT_PATTERN = (
-    r"^SLATE:\s*(?:(done|review|later|answered)\s*(?::\s*(.+)|\.?)"
+    r"^SLATE:\s*(?:(done|review|later|answered)\s*(?::\s*(.+)|\.?|(?<=review)\s*:)"
     r"|ask\s+@?([A-Za-z][A-Za-z0-9_-]{1,31})\s*:\s*(.+))$"
 )
 
@@ -102,6 +102,8 @@ CONTRACT = [
     ),
     ("Here.\nSLATE: review", ("review", None, "Here.", None, None, None)),
     ("Here.\nSLATE: review.", ("review", None, "Here.", None, None, None)),
+    ("Here.\nSLATE: review:", ("review", None, "Here.", None, None, None)),
+    ("Here.\n**Slate: Review :** ", ("review", None, "Here.", None, None, None)),
     ("Here.\nSLATE: done", ("done", None, "Here.", None, None, None)),
 ]
 
@@ -119,6 +121,11 @@ CASES = [
     "SLATE: failed",
     "SLATE: done\nmore text after",
     "SLATE: finished",
+    "Kept.\nSLATE: done:",
+    "Kept.\nSLATE: later:",
+    "Kept.\nSLATE: answered:",
+    "Kept.\nSLATE: ask alex:",
+    "SLATE: reviewed:",
     "no line at all",
     "",
     THREE_ASKS,
@@ -131,6 +138,61 @@ def test_adapters_use_the_contract_pattern():
     for adapter in ADAPTERS:
         assert adapter.SLATE_LINE.pattern == CONTRACT_PATTERN
         assert adapter.SLATE_LINE.flags & re.IGNORECASE
+
+
+def _results(text):
+    hermes, claude, codex, example = ADAPTERS
+    return {
+        "hermes": hermes.task_result(text),
+        "claude-code": claude.task_result(text),
+        "codex": codex.task_result(text),
+        "runner-example": example.result("completed", None, text, "https://example.com"),
+    }
+
+
+@pytest.mark.parametrize(
+    "line", ["SLATE: review", "SLATE: review.", "SLATE: review:", "`Slate: Review:`"]
+)
+def test_every_connector_records_a_review_line_with_no_text_as_done(line):
+    """It names nothing for a person to check, as the endings each one sends tell the agent."""
+    for name, out in _results(f"Draft.\n{line}").items():
+        assert out == {"outcome": "done", "reply": "Draft."}, name
+    for name, out in _results(line).items():
+        assert out == {"outcome": "done"}, name
+
+
+@pytest.mark.parametrize(
+    "line,want",
+    [
+        (
+            "SLATE: review: Check it.",
+            {"outcome": "review", "reply": "Draft.", "status": "Check it."},
+        ),
+        ("SLATE: done", {"outcome": "done", "reply": "Draft."}),
+        ("SLATE: later", {"outcome": "later", "reply": "Draft."}),
+        ("SLATE: answered", {"outcome": "answered", "reply": "Draft."}),
+        ("SLATE: done:", {"outcome": "answered", "reply": "Draft.\nSLATE: done:"}),
+        (
+            "SLATE: ask alex: Which one?",
+            {"outcome": "ask", "reply": "Draft.", "waiting_on": "alex", "question": "Which one?"},
+        ),
+    ],
+)
+def test_the_other_endings_are_the_same_in_every_connector(line, want):
+    for name, out in _results(f"Draft.\n{line}").items():
+        assert out == want, name
+
+
+@pytest.mark.parametrize("line", ["SLATE: review", "SLATE: review:"])
+def test_an_earlier_review_line_with_no_text_ends_a_joined_hermes_reply_as_done(line):
+    hermes = ADAPTERS[0]
+    joined = hermes.with_earlier([f"Draft.\n{line}"], "One more thing.")
+    assert hermes.task_result(joined) == {"outcome": "done", "reply": "Draft.\n\nOne more thing."}
+    # The later answer's own ending decides, and one with text still goes to review.
+    joined = hermes.with_earlier([f"Draft.\n{line}"], "More.\nSLATE: review: Check it.")
+    assert hermes.task_result(joined)["outcome"] == "review"
+    joined = hermes.with_earlier(["Draft.\nSLATE: review: Check it."], "One more thing.")
+    assert hermes.task_result(joined)["status"] == "Check it."
 
 
 def test_adapters_explain_asked_only_closing_on_continued_turns():
@@ -172,5 +234,7 @@ def test_a_long_closing_line_is_read_once():
     for adapter in ADAPTERS:
         t0 = time.perf_counter()
         adapter.closing("SLATE: done: a" + " " * 60000 + "b")
+        adapter.closing("SLATE: review" + " " * 60000 + "x")
+        adapter.closing("SLATE: review:" + " " * 60000 + "x")
         adapter.closing("SLATE: ask alex: " + "[" * 30000 + "?" + " " * 30000)
         assert time.perf_counter() - t0 < 1.0

@@ -18,6 +18,7 @@
   import TagEditor from '../TagEditor.svelte';
   import DocBody from './DocBody.svelte';
   import DocDiscussion from './DocDiscussion.svelte';
+  import DocTurns from './DocTurns.svelte';
   import DocHistory from './DocHistory.svelte';
   import FileRevisions from './FileRevisions.svelte';
   import FileView from './FileView.svelte';
@@ -83,6 +84,15 @@
   }
   const openThreads = $derived(doc.open_threads ?? 0);
   const commentCount = $derived(doc.comment_count ?? 0);
+  /** Who is on the page, above it: an agent on its way or at work is one line, however many of the
+   * page's threads it was asked in (the panel shows each in its thread). */
+  const agentLines = $derived(
+    (docs.turns[doc.id] ?? []).filter(
+      (t, i, all) =>
+        (t.state !== 'waiting' && t.state !== 'working') ||
+        all.findIndex((o) => o.agent_id === t.agent_id && o.state === t.state) === i,
+    ),
+  );
   // A selection or a pin starts a review thread: show the panel.
   $effect(() => {
     if (docs.pendingAnchor || docs.focusComment) {
@@ -379,6 +389,8 @@
         </p>
       {/if}
     </header>
+
+    {#if !discussion}<DocTurns docId={doc.id} turns={agentLines} />{/if}
 
     {#if confirmArchive}
       <div class="doc-confirm" role="alertdialog" aria-label="Archive this page" use:trapFocus={{ onescape: () => (confirmArchive = false) }}>

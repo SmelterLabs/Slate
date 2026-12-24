@@ -299,7 +299,8 @@ installs the unit and enables it when the token is set. Verify with
 `systemctl --user status slate-updater.service`. If the unit is already running, enabling it
 does not reload changed credentials. Coordinate a helper restart outside any active update.
 
-A person with owner or admin access confirms the update. The board shows active task leases,
+A person with owner or admin access confirms the update, with their password when they are signed
+in with an API token instead of a browser session. The board shows active task leases,
 not a drain of all work. The [helper](../../scripts/slate_updater.py) runs one job at a time,
 calling `deploy.sh` on the host, not Docker from inside Slate. `main` resolves at fetch time;
 a release tag selects that release. The board checks the job and `/healthz` during restart.

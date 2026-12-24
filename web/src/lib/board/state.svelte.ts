@@ -9,7 +9,7 @@
 
 import { ApiError } from '../api';
 import { withStorage } from '../storage';
-import { workspaceTimezone } from '../timezone';
+import { scheduleTimezone, whenDay, workspaceTimezone } from '../timezone';
 import { SvelteSet } from 'svelte/reactivity';
 import { hiddenAsFinished, isOpen, isParked } from '../format';
 import { attention, byList, projectAttention, type Attention, type Need, type ProjectNeed } from '../attention';
@@ -33,7 +33,7 @@ import type {
   SlateEvent,
   Tag,
 } from '../types';
-import { dayOf, type Scope, type ViewConfig } from '../views';
+import { repeats, type Scope, type ViewConfig } from '../views';
 
 export const TOKEN_KEY = 'slate.token';
 const MAX_APPLIED_EVENTS = 4000;
@@ -182,6 +182,35 @@ export class BoardState {
     return [...this.#plain.values()];
   }
 
+  /** Is this list on the board? `lists` holds those not archived, in sections not archived, so a
+   * card whose list is missing here was put away with it. The card itself does not say so. */
+  isLiveList(listId: string): boolean {
+    const list = this.lists[listId];
+    return !!list && !list.archived_at;
+  }
+
+  /** The cards on the board: put away neither by themselves nor with their list or section. Any
+   * page, picker or search that crosses lists starts from these, not from `plainItems`. */
+  get liveItems(): Item[] {
+    return this.plainItems.filter((i) => !i.archived_at && this.isLiveList(i.list_id));
+  }
+
+  /** The live lists that hold work; a reference list holds material, counted nowhere as work. */
+  #workLists(): Set<string> {
+    return new Set(Object.values(this.lists).filter((l) => !l.archived_at && !l.reference).map((l) => l.id));
+  }
+
+  /** The live cards that count as work: what My Work, Needs you and every count read. */
+  get workItems(): Item[] {
+    const lists = this.#workLists();
+    return this.plainItems.filter((i) => !i.archived_at && lists.has(i.list_id));
+  }
+
+  /** Does this card still repeat? See `repeats` in views.ts. */
+  repeats(item: Pick<Item, 'recurrence_id'>): boolean {
+    return repeats(item, this.recurrences);
+  }
+
   /** Re-copy one item (or drop it) after any change to `items`. */
   protected sync(id: string | null | undefined) {
     if (!id) return;
@@ -247,7 +276,8 @@ export class BoardState {
     void this.rev;
     const now = this.now;
     const meId = this.me?.account.id ?? '';
-    const key = `${this.rev}|${now.getTime()}|${workspaceTimezone()}|${Object.keys(this.lists).length}|${[...this.referenceListIds()].join(',')}|${this.everythingScope}|${meId}`;
+    const work = this.#workLists();
+    const key = `${this.rev}|${now.getTime()}|${workspaceTimezone()}|${scheduleTimezone()}|${[...work].join(',')}|${this.everythingScope}|${meId}`;
     if (key === this.#tallyKey) return;
     this.#tallyKey = key;
     const today = workspaceDay(now);
@@ -258,8 +288,7 @@ export class BoardState {
     const personal = this.everythingScope === 'mine' && !!meId;
     for (const i of this.#plain.values()) {
       if (i.archived_at || !isOpen(i)) continue;
-      const list = this.lists[i.list_id];
-      if (list?.reference || i.later) continue;
+      if (!work.has(i.list_id) || i.later) continue;
       if (!i.parent_id) open.set(i.list_id, (open.get(i.list_id) ?? 0) + 1);
       if (isParked(i)) continue;
       if (
@@ -270,11 +299,10 @@ export class BoardState {
       ) {
         continue;
       }
-      if (i.due_at && (i.due_date_only ? dayOf(i.due_at) < today : i.due_at < nowIso)) overdue++;
-      // Everything's badge: open, in a live list, due by the end of today (workspace time),
+      if (i.due_at && (i.due_date_only ? whenDay(i.due_at, true) < today : i.due_at < nowIso)) overdue++;
+      // Everything's badge: open, due by the end of today (workspace time),
       // scoped to the viewer's own work by default (or all workspace tasks when toggled to All).
-      const live = list && !list.archived_at;
-      if (live && i.due_at && dayOf(i.due_at) <= today) due++;
+      if (i.due_at && whenDay(i.due_at, !!i.due_date_only) <= today) due++;
     }
     this.#open = open;
     this.#overdue = overdue;
@@ -301,19 +329,14 @@ export class BoardState {
   #attn: Attention[] = [];
   #attnByList = new Map<string, { n: number; top: Need }>();
 
-  /** Ids of the reference lists (material, not work): their cards count nowhere as work. */
-  referenceListIds(): Set<string> {
-    return new Set(Object.values(this.lists).filter((l) => l.reference).map((l) => l.id));
-  }
-
   /** Open cards that wait on the viewer (lib/attention.ts): the "Needs you" badge and panels. */
   get needsMe(): Attention[] {
     void this.rev;
     const me = this.me?.account.id ?? '';
-    const key = `${this.rev}|${me}|${Object.keys(this.accounts).length}|${[...this.referenceListIds()].join(',')}`;
+    const key = `${this.rev}|${me}|${Object.keys(this.accounts).length}|${[...this.#workLists()].join(',')}`;
     if (key !== this.#attnKey) {
       this.#attnKey = key;
-      this.#attn = attention([...this.#plain.values()], me, this.accounts, this.referenceListIds());
+      this.#attn = attention(this.workItems, me, this.accounts);
       this.#attnByList = byList(this.#attn);
     }
     return this.#attn;

@@ -2,6 +2,7 @@
 // waiting on someone for and what they finished lately. Pure; the page feeds it plain items.
 
 import { workspaceDay } from './quickadd';
+import { whenDay } from './timezone';
 import { addDays } from './when';
 import { isOpen, isParked } from './format';
 import type { Item } from './types';
@@ -37,7 +38,7 @@ export function bucketOf(item: Item, now: Date): Bucket {
   if (!item.due_at) return 'none';
   const due = new Date(item.due_at);
   const today = workspaceDay(now);
-  const day = workspaceDay(due);
+  const day = whenDay(item.due_at, !!item.due_date_only);
   if (day < today || (!item.due_date_only && due < now)) return 'overdue';
   if (day === today) return 'today';
   if (day === addDays(today, 1)) return 'tomorrow';
@@ -48,7 +49,8 @@ export function bucketOf(item: Item, now: Date): Bucket {
 const byDue = (a: Item, b: Item) =>
   (a.due_at ?? '9999').localeCompare(b.due_at ?? '9999') || a.title.localeCompare(b.title);
 
-export function myWork(items: Item[], meId: string, now: Date, referenceLists: ReadonlySet<string> = new Set()): MyWork {
+/** `items` are the board's `workItems`: cards in live lists that hold work. */
+export function myWork(items: Item[], meId: string, now: Date): MyWork {
   const buckets = Object.fromEntries(BUCKETS.map((b) => [b.key, [] as Item[]])) as Record<Bucket, Item[]>;
   const waitingOnMe: Item[] = [];
   const blocked: Item[] = [];
@@ -58,7 +60,7 @@ export function myWork(items: Item[], meId: string, now: Date, referenceLists: R
   const weekAgo = now.getTime() - 7 * 86_400_000;
   let openCount = 0;
   for (const it of items) {
-    if (it.archived_at || referenceLists.has(it.list_id)) continue; // reference lists are not work
+    if (it.archived_at) continue;
     const mine = it.assignees.some((a) => a.id === meId) || (it.assignees.length === 0 && it.created_by === meId);
     if (isOpen(it)) {
       if (it.later || isParked(it)) continue;

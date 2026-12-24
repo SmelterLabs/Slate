@@ -66,18 +66,16 @@ export function needOf(item: Item, me: string, accounts: Record<string, Account>
   return null;
 }
 
-/** Everything that needs `me`, most urgent first, then oldest flag first. Cards in a
- * reference list (`referenceLists`) are material, not work: they never need anyone. */
+/** Everything that needs `me`, most urgent first, then oldest flag first. `items` are the
+ * board's `workItems`: a card in an archived or reference list never needs anyone. */
 export function attention(
   items: Item[],
   me: string,
   accounts: Record<string, Account>,
-  referenceLists: ReadonlySet<string> = new Set(),
 ): Attention[] {
   if (!me) return [];
   const out: Attention[] = [];
   for (const item of items) {
-    if (referenceLists.has(item.list_id)) continue;
     const need = needOf(item, me, accounts);
     if (need) out.push({ item, need });
   }

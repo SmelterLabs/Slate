@@ -348,6 +348,11 @@ def test_the_password_check_before_an_update_is_limited(client, alex):
         for _ in range(12)
     ]
     assert codes[0] == 403 and codes[-1] == 429
+    # The right password waits as well.
+    r = client.post(
+        f"{API}/settings/updates/apply", json={"confirm_password": PASSWORD}, headers=alex
+    )
+    assert r.status_code == 429 and "Too many attempts" in r.json()["detail"]
 
 
 # --- Where mail goes ------------------------------------------------------------------------

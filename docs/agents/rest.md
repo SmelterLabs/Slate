@@ -13,7 +13,8 @@ interactive page `/docs` on a running Slate.
 - Ids are 12-character base62 strings. Event ids are time-ordered, so they double as cursors.
 - Times are UTC ISO 8601 in answers. In requests a date may be `YYYY-MM-DD` (17:00 that day in
   the workspace timezone) or ISO 8601; a timestamp with no offset is read as workspace time.
-  `GET /me` names the workspace timezone.
+  `GET /me` names it (`workspace_timezone`); its `timezone` is the one your account sees times
+  in, which never changes how a timestamp you send is read.
 - `PATCH` changes only the fields you send; `null` clears one; list fields (`assignees`,
   `tags`) replace the whole set.
 

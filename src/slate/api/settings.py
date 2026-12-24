@@ -355,7 +355,8 @@ class UpdateApplyIn(BaseModel):
         default=None,
         max_length=128,
         description=(
-            "Optional step-up password confirmation when triggering outside a cookie session"
+            "Your password: needed unless the call is a browser session's (its HttpOnly cookie, no "
+            "Authorization header)"
         ),
     )
 
@@ -422,7 +423,7 @@ async def apply_update_now(
 
     Requires non-script-readable auth (an HttpOnly browser session cookie) or a verified
     `confirm_password` step-up check so a leaked script-readable bearer token cannot trigger host
-    updates.
+    updates. 403 without a password or with a wrong one, 429 after ten tries in a minute.
     """
     from slate.api.auth_human import password_attempts
     from slate.service import human_auth
@@ -432,15 +433,20 @@ async def apply_update_now(
     if not using_cookie:
         confirm = body.confirm_password if body else None
         password_attempts.take(auth.account.id)
-        if not confirm or not await run_in_threadpool(
-            human_auth.verify_password, confirm, auth.account.password_hash
-        ):
+        if not confirm:
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN,
                 detail=(
                     "applying updates requires an HttpOnly browser session or "
                     "confirm_password step-up"
                 ),
+            )
+        if not await run_in_threadpool(
+            human_auth.verify_password, confirm, auth.account.password_hash
+        ):
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                detail="That password is not right. Slate was not updated.",
             )
     ch = updates.channel(session)
     ref = body.ref if body else None

@@ -1,7 +1,7 @@
 // Display helpers. Dates use the configured workspace zone (the default until /me loads).
 
 import { workspaceDay } from './quickadd';
-import { defaultDueTime, workspaceFormatter } from './timezone';
+import { shownWhen, whenDay, workspaceFormatter } from './timezone';
 import type { Item } from './types';
 
 const short = workspaceFormatter(undefined, { month: 'short', day: 'numeric' });
@@ -14,11 +14,6 @@ const timeFmt = workspaceFormatter(undefined, {
   hour: 'numeric',
   minute: '2-digit',
 });
-const hm24 = workspaceFormatter('en-GB', {
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-});
 
 const fullStampFmt = workspaceFormatter(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -28,24 +23,36 @@ export function fullStamp(iso: string): string {
 }
 
 /** "Nov 11", or "Nov 11, 2027" outside the current year. */
-export function shortDate(iso: string, now: Date = new Date()): string {
-  const d = new Date(iso);
+export function shortDate(when: string | Date, now: Date = new Date()): string {
+  const d = new Date(when);
   const sameYear = workspaceDay(d).slice(0, 4) === workspaceDay(now).slice(0, 4);
   return (sameYear ? short : withYear).format(d);
 }
 
+/** `shortDate` for a due, start or parked date: one with no time names its own day (`shownWhen`). */
+export function whenDate(value: string, now: Date = new Date(), dateOnly?: boolean): string {
+  return shortDate(shownWhen(value, dateOnly).at, now);
+}
+
 /** Due label for a card: "Today 5:00 PM" / "Tomorrow" / "Nov 11". */
 export function dueLabel(iso: string, now: Date = new Date(), dateOnly?: boolean): string {
-  const d = new Date(iso);
+  // The item's `due_date_only` when known; else the default due time reads as no time.
+  const { at: d, bare } = shownWhen(iso, dateOnly);
   const day = workspaceDay(d);
   const today = workspaceDay(now);
   const tomorrow = workspaceDay(new Date(now.getTime() + 86_400_000));
   const time = timeFmt.format(d);
-  // The item's `due_date_only` when known; else 17:00 (Slate's default time) reads as no time.
-  const tail = (dateOnly ?? hm24.format(d) === defaultDueTime()) ? '' : ` ${time}`;
+  const tail = bare ? '' : ` ${time}`;
   if (day === today) return `Today${tail}`;
   if (day === tomorrow) return `Tomorrow${tail}`;
-  return shortDate(iso, now);
+  return shortDate(d, now);
+}
+
+/** A moment with its time whatever the day: "Today 5:00 PM", "Nov 11 9:00 AM". */
+export function momentLabel(iso: string, now: Date = new Date()): string {
+  const label = dueLabel(iso, now, false);
+  const time = timeFmt.format(new Date(iso));
+  return label.endsWith(time) ? label : `${label} ${time}`;
 }
 
 /** "just now", "2 min ago", "3 h ago", "yesterday", "Oct 3". */
@@ -93,13 +100,13 @@ export function laterTimeCame(
   leadDays: number,
 ): boolean {
   if (!item.later) return false;
-  if (item.start_at) return workspaceDay(new Date(item.start_at)) <= workspaceDay(now);
+  if (item.start_at) return whenDay(item.start_at) <= workspaceDay(now);
   return !!item.due_at && new Date(item.due_at).getTime() - leadDays * 86_400_000 <= now.getTime();
 }
 
 export function isOverdue(item: Item, now: Date = new Date()): boolean {
   if (!isOpen(item) || item.archived_at || isParked(item) || !item.due_at) return false;
-  if (item.due_date_only) return workspaceDay(new Date(item.due_at)) < workspaceDay(now);
+  if (item.due_date_only) return whenDay(item.due_at, true) < workspaceDay(now);
   return new Date(item.due_at) < now;
 }
 
@@ -110,9 +117,9 @@ export function hiddenAsFinished(item: Item, now: Date = new Date()): boolean {
   return workspaceDay(new Date(when)) < workspaceDay(now);
 }
 
-/** Date-only value for an <input type="date"> from a stored UTC instant. */
-export function dateInput(iso: string | null): string {
-  return iso ? workspaceDay(new Date(iso)) : '';
+/** Date-only value for an <input type="date"> from a stored due, start or parked date. */
+export function dateInput(value: string | null, dateOnly?: boolean): string {
+  return value ? whenDay(value, dateOnly) : '';
 }
 
 const DAY_NAMES: Record<string, string> = {

@@ -48,7 +48,8 @@ DELETE /tokens/{token_id}            revoke now
 Creating accounts and tokens and changing accounts need `admin` (an owner or admin account, on
 a token not limited to some lists); tokens and changes for an admin or the owner are the owner's.
 The handle `slate` is Slate's own account and takes no tokens. Any account can list its own
-tokens, read its own usage, and revoke its own token. Disabling an account stops all its tokens
+tokens, read its own usage, and revoke its own token. The member a personal agent belongs to does
+all of this for that agent. Disabling an account stops all its tokens
 at once and takes it off the roster; its history and assignments stay, and
 `{"disabled": false}` brings it back (only an admin does, if an admin disabled it; an erased
 account never comes back). You cannot disable yourself.

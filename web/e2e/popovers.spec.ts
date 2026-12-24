@@ -268,59 +268,61 @@ test('Quiet Glass dark and light: popovers inside TaskModal render with foggy fr
     expect(styles.onTop, `${label} hit-test on top of underlying content`).toBe(true);
   }
 
-  await signedIn(page, `/#/list/${seed().listId}?task=${item.id}`, { ready: true });
+  await signedIn(page, `/#/list/${seed().listId}?task=${item.id}`, { ready: true, live: true });
   const win = page.getByRole('dialog', { name: `Task: Glass popover audit ${tag}` });
   await expect(win).toBeVisible();
 
-  for (const scheme of ['dark', 'light'] as const) {
-    const minAlpha = scheme === 'dark' ? 0.65 : 0.75;
-    await page.evaluate((s) => {
-      document.documentElement.dataset.style = 'glass';
-      document.documentElement.dataset.theme = s;
-      document.documentElement.dataset.scheme = s;
-    }, scheme);
+  try {
+    for (const scheme of ['dark', 'light'] as const) {
+      const minAlpha = scheme === 'dark' ? 0.65 : 0.75;
+      // Saved, not painted on the page: the board redraws the saved look whenever a preference changes.
+      await api('PATCH', '/me/prefs', { style: 'glass', theme: scheme });
+      await expect(page.locator(`html[data-style="glass"][data-scheme="${scheme}"]`)).toBeAttached();
 
-    // .tw keeps backdrop-filter on ::before so Chromium does not strip blur from nested popovers.
-    const twLayers = await win.evaluate((el) => ({
-      self: getComputedStyle(el).backdropFilter,
-      before: getComputedStyle(el, '::before').backdropFilter,
-    }));
-    expect(twLayers.self, `${scheme} .tw self backdropFilter`).toBe('none');
-    expect(twLayers.before, `${scheme} .tw::before backdropFilter`).toMatch(/blur\(/);
+      // .tw keeps backdrop-filter on ::before so Chromium does not strip blur from nested popovers.
+      const twLayers = await win.evaluate((el) => ({
+        self: getComputedStyle(el).backdropFilter,
+        before: getComputedStyle(el, '::before').backdropFilter,
+      }));
+      expect(twLayers.self, `${scheme} .tw self backdropFilter`).toBe('none');
+      expect(twLayers.before, `${scheme} .tw::before backdropFilter`).toMatch(/blur\(/);
 
-    // DatePicker (.datepick-pop) over description text
-    await win.getByRole('button', { name: /^Due:/ }).click();
-    await inspectFrosted(win.locator('.datepick-pop'), minAlpha, `${scheme} .datepick-pop`);
-    await page.keyboard.press('Escape');
+      // DatePicker (.datepick-pop) over description text
+      await win.getByRole('button', { name: /^Due:/ }).click();
+      await inspectFrosted(win.locator('.datepick-pop'), minAlpha, `${scheme} .datepick-pop`);
+      await page.keyboard.press('Escape');
 
-    // PriorityPicker (.prio-list)
-    await win.locator('.prio .value').click();
-    await inspectFrosted(win.locator('.prio-list'), minAlpha, `${scheme} .prio-list`);
-    await page.keyboard.press('Escape');
+      // PriorityPicker (.prio-list)
+      await win.locator('.prio .value').click();
+      await inspectFrosted(win.locator('.prio-list'), minAlpha, `${scheme} .prio-list`);
+      await page.keyboard.press('Escape');
 
-    // StatusPicker (.status-menu)
-    await win.locator('.status .name').click();
-    await inspectFrosted(win.locator('.status-menu'), minAlpha, `${scheme} .status-menu`);
-    await page.keyboard.press('Escape');
+      // StatusPicker (.status-menu)
+      await win.locator('.status .name').click();
+      await inspectFrosted(win.locator('.status-menu'), minAlpha, `${scheme} .status-menu`);
+      await page.keyboard.press('Escape');
 
-    // AssigneePicker (.picker-pop, portaled to body)
-    await win.getByRole('button', { name: '+ assign' }).click();
-    await inspectFrosted(page.locator('.assignee-picker-pop').last(), minAlpha, `${scheme} .picker-pop`);
-    await page.keyboard.press('Escape');
+      // AssigneePicker (.picker-pop, portaled to body)
+      await win.getByRole('button', { name: '+ assign' }).click();
+      await inspectFrosted(page.locator('.assignee-picker-pop').last(), minAlpha, `${scheme} .picker-pop`);
+      await page.keyboard.press('Escape');
 
-    // WatchersPicker (.watch-pop)
-    await win.locator('[data-watchers]').click();
-    await inspectFrosted(win.locator('.watch-pop'), minAlpha, `${scheme} .watch-pop`);
-    await page.keyboard.press('Escape');
+      // WatchersPicker (.watch-pop)
+      await win.locator('[data-watchers]').click();
+      await inspectFrosted(win.locator('.watch-pop'), minAlpha, `${scheme} .watch-pop`);
+      await page.keyboard.press('Escape');
 
-    // Task actions Menu (.menu-pop, portaled to body)
-    await win.getByRole('button', { name: 'Task actions' }).click();
-    await inspectFrosted(page.locator('.menu-pop').last(), minAlpha, `${scheme} .menu-pop`);
-    await page.keyboard.press('Escape');
+      // Task actions Menu (.menu-pop, portaled to body)
+      await win.getByRole('button', { name: 'Task actions' }).click();
+      await inspectFrosted(page.locator('.menu-pop').last(), minAlpha, `${scheme} .menu-pop`);
+      await page.keyboard.press('Escape');
 
-    // Portaled Move Dropdown (.dd-panel.floating)
-    await win.getByRole('button', { name: 'Move to another list' }).click();
-    await inspectFrosted(page.locator('.dd-panel.floating').last(), minAlpha, `${scheme} .dd-panel.floating`);
-    await page.keyboard.press('Escape');
+      // Portaled Move Dropdown (.dd-panel.floating)
+      await win.getByRole('button', { name: 'Move to another list' }).click();
+      await inspectFrosted(page.locator('.dd-panel.floating').last(), minAlpha, `${scheme} .dd-panel.floating`);
+      await page.keyboard.press('Escape');
+    }
+  } finally {
+    await api('PATCH', '/me/prefs', { style: null, theme: null });
   }
 });

@@ -27,8 +27,16 @@ class WorkOut(BaseModel):
     at: datetime
 
 
+class RosterAccountOut(AssigneeOut):
+    owner_account_id: str | None = Field(
+        default=None,
+        description="Whose personal agent it is: that member manages it, and only they give it "
+        "work. Null for a workspace agent, a person, or when you cannot see that member",
+    )
+
+
 class AgentOut(BaseModel):
-    account: AssigneeOut
+    account: RosterAccountOut
     last_seen_at: datetime | None
     last_seen_via: str | None
     online: bool

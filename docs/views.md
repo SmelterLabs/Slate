@@ -69,7 +69,8 @@ Details in `docs/board.md`.
   "Make recurring" posts the rule with the item's title, body, priority, tags, assignees and
   `adopt_item_id`.
 - **Reducer**: `section.unarchived`/`list.unarchived` reload everything (the default item load
-  leaves out items of archived lists). `item.moved` is in `EVENT_TYPES`. Recurrence events refresh
+  leaves out items of archived lists). Archiving reloads only the sections and lists: their cards drop
+  out of `liveItems`/`workItems` with the list (`docs/board.md`). `item.moved` is in `EVENT_TYPES`. Recurrence events refresh
   a rule the store already holds; the task window loads rules with `GET /recurrences/{id}`.
 - **Layout**: the store methods are in the `// --- structure & editors` block of the `Board`
   class; the CSS is the "structure from the nav, list settings, drawer editors, recurrence editor"
@@ -114,8 +115,21 @@ scope (`everything`, `section:<id>`, `list:<id>`), with the saved-view config
 (`GET/POST/PATCH /views`). Saved views carry an explicit `shared` flag (private views are visible
 only to their owner, admins included; landing views stay shared) and expose `can_edit` for the
 current caller (owner or admin on a write-capable token; admin only for landing views). Due buckets
-are calendar days in the workspace timezone (`dayOf()`, cached per instant; `workspaceInstant()` is
-DST-safe). Toolbar edits are drafts per view in the store until Save. Each
+are calendar days on the board's clock (`whenDay()`, cached per date).
+
+**Zones on the board (`lib/timezone.ts`).** The board shows and reads times in the person's own zone
+when they set one, else the workspace's (`workspaceTimezone()`, from `GET /me` `timezone`). A time
+picked, typed, dragged or snoozed is sent as its instant (`joinWhen`, `onDay`, `parseQuickAdd`,
+`fromLocalInput`, the reminder `presets`, the audit log's day filters), never as a time with no zone,
+which the server reads as workspace time. `workspaceInstant()` turns a day and clock time into that
+instant: a time a clock change repeats is the first one, and one it skips moves on by what was
+skipped, as in `docs/recurrence.md`. A date with no time is sent bare and is a day on the workspace's
+calendar (`scheduleTimezone()`, `GET /me` `workspace_timezone`): read a due, start or parked date
+through `shownWhen()`/`whenDay()` with the item's `due_date_only`, not through `workspaceDay()`, or it
+names the wrong day to someone in a zone far from the workspace's. A start date has no flag, so one
+exactly at the workspace's default due time reads as no time; `asStart()` keeps a picked time off it.
+
+Toolbar edits are drafts per view in the store until Save. Each
 group carries a `Drop` (what dropping a card there writes), so drag-and-drop is one
 `board.applyDrop()`. Routing: `#/everything[/v/<id>]`, `#/section/<id>[/v/<id>]`,
 `#/list/<id>[/v/<id>]`, `#/today` → the seeded Agenda view (scoped by default to tasks assigned to

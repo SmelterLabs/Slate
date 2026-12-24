@@ -41,7 +41,7 @@ describe('DatePicker and TimePicker', () => {
       expect(nineAm).toBeDefined();
       nineAm!.click();
       flushSync();
-      expect(onchange).toHaveBeenCalledWith('2026-11-23T09:00');
+      expect(onchange).toHaveBeenCalledWith('2026-11-23T15:00:00.000Z');
     } finally {
       await unmount(app);
     }
@@ -67,7 +67,7 @@ describe('DatePicker and TimePicker', () => {
       expect(opts.map((o) => o.textContent?.trim())).toEqual(['2:30 PM']);
       opts[0].click();
       flushSync();
-      expect(onchange).toHaveBeenCalledWith('2026-11-23T14:30');
+      expect(onchange).toHaveBeenCalledWith('2026-11-23T20:30:00.000Z');
     } finally {
       await unmount(app);
     }
@@ -96,10 +96,10 @@ describe('DatePicker and TimePicker', () => {
   it('board.setDue updates due_at and due_date_only optimistically', async () => {
     const patchMock = vi.spyOn(board, 'update').mockResolvedValue(true);
     board.items = { I1: item({ id: 'I1', due_at: '2026-11-23T23:00:00Z', due_date_only: true }) };
-    await board.setDue('I1', '2026-11-23T09:00');
+    await board.setDue('I1', '2026-11-23T15:00:00.000Z');
     expect(board.items.I1.due_date_only).toBe(false);
     expect(board.items.I1.due_at).toBe('2026-11-23T15:00:00.000Z');
-    expect(patchMock).toHaveBeenCalledWith('I1', { due_at: '2026-11-23T09:00' });
+    expect(patchMock).toHaveBeenCalledWith('I1', { due_at: '2026-11-23T15:00:00.000Z' });
 
     await board.setDue('I1', '2026-11-23');
     expect(board.items.I1.due_date_only).toBe(true);

@@ -31,7 +31,7 @@ describe('splitWhen / joinWhen', () => {
   it('joins for PATCH', () => {
     expect(joinWhen('', '09:00')).toBeNull();
     expect(joinWhen('2026-10-28', '')).toBe('2026-10-28');
-    expect(joinWhen('2026-10-28', '09:30')).toBe('2026-10-28T09:30');
+    expect(joinWhen('2026-10-28', '09:30')).toBe('2026-10-28T14:30:00.000Z');
   });
 });
 

@@ -1,18 +1,13 @@
-// The drawer's date pickers: a stored UTC instant <-> a workspace date plus an optional time, and
-// the quick picks. Pure; `now` is passed in. Slate reads `YYYY-MM-DD` as 17:00 workspace and a
-// naive `YYYY-MM-DDTHH:MM` as workspace wall time (ARCHITECTURE "The date rule").
+// The drawer's date pickers: a stored UTC instant <-> a date plus an optional time on the board's
+// clock, and the quick picks. Pure; `now` is passed in. A picked time is sent as its instant,
+// because Slate reads a time with no zone as workspace time, which may not be the person's; a date
+// with no time is sent bare (docs/core.md "The date rule").
 
 import { workspaceDay } from './quickadd';
-import { dateFormatter, defaultDueTime, uses24Hour, workspaceFormatter } from './timezone';
+import { clockTime, dateFormatter, isBareDate, parseHHMM, shownWhen, uses24Hour, workspaceInstant } from './timezone';
 
 /** The default due time: a date with no time means 17:00 workspace. */
 export const DEFAULT_TIME = '17:00';
-
-const hm = workspaceFormatter('en-GB', {
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-});
 
 /** 0 = Sunday … 6 = Saturday, for a YYYY-MM-DD calendar date. */
 export function weekday(ymd: string): number {
@@ -30,20 +25,27 @@ export function addDays(ymd: string, days: number): string {
   return new Date(Math.min(LAST_DAY, Math.max(FIRST_DAY, at))).toISOString().slice(0, 10);
 }
 
-/** A stored instant as the workspace date and time; `time` is '' for a date-only value: the item's
- * `due_date_only` when given, else (start dates, which have no flag) when it is the 17:00 default. */
+/** A stored date as the board's date and time; `time` is '' for a date with no time. `dateOnly` is
+ * the item's `due_date_only`, left out for start dates, which have no flag (`shownWhen`). */
 export function splitWhen(iso: string | null, dateOnly?: boolean): { date: string; time: string } {
   if (!iso) return { date: '', time: '' };
-  const at = new Date(iso);
-  const time = hm.format(at);
-  const bare = dateOnly ?? time === defaultDueTime();
-  return { date: workspaceDay(at), time: bare ? '' : time };
+  const { at, bare } = shownWhen(iso, dateOnly);
+  return { date: workspaceDay(at), time: bare ? '' : clockTime(at) };
 }
 
-/** What to PATCH: null clears, a bare date means 17:00, a date and time is workspace wall time. */
+/** What to send: null clears, a bare date has no time, a date and time is that moment on the
+ * board's clock as an instant. */
 export function joinWhen(date: string, time: string): string | null {
   if (!date) return null;
-  return time ? `${date}T${time}` : date;
+  return time ? workspaceInstant(date, ...parseHHMM(time)).toISOString() : date;
+}
+
+/** What to send for a start date, given what `joinWhen` made. Start dates have no date-only flag:
+ * the workspace's default due time reads as no time (`shownWhen`), so a time that falls exactly
+ * there goes one second later and stays a time. */
+export function asStart(when: string | null): string | null {
+  if (!when || isBareDate(when) || !shownWhen(when).bare) return when;
+  return new Date(Date.parse(when) + 1000).toISOString();
 }
 
 export interface QuickPick {
@@ -52,11 +54,11 @@ export interface QuickPick {
 }
 
 /** Today, Tomorrow, next Monday, and one week on from the current date (or from today). */
-export function quickPicks(now: Date, current: string | null = null): QuickPick[] {
+export function quickPicks(now: Date, current: string | null = null, dateOnly?: boolean): QuickPick[] {
   const today = workspaceDay(now);
   const weekday = new Date(`${today}T12:00:00Z`).getUTCDay(); // 0 = Sunday
   const toMonday = ((8 - weekday) % 7) || 7; // strictly after today
-  const from = current ? splitWhen(current).date : today;
+  const from = current ? splitWhen(current, dateOnly).date : today;
   return [
     { label: 'Today', date: today },
     { label: 'Tomorrow', date: addDays(today, 1) },

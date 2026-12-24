@@ -532,6 +532,8 @@ export interface Recurrence {
   dtstart?: string;
   lead_days?: number;
   missed_policy?: MissedPolicy;
+  /** The rule carries no time: each of its dates is a whole day, the same for everyone. */
+  date_only?: boolean;
   next_run_at?: string | null;
   trigger?: RecurTrigger;
   skip_weekends?: boolean;
@@ -610,6 +612,8 @@ export interface Prefs {
 export interface Me {
   /** Workspace or account IANA zone; when missing the board falls back to UTC. */
   timezone?: string;
+  /** The workspace's own zone, whatever this account's: dates with no time are days in it. */
+  workspace_timezone?: string;
   /** Workspace default HH:MM clock time for date-only due dates (default "17:00"). */
   default_due_time?: string;
   /** Workspace default HH:MM clock time for date-only agent starts (default "06:00"). */

@@ -1,13 +1,14 @@
 <script lang="ts">
   // How Slate reaches one agent (accounts.wake), on its Agents-page card: a runner (push), its
   // own app's scheduler (pull: shows the prompt to save there), or a person carrying the task
-  // (manual: Copy brief on the card). Admins change it here.
+  // (manual: Copy brief on the card). Whoever manages the agent changes it here: an admin, or the
+  // member it belongs to.
   import { patch } from '../../lib/api';
   import { saveControl } from '../../lib/control';
   import { board } from '../../lib/store.svelte';
   import type { Account, Wake } from '../../lib/types';
 
-  let { account, wake, admin, onchange }: { account: Account; wake: Wake; admin: boolean; onchange: () => void } =
+  let { account, wake, canManage, onchange }: { account: Account; wake: Wake; canManage: boolean; onchange: () => void } =
     $props();
 
   const LABEL: Record<Wake, string> = {
@@ -42,7 +43,7 @@
 </script>
 
 <div class="agent-wake" data-wake={wake}>
-  {#if admin}
+  {#if canManage}
     <select
       aria-label="How {account.display_name} is woken"
       value={wake}

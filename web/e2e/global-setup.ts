@@ -1,7 +1,7 @@
 // Bootstrap Alex, add an agent, seed one section, one list and a few items. Writes
 // the tokens and ids to .e2e/seed.json for the specs.
 import { writeFileSync } from 'node:fs';
-import { workspaceInstant } from '../src/lib/views';
+import { workspaceInstant } from '../src/lib/timezone';
 import { addDays } from '../src/lib/when';
 import { BASE_URL, SEED_FILE, today, type Seed } from './seed';
 

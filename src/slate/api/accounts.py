@@ -23,6 +23,7 @@ from slate.api.auth import AdminAuth, DbSession, ReadAuth, WriteAuth
 from slate.models import Account, Token
 from slate.ratelimit import limiter
 from slate.service import access, accounts, agent_rules, aiadd, lists
+from slate.service.errors import Forbidden
 from slate.settings import safe_link_schemes, settings
 
 router = APIRouter(tags=["accounts"])
@@ -256,6 +257,11 @@ class MeOut(BaseModel):
         "Email column in Notifications",
     )
     timezone: str = Field(default="UTC", description="Effective IANA timezone for this account")
+    workspace_timezone: str = Field(
+        default="UTC",
+        description="The workspace's IANA timezone: a date with no time, and a time sent with "
+        "no offset, are read in it",
+    )
     default_due_time: str = Field(
         default="17:00",
         description="Workspace default HH:MM clock time for date-only due dates",
@@ -635,6 +641,7 @@ def me_view(session, principal: accounts.Principal) -> MeOut:
         email=mailer.enabled(),
         link_schemes=safe_link_schemes(settings.link_schemes),
         timezone=accounts.timezone_name(principal.account),
+        workspace_timezone=dates.workspace_timezone(),
         default_due_time=dates.format_hhmm(dates.default_due_time()),
         agent_start_time=dates.format_hhmm(dates.agent_start_time()),
         session_expires_at=token.expires_at if token and token.browser_session else None,
@@ -747,6 +754,17 @@ def update_account(
     )
 
 
+def _limited_to_itself(session, auth, account_id: str, may: str) -> bool:
+    """Whether the caller is a limited credential, refused when it asks about another account:
+    what an account reaches and does goes past the few places such a credential was given."""
+    caller = access.caller(session)
+    if caller is None or not caller.limited or auth.principal.is_admin:
+        return False
+    if caller.account_id != account_id:
+        raise Forbidden(f"a limited credential can {may}")
+    return True
+
+
 @router.get("/accounts/{account_id}/effective-access", response_model=EffectiveAccessOut)
 def effective_access_preview(
     account_id: str,
@@ -758,13 +776,8 @@ def effective_access_preview(
     projects and lists with levels, actions allowed and denied (workspace + owner guardrails),
     and active human-sign-off rules. Allowed to an admin, the owning member of a personal
     agent, or the account itself (a limited token previews only its own credential)."""
-    from slate.service.errors import Forbidden
-
     accounts.require_self_owner_or_admin(session, auth.principal, account_id)
-    caller_acc = access.caller(session)
-    if caller_acc is not None and caller_acc.limited and not auth.principal.is_admin:
-        if caller_acc.account_id != account_id:
-            raise Forbidden("a limited credential can preview only its own access")
+    if _limited_to_itself(session, auth, account_id, "preview only its own access"):
         if token_id is not None and token_id != auth.principal.token_id:
             raise Forbidden("a limited credential can preview only its own access")
         token_id = auth.principal.token_id
@@ -790,8 +803,10 @@ def account_usage(
 ) -> dict:
     """What an account has been doing: events per day by source (`ui`, `api`, `mcp`,
     `system`), its busiest event types, and each live token's last use and request counts.
-    Request counts and `throttled` are since the server last started. Admin, or yourself."""
-    accounts.require_self_or_admin(auth.principal, account_id)
+    Request counts and `throttled` are since the server last started. Admins, the owning
+    member of a personal agent, or the account itself (a limited token reads only its own)."""
+    accounts.require_self_owner_or_admin(session, auth.principal, account_id)
+    _limited_to_itself(session, auth, account_id, "read only its own usage")
     return usage_view(session, account_id, days)
 
 

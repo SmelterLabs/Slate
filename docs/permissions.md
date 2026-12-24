@@ -18,7 +18,8 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
 - **Roles and shares over REST** (`api/permissions.py`, owner or admin through
   `permissions._require_manager`): `GET /members` (role, share count, last activity),
   `PUT /accounts/{id}/role`, `GET /accounts/{id}/access` (`permissions.effective`; an admin, or
-  the account itself), `GET /shares`, `PUT /shares` (`level` null revokes), `DELETE /shares/{id}`,
+  the account itself; a personal agent's owner reads the same through its effective-access
+  preview), `GET /shares`, `PUT /shares` (`level` null revokes), `DELETE /shares/{id}`,
   `GET /sections/{id}/access` and `GET /lists/{id}/access` (`permissions.who_can_see`: each
   account's level and `via` role, section, list or share). Nobody changes their own role; only
   the owner makes or unmakes an owner or admin, and making someone owner turns the old owner
@@ -175,8 +176,11 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   boundaries in `scope_json` (plus any `Token.limit_json`), and (c) the workspace admin deny-list.
   A personal agent never receives workspace `admin` scope; narrowing or revoking the owner's shares
   or disabling the owner immediately narrows or stops the agent (including live SSE streams via
-  `EventGate`). Owning members can always disable their personal agent, revoke its tokens, and
-  disconnect its connections even when `allow_member_byo` is turned off; one an admin disabled
+  `EventGate`). The owning member manages it as an admin manages any agent: its name, scope and
+  delivery (`PATCH /accounts/{id}`), tokens, usage and connections. `GET /agents` names the owner
+  (`account.owner_account_id`, null to a caller who does not see that member), and the board shows
+  the controls by it (`canManageAgent`). Owning members can always disable their personal agent,
+  revoke its tokens, and disconnect its connections even when `allow_member_byo` is turned off; one an admin disabled
   stays off until an admin turns it back on. No agent changes its own `scope_json`, and an agent
   whose scope names lists, sections or a level is never an admin, whatever its role
   (`access.scope_narrows`). Only the owner gives it work or approves its commands

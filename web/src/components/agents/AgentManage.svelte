@@ -1,7 +1,8 @@
 <script lang="ts">
   // One agent's usage and tokens, inside its Agents-page card: events per day for two weeks
   // (by source), its busiest event types, each live token with last use and request counts,
-  // and the admin actions: new token, revoke, disable. Data: GET /accounts/{id}/usage.
+  // and for whoever manages the agent (an admin, or the member it belongs to): new token, revoke,
+  // disable. Data: GET /accounts/{id}/usage.
   import { onMount } from 'svelte';
   import { api, get, patch } from '../../lib/api';
   import { bars, shortDay, scopeText, limitText, sourceShare, type Usage } from '../../lib/agentkit';
@@ -12,10 +13,10 @@
 
   let {
     account,
-    admin,
+    canManage,
     onnewtoken,
     ondisabled,
-  }: { account: Account; admin: boolean; onnewtoken: () => void; ondisabled: () => void } = $props();
+  }: { account: Account; canManage: boolean; onnewtoken: () => void; ondisabled: () => void } = $props();
 
   let usage = $state<Usage | null>(null);
   let error = $state<string | null>(null);
@@ -106,7 +107,7 @@
                   · {t.requests.read} reads, {t.requests.write} writes since restart{/if}</span
               >
             </span>
-            {#if admin || board.me?.account.id === account.id}
+            {#if canManage || board.me?.account.id === account.id}
               {#if confirm === t.id}
                 <button class="danger" onclick={() => void revoke(t.id)}>Revoke now</button>
                 <button class="link" onclick={() => (confirm = null)}>Keep</button>
@@ -117,7 +118,7 @@
           </li>
         {/each}
       </ul>
-      {#if admin}
+      {#if canManage}
         <div class="inline">
           <button class="secondary" onclick={onnewtoken}>New token</button>
           {#if board.me?.account.id !== account.id}

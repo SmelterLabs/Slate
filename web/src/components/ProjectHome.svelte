@@ -18,8 +18,8 @@
   const section = $derived(board.sections.find(s => s.id === id));
   const lists = $derived(board.listsOf(id).filter(list => list.kind !== 'drawer'));
   const work = $derived(myWork(
-    board.plainItems.filter(item => lists.some(list => list.id === item.list_id)),
-    board.me?.account.id ?? '', board.now, board.referenceListIds(),
+    board.workItems.filter(item => lists.some(list => list.id === item.list_id)),
+    board.me?.account.id ?? '', board.now,
   ));
   const attention = $derived([...new Map([
     ...work.askedOfMe, ...work.waitingOnMe, ...Object.values(work.buckets).flat(),

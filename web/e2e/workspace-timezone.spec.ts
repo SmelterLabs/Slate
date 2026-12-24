@@ -62,3 +62,45 @@ test('workspace metadata changes home, cards and new rules; stored rule zones su
   expect(after.dtstart).toBe(rule.dtstart);
   expect(errors).toEqual([]);
 });
+
+test('a person in another zone: a picked time is theirs, a date without one is the workspace’s day', async ({ page }) => {
+  const section = await api('POST', '/sections', { name: 'Personal zone', audience: 'personal' });
+  const list = await api('POST', '/lists', { section_id: section.id, name: 'Personal zone' });
+  // 17:00 in Chicago on Jan 9 is already Jan 10 in Tokyo; the card still says Jan 9.
+  const item = await api('POST', '/items', { list_id: list.id, title: 'Send the draft', due_at: '2030-01-09' });
+  await api('PUT', '/me/timezone', { timezone: 'Asia/Tokyo' });
+  try {
+    await signIn(page);
+    await page.goto(`/#/list/${list.id}?task=${item.id}`);
+    const task = page.locator('.tw');
+    const due = task.locator('.datepick-value[aria-label^="Due:"]');
+    await expect(due).toHaveText('Wed, Jan 9');
+
+    await due.click();
+    await task.getByLabel('Due time').fill('9:30am');
+    await task.getByLabel('Due time').press('Enter');
+    await expect(due).toHaveText('Wed, Jan 9 · 9:30 AM');
+    const stored = async () => (await api('GET', `/items/${item.id}`)).due_at;
+    await expect.poll(stored).toBe('2030-01-09T00:30:00Z');
+
+    await page.reload();
+    await expect(due).toHaveText('Wed, Jan 9 · 9:30 AM');
+
+    await task.locator('[data-refs-toggle]').click();
+    await task.getByRole('button', { name: 'Remind me' }).click();
+    await page.getByLabel('Remind at').fill('2030-01-08T18:00');
+    await page.locator('.rem-custom').getByRole('button', { name: 'Set' }).click();
+    await expect
+      .poll(async () => (await api('GET', `/items/${item.id}/reminders`)).map((r: { remind_at: string }) => r.remind_at))
+      .toEqual(['2030-01-08T09:00:00Z']);
+
+    await page.goto(`/#/list/${list.id}`);
+    await page.locator('#quick-add').fill('Call the venue 2030-01-09 4pm');
+    await page.locator('#quick-add').press('Enter');
+    await expect
+      .poll(async () => (await api('GET', `/items?list_id=${list.id}`)).find((i: { title: string }) => i.title === 'Call the venue')?.due_at)
+      .toBe('2030-01-09T07:00:00Z');
+  } finally {
+    await api('PUT', '/me/timezone', { timezone: null });
+  }
+});

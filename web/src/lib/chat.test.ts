@@ -1,7 +1,9 @@
+import payloads from './server-payloads.json';
 import { describe, expect, it } from 'vitest';
 import {
   agentChats,
   applyTurnEvent,
+  withOpenTurns,
   dismissTurn,
   safeFailureSummary,
   turnLine,
@@ -242,17 +244,77 @@ describe('agent turns (applyTurnEvent)', () => {
       const next = applyTurnEvent(t, turn(end));
       expect(states(next)).toEqual(['A1/-/unable']);
       expect(next[0].summary).toBeTruthy();
-      expect(dismissTurn(next, 'A1', null)).toEqual([]);
+      expect(dismissTurn(next, next[0])).toEqual([]);
     }
   });
 
-  it('handles doc turn events and unsupported states identically to chat turns', () => {
+  it('clearing takes away the line it was pressed on, and shows the open turn under a notice', () => {
+    const at = (state: AgentTurn['state']): AgentTurn => ({ agent_id: 'MY_AGENT', thread_id: null, state });
+    for (const state of ['unable', 'unsupported', 'waiting'] as const) {
+      expect(dismissTurn([at(state)], at(state))).toEqual([]);
+      for (const other of ['working', 'expired'] as const) {
+        const open = [at(other)];
+        expect(dismissTurn(open, at(state))).toBe(open);
+      }
+    }
+    for (const state of ['waiting', 'working', 'expired'] as const) {
+      const open = [at(state)];
+      const covered = applyTurnEvent(open, payloads['message.mentioned_agent']).filter((t) => t.agent_id === 'MY_AGENT');
+      expect(states(covered)).toEqual(['MY_AGENT/-/unsupported']);
+      expect(dismissTurn(covered, at('unsupported'))).toEqual(open);
+      // The server has since listed the open turns without it: it ended, and stays ended.
+      expect(dismissTurn(withOpenTurns(covered, []), at('unsupported'))).toEqual([]);
+    }
+  });
+
+  it('a mention does not undo a turn taken after it, and does replace an older one', () => {
+    const mention = { type: 'message.mentioned_agent', at: '2026-11-04T15:00:00.123456Z', after: { for: ['A1'] } };
+    const taken = (since: string): AgentTurn[] => [{ agent_id: 'A1', thread_id: null, state: 'working', since }];
+    expect(states(applyTurnEvent(taken('2026-11-04T15:00:02Z'), mention))).toEqual(['A1/-/working']);
+    expect(states(applyTurnEvent(taken('2026-11-04T14:00:00Z'), mention))).toEqual(['A1/-/waiting']);
+  });
+
+  // server-payloads.json is what the server really sent (tests/test_board_payloads.py).
+  it.each([
+    ['message.mentioned_agent', '-', 'Its runner does not answer in chat'],
+    ['doc.mentioned_agent', 'THREAD', 'Its runner does not answer on pages'],
+  ] as const)('%s: an agent whose runner cannot take it shows as unable to answer here', (type, thread, why) => {
+    const t = applyTurnEvent([], payloads[type]);
+    expect(states(t).sort()).toEqual([`MY_AGENT/${thread}/unsupported`, `OTHER_AGENT/${thread}/waiting`]);
+    expect(t.find((x) => x.agent_id === 'MY_AGENT')).toMatchObject({ summary: why, reason: 'missing_capability' });
+    expect(applyTurnEvent(t, payloads[type])).toEqual(t);
+    // Connected since: the next mention there reaches it.
+    const again = { ...payloads[type], after: { ...payloads[type].after, for: ['MY_AGENT'], capability_mismatches: undefined } };
+    expect(states(applyTurnEvent(t, again))).toContain(`MY_AGENT/${thread}/waiting`);
+  });
+
+  it('says why for each reason the server gives, and passes on one it does not know', () => {
+    const [mismatch] = payloads['doc.mentioned_agent'].after.capability_mismatches;
+    const why = (over: object) =>
+      applyTurnEvent([], { type: 'doc.mentioned_agent', after: { for: [], capability_mismatches: [{ ...mismatch, ...over }] } })[0].summary;
+    expect(why({ reason: 'no_healthy_connection' })).toBe('Its runner is offline');
+    expect(why({ reason: 'list_not_connected' })).toBe('Its runner is not connected to this list');
+    expect(why({ reason: 'something_new', detail: 'Paused for maintenance.' })).toBe('Paused for maintenance.');
+  });
+
+  it('a fresh list of open turns keeps the notices only the events tell of', () => {
+    const held: AgentTurn[] = [
+      { agent_id: 'A1', thread_id: null, state: 'unsupported' },
+      { agent_id: 'A2', thread_id: null, state: 'unable' },
+      { agent_id: 'A3', thread_id: null, state: 'working' },
+    ];
+    const open: AgentTurn[] = [{ agent_id: 'A2', thread_id: null, state: 'waiting' }];
+    expect(states(withOpenTurns(held, open)).sort()).toEqual(['A1/-/unsupported', 'A2/-/waiting']);
+    expect(withOpenTurns(undefined, undefined)).toEqual([]);
+  });
+
+  it('handles doc turn events identically to chat turns', () => {
     let t = applyTurnEvent([], {
       type: 'doc.mentioned_agent',
       at: '2026-11-04T15:00:00Z',
-      after: { doc_id: 'D1', thread_id: 'C1', for: ['A1'], unsupported: ['A2'] },
+      after: { doc_id: 'D1', thread_id: 'C1', for: ['A1'] },
     });
-    expect(states(t).sort()).toEqual(['A1/C1/waiting', 'A2/C1/unsupported']);
+    expect(states(t)).toEqual(['A1/C1/waiting']);
     t = applyTurnEvent(t, {
       type: 'doc.agent_turn',
       at: '2026-11-04T15:00:05Z',

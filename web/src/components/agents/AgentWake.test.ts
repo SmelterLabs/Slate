@@ -11,7 +11,7 @@ it('copies a task-only prompt with the core lease calls', async () => {
     target,
     props: {
       account: { id: 'A1', handle: 'my-agent', display_name: 'My Agent', kind: 'agent' },
-      wake: 'pull', admin: false, onchange: vi.fn(),
+      wake: 'pull', canManage: false, onchange: vi.fn(),
     },
   });
   try {

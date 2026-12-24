@@ -1,9 +1,8 @@
 // Presentation evidence, not a runner queue: Slate exposes reports and presence, not receipt,
 // capacity, queue position or an ETA. A passed due gate alone never means a request was sent.
 import type { AgentEntry, AgentFlag, Item } from './types';
-import { workspaceDay } from './quickadd';
-import { agentStartTime, parseHHMM } from './timezone';
-import { workspaceInstant, isClosed } from './views';
+import { agentStartTime, parseHHMM, scheduleTimezone, whenDay, workspaceInstant } from './timezone';
+import { isClosed } from './views';
 
 export const PICKUP_WAIT_MS = 2 * 60_000;
 /** How long a `working` report counts as fresh; the agent badge dims one older than this. */
@@ -36,8 +35,7 @@ export function dueRunAt(item: Pick<Item, 'due_at' | 'due_date_only'>): number |
   const due = new Date(item.due_at);
   if (!Number.isFinite(due.getTime())) return;
   if (!item.due_date_only) return due.getTime();
-  const [h, m] = parseHHMM(agentStartTime());
-  return workspaceInstant(workspaceDay(due), h, m).getTime();
+  return workspaceInstant(whenDay(item.due_at, true), ...parseHHMM(agentStartTime()), scheduleTimezone()).getTime();
 }
 
 /** Latest timestamp of an agent report on the card (live badge or standing line from an idle finish). */

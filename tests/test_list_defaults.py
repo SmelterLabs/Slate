@@ -311,6 +311,33 @@ def test_pending_due_fallback_only_releases_for_work_lists(client, alex, todo, d
     assert any(alert["reason"] == "due" for alert in alerts) is not reference
 
 
+@pytest.mark.parametrize("where", ["lists", "sections"])
+@pytest.mark.parametrize("assignees", [[], ["alex"]])
+def test_a_due_alert_goes_with_its_archived_list(client, alex, todo, db, where, assignees):
+    from slate.service import attention
+
+    route = f"{API}/inbox/alerts"
+    attention.release(db, utcnow())
+    cursor = client.get(route, headers=alex).headers["X-Slate-Cursor"]
+    late = (utcnow() - timedelta(days=2)).isoformat()
+    file(client, alex, list_id=todo["id"], due_at=late, assignees=assignees)
+    assert due.emit_due_events(db, now=utcnow()) > 0
+
+    def told():
+        entries = client.get(f"{API}/inbox", headers=alex).json()
+        return any(e["reason"] == "due" for e in entries)
+
+    place = f"{API}/{where}/{todo['id'] if where == 'lists' else todo['section_id']}"
+    assert told()
+    client.patch(place, headers=alex, json={"archived": True}).raise_for_status()
+    assert not told()
+    attention.release(db, utcnow())
+    alerts = client.get(route, headers=alex, params={"after": cursor}).json()
+    assert not any(alert["reason"] == "due" for alert in alerts)
+    client.patch(place, headers=alex, json={"archived": False}).raise_for_status()
+    assert told()
+
+
 def test_a_guests_card_does_not_go_to_a_workspace_agent_by_default(
     client, alex, todo, make_account
 ):

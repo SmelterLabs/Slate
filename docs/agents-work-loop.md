@@ -49,8 +49,8 @@ clients, the skill), `docs/chat.md` (chat), `docs/notifications.md` (push).
   move that would name one goes to the next case.
 - **Review summary and clarification**: `review` carries `status` saying in one line what the
   person should check. When an agent reports or finishes `review` without a `status` (including a
-  bare `SLATE: review` closing line), Slate never converts it to `done`: it keeps the card open in
-  `review` with `CLARIFICATION_STANDING`, sets `clarification_requested: true` on `item.reported`,
+  comment ending in a bare `SLATE: review` or `SLATE: review:` line), Slate never converts it to
+  `done`: it keeps the card open in `review` with `CLARIFICATION_STANDING`, sets `clarification_requested: true` on `item.reported`,
   and adds a clarification prompt to `GET /items/{id}/brief` for the next turn. Its optional
   `waiting_on` is the person who checks it (default: whoever asked this turn, else the owner); it
   does not set who the card waits on. A note is also posted as a comment (`comment=false` to skip);
@@ -76,9 +76,11 @@ clients, the skill), `docs/chat.md` (chat), `docs/notifications.md` (push).
   to token `last_used_at`. Never persisted: it is bookkeeping, not a change, so it has no event and
   `/agents` is not in `CACHEABLE`.
 - **Roster** (`service/agents.py`, `GET /agents?kind=agent|person|all`, MCP `slate_agents`): one row
-  per account with presence, what it is on (items whose flag it set), open assignments, events in
+  per account with presence, whose personal agent it is (`account.owner_account_id`), what it is on
+  (items whose flag it set), open assignments, events in
   the last 24 h (index `ix_events_actor_id_id`) and how often the rate limit refused it. "What it
-  is on" lists only flagged items that are not archived, not trashed and not in a done or
+  is on" and the open assignments leave out cards in an archived list or section or a reference
+  list; "what it is on" lists only flagged items that are not archived, not trashed and not in a done or
   cancelled status, the same rule as Needs you (`web/src/lib/attention.ts`).
 - **Per-actor events:** `/events`, the stream and `slate_events` take `actor` (handle or id).
   `/events` also takes `actor_kind=person|agent` and `tail=true` (the newest `limit` events,
@@ -607,7 +609,8 @@ The agent-facing version is `docs/agents/pull-agents.md`.
 
 - **`accounts.wake`** (`push` | `pull` | `manual`, default `push`): set on
   create/PATCH (`accounts.WAKE_MODES`, an `account.updated` event) and on the Agents page
-  (`agents/AgentWake.svelte`, with the saved prompt for `pull`). `GET /agents` rows carry `wake`.
+  (`agents/AgentWake.svelte`, with the saved prompt for `pull`). `GET /agents` rows carry `wake`. An admin
+  sets it, or the member a personal agent belongs to.
   Nothing in core branches on it except who a run request notifies.
 - **Nudge** (`work.nudge_fields`): `item.run_requested` (Run now, or the 06:00 run stage in
   `service/due.py`) carries `nudge: [{id, name, wake}]` and `notify: [account ids]` when an agent
@@ -632,7 +635,9 @@ The agent-facing version is `docs/agents/pull-agents.md`.
   pass. Slate's own comments (report notes) never do, so a note can't re-trigger. An agent author is
   reported through `reports.report(state, comment=False, complete=<assigned>)` with the
   comment as its reply (so the standing is derived from it) and the text after a second colon
-  (`SLATE: done: Sent the invoice.`) as its `status`; a bare `SLATE: review` is `done`;
+  (`SLATE: done: Sent the invoice.`) as its `status`; a review line with
+  no text stays in review and asks for clarification (the adapters, which read their own agent's
+  reply, record it as `done` before it reaches Slate);
   `answered` clears its own badge only; `ask <handle>: <question> [a | b]` is a `blocked` report with the
   question, and the comment itself becomes the ask (addressed to the person, `ask_json` set). A
   person gets `done` → the list's done status (`reports.done_status`); the rest change nothing.
@@ -883,8 +888,9 @@ mentions it, or an Ask addressed to it) is a turn the runner takes; the answer l
   gateway adapter declares `doc` and runs it through `run_chat` with `doc_prompt` (page text,
   thread and mention quoted as data; its own session per doc thread); CLI and the runner example
   release it. `slate_connect` gives gateway connections `doc`.
-- **Board**: the reply is an ordinary `doc.commented`, so the discussion shows it live. There is
-  no "is working" indicator for docs.
+- **Board**: the reply is an ordinary `doc.commented`, so the discussion shows it live. The page
+  shows its open turns, from `GET /docs/{id}` `agent_turns` and then the events
+  (`docs/docs-and-files.md`).
 - Tests: `tests/test_doc_wake.py`, `tests/test_clients.py` (runner doc turns, the 422 fallback),
   `integrations/hermes/test_hermes_chat_adapter.py` (doc prompt, sessions, guest quoting).
 

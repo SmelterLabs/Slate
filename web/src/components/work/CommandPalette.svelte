@@ -258,7 +258,7 @@
     const secNames = new Map(board.sections.map((s) => [s.id, s.name]));
     const out: Command[] = [];
     for (const it of board.plainItems) {
-      const archived = !!it.archived_at;
+      const archived = !!it.archived_at || !board.isLiveList(it.list_id);
       if (archived && !includeArchived) continue;
       const closed = it.status?.kind === 'done' || it.status?.kind === 'cancelled';
       if (closed && !includeClosed) continue;

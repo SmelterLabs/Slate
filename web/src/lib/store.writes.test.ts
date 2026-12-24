@@ -395,7 +395,7 @@ describe('bulk, trash and quick add', () => {
     routes.set('PATCH /recurrences/R1', () => ({ id: 'R1', ended_at: '2026-11-16T00:00:00Z' }));
     await board.quickAdd('L1', { title: 'Bins out', tags: [], assignees: [], priority: null, due: '2026-11-16', start: null, list: null, rrule: 'FREQ=WEEKLY;BYDAY=MO' });
     expect(writes().map((w) => w.path)).toEqual(['/recurrences']);
-    expect(lastWrite()?.body).toEqual({ list_id: 'L1', title_template: 'Bins out', rrule: 'FREQ=WEEKLY;BYDAY=MO', dtstart: '2026-11-16' });
+    expect(lastWrite()?.body).toEqual({ list_id: 'L1', title_template: 'Bins out', rrule: 'FREQ=WEEKLY;BYDAY=MO', dtstart: '2026-11-16', timezone: 'America/Chicago' });
     expect(board.toastAction?.label).toBe('Undo');
     board.items.SP1 = item({ id: 'SP1', title: 'Bins out', recurrence_id: 'R1' });
     await board.undoLast();
@@ -439,6 +439,7 @@ describe('bulk, trash and quick add', () => {
       title_template: 'Weekly review',
       rrule: 'FREQ=WEEKLY;BYDAY=FR',
       dtstart: '2026-11-20',
+      timezone: 'America/Chicago',
       priority: 'high',
       body_template_md: 'https://example.com',
     });
