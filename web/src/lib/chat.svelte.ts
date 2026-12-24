@@ -20,6 +20,7 @@ import {
   type Channel,
   type ChatFile,
   type ChatMessage,
+  type TurnChange,
   pastedName,
 } from './chat';
 import { board } from './store.svelte';
@@ -40,8 +41,8 @@ class Chat {
   /** Each channel's open agent turns ("My Agent is working…"): seeded from `GET /channels`, then
    * kept by the `message.mentioned_agent` / `message.agent_turn` events. */
   turns = $state<Record<string, AgentTurn[]>>({});
-  /** Bumped by every turn event, so a channel list fetched before one cannot undo it. */
-  #turnLog = new TurnLog<SlateEvent>();
+  /** So a channel list cannot undo a turn change made while it was being fetched. */
+  #turnLog = new TurnLog();
   #off: (() => void) | null = null;
   #countTimer: ReturnType<typeof setTimeout> | undefined;
   /** Exact exposures this session, also used for matching Inbox entries. */
@@ -108,10 +109,10 @@ class Chat {
 
   async refreshChannels() {
     try {
-      const [found, heard] = await this.#turnLog.during(get<Channel[]>('/channels'));
+      const [found, meanwhile] = await this.#turnLog.during(get<Channel[]>('/channels'));
       this.channels = found;
       this.turns = Object.fromEntries(found.map((c) => [c.key, withOpenTurns(this.turns[c.key], c.agent_turns)]));
-      for (const ev of heard) this.#setTurn(ev);
+      for (const change of meanwhile) this.#setTurns(change);
       this.loaded = true;
     } catch (e) {
       board.loadFailed('refresh chat channels', e);
@@ -152,15 +153,18 @@ class Chat {
 
   /** One chat-turn event into its channel's turns (idempotent: see `applyTurnEvent`). */
   applyTurn(ev: SlateEvent) {
-    this.#turnLog.heard(ev);
-    this.#setTurn(ev);
+    const place = (ev.after as { channel?: string } | null)?.channel;
+    if (place) this.#change({ place, apply: (turns) => applyTurnEvent(turns, ev) });
   }
 
-  #setTurn(ev: SlateEvent) {
-    const key = (ev.after as { channel?: string } | null)?.channel;
-    if (!key) return;
-    const next = applyTurnEvent(this.turns[key] ?? [], ev);
-    if (next !== this.turns[key]) this.turns[key] = next;
+  #change(change: TurnChange) {
+    this.#turnLog.add(change);
+    this.#setTurns(change);
+  }
+
+  #setTurns({ place, apply }: TurnChange) {
+    const next = apply(this.turns[place] ?? []);
+    if (next !== this.turns[place]) this.turns[place] = next;
   }
 
   async #refetch(id: string, channel?: string, parent?: string | null) {
@@ -455,10 +459,7 @@ class Chat {
 
   /** Dismiss a local `unable` or `unsupported` turn notice in a channel or thread. */
   dismissTurn(channel: string, threadId: string | null, agentId: string) {
-    const cur = this.turns[channel];
-    if (!cur?.length) return;
-    const next = dropTurn(cur, agentId, threadId);
-    if (next !== cur) this.turns[channel] = next;
+    this.#change({ place: channel, apply: (turns) => dropTurn(turns, agentId, threadId) });
   }
 
   /** Retry an agent's failed or expired turn: clears an expired lease first, then re-mentions. */

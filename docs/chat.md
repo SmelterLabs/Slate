@@ -121,7 +121,7 @@ One channel per list and per section, plus `general` (`service/chat.py`, `api/ch
   (`lib/chat.ts` `withOpenTurns`). A guest's copy of the event has no entry for a workspace agent,
   and no `capability_mismatches` at all when that leaves none (`access._scrub_mention`). The agent's own post does not clear it: a runner-taken turn is fenced (`run_id`), so only
   `/work/chat/finish` ends it, and its `done` arrives in the same change as the reply; an interim
-  message mid-turn keeps the line. Race: the turn events heard while a channel list is being
+  message mid-turn keeps the line. Race: the turn events heard, and the notices cleared here, while a channel list is being
   fetched are applied again on top of it (`lib/chat.ts` `TurnLog`), so the list never undoes one and
   one never hides another agent's turn; a page does the same. The two event types do not refetch a message.
   The board's tests read real events from `web/src/lib/server-payloads.json`, which

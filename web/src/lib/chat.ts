@@ -131,24 +131,30 @@ export function withOpenTurns(held: AgentTurn[] | undefined, open: AgentTurn[] |
 
 type TurnEvent = { type: string; after: unknown; at?: string };
 
-/** Keeps the turn events heard while a list of open turns is being fetched. The answer may be
- * older than any of them, so they are applied again on top of it (`applyTurnEvent` sets a value
- * per agent and thread): what changed meanwhile stays changed, and every other turn is taken. */
-export class TurnLog<E extends TurnEvent> {
-  #fetches = new Set<E[]>();
+/** One change to the turns of a channel or page (`place`): an event heard, or a notice cleared here. */
+export interface TurnChange {
+  place: string;
+  apply: (turns: AgentTurn[]) => AgentTurn[];
+}
 
-  heard(ev: E) {
-    for (const events of this.#fetches) events.push(ev);
+/** Keeps the changes made while a list of open turns is being fetched. The answer may be older
+ * than any of them, so they are applied again on top of it, in order (each sets a value per agent
+ * and thread): what changed meanwhile stays changed, and every other turn is taken. */
+export class TurnLog {
+  #fetches = new Set<TurnChange[]>();
+
+  add(change: TurnChange) {
+    for (const changes of this.#fetches) changes.push(change);
   }
 
-  /** What `fetch` answered, and the events heard while it did, in order. */
-  async during<T>(fetch: Promise<T>): Promise<[T, E[]]> {
-    const events: E[] = [];
-    this.#fetches.add(events);
+  /** What `fetch` answered, and the changes made while it did, in order. */
+  async during<T>(fetch: Promise<T>): Promise<[T, TurnChange[]]> {
+    const changes: TurnChange[] = [];
+    this.#fetches.add(changes);
     try {
-      return [await fetch, events];
+      return [await fetch, changes];
     } finally {
-      this.#fetches.delete(events);
+      this.#fetches.delete(changes);
     }
   }
 }

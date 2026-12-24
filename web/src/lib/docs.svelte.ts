@@ -7,7 +7,7 @@ import { authHeaders } from './api';
 // Pure helpers are in docs.ts.
 
 import { api, ApiError, get, patch, post } from './api';
-import { DOC_TURN_EVENTS, TurnLog, applyTurnEvent, dismissTurn as dropTurn, withOpenTurns, type AgentTurn } from './chat';
+import { DOC_TURN_EVENTS, TurnLog, applyTurnEvent, dismissTurn as dropTurn, withOpenTurns, type AgentTurn, type TurnChange } from './chat';
 import type { Anchor, Doc, DocComment, DocDiff, DocEvent, DocFile, DocRevision, DocSummary, DocTemplate, DocVersion, Drawer, Place, RevisionCompare, SectionDocuments } from './docs';
 import { PAGE_DRAFT_PREFIX } from './drafts';
 import { withStorage } from './storage';
@@ -60,7 +60,7 @@ class Docs {
   focusComment = $state<string | null>(null);
   /** Per-doc agent turns ("My Agent is working…", unable, expired, unsupported). */
   turns = $state<Record<string, AgentTurn[]>>({});
-  #turnLog = new TurnLog<SlateEvent>();
+  #turnLog = new TurnLog();
   #activityTimer: ReturnType<typeof setTimeout> | undefined;
   #saved: Text | null = null;
   #saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -232,11 +232,11 @@ class Docs {
     this.draft = null;
     this.#saved = null;
     try {
-      const [d, heard] = await this.#turnLog.during(get<Doc>(`/docs/${encodeURIComponent(id)}`));
+      const [d, meanwhile] = await this.#turnLog.during(get<Doc>(`/docs/${encodeURIComponent(id)}`));
       if (generation !== this.#openGeneration) return;
       this.#show(d, true);
       this.turns[d.id] = withOpenTurns(this.turns[d.id], d.agent_turns);
-      for (const ev of heard) this.#setTurn(ev);
+      for (const change of meanwhile) this.#setTurns(change);
       this.saveFailed = false;
       this.#recover(d);
       void this.loadActivity(id);
@@ -767,16 +767,18 @@ class Docs {
 
   /** Apply one `doc.mentioned_agent` / `doc.agent_turn` event into `turns[docId]`. */
   applyTurn(ev: SlateEvent) {
-    this.#turnLog.heard(ev);
-    this.#setTurn(ev);
+    const place = ((ev.after ?? {}) as { doc_id?: string }).doc_id ?? ev.subject_id;
+    if (place) this.#change({ place, apply: (turns) => applyTurnEvent(turns, ev) });
   }
 
-  #setTurn(ev: SlateEvent) {
-    const after = (ev.after ?? {}) as { doc_id?: string };
-    const docId = after.doc_id ?? ev.subject_id;
-    if (!docId) return;
-    const next = applyTurnEvent(this.turns[docId] ?? [], ev);
-    if (next !== this.turns[docId]) this.turns[docId] = next;
+  #change(change: TurnChange) {
+    this.#turnLog.add(change);
+    this.#setTurns(change);
+  }
+
+  #setTurns({ place, apply }: TurnChange) {
+    const next = apply(this.turns[place] ?? []);
+    if (next !== this.turns[place]) this.turns[place] = next;
   }
 
   /** Clear an agent's expired doc turn (`POST /work/doc/clear`). */
@@ -792,10 +794,7 @@ class Docs {
 
   /** Dismiss a local `unable` or `unsupported` doc turn notice. */
   dismissTurn(docId: string, threadId: string | null, agentId: string) {
-    const cur = this.turns[docId];
-    if (!cur?.length) return;
-    const next = dropTurn(cur, agentId, threadId);
-    if (next !== cur) this.turns[docId] = next;
+    this.#change({ place: docId, apply: (turns) => dropTurn(turns, agentId, threadId) });
   }
 
   /** Retry an agent's failed or expired doc turn by clearing if expired and re-asking in the thread. */

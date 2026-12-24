@@ -96,6 +96,51 @@ describe('chat store agent turns', () => {
     expect(chat.turns['list:L1'].map((t) => t.agent_id)).toEqual(['A1', 'A2']);
   });
 
+  describe('a notice cleared while the list loads', () => {
+    const mention = () =>
+      chat.applyTurn({ ...ev('message.mentioned_agent', {}), after: { ...payloads['message.mentioned_agent'].after, channel: 'list:L1' } });
+    const clear = async () => chat.dismissTurn('list:L1', null, 'MY_AGENT');
+    const retry = () => chat.retryTurn('list:L1', null, { id: 'MY_AGENT', handle: 'my-agent' }, false);
+    const seen = () => chat.turns['list:L1'].map((t) => `${t.agent_id}/${t.state}`).sort();
+    const others = ['A3/working', 'OTHER_AGENT/waiting'];
+
+    /** A list that is on its way, answered only by `land`; a message posted meanwhile is taken at once. */
+    function refreshing() {
+      const release = serve([channel({
+        agent_turns: [
+          { agent_id: 'OTHER_AGENT', thread_id: null, state: 'waiting' },
+          { agent_id: 'A3', thread_id: null, state: 'working' },
+        ],
+      })]);
+      const list = fetch;
+      vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) =>
+        init?.method === 'POST' ? Promise.resolve(new Response(JSON.stringify({ id: 'M2', channel: 'list:L1' }))) : list(url, init)));
+      const refresh = chat.refreshChannels();
+      return async () => (release(), await refresh);
+    }
+
+    it.each([['Clear', clear], ['Retry', retry]])('%s: it stays gone, the others stay, and a new mention shows again', async (_, press) => {
+      const land = refreshing();
+      mention();
+      expect(seen()).toContain('MY_AGENT/unsupported');
+      await press();
+      expect(seen()).not.toContain('MY_AGENT/unsupported');
+      await land();
+      expect(seen()).toEqual(others);
+      mention();
+      expect(seen()).toEqual([...others, 'MY_AGENT/unsupported'].sort());
+    });
+
+    it.each([['Clear', clear], ['Retry', retry]])('%s: a mention after it, still before the list lands, shows', async (_, press) => {
+      const land = refreshing();
+      mention();
+      await press();
+      mention();
+      await land();
+      expect(seen()).toEqual([...others, 'MY_AGENT/unsupported'].sort());
+    });
+  });
+
   it('a channel list fetched before a turn event does not undo it', async () => {
     const release = serve([channel({ agent_turns: [{ agent_id: 'A1', thread_id: null, state: 'waiting' }] })]);
     const refresh = chat.refreshChannels();
