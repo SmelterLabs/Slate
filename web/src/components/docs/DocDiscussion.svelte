@@ -20,9 +20,9 @@
   import { isSendKey, MentionPicker } from '../../lib/mentions.svelte';
   import { board } from '../../lib/store.svelte';
   import type { Account } from '../../lib/types';
-  import AgentTurnStatus from '../AgentTurnStatus.svelte';
   import Avatars from '../Avatars.svelte';
   import Icon from '../Icon.svelte';
+  import DocTurns from './DocTurns.svelte';
 
   let { docId, isFile = false, viewedRevision, onclose }: { docId: string; isFile?: boolean; viewedRevision?: number; onclose: () => void } = $props();
 
@@ -215,12 +215,7 @@
           {@render thread(r.thread, false)}
         {/if}
       {/each}
-      <AgentTurnStatus
-        turns={docTurns}
-        onclear={(t) => docs.clearTurn(docId, t.thread_id, t.agent_id)}
-        onretry={(t, who) => docs.retryTurn(docId, t.thread_id, who, t.state === 'expired')}
-        ondismiss={(t) => docs.dismissTurn(docId, t.thread_id, t.agent_id)}
-      />
+      <DocTurns {docId} turns={docTurns} />
     </div>
     <div class="dd-compose">
       {#if picker.open}
@@ -355,12 +350,7 @@
     {#each t.replies as r (r.id)}
       <div class="dd-reply">{@render comment(r, false)}</div>
     {/each}
-    <AgentTurnStatus
-      turns={turnsIn(docs.turns[docId], t.root.id)}
-      onclear={(turn) => docs.clearTurn(docId, turn.thread_id, turn.agent_id)}
-      onretry={(turn, who) => docs.retryTurn(docId, turn.thread_id, who, turn.state === 'expired')}
-      ondismiss={(turn) => docs.dismissTurn(docId, turn.thread_id, turn.agent_id)}
-    />
+    <DocTurns {docId} turns={turnsIn(docs.turns[docId], t.root.id)} />
     <div class="dd-thread-tools">
       {#if replyTo === t.root.id}
         <!-- svelte-ignore a11y_autofocus -->

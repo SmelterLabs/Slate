@@ -3019,7 +3019,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### DocOut
 
-`id`: string, `kind`: `page` \| `file` \| `folder`, `file`: DocRevisionOut?, `pinned`: PinnedOut?, `pinned_to_top`: PinnedTopOut?, `title`: string, `icon`: string?, `parent_id`: string?, `section_id`: string?, `list_id`: string?, `position`: integer, `revision`: integer, `version_no`: integer, `created_by`: string?, `created_at`: date-time, `updated_by`: string?, `updated_at`: date-time, `archived_at`: date-time?, `comment_count`: integer, `open_threads`: integer, `tags`: [string], `snippet`: string?, `body_md`: string, `path`: [DocRef], `children`: [DocSummaryOut], `outline`: [HeadingOut], `facts`: [FactOut], `tasks`: [ItemOut], `missing_tasks`: [string], `docs`: [DocRef], `backlinks`: [DocRef], `files`: [DocFileOut], `revisions`: [DocRevisionOut], `words`: integer
+`id`: string, `kind`: `page` \| `file` \| `folder`, `file`: DocRevisionOut?, `pinned`: PinnedOut?, `pinned_to_top`: PinnedTopOut?, `title`: string, `icon`: string?, `parent_id`: string?, `section_id`: string?, `list_id`: string?, `position`: integer, `revision`: integer, `version_no`: integer, `created_by`: string?, `created_at`: date-time, `updated_by`: string?, `updated_at`: date-time, `archived_at`: date-time?, `comment_count`: integer, `open_threads`: integer, `tags`: [string], `snippet`: string?, `body_md`: string, `path`: [DocRef], `children`: [DocSummaryOut], `outline`: [HeadingOut], `facts`: [FactOut], `tasks`: [ItemOut], `missing_tasks`: [string], `docs`: [DocRef], `backlinks`: [DocRef], `files`: [DocFileOut], `revisions`: [DocRevisionOut], `words`: integer, `agent_turns`: [AgentTurnOut]
 
 ### DeletedOut
 

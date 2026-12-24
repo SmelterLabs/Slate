@@ -473,11 +473,7 @@ def unread(
 
 
 def agent_turns(session: Session) -> dict[str, list[dict[str, Any]]]:
-    """{channel: [open agent turns]} for the board's "is working" line (service/turns.py).
-    A row not yet taken is `waiting` (mentioned, the runner has not picked it up); a taken row
-    with a live lease is `working`; a taken row whose lease ran out is `expired` (the run is
-    gone and the turn waits for its runner to reconcile, or for a person's Clear,
-    `POST /work/chat/clear`)."""
+    """{channel: [open agent turns]} for the board's "is working" line (`turns.turn_view`)."""
     from slate.service import turns  # turns reaches work, which reaches this module's users
 
     now = utcnow()
@@ -485,16 +481,7 @@ def agent_turns(session: Session) -> dict[str, list[dict[str, Any]]]:
     for row in session.scalars(
         select(ChatWake).order_by(ChatWake.channel, ChatWake.thread_id, ChatWake.account_id)
     ):
-        state = turns.state(row, now)
-        since = row.created_at if state == "waiting" else row.claimed_at
-        out[row.channel].append(
-            {
-                "agent_id": row.account_id,
-                "thread_id": row.thread_id or None,
-                "state": state,
-                "since": since,
-            }
-        )
+        out[row.channel].append(turns.turn_view(row, now))
     return out
 
 

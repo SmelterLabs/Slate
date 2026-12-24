@@ -112,8 +112,8 @@ supervision, wake and run transitions recorded under someone else (`_hidden_agen
 `item.retries_paused` and `item.retries_resumed`,
 `item.run_requested`, `item.stop_requested`, and `item.approval_decided` whose `after.for` targets
 only workspace agents (for any reason: `now`, `due`, `retry`, `stalled`), `doc.mentioned_agent` /
-`message.mentioned_agent` targeting only workspace agents (one whose runner is offline is named in
-`capability_mismatches`), `doc.agent_turn` / `message.agent_turn`
+`message.mentioned_agent` targeting only workspace agents (one whose runner cannot take it is named in
+`capability_mismatches`, which a guest's copy of a mixed mention loses with the entry), `doc.agent_turn` / `message.agent_turn`
 for workspace agents, `doc.mentioned` mentioning only workspace agents, `item.reported` whose
 `after.by` is a workspace agent (including `lease_expired`) or whose `after.state` returns to
 `idle` from a workspace agent `before.by`, and `item.work_finished` whose `after.agent_id` is a

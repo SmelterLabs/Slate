@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Doc } from './docs';
+import payloads from './server-payloads.json';
+import type { SlateEvent } from './types';
 
 const mocks = vi.hoisted(() => ({
   board: { token: 'test-only', me: { account: { id: 'Alice' } } as { account: { id: string } } | null,
@@ -140,5 +142,42 @@ describe('undo and recovery', () => {
     late.resolve({...initial(), body_md: 'Sent edit', revision: 2}); await saving; await docs.flush();
     expect(mocks.patch.mock.calls[1][1]).toEqual({body_md: 'Original', base_revision: 2});
     expect(localStorage.getItem('slate.doc-draft:Alice:A')).toBeNull();
+  });
+});
+
+describe('agent turns on a page', () => {
+  const open = payloads['GET /docs/{id} agent_turns'];
+  const mention = payloads['doc.mentioned_agent'] as unknown as SlateEvent;
+  const states = (id = 'PAGE') => (docs.turns[id] ?? []).map((t) => `${t.agent_id}/${t.state}`).sort();
+  const page = () => ({ ...initial('PAGE'), agent_turns: open }) as Doc;
+  const serve = (doc: Promise<Doc> | Doc) =>
+    mocks.get.mockImplementation(async (p: string) => (p.endsWith('/activity') ? { comments: [], events: [] } : doc));
+
+  it('opening a page mid-turn shows who is on it', async () => {
+    serve(page());
+    await docs.open('PAGE');
+    expect(states()).toEqual(['OTHER_AGENT/waiting']);
+  });
+  it('an event about another page while it loads does not lose them; one about this page wins', async () => {
+    let late = deferred<Doc>();
+    serve(late.promise);
+    let opening = docs.open('PAGE'); await settle();
+    docs.applyTurn({ ...mention, subject_id: 'ELSEWHERE', after: { doc_id: 'ELSEWHERE', for: ['A1'] } });
+    late.resolve(page()); await opening;
+    expect(states()).toEqual(['OTHER_AGENT/waiting']);
+    await docs.open(null);
+    late = deferred<Doc>(); serve(late.promise);
+    opening = docs.open('PAGE'); await settle();
+    docs.applyTurn({ ...mention, type: 'doc.agent_turn', after: { doc_id: 'PAGE', thread_id: 'THREAD', agent: 'OTHER_AGENT', state: 'started' } });
+    late.resolve(page()); await opening;
+    expect(states()).toEqual(['OTHER_AGENT/working']);
+  });
+  it('opening it again keeps the notice that an agent cannot answer there', async () => {
+    serve(page());
+    await docs.open('PAGE');
+    docs.applyTurn(mention);
+    await docs.open(null);
+    await docs.open('PAGE');
+    expect(states()).toEqual(['MY_AGENT/unsupported', 'OTHER_AGENT/waiting']);
   });
 });

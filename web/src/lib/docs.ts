@@ -86,7 +86,7 @@ export interface Doc extends DocSummary {
   outline: { level: number; text: string; line: number }[];
   /** `key: value` lines of a leading ```facts block (a record page); empty otherwise. */
   facts?: { key: string; value: string }[];
-  /** Open or recent agent turns on this doc (`GET /docs/{id}`), when supplied by the server. */
+  /** Agents mentioned on this page whose answer is still to come. */
   agent_turns?: import('./chat').AgentTurn[];
   tasks: import('./types').Item[];
   missing_tasks: string[];

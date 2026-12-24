@@ -107,16 +107,24 @@ One channel per list and per section, plus `general` (`service/chat.py`, `api/ch
   the dots would claim work that is not happening. A thread's turn shows in the thread pane only (`turnsIn(turns, rootId)`), a channel's
   under the channel's messages only; `ChannelView` serves the Chat page, the Chat tab and the panel
   alike. State: `chat.turns[channel]` (`chat.svelte.ts`), seeded from `GET /channels`
-  `agent_turns` (`chat.agent_turns()`: a `ChatWake` row not taken is `waiting`, a taken one with a
-  live lease `working`, a taken one whose lease ran out `expired`) and kept by `applyTurnEvent`
+  `agent_turns` (`chat.agent_turns()`, each row through `turns.turn_view`: not taken is `waiting`,
+  taken with a live lease `working`, taken with a lease that ran out `expired`) and kept by `applyTurnEvent`
   (`lib/chat.ts`, pure, idempotent set-to-value per agent and thread): `mentioned_agent` `for` →
   waiting, `queued` → working; `agent_turn` `started` → working, `expired` → expired, any other
   end (`done`, `released`, `dropped`) removes it unless `after.pending` (a mention arrived during
   the turn), which waits again. An expired turn reads **stopped answering**, with **Clear** for a
-  person (`chat.clearTurn`, `POST /work/chat/clear`). The agent's own post does not clear it: a runner-taken turn is fenced (`run_id`), so only
+  person (`chat.clearTurn`, `POST /work/chat/clear`). An agent the server did not start, because its paired runner cannot
+  take the mention, is in the event's `capability_mismatches` (`{account_id, reason, required,
+  detail, …}`, `connections.dispatch_mismatch`) and reads **can’t answer here** with the reason
+  (state `unsupported`), until a person clears it or a later mention there reaches it. No channel
+  list carries that or an `unable` end, so a refreshed list keeps the ones held
+  (`lib/chat.ts` `withOpenTurns`). A guest's copy of the event has no entry for a workspace agent,
+  and no `capability_mismatches` at all when that leaves none (`access._scrub_mention`). The agent's own post does not clear it: a runner-taken turn is fenced (`run_id`), so only
   `/work/chat/finish` ends it, and its `done` arrives in the same change as the reply; an interim
   message mid-turn keeps the line. Race: every turn event bumps `#turnSeq`, and a channel list
   fetched before one does not overwrite the turns. The two event types do not refetch a message.
+  The board's tests read real events from `web/src/lib/server-payloads.json`, which
+  `tests/test_board_payloads.py` checks against the API.
   Tests: `tests/test_chat_wake.py` (`agent_turns`), `lib/chat.test.ts`, `lib/chat-turns.test.ts`,
   `e2e/agent-working.spec.ts`.
 - **Gotcha:** the board's EventSource only hears event types listed in `lib/board/events.ts`

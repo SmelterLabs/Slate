@@ -1023,6 +1023,37 @@ def test_guest_audit_summary_hides_workspace_agents(client, alex, db, world):
     assert alex_shared and agent["handle"] in alex_shared[0]["summary"]
 
 
+def test_a_page_names_its_open_turns_but_no_workspace_agents_to_a_guest(client, alex, world):
+    (list_id,) = world["ids"]["list_id"]
+    agent, (_, helper_id) = world["agent"], world["ids"]["account_id"]
+    for account_id in (agent["id"], helper_id):
+        _ok(client.patch(f"{API}/accounts/{account_id}", json={"wake": "push"}, headers=alex))
+    body = {"list_id": list_id, "title": "Shared", "body_md": "@my-agent review"}
+    url = f"{API}/docs/{_ok(client.post(f'{API}/docs', json=body, headers=alex))['id']}"
+
+    def comment(headers, **body):
+        return _ok(client.post(f"{url}/comments", json=body, headers=headers))["id"]
+
+    asked = comment(world["guests"]["guest"], body_md="@other-agent review this")
+    # Addressed to a workspace agent, so a guest does not see it, nor who else answers in it.
+    hidden = comment(alex, body_md="@other-agent help out", assignee="my-agent")
+
+    def turns_for(response):
+        return {(t["agent_id"], t["thread_id"], t["state"]) for t in _ok(response)["agent_turns"]}
+
+    shown = {(helper_id, asked, "waiting")}
+    assert turns_for(client.get(url, headers=alex)) == shown | {
+        (agent["id"], None, "waiting"),
+        (agent["id"], hidden, "waiting"),
+        (helper_id, hidden, "waiting"),
+    }
+    for headers in world["guests"].values():
+        assert turns_for(client.get(url, headers=headers)) == shown
+    # The answer to a write is the page too.
+    saved = client.patch(url, json={"icon": "📄"}, headers=world["guests"]["guest"])
+    assert turns_for(saved) == shown and agent["id"] not in saved.text
+
+
 def test_guest_cannot_clear_workspace_agent_turn_but_can_clear_project_agent_turn(
     client, alex, db, world
 ):

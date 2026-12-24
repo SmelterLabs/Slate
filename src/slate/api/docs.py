@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from slate.api.auth import DbSession, ReadAuth, WriteAuth
 from slate.api.lists import list_out
-from slate.api.schemas import PAGE_BODY_MAX, ChildIn, ItemOut, ListOut, TagNames
+from slate.api.schemas import PAGE_BODY_MAX, AgentTurnOut, ChildIn, ItemOut, ListOut, TagNames
 from slate.api.uploads import BASE64_MAX_CHARS, file_response, read_body
 from slate.models import DOC_TITLE_MAX
 from slate.service import access, doc_files, doc_pages, doc_threads
@@ -238,6 +238,12 @@ class DocOut(DocSummaryOut):
     files: list[DocFileOut] = Field(description="Images uploaded into the body")
     revisions: list[DocRevisionOut] = Field(description="A file doc's revisions, newest first")
     words: int
+    agent_turns: list[AgentTurnOut] = Field(
+        default_factory=list,
+        description="Agents mentioned on the page whose answer is still to come, so a board that "
+        "opens it mid-turn shows who is working; kept current by `doc.mentioned_agent` and "
+        "`doc.agent_turn`",
+    )
 
 
 class VersionOut(BaseModel):

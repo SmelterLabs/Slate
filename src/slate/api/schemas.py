@@ -293,6 +293,22 @@ class ItemPatch(_ItemFields):
         return self
 
 
+class AgentTurnOut(BaseModel):
+    """An open turn of an agent mentioned in a channel or on a page (`turns.turn_view`)."""
+
+    agent_id: str = Field(description="The agent account answering")
+    thread_id: str | None = Field(
+        description="The thread's first message or comment; null for the channel or page itself"
+    )
+    state: Literal["waiting", "working", "expired"] = Field(
+        description="`waiting`: mentioned, its runner has not taken the turn yet; `working`: "
+        "taken (`message.agent_turn` or `doc.agent_turn` started) and its lease is live; "
+        "`expired`: the lease ran out and the turn waits for its runner to reconcile, or for a "
+        "person's `POST /work/chat/clear` or `POST /work/doc/clear`"
+    )
+    since: datetime = Field(description="When the mention woke it, or when the turn was taken")
+
+
 class BulkChanges(ItemPatch):
     """`POST /items/bulk` changes: every PATCH field, typed and checked the same way, plus the
     bulk-only ones. Unknown fields are refused."""

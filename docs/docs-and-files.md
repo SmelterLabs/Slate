@@ -266,10 +266,13 @@ list. The same tree also holds **file docs**.
   (revision id, pinned/current status, metadata, authorized retrieval instructions) and `anchor`
   (exact selection coordinates); its answer starts a discussion thread on the page. Only a
   person's mention wakes one, and only an agent that can comment on the page
-  (`turns.on_doc_mentioned`). The board hears `doc.mentioned_agent` and
-  `doc.agent_turn` but draws no waiting or working line on the page and offers no **Clear**: an
-  expired doc turn is settled by mentioning the agent there again (`turns.fold`) or by
-  `POST /work/doc/clear`.
+  (`turns.on_doc_mentioned`). `GET /docs/{id}` carries the page's
+  open turns (`agent_turns`, `turns.doc_turns`, the shape a channel has; a guest gets none of a
+  workspace agent's, nor one in a thread it cannot read), and the board keeps them from
+  `doc.mentioned_agent` and `doc.agent_turn` with chat's own reducer. `DocTurns` draws the same lines
+  as chat (will answer, is working, stopped answering, can’t answer here) with **Clear** and
+  **Retry**: under the page's title while the discussion panel is closed, else in the panel, each in
+  its thread. An expired turn is also settled by mentioning the agent there again (`turns.fold`).
 - **Phone**: under 760 px the tree is the first screen and a page opens over it with an "All pages"
   link; the toolbar scrolls sideways and the outline is a button. Every action is reachable from a ⋯
   menu as well as by drag. `e2e/docs.spec.ts` checks both.

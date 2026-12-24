@@ -36,8 +36,9 @@ export type AgentTurnState = 'waiting' | 'working' | 'expired' | 'unable' | 'uns
 
 /** An agent's chat or doc turn: `waiting` between the mention and the runner's take, `working`
  * from the take until it ends, `expired` when its lease ran out, `unable` when a turn failed,
- * was dropped, or was released without an answer, and `unsupported` when the agent cannot answer
- * here. */
+ * was dropped, or was released without an answer, and `unsupported` when the server did not start
+ * the agent because its paired runner cannot take it here (`capability_mismatches`). The server
+ * lists only the first three (`agent_turns`); the events alone tell of the other two. */
 export interface AgentTurn {
   agent_id: string;
   thread_id: string | null;
@@ -58,12 +59,27 @@ const REASON_LABELS: Record<string, string> = {
   no_access: 'No access to answer here',
   archived: 'Archived',
   disabled: 'Agent is disabled',
-  unsupported: 'Does not support replies here',
   manual: 'Manual agents do not auto-reply',
   released: 'Turn ended without an answer',
   dropped: 'Could not take this turn',
   failed: 'Run failed before answering',
 };
+
+/** Why an agent's paired runner cannot take a mention (`connections.dispatch_mismatch`). */
+export interface CapabilityMismatch {
+  account_id: string;
+  reason: string;
+  /** The kind of work the mention needed: `chat` or `docs`. */
+  required?: string;
+  detail?: string;
+}
+
+function mismatchSummary(m: CapabilityMismatch): string | null {
+  if (m.reason === 'no_healthy_connection') return 'Its runner is offline';
+  if (m.reason === 'list_not_connected') return 'Its runner is not connected to this list';
+  if (m.reason === 'missing_capability') return `Its runner does not answer ${m.required === 'docs' ? 'on pages' : 'in chat'}`;
+  return safeFailureSummary({ summary: m.detail, reason: m.reason });
+}
 
 /** Produce a safe, single-line, length-capped failure summary from a turn event payload. */
 export function safeFailureSummary(after: {
@@ -101,6 +117,18 @@ export function dismissTurn(turns: AgentTurn[], agentId: string, threadId: strin
   return next.length === turns.length ? turns : next;
 }
 
+/** The turns to show once the server has listed the open ones: those, plus the notices held here
+ * (`unable`, `unsupported`), which no list carries, unless that agent has a new turn there. */
+export function withOpenTurns(held: AgentTurn[] | undefined, open: AgentTurn[] | undefined): AgentTurn[] {
+  const now = open ?? [];
+  const notices = (held ?? []).filter(
+    (t) =>
+      (t.state === 'unable' || t.state === 'unsupported') &&
+      !now.some((o) => o.agent_id === t.agent_id && o.thread_id === t.thread_id),
+  );
+  return [...now, ...notices];
+}
+
 /** A channel's or doc's agent turns after one `*.mentioned_agent` / `*.agent_turn` event.
  * Pure and idempotent (set-to-value per agent and thread): applying an event twice gives the
  * same list. Failed, dropped, and unreconciled released turns transition to `unable` with a
@@ -111,7 +139,7 @@ export function applyTurnEvent(turns: AgentTurn[], ev: { type: string; after: un
     thread_id?: string | null;
     for?: string[];
     queued?: string[];
-    unsupported?: Array<string | { agent_id?: string; agent?: string; reason?: string; summary?: string }>;
+    capability_mismatches?: CapabilityMismatch[];
     agent?: string;
     state?: string;
     pending?: boolean;
@@ -144,29 +172,14 @@ export function applyTurnEvent(turns: AgentTurn[], ev: { type: string; after: un
   if (ev.type === 'message.mentioned_agent' || ev.type === 'doc.mentioned_agent') {
     for (const id of a.for ?? []) set(id, 'waiting');
     for (const id of a.queued ?? []) set(id, 'working');
-    for (const entry of a.unsupported ?? []) {
-      if (typeof entry === 'string') {
-        set(entry, 'unsupported', { summary: REASON_LABELS.unsupported, reason: 'unsupported' });
-      } else {
-        const id = entry.agent_id ?? entry.agent;
-        if (id) {
-          set(id, 'unsupported', {
-            summary: safeFailureSummary({ summary: entry.summary, reason: entry.reason ?? 'unsupported' }),
-            reason: entry.reason ?? 'unsupported',
-          });
-        }
-      }
+    for (const m of a.capability_mismatches ?? []) {
+      set(m.account_id, 'unsupported', { summary: mismatchSummary(m), reason: m.reason });
     }
   } else if ((ev.type === 'message.agent_turn' || ev.type === 'doc.agent_turn') && a.agent) {
     if (a.state === 'started') {
       set(a.agent, 'working');
     } else if (a.state === 'expired') {
       set(a.agent, 'expired');
-    } else if (a.state === 'unsupported') {
-      set(a.agent, 'unsupported', {
-        summary: safeFailureSummary(a),
-        reason: a.reason ?? 'unsupported',
-      });
     } else if (a.state === 'done' || (a.state === 'released' && a.reconciled)) {
       set(a.agent, a.pending ? 'waiting' : null);
     } else if (a.state === 'failed' || a.state === 'dropped' || a.state === 'released') {

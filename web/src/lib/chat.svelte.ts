@@ -9,6 +9,7 @@ import { toggleReaction } from './activity';
 import {
   TURN_EVENTS,
   applyTurnEvent,
+  withOpenTurns,
   dismissTurn as dropTurn,
   EXPOSE_BATCH_MS,
   exposureBatches,
@@ -109,7 +110,7 @@ class Chat {
       const seq = this.#turnSeq;
       const found = await get<Channel[]>('/channels');
       this.channels = found;
-      if (seq === this.#turnSeq) this.turns = Object.fromEntries(found.map((c) => [c.key, c.agent_turns ?? []]));
+      if (seq === this.#turnSeq) this.turns = Object.fromEntries(found.map((c) => [c.key, withOpenTurns(this.turns[c.key], c.agent_turns)]));
       this.loaded = true;
     } catch (e) {
       board.loadFailed('refresh chat channels', e);

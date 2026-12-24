@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Channel } from './chat';
 import { chat } from './chat.svelte';
+import payloads from './server-payloads.json';
 import type { SlateEvent } from './types';
 
 const channel = (over: Partial<Channel> = {}): Channel => ({
@@ -71,6 +72,17 @@ describe('chat store agent turns', () => {
     expect(chat.turns['list:L1'].map((t) => t.state)).toEqual(['waiting']);
     chat.applyTurn(ev('message.agent_turn', { agent: 'A1', state: 'started' }));
     expect(chat.turns['list:L1'].map((t) => t.state)).toEqual(['working']);
+  });
+
+  it('the channel list fetched after a mention does not take away "can’t answer here"', async () => {
+    chat.applyTurn({ ...ev('message.mentioned_agent', {}), after: { ...payloads['message.mentioned_agent'].after, channel: 'list:L1' } });
+    const open = [{ agent_id: 'OTHER_AGENT', thread_id: null, state: 'waiting' as const }];
+    serve([channel({ agent_turns: open })])();
+    await chat.refreshChannels();
+    expect(chat.turns['list:L1'].map((t) => [t.agent_id, t.state]).sort()).toEqual([
+      ['MY_AGENT', 'unsupported'],
+      ['OTHER_AGENT', 'waiting'],
+    ]);
   });
 
   it('a channel list fetched before a turn event does not undo it', async () => {

@@ -18,6 +18,8 @@ import { ICON_CHOICES, type Doc } from '../../lib/docs';
 import { docs } from '../../lib/docs.svelte';
 import { board } from '../../lib/store.svelte';
 import DocPage from './DocPage.svelte';
+import payloads from '../../lib/server-payloads.json';
+import type { SlateEvent } from '../../lib/types';
 
 const sampleDoc: Doc = {
   id: 'D1',
@@ -165,6 +167,39 @@ describe('DocPage', () => {
       window.removeEventListener('keydown', onWindowKey);
       unmount(app);
       target.remove();
+    }
+  });
+
+  it('shows the agents on the page above it until the discussion panel, which has them, is opened', () => {
+    board.accounts = {
+      ...board.accounts,
+      MY_AGENT: { id: 'MY_AGENT', handle: 'my-agent', display_name: 'My Agent', kind: 'agent' },
+      OTHER_AGENT: { id: 'OTHER_AGENT', handle: 'other-agent', display_name: 'Other Agent', kind: 'agent' },
+    };
+    const mention = payloads['doc.mentioned_agent'] as unknown as SlateEvent;
+    docs.applyTurn({ ...mention, after: { ...(mention.after as object), doc_id: 'D1', thread_id: null } });
+    // Asked again in a thread: still one line for the agent on its way.
+    docs.applyTurn({ ...mention, after: { doc_id: 'D1', thread_id: 'T1', for: ['OTHER_AGENT'] } });
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(DocPage, { target, props: { doc: sampleDoc, onmove: vi.fn() } });
+    try {
+      flushSync();
+      const lines = () => [...target.querySelectorAll('[data-agent-turn]')];
+      expect(lines().map((l) => [l.getAttribute('data-agent'), l.getAttribute('data-agent-turn')]).sort()).toEqual([
+        ['MY_AGENT', 'unsupported'],
+        ['OTHER_AGENT', 'unpicked'],
+      ]);
+      expect(target.textContent).toContain('My Agent can’t answer here');
+      expect(target.textContent).toContain('Its runner does not answer on pages');
+      target.querySelector<HTMLButtonElement>('.dd-toggle')!.click();
+      flushSync();
+      expect(lines()).toHaveLength(2); // in the panel now (its thread is not loaded here), not twice
+      expect(target.querySelector('.doc-main [data-agent-turn]')).toBeNull();
+    } finally {
+      unmount(app);
+      target.remove();
+      docs.turns = {};
     }
   });
 });

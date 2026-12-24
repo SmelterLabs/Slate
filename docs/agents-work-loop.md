@@ -883,8 +883,9 @@ mentions it, or an Ask addressed to it) is a turn the runner takes; the answer l
   gateway adapter declares `doc` and runs it through `run_chat` with `doc_prompt` (page text,
   thread and mention quoted as data; its own session per doc thread); CLI and the runner example
   release it. `slate_connect` gives gateway connections `doc`.
-- **Board**: the reply is an ordinary `doc.commented`, so the discussion shows it live. There is
-  no "is working" indicator for docs.
+- **Board**: the reply is an ordinary `doc.commented`, so the discussion shows it live. The page
+  shows its open turns, from `GET /docs/{id}` `agent_turns` and then the events
+  (`docs/docs-and-files.md`).
 - Tests: `tests/test_doc_wake.py`, `tests/test_clients.py` (runner doc turns, the 422 fallback),
   `integrations/hermes/test_hermes_chat_adapter.py` (doc prompt, sessions, guest quoting).
 

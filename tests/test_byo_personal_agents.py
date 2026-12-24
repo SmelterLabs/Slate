@@ -567,3 +567,46 @@ def test_guest_never_sees_member_personal_agent_or_capability_mismatches(client,
         gate = access.EventGate(guest["id"])
         gate.load(s)
         assert gate.project(s, event_payload(ev)) is None
+
+    # A page mention that also names the project's own agent reaches the guest, without a sign
+    # that another agent was named: not its entry, and no empty list where it stood.
+    client.post(
+        f"{API}/accounts",
+        json={
+            "handle": "other-agent",
+            "display_name": "Other Agent",
+            "kind": "agent",
+            "role": "guest",
+            "wake": "push",
+        },
+        headers=alex,
+    ).raise_for_status()
+    helper = next(
+        a
+        for a in client.get(f"{API}/accounts", headers=alex).json()
+        if a["handle"] == "other-agent"
+    )
+    _share(client, alex, helper["id"], "section", sec["id"], "comment")
+    page = client.post(
+        f"{API}/docs", json={"title": "Spec", "list_id": lst["id"]}, headers=alex
+    ).json()
+    client.post(
+        f"{API}/docs/{page['id']}/comments",
+        json={"body_md": "@my-agent and @other-agent, read this"},
+        headers=mh,
+    ).raise_for_status()
+    with SessionLocal() as s:
+        ev = s.scalars(select(Event).where(Event.type == "doc.mentioned_agent")).one()
+        assert ev.after_json["for"] == [helper["id"]]
+        assert [m["account_id"] for m in ev.after_json["capability_mismatches"]] == [bot["id"]]
+        gate = access.EventGate(guest["id"])
+        gate.load(s)
+        live = gate.project(s, event_payload(ev))
+        assert live["after"]["for"] == [helper["id"]]
+        assert "capability_mismatches" not in live["after"]
+    history = client.get(
+        f"{API}/events", params={"type": "doc.mentioned_agent"}, headers=gh
+    ).json()["events"]
+    assert [e["after"]["for"] for e in history] == [[helper["id"]]]
+    assert all("capability_mismatches" not in e["after"] for e in history)
+    assert bot["id"] not in str(history)

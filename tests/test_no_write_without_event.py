@@ -348,6 +348,8 @@ READS = {
         "lease_view",
         "remaining",
         "state",
+        "turn_view",
+        "doc_turns",
         "section_around",
         "held_by",
     },

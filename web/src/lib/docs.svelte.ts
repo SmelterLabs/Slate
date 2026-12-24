@@ -7,7 +7,7 @@ import { authHeaders } from './api';
 // Pure helpers are in docs.ts.
 
 import { api, ApiError, get, patch, post } from './api';
-import { DOC_TURN_EVENTS, applyTurnEvent, dismissTurn as dropTurn, type AgentTurn } from './chat';
+import { DOC_TURN_EVENTS, applyTurnEvent, dismissTurn as dropTurn, withOpenTurns, type AgentTurn } from './chat';
 import type { Anchor, Doc, DocComment, DocDiff, DocEvent, DocFile, DocRevision, DocSummary, DocTemplate, DocVersion, Drawer, Place, RevisionCompare, SectionDocuments } from './docs';
 import { PAGE_DRAFT_PREFIX } from './drafts';
 import { withStorage } from './storage';
@@ -60,7 +60,8 @@ class Docs {
   focusComment = $state<string | null>(null);
   /** Per-doc agent turns ("My Agent is working…", unable, expired, unsupported). */
   turns = $state<Record<string, AgentTurn[]>>({});
-  #turnSeq = 0;
+  /** Turn events heard per page: a page read before one of its own does not undo it. */
+  #turnSeq: Record<string, number> = {};
   #activityTimer: ReturnType<typeof setTimeout> | undefined;
   #saved: Text | null = null;
   #saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -232,10 +233,10 @@ class Docs {
     this.draft = null;
     this.#saved = null;
     try {
-      const seq = this.#turnSeq;
+      const seq = this.#turnSeq[id];
       const d = await get<Doc>(`/docs/${encodeURIComponent(id)}`);
       if (generation !== this.#openGeneration) return;
-      this.#show(d, true, seq === this.#turnSeq);
+      this.#show(d, true, seq === this.#turnSeq[id]);
       this.saveFailed = false;
       this.#recover(d);
       void this.loadActivity(id);
@@ -283,9 +284,7 @@ class Docs {
   #show(d: Doc, replace = false, seedTurns = false) {
     const keep = !replace && this.current?.id === d.id && this.dirty;
     this.current = d;
-    if (seedTurns && d.agent_turns) {
-      this.turns[d.id] = d.agent_turns;
-    }
+    if (seedTurns) this.turns[d.id] = withOpenTurns(this.turns[d.id], d.agent_turns);
     if (!keep) {
       this.#saved = textOf(d);
       this.draft = textOf(d);
@@ -772,7 +771,7 @@ class Docs {
     const after = (ev.after ?? {}) as { doc_id?: string };
     const docId = after.doc_id ?? ev.subject_id;
     if (!docId) return;
-    this.#turnSeq++;
+    this.#turnSeq[docId] = (this.#turnSeq[docId] ?? 0) + 1;
     const next = applyTurnEvent(this.turns[docId] ?? [], ev);
     if (next !== this.turns[docId]) this.turns[docId] = next;
   }
