@@ -3151,7 +3151,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### RecurrenceOut
 
-`id`: string, `list_id`: string, `title_template`: string, `body_template_md`: string?, `priority`: `urgent` \| `high` \| `normal` \| `low`?, `tags`: [string], `assignee_ids`: [string], `rrule`: string, `description`: string, `dtstart`: date-time, `timezone`: string, `lead_days`: integer, `missed_policy`: `spawn_always` \| `roll_forward` \| `skip_if_open`, `next_run_at`: date-time?, `created_by`: string?, `paused_at`: date-time?, `ended_at`: date-time?, `trigger`: `schedule` \| `on_done`, `skip_weekends`: boolean, `reopen`: boolean, `copy_checklists`: boolean, `can_edit`: boolean, `next_occurrences`: [OccurrenceOut]
+`id`: string, `list_id`: string, `title_template`: string, `body_template_md`: string?, `priority`: `urgent` \| `high` \| `normal` \| `low`?, `tags`: [string], `assignee_ids`: [string], `rrule`: string, `description`: string, `dtstart`: date-time, `timezone`: string, `lead_days`: integer, `missed_policy`: `spawn_always` \| `roll_forward` \| `skip_if_open`, `date_only`: boolean, `next_run_at`: date-time?, `created_by`: string?, `paused_at`: date-time?, `ended_at`: date-time?, `trigger`: `schedule` \| `on_done`, `skip_weekends`: boolean, `reopen`: boolean, `copy_checklists`: boolean, `can_edit`: boolean, `next_occurrences`: [OccurrenceOut]
 
 ### PreviewOut
 

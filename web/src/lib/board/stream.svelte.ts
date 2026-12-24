@@ -580,10 +580,7 @@ export class BoardStream extends BoardLoad {
         this.me.workspace_timezone = next.timezone ?? this.me.workspace_timezone;
         this.me.default_due_time = next.default_due_time ?? this.me.default_due_time;
         this.me.agent_start_time = next.agent_start_time ?? this.me.agent_start_time;
-        if (next.timezone && !this.me.account.timezone) {
-          this.me.timezone = next.timezone;
-          setWorkspaceTimezone(next.timezone);
-        }
+        if (next.timezone && !this.me.account.timezone) this.useTimezone(null);
       }
     }
     // A share, role or privacy change about this account: what the board may show changed.

@@ -7,7 +7,7 @@ import { authHeaders } from './api';
 // Pure helpers are in docs.ts.
 
 import { api, ApiError, get, patch, post } from './api';
-import { DOC_TURN_EVENTS, applyTurnEvent, dismissTurn as dropTurn, withOpenTurns, type AgentTurn } from './chat';
+import { DOC_TURN_EVENTS, TurnLog, applyTurnEvent, dismissTurn as dropTurn, withOpenTurns, type AgentTurn } from './chat';
 import type { Anchor, Doc, DocComment, DocDiff, DocEvent, DocFile, DocRevision, DocSummary, DocTemplate, DocVersion, Drawer, Place, RevisionCompare, SectionDocuments } from './docs';
 import { PAGE_DRAFT_PREFIX } from './drafts';
 import { withStorage } from './storage';
@@ -60,8 +60,7 @@ class Docs {
   focusComment = $state<string | null>(null);
   /** Per-doc agent turns ("My Agent is working…", unable, expired, unsupported). */
   turns = $state<Record<string, AgentTurn[]>>({});
-  /** Turn events heard per page: a page read before one of its own does not undo it. */
-  #turnSeq: Record<string, number> = {};
+  #turnLog = new TurnLog<SlateEvent>();
   #activityTimer: ReturnType<typeof setTimeout> | undefined;
   #saved: Text | null = null;
   #saveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -233,10 +232,11 @@ class Docs {
     this.draft = null;
     this.#saved = null;
     try {
-      const seq = this.#turnSeq[id];
-      const d = await get<Doc>(`/docs/${encodeURIComponent(id)}`);
+      const [d, heard] = await this.#turnLog.during(get<Doc>(`/docs/${encodeURIComponent(id)}`));
       if (generation !== this.#openGeneration) return;
-      this.#show(d, true, seq === this.#turnSeq[id]);
+      this.#show(d, true);
+      this.turns[d.id] = withOpenTurns(this.turns[d.id], d.agent_turns);
+      for (const ev of heard) this.#setTurn(ev);
       this.saveFailed = false;
       this.#recover(d);
       void this.loadActivity(id);
@@ -281,10 +281,9 @@ class Docs {
   }
 
   /** Show `d` as the open page; the draft follows unless it holds unsaved edits. */
-  #show(d: Doc, replace = false, seedTurns = false) {
+  #show(d: Doc, replace = false) {
     const keep = !replace && this.current?.id === d.id && this.dirty;
     this.current = d;
-    if (seedTurns) this.turns[d.id] = withOpenTurns(this.turns[d.id], d.agent_turns);
     if (!keep) {
       this.#saved = textOf(d);
       this.draft = textOf(d);
@@ -768,10 +767,14 @@ class Docs {
 
   /** Apply one `doc.mentioned_agent` / `doc.agent_turn` event into `turns[docId]`. */
   applyTurn(ev: SlateEvent) {
+    this.#turnLog.heard(ev);
+    this.#setTurn(ev);
+  }
+
+  #setTurn(ev: SlateEvent) {
     const after = (ev.after ?? {}) as { doc_id?: string };
     const docId = after.doc_id ?? ev.subject_id;
     if (!docId) return;
-    this.#turnSeq[docId] = (this.#turnSeq[docId] ?? 0) + 1;
     const next = applyTurnEvent(this.turns[docId] ?? [], ev);
     if (next !== this.turns[docId]) this.turns[docId] = next;
   }

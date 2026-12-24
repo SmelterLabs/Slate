@@ -161,7 +161,9 @@ filing defaults (`lists.update_list`). The usual guest projection applies to the
 With neither a list nor a parent, filing uses the workspace's `inbox_list_id`
 when the caller can edit that active work list. Owners and admins manage it through
 `GET /settings/inbox` and `PUT /settings/inbox`. Work queries share
-`service/lists.py`'s `WORK_LIST` predicate to exclude reference lists. Due events,
+`service/lists.py`'s `WORK_LIST` predicate to exclude reference lists, or `LIVE_WORK_LIST` to
+exclude archived lists and sections with them (the agents roster, `/stats` `open_items` and the
+Inbox's due entries). Due events,
 failed-run retries and due-relative reminders check the item's current list again
 under the write lock before they record an event.
 
@@ -302,7 +304,8 @@ the caller, oldest Ask first; an item can be in `asked` and in one of the three.
 Do not conflate the two meanings of stale. `GET /today/sweep` selects the viewer’s assigned
 open work more than 14 days overdue, oldest due first, with the same exclusions. `GET /items?stale=true`
 uses the push-count or inactivity rule in the table. A start date after today (in the viewer’s timezone) takes precedence for Later — a start time later today keeps the card on today’s board and plate while still holding agent pickup until `start_at`;
-without a start, the viewer’s due lead is 14 days by default, 0 to disable it. This is **not**
+without a start, the viewer’s due lead is 14 days by default, 0 to disable it. The board asks for its cards again when
+the zone it reads in changes (`board.useTimezone`), since `later` goes by that zone’s day. This is **not**
 the recurrence creation lead. `GET /projects` computes a next step from eligible visible assigned
 cards with deadlines, skipping blocked work; earliest deadline wins, then priority and position.
 

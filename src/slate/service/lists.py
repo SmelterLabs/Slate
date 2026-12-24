@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from slate.ids import new_id, slugify
@@ -205,6 +205,8 @@ def _settle_agent_flag(cx: Change, item: Item, *, closed: bool) -> None:
 LIST_KINDS = ("tasks", "drawer")
 FILING_FIELDS = ("note_md", "default_assignee_id", "default_tags", "reference")
 WORK_LIST = List.reference.is_(False)
+# Work that is on the board now, for a query that joins `Section` too.
+LIVE_WORK_LIST = and_(WORK_LIST, List.archived_at.is_(None), Section.archived_at.is_(None))
 INBOX_LIST_KEY = "inbox_list_id"
 
 

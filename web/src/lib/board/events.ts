@@ -5,8 +5,10 @@ export const STREAM_READY_TIMEOUT_MS = 15_000;
 /** Max silence without a `heartbeat` or event before tearing down a half-open stream (3x 15 s). */
 export const STREAM_STALL_MS = 45_000;
 
-export function changesReference(ev: SlateEvent): boolean {
-  return ev.type === 'list.updated' && ev.field === 'reference';
+/** A whole list's cards became current work or stopped being it: it was archived, restored, or
+ * made a reference list or not, or its section was archived or restored. */
+export function changesWorkLists(ev: SlateEvent): boolean {
+  return /^(list|section)\.(un)?archived$/.test(ev.type) || (ev.type === 'list.updated' && ev.field === 'reference');
 }
 
 // Every event type Slate emits (ARCHITECTURE.md "Event types"). EventSource dispatches

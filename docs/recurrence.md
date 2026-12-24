@@ -171,7 +171,8 @@ active `schedule` rules will fill from their cursor on, for an agent or client t
 repeats on a calendar; the board does not call it. The board loads every rule at start
 (`board.loadRules`, with `include_ended=true`) for the card label (`lib/rrule.ts` `shortRule`) and the
 Repeating page, whose Ended tab lists the ended ones. An item keeps its `recurrence_id` after its rule
-ends, so the board asks `board.repeats(item)` before it marks a card as repeating.
+ends, so the board asks `repeats` (`lib/views.ts`) both to mark a card as repeating and for the
+**Recurring** filter.
 
 **REST** (`/api/v1/recurrences`): `GET` (filters `list_id`, `include_ended`), `POST` (201),
 `PATCH /recurrences/{id}` (any field on an active rule; `ended: true` ends the rule for good,
@@ -179,7 +180,8 @@ ends, so the board asks `board.repeats(item)` before it marks a card as repeatin
 `POST /recurrences/{id}/resume` and `POST /recurrences/{id}/run-now` (the REST path is `run-now`
 only; the MCP action is named `run_now`). Writes require `write` scope and `edit` access on the
 rule's list (enforced upfront, including on idempotent no-op calls); every response carries
-`can_edit` for the current caller and `next_occurrences`: the next 5 whose due time is still ahead,
+`can_edit` for the current caller, `date_only` (the rule carries no time; its clock times alone
+cannot say, since midnight and the default due time can both be chosen) and `next_occurrences`: the next 5 whose due time is still ahead,
 each `{local, utc, due_at}` (empty once ended). Live `recurrence.*` events are filtered by list
 access in `access.EventGate`. `run_now` returns `{recurrence, spawned: [items]}` and is 422 on a
 paused or ended rule. It materializes the rule
@@ -199,7 +201,8 @@ item (`POST /recurrences` with its list, title, description, priority, tags, ass
 (On a schedule / When done), the pattern (presets or a raw RRULE), the end (never, COUNT,
 UNTIL), skip weekends, reopen (When done only), carry checklists, the title template, the
 assignees, and for a schedule rule `missed_policy` and `lead_days` (When done hides both). A
-rule's line has Edit, Pause/Resume and End (`PATCH ended: true`, after a confirm). API and MCP
+rule's line has Edit, Pause/Resume and End (`PATCH ended: true`, after a confirm). An editor open
+when its rule ends elsewhere closes, here and on the Repeating page. API and MCP
 only: a rule's own run now, `upcoming`, a standalone `adopt`, `GET /recurrences/{id}`, and a
 rule's timezone or `dtstart` other than what the editor derives. A rule made on the board, there or
 by quick add, gets the zone the board shows that person (`workspaceTimezone()`); it keeps that zone

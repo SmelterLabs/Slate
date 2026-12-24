@@ -632,6 +632,9 @@ def recurrence_view(session: Session, rule: Recurrence, now: datetime | None = N
             "timezone": rule.timezone,
             "lead_days": rule.lead_days,
             "missed_policy": rule.missed_policy.value,
+            "date_only": not _carries_time(
+                rule, _local_naive(rule.dtstart, ZoneInfo(rule.timezone))
+            ),
             "next_run_at": rule.next_run_at,
             "created_by": rule.created_by,
             "paused_at": rule.paused_at,

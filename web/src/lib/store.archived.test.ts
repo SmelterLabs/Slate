@@ -93,6 +93,32 @@ it('a reference list’s cards are offered but are not work', async () => {
 });
 
 describe('repeating rules', () => {
+  it('ending a rule takes its card out of the Recurring filter, and a reload keeps it out', async () => {
+    const { matchFilter } = await import('./views');
+    const recurring = (value: boolean) => {
+      const filter = { op: 'and' as const, rules: [{ field: 'recurring' as const, cmp: 'is', value }] };
+      return board.plainItems.filter((i) => matchFilter(i, filter, board.ctx)).map((i) => i.id).sort();
+    };
+    let ended_at: string | null = null;
+    const rule = () => ({ id: 'R1', rrule: 'FREQ=WEEKLY', list_id: 'L1', ended_at });
+    routes.set('/recurrences', () => [rule()]);
+    routes.set('/recurrences/R1', rule);
+    routes.set('/items', () => [mine({ id: 'KEEP', recurrence_id: 'R1' }), mine({ id: 'ONCE' })]);
+    const reload = async () => {
+      const again = board.refresh();
+      FakeEventSource.last.open();
+      await again;
+      await settle();
+    };
+    await reload();
+    expect([recurring(true), recurring(false)]).toEqual([['KEEP'], ['ONCE']]);
+    ended_at = '2026-10-22T20:00:00Z';
+    await hear({ type: 'recurrence.ended', subject_id: 'R1' });
+    expect([recurring(true), recurring(false)]).toEqual([[], ['KEEP', 'ONCE']]);
+    await reload();
+    expect([recurring(true), recurring(false)]).toEqual([[], ['KEEP', 'ONCE']]);
+  });
+
   it('loads ended rules too, and no longer calls their cards repeating', async () => {
     const rule = { rrule: 'FREQ=WEEKLY', list_id: 'L1' };
     routes.set('/recurrences', () => [

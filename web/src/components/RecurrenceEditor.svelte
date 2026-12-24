@@ -139,6 +139,11 @@
     editing = true;
   }
 
+  // A rule can end while it is open here (another person, another tab): nothing is left to edit.
+  $effect(() => {
+    if (rule?.ended_at) editing = confirmEnd = false;
+  });
+
   function pickKind(next: PresetKind | 'custom') {
     customNote = '';
     if (next === 'custom') {
@@ -217,7 +222,7 @@
   );
 
   async function save() {
-    if (!preview || previewError || saving) return;
+    if (!preview || previewError || saving || rule?.ended_at) return;
     saving = true;
     const fields: Record<string, unknown> = {
       rrule: preview.rrule,
@@ -249,7 +254,7 @@
     const next = rule.next_occurrences[0];
     const state = rule.ended_at ? ' · ended' : rule.paused_at ? ' · paused' : '';
     const how = rule.trigger === 'on_done' && rule.reopen ? ' · reopens this task' : '';
-    return `${words}${next && !rule.ended_at ? ` · next ${whenDate(next.due_at, board.now)}` : ''}${how}${state}`;
+    return `${words}${next && !rule.ended_at ? ` · next ${whenDate(next.due_at, board.now, rule.date_only)}` : ''}${how}${state}`;
   });
 </script>
 

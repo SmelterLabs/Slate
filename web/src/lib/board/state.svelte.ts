@@ -33,7 +33,7 @@ import type {
   SlateEvent,
   Tag,
 } from '../types';
-import { type Scope, type ViewConfig } from '../views';
+import { repeats, type Scope, type ViewConfig } from '../views';
 
 export const TOKEN_KEY = 'slate.token';
 const MAX_APPLIED_EVENTS = 4000;
@@ -206,10 +206,9 @@ export class BoardState {
     return this.plainItems.filter((i) => !i.archived_at && lists.has(i.list_id));
   }
 
-  /** Does this card still repeat? Not once its rule has ended; a rule not loaded yet still runs
-   * as far as the board knows. */
+  /** Does this card still repeat? See `repeats` in views.ts. */
   repeats(item: Pick<Item, 'recurrence_id'>): boolean {
-    return !!item.recurrence_id && !this.recurrences[item.recurrence_id]?.ended_at;
+    return repeats(item, this.recurrences);
   }
 
   /** Re-copy one item (or drop it) after any change to `items`. */

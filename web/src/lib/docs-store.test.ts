@@ -172,6 +172,25 @@ describe('agent turns on a page', () => {
     late.resolve(page()); await opening;
     expect(states()).toEqual(['OTHER_AGENT/working']);
   });
+  it('what one agent does while the page loads does not hide another at work there', async () => {
+    const turn = (agent: string, state: string) =>
+      docs.applyTurn({ ...mention, type: 'doc.agent_turn', after: { doc_id: 'PAGE', thread_id: null, agent, state } });
+    const late = deferred<Doc>(); serve(late.promise);
+    const opening = docs.open('PAGE'); await settle();
+    turn('B', 'started');
+    turn('C', 'done');
+    const at = (agent_id: string) => ({ agent_id, thread_id: null, state: 'working' as const });
+    late.resolve({ ...initial('PAGE'), agent_turns: [at('A'), at('C')] } as Doc); await opening;
+    expect(states()).toEqual(['A/working', 'B/working']); // C ended while the page was on its way
+  });
+  it('a turn ending in one thread leaves the same agent’s other thread alone', async () => {
+    const late = deferred<Doc>(); serve(late.promise);
+    const opening = docs.open('PAGE'); await settle();
+    docs.applyTurn({ ...mention, type: 'doc.agent_turn', after: { doc_id: 'PAGE', thread_id: 'T1', agent: 'A', state: 'done' } });
+    const at = (thread_id: string) => ({ agent_id: 'A', thread_id, state: 'working' as const });
+    late.resolve({ ...initial('PAGE'), agent_turns: [at('T1'), at('T2')] } as Doc); await opening;
+    expect(docs.turns.PAGE.map((t) => t.thread_id)).toEqual(['T2']);
+  });
   it('opening it again keeps the notice that an agent cannot answer there', async () => {
     serve(page());
     await docs.open('PAGE');

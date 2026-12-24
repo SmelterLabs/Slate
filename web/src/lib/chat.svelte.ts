@@ -8,6 +8,7 @@ import { ApiError, api, authHeaders, get, patch, post } from './api';
 import { toggleReaction } from './activity';
 import {
   TURN_EVENTS,
+  TurnLog,
   applyTurnEvent,
   withOpenTurns,
   dismissTurn as dropTurn,
@@ -40,7 +41,7 @@ class Chat {
    * kept by the `message.mentioned_agent` / `message.agent_turn` events. */
   turns = $state<Record<string, AgentTurn[]>>({});
   /** Bumped by every turn event, so a channel list fetched before one cannot undo it. */
-  #turnSeq = 0;
+  #turnLog = new TurnLog<SlateEvent>();
   #off: (() => void) | null = null;
   #countTimer: ReturnType<typeof setTimeout> | undefined;
   /** Exact exposures this session, also used for matching Inbox entries. */
@@ -107,10 +108,10 @@ class Chat {
 
   async refreshChannels() {
     try {
-      const seq = this.#turnSeq;
-      const found = await get<Channel[]>('/channels');
+      const [found, heard] = await this.#turnLog.during(get<Channel[]>('/channels'));
       this.channels = found;
-      if (seq === this.#turnSeq) this.turns = Object.fromEntries(found.map((c) => [c.key, withOpenTurns(this.turns[c.key], c.agent_turns)]));
+      this.turns = Object.fromEntries(found.map((c) => [c.key, withOpenTurns(this.turns[c.key], c.agent_turns)]));
+      for (const ev of heard) this.#setTurn(ev);
       this.loaded = true;
     } catch (e) {
       board.loadFailed('refresh chat channels', e);
@@ -151,9 +152,13 @@ class Chat {
 
   /** One chat-turn event into its channel's turns (idempotent: see `applyTurnEvent`). */
   applyTurn(ev: SlateEvent) {
+    this.#turnLog.heard(ev);
+    this.#setTurn(ev);
+  }
+
+  #setTurn(ev: SlateEvent) {
     const key = (ev.after as { channel?: string } | null)?.channel;
     if (!key) return;
-    this.#turnSeq++;
     const next = applyTurnEvent(this.turns[key] ?? [], ev);
     if (next !== this.turns[key]) this.turns[key] = next;
   }

@@ -7,7 +7,7 @@
   import { atLeast } from '../lib/permissions';
   import { priorityLabel } from '../lib/priority';
   import { board } from '../lib/store.svelte';
-  import { clockTime, workspaceDate, workspaceTimezone } from '../lib/timezone';
+  import { workspaceDate, workspaceTimezone } from '../lib/timezone';
   import type { Assignee, MissedPolicy, Priority, RecurTrigger, Recurrence, RulePreview } from '../lib/types';
   import { longDay } from '../lib/when';
   import AssigneePicker from './AssigneePicker.svelte';
@@ -92,11 +92,11 @@
     return (ids ?? []).map((id) => board.accounts[id]).filter((a): a is Assignee => !!a);
   }
 
-  /** A rule with no time runs on a day of its own zone, kept at that zone's midnight; one with a
-   * time runs at that moment. */
-  function nextRun(at: string, zone: string): string {
+  /** A rule with no time runs on a day of its own zone, kept at that day's start; one with a time
+   * (midnight included) runs at that moment. */
+  function nextRun(r: Recurrence, at: string): string {
     const d = new Date(at);
-    return clockTime(d, zone) === '00:00' ? whenDate(workspaceDate(d, zone), board.now) : shortDate(d, board.now);
+    return r.date_only ? whenDate(workspaceDate(d, r.timezone), board.now) : shortDate(d, board.now);
   }
 
   function startEdit(r: Recurrence) {
@@ -122,6 +122,12 @@
     preview = null;
     previewError = '';
   }
+
+  const ended = (id: string) => !!board.recurrences[id]?.ended_at;
+  // A rule can end while it is open here (another person, another tab): nothing is left to edit.
+  $effect(() => {
+    if (editingId && ended(editingId)) cancelEdit();
+  });
 
   let previewReq = 0;
   $effect(() => {
@@ -157,7 +163,7 @@
 
   async function saveEdit(e: SubmitEvent) {
     e.preventDefault();
-    if (!editingId || !editTitle.trim() || !editRrule.trim() || saving) return;
+    if (!editingId || ended(editingId) || !editTitle.trim() || !editRrule.trim() || saving) return;
     saving = true;
     const ok = await board.updateRule(editingId, {
       title_template: editTitle.trim(),
@@ -309,7 +315,7 @@
                   <a class="link" href="#/list/{list.id}">{list.name}</a>
                 {/if}
                 {#if state === 'active' && r.next_run_at}
-                  <span>· Next: {nextRun(r.next_run_at, r.timezone)}</span>
+                  <span>· Next: {nextRun(r, r.next_run_at)}</span>
                 {:else if state === 'paused' && r.paused_at}
                   <span>· Paused {shortDate(r.paused_at, board.now)}</span>
                 {:else if state === 'ended' && r.ended_at}

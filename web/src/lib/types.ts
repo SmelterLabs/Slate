@@ -532,6 +532,8 @@ export interface Recurrence {
   dtstart?: string;
   lead_days?: number;
   missed_policy?: MissedPolicy;
+  /** The rule carries no time: each of its dates is a whole day, the same for everyone. */
+  date_only?: boolean;
   next_run_at?: string | null;
   trigger?: RecurTrigger;
   skip_weekends?: boolean;

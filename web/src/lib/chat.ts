@@ -129,12 +129,36 @@ export function withOpenTurns(held: AgentTurn[] | undefined, open: AgentTurn[] |
   return [...now, ...notices];
 }
 
+type TurnEvent = { type: string; after: unknown; at?: string };
+
+/** Keeps the turn events heard while a list of open turns is being fetched. The answer may be
+ * older than any of them, so they are applied again on top of it (`applyTurnEvent` sets a value
+ * per agent and thread): what changed meanwhile stays changed, and every other turn is taken. */
+export class TurnLog<E extends TurnEvent> {
+  #fetches = new Set<E[]>();
+
+  heard(ev: E) {
+    for (const events of this.#fetches) events.push(ev);
+  }
+
+  /** What `fetch` answered, and the events heard while it did, in order. */
+  async during<T>(fetch: Promise<T>): Promise<[T, E[]]> {
+    const events: E[] = [];
+    this.#fetches.add(events);
+    try {
+      return [await fetch, events];
+    } finally {
+      this.#fetches.delete(events);
+    }
+  }
+}
+
 /** A channel's or doc's agent turns after one `*.mentioned_agent` / `*.agent_turn` event.
  * Pure and idempotent (set-to-value per agent and thread): applying an event twice gives the
  * same list. Failed, dropped, and unreconciled released turns transition to `unable` with a
  * safe failure summary so they never disappear silently; `done` and reconciled clears remove
  * the turn (or return to `waiting` when `pending` is true). */
-export function applyTurnEvent(turns: AgentTurn[], ev: { type: string; after: unknown; at?: string }): AgentTurn[] {
+export function applyTurnEvent(turns: AgentTurn[], ev: TurnEvent): AgentTurn[] {
   const a = (ev.after ?? {}) as {
     thread_id?: string | null;
     for?: string[];

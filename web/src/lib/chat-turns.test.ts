@@ -85,6 +85,17 @@ describe('chat store agent turns', () => {
     ]);
   });
 
+  it('what one agent does while the list loads does not hide another at work', async () => {
+    const at = (agent_id: string) => ({ agent_id, thread_id: null, state: 'working' as const });
+    const release = serve([channel({ agent_turns: [at('A1'), at('A3')] })]);
+    const refresh = chat.refreshChannels();
+    chat.applyTurn(ev('message.agent_turn', { agent: 'A2', state: 'started' }));
+    chat.applyTurn(ev('message.agent_turn', { agent: 'A3', state: 'done' }));
+    release();
+    await refresh;
+    expect(chat.turns['list:L1'].map((t) => t.agent_id)).toEqual(['A1', 'A2']);
+  });
+
   it('a channel list fetched before a turn event does not undo it', async () => {
     const release = serve([channel({ agent_turns: [{ agent_id: 'A1', thread_id: null, state: 'waiting' }] })]);
     const refresh = chat.refreshChannels();

@@ -126,3 +126,37 @@ describe('byList', () => {
     expect(m.get('L3')).toBeUndefined();
   });
 });
+
+describe('projectAttention', () => {
+  const sec = (over: Partial<Section>): Section => ({
+    id: 'S1',
+    name: 'Launch',
+    slug: 'launch',
+    position: 0,
+    audience: 'work',
+    created_at: '2026-10-20T00:00:00Z',
+    archived_at: null,
+    project: true,
+    next_step: null,
+    ...over,
+  });
+  it('flags open project sections with no next step only for managers of that section', () => {
+    const sections = [
+      sec({ id: 'S1', name: 'Launch', project: true, next_step: null }),
+      sec({ id: 'S2', name: 'Has next', project: true, next_step: { item_id: 'I1', title: 'Ship', assignee_ids: ['me'], due_at: '2026-11-01T22:00:00Z' } }),
+      sec({ id: 'S3', name: 'Not a project', project: false, next_step: null }),
+      sec({ id: 'S4', name: 'Archived', project: true, next_step: null, archived_at: '2026-10-21T00:00:00Z' }),
+      sec({ id: 'S5', name: 'View only', project: true, next_step: null }),
+    ];
+    const access: MyAccess = {
+      all: false,
+      level: 'edit',
+      manage: false,
+      general: true,
+      sections: { S1: 'edit', S2: 'edit', S3: 'edit', S4: 'edit', S5: 'view' },
+      lists: {},
+    };
+    expect(projectAttention(sections, access).map((p) => p.section.id)).toEqual(['S1']);
+    expect(projectAttention(sections, undefined).map((p) => p.section.id)).toEqual(['S1', 'S5']);
+  });
+});

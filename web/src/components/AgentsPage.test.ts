@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 // Who may manage an agent from the Agents page: an admin, and the member whose personal agent it
 // is. Only `fetch` and `EventSource` are faked (board/testkit.ts).
-import { afterEach, beforeEach, expect, it } from 'vitest';
-import { ME, freshBoard, routes, settle, startLive, tearDown, writes, type Board } from '../lib/board/testkit';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ev } from '../lib/fixtures';
+import { FakeEventSource, ME, freshBoard, routes, settle, startLive, tearDown, writes, type Board } from '../lib/board/testkit';
 
 const roster = (id: string, name: string, owner_account_id: string | null) => ({
   account: { id, handle: name.toLowerCase().replace(' ', '-'), display_name: name, kind: 'agent', owner_account_id },
@@ -77,4 +78,33 @@ it('a member sets how their own personal agent is reached', async () => {
 it('a member is not offered someone else’s personal agent to give work to', () => {
   expect(board.pickable.map((a) => a.id)).toEqual(expect.arrayContaining(['MINE', 'SHARED']));
   expect(board.pickable.map((a) => a.id)).not.toContain('THEIRS');
+});
+
+it.each(['list', 'section'])('archiving or restoring a %s refreshes the counts and what is next', async (kind) => {
+  const work = { item_id: 'I1', title: 'Draft', list_id: 'L1', state: 'review', note: null, progress: null, url: null, at: null };
+  const next = { item_id: 'I1', title: 'Up next draft', list: 'Garden', due_at: null, reason: 'due', at: null };
+  let archived = false;
+  routes.set('/agents', () => [{ ...roster('MINE', 'My Agent', ME.account.id), ...(archived ? {} : { open_assigned: 1, working: [work] }) }]);
+  routes.set('/agents/plan', () => ({
+    horizon_hours: 24,
+    agents: archived ? [] : [{ id: 'MINE', handle: 'my-agent', display_name: 'My Agent', next: [next], leases: [] }],
+  }));
+  const hear = async (type: string) => {
+    FakeEventSource.last.emit(ev({ type, item_id: null, subject_id: kind === 'list' ? 'L1' : 'S1', actor_id: ME.account.id }));
+    await vi.advanceTimersByTimeAsync(500);
+    await settle();
+    svelte.flushSync();
+    return {
+      assigned: card('My Agent').querySelector('[title="Open items assigned"]')!.textContent,
+      rows: card('My Agent').querySelectorAll('.now li').length,
+      toReview: [...target.querySelectorAll('.ag-stats .stat')].at(-1)!.querySelector('b')!.textContent,
+      next: target.textContent!.includes('Up next draft'),
+    };
+  };
+  const current = { assigned: '1 assigned', rows: 1, toReview: '1', next: true };
+  expect(await hear(`${kind}.unarchived`)).toEqual(current);
+  archived = true;
+  expect(await hear(`${kind}.archived`)).toEqual({ assigned: '0 assigned', rows: 0, toReview: '0', next: false });
+  archived = false;
+  expect(await hear(`${kind}.unarchived`)).toEqual(current);
 });

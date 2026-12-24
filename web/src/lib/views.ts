@@ -14,6 +14,7 @@ import type {
   Item,
   List,
   Priority,
+  Recurrence,
   Section,
   Status,
   StatusKind,
@@ -119,6 +120,8 @@ export interface Ctx {
   sections: Section[];
   accounts: Record<string, Account>;
   me: Account | null;
+  /** The repeating rules the board knows, ended ones included: what `repeats` reads. */
+  recurrences?: Record<string, Pick<Recurrence, 'ended_at'>>;
   /** Free-text search from the toolbar: not part of the saved view. */
   q?: string;
   alsoShow?: AlsoShowSetting;
@@ -448,6 +451,12 @@ export function isActiveRule(rule: FilterRule): boolean {
     : values.some(filled);
 }
 
+/** Does this card still repeat? Not once its rule has ended; a rule not loaded yet still runs as
+ * far as the board knows. The badge and the Recurring filter both ask this. */
+export function repeats(item: Pick<Item, 'recurrence_id'>, rules: Ctx['recurrences'] = {}): boolean {
+  return !!item.recurrence_id && !rules[item.recurrence_id]?.ended_at;
+}
+
 export function matchRule(item: Item, rule: FilterRule, ctx: Ctx, today: string): boolean {
   if (!isActiveRule(rule)) return true;
   const v = asArray(rule.value);
@@ -497,7 +506,7 @@ export function matchRule(item: Item, rule: FilterRule, ctx: Ctx, today: string)
       return !q || item.title.toLowerCase().includes(q) || item.body_md.toLowerCase().includes(q);
     }
     case 'recurring':
-      return !!item.recurrence_id === asBool(rule.value);
+      return repeats(item, ctx.recurrences) === asBool(rule.value);
     case 'has_subtasks':
       return item.subtask_count > 0 === asBool(rule.value);
     case 'waiting_on': {

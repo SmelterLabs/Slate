@@ -79,7 +79,8 @@ clients, the skill), `docs/chat.md` (chat), `docs/notifications.md` (push).
   per account with presence, whose personal agent it is (`account.owner_account_id`), what it is on
   (items whose flag it set), open assignments, events in
   the last 24 h (index `ix_events_actor_id_id`) and how often the rate limit refused it. "What it
-  is on" lists only flagged items that are not archived, not trashed and not in a done or
+  is on" and the open assignments leave out cards in an archived list or section or a reference
+  list; "what it is on" lists only flagged items that are not archived, not trashed and not in a done or
   cancelled status, the same rule as Needs you (`web/src/lib/attention.ts`).
 - **Per-actor events:** `/events`, the stream and `slate_events` take `actor` (handle or id).
   `/events` also takes `actor_kind=person|agent` and `tail=true` (the newest `limit` events,
