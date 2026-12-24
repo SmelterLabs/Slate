@@ -228,6 +228,8 @@ test('drawer editors: due date quick pick and time, tags with autocomplete, assi
     })
     .toBe('09:30');
   await expect(drawer.getByRole('button', { name: /^Due:/ })).toContainText('9:30 AM');
+  // The open picker lies over what is below it; `fill` further down would not close it as a click does.
+  await drawer.getByRole('button', { name: 'Done', exact: true }).click();
 
   // Tags: autocomplete an existing one, create a new one on Enter.
   const tagInput = drawer.getByLabel('Add tag');

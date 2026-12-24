@@ -38,7 +38,10 @@ test.describe('desktop', () => {
     await expect(mine.locator('.mention')).toHaveText('@agent');
 
     // The agent answers in the thread over the API; the reply count shows up live.
-    const [root] = await api<Msg[]>('GET', `/channels/list:${listId}/messages`);
+    // The board shows a sent message before the server has stored it, so wait for the stored one.
+    const stored = () => api<Msg[]>('GET', `/channels/list:${listId}/messages`);
+    await expect.poll(async () => (await stored()).length).toBe(1);
+    const [root] = await stored();
     await api('POST', `/channels/list:${listId}/messages`, { body_md: 'On it, Saturday morning', parent_id: root.id }, seed().agent);
     await expect(mine.getByRole('button', { name: /1 reply/ })).toBeVisible();
     await mine.getByRole('button', { name: /1 reply/ }).click();

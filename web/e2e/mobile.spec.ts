@@ -183,6 +183,17 @@ test('mobile topbar Update icon opens a visible Update Slate dialog at 390x844 a
   await page.route('**/api/v1/settings/updates/check', async (route) => {
     await route.fulfill({ json: mockStatus });
   });
+  // Signed in with a token: the dialog asks for the password of an account that has one.
+  let hasPassword = true;
+  await page.route('**/api/v1/me', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), has_password: hasPassword } });
+  });
+  const applied: unknown[] = [];
+  await page.route('**/api/v1/settings/updates/apply', async (route) => {
+    applied.push(route.request().postDataJSON());
+    await route.fulfill({ status: 403, json: { detail: 'That password is not right. Slate was not updated.' } });
+  });
 
   await signedIn(page, '/#/everything');
   await expect(page.locator('.page-search-row')).toBeHidden();
@@ -209,6 +220,25 @@ test('mobile topbar Update icon opens a visible Update Slate dialog at 390x844 a
   expect(cancelBox.x + cancelBox.width).toBeLessThanOrEqual(390);
   expect(cancelBox.y + cancelBox.height).toBeLessThanOrEqual(844);
 
+  const password = dialog.getByLabel(/confirm this with your password/);
+  const passwordBox = (await password.boundingBox())!;
+  expect(passwordBox.x + passwordBox.width).toBeLessThanOrEqual(box.x + box.width);
+  await expect(dialog.getByRole('button', { name: 'Update now' })).toBeDisabled();
+  await password.fill('not the password');
+  await password.press('Enter');
+  await expect(dialog.getByRole('alert')).toHaveText('That password is not right. Slate was not updated.');
+  await expect(password).toHaveValue('');
+  await expect(password).toBeFocused();
+  expect(applied).toEqual([{ ref: 'v0.2.1', confirm_password: 'not the password' }]);
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+
+  hasPassword = false;
+  await page.reload();
+  await trigger.click();
+  await expect(dialog).toContainText('this account has none');
+  await expect(dialog.getByRole('button', { name: 'Update now' })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
 
