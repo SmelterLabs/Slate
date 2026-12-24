@@ -70,7 +70,7 @@ DOWN_GRACE = 20.0
 # Matched against a line stripped at both ends (greedy groups run to the end: the lazy
 # `(.+?)\s*$` form retried a long line's tail from every position).
 SLATE_LINE = re.compile(
-    r"^SLATE:\s*(?:(done|review|later|answered)\s*(?::\s*(.+)|\.?)"
+    r"^SLATE:\s*(?:(done|review|later|answered)\s*(?::\s*(.+)|\.?|(?<=review)\s*:)"
     r"|ask\s+@?([A-Za-z][A-Za-z0-9_-]{1,31})\s*:\s*(.+))$",
     re.IGNORECASE,
 )
@@ -1908,6 +1908,8 @@ def task_result(reply: str) -> dict[str, Any]:
     if found is not None:
         outcome, who, body, questions, standing = found
         standing = (standing or "").strip()[:140]
+        if outcome == "review" and not standing:
+            outcome = "done"  # it names nothing for a person to check
         out: dict[str, Any] = {"outcome": outcome}
         if body:
             out["reply"] = body[:REPLY_MAX]

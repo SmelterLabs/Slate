@@ -108,9 +108,10 @@ ASKED_RULE = (
 )
 
 # Matched against a line already stripped at both ends, so the text groups are greedy and run
-# to the end: lazy `(.+?)\s*$` retried the tail from every position of a long line.
+# to the end: lazy `(.+?)\s*$` retried the tail from every position of a long line. A review line
+# may end at its colon: it reads as one with no text.
 _LINE = re.compile(
-    r"^SLATE:\s*(?:(done|review|later|answered)\s*(?::\s*(.+)|\.?)"
+    r"^SLATE:\s*(?:(done|review|later|answered)\s*(?::\s*(.+)|\.?|(?<=review)\s*:)"
     r"|ask\s+@?([A-Za-z][A-Za-z0-9_-]{1,31})\s*:\s*(.+))$",
     re.IGNORECASE,
 )

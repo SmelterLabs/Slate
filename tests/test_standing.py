@@ -234,8 +234,9 @@ def test_closing_lines_carry_the_status():
     assert ask.questions == [{"question": "Start?", "options": ["Yes", "No"]}]
 
 
+@pytest.mark.parametrize("line", ["SLATE: review", "SLATE: review:"])
 def test_a_bare_review_line_stays_in_review_and_a_review_line_with_text_sets_standing(
-    client, alex, todo, make_account
+    client, alex, todo, make_account, line
 ):
     from slate.service.reports import CLARIFICATION_STANDING
 
@@ -243,7 +244,7 @@ def test_a_bare_review_line_stays_in_review_and_a_review_line_with_text_sets_sta
     item = _item(client, alex, todo["id"], assignees=["agent"])
     client.post(
         f"{API}/items/{item['id']}/comments",
-        json={"body_md": "Finished.\nSLATE: review"},
+        json={"body_md": f"Finished.\n{line}"},
         headers=ch,
     )
     bare_view = _view(client, alex, item["id"])

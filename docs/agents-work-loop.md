@@ -49,8 +49,8 @@ clients, the skill), `docs/chat.md` (chat), `docs/notifications.md` (push).
   move that would name one goes to the next case.
 - **Review summary and clarification**: `review` carries `status` saying in one line what the
   person should check. When an agent reports or finishes `review` without a `status` (including a
-  bare `SLATE: review` closing line), Slate never converts it to `done`: it keeps the card open in
-  `review` with `CLARIFICATION_STANDING`, sets `clarification_requested: true` on `item.reported`,
+  comment ending in a bare `SLATE: review` or `SLATE: review:` line), Slate never converts it to
+  `done`: it keeps the card open in `review` with `CLARIFICATION_STANDING`, sets `clarification_requested: true` on `item.reported`,
   and adds a clarification prompt to `GET /items/{id}/brief` for the next turn. Its optional
   `waiting_on` is the person who checks it (default: whoever asked this turn, else the owner); it
   does not set who the card waits on. A note is also posted as a comment (`comment=false` to skip);
@@ -632,7 +632,9 @@ The agent-facing version is `docs/agents/pull-agents.md`.
   pass. Slate's own comments (report notes) never do, so a note can't re-trigger. An agent author is
   reported through `reports.report(state, comment=False, complete=<assigned>)` with the
   comment as its reply (so the standing is derived from it) and the text after a second colon
-  (`SLATE: done: Sent the invoice.`) as its `status`; a bare `SLATE: review` is `done`;
+  (`SLATE: done: Sent the invoice.`) as its `status`; a review line with
+  no text stays in review and asks for clarification (the adapters, which read their own agent's
+  reply, record it as `done` before it reaches Slate);
   `answered` clears its own badge only; `ask <handle>: <question> [a | b]` is a `blocked` report with the
   question, and the comment itself becomes the ask (addressed to the person, `ask_json` set). A
   person gets `done` → the list's done status (`reports.done_status`); the rest change nothing.

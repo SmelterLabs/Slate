@@ -199,8 +199,9 @@ long in a file or a note and link it. Put the `SLATE:` line or trailing ask line
 `done` and `review` both mean the work is finished; background work you started must report
 back before you answer. An answer with no `SLATE:` line is `answered`: the text is the
 comment and nobody is waited on. The words after the colon are the status, one line of
-where the card stands. Review expects them; without them the card stays open in `review` and asks
-for a clarification summary rather than closing. The lines are
+where the card stands. Review expects them: every connector in `integrations/` records a review line
+with no text (`SLATE: review` or `SLATE: review:`) as `done`, because it names nothing for a person to
+check. The lines are
 `SLATE: done: Sent the invoice. Nothing needed from you.`,
 `SLATE: review: Check the draft linked above.`,
 `SLATE: later: Runs Friday at 9.`,
@@ -392,8 +393,9 @@ released.
 `outcome` is one of:
 
 - `done`: the work is finished. `status`, when set, is one line of where the card stands.
-- `review`: finished, and a person should check `status` (one line). A `review` with no `status`
-  stays in `review` and requests clarification rather than auto-completing as `done`.
+- `review`: finished, and a person should check `status` (one line). A `review` result with no
+  `status` stays in `review` and requests clarification rather than auto-completing as `done`; the
+  bundled connectors never send one (they turn a review line with no text into `done`).
 - `later`: you did what you can now and already have any go you need; the rest runs at the
   task's due time, which must still be to come. No badge, nobody waited on, you stay assigned.
   A `later` with no due time still to come is sent as `answered`. The runner reads the card's
