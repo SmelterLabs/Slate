@@ -11,6 +11,7 @@
   import Avatars from './Avatars.svelte';
   import CardMenu from './CardMenu.svelte';
   import Icon from './Icon.svelte';
+  import NeedsYou from './NeedsYou.svelte';
   import QuickActions from './QuickActions.svelte';
   import StalledBadge from './StalledBadge.svelte';
   import StandingLine from './StandingLine.svelte';
@@ -27,6 +28,7 @@
   const overdue = $derived(isOverdue(item, board.now));
   const late = $derived(daysLate(item, board.now));
   const closed = $derived(isClosed(item));
+  const need = $derived(board.needFor(item));
   const show = $derived(new Set(config.card_fields));
   const selected = $derived(board.selected.has(item.id));
   // On a page that mixes sections: this row's section name and colour (BoardState.sectionMix).
@@ -43,6 +45,8 @@
   class="row prio-stripe-{item.priority ?? 'none'}"
   class:closed
   class:selected
+  class:needs-me={!!need}
+  data-need={need ?? undefined}
   class:slot-before={slotBefore}
   class:compact={config.density === 'compact'}
   class:wide={showList}
@@ -84,6 +88,7 @@
     <span class="row-title-col">
       <span class="row-title-top">
         <span class="row-title">{item.title}</span>
+        {#if need}<NeedsYou {item} {need} />{/if}
         {#if section && (section.brought || (section.color && show.has('list')))}<span
             class="pill muted-pill section-pill"
             title="Section"

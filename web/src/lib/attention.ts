@@ -66,11 +66,11 @@ export function needOf(item: Item, me: string, accounts: Record<string, Account>
   return null;
 }
 
-/** Whether the card's standing says "Your move" to `me`: it needs them, and the server names
- * nobody else as the one to move. */
-export function isMyMove(item: Item, me: string, accounts: Record<string, Account>): boolean {
+/** Whether the card's standing says "Your move" to `me`: it needs them (`need`, from
+ * `board.needFor`), and the server names nobody else as the one to move. */
+export function isMyMove(item: Item, me: string, need: Need | null): boolean {
   const mover = item.standing?.move_id;
-  return (!mover || mover === me) && needOf(item, me, accounts) !== null;
+  return !!need && (!mover || mover === me);
 }
 
 /** Everything that needs `me`, most urgent first, then oldest flag first. `items` are the

@@ -12,7 +12,7 @@ import { withStorage } from '../storage';
 import { scheduleTimezone, whenDay, workspaceTimezone } from '../timezone';
 import { SvelteSet } from 'svelte/reactivity';
 import { hiddenAsFinished, isOpen, isParked } from '../format';
-import { attention, byList, projectAttention, type Attention, type Need, type ProjectNeed } from '../attention';
+import { attention, byList, needOf, projectAttention, type Attention, type Need, type ProjectNeed } from '../attention';
 import { workspaceDay } from '../quickadd';
 import { workingItems } from '../pickup';
 import { listLevel, mayDirect } from '../permissions';
@@ -340,6 +340,14 @@ export class BoardState {
       this.#attnByList = byList(this.#attn);
     }
     return this.#attn;
+  }
+
+  /** Why this one card needs the viewer, or null: `needsMe` for a single card, so a reference or
+   * archived list's card is never marked while the counts leave it out. */
+  needFor(item: Item): Need | null {
+    const list = this.lists[item.list_id];
+    if (!list || list.archived_at || list.reference) return null;
+    return needOf(item, this.me?.account.id ?? '', this.accounts);
   }
 
   /** Every surface's one Needs-you total: item needs plus project needs. */

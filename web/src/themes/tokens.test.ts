@@ -6,6 +6,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { statusInk } from '../lib/activity';
+import { NEEDS } from '../lib/attention';
 import { TAG_PALETTE, textOn } from '../lib/cards';
 import { SWATCHES } from '../lib/structure';
 
@@ -178,7 +179,15 @@ describe('Audited badges, diff suggestions, update notices, and settings pills',
         ['.hub-need-kind.ask', c('--on-accent-fill'), c('--accent-fill')],
         ['.swipe-under.tone-done', c('--on-bright'), c('--kind-done')],
         ['.swipe-under.tone-snooze', c('--on-bright'), c('--warning')],
-        ['.card-ask', c('--on-bright'), c('--prio-high')],
+        ...NEEDS.flatMap(({ key }) =>
+          Object.entries({ card, 'hovered card': over(c('--card-hover'), bg), row: bg, panel }).map(
+            ([where, base]): [string, Rgba, Rgba] => [
+              `.needs-you ${key} on ${where}`,
+              c('--text'),
+              tint(c(`--need-${key}`), 0.24, base),
+            ],
+          ),
+        ),
         ['.mention (--accent-ink on 14% accent tint)', c('--accent-ink'), tint(c('--accent'), 0.14, panel)],
         ['.time-opt.selected (--accent-ink on 16% accent tint)', c('--accent-ink'), tint(c('--accent'), 0.16, raised)],
         ['.hit-closed', c('--done-ink'), tint(c('--success'), 0.16, raised)],

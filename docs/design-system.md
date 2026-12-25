@@ -158,7 +158,8 @@ touched by it: every Quiet glass rule is scoped to `<html data-style="glass">`.
   opaque-ish wash (`--g-sticky`, table and drawer heads).
 - **No boxes in boxes, no side stripes.** Classic's bordered panels, card priority stripes and the
   coloured left edges of rows are switched off by name in `glass.css`; a status keeps its colour as
-  a tint behind matching text (`.card-needs`, `.card-ask`, tags). Tags carry their colour as
+  a tint behind readable text (`.needs-you`, tags), and the needs-you ring stays
+  (`--need-ring`, `docs/task-window.md`). Tags carry their colour as
   `--tag` on the pill (`TagPill.svelte`, `Card.svelte`) because the pill's inline style would
   otherwise win. A section colour still washes its cards (`--tint`, re-applied over the pane).
 - **Type and icons**: Inter is bundled (`@fontsource-variable/inter`, the `Inter Variable` family,

@@ -13,7 +13,7 @@
   } = $props();
 
   const me = $derived(board.me?.account.id ?? '');
-  const mine = $derived(isMyMove(item, me, board.accounts));
+  const mine = $derived(isMyMove(item, me, board.needFor(item)));
   const moveLabel = $derived.by(() => {
     if (mine) return 'Your move';
     const mover = standing.move_id;

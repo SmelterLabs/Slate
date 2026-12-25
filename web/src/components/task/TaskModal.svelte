@@ -157,7 +157,7 @@
   // An agent finished and the next move is the viewer's: check its work. The banner says what to
   // check (the standing line) and carries the review badge's parts, so the badge is left out.
   const reviewMine = $derived(
-    !waitQ && standing && agentFlag?.state === 'review' && live && isMyMove(live, task.me, board.accounts) ? standing : null,
+    !waitQ && standing && agentFlag?.state === 'review' && live && isMyMove(live, task.me, board.needFor(live)) ? standing : null,
   );
 
   let reminders = $state<Reminder[]>([]);

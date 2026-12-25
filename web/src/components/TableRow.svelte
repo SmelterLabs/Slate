@@ -14,6 +14,7 @@
   import Avatars from './Avatars.svelte';
   import DatePicker from './DatePicker.svelte';
   import Icon from './Icon.svelte';
+  import NeedsYou from './NeedsYou.svelte';
   import StalledBadge from './StalledBadge.svelte';
   import StandingLine from './StandingLine.svelte';
   import TagEditor from './TagEditor.svelte';
@@ -24,6 +25,7 @@
 
   const list = $derived(board.lists[item.list_id]);
   const closed = $derived(isClosed(item));
+  const need = $derived(board.needFor(item));
   const overdue = $derived(isOverdue(item, board.now));
   const selected = $derived(board.selected.has(item.id));
   let armed = $state(pointer.noHover);
@@ -70,6 +72,8 @@
   class="t-row prio-stripe-{item.priority ?? 'none'}"
   class:closed
   class:selected
+  class:needs-me={!!need}
+  data-need={need ?? undefined}
   data-item={item.id}
   tabindex="0"
   draggable="true"
@@ -137,6 +141,7 @@
         <div class="t-title-col">
           <div class="t-title-top">
             <button class="plain t-title-text" title="Open" onclick={() => board.open(item.id)}>{item.title}</button>
+            {#if need}<NeedsYou {item} {need} />{/if}
             {#if item.blocked && isOpen(item)}<span class="blocked-badge" data-blocked title={blockedTitle(openBlockers(item, board.items))}><Icon name="alert" size={13} /></span>{/if}
             {#if item.duplicate_of?.length && !item.archived_at}<span class="badge" title="Marked as a duplicate"><Icon name="copy" size={12} /> Duplicate</span>{/if}
             {#if item.subtask_count}<span class="badge" title="Subtasks"><Icon name="subtask" size={12} /> {item.subtask_count}</span>{/if}

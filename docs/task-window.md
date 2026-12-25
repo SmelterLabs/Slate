@@ -328,20 +328,27 @@ selection").
   line. Each sidebar list shows a `.needs-mark` (count, colored by its most urgent reason) from
   `board.needsIn(listId)` (`attention.byList`, cached with `needsMe`). Cards on their lists keep
   their own agent badge. E2E `e2e/needs-you.spec.ts`.
-- **Needs you on the card itself** (`Card.svelte`): each card runs `needOf` (the same
-  rule as the pill), so a card in the viewer's Needs you gets `.needs-me` + `data-need`, a ring in
-  that reason's tone (red waiting/blocked, accent asked, orange review). It is a ring, not the
-  border, because the left edge is the priority stripe. A wait on the viewer with no agent badge
-  saying it shows a red "Waiting on Alex" chip under the title (`data-waits-on-me`) whatever the
-  card's field settings, replacing the gray Waiting-on pill in the footer. Why: once an agent's
-  flag is cleared, a small gray footer pill would be the card's only sign while the pill and the
-  sidebar are red. The question badge counts the questions in the viewer's structured Ask
-  alongside any other open Asks addressed to them. When the standing line is that Ask's
-  headline, the card shows the first question there and keeps the count in the question badge.
+- **Needs you on the card itself** (`Card.svelte`, `ItemRow.svelte`, `TableRow.svelte`): each card,
+  List row and Table row asks `board.needFor(item)`, which is `needOf` with the pill's own scope (a
+  card in a reference or archived list needs nobody). With a reason it gets `.needs-me` +
+  `data-need`, a ring in that reason's tone (red waiting/blocked, accent asked, orange review, green
+  finished, gray stalled), and one **Needs you** label beside or under the title (`NeedsYou.svelte`,
+  `data-needs-you`), whatever the card's field settings. The label's tooltip is the reason in
+  `needLabel`'s words, and with more than one question open for the viewer it counts them ("Needs
+  you · 3 questions"): the unanswered questions of a structured Ask they are waited on for, plus any
+  other open Asks addressed to them. A card that needs nothing from the viewer has neither, and
+  cards keep their order. When the standing line is a structured Ask's headline, the card shows the
+  first question there and leaves the count to the label.
+  The ring is not the border, because the left edge is the priority stripe. It is `--need-ring`
+  (`design.css`, nothing by default; `board.css` sets it on `.needs-me`, wider when selected), and
+  every rule that sets a `box-shadow` on a card or row, in Classic and in `glass.css`, lists it
+  first and its own shadow after it; a rule that leaves it out erases the ring. A Table row has no
+  box, so its cells draw the line. Tests: `e2e/needs-ring.spec.ts` reads the painted shadow in every
+  style, `themes/glass.test.ts` checks each glass rule keeps the ring.
 - **Standing**: the item view's `standing` (`{line, by_id, at, move_id}`, service/reports.py
   and `items._move_id`) is the agent's one line on where the card stands and whose move it is;
   the row, the card and the top of the window show it. The move mark reads "Your move" only
-  when the card needs the viewer (`attention.isMyMove`: `needOf` gives a reason and `move_id`
+  when the card needs the viewer (`attention.isMyMove`: `board.needFor` gives a reason and `move_id`
   names nobody else), so it agrees with the pill and the sidebar; a parked card, or one not
   started yet, has none. Another account in `move_id` shows by name. The agent's long reply stays
   in the conversation.

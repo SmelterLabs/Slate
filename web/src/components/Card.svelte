@@ -18,13 +18,13 @@
   import CardMenu from './CardMenu.svelte';
   import DuePicker from './DuePicker.svelte';
   import Icon from './Icon.svelte';
+  import NeedsYou from './NeedsYou.svelte';
   import PriorityPicker from './PriorityPicker.svelte';
   import RunNow from './RunNow.svelte';
   import StalledBadge from './StalledBadge.svelte';
   import StandingLine from './StandingLine.svelte';
   import { RUN_TITLE } from '../lib/runmode';
   import { DEPENDS_ON, LEAVES, waitingOn } from '../lib/words';
-  import { needOf } from '../lib/attention';
   import { rowHandlers } from '../lib/itemrow';
   import { isWorking } from '../lib/pickup';
   import { pointer } from '../lib/pointer.svelte';
@@ -58,28 +58,17 @@
   const waitingFor = $derived(item.waiting_on_account_id ? board.accounts[item.waiting_on_account_id] : null);
   // An agent's blocked badge already says "Waiting on Alex": the pill would say it twice.
   const waitingInBadge = $derived(item.agent?.state === 'blocked' && !!item.waiting_on_account_id);
-  // Why this card is in the viewer's "Needs you" (the same rule as the pill and the sidebar
-  // count): the card gets that tone's edge, and a wait on the viewer gets its own chip under the
-  // title, whatever the card's field settings, unless the agent badge already says it.
   const repeats = $derived(board.repeats(item));
-  const need = $derived(needOf(item, board.me?.account.id ?? '', board.accounts));
-  const waitsOnMe = $derived(need === 'waiting' && !waitingInBadge);
+  // Why this card is in the viewer's "Needs you": a ring and a label in that reason's tone,
+  // whatever the card's field settings.
+  const need = $derived(board.needFor(item));
   const blockers = $derived(item.blocked && !closed ? openBlockers(item, board.items) : []);
   const hasBody = $derived(!!item.body_md.trim());
   const dot = $derived(board.commentDots[item.id]);
-  const askedMe = $derived.by(() => {
-    const me = board.me?.account.id;
-    if (!me) return 0;
-    const count = (item.open_asks ?? []).filter((id) => id === me).length;
-    // The structured Ask is already one of the open comments.
-    return item.ask && item.waiting_on_account_id === me
-      ? Math.max(0, count - 1) + item.ask.questions.length
-      : count;
-  });
   const standing = $derived.by(() => {
     const { ask, standing } = item;
     if (!standing || !ask || item.waiting_on_account_id !== board.me?.account.id || ask.questions.length < 2) return standing;
-    // The card already shows the count in the question badge. Keep the first question in its standing line.
+    // The card already shows the count in its Needs you label. Keep the first question in its standing line.
     const isHeadline = standing.line === ask.question || (
       standing.line.endsWith('…') && ask.question.startsWith(standing.line.slice(0, -1))
     );
@@ -165,6 +154,7 @@
   {/if}
 
   <span class="card-title" class:clamped={config.title_lines > 0}>{item.title}</span>
+  {#if need}<NeedsYou {item} {need} />{/if}
 
   {#if standing}<span class="card-standing"><StandingLine {item} {standing} /></span>{/if}
   {#if item.parked_until && item.parked_note}
@@ -179,14 +169,6 @@
 
   {#if itemHasDraft(item.id)}<span class="card-draft" title="You started typing on this card and didn't send it"
       ><Icon name="edit" size={11} />Draft</span
-    >{/if}
-
-  {#if waitsOnMe}<span class="card-needs" title="This card is waiting on you: open it to answer" data-waits-on-me
-      ><Icon name="hourglass" size={11} />{waitingOn(board.me?.account.display_name)}</span
-    >{/if}
-
-  {#if askedMe}<span class="card-ask" title="{askedMe} open question{askedMe > 1 ? 's' : ''} for you" data-asks={askedMe}
-      >?&nbsp;{askedMe}</span
     >{/if}
 
   {#if counts}
@@ -266,7 +248,7 @@
         >{#if section.color}<span class="section-dot"></span>{/if}{section.name}</span
       >
     {/if}
-    {#if show.has('waiting') && waitingFor && !waitingInBadge && !waitsOnMe}
+    {#if show.has('waiting') && waitingFor && !waitingInBadge && need !== 'waiting'}
       <span class="pill muted-pill" title="Waiting on {waitingFor.display_name}" data-waiting
         ><Icon name="hourglass" />{waitingOn(waitingFor)}</span
       >
