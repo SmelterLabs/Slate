@@ -48,6 +48,7 @@ const { answer, answeringMap, askItem, boardState } = vi.hoisted(() => {
       lists: { L1: { name: 'Home' } },
       accountName: (id: string) => (id === 'sc' ? 'My Agent' : undefined),
       open: vi.fn(),
+      showOnBoard: vi.fn(),
       canRun: () => true,
       runLabel: () => 'Run now',
       runAction: vi.fn(),
@@ -158,6 +159,21 @@ describe('NeedsPanel ask row', () => {
   });
 });
 
+describe('NeedsPanel Show on board', () => {
+  it('is a named button on a task row that points at the card and does not open it', async () => {
+    boardState.needsMe = [{ item: askItem, need: 'waiting' }];
+    boardState.open.mockClear();
+    const target = document.createElement('div');
+    const app = mount(NeedsPanel, { target });
+    const show = target.querySelector<HTMLButtonElement>('button[data-show-on-board]')!;
+    expect(show.getAttribute('aria-label')).toBe('Show on board: Fix gutter');
+    show.click();
+    expect(boardState.showOnBoard).toHaveBeenCalledWith('I1');
+    expect(boardState.open).not.toHaveBeenCalled();
+    await unmount(app);
+  });
+});
+
 describe('NeedsPanel project row', () => {
   const section = { id: 'S1', name: 'Launch', slug: 'launch', position: 0, audience: 'work' as const,
     created_at: '2026-10-20T00:00:00Z', archived_at: null, project: true, next_step: null };
@@ -174,6 +190,7 @@ describe('NeedsPanel project row', () => {
     expect(row?.querySelector('.nd-title')?.textContent).toBe('Launch');
     expect(row?.querySelector('.nd-meta')?.textContent).toContain('owner and a due date');
     expect(target.querySelector('.nd-group h3')?.textContent).toContain('Project with no next step');
+    expect(row?.querySelector('[data-show-on-board]')).toBeNull(); // a project is not on a board
     // the group heading already says the reason and the count
     expect(target.querySelector('.nd-legend')).toBeNull();
     row?.querySelector<HTMLButtonElement>('[data-not-project]')?.click();

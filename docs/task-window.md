@@ -317,7 +317,8 @@ selection").
 - **Needs you** (`lib/attention.ts`, client side only): the open cards that wait on the viewer, one
   reason each, most urgent first: `waiting` (`waiting_on_account_id` is me), `blocked` (agent flag
   blocked with nobody named, on my card), `asked` (an open Ask to me), `review` (agent flag review
-  on my card). "My card" = I filed it, I'm assigned, or a non-person filed it; another person's card
+  on my card), `finished` (that flag on a card held open for a person's OK), `stalled` (the agent
+  replied and left my card open). "My card" = I filed it, I'm assigned, or a non-person filed it; another person's card
   is theirs. Deliberately left out: working flags, dependency blocks, overdue. `board.needsMe`
   caches it per `rev`. Shown by `NeedsBadge.svelte` (desktop: a pill docked bottom-right on every
   page except My Work and Inbox, opening the list; phone: a pill in the top bar linking to My Work)
@@ -327,7 +328,19 @@ selection").
   **Answer →** (opens the card) when it has several; a review row's second line is the standing
   line. Each sidebar list shows a `.needs-mark` (count, colored by its most urgent reason) from
   `board.needsIn(listId)` (`attention.byList`, cached with `needsMe`). Cards on their lists keep
-  their own agent badge. E2E `e2e/needs-you.spec.ts`.
+  their own agent badge. E2E `e2e/needs-you.spec.ts`; `components/needs-agree.test.ts` checks that
+  the counts, the pill, the ring, the label and the move mark agree for each reason.
+- **Show on board** (`data-show-on-board`, a button on each task row of `NeedsPanel`; a project row
+  has none) points at the card where it sits and never opens the task. `board.showOnBoard(id)` stays
+  on the page when its view holds the card (`board.order` while `board.orderShown`), else goes to the
+  card's own list, and sets `board.locating`. `ScopePage` answers it once its groups hold the card:
+  it opens a folded column or group and renders far enough (each layout's `reveal(key, count)`),
+  scrolls the card into view both ways, focuses it and adds `.located` for a moment (`board.css`: a
+  tint and a pulsing outline; reduced motion gets a jump and a still highlight). A column opened this
+  way is not saved: the account's folds and the view stay as they are. When the card's own list does
+  not show it, a toast says the current filters hide it, or that the view hides subtasks. The
+  pop-up closes first, so its focus trap has let go before the card takes focus.
+  E2E `e2e/show-on-board.spec.ts`.
 - **Needs you on the card itself** (`Card.svelte`, `ItemRow.svelte`, `TableRow.svelte`): each card,
   List row and Table row asks `board.needFor(item)`, which is `needOf` with the pill's own scope (a
   card in a reference or archived list needs nobody). With a reason it gets `.needs-me` +

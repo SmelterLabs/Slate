@@ -16,6 +16,7 @@ const ask = (id: string, body_md: string) =>
 
 for (const color of [null, 'blue']) {
   test(`the ring paints in every style, at rest, hovered and selected${color ? ', on a section colour' : ''}`, async ({ page }) => {
+    test.slow(); // four style and theme pairs, two layouts, three states
     const list = await newList(`Ring ${color ?? 'plain'}`, color ? { color } : {});
     const make = (title: string) => api<{ id: string }>('POST', '/items', { list_id: list.id, title });
     const [mine, quiet] = [await make('Choose the paint'), await make('Order the paint')];

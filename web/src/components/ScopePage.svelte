@@ -1,8 +1,9 @@
 <script lang="ts">
   // One scope (Everything, a section or a list) through its active view: tabs, toolbar, quick
   // add, then the board or list layout. The engine runs once here per change, never per card.
+  import { tick, untrack } from 'svelte';
   import { board } from '../lib/store.svelte';
-  import { runView, type Scope, type ViewConfig } from '../lib/views';
+  import { runView, type Group, type Scope, type ViewConfig } from '../lib/views';
   import AlsoShow from './AlsoShow.svelte';
   import BoardView from './BoardView.svelte';
   import BulkBar from './BulkBar.svelte';
@@ -95,6 +96,44 @@
 
   /** A drawer (a list of documents) shows its files instead of task views. */
   const isDrawer = $derived(scope.kind === 'list' && board.lists[scope.id]?.kind === 'drawer');
+  const showsTasks = $derived(!inChat && !inDocs && !isDrawer);
+  $effect(() => {
+    board.orderShown = showsTasks;
+    return () => (board.orderShown = false);
+  });
+
+  // "Show on board" (board.showOnBoard): scroll to the card, light it and give it the keyboard.
+  // A folded column or group opens for this visit only; the saved view and the folds the account
+  // remembers stay as they are.
+  let pageEl = $state<HTMLElement>();
+  /** The layout in use: open group `key` and render at least its first `count` cards. */
+  let layout = $state<{ reveal: (key: string, count: number) => void }>();
+  $effect(() => {
+    const id = board.locating;
+    if (!id || !showsTasks || !layout) return;
+    const item = board.items[id];
+    const group = groups.find((g) => g.items.some((i) => i.id === id));
+    // Not here, and not its own list: the page is on its way there.
+    if (item && !group && !(scope.kind === 'list' && scope.id === item.list_id)) return;
+    untrack(() => {
+      board.locating = null;
+      if (group) void locate(id, group);
+      else if (item?.parent_id && !config.show_subtasks) board.flash(`“${item.title}” is a subtask, and this view hides subtasks.`);
+      else if (item) board.flash(`The current filters hide “${item.title}”.`);
+    });
+  });
+  async function locate(id: string, group: Group) {
+    const find = () => pageEl?.querySelector<HTMLElement>(`:is(.card, .row, .t-row)[data-item="${id}"]`);
+    if (!find()) layout?.reveal(group.key, group.items.findIndex((i) => i.id === id) + 1);
+    await tick();
+    const el = find();
+    if (!el) return;
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.focus({ preventScroll: true });
+    el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: still ? 'auto' : 'smooth' });
+    el.classList.add('located');
+    setTimeout(() => el.classList.remove('located'), 2400);
+  }
 
   // The gear appears when the store provides board.openListSettings(listId).
   const openSettings = $derived(
@@ -110,6 +149,7 @@
   class:board-mode={config.layout === 'board' && !inChat && !inDocs}
   class:chat-mode={inChat}
   data-scope={scope.kind}
+  bind:this={pageEl}
 >
   <div class="list-head">
     <div class="list-head-left">
@@ -252,11 +292,11 @@
   {/if}
 
   {#if config.layout === 'board'}
-    <BoardView {groups} {config} {wide} {scope} viewKey={active.key} {kiosk} {canAdd} />
+    <BoardView bind:this={layout} {groups} {config} {wide} {scope} viewKey={active.key} {kiosk} {canAdd} />
   {:else if config.layout === 'table'}
-    <TableView {groups} {config} {scope} />
+    <TableView bind:this={layout} {groups} {config} {scope} />
   {:else}
-    <ListLayout {groups} {config} {wide} />
+    <ListLayout bind:this={layout} {groups} {config} {wide} />
   {/if}
   {/if}
 </section>

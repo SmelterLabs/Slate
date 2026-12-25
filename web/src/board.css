@@ -607,6 +607,26 @@
   color: var(--text);
   background: color-mix(in srgb, var(--need-tone) 24%, transparent);
 }
+/* "Show on board" points here for a moment (ScopePage). The tint must beat every style's hover,
+   selected and section wash; reduced motion drops the pulse and leaves the plain highlight. */
+:is(.card.cu, .row).located,
+.t-row.located > td {
+  background: color-mix(in srgb, var(--accent) 24%, var(--card)) !important;
+}
+:is(.card.cu, .row, .t-row).located {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+  animation: located 0.8s ease-in-out 3;
+}
+/* a table row's neighbours touch it: inside */
+.grid-table tbody .t-row.located {
+  outline-offset: -3px;
+}
+@keyframes located {
+  50% {
+    outline-color: transparent;
+  }
+}
 .card-tools .card-run {
   display: inline-grid;
   place-items: center;

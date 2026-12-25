@@ -1,7 +1,8 @@
 <script lang="ts">
   // "Needs you" on My Work and the Inbox (grouped by reason), and in the bottom-right pill's
   // pop-up (rows): each card that waits on the viewer, colored by why
-  // (lib/attention.ts), with the agent's note and the one action that moves it on.
+  // (lib/attention.ts), with the agent's note, the one action that moves it on, and "Show on
+  // board", which points at the card where it sits instead of opening it.
   import { countBy, needLabel, NEEDS, type Attention, type Need, type ProjectNeed } from '../../lib/attention';
   import { ago } from '../../lib/format';
   import { board } from '../../lib/store.svelte';
@@ -95,6 +96,14 @@
       </span>
     </button>
     <span class="nd-when">{when(a)}</span>
+    <button
+      class="nd-show"
+      title="Show on board"
+      aria-label="Show on board: {a.item.title}"
+      data-show-on-board
+      onclick={() => board.showOnBoard(a.item.id)}
+      ><Icon name="board" size={15} /><span class="nd-show-text">Show on board</span></button
+    >
     {#if ask && options.length}
       {@const answering = !!task.answering?.[ask.comment_id]}
       <span class="nd-opts">
@@ -173,6 +182,7 @@
     background: var(--panel);
     padding: 12px 12px 8px;
     margin-bottom: 16px;
+    container: needs / inline-size;
   }
   .need-waiting,
   .need-blocked {
@@ -325,6 +335,35 @@
     font-size: 12px;
     color: var(--faint);
   }
+  .nd-show {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 6px;
+    font: inherit;
+    font-size: 12px;
+    color: var(--muted);
+    background: none;
+    cursor: pointer;
+  }
+  .nd-show:hover {
+    color: var(--text);
+    background: color-mix(in srgb, var(--tone) 16%, transparent);
+  }
+  .nd-show-text {
+    display: none;
+  }
+  @container needs (min-width: 640px) {
+    .nd-show-text {
+      display: inline;
+    }
+  }
   .nd-meta .nd-when {
     margin-left: auto;
   }
@@ -374,6 +413,12 @@
       min-height: 36px;
     }
   }
+  @media (pointer: coarse), (max-width: 720px) {
+    .nd-show {
+      min-width: 44px;
+      min-height: 44px;
+    }
+  }
   .nd-act.ghost {
     border-color: transparent;
     background: none;
@@ -411,8 +456,9 @@
       flex-wrap: wrap;
       row-gap: 6px;
     }
+    /* the first line: the card and Show on board; its action or answers go under them */
     .nd-main {
-      flex-basis: 100%;
+      flex-basis: calc(100% - 54px);
     }
     .nd-top {
       flex-wrap: wrap;
