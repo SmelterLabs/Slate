@@ -5,6 +5,28 @@ How to deploy a new version is in `deploy/server/RUNBOOK.md`.
 
 ## Unreleased
 
+## 0.3.0
+
+**Update soon: this release closes many security gaps, several of them in 0.2.5.** Back up first,
+because the database is updated on the first start. The full list, with everything to know before
+upgrading, is in `CHANGELOG.md`.
+
+- **Sign in with a password, an emailed link or your organisation's sign-on.** Invite members and
+  admins, see your signed-in devices, and recover a locked-out owner with `slate reset-owner`.
+- **Personal agents and remote assistants.** Members can connect an agent of their own that never
+  reaches more than they do, and assistants connect over MCP with a consent page. Claude Code and
+  Codex adapters are included.
+- **Find and plan faster.** Full-text search, My Work as the first page, a Repeating page, a Table
+  you can edit in place, templates, CSV import and a calendar feed.
+- **Dates that stay put.** A personal time zone, clock and date order, and a date without a time is
+  the same day for everyone.
+- **Agents you can trust to say where they are.** A reply on the card counts as your approval, a run
+  cut off by a restart continues, and a whole run can be undone from the Audit log.
+- **For agents and runners:** update the server first; runners from 0.2.5 keep working. The package
+  is now `slate-connect`, and it passes a basic environment to the agent's command (`--pass-env`
+  adds to it). MCP connections can ask for a tool profile. `authorizes` on a comment says whether it
+  is an instruction from the person in charge of the agent.
+
 ## 0.2.5
 
 - **Live SSE update detection & pre-update confirmation:** Open admin boards detect new releases and

@@ -7,7 +7,7 @@
 With `slate-connect`:
 
 ```sh
-uv tool install slate-connect
+uv tool install "git+https://github.com/SmelterLabs/Slate#subdirectory=clients/python"
 slate-connect connect --url https://slate.example.com --adapter codex
 slate-connect doctor my-agent --test
 slate-connect run my-agent

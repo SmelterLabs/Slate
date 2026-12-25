@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -234,12 +235,27 @@ def test_archive_build_metadata_and_git_identity(tmp_path, request):
     }
 
 
+def test_nothing_shipped_installs_the_connector_by_its_bare_name():
+    """It is on no package index, so anyone could register the name and be installed instead."""
+    files = [ROOT / "README.md", ROOT / "USER-GUIDE.md"]
+    for folder in ("docs", "clients", "integrations", "web/src"):
+        files += [
+            f
+            for ext in ("md", "py", "ts", "svelte", "toml")
+            for f in (ROOT / folder).rglob(f"*.{ext}")
+        ]
+    bare = re.compile(r"(?:pip|pipx|uv tool|uv pip) install [`'\"]?slate-(?:connect|runner)\b")
+    assert [str(f) for f in files if bare.search(f.read_text(encoding="utf-8"))] == []
+
+
 def test_portable_compose_and_archive_docker_contract():
     import yaml
 
     compose_path = ROOT / "compose.yaml"
     assert compose_path.is_file(), "neutral Compose setup is missing"
     compose = yaml.safe_load(compose_path.read_text())
+    # Compose fills in every service, also one whose profile is off: a required variable stops all.
+    assert ":?" not in compose_path.read_text()
     assert compose["name"] != "slate"  # no collision with an existing `slate` project
     service = compose["services"]["slate"]
     assert service["ports"] == ["127.0.0.1:${SLATE_PORT:-8000}:8000"]

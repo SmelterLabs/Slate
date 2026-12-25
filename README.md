@@ -8,15 +8,25 @@
   <img alt="Slate board in Quiet glass theme showing tasks, sections, and active AI agents" src="docs/assets/slate-board-dark.png">
 </picture>
 
-Give a task to a person or to an agent you already run. See what it picked up, answer
-questions on the card and check the result without digging through a second chat.
-A connected runner can start work; a token alone only grants access. Live activity,
-mid-run steering and approvals depend on the runner and adapter.
+Give a task to a person or to an agent you already run. Watch it get picked up, answer its
+questions on the card, approve what matters and check the result, without digging through a second
+chat. Everything runs on your own server: one container, one SQLite file.
 
-- Plan work in boards, lists or tables. Keep project files, review threads and chat beside the tasks.
-- Give a guest access to a private project without sharing workspace agents or unrelated lists.
-- Use one FastAPI process, a SQLite database and a Svelte board. REST and MCP share the same
-  rules; connected boards follow the event stream.
+- **Agents work the same cards you do.** Claude Code, Codex, Hermes or your own command take a task,
+  ask when they are stuck and report back. A card always says whose move it is.
+- **You stay in charge.** Hold finished work for your OK, stop a run, or undo everything a run
+  changed. See exactly what each agent can reach before you let it in.
+- **Everyone can bring their own.** Members connect a personal agent that never sees more than they
+  do. Assistants connect over MCP with OAuth and a consent page.
+- **Boards, lists and tables,** with the project's pages, files, review threads and chat beside the
+  tasks. Full-text search finds any of it.
+- **Your day on one page.** My Work and Needs you gather what waits on you, repeating tasks arrive
+  a week ahead, and quiet hours keep the rest silent.
+- **Work with outside people.** A guest sees one project, and none of your agents or other lists.
+- **One set of rules** behind the board, REST and MCP, with every change in a history you can audit.
+
+A connected runner starts work; a token alone only grants access. Live activity, mid-run steering
+and approvals depend on the runner and adapter.
 
 [Use the board](USER-GUIDE.md) · [Feature map](FEATURE-MAP.md) · [Architecture and development](ARCHITECTURE.md)
 · [Agent API](docs/agents/README.md) · [Changelog](CHANGELOG.md)
@@ -42,16 +52,16 @@ Start with a local source checkout
 ## Local server with Docker
 
 1. From the repository/archive root, copy `env.example` to `.env`.
-2. Generate a secret with `python -c "import secrets; print(secrets.token_hex(32))"`
-   (or another cryptographically secure generator of 32 random bytes). Put the result in
-   `.env` as `SLATE_SECRET_KEY`. Never commit or share this file. Keep the key stable;
-   changing it invalidates stored AI credentials, automation signing secrets and Web Push keys. Back it up with your data.
+2. Nothing in it is required. Slate generates its secret key on the first start and keeps it in the
+   data volume (`/data/.secret_key`). To set your own, put 32 random bytes in `SLATE_SECRET_KEY`
+   (`python -c "import secrets; print(secrets.token_hex(32))"`). Either way keep it stable and back it
+   up with your data, never commit or share it: changing it invalidates stored AI credentials,
+   automation signing secrets and Web Push keys.
 3. Optionally set `SLATE_PORT` and `SLATE_TIMEZONE` (an IANA name such as
    `America/New_York`) in `.env`. Leave `SLATE_TIMEZONE` out and the zone you choose in
    first-run setup becomes the workspace timezone; set it and the server's value is kept.
-   Either way it can be changed later in Settings → General. Slate's board and newly created
-   recurrence rules use the workspace timezone. Existing recurrence rules keep their own saved
-   zone.
+   Either way it can be changed later in Settings → General. Each person can choose their own
+   zone; everyone else, and new repeating rules, use the workspace's. Existing rules keep theirs.
 4. Choose **one** path. To use the prebuilt Linux amd64 image, set `SLATE_IMAGE_TAG` in
    `.env` to `latest` (stable, the default), a published release tag or `main`, then run:
 
@@ -76,25 +86,26 @@ Start with a local source checkout
    For a Git worktree, set those two values explicitly because its Git directory is outside
    the Docker build context.
 
-5. **Claim the empty server before exposing it anywhere else.** Bootstrap is unauthenticated
-   only before the first non-system account exists. Run locally from a POSIX shell:
+5. **Claim the server before exposing it anywhere else.** On its first start Slate prints a one-time
+   setup secret to its log:
+
+   ```sh
+   docker compose logs slate
+   ```
+
+   Open `http://127.0.0.1:8000`, paste the `setup_…` secret, and choose your name, handle and
+   password. That makes you the owner. Setup works once; `slate reset-owner` recovers a lost owner
+   sign-in. Give agents their own accounts and limited tokens from the board's **Agents** page, never
+   yours.
+
+   To set it up from a script instead, send the same secret to the API. The answer holds an owner
+   token that is shown once:
 
    ```sh
    curl -X POST http://127.0.0.1:8000/api/v1/bootstrap \
      -H 'Content-Type: application/json' \
-     -d '{"handle":"alex","display_name":"Alex"}'
+     -d '{"handle":"alex","display_name":"Alex","setup_secret":"setup_..."}'
    ```
-
-   In PowerShell 7, use this instead (adjust the port if needed):
-
-   ```powershell
-   Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/v1/bootstrap -ContentType 'application/json' -Body '{"handle":"alex","display_name":"Alex"}'
-   ```
-
-   Save the returned owner token securely; it is shown once. Open
-   `http://127.0.0.1:8000` and sign in with that token. Do not give it to an agent. Create
-   separate agent accounts and limited tokens through the board's Agents controls or API.
-   Repeated bootstrap is refused; this is not a password-reset endpoint.
 
 Compose binds **127.0.0.1 only**, does not enable private outbound targets, and uses its own
 `slate-portable` project with a durable `slate-data` named volume mounted at `/data`.
@@ -109,16 +120,15 @@ The container runs as an unprivileged user (uid 10001) with every capability dro
 before starting the new image:
 `docker compose run --rm --no-deps --user 0:0 --entrypoint chown slate -R 10001:10001 /data`.
 
-The root Compose file uses `.env` for substitution. It forwards the timezone and secret key,
-sets the database location and disables private outbound targets. A server setting such as
-`SLATE_DOC_EXTRACT_MAX_BYTES` does not reach this container simply by adding it to `.env`;
-pass extra variables explicitly through a Compose override. The board’s update channel changes
+Settings you add to `.env` reach the container. The root Compose file itself sets the database
+location and disables private outbound targets; change those through a Compose override. The board’s update channel changes
 what Slate **checks**, not the image tag Compose **runs**. For a manual image update, back up,
 set the tag in `.env` for both commands and repeat the pull and start steps above.
 
 For remote access, first bootstrap locally, then deliberately configure an authenticated
-HTTPS reverse proxy/private network and the appropriate forwarded-header trust. Do not
-publish the default unauthenticated bootstrap to a network. For a long-running server
+HTTPS reverse proxy/private network and the appropriate forwarded-header trust. For automatic
+HTTPS on a domain of your own, set `SLATE_DOMAIN` and `SLATE_PUBLIC_URL` in `.env` and run
+`docker compose --profile https up -d`. For a long-running server
 (systemd unit, nightly backups, deploy and rollback scripts) see
 [the Linux runbook](deploy/server/RUNBOOK.md); this root Compose file is the quick
 local start.
