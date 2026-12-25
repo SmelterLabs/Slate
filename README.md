@@ -14,8 +14,8 @@ chat. Everything runs on your own server: one container, one SQLite file.
 
 - **Agents work the same cards you do.** Claude Code, Codex, Hermes or your own command take a task,
   ask when they are stuck and report back. A card always says whose move it is.
-- **You stay in charge.** Hold finished work for your OK, stop a run, or undo everything a run
-  changed. See exactly what each agent can reach before you let it in.
+- **You stay in charge.** Hold finished work for your OK, stop a run, or undo what it changed
+  on the board. See exactly what each agent can reach before you let it in.
 - **Everyone can bring their own.** Members connect a personal agent that never sees more than they
   do. Assistants connect over MCP with OAuth and a consent page.
 - **Boards, lists and tables,** with the project's pages, files, review threads and chat beside the

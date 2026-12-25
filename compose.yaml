@@ -50,7 +50,7 @@ services:
       - "443:443"
       - "443:443/udp"
     environment:
-      # A default, not `:?`: Compose reads this even when the profile is off, and would refuse to start.
+      # A default, never a required variable: Compose fills this in even when the profile is off.
       SLATE_DOMAIN: ${SLATE_DOMAIN:-localhost}
     volumes:
       - ./deploy/server/Caddyfile:/etc/caddy/Caddyfile:ro
