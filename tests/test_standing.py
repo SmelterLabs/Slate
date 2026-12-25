@@ -164,7 +164,9 @@ def test_move_is_nobody_on_a_closed_card(client, alex, todo, make_account):
     )
 
 
-def test_move_is_the_first_agent_assignee_then_the_first_person(client, alex, todo, make_account):
+def test_move_is_an_agent_assignee_but_never_a_person_just_for_being_assigned(
+    client, alex, todo, make_account
+):
     agent, ch = make_account("agent")
     item = _taken(client, alex, ch, todo)
     view = _done(client, ch, item["id"], outcome="answered", reply="Half done.")
@@ -177,8 +179,13 @@ def test_move_is_the_first_agent_assignee_then_the_first_person(client, alex, to
         headers=alex,
     )
     assert _next(client, ch)["item"]["id"] == people["id"]
-    view = _done(client, ch, people["id"], outcome="answered", reply="1,204.")
-    assert view["standing"]["move_id"] == _me(client, alex)["id"]
+    view = _done(client, ch, people["id"], outcome="answered", reply="Waiting on the vendor.")
+    assert view["standing"]["move_id"] is None
+    r = client.patch(
+        f"{API}/items/{people['id']}", json={"waiting_on_account_id": "alex"}, headers=alex
+    )
+    assert r.status_code == 200, r.text
+    assert _view(client, alex, people["id"])["standing"]["move_id"] == _me(client, alex)["id"]
 
 
 def test_move_is_nobody_on_an_open_card_with_no_assignee_or_wait(client, alex, todo, make_account):

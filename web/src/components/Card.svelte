@@ -166,7 +166,7 @@
 
   <span class="card-title" class:clamped={config.title_lines > 0}>{item.title}</span>
 
-  {#if standing}<span class="card-standing"><StandingLine {standing} /></span>{/if}
+  {#if standing}<span class="card-standing"><StandingLine {item} {standing} /></span>{/if}
   {#if item.parked_until && item.parked_note}
     <span class="card-parked" data-parked>Waiting on {item.parked_note} until {whenDate(item.parked_until, board.now)}</span>
   {/if}

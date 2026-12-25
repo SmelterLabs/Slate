@@ -340,8 +340,11 @@ selection").
   headline, the card shows the first question there and keeps the count in the question badge.
 - **Standing**: the item view's `standing` (`{line, by_id, at, move_id}`, service/reports.py
   and `items._move_id`) is the agent's one line on where the card stands and whose move it is;
-  the row, the card and the top of the window show it, with "Your move" when `move_id` is the
-  viewer and that account's name otherwise. The agent's long reply stays in the conversation.
+  the row, the card and the top of the window show it. The move mark reads "Your move" only
+  when the card needs the viewer (`attention.isMyMove`: `needOf` gives a reason and `move_id`
+  names nobody else), so it agrees with the pill and the sidebar; a parked card, or one not
+  started yet, has none. Another account in `move_id` shows by name. The agent's long reply stays
+  in the conversation.
   `stalled` shows a neutral "Stalled" mark with Run now. On a `review` flag the standing line is
   what the person is to check. It stands in for the flag's note in the full task-window badge
   and on a Needs you review row. Compact badge tooltips show the agent's note. The task window
@@ -368,10 +371,11 @@ selection").
   `POST /comments/{id}/answer` with `{answers: {question_id: text}}` (`task.answerQuestions`),
   recording answers per question ID so unanswered questions remain `open` (and become `skipped`
   only when the Ask is later resolved or the card closes) rather than fabricating "(no answer)".
-  A review whose `standing.move_id` is the viewer opens with an amber banner (`data-banner="review"`): the
-  standing line (what to check) as its heading, "My Agent finished and asks you to check", the
+  A review that is the viewer's move (`attention.isMyMove`) opens with an amber banner
+  (`data-banner="review"`): the standing line (what to check) as its heading, "My Agent finished and asks you to check", the
   flag's age and **Open ↗**, and **✓ Mark reviewed** (clears the flag); the badge is left out and
-  the reply's first line is not shown. Any other viewer keeps the review badge.
+  the reply's first line is not shown. Any other viewer, and anyone
+  on a parked card, keeps the review badge.
 - **Waiting on you with no ask**: a manual wait shows who is waiting, **Reply** and
   **Not waiting on me**. `conversation.waitingContext` uses the wait event and its author's
   comment to locate the thread context. The comment stays in Activity. **Reply** and the

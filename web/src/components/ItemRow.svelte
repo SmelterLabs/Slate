@@ -96,7 +96,7 @@
         {#if item.stalled}<StalledBadge {item} />{/if}
       </span>
     {#if item.parked_until && item.parked_note}<span class="muted small" data-parked>Waiting on {item.parked_note} until {whenDate(item.parked_until, board.now)}</span>{/if}
-      {#if item.standing}<StandingLine standing={item.standing} />{/if}
+      {#if item.standing}<StandingLine {item} standing={item.standing} />{/if}
     </span>
     {#if isArmed}<QuickActions {item} /><CardMenu {item} bind:open={menuOpen} />{/if}
   </span>

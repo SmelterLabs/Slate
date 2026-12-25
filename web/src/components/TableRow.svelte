@@ -143,7 +143,7 @@
             {#if item.agent}<span class="agent-slot"><AgentBadge flag={item.agent} {item} /></span>{/if}
             {#if item.stalled}<StalledBadge {item} />{/if}
           </div>
-          {#if item.standing}<StandingLine standing={item.standing} />{/if}
+          {#if item.standing}<StandingLine {item} standing={item.standing} />{/if}
         </div>
         <button
           class="icon t-rename"
