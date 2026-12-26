@@ -535,8 +535,8 @@ class StandingOut(BaseModel):
     at: datetime
     move_id: str | None = Field(
         description="Whose move it is: who the card waits on; else, for a review, the person "
-        "it is for; else nobody on a closed card; else its first agent assignee, else its first "
-        "person assignee; else null"
+        "it is for; else nobody on a closed card; else its first agent assignee; else null. A "
+        "person is never named just for being assigned"
     )
 
 

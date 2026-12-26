@@ -261,6 +261,8 @@
   position: relative;
   display: flex;
   flex-direction: column;
+  /* A full column scrolls; its cards never shrink, which would swallow a clamped title. */
+  flex: none;
   gap: 6px;
   padding: 14px 12px 10px;
   background: var(--card);
@@ -268,7 +270,7 @@
   /* the left edge says the priority (the .prio-stripe-* colours in app.css); overdue paints it red */
   border-left-width: 3px;
   border-radius: 8px;
-  box-shadow: var(--card-shadow);
+  box-shadow: var(--need-ring), var(--card-shadow);
   font-size: 0.86rem;
   transition:
     box-shadow var(--dur-2) var(--ease),
@@ -278,7 +280,7 @@
 }
 .card.cu:hover {
   background: var(--card);
-  box-shadow: var(--card-shadow-hover);
+  box-shadow: var(--need-ring), var(--card-shadow-hover);
   border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
 }
 .card.cu:focus-visible {
@@ -546,46 +548,84 @@
     opacity: 0.7;
   }
 }
-/* In the viewer's Needs you: the reason's tone on the edge (NeedsPanel's colors). */
-.card.cu.needs-me {
+/* In the viewer's Needs you (attention.needOf): a ring and a label in the reason's tone, on a
+   card, a List row and a Table row alike. A ring, not the border: the left edge stays the
+   priority stripe. */
+.needs-me {
   --need-tone: var(--need-waiting);
-  /* a ring, not the border: the left edge stays the priority stripe */
-  box-shadow:
-    0 0 0 1.5px color-mix(in srgb, var(--need-tone) 70%, transparent),
-    var(--card-shadow);
+  --need-ring: 0 0 0 2px var(--need-tone);
 }
-.card.cu.needs-me[data-need='asked'] {
+.needs-me[data-need='asked'] {
   --need-tone: var(--need-asked);
 }
-.card.cu.needs-me[data-need='review'] {
+.needs-me[data-need='review'] {
   --need-tone: var(--need-review);
 }
-.card.cu.needs-me[data-need='finished'] {
+.needs-me[data-need='finished'] {
   --need-tone: var(--need-finished);
 }
-.card.cu.needs-me[data-need='stalled'] {
+.needs-me[data-need='stalled'] {
   --need-tone: var(--need-stalled);
 }
-.card-needs {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 700;
-  color: #fff;
-  background: var(--danger-fill);
+/* The selected outline covers the first pixel outside the edge: the ring shows past it. */
+.needs-me.selected {
+  --need-ring: 0 0 0 4px var(--need-tone);
 }
-.card-ask {
+/* A table row has no box to ring: its cells draw the line, inside the pinned title's stripe. */
+.grid-table .t-row.needs-me > td {
+  box-shadow:
+    inset 0 2px 0 var(--need-tone),
+    inset 0 -2px 0 var(--need-tone);
+}
+.grid-table .t-row.needs-me > td:first-child {
+  box-shadow:
+    inset 2px 2px 0 var(--need-tone),
+    inset 0 -2px 0 var(--need-tone);
+}
+.grid-table .t-row.needs-me > td:last-child {
+  box-shadow:
+    inset -2px 2px 0 var(--need-tone),
+    inset 0 -2px 0 var(--need-tone);
+}
+/* The label follows the title, and drops under it when the cell is narrow. */
+.t-row.needs-me .t-title-top {
+  flex-wrap: wrap;
+}
+.t-row.needs-me .t-title-text {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.needs-you {
   align-self: flex-start;
-  padding: 0 7px;
-  border-radius: 999px;
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid var(--need-tone);
+  border-radius: var(--radius-pill);
   font-size: 11px;
   font-weight: 700;
-  color: var(--on-bright);
-  background: var(--prio-high);
+  white-space: nowrap;
+  color: var(--text);
+  background: color-mix(in srgb, var(--need-tone) 24%, transparent);
+}
+/* "Show on board" points here for a moment (ScopePage). The tint must beat every style's hover,
+   selected and section wash; reduced motion drops the pulse and leaves the plain highlight. */
+[data-item].located:not(.t-row),
+.t-row.located > td {
+  background: color-mix(in srgb, var(--accent) 24%, var(--card)) !important;
+}
+[data-item][tabindex].located {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+  animation: located 0.8s ease-in-out 3;
+}
+/* a table row's neighbours touch it: inside */
+.grid-table tbody .t-row.located {
+  outline-offset: -3px;
+}
+@keyframes located {
+  50% {
+    outline-color: transparent;
+  }
 }
 .card-tools .card-run {
   display: inline-grid;

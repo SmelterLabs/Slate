@@ -293,11 +293,14 @@
   border: 0;
   border-radius: var(--g-card-radius);
   background: var(--glass-card);
-  box-shadow: var(--g-pane);
+  box-shadow: var(--need-ring), var(--g-pane);
 }
 :root[data-style='glass'] :is(.card.cu, .row):hover {
   background: var(--glass-card-hover);
-  box-shadow: var(--g-pane);
+}
+/* Dragged into manual order: the line where it lands (app.css). */
+:root[data-style='glass'] .row.slot-before {
+  box-shadow: inset 0 3px 0 var(--accent), var(--need-ring), var(--g-pane);
 }
 /* A section's colour still washes its cards and rows (board.css --tint), over the glass pane. */
 :root[data-style='glass'] :is(.card.cu, .row).section-tint {
@@ -382,7 +385,7 @@
 }
 :root[data-style='glass'] :is(.card.cu.subtask:not(.selected), .chat-task-card, .task-embed, .dd-reply, .health-verdict, .chat-msg.mentions-me) {
   border-left-color: transparent;
-  box-shadow: var(--g-pane);
+  box-shadow: var(--need-ring), var(--g-pane);
 }
 :root[data-style='glass'] .chat-msg.mentions-me {
   box-shadow: none;
@@ -553,14 +556,6 @@
 }
 :root[data-style='glass'] :is(.pill, .chip, .standing-move, .agent-badge, .aq-state, .nb-pill) {
   border-color: transparent;
-}
-:root[data-style='glass'] .card-needs {
-  background: color-mix(in srgb, var(--danger) 20%, transparent);
-  color: var(--danger-ink);
-}
-:root[data-style='glass'] .card-ask {
-  background: color-mix(in srgb, var(--prio-high) 22%, transparent);
-  color: var(--review-ink);
 }
 /* Tag colours are the tag owner's; the pill takes a tint of it, the text a deeper shade. */
 :root[data-style='glass'] .tag-pill[style*='--tag'] {

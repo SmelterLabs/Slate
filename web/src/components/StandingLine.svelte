@@ -1,18 +1,24 @@
 <script lang="ts">
-  // Where a card stands after an agent's report or finish, and whose move it is.
+  // Where a card stands after an agent's report or finish, and whose move it is: "Your move" only
+  // while the card needs the viewer (lib/attention.ts), else the other account's name.
+  import { isMyMove } from '../lib/attention';
   import { board } from '../lib/store.svelte';
-  import type { ItemStanding } from '../lib/types';
+  import type { Item, ItemStanding } from '../lib/types';
 
-  let { standing, full = false, moveOnly = false }: {
+  let { item, standing, full = false, moveOnly = false }: {
+    item: Item;
     standing: ItemStanding;
     full?: boolean;
     moveOnly?: boolean;
   } = $props();
 
-  const mine = $derived(!!standing.move_id && standing.move_id === board.me?.account.id);
-  const moveLabel = $derived(
-    !standing.move_id ? null : mine ? 'Your move' : (board.accountName(standing.move_id) ?? null),
-  );
+  const me = $derived(board.me?.account.id ?? '');
+  const mine = $derived(isMyMove(item, me, board.needFor(item)));
+  const moveLabel = $derived.by(() => {
+    if (mine) return 'Your move';
+    const mover = standing.move_id;
+    return mover && mover !== me ? (board.accountName(mover) ?? null) : null;
+  });
 </script>
 
 {#if !moveOnly || moveLabel}

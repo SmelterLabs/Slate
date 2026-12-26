@@ -41,7 +41,15 @@
   let menuFor = $state<string | null>(null);
   const tagMap = $derived(board.tagMap);
 
+  /** The column "Show on board" opened, for this visit: the account's own folds stay. */
+  let revealed = $state<string | null>(null);
+  export function reveal(key: string, count: number) {
+    revealed = `${viewKey} ${key}`;
+    limits[key] = Math.max(limits[key] ?? PAGE, count);
+  }
+
   function setCollapsed(key: string, value: boolean) {
+    revealed = null;
     board.setCollapsed(viewKey, { ...manual, [key]: value });
   }
 
@@ -157,7 +165,7 @@
   {#if config.show_subtasks}<SubtaskLinks {groups} host={boardEl} hidden={!!dragId} />{/if}
   {#each groups as g (g.key)}
     {@const limit = limits[g.key] ?? PAGE}
-    {@const folded = isCollapsed(g.key, g.items.length, manual, config.collapse_empty) && adding !== g.key}
+    {@const folded = isCollapsed(g.key, g.items.length, manual, config.collapse_empty) && adding !== g.key && revealed !== `${viewKey} ${g.key}`}
     <div
       class="column {tone(g)}"
       class:collapsed={folded}

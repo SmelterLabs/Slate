@@ -44,9 +44,10 @@ clients, the skill), `docs/chat.md` (chat), `docs/notifications.md` (push).
   stays after the card closes. `move_id`, whose move it is, is computed in `items._move_id`:
   who the card waits on; else, for a `review` flag, the person the review is for
   (`items.review_for`); else nobody on a done or cancelled card; else its first agent
-  assignee; else its first person assignee (assignees by handle); else null. Only accounts
-  the viewer may see count: a guest gets no `standing` written by a workspace agent, and a
-  move that would name one goes to the next case.
+  assignee (by handle); else null. A person is named only when the card waits on them or the
+  review is for them, never for being assigned. Only accounts the viewer may see
+  count: a guest gets no `standing` written by a workspace agent, and a move that would name
+  one goes to the next case.
 - **Review summary and clarification**: `review` carries `status` saying in one line what the
   person should check. When an agent reports or finishes `review` without a `status` (including a
   comment ending in a bare `SLATE: review` or `SLATE: review:` line), Slate never converts it to

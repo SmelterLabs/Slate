@@ -465,19 +465,19 @@ def _move_id(
     item: Item, status: Status | None, assignees: list[Account], hide: set[str]
 ) -> str | None:
     """Whose move the card is: who it waits on; else, for a `review` flag, the person the
-    review is for; else nobody on a closed card; else its first agent assignee, else its first
-    person assignee (by handle); else nobody. Only accounts the viewer may see count (`hide`:
-    the workspace agents hidden from a guest)."""
+    review is for; else nobody on a closed card; else its first agent assignee (by handle); else
+    nobody. A person is named only when the card waits on them or the review is for them, never
+    for being assigned. Only accounts the viewer may see count (`hide`: the workspace agents
+    hidden from a guest)."""
     if item.waiting_on_account_id and item.waiting_on_account_id not in hide:
         return item.waiting_on_account_id
     if item.agent_state == AgentState.review and item.review_for and item.review_for not in hide:
         return item.review_for
     if status is not None and not _open(status):
         return None
-    for kind in (AccountKind.agent, AccountKind.person):
-        for a in assignees:
-            if a.kind == kind and a.id not in hide:
-                return a.id
+    for a in assignees:
+        if a.kind == AccountKind.agent and a.id not in hide:
+            return a.id
     return None
 
 

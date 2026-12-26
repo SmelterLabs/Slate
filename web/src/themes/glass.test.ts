@@ -2,6 +2,7 @@
 // reaches the Classic style, and text stays readable on every surface it can sit on.
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { NEEDS } from '../lib/attention';
 import { TAG_PALETTE } from '../lib/cards';
 
 const read = (name: string) =>
@@ -116,6 +117,14 @@ describe('Quiet glass shape sheet', () => {
     expect(classic).not.toContain("'Inter var'");
     expect(classic).toContain("font-feature-settings: 'cv11', 'ss01'");
     expect(shape).toContain("font-feature-settings: 'cv11', 'ss01'");
+  });
+
+  it('keeps the needs-you ring in every shadow it sets on a card or row', () => {
+    const rules = [...shape.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(
+      ([, sel, body]) => /\.card\.cu|\.row(?![\w-])/.test(sel) && /box-shadow:/.test(body),
+    );
+    expect(rules.length).toBeGreaterThan(1);
+    for (const [, sel, body] of rules) expect(body, sel.trim()).toContain('var(--need-ring)');
   });
 
   it('applies frosted glass to every floating menu, picker and popover', () => {
@@ -249,9 +258,12 @@ describe('Quiet glass palettes', () => {
 
     it(`${scheme}: status and tag tints keep their text readable`, () => {
       const card = over(c('--glass-card'), bg);
-      const tinted = (hue: Rgba, p: number) => over([...hue.slice(0, 3), p] as Rgba, card);
-      expect(contrast(c('--danger-ink'), tinted(c('--danger'), 0.2)), 'needs').toBeGreaterThanOrEqual(4.5);
-      expect(contrast(c('--review-ink'), tinted(c('--prio-high'), 0.22)), 'ask').toBeGreaterThanOrEqual(4.5);
+      const tinted = (hue: Rgba, p: number, base = card) => over([...hue.slice(0, 3), p] as Rgba, base);
+      // The Needs you label sits on cards and rows, also selected, hovered and lit.
+      for (const [where, surface] of surfaces.filter(([name]) => /^(page|card|hovered card|selected card)/.test(name)))
+        for (const { key } of NEEDS)
+          expect(contrast(c('--text'), tinted(c(`--need-${key}`), 0.24, surface)), `needs you ${key} on ${where}`)
+            .toBeGreaterThanOrEqual(4.5);
       for (const hex of TAG_PALETTE) {
         const tag = parse(hex, t);
         const ink = mix(tag, 0.4, c('--glass-tint-text'));

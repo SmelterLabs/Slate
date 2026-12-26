@@ -317,7 +317,8 @@ selection").
 - **Needs you** (`lib/attention.ts`, client side only): the open cards that wait on the viewer, one
   reason each, most urgent first: `waiting` (`waiting_on_account_id` is me), `blocked` (agent flag
   blocked with nobody named, on my card), `asked` (an open Ask to me), `review` (agent flag review
-  on my card). "My card" = I filed it, I'm assigned, or a non-person filed it; another person's card
+  on my card), `finished` (that flag on a card held open for a person's OK), `stalled` (the agent
+  replied and left my card open). "My card" = I filed it, I'm assigned, or a non-person filed it; another person's card
   is theirs. Deliberately left out: working flags, dependency blocks, overdue. `board.needsMe`
   caches it per `rev`. Shown by `NeedsBadge.svelte` (desktop: a pill docked bottom-right on every
   page except My Work and Inbox, opening the list; phone: a pill in the top bar linking to My Work)
@@ -327,21 +328,43 @@ selection").
   **Answer →** (opens the card) when it has several; a review row's second line is the standing
   line. Each sidebar list shows a `.needs-mark` (count, colored by its most urgent reason) from
   `board.needsIn(listId)` (`attention.byList`, cached with `needsMe`). Cards on their lists keep
-  their own agent badge. E2E `e2e/needs-you.spec.ts`.
-- **Needs you on the card itself** (`Card.svelte`): each card runs `needOf` (the same
-  rule as the pill), so a card in the viewer's Needs you gets `.needs-me` + `data-need`, a ring in
-  that reason's tone (red waiting/blocked, accent asked, orange review). It is a ring, not the
-  border, because the left edge is the priority stripe. A wait on the viewer with no agent badge
-  saying it shows a red "Waiting on Alex" chip under the title (`data-waits-on-me`) whatever the
-  card's field settings, replacing the gray Waiting-on pill in the footer. Why: once an agent's
-  flag is cleared, a small gray footer pill would be the card's only sign while the pill and the
-  sidebar are red. The question badge counts the questions in the viewer's structured Ask
-  alongside any other open Asks addressed to them. When the standing line is that Ask's
-  headline, the card shows the first question there and keeps the count in the question badge.
+  their own agent badge. E2E `e2e/needs-you.spec.ts`; `components/needs-agree.test.ts` checks that
+  the counts, the pill, the ring, the label and the move mark agree for each reason.
+- **Show on board** (`data-show-on-board`, a button on each task row of `NeedsPanel`; a project row
+  has none) points at the card where it sits and never opens the task. `board.showOnBoard(id)` stays
+  on the page when its view holds the card (`board.order` while `board.orderShown`), else goes to the
+  card's own list, and sets `board.locating`. `ScopePage` answers it once its groups hold the card:
+  it opens a folded column or group and renders far enough (each layout's `reveal(key, count)`),
+  scrolls the card into view both ways, focuses it and adds `.located` for a moment (`board.css`: a
+  tint and a pulsing outline; reduced motion gets a jump and a still highlight). A column opened this
+  way is not saved: the account's folds and the view stay as they are. When the card's own list does
+  not show it, a toast says the current filters hide it, or that the view hides subtasks. The
+  pop-up closes first, so its focus trap has let go before the card takes focus.
+  E2E `e2e/show-on-board.spec.ts`.
+- **Needs you on the card itself** (`Card.svelte`, `ItemRow.svelte`, `TableRow.svelte`): each card,
+  List row and Table row asks `board.needFor(item)`, which is `needOf` with the pill's own scope (a
+  card in a reference or archived list needs nobody). With a reason it gets `.needs-me` +
+  `data-need`, a ring in that reason's tone (red waiting/blocked, accent asked, orange review, green
+  finished, gray stalled), and one **Needs you** label beside or under the title (`NeedsYou.svelte`,
+  `data-needs-you`), whatever the card's field settings. The label's tooltip is the reason in
+  `needLabel`'s words, and with more than one question open for the viewer it counts them ("Needs
+  you · 3 questions"): the unanswered questions of a structured Ask they are waited on for, plus any
+  other open Asks addressed to them. A card that needs nothing from the viewer has neither, and
+  cards keep their order. When the standing line is a structured Ask's headline, the card shows the
+  first question there and leaves the count to the label.
+  The ring is not the border, because the left edge is the priority stripe. It is `--need-ring`
+  (`design.css`, nothing by default; `board.css` sets it on `.needs-me`, wider when selected), and
+  every rule that sets a `box-shadow` on a card or row, in Classic and in `glass.css`, lists it
+  first and its own shadow after it; a rule that leaves it out erases the ring. A Table row has no
+  box, so its cells draw the line. Tests: `e2e/needs-ring.spec.ts` reads the painted shadow in every
+  style, `themes/glass.test.ts` checks each glass rule keeps the ring.
 - **Standing**: the item view's `standing` (`{line, by_id, at, move_id}`, service/reports.py
   and `items._move_id`) is the agent's one line on where the card stands and whose move it is;
-  the row, the card and the top of the window show it, with "Your move" when `move_id` is the
-  viewer and that account's name otherwise. The agent's long reply stays in the conversation.
+  the row, the card and the top of the window show it. The move mark reads "Your move" only
+  when the card needs the viewer (`attention.isMyMove`: `board.needFor` gives a reason and `move_id`
+  names nobody else), so it agrees with the pill and the sidebar; a parked card, or one not
+  started yet, has none. Another account in `move_id` shows by name. The agent's long reply stays
+  in the conversation.
   `stalled` shows a neutral "Stalled" mark with Run now. On a `review` flag the standing line is
   what the person is to check. It stands in for the flag's note in the full task-window badge
   and on a Needs you review row. Compact badge tooltips show the agent's note. The task window
@@ -368,10 +391,11 @@ selection").
   `POST /comments/{id}/answer` with `{answers: {question_id: text}}` (`task.answerQuestions`),
   recording answers per question ID so unanswered questions remain `open` (and become `skipped`
   only when the Ask is later resolved or the card closes) rather than fabricating "(no answer)".
-  A review whose `standing.move_id` is the viewer opens with an amber banner (`data-banner="review"`): the
-  standing line (what to check) as its heading, "My Agent finished and asks you to check", the
+  A review that is the viewer's move (`attention.isMyMove`) opens with an amber banner
+  (`data-banner="review"`): the standing line (what to check) as its heading, "My Agent finished and asks you to check", the
   flag's age and **Open ↗**, and **✓ Mark reviewed** (clears the flag); the badge is left out and
-  the reply's first line is not shown. Any other viewer keeps the review badge.
+  the reply's first line is not shown. Any other viewer, and anyone
+  on a parked card, keeps the review badge.
 - **Waiting on you with no ask**: a manual wait shows who is waiting, **Reply** and
   **Not waiting on me**. `conversation.waitingContext` uses the wait event and its author's
   comment to locate the thread context. The comment stays in Activity. **Reply** and the

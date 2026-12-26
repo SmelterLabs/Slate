@@ -14,6 +14,7 @@
   import { onDestroy } from 'svelte';
   import { api, get } from '../../lib/api';
   import { stamp } from '../../lib/activity';
+  import { isMyMove } from '../../lib/attention';
   import { purgeLabel } from '../../lib/archive';
   import { copyText } from '../../lib/clipboard';
   import { chat } from '../../lib/chat.svelte';
@@ -110,6 +111,7 @@
         : (d.standing ?? null)
       : null,
   );
+  const live = $derived(d ? { ...(board.items[d.id] ?? d), standing } : null);
   const stalled = $derived(
     d && isOpen(d)
       ? d.id in board.items && board.items[d.id].stalled !== undefined
@@ -155,7 +157,7 @@
   // An agent finished and the next move is the viewer's: check its work. The banner says what to
   // check (the standing line) and carries the review badge's parts, so the badge is left out.
   const reviewMine = $derived(
-    !waitQ && agentFlag?.state === 'review' && !!standing?.move_id && standing.move_id === task.me ? standing : null,
+    !waitQ && standing && agentFlag?.state === 'review' && live && isMyMove(live, task.me, board.needFor(live)) ? standing : null,
   );
 
   let reminders = $state<Reminder[]>([]);
@@ -630,8 +632,8 @@
         {/if}
 
         <!-- The full review badge already says what to check. Keep its next mover visible. -->
-        {#if standing && !reviewMine && (agentFlag?.state === 'review' || !waitQ?.structured)}
-          <StandingLine {standing} full moveOnly={agentFlag?.state === 'review'} />
+        {#if live && standing && !reviewMine && (agentFlag?.state === 'review' || !waitQ?.structured)}
+          <StandingLine item={live} {standing} full moveOnly={agentFlag?.state === 'review'} />
         {/if}
 
         <div class="status-row">
