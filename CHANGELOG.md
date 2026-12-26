@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-## [0.3.0] - 2026-12-25
+## [0.3.0] - 2026-12-26
 
 ### Upgrading
 - **Update soon.** This release closes many security gaps, several of them in 0.2.5, and matters most when guests, members or outside agents use your server.
@@ -30,6 +30,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Templates, CSV import and a calendar feed**, a starter workspace, and optional automatic HTTPS (`docker compose --profile https`).
 - **Dates and times your way**: 12- or 24-hour clock, day or month first, a time zone for each person, and workspace settings for the default due time and when agents start.
 - **Undo a whole agent run** from the Audit log, with a preview of what can be reversed, and pause or resume retries on a card.
+- **Cards that need you stand out**: a coloured ring and a **Needs you** label say why, and **Show on board** takes you from the Needs you list straight to the card.
 - **See who is working**: cards an agent is really working on show moving light, and good news no longer looks like an error.
 
 ### Changed
@@ -41,10 +42,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **First-run setup asks for a one-time secret** from the server log, unless the request comes from the same machine without a proxy. `SLATE_SECRET_KEY` is generated when left blank.
 - **Limits on what one account or request can use**, listed in `docs/collaboration-security.md`.
 - For API users: JSON requests are capped at 8 MB where no file is sent, a batch is charged for each read, `GET /mcp` answers 405, dates before 1970 are refused, and a session reference may not start with `automation:`, `recurrence:` or `revert:`.
+- For API users: `standing.move_id` names a person only when the card waits on them, so it can now be null.
 - For admins: only the owner can issue a new link to a member or admin who has already joined.
 
 ### Fixed
 - A date without a time is the same day for everyone, wherever they are, and changing the workspace time zone no longer moves it.
+- A card says "Your move" only when it needs you, not because it is assigned to you.
 - Archived lists and sections leave My Work, Needs you, counts and pickers at once.
 - The live board notices a stalled connection, reconnects, and no longer lets an old answer overwrite a newer edit.
 - A crafted or very large file, message or saved view no longer freezes the board or the server.
