@@ -195,10 +195,10 @@ export class BoardState {
     return this.plainItems.filter((i) => !i.archived_at && this.isLiveList(i.list_id));
   }
 
-  /** The live lists that hold work; a reference list holds material, counted nowhere as work. */
   /** A live list whose cards count as work: not archived, not reference. */
   #isWork = (l: List | undefined) => !!l && !l.archived_at && !l.reference;
 
+  /** The live lists that hold work; a reference list holds material, counted nowhere as work. */
   #workLists(): Set<string> {
     return new Set(Object.values(this.lists).filter(this.#isWork).map((l) => l.id));
   }
