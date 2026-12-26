@@ -1,5 +1,5 @@
 // Ask: a comment addressed to someone, open until explicitly resolved. Ask the agent from the composer (it
-// reaches its check-in as `asked`); the agent asks Alex back (a "?" badge on the card), and
+// reaches its check-in as `asked`); the agent asks Alex back (a "Needs you" label on the card), and
 // Alex's reply leaves it open until Resolve.
 import { expect, test } from '@playwright/test';
 import { api, seed, signIn } from './support';
@@ -30,7 +30,7 @@ test('Ask Agent, Agent asks back, only explicit Resolve closes the human Ask', a
   await api('POST', `/work/${item.id}/finish`, { run_id: taken.lease.run_id, outcome: 'done', reply: 'Lakeside, $20 a head.' }, agent);
   await api('POST', `/items/${item.id}/comments`, { body_md: 'Book it for Friday?', assignee: 'alex' }, agent);
   const card = page.locator('.card', { hasText: 'Pick a caterer' });
-  await expect(card.locator('[data-asks]')).toHaveText(/1/);
+  await expect(card.locator('[data-needs-you]')).toHaveText('Needs you');
 
   // Alex's reply is not resolution; the explicit Resolve button closes it.
   await card.getByText('Pick a caterer').click();
@@ -61,7 +61,7 @@ test('Ask Agent, Agent asks back, only explicit Resolve closes the human Ask', a
   await expect(followupAsk.locator(resolved)).toHaveCount(1);
   await expect(tw.locator(resolved)).toHaveCount(2);
   await page.keyboard.press('Escape');
-  await expect(card.locator('[data-asks]')).toHaveCount(0);
+  await expect(card.locator('[data-needs-you]')).toHaveCount(0);
 
   await api('PATCH', `/sections/${section.id}`, { archived: true });
 });

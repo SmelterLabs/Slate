@@ -98,7 +98,9 @@ test('waiting on you: the card shows the question at the top, and Answer goes to
   const onBoard = page.locator('.card', { hasText: 'Waiting-question card' });
   await expect(onBoard).toHaveClass(/needs-me/);
   await expect(onBoard).toHaveAttribute('data-need', 'waiting');
-  await expect(onBoard.locator('[data-waits-on-me]')).toHaveText('Waiting on Alex');
+  const label = onBoard.locator('[data-needs-you]');
+  await expect(label).toHaveText('Needs you');
+  await expect(label).toHaveAttribute('title', 'Waiting on Alex');
   await expect(onBoard.locator('[data-waiting]')).toHaveCount(0); // not said twice
   await page.locator('.nb-pill').click();
   await page.locator(`.nb-pop [data-item="${card.id}"] .nd-main`).click();

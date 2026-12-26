@@ -22,6 +22,7 @@
   // Table layout (ClickUp's Table view): a spreadsheet of the view's items, every cell editable
   // in place, grouped like the List layout, with an item count per group.
   // The columns follow the view's card fields ("Show").
+  import { MORE, RowGroups } from '../lib/rowgroups.svelte';
   import { board } from '../lib/store.svelte';
   import { GROUP_TYPE, markSourceGroup, refusal, type Group, type Scope, type ViewConfig } from '../lib/views';
   import TableRow from './TableRow.svelte';
@@ -29,15 +30,9 @@
 
   let { groups, config, scope }: { groups: Group[]; config: ViewConfig; scope: Scope } = $props();
 
-  const PAGE = 100;
-  let collapsed = $state<Record<string, boolean>>({});
-  let limits = $state<Record<string, number>>({});
+  const groupRows = new RowGroups();
+  export const reveal = groupRows.reveal;
   let dragOver = $state<string | null>(null);
-
-  const isCollapsed = (key: string) => collapsed[key] ?? key === 'later';
-  function toggleGroup(key: string) {
-    collapsed[key] = !isCollapsed(key);
-  }
 
   const columns: Column[] = $derived.by(() => {
     const show = new Set<string>(config.card_fields);
@@ -97,10 +92,10 @@
       </tr>
     </thead>
     {#each groups as g (g.key)}
-      {@const limit = limits[g.key] ?? PAGE}
+      {@const limit = groupRows.limit(g.key)}
       <tbody data-group={g.key}>
         {#if config.group_by !== 'none' || g.key === 'later'}
-          {@const folded = isCollapsed(g.key)}
+          {@const folded = groupRows.isFolded(g.key)}
           <tr class="t-group">
             <th colspan={columns.length + 1}>
               <button
@@ -108,7 +103,7 @@
                 class:over={dragOver === g.key}
                 class:hot={g.hot && g.items.length > 0}
                 aria-expanded={!folded}
-                onclick={() => toggleGroup(g.key)}
+                onclick={() => groupRows.toggle(g.key)}
                 ondragover={(e) => {
                   // A group that can't take it still accepts, so the drop can say why.
                   e.preventDefault();
@@ -126,15 +121,15 @@
             </th>
           </tr>
         {/if}
-        {#if !isCollapsed(g.key)}
+        {#if !groupRows.isFolded(g.key)}
           {#each g.items.slice(0, limit) as item (item.id)}
             <TableRow {item} {columns} />
           {/each}
           {#if g.items.length > limit}
             <tr>
               <td colspan={columns.length + 1}>
-                <button class="link small more" onclick={() => (limits[g.key] = limit + 300)}
-                  >Show {Math.min(300, g.items.length - limit)} more of {g.items.length - limit}</button
+                <button class="link small more" onclick={() => groupRows.more(g.key)}
+                  >Show {Math.min(MORE, g.items.length - limit)} more of {g.items.length - limit}</button
                 >
               </td>
             </tr>

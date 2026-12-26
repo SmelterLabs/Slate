@@ -6,13 +6,17 @@
 
 :root {
   /* "Needs you" colours: waiting and blocked are danger, asked is the accent, review is high
-     priority. The badge, the home panel, the sidebar mark and the card ring all read these. */
+     priority. The badge, the home panel, the sidebar mark, and the ring and label on a card or
+     row all read these. */
   --need-waiting: var(--danger);
   --need-blocked: var(--danger);
   --need-asked: var(--accent);
   --need-review: var(--prio-high);
   --need-finished: var(--success);
   --need-stalled: var(--muted);
+  /* The needs-you ring, nothing by default. Every rule that sets a card's or row's box-shadow
+     starts with it, in Classic and Quiet glass, so no style can drop the ring (board.css). */
+  --need-ring: 0 0 transparent;
   --col-bg: color-mix(in srgb, var(--text) 5%, var(--bg));
   --col-today: color-mix(in srgb, var(--warning) 9%, var(--col-bg));
   --col-overdue: color-mix(in srgb, var(--overdue) 9%, var(--col-bg));

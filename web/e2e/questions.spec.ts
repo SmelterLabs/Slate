@@ -87,7 +87,7 @@ for (const view of [
 
     await tw.getByLabel('Close', { exact: true }).click();
     const card = page.locator('.card', { hasText: title });
-    await expect(card.locator('[data-asks]')).toHaveText('? 3');
+    await expect(card.locator('[data-needs-you]')).toHaveText('Needs you · 3 questions');
     await shot(page, `${view.name}-board`);
     await expect(card.locator('[data-standing-line]')).toHaveText(questions[0].question);
     if (view.name === 'mobile') {

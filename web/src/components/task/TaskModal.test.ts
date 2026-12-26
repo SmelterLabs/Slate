@@ -456,7 +456,7 @@ describe('TaskModal ask and waiting banner', () => {
       move_id: 'me',
     };
     const detail = makeDetail({
-      waiting_on_account_id: null,
+      waiting_on_account_id: 'me',
       agent: null,
       ask: null,
       assignees: [{ id: 'sc', handle: 'my-agent', display_name: 'My Agent', kind: 'agent' }],
@@ -611,6 +611,35 @@ describe('TaskModal questions and reviews', () => {
       expect(target.querySelector('[data-standing]')).toBeNull();
       banner.querySelector<HTMLButtonElement>('[data-mark-reviewed]')!.click();
       expect(postMock).toHaveBeenCalledWith('/items/I1/report', { state: 'idle', comment: false });
+    } finally {
+      await close();
+    }
+  });
+
+  it('shows no move mark when the card is assigned to the viewer but needs nothing from them', async () => {
+    const me = { id: 'me', handle: 'alex', display_name: 'Alex', kind: 'person' as const };
+    const standing = { line: "Waiting on the vendor's reply", by_id: 'sc', at: '2026-10-29T11:00:00Z', move_id: 'me' };
+    const { target, close } = await open(
+      makeDetail({ waiting_on_account_id: null, ask: null, agent: null, assignees: [me], standing }),
+    );
+    try {
+      expect(target.querySelector('[data-standing-line]')?.textContent).toBe(standing.line);
+      expect(target.querySelector('[data-standing-move]')).toBeNull();
+    } finally {
+      await close();
+    }
+  });
+
+  it('keeps the review badge and shows no move mark or banner on a parked review', async () => {
+    const standing = { line: 'Check the totals in the March column', by_id: 'sc', at: '2026-10-29T11:00:00Z', move_id: 'me' };
+    const agent = { state: 'review' as const, by: 'sc', at: '2026-10-29T11:00:00Z', note: 'Here is the weekly report.' };
+    const { target, close } = await open(
+      makeDetail({ waiting_on_account_id: null, ask: null, agent, standing, parked_until: '2026-12-01', parked_note: 'Vendor reply' }),
+    );
+    try {
+      expect(target.querySelector('[data-banner="review"]')).toBeNull();
+      expect(target.querySelector('[data-standing-move]')).toBeNull();
+      expect(target.querySelector('.agent-badge [data-mark-reviewed]')).not.toBeNull();
     } finally {
       await close();
     }

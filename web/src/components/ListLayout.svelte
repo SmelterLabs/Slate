@@ -2,6 +2,7 @@
   // List layout: collapsible groups of table-like rows. Click a column header to sort by it
   // (click again to flip); rows can be dragged onto a group header, and with the manual sort
   // between two rows to put them in order (lib/slots.ts).
+  import { MORE, RowGroups } from '../lib/rowgroups.svelte';
   import { beforeAt, slotFor } from '../lib/slots';
   import { board } from '../lib/store.svelte';
   import { GROUP_TYPE, isManual, markSourceGroup, refusal, type Group, type SortField, type ViewConfig } from '../lib/views';
@@ -10,10 +11,8 @@
 
   let { groups, config, wide }: { groups: Group[]; config: ViewConfig; wide: boolean } = $props();
 
-  const PAGE = 100;
-  let collapsed = $state<Record<string, boolean>>({});
-  const isFolded = (key: string) => collapsed[key] ?? key === 'later';
-  let limits = $state<Record<string, number>>({});
+  const groupRows = new RowGroups();
+  export const reveal = groupRows.reveal;
   let dragOver = $state<string | null>(null);
 
   // Grouped by status, the Status column would repeat every group's name: it goes.
@@ -106,7 +105,7 @@
     {/each}
   </div>
   {#each groups as g (g.key)}
-    {@const limit = limits[g.key] ?? PAGE}
+    {@const limit = groupRows.limit(g.key)}
     <div
       class="list-group"
       data-group={g.key}
@@ -122,8 +121,8 @@
           class="group-head"
           class:over={dragOver === g.key}
           class:hot={g.hot && g.items.length > 0}
-          aria-expanded={!isFolded(g.key)}
-          onclick={() => (collapsed[g.key] = !isFolded(g.key))}
+          aria-expanded={!groupRows.isFolded(g.key)}
+          onclick={() => groupRows.toggle(g.key)}
           ondragover={(e) => {
             // A group that can't take it still accepts, so the drop can say why.
             e.preventDefault();
@@ -132,21 +131,21 @@
           ondragleave={() => (dragOver = null)}
           ondrop={(e) => onDrop(e, g)}
         >
-          <span class="caret"><Icon name={isFolded(g.key) ? 'chevronRight' : 'down'} size={12} /></span>
+          <span class="caret"><Icon name={groupRows.isFolded(g.key) ? 'chevronRight' : 'down'} size={12} /></span>
           {#if g.color}<span class="dot" style:background={g.color}></span>{/if}
           <span>{g.key === 'later' ? `Later (${g.items.length})` : g.title}</span>
           {#if g.hint && g.hint !== g.title}<span class="muted small">{g.hint}</span>{/if}
           {#if g.key !== 'later'}<span class="count">{g.items.length}</span>{/if}
         </button>
       {/if}
-      {#if !isFolded(g.key)}
+      {#if !groupRows.isFolded(g.key)}
         {#each g.items.slice(0, limit) as item (item.id)}
           <ItemRow {item} {config} showList={wide} {noStatus} slotBefore={slot?.group === g.key && slot.before === item.id} />
         {/each}
         {#if slot?.group === g.key && slot.before === null}<div class="slot-end" aria-hidden="true"></div>{/if}
         {#if g.items.length > limit}
-          <button class="link small more" onclick={() => (limits[g.key] = limit + 300)}
-            >Show {Math.min(300, g.items.length - limit)} more of {g.items.length - limit}</button
+          <button class="link small more" onclick={() => groupRows.more(g.key)}
+            >Show {Math.min(MORE, g.items.length - limit)} more of {g.items.length - limit}</button
           >
         {/if}
       {/if}
