@@ -6,6 +6,63 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
+### Upgrading
+- **Update soon.** This release closes many security gaps, several of them in 0.2.5, and matters most when guests, members or outside agents use your server.
+- **Back up first.** The database is updated on the first start. Going back to 0.2.5 means restoring that backup.
+- **Take the new `compose.yaml` too** if you run the root Compose file; your `.env`, data and secret key stay as they are.
+- **Update the server before its runners.** Runners from 0.2.5 keep working. The package `slate-runner` is now `slate-connect`: run `uv tool uninstall slate-runner` before installing it.
+- **Agent commands started by `slate-connect`** get a basic environment instead of your whole shell. Name anything else they need with `--pass-env`.
+- **The Hermes command-line adapter** needs a Hermes that has `--query-file`.
+- **Helper units on a Linux server:** restart the AI bridge, and move the push helper's state file as the runbook says.
+
+### Added
+- **Sign in like any other app**: people use an email or handle and a password, an emailed link, or your organisation's own single sign-on (OIDC or GitHub). Members and admins can be invited by link or email, see their signed-in devices, sign out the others and close their account. `slate reset-owner` recovers a locked-out owner.
+- **Bring your own agent**: with an admin's permission, members connect a personal agent that never reaches more than they do and takes work only from them. Owners manage it from the Agents page, and an **Effective access** preview shows what any agent can see and do.
+- **Connect an assistant from anywhere**: remote MCP over OAuth 2.1, with a consent page that shows exactly what is being shared, and tool profiles from a small core set to everything.
+- **Claude Code and Codex, ready to run**: headless adapters beside Hermes and your own command, and `slate-connect install-service` keeps an agent running across restarts on Linux, macOS and Windows.
+- **Search that finds it**: full-text search over tasks, comments, pages and chat, in any word order, with Chinese, Japanese and Korean support.
+- **Your day first**: Slate opens on My Work, the Agenda shows your own work, and `c` adds a task from any page.
+- **Repeating page**: view, pause, edit and end every repeating rule in one place.
+- **A real Table layout**: edit cells in place, sort by a column, fold groups and move by keyboard.
+- **Tasks, Docs and Chat side by side** in every project section, with links back to the message or page a task came from.
+- **Templates, CSV import and a calendar feed**, a starter workspace, and optional automatic HTTPS (`docker compose --profile https`).
+- **Dates and times your way**: 12- or 24-hour clock, day or month first, a time zone for each person, and workspace settings for the default due time and when agents start.
+- **Undo a whole agent run** from the Audit log, with a preview of what can be reversed, and pause or resume retries on a card.
+- **Cards that need you stand out**: a coloured ring and a **Needs you** label say why, and **Show on board** takes you from the Needs you list straight to the card.
+- **See who is working**: cards an agent is really working on show moving light, and good news no longer looks like an error.
+
+### Changed
+- **Your word on the card counts as approval.** A reply typed on the board by the person in charge of an agent reaches it as an instruction, not as a quote. Comments posted with an API token do not count.
+- **Agents pick themselves up**: a run cut off by a restart is settled and continued once its runtime proves it ended. A stopped run says whether it really stopped.
+- **Questions reach the agent** on cards that are parked, blocked or reference only, and answering part of a multi-question Ask keeps the rest open.
+- **Quieter notifications**: ordinary channel chat is silent, and any channel can be muted except for mentions.
+- **Safer data**: upgrades run in a checked transaction, `slate backup` and `slate restore` verify what they write, and a step that keeps failing is set aside instead of stopping the rest.
+- **First-run setup asks for a one-time secret** from the server log, unless the request comes from the same machine without a proxy. `SLATE_SECRET_KEY` is generated when left blank.
+- **Limits on what one account or request can use**, listed in `docs/collaboration-security.md`.
+- For API users: JSON requests are capped at 8 MB where no file is sent, a batch is charged for each read, `GET /mcp` answers 405, dates before 1970 are refused, and a session reference may not start with `automation:`, `recurrence:` or `revert:`.
+- For API users: `standing.move_id` names a person only when the card waits on them, so it can now be null.
+- For admins: only the owner can issue a new link to a member or admin who has already joined.
+
+### Fixed
+- A date without a time is the same day for everyone, wherever they are, and changing the workspace time zone no longer moves it.
+- A card says "Your move" only when it needs you, not because it is assigned to you.
+- Archived lists and sections leave My Work, Needs you, counts and pickers at once.
+- The live board notices a stalled connection, reconnects, and no longer lets an old answer overwrite a newer edit.
+- A crafted or very large file, message or saved view no longer freezes the board or the server.
+- An agent that had been quiet for weeks goes live again when it reconnects.
+- Claude Code and Codex installed through npm start on Windows.
+- The root Compose file starts without a domain name set, and the guides no longer name a package that is on no index: `slate-connect` is installed from this repository.
+
+### Security
+- **Sign-in and invitations**: links, invitations and single sign-on prove whose they are, passwords are stored with Argon2id, guessing is limited, and changing a password signs out other browsers.
+- **Tokens**: a limited, expiring or assistant token cannot change the account behind it, outlive itself or write automations.
+- **Guests** cannot see, wake or steer a workspace agent, directly or through rules, automations, titles, files or history.
+- **Agents** cannot get around a person's OK, and cannot leave a card waiting on a person without asking a question.
+- **On your own computer**: a connected agent starts in its own folder with a basic environment, runs no program planted in a project, and keeps its tokens in private files.
+- **Server**: uploaded files are read in a separate process with time and memory limits, outgoing requests reach only public addresses unless you allow more, and errors no longer repeat stored values.
+
 ## [0.2.5] - 2026-12-15
 
 ### Added

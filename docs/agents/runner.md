@@ -9,9 +9,8 @@ kind of agent is on the other end.
 Install it on the machine where the agent runs (it needs only `httpx`):
 
 ```
-uv tool install slate-connect
-# or: pipx install slate-connect
-# or from source: uv tool install "git+https://github.com/SmelterLabs/Slate#subdirectory=clients/python"
+uv tool install "git+https://github.com/SmelterLabs/Slate#subdirectory=clients/python"
+# or: pipx install "git+https://github.com/SmelterLabs/Slate#subdirectory=clients/python"
 slate-runner --url https://slate.example.com --token-env SLATE_TOKEN \
     --exec "python run_one.py" [--parallel 1] [--lease 900] [--state ~/.slate-runner.json]
 ```

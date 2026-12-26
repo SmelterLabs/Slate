@@ -43,9 +43,12 @@ export const ADAPTER_OPTIONS: { key: AdapterKey; label: string; summary: string 
   { key: 'custom', label: 'Custom', summary: 'Tasks · any command speaking Adapter Contract v1' },
 ];
 
+// From Slate's own repository: `slate-connect` is on no package index, so a bare name would
+// install whatever somebody else puts there.
+const CONNECT_SOURCE = '"git+https://github.com/SmelterLabs/Slate#subdirectory=clients/python"';
 export const INSTALL_COMMANDS = {
-  uv: 'uv tool install slate-connect',
-  pipx: 'pipx install slate-connect',
+  uv: `uv tool install ${CONNECT_SOURCE}`,
+  pipx: `pipx install ${CONNECT_SOURCE}`,
 } as const;
 
 export function canManageConnections(me: Me | null): boolean {

@@ -89,16 +89,19 @@ never echo it.
 
 ## 3. Accounts (first run only)
 
-Before setting up remote access, claim the server on loopback. Bootstrap works only while there are no non-system accounts (afterwards it returns 410 Gone). Request
-body: `{"handle": "...", "display_name": "..."}`. Response:
+Before setting up remote access, claim the server on loopback. Bootstrap works only while there are no non-system accounts (afterwards it returns 410 Gone). It asks for
+the one-time setup secret Slate prints to its log on the first start (or `SLATE_BOOTSTRAP_SECRET`,
+when set), because a request from the host reaches the container from outside. Request
+body: `{"handle": "...", "display_name": "...", "setup_secret": "..."}`. Response:
 `{"account": {...}, "token_id": "...", "scopes": ["admin"], "token": "slate_..."}`. The
 `token` appears in this response and never again; capture it straight into a mode-600 file,
 do not print it.
 
 ```bash
 umask 077
+SETUP=$(docker logs slate 2>&1 | grep -o 'setup_[A-Za-z0-9_-]*' | tail -1)
 curl -fsS -X POST http://127.0.0.1:18448/api/v1/bootstrap \
-  -H 'Content-Type: application/json' \
+  -H 'Content-Type: application/json' -H "X-Slate-Setup-Secret: $SETUP" \
   -d '{"handle": "alex", "display_name": "Alex"}' > ~/slate-bootstrap.json
 python3 -c "import json,os;d=json.load(open(os.path.expanduser('~/slate-bootstrap.json')));print(d['account']['id'], d['scopes'])"
 ADMIN=$(python3 -c "import json,os;print(json.load(open(os.path.expanduser('~/slate-bootstrap.json')))['token'])")

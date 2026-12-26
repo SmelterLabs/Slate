@@ -50,7 +50,8 @@ services:
       - "443:443"
       - "443:443/udp"
     environment:
-      SLATE_DOMAIN: ${SLATE_DOMAIN:?Set SLATE_DOMAIN in .env before starting --profile https}
+      # A default, never a required variable: Compose fills this in even when the profile is off.
+      SLATE_DOMAIN: ${SLATE_DOMAIN:-localhost}
     volumes:
       - ./deploy/server/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

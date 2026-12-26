@@ -318,6 +318,10 @@ def _request(client, method, url, *, token=None, body=None):
         raise SetupError("Server returned an invalid response. Check the server origin.") from None
 
 
+# On no package index: a bare name would install whatever somebody else puts there.
+INSTALL = 'uv tool install "git+https://github.com/SmelterLabs/Slate#subdirectory=clients/python"'
+
+
 @lru_cache(maxsize=1)
 def _runner_module():
     try:
@@ -327,8 +331,7 @@ def _runner_module():
         path = Path(__file__).with_name("slate_runner.py")
         if not path.is_file():
             raise SetupError(
-                "Install the slate-connect package (uv tool install slate-connect or "
-                "pipx install slate-connect) in this Python environment."
+                f"Install the slate-connect package in this Python environment: {INSTALL}"
             ) from None
         spec = importlib.util.spec_from_file_location("slate_runner", path)
         module = importlib.util.module_from_spec(spec)
@@ -360,8 +363,8 @@ def _asset(adapter):
         return Path(str(path))
     except (ModuleNotFoundError, FileNotFoundError):
         raise SetupError(
-            "Install the current slate-connect package with adapter assets "
-            "(uv tool install slate-connect or pipx install slate-connect), then reconnect."
+            "Install the current slate-connect package with adapter assets, then reconnect: "
+            + INSTALL
         ) from None
 
 

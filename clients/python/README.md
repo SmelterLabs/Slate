@@ -8,16 +8,13 @@ runner stays alive across reboots.
 ## Install
 
 ```sh
-uv tool install slate-connect
-# or:
-pipx install slate-connect
-```
-
-Or install directly from source:
-
-```sh
 uv tool install "git+https://github.com/SmelterLabs/Slate#subdirectory=clients/python"
+# or:
+pipx install "git+https://github.com/SmelterLabs/Slate#subdirectory=clients/python"
 ```
+
+Install it from this repository only. It is not on PyPI, so a package of that name there is not ours.
+To pin the release your server runs, put its tag before the `#`: `.../Slate@v0.3.0#subdirectory=...`.
 
 ## Quick start
 

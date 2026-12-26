@@ -240,6 +240,8 @@ def test_portable_compose_and_archive_docker_contract():
     compose_path = ROOT / "compose.yaml"
     assert compose_path.is_file(), "neutral Compose setup is missing"
     compose = yaml.safe_load(compose_path.read_text())
+    # Compose fills in every service, also one whose profile is off: a required variable stops all.
+    assert ":?" not in compose_path.read_text()
     assert compose["name"] != "slate"  # no collision with an existing `slate` project
     service = compose["services"]["slate"]
     assert service["ports"] == ["127.0.0.1:${SLATE_PORT:-8000}:8000"]

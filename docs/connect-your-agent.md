@@ -16,7 +16,7 @@ An agent that uses Slate through MCP starts with five tools: `slate_work`, `slat
 
 ## Connect the agent's computer
 
-Install `slate-connect` (`uv tool install slate-connect` or `pipx install slate-connect`) on the **agent's computer**, then run the command shown in the dialog. The command includes your server address (and optional `--adapter`), not a secret. It asks privately for the short-lived code shown on the board.
+Install `slate-connect` on the **agent's computer** with `uv tool install "git+https://github.com/SmelterLabs/Slate#subdirectory=clients/python"` (or `pipx install` and the same address; it is not on PyPI), then run the command shown in the dialog. The command includes your server address (and optional `--adapter`), not a secret. It asks privately for the short-lived code shown on the board.
 
 Select your local runtime (`hermes-gateway`, `hermes-cli`, `claude-code`, `codex`, or `custom` with your own command), its existing profile or address when needed, and the directory where it should work. The command saves a separate local connection; it does not rewrite all your agent profiles. Runtime credentials stay on that computer. Remote Slate servers require HTTPS; local loopback development can use HTTP. The code is typed at a private prompt, or read from an owner-only file with `--code-file`; it is never a command-line argument.
 

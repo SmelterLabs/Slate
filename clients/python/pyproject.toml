@@ -1,6 +1,6 @@
-# The Slate runner, pairing CLI, and Python client as a PyPI-ready tool, separate from the server:
-#   uv tool install slate-connect
-#   pipx install slate-connect
+# The Slate runner, pairing CLI, and Python client as an installable tool, separate from the server:
+#   uv tool install "git+https://github.com/SmelterLabs/Slate#subdirectory=clients/python"
+# It is on no package index: never tell anyone to install it by its bare name.
 #   slate-connect connect --url https://slate.example.com --adapter claude-code
 #   slate-runner --config runner.toml
 # Its version follows RUNNER_PROTOCOL (slate_runner.py): 0.<protocol>.<patch>. Install the
