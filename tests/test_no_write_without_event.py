@@ -319,6 +319,7 @@ READS = {
         "last_failure",
         "unanswered_ask",
         "asked_turn",
+        "may_close_asked",
         "turn_asks",
         "turn_messages",
         "turn_control",

@@ -7,6 +7,7 @@ from __future__ import annotations
 import pytest
 
 from conftest import API, raw_write
+from slate.service.brief import ASKED_TO_ACT_RULE
 from test_assigned_comments import _comment, _item
 from test_mid_run import _beat, _comments
 from test_work import _finish, _next
@@ -128,3 +129,71 @@ def test_an_answer_given_in_the_agents_own_app_is_recorded_as_the_answer(client,
     assert _card(client, alex, item["id"])["waiting_on_account_id"] is None
     _beat(client, agent, item["id"])
     assert _card(client, alex, item["id"])["agent"]["state"] == "working"
+
+
+def _asked(client, headers, alex, todo, ch, text):
+    """A card of alex's own, and my-agent's turn answering `text` on it."""
+    item = _item(client, alex, todo["id"], assignees=["alex"])
+    _comment(client, headers, item["id"], text, assignee="my-agent")
+    got = _next(client, ch)
+    assert got["item"]["id"] == item["id"] and got["why"] == "asked"
+    return item["id"], got
+
+
+@pytest.mark.parametrize("how", ["finish", "status"])
+def test_an_agent_told_to_on_the_board_closes_a_card_that_is_not_its_own(
+    client, alex, todo, make_account, how
+):
+    _, ch = make_account("my-agent")
+    item_id, got = _asked(client, {**alex, **BOARD}, alex, todo, ch, "Delete them")
+    assert got["brief"].endswith(ASKED_TO_ACT_RULE.format(owners="alex"))
+    if how == "status":
+        r = client.patch(f"{API}/items/{item_id}", json={"status": "done"}, headers=ch)
+        assert r.status_code == 200, r.text
+    _finish(client, ch, item_id, outcome="done", reply="All three are deleted.")
+    view = client.get(f"{API}/items/{item_id}", headers=alex).json()
+    assert view["completed_at"] is not None and view["agent"] is None
+    assert view["open_asks"] == [] and [a["handle"] for a in view["assignees"]] == ["alex"]
+
+
+def test_an_agent_that_only_answered_leaves_the_card_open(client, alex, todo, make_account):
+    _, ch = make_account("my-agent")
+    item_id, _ = _asked(client, {**alex, **BOARD}, alex, todo, ch, "Where does it stand?")
+    _finish(client, ch, item_id, outcome="answered", reply="Half done.")
+    view = client.get(f"{API}/items/{item_id}", headers=alex).json()
+    assert view["completed_at"] is None and view["open_asks"] == []
+
+
+def test_being_told_to_act_does_not_let_it_archive_or_trash_the_card(
+    client, alex, todo, make_account
+):
+    _, ch = make_account("my-agent")
+    item_id, _ = _asked(client, {**alex, **BOARD}, alex, todo, ch, "Finish this")
+    for what in ("archive", "trash"):
+        r = client.post(f"{API}/items/{item_id}/{what}", headers=ch)
+        assert r.status_code == 403 and f"cannot {what}" in r.text
+
+
+@pytest.mark.parametrize("who", ["member", "other-agent", "token"])
+def test_nobody_elses_ask_lets_an_agent_close_the_card(client, alex, todo, make_account, who):
+    _, ch = make_account("my-agent")
+    _, member = make_account("pat", kind="person")
+    _, other = make_account("other-agent")
+    asker = {"member": {**member, **BOARD}, "other-agent": {**other, **BOARD}, "token": alex}[who]
+    item_id, got = _asked(client, asker, alex, todo, ch, "Close it")
+    assert "You cannot close this card" in got["brief"]
+    r = client.patch(f"{API}/items/{item_id}", json={"status": "done"}, headers=ch)
+    assert r.status_code == 403, r.text
+    _finish(client, ch, item_id, outcome="done", reply="Hi")
+    assert client.get(f"{API}/items/{item_id}", headers=alex).json()["completed_at"] is None
+
+
+def test_a_close_it_was_told_to_make_is_still_held_when_the_workspace_holds_them(
+    client, alex, todo, make_account
+):
+    _, ch = make_account("my-agent")
+    client.put(f"{API}/settings/agent-done", json={"hold": True}, headers=alex)
+    item_id, _ = _asked(client, {**alex, **BOARD}, alex, todo, ch, "Delete them")
+    _finish(client, ch, item_id, outcome="done", reply="Deleted.")
+    view = client.get(f"{API}/items/{item_id}", headers=alex).json()
+    assert view["completed_at"] is None and view["agent"]["finished"] is True

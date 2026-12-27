@@ -829,7 +829,8 @@ def _why(session: Session, item: Item, account_id: str) -> str:
 
 def _asked_only(session: Session, item_id: str, account_id: str) -> bool:
     """The account holds this task only because it was asked something on it (an open Ask),
-    not as an assignee: taking it does not assign it, and `done` answers instead of completing."""
+    not as an assignee: taking it does not assign it, and `done` answers instead of completing
+    unless `may_close_asked`."""
     return not _is_assigned(session, item_id, account_id) and _is_asked(
         session, item_id, account_id
     )
@@ -837,7 +838,7 @@ def _asked_only(session: Session, item_id: str, account_id: str) -> bool:
 
 def asked_turn(session: Session, item: Item, account_id: str) -> bool:
     """Is the account in a live turn on this card that it took only to answer an Ask, on a
-    card not assigned to it? Such a turn cannot close the card (lists.move_item_to_status)."""
+    card not assigned to it? Such a turn closes the card only if `may_close_asked`."""
     row = session.get(WorkLease, item.id)
     return (
         row is not None
@@ -848,9 +849,20 @@ def asked_turn(session: Session, item: Item, account_id: str) -> bool:
     )
 
 
+def may_close_asked(session: Session, item: Item, account_id: str) -> bool:
+    """May the account's asked-only turn close the open card: did a person in charge of it type
+    one of the Asks this turn took (`comments.authorizing`)? Their word on the card is enough."""
+    return item.completed_at is None and bool(
+        comments.authorizing(session, turn_asks(session, account_id, item.id), account_id)
+    )
+
+
 def refuse_asked_close(session: Session, item: Item, account_id: str, what: str) -> None:
-    """Closing, archiving and trashing all end the card: an asked-only turn may do none."""
-    if asked_turn(session, item, account_id):
+    """Closing, archiving and trashing all end the card: an asked-only turn may do none, but
+    for the close when `may_close_asked`."""
+    if asked_turn(session, item, account_id) and not (
+        what == "close" and may_close_asked(session, item, account_id)
+    ):
         raise Forbidden(
             f"this card is not assigned to you, so you cannot {what} it: tell whoever "
             "asked that you cannot (end your turn with an ask to them saying so)"
@@ -1470,7 +1482,7 @@ def finish(
             note=reports.first_line(note or "") if outcome == "failed" else note,
             progress=progress,
             comment=comment and target is None and outcome != "failed",
-            complete=not answering,
+            complete=not answering or may_close_asked(session, item, actor.account_id),
             _finishing=True,
             run_id=run_id,
             waiting_on=waiting_on,

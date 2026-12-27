@@ -58,11 +58,15 @@ Fencing is not an exactly-once guarantee for external emails, payments or publis
 A take records whether you own the card or are answering a question on it. Every agent
 finish except `failed` and `release` resolves questions the turn took, including mid-run
 messages it acknowledged. Stop advances the boundary through messages sent before Stop.
-Later messages and reassigned questions beyond the boundary stay pending. An asked-only
-`done` leaves the card's completion unchanged, and you cannot close a card you were only
-asked on. Slate refuses the status change. Do not ask for the card to be closed or assigned to you. Only
-when a person asks you to close it, name the assignees in your reply and end with an ask for
-that person to close it.
+Later messages and reassigned questions beyond the boundary stay pending.
+
+On a card you were only asked on, who asked decides what `done` does. When the question is
+marked `authorizes: true`, `done` closes the card (or holds it for a person's OK, where the
+workspace does that): finish the work and end `done`, or end `answered` if you only answered or
+work is left. From anyone else, `done` leaves the card's completion unchanged and Slate refuses
+the status change; if a person asks you to close it, name the assignees in your reply and end
+with an ask for that person to close it. Do not ask for the card to be closed or assigned to
+you in any other case, and you cannot archive or trash it.
 A human finish does not resolve questions. The server handles settlement.
 
 Keep replies concise and attach/link evidence. Preserve the native conversation using

@@ -7,8 +7,8 @@ a chat product with no API), and what a runner adapter can send as its first tur
 due date, description, checklist, attached files and recent comments, then the run rule
 (RUN_RULE), and for the caller's own turn what it must know about it: the card stalled
 (STALLED_RULE), its question was closed unanswered (WITHDRAWN_RULE), its last run failed
-and why (FAILED_RULE), or it was only asked on a card that is not its own, which it cannot
-close and says so only when asked to close it (ASKED_RULE). The run rule
+and why (FAILED_RULE), or it was only asked on a card that is not its own, which it can close
+when a person in charge of it asked (ASKED_TO_ACT_RULE), else cannot (ASKED_RULE). The run rule
 tells the agent to look in its own memory for related work first and to save what it learns
 (a card runs in a fresh session, so memory is how one card's work reaches the next), and
 asks it to end its answer with a line Slate understands, or one ask line per question:
@@ -105,6 +105,15 @@ ASKED_RULE = (
     "if a person asked, end with this line:\n"
     "`SLATE: ask {asker}: I can't close this card because it isn't assigned to me. Will you "
     "close it?`"
+)
+
+# The same turn, asked by a person in charge of the agent on the board (work.may_close_asked).
+ASKED_TO_ACT_RULE = (
+    "This card is not assigned to you (assigned to: {owners}), but a person in charge of you "
+    "asked you here, so you may close it. If what you were asked finishes the card, do it and "
+    "end `SLATE: done: <what you did>`: that closes the card. If you only answered a question, "
+    "or the card still has work left, end `SLATE: answered: <where it stands>` and it stays "
+    "open. Do not assign it to yourself, and never ask for it to be closed or assigned to you."
 )
 
 # Matched against a line already stripped at both ends, so the text groups are greedy and run
@@ -397,6 +406,7 @@ def brief(session: Session, item_id: str, *, ask: str, account_id: str | None = 
             _turn_start,
             asked_turn,
             last_failure,
+            may_close_asked,
             turn_asks,
             unanswered_ask,
         )
@@ -412,7 +422,7 @@ def brief(session: Session, item_id: str, *, ask: str, account_id: str | None = 
             if len(failed) > FAILURE_CHARS:
                 failed = failed[:FAILURE_CHARS] + "…"
             out += ["", FAILED_RULE, quoted(failed)]
-        # Asked, not assigned: it cannot close the card (lists.move_item_to_status).
+        # Asked, not assigned: may it close the card (lists.move_item_to_status)?
         if item.completed_at is None and asked_turn(session, item, account_id):
             owners = session.scalars(
                 select(Account.handle)
@@ -429,8 +439,11 @@ def brief(session: Session, item_id: str, *, ask: str, account_id: str | None = 
                 ),
                 ask,
             )
+            names = ", ".join(owners) or "nobody"
             out += [
                 "",
-                ASKED_RULE.format(owners=", ".join(owners) or "nobody", asker=asker),
+                ASKED_TO_ACT_RULE.format(owners=names)
+                if may_close_asked(session, item, account_id)
+                else ASKED_RULE.format(owners=names, asker=asker),
             ]
     return "\n".join(out)

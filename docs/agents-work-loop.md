@@ -347,11 +347,15 @@ Slate stays the doorbell: it never launches an agent.
   finish on the card was `failed`, it ends with `brief.FAILED_RULE` and that finish's note,
   quoted as information (`work.last_failure`), in `GET /items/{id}/brief` and in the brief of
   `POST /work/next`. A turn taken only to answer an Ask on an open card (lease `asked_only`)
-  ends with `brief.ASKED_RULE`: the agent cannot close, archive or trash the card
-  (`work.refuse_asked_close`, asked where the change is made, so bulk and batch are covered). `done` answers and leaves it
-  open, and `lists.move_item_to_status` refuses (403) a move to a done or cancelled status
+  never lets the agent archive or trash the card (`work.refuse_asked_close`, asked where the
+  change is made, so bulk and batch are covered). Whether it may close the card depends on who
+  asked. When one of the Asks the turn took was typed on the board by a person in charge of the
+  agent (`work.may_close_asked`, the rule of `comments.authorizing`), the brief ends with
+  `brief.ASKED_TO_ACT_RULE`: `done` or a move to a closing status closes the card, and
+  `answered` leaves it open. Any other Ask ends the brief with `brief.ASKED_RULE`: `done`
+  answers and leaves the card open, and `lists.move_item_to_status` refuses (403) a move to a done or cancelled status
   by an account in such a turn (`work.asked_turn`: a live `asked_only` lease it holds on a
-  card not assigned to it). The rule tells the agent to answer what was asked and never to
+  card not assigned to it). That rule tells the agent to answer what was asked and never to
   ask for the card to be closed or assigned to it; only an agent asked to close the card says
   it cannot, names the assignees in its reply, and asks the person who requested the close
   to close it, and the card waits on that person. Outside such a turn an agent closes cards as its access allows.
@@ -447,7 +451,7 @@ item's assignees and `waiting_on`.
 - **Agents**: `comment.assigned` is a `work.WAKE_TYPES` hint. `work.eligible()` includes pending,
   unconsumed Ask assignments (why `asked`), even on done cards. Taking an asked-only item does not
   assign the agent (`reports.report(no_assign=True)`, lease `asked_only`); `finish done`
-  answers instead of completing (`complete=False`). Every agent finish but `failed` and
+  answers instead of completing (`complete=False`), unless `work.may_close_asked`. Every agent finish but `failed` and
   `release` resolves its taken Asks (`reason: "answered"`). An agent finish other than
   `failed` consumes its take's dispatch boundary without changing visibility on its own.
   `/work/next` returns only the pending `asks` within that take; new/reassigned Asks wait for the

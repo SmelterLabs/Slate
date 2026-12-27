@@ -76,11 +76,13 @@ ENDINGS = (
     "in the reply body alone are never shown as questions. Options are optional. "
     "A review line with nothing after it is recorded as done. An answer with no such "
     "line is answered and waits on nobody."
-    " If you are only answering an Ask on a card outside your assignments, "
-    "`SLATE: done` only answers the question and leaves the card open. Slate refuses a move "
-    "to done or cancelled. Do not ask for the card to be closed or assigned to you. Only when "
-    "a person asks you to close it, name the assignees in your reply and use an ask line to "
-    "ask them to close it."
+    " On a card not assigned to you: when the message you are answering is from a person in "
+    "charge of you (marked `authorizes`), `SLATE: done` closes the card, so end "
+    "`SLATE: answered` if you only answered a question or work is left. From anyone else, "
+    "`SLATE: done` only answers the question and leaves the card open, and Slate refuses a "
+    "move to done or cancelled; if a person asks you to close it, name the assignees in your "
+    "reply and use an ask line to ask them to close it. Do not ask for the card to be closed "
+    "or assigned to you in any other case."
 )
 
 Emit = Callable[[dict[str, Any]], None]

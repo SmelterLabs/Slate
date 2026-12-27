@@ -198,6 +198,7 @@ def test_an_earlier_review_line_with_no_text_ends_a_joined_hermes_reply_as_done(
 def test_adapters_explain_asked_only_closing_on_continued_turns():
     for adapter in ADAPTERS:
         assert "`SLATE: done` only answers the question and leaves the card open" in adapter.ENDINGS
+        assert "`SLATE: done` closes the card, so end `SLATE: answered`" in adapter.ENDINGS
         assert "Do not ask for the card to be closed or assigned to you" in adapter.ENDINGS
 
 
