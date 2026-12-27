@@ -135,6 +135,16 @@ describe('defaultAsk', () => {
     expect(defaultAsk(item, [{ assignee_id: 'alex', created_at: at(1) }], accounts, null)).toBe('agent2');
   });
 
+  it('then the agent that filed the card, before the one you asked last on another card', () => {
+    const filed = (created_by: string) => ({ assignees: [accounts[0]], created_by });
+    expect(defaultAsk(filed('agent3'), [], accounts, 'agent')).toBe('agent3');
+    // Someone asked on this card still comes first.
+    expect(defaultAsk(filed('agent3'), [{ assignee_id: 'agent', created_at: at(1) }], accounts, null)).toBe('agent');
+    // A person, or an agent nothing wakes, would never answer.
+    expect(defaultAsk(filed('alex'), [], accounts, 'agent')).toBe('agent');
+    expect(defaultAsk(filed('agent2'), [], accounts, 'agent')).toBe('agent');
+  });
+
   it('then the agent you asked last, then the oldest agent with a runner', () => {
     expect(defaultAsk({ assignees: [] }, [], accounts, 'agent2')).toBe('agent2');
     expect(defaultAsk({ assignees: [] }, [], accounts, 'alex')).toBe('agent');

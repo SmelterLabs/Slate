@@ -809,7 +809,11 @@ def _is_asked(session: Session, item_id: str, account_id: str) -> bool:
 
 
 def _retryable(session: Session, item: Item, account_id: str) -> bool:
-    """Not parked and on a work list, or the account still owes an answer there."""
+    """The account is not disabled, and the card is not parked and on a work list or the
+    account still owes an answer there."""
+    account = session.get(Account, account_id)
+    if account is None or account.disabled_at is not None:
+        return False
     return (item.parked_until is None and on_work_list(session, item.id)) or _is_asked(
         session, item.id, account_id
     )

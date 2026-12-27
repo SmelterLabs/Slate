@@ -107,10 +107,11 @@ export function shortAge(iso: string, now: Date): string {
  * agent (`project`: handles of the agents shared on the card's private section, its own guest
  * agent first; a project's question goes to the project's agent, not to whichever agent the
  * viewer asked last somewhere else), else the agent last asked or reporting on the card, else
- * the agent the viewer asked last anywhere (`remembered`), else the oldest agent with a runner.
+ * the agent that filed it if a runner wakes it (its question, so its answer), else the agent
+ * the viewer asked last anywhere (`remembered`), else the oldest agent with a runner.
  * '' (a plain comment) when there is no agent at all. Returns a handle. */
 export function defaultAsk(
-  item: Pick<Item, 'assignees'> & { agent?: AgentFlag | null },
+  item: Pick<Item, 'assignees'> & Partial<Pick<Item, 'agent' | 'created_by'>>,
   comments: Pick<Comment, 'assignee_id' | 'created_at'>[],
   accounts: Account[],
   remembered: string | null,
@@ -128,6 +129,8 @@ export function defaultAsk(
     .at(-1);
   if (asked) return byId(asked.assignee_id)!;
   if (byId(item.agent?.by)) return byId(item.agent?.by)!;
+  const filer = agents.find((a) => a.id === item.created_by && a.wake === 'push');
+  if (filer) return filer.handle;
   if (remembered && agents.some((a) => a.handle === remembered)) return remembered;
   const runners = agents
     .filter((a) => a.wake === 'push')
