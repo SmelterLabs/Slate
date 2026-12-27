@@ -135,10 +135,10 @@ def _agent_behind(session: Session, actor: Actor) -> str | None:
 
 def move_item_to_status(cx: Change, item: Item, status: Status) -> None:
     """Shared by items.update and set_statuses: status change plus completed_at bookkeeping.
-    An agent in a turn it took only to answer an Ask, on a card not assigned to it, cannot
-    close the card. When the workspace holds agent completions (`reports.holds_done`), any
-    agent-owned move into a `done` status on an open card holds the card open in `review`
-    marked `finished` for a person's OK."""
+    An agent in a turn it took only to answer an Ask, on a card not assigned to it, closes the
+    card only when a person in charge of it asked (`work.may_close_asked`). When the workspace
+    holds agent completions (`reports.holds_done`), any agent-owned move into a `done` status
+    on an open card holds the card open in `review` marked `finished` for a person's OK."""
     if status.list_id != item.list_id:
         raise Invalid(f"status '{status.name}' does not belong to list {item.list_id}")
     closing = status.kind in (StatusKind.done, StatusKind.cancelled)
