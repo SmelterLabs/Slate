@@ -198,7 +198,10 @@ def clear_flag(cx: Any, item: Item) -> None:
 
 def hold_agent_close(cx: Any, item: Item, agent_id: str) -> None:
     """Hold `agent_id`'s closing transition open under a `review` flag marked `finished`,
-    for the person who asked this turn (else the owner), when `holds_done` is active."""
+    for the person who asked this turn (else the owner), when `holds_done` is active. A card
+    already held for the same agent is left as it is: repeating the close is not news."""
+    if item.agent_finished and item.agent_state_by == agent_id:
+        return
     before = flag_of(item)
     reviewer = _asker(cx.session, agent_id, item.id)
     now = utcnow()

@@ -324,7 +324,8 @@ Slate stays the doorbell: it never launches an agent.
   `failed` ("<Agent> could not run: <title>"), once. From that failure on the card is retried
   every `work.SLOW_RETRY` (one hour) while it stays open, so a card that failed
   through a long outage runs again when the outage ends; later failures tell nobody. A Parked or
-  reference-list card is retried only while an Ask for that agent is open on it. Run now
+  reference-list card is retried only while an Ask for that agent is open on it, and a disabled
+  agent's card is never retried. Run now
   starts the count over.
 - **Stale badges** (`due.clear_stale_badges`, on the due tick): a `working` badge with no lease
   and no report for `work.STALE_AFTER` (30 minutes) is cleared, an `idle` report by `slate`
@@ -462,7 +463,8 @@ item's assignees and `waiting_on`.
   refetches on Ask/work events. The picker lists every pickable account except the viewer and
   starts on `conversation.defaultAsk`: the card's agent assignee, then the card's project agents
   (`board.projectAgents`, guest-role agents first), the agent last asked on the card, the agent
-  whose flag is on it, the viewer's last Ask on this device (`localStorage slate.lastAsk`), then
+  whose flag is on it, the agent that filed the card (only one with `wake` `push`), the viewer's
+  last Ask on this device (`localStorage slate.lastAsk`), then
   the oldest push agent; with no agent it starts on a plain comment. Until the viewer picks
   someone, the Composer addresses the Ask from the draft (`conversation.askFor`): the first agent
   `@mentioned` (`mentionedAgent`, never `slate`), else no Ask when it `@mentions` only people,

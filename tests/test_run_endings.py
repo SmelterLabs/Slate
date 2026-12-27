@@ -465,6 +465,18 @@ def test_failed_retries_after_5_then_30_minutes_then_hourly_and_tells_people_onc
     assert _retry(db, utcnow() + timedelta(hours=1, seconds=1)) == 1
 
 
+def test_a_disabled_agents_failed_card_is_not_retried(client, alex, todo, make_account, db):
+    agent, ch = make_account("agent")
+    item = _taken(client, alex, ch, todo)
+    _fail(client, ch, item["id"])
+    off = client.patch(f"{API}/accounts/{agent['id']}", json={"disabled": True}, headers=alex)
+    assert off.status_code == 200, off.text
+    db.expire_all()
+    assert _retry(db, utcnow() + timedelta(hours=2)) == 0
+    card = client.get(f"{API}/items/{item['id']}", headers=alex).json()
+    assert card["agent"]["state"] == "failed" and card["agent"]["next_retry_at"] is None
+
+
 def test_run_now_starts_the_retry_count_over(client, alex, todo, make_account, db):
     _, ch = make_account("agent")
     item = _taken(client, alex, ch, todo)

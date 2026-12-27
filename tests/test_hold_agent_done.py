@@ -115,6 +115,17 @@ def test_a_held_done_leaves_the_card_open_for_the_person(client, alex, todo, mak
     assert closed.json()["completed_at"] is not None and closed.json()["agent"] is None
 
 
+def test_closing_a_held_card_again_records_nothing(client, alex, todo, make_account):
+    _, agent = make_account("my-agent")
+    _hold(client, alex)
+    item = _item(client, alex, todo["id"], assignees=["my-agent"])
+    url = f"{API}/items/{item['id']}"
+    held = client.patch(url, json={"status": "Done"}, headers=agent).json()
+    again = client.patch(url, json={"status": "Done"}, headers=agent).json()
+    assert again["agent"] == held["agent"] and again["agent"]["finished"] is True
+    assert len(item_events(client, alex, item["id"], "item.reported")) == 1
+
+
 def test_a_held_done_with_no_words_says_finished(client, alex, todo, make_account):
     _, agent = make_account("my-agent")
     _hold(client, alex)
