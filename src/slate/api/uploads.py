@@ -12,8 +12,10 @@ no length, and `await request.body()` would buffer the whole thing before the se
 check saw it. Attachments, chat files and the two doc upload routes read their bodies through
 `read_body`. A route that reads its body this way is `async`, so it must then run its
 (synchronous) service write with `run_in_threadpool`: on the event loop, the write's wait for
-the write lock would stop every other request. `file_response` serves every
-stored file: an attachment, a chat file, a doc file.
+the write lock would stop every other request.
+
+`file_response` serves every stored file: an attachment, a chat file, a doc file. A large one is
+read and sent a piece at a time, so a slow client costs a piece of memory, not a file.
 """
 
 from __future__ import annotations
@@ -22,16 +24,21 @@ import asyncio
 import math
 import re
 from collections import Counter
+from collections.abc import AsyncIterator
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
+from sqlalchemy import func, select
+from sqlalchemy.orm import InstrumentedAttribute, Session
 from starlette.concurrency import run_in_threadpool
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from slate import db
 from slate.api import auth
-from slate.service import attachments
-from slate.service.errors import Invalid
+from slate.models import Attachment, DocFile, MessageFile
+from slate.service import attachments, doc_files
+from slate.service.errors import Invalid, NotFound
 from slate.settings import settings
 
 # A 25 MB file as base64 (the JSON upload routes), and the whole request with room to spare.
@@ -240,11 +247,47 @@ _NEVER_INLINE = {
 }
 
 
-def file_response(filename: str, content_type: str, data: bytes, *, download: bool) -> Response:
-    """A stored file's bytes: task attachments, chat files and doc files alike. Images, PDFs
-    and text show inline unless `download`; HTML, SVG and XML always download; nothing is
-    sniffed, cached or allowed to run a script."""
-    kind = content_type.split(";")[0].strip().lower()
+# How much of a file is read and held at a time. SQLite finds a place in a blob by walking to it
+# from the start, so smaller pieces cost more CPU: 1 MB is a fair trade at 25 MB.
+PIECE_BYTES = 1024 * 1024
+_RANGE = re.compile(r"\s*bytes\s*=\s*([0-9]{0,18})\s*-\s*([0-9]{0,18})\s*", re.IGNORECASE)
+
+
+def _part(request: Request, size: int) -> tuple[int, int] | None:
+    """The one `Range` asked for as (start, end), end not included; None for the whole file.
+    Several ranges, or one that makes no sense, get the whole file, as HTTP allows; so does
+    `If-Range`, because no answer carries a tag it could name. 416 for one past the end."""
+    asked = _RANGE.fullmatch(request.headers.get("range", ""))
+    if asked is None or "if-range" in request.headers:
+        return None
+    first, last = asked.groups()
+    if not (first or last) or (first and last and int(last) < int(first)):
+        return None
+    start = int(first) if first else max(size - int(last), 0)
+    if start >= size:
+        raise HTTPException(
+            416, f"the file has {size} bytes", headers={"Content-Range": f"bytes */{size}"}
+        )
+    return start, min(int(last) + 1, size) if first and last else size
+
+
+def file_response(
+    request: Request,
+    session: Session,
+    file: Attachment | MessageFile | DocFile,
+    data: InstrumentedAttribute[bytes],
+    *,
+    download: bool,
+) -> Response:
+    """A stored file's bytes: task attachments, chat files and doc files alike. `data` is the
+    column that holds them, under the file's id. Whether the caller may read `file` is the
+    route's to check first. Images, PDFs and text show inline unless `download`; HTML, SVG and
+    XML always download; nothing is sniffed, cached or allowed to run a script.
+
+    The bytes are read after `session` gives its connection back, a piece at a time, each in a
+    read of its own: a slow client holds no connection and no snapshot. A file deleted before
+    its last piece is sent ends the connection, so what arrived never passes for the whole."""
+    kind = file.content_type.split(";")[0].strip().lower()
     inline = (
         not download
         and kind.startswith(("image/", "application/pdf", "text/"))
@@ -258,16 +301,37 @@ def file_response(filename: str, content_type: str, data: bytes, *, download: bo
     if inline and kind.startswith("text/"):
         media = "text/plain; charset=utf-8"
     elif inline:
-        media = content_type
+        media = file.content_type
     else:
         media = "application/octet-stream"
-    return Response(
-        content=data,
-        media_type=media,
-        headers={
-            "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(filename)}",
-            "X-Content-Type-Options": "nosniff",
-            "Cache-Control": "no-store",
-            "Content-Security-Policy": CSP,
-        },
-    )
+    # Text shrinks; a picture, a PDF or an Office file is compressed already (slate.fastlane).
+    text = doc_files.text_kind(file.filename, file.content_type) in ("text", "table")
+    request.state.send_as_is = not text
+
+    key = file.id
+    owner = data.class_.__table__.primary_key.columns[0]
+    size = session.scalar(select(func.length(data)).where(owner == key))
+    db.release(session)
+    if size is None:
+        raise NotFound(f"file {key} has no stored content")
+    part = _part(request, size)
+    start, end = part or (0, size)
+    headers = {
+        "Content-Disposition": f"{disposition}; filename*=UTF-8''{quote(file.filename)}",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": CSP,
+        "Accept-Ranges": "bytes",
+        "Content-Length": str(end - start),
+    }
+    if part:
+        headers["Content-Range"] = f"bytes {start}-{end - 1}/{size}"
+    status = 206 if part else 200
+    if end - start <= PIECE_BYTES:
+        return Response(db.read_blob(data, key, start, end - start), status, headers, media)
+
+    async def pieces() -> AsyncIterator[bytes]:
+        for at in range(start, end, PIECE_BYTES):
+            yield await run_in_threadpool(db.read_blob, data, key, at, min(PIECE_BYTES, end - at))
+
+    return StreamingResponse(pieces(), status, headers, media)

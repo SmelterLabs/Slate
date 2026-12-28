@@ -262,7 +262,7 @@ picked file (`service/chat_files.py`, `message_files`, migration `b4f8d2e6a1c9`)
   `type/subtype` content type or the one guessed from the name. Bytes live in
   `message_files.data` (deferred), so the database backup covers them and the health report's
   `db.blob_bytes` counts them. The body is read under the cap (`api/uploads.read_body`).
-- **Read where the message is read.** `GET /message-files/{id}` (`chat_files.read_bytes`) loads
+- **Read where the message is read.** `GET /message-files/{id}` (`chat_files.get_file`) loads
   the file's message through the caller's read filter, so channel access, a project agent's
   share date and members-only apply to the file exactly as to the message; anyone else gets the
   404 of a file that does not exist. Served by `api/uploads.file_response`: `nosniff`,
