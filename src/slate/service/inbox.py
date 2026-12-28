@@ -352,18 +352,22 @@ REASONS = (
 SAME_CHANGE = timedelta(seconds=2)
 
 
+def made_wait(account_id: str) -> Any:
+    """SQL: the event says its item waits on the account."""
+    return or_(
+        (Event.field == "waiting_on_account_id")
+        & (func.json_extract(Event.after_json, "$") == account_id),
+        (Event.type == "item.reported")
+        & (func.json_extract(Event.after_json, "$.waiting_on") == account_id),
+    )
+
+
 def waits(
     session: Session, account_id: str, item_ids: Iterable[str] | None = None
 ) -> list[tuple[str | None, str | None, Any]]:
     """(actor, item, at) of recent changes that made an item wait on the account."""
     q = select(Event.actor_id, Event.item_id, Event.at).where(
-        Event.at >= utcnow() - WINDOW,
-        or_(
-            (Event.field == "waiting_on_account_id")
-            & (func.json_extract(Event.after_json, "$") == account_id),
-            (Event.type == "item.reported")
-            & (func.json_extract(Event.after_json, "$.waiting_on") == account_id),
-        ),
+        Event.at >= utcnow() - WINDOW, made_wait(account_id)
     )
     if item_ids is not None:
         q = q.where(Event.item_id.in_(list(item_ids)))
@@ -435,11 +439,9 @@ def entries(
     session: Session,
     account: Account,
     *,
-    limit: int | None = 100,
+    limit: int = 100,
     unread_only: bool = False,
     reason: str | None = None,
-    now: datetime | None = None,
-    for_climb: bool = False,
 ) -> list[dict[str, Any]]:
     """The account's inbox, newest first, each entry the event plus why and whether it is read."""
     f = follows(session, account.id)
@@ -449,28 +451,19 @@ def entries(
         for m in session.scalars(select(InboxMark).where(InboxMark.account_id == account.id))
     }
     read_through = state.read_through if state else None
-    now = now or utcnow()
     q = _candidates(
         account,
         f,
         state,
         unread_only=unread_only,
-        now=now,
+        now=utcnow(),
         include_chat=reason == "chat",
     )
-    if for_climb:
-        q = q.where(
-            or_(
-                Event.type.in_(MENTION_TYPES),
-                Event.field == "waiting_on_account_id",
-                Event.type == "item.reported",
-            )
-        )
     out: list[dict[str, Any]] = []
     edits: set[tuple[str | None, str]] = set()
     waited = waits(session, account.id)
     chat_read: Callable[[str | None, str], bool] | None = None
-    want = min(limit, MAX_ENTRIES) if limit is not None else float("inf")
+    want = min(limit, MAX_ENTRIES)
     before: str | None = None
     while len(out) < want:
         page = session.scalars(q if before is None else q.where(Event.id < before)).all()
@@ -588,10 +581,9 @@ def _candidates(
         Event.type.in_(DUE_TYPES) & _in_after("$.notify", me),
         (Event.type == "item.assigned") & _in_after("$", account.handle),
         (Event.type == "comment.assigned") & (after("$.assignee_id") == me),
-        (Event.field == "waiting_on_account_id") & (after("$") == me),
+        made_wait(me),
         (Event.type == "item.run_requested") & _in_after("$.notify", me),
         (Event.type == "item.run_failed") & _in_after("$.notify", me),
-        (Event.type == "item.reported") & (after("$.waiting_on") == me),
         (Event.type == "item.watched") & Event.field.is_(None) & (after("$") == me),
         (Event.type == "item.unwatched") & (func.json_extract(Event.before_json, "$") == me),
     ]
