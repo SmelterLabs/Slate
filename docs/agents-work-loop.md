@@ -185,6 +185,11 @@ direct reads. Work offers, queue counts and the daily digest omit them.
   Order: own before pool, priority, due (nulls last), position, created. **Every NOT branch tests
   for NULL first**: `NOT (lease.account_id = me)` is NULL for an item without a lease and would drop
   the row.
+  **A card's events are found by the card.** The per-card lookups (newest finish, open Asks, last Run
+  now) match event type and actor through `work._no_index` (SQL `+column`), so SQLite reads the
+  card's own events instead of everything the agent ever did; without `pool` the select starts from
+  the caller's own cards. `tests/test_work_cost.py` holds the cost flat as history grows. The agent
+  plan and the digest run the same select per agent.
 - **Races:** take, renewal, expiry and finish share the mutation lock. WorkLease/ChatWake carry
   per-attempt run_id; direct report guards and proof checks prevent same-account duplicates and
   foreign takeover. Tests exercise late finish, renewal-versus-expiry and lost result-response

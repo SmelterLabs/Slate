@@ -71,6 +71,8 @@ from typing import Any
 
 from sqlalchemy import and_, case, false, func, not_, or_, select, true
 from sqlalchemy.orm import Session, aliased
+from sqlalchemy.sql.expression import UnaryExpression
+from sqlalchemy.sql.operators import custom_op
 
 from slate import dates, liveactivity
 from slate.models import (
@@ -141,6 +143,19 @@ def lease_seconds(value: int | None) -> int:
 
 
 # --- Which task ------------------------------------------------------------------------------
+
+
+def _no_index(column: Any) -> Any:
+    """`+column`: the same value, but SQLite may not choose an index by it."""
+    return UnaryExpression(column, operator=custom_op("+"), type_=column.type)
+
+
+def _finished_by(account_id: str) -> Any:
+    """SQL condition: the event is one of the account's finishes. Always joined to a card: left to
+    choose, SQLite finds a card's few events by rereading all the account ever did."""
+    return and_(
+        _no_index(Event.type) == "item.work_finished", _no_index(Event.actor_id) == account_id
+    )
 
 
 def _scope_lists(session: Session) -> list[str] | None:
@@ -284,11 +299,7 @@ def eligible(
         newest_finish: dict[str, tuple[str, str | None]] = {}
         for ev_item_id, ev_id, ev_after in session.execute(
             select(Event.item_id, Event.id, Event.after_json)
-            .where(
-                Event.type == "item.work_finished",
-                Event.item_id.in_(list(asked_latest)),
-                Event.actor_id == account_id,
-            )
+            .where(_finished_by(account_id), Event.item_id.in_(list(asked_latest)))
             .order_by(Event.id.desc())
         ):
             if ev_item_id and ev_item_id not in newest_finish:
@@ -307,7 +318,7 @@ def eligible(
         select(Event.after_json["reason"].as_string())
         .where(
             Event.item_id == Item.id,
-            Event.type == "item.run_requested",
+            _no_index(Event.type) == "item.run_requested",
             Event.after_json["reason"].as_string().in_(("now", "retry")),
         )
         .order_by(Event.id.desc())
@@ -317,7 +328,8 @@ def eligible(
     ) == "now"
     q = q.where(
         lease.item_id.is_(None),  # expired is unknown, not proof of remote cancellation
-        or_(is_mine, and_(unassigned, open_to_pool if pool else false())),
+        # Without the pool, `is_mine` alone: an OR beside it makes SQLite read every card.
+        or_(is_mine, and_(unassigned, open_to_pool)) if pool else is_mine,
         or_(Item.id.not_in(links.blocked_item_ids()), asked),
         or_(Item.start_at.is_(None), Item.start_at <= now, and_(pressed, requested_now), asked),
         or_(
@@ -374,11 +386,7 @@ def _last_outcome(account_id: str) -> Any:
     """SQL: the outcome of the account's newest finish on the item ('' when none)."""
     return func.coalesce(
         select(Event.after_json["outcome"].as_string())
-        .where(
-            Event.type == "item.work_finished",
-            Event.item_id == Item.id,
-            Event.actor_id == account_id,
-        )
+        .where(_finished_by(account_id), Event.item_id == Item.id)
         .order_by(Event.id.desc())
         .limit(1)
         .correlate(Item)
@@ -413,11 +421,7 @@ def _stall_poke(session: Session, account_id: str) -> Any:
     finished = dict(
         session.execute(
             select(Event.item_id, func.max(Event.id))
-            .where(
-                Event.type == "item.work_finished",
-                Event.item_id.in_(list(poked)),
-                Event.actor_id == account_id,
-            )
+            .where(_finished_by(account_id), Event.item_id.in_(list(poked)))
             .group_by(Event.item_id)
         ).all()
     )
@@ -436,9 +440,10 @@ def _retries_of_others(session: Session, account_id: str) -> list[str]:
     newest: dict[str, Any] = {}
     for item_id, after in session.execute(
         select(Event.item_id, Event.after_json)
+        .join(Item, Item.id == Event.item_id)
         .where(
             Event.type == "item.run_requested",
-            Event.item_id.in_(select(Item.id).where(Item.run_requested_at.is_not(None))),
+            Item.run_requested_at.is_not(None),
             Event.after_json["reason"].as_string().in_(("now", "retry")),
         )
         .order_by(Event.id.desc())
@@ -474,7 +479,7 @@ def _asked_items(account_id: str) -> Any:
 def _assignment_id() -> Any:
     return (
         select(func.max(Event.id))
-        .where(Event.type == "comment.assigned", Event.subject_id == Comment.id)
+        .where(_no_index(Event.type) == "comment.assigned", Event.subject_id == Comment.id)
         .correlate(Comment)
         .scalar_subquery()
     )
@@ -486,9 +491,8 @@ def _pending_asks(account_id: str) -> Any:
     settled = (
         select(func.max(Event.after_json["through"].as_string()))
         .where(
-            Event.type == "item.work_finished",
+            _finished_by(account_id),
             Event.item_id == Comment.item_id,
-            Event.actor_id == account_id,
             func.coalesce(Event.after_json["reconciled"].as_boolean(), False).is_(False),
         )
         .correlate(Comment)
