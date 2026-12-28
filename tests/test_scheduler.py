@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
@@ -94,6 +95,31 @@ async def test_loop_ticks_until_stopped(monkeypatch):
     count = len(ticks)
     await asyncio.sleep(0.05)
     assert len(ticks) == count
+
+
+async def test_a_tick_the_server_stops_in_runs_no_further_hook(monkeypatch):
+    """The process ends only when the tick's thread does, so what is left waits for the next
+    start (every hook can repeat)."""
+    inside, go_on, ran = threading.Event(), threading.Event(), []
+
+    def slow(session, now):
+        inside.set()
+        go_on.wait(10)
+        ran.append("slow")
+
+    monkeypatch.setattr(scheduler, "hooks", [slow, lambda s, now: ran.append("next")])
+    before = scheduler.last_tick_at
+    scheduler.start(interval=60)
+    await asyncio.to_thread(inside.wait, 10)
+    await scheduler.stop()
+    go_on.set()
+    await asyncio.to_thread(
+        lambda: scheduler._tick_lock.acquire() and scheduler._tick_lock.release()
+    )
+    assert ran == ["slow"]
+    assert scheduler.last_tick_at == before  # an unfinished tick is not a tick
+    scheduler.tick()  # the next start runs them all
+    assert ran == ["slow", "slow", "next"]
 
 
 def test_lifespan_starts_and_stops_the_scheduler_when_enabled(monkeypatch):
