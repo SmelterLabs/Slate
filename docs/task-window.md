@@ -58,7 +58,8 @@ it:
   `BOARD_CSP`, as does the Docs & Files PDF view);
   `task.media()`/`task.step()` walk the task's media, Escape is handled first in `App.onKey` so it
   closes the viewer and not the task window, and the object URL is revoked on close (`task.reset()`
-  closes it with the task). Why not a new tab: the blob has to be fetched with the token first,
+  closes it with the task). An image or video of any shape is scaled to fit the stage, whose one
+  grid row is held to the stage's height. Why not a new tab: the blob has to be fetched with the token first,
   and a click on a `target=_blank` link after an `await` is not a user gesture, so browsers
   block the tab and nothing happens. Other files download, which is not blocked.
   **Documents:** Word (.docx), Excel (.xlsx), CSV and text attachments open in the same
@@ -192,9 +193,18 @@ Board side:
   `PATCH`, so one body version; the activity column folds a run of same-field edits by one actor
   within 10 minutes into one line (`lib/activity.ts` `timeline`).
 - `lib/task.svelte.ts` holds the window's own state and writes (activity feed, reactions,
-  checklists, uploads, image thumbnails as object URLs fetched with the token, watchers, `link()`).
+  checklists, uploads, image thumbnails (`task.pictures`), watchers, `link()`).
   Writes call `board.refreshDetail()`; the activity reloads whenever the detail's last event
   changes.
+- **Thumbnails** (`lib/pictures.svelte.ts` `Pictures`, one for the task window and one for chat): an
+  `<img>` cannot send the token, so each image is fetched with it and shown from an object URL.
+  `load` skips a picture that is here or on its way, so each is downloaded once however often the
+  task refreshes. `Attachments` loads them for the whole window and forgets one that left the task;
+  a failed or cut-off one keeps its file icon and is asked for again when the task refreshes or the
+  live stream comes back. `task.reset()` stops what is still downloading and frees the rest. It
+  runs in an `$effect.pre` of `TaskModal` when `board.openId` changes: after the new task's parts
+  have started loading, it would stop their downloads instead. Tests:
+  `web/src/components/pictures.test.ts`, `web/src/lib/pictures.test.ts`.
 - The hash carries `?task=<id>` while a task is open: opening a task in-app pushes a tagged
   history entry (`history.pushState` with `slateTaskModal: true`) so browser Back closes the window
   without leaving the page, while switching tasks or closing a direct deep link uses

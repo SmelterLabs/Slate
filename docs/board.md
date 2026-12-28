@@ -162,10 +162,10 @@ text, and at most 10,000 cells per body are added to fill short rows up to their
 While `pickup.isWorking` holds, two things move together: a band of light crosses the card every
 4 seconds (`.card-sweep` in `Card.svelte`, with a thin accent edge), and stripes run through the
 agent pill (`.stripes` in `AgentBadge.svelte`; the pill in the List and Table layouts has them too).
-The task window's full badge pulses its dot instead. Every other card is still. The sweep lies
-inside the card's border, so the priority stripe, the needs-you ring and the selected outline are
-untouched, and a dragged card drops it. Both animate `translate` only. Under reduced motion the
-edge and the stripes stay, without moving.
+The task window's full badge pulses its dot instead (`.pulse-ring`, `design.css`). Every other card
+is still. The sweep lies inside the card's border, so the priority stripe, the needs-you ring and the
+selected outline are untouched, and a dragged card drops it. Both animate `translate` only. Under
+reduced motion the edge and the stripes stay, without moving.
 
 The pill fits itself to its row (`container: agent-pill` on a card's
 `.card-agent` and a row's `.agent-slot`). "Working" is never cut:
@@ -178,8 +178,8 @@ name go. The tooltip always has all of it. Tests: `pickup.test.ts`, `Card.test.t
 
 `Card.svelte` shows one dot in the bottom-right corner (`.card-dot`, `board.css`) when a comment is
 new to the viewer since they last opened the card: `agent` (small gray), `human` (blue; guests are
-people) or `mention` (blue, pulsing `card-dot-pulse`; still glow under reduced motion), strongest
-wins. Rules and SQL: `service/item_reads.py`. Per-account, so they are not in the item view (the
+people) or `mention` (blue, pulsing `card-dot-pulse` on its `.pulse-ring`; still glow under reduced
+motion), strongest wins. Rules and SQL: `service/item_reads.py`. Per-account, so they are not in the item view (the
 item cache serves one view to everyone): `board.commentDots` is loaded from `GET /me/comment-dots`
 with the board and reloaded (150 ms debounce) when `lib/commentdots.ts dotsChangedBy` says an event
 may change it: someone else's `item.commented`, `comment.edited`, `item.mentioned`,

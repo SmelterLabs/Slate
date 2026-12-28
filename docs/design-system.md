@@ -38,6 +38,10 @@ One look across every screen, ClickUp-style, with a violet brand.
   `transform` (the sheet, list settings and toast centre themselves with `transform`; the task
   window uses `translate`). The task window only fades, because the phone e2e measures it right
   after it opens. `prefers-reduced-motion` cuts every animation and transition to 1 ms.
+  An animation that never ends (`infinite`) must not animate anything else, such as `box-shadow` or
+  `background-position`: the browser would repaint on every frame for as long as it is on screen. A
+  dot that pulses wears `.pulse-ring` (`design.css`), whose ring is a pseudo-element that scales and
+  fades. `lib/animations.test.ts` fails on a new one and lists the one exception.
 - **Icons**: one set, `components/Icon.svelte` (`IconName` type; 24 px grid, `stroke` prop, `fill`
   for solid stars). Use this component in the task window too. Add a path
   here rather than an emoji or text glyph (the `↻` on Make recurring is the one kept, since tests

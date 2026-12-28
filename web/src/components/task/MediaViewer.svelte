@@ -158,6 +158,9 @@
   .stage {
     position: relative;
     display: grid;
+    /* One row exactly as tall as the stage: an automatic row grows with the file, and then
+       max-height: 100% below limits nothing. */
+    grid-template-rows: minmax(0, 1fr);
     place-items: center;
     min-height: 0;
     padding: 0 72px 24px;

@@ -13,8 +13,14 @@
 
   const files = $derived(item.attachments ?? []);
 
+  // The task's pictures, for the comments that show them too. One that left the task is let go.
+  let had: string[] = [];
   $effect(() => {
-    for (const a of files) void task.thumb(a);
+    void board.conn; // a picture the line cut off is asked for again when it is back
+    const ids = files.map((a) => a.id);
+    for (const id of had) if (!ids.includes(id)) task.pictures.forget(id);
+    had = ids;
+    for (const a of files) void task.pictures.load(a);
   });
 
   function ext(name: string): string {
@@ -45,8 +51,8 @@
       {#each files as a (a.id)}
         <li>
           <button class="thumb" title="Open {a.filename}" aria-label="Open {a.filename}" onclick={() => task.open(a)}>
-            {#if task.thumbs[a.id]}
-              <img src={task.thumbs[a.id]} alt={a.filename} />
+            {#if task.pictures.urls[a.id]}
+              <img src={task.pictures.urls[a.id]} alt={a.filename} />
             {:else}
               <span class="ext">{ext(a.filename)}</span>
             {/if}

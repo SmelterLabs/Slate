@@ -9,6 +9,7 @@ import { toggleReaction } from './activity';
 import { pastedName } from './chat';
 import { viewerKind } from './docs';
 import { isDocumentKind } from './office';
+import { Pictures } from './pictures.svelte';
 import { board } from './store.svelte';
 import type { ActivityEntry, Assignee, Attachment, Checklist, Comment } from './types';
 import { isClosed } from './views';
@@ -17,8 +18,8 @@ class TaskWindow {
   activity = $state<ActivityEntry[] | null>(null);
   /** Which entries the right column shows. */
   filter = $state<'all' | 'comments' | 'events'>('all');
-  /** Attachment id -> object URL for thumbnails (images are fetched with the token). */
-  thumbs = $state<Record<string, string>>({});
+  /** The open task's image attachments, shown as thumbnails. */
+  pictures = new Pictures('/attachments');
   uploading = $state(0);
   /** The attachment open in the full-screen viewer (images, videos, PDFs), with its object URL. */
   viewing = $state<{ a: Viewable; url: string; blob: Blob } | null>(null);
@@ -45,8 +46,7 @@ class TaskWindow {
     this.activity = null;
     this.revealing = null;
     this.closeViewer();
-    for (const url of Object.values(this.thumbs)) URL.revokeObjectURL(url);
-    this.thumbs = {};
+    this.pictures.clear();
   }
 
   async loadActivity(id: string) {
@@ -238,16 +238,6 @@ class TaskWindow {
     });
     if (!res.ok) throw new ApiError(res.status, res.statusText);
     return res.blob();
-  }
-
-  /** A thumbnail URL for an image attachment (fetched once, with the token). */
-  async thumb(a: Attachment) {
-    if (this.thumbs[a.id] || !a.content_type.startsWith('image/')) return;
-    try {
-      this.thumbs[a.id] = URL.createObjectURL(await this.#blob(a.id));
-    } catch {
-      // leave the file icon
-    }
   }
 
   /** Images, videos, PDFs and documents the board can draw (Word, Excel, CSV, text;
