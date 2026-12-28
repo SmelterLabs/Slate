@@ -8,15 +8,22 @@ import json
 import os
 import queue
 import socket
+import ssl
 import subprocess
 import sys
 import threading
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import ip_address
 
 import pytest
 import uvicorn
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
@@ -371,6 +378,105 @@ def test_a_call_that_fails_on_the_way_is_reported_and_never_sent_again(between):
         assert bridge.ask("tools/call", params)["result"]["resultType"] == "complete"
         assert not bridge.loaded() & HEAVY
     assert len(calls) == 4
+
+
+def test_malformed_params_are_answered_and_do_not_end_the_session(between):
+    url, handler = between
+    handler.answers = staticmethod(
+        lambda _path, body: (502, b"") if b"tools/call" in body else (200, HELLO)
+    )
+    with Stdio(url, "t") as bridge:
+        bridge.initialize()
+        for params in ({}, {"params": None}, {"params": []}, {"params": {"_meta": 1}}):
+            bridge.send({"jsonrpc": "2.0", "id": 1, "method": "tools/call", **params})
+            assert failure(bridge.read(10)) == "Slate answered HTTP 502"
+        for params in ({}, {"params": None}, {"params": [1]}):
+            bridge.send({"jsonrpc": "2.0", "method": "notifications/cancelled", **params})
+        assert failure(bridge.call("slate_list", "list")) == "Slate answered HTTP 502"
+
+
+# Holds the full bridge's start open just as it opens the pipe it will read from.
+SLOW_HAND_OVER = """
+import os, sys, time
+from slate import mcp_stdio
+real = os.fdopen
+def slow(fd, mode="r", *args, **kwargs):
+    if mode == "w":
+        print("handing over", file=sys.stderr, flush=True)
+        time.sleep(1)
+    return real(fd, mode, *args, **kwargs)
+os.fdopen = slow
+mcp_stdio.main()
+"""
+
+
+def test_a_client_that_leaves_during_the_hand_over_ends_it_cleanly(between):
+    url, handler = between
+    handler.answers = staticmethod(
+        lambda _path, body: (503, b"") if b"tools/list" in body else (200, HELLO)
+    )
+    with Stdio(url, "t", code=SLOW_HAND_OVER) as bridge:
+        bridge.initialize()
+        bridge.send({"jsonrpc": "2.0", "id": 7, "method": "tools/list"})
+        deadline = time.monotonic() + 60
+        while not any("handing over" in line for line in bridge.errors):
+            assert time.monotonic() < deadline, "the full bridge never started"
+            time.sleep(0.01)
+        bridge.process.stdin.close()
+        assert bridge.process.wait(20) == 0
+        for reader in bridge.readers:
+            reader.join(10)
+        assert "Traceback" not in "".join(bridge.errors)
+        # The MCP SDK may drop a request it was still reading when its input ended.
+        answered = [json.loads(line)["id"] for line in bridge.lines.queue]
+        assert answered in ([], [7])
+
+
+def test_https_is_spoken_to_a_server_whose_certificate_is_trusted(between, tmp_path):
+    _url, handler = between
+    handler.answers = staticmethod(lambda _path, _body: (200, HELLO))
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "slate test")])
+    now = datetime.now(UTC)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now - timedelta(days=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(
+            x509.SubjectAlternativeName([x509.IPAddress(ip_address("127.0.0.1"))]), critical=False
+        )
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    pem = tmp_path / "server.pem"
+    trusted = certificate.public_bytes(serialization.Encoding.PEM)
+    pem.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+        + trusted
+    )
+    (tmp_path / "trusted.pem").write_bytes(trusted)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(pem)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        secure = f"https://127.0.0.1:{server.server_address[1]}"
+        with Stdio(secure, "t", SSL_CERT_FILE=str(tmp_path / "trusted.pem")) as bridge:
+            assert bridge.initialize() == json.loads(HELLO)
+            assert bridge.ask("ping", ident=0) == json.loads(HELLO)
+            assert not bridge.loaded() & HEAVY
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_a_server_that_goes_away_leaves_the_tools_listed(between):

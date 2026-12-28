@@ -157,15 +157,17 @@ class Bridge:
                 self._pass_on(text)
             else:
                 self.take(text)
-        if self._full_thread is not None:
-            self._full.close()
-            self._full_thread.join()
-        with self._out:
-            for ident in self.waiting:
-                error = {"code": CONNECTION_CLOSED, "message": "Connection closed"}
-                _print(json.dumps({"jsonrpc": "2.0", "id": json.loads(ident), "error": error}))
-            # A request still under way must not hold the process open: the client is gone.
-            os._exit(0)
+        # Held to the end: a hand-over under way finishes first, and none starts after this.
+        with self._handing:
+            if self._full_thread is not None:
+                self._full.close()
+                self._full_thread.join()
+            with self._out:
+                for ident in self.waiting:
+                    error = {"code": CONNECTION_CLOSED, "message": "Connection closed"}
+                    _print(json.dumps({"jsonrpc": "2.0", "id": json.loads(ident), "error": error}))
+                # A request still under way must not hold the process open: the client is gone.
+                os._exit(0)
 
     def take(self, text: str) -> None:
         """One line from the client. One that is not a request gets no answer."""
@@ -176,7 +178,7 @@ class Bridge:
         if not isinstance(message, dict) or "method" not in message:
             return
         if message["method"] == "notifications/cancelled":
-            self._settle((message.get("params") or {}).get("requestId"))
+            self._settle(_object(message.get("params")).get("requestId"))
         if message.get("id") is None:
             return
         self.waiting.append(json.dumps(message["id"]))
@@ -254,6 +256,7 @@ class Bridge:
         mcp_server = _full_bridge()
         names = mcp_server.advertised_tools(self.tools)
         read_fd, write_fd = os.pipe()
+        self._full = os.fdopen(write_fd, "w", encoding="utf-8", newline="\n")
         self._full_thread = threading.Thread(
             target=anyio.run,
             args=(
@@ -267,7 +270,6 @@ class Bridge:
             daemon=True,
         )
         self._full_thread.start()
-        self._full = os.fdopen(write_fd, "w", encoding="utf-8", newline="\n")
 
 
 def _full_bridge() -> Any:
@@ -298,6 +300,11 @@ def _print(line: str) -> None:
     sys.stdout.buffer.flush()
 
 
+def _object(value: Any) -> dict[str, Any]:
+    """A client's `params` or `_meta`, which may be missing or not an object."""
+    return value if isinstance(value, dict) else {}
+
+
 def _failed(message: dict[str, Any], status: int, body: bytes) -> dict[str, Any]:
     """The tool result for a call that did not get through, worded as the full bridge does."""
     text = body.decode("utf-8", "replace")
@@ -308,7 +315,8 @@ def _failed(message: dict[str, Any], status: int, body: bytes) -> dict[str, Any]
             detail = None
         text = str(detail) if detail else f"Slate answered HTTP {status}"
     result: dict[str, Any] = {"content": [{"type": "text", "text": text}], "isError": True}
-    if "io.modelcontextprotocol/protocolVersion" in (message["params"].get("_meta") or {}):
+    meta = _object(_object(message.get("params")).get("_meta"))
+    if "io.modelcontextprotocol/protocolVersion" in meta:
         result["resultType"] = "complete"  # required since the 2026-07-28 protocol
     return {"jsonrpc": "2.0", "id": message["id"], "result": result}
 
