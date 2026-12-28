@@ -268,7 +268,7 @@ async def stream_read[T](fn: Callable[..., T], *args: Any) -> T:
     return await anyio.to_thread.run_sync(fn, *args, limiter=_READERS)
 
 
-# Live delivery rechecks the token and the account on every event, but recomputes the
+# Live delivery rechecks the token and the account before it sends anything, but recomputes the
 # caller's whole reach only when something that may change it has happened since the last
 # computation (any event outside `CONTENT_FAMILIES`, anywhere in Slate, whether this stream
 # was sent it or not), or after `GATE_TTL_SECONDS`, whichever comes first.
@@ -340,6 +340,8 @@ def _read_page(
 def _project_with_session(
     session: Session, gate: access.EventGate, payload: dict[str, Any]
 ) -> dict[str, Any] | None:
+    """What the caller may see of `payload`, their reach recomputed first when it may have
+    changed. The caller of this checks `_lapsed` before anything is sent."""
     loaded = _gate_loaded.get(gate)
     if (
         loaded is None
@@ -350,9 +352,6 @@ def _project_with_session(
         mark = _reach_mark()
         gate.load(session)
         _fresh(gate, mark)
-    elif _lapsed(session, gate):
-        gate.denied = True
-        return None
     return gate.project(session, payload)
 
 
@@ -361,6 +360,9 @@ def _gate_check(gate: access.EventGate, payload: dict[str, Any]) -> dict[str, An
     revoked token is cut off at the next event), and recompute the caller's reach when it may
     have changed since the last computation or that is `GATE_TTL_SECONDS` old."""
     with db.SessionLocal() as session:
+        if _lapsed(session, gate):
+            gate.denied = True
+            return None
         return _project_with_session(session, gate, payload)
 
 
@@ -370,7 +372,14 @@ def _db_state(
     """Read `(newest_id, generation, cursor_valid, lapsed)` from the durable SQLite event log."""
     with db.SessionLocal() as session:
         lapsed = _lapsed(session, gate) if gate is not None else False
-        first_id, newest_id = session.execute(select(func.min(Event.id), func.max(Event.id))).one()
+        # Two subqueries: SQLite seeks to one end of an index for a lone min or max, but reads
+        # the whole index when one SELECT asks for both.
+        first_id, newest_id = session.execute(
+            select(
+                select(func.min(Event.id)).scalar_subquery(),
+                select(func.max(Event.id)).scalar_subquery(),
+            )
+        ).one()
         generation = first_id or ""
         newest = newest_id or ""
         if check_cursor in (None, "", "0"):
@@ -403,6 +412,11 @@ def _read_live_batch(
                 return [], next_cursor, False, True
             if projected is not None:
                 out.append(projected)
+        # Once, after the last event: nothing has been sent yet, and each statement reads the
+        # newest commit, so this sees any lapse a check before each event would have seen.
+        if _lapsed(session, gate):
+            gate.denied = True
+            return [], next_cursor, False, True
         return out, next_cursor, has_more, False
 
 
