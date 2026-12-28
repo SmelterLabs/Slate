@@ -24,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
 from slate import db as slate_db
+from slate import wire
 from slate.api import events as events_api
 from slate.app import create_app
 from slate.db import Base, make_engine
@@ -44,6 +45,8 @@ class Live:
     Session: sessionmaker
     actor: Actor  # alex (admin)
     admin_token: str
+    server: uvicorn.Server
+    thread: threading.Thread
 
     def client(self) -> httpx.AsyncClient:
         """A client that waits out a busy machine; httpx gives up after 5 s by default. What a
@@ -84,6 +87,7 @@ def live(tmp_path, monkeypatch) -> Live:
         create_app(),
         host="127.0.0.1",
         port=0,
+        http=wire.Protocol,  # as `slate serve` runs it
         log_config=None,
         timeout_graceful_shutdown=1,
         # uvicorn drops an idle connection after 5 s, which can race a slow test's next request.
@@ -98,7 +102,7 @@ def live(tmp_path, monkeypatch) -> Live:
         time.sleep(0.01)
     port = server.servers[0].sockets[0].getsockname()[1]
 
-    yield Live(f"http://127.0.0.1:{port}", Session, actor, admin_token)
+    yield Live(f"http://127.0.0.1:{port}", Session, actor, admin_token, server, thread)
 
     server.should_exit = True
     thread.join(timeout=5)

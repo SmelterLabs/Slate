@@ -234,6 +234,9 @@ direct reads. Work offers, queue counts and the daily digest omit them.
   attempt first looks at the caller's token, account and shares again (`access.refresh`): a wait
   whose token was revoked ends in a 403 and takes nothing. `/work/next` and
   `/checkin` take `wait` (≤ 60 s; MCP ≤ 25 s to stay under the stdio bridge's 30 s HTTP timeout).
+  uvicorn waits for every open request before it stops, so on a stop `wire.Protocol.shutdown`
+  calls `bus.stop()`: each wait checks the caller once more, takes nothing, and returns the answer
+  it gives when its time runs out. Anything new that parks a request must watch `bus.stopping`.
 - **Agent stream** (`GET /checkin/stream`, in `api/checkin.py`): built on `api/events.payloads()`
   (the `/events/stream` replay-then-live generator, factored out; same permission gate,
   `EventGate`). Each visible event goes through `_judge` in the threadpool: `checkin.why()` (on a
