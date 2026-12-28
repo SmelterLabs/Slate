@@ -3,7 +3,8 @@
   // add, then the board or list layout. The engine runs once here per change, never per card.
   import { tick, untrack } from 'svelte';
   import { board } from '../lib/store.svelte';
-  import { runView, type Group, type Scope, type ViewConfig } from '../lib/views';
+  import { agents } from '../lib/agents.svelte';
+  import { namesUnknown, runView, type Group, type Scope, type ViewConfig } from '../lib/views';
   import AlsoShow from './AlsoShow.svelte';
   import BoardView from './BoardView.svelte';
   import BulkBar from './BulkBar.svelte';
@@ -15,6 +16,7 @@
   import TemplatesModal from './TemplatesModal.svelte';
   import CsvImportModal from './CsvImportModal.svelte';
   import EmptyState from './EmptyState.svelte';
+  import Skeleton from './Skeleton.svelte';
   import Icon from './Icon.svelte';
   import ProjectHome from './ProjectHome.svelte';
   import DrawerPage from './docs/DrawerPage.svelte';
@@ -51,6 +53,8 @@
   const groups = $derived(
     runView(board.plainItems, $state.snapshot(scope), $state.snapshot(config) as ViewConfig, board.ctx),
   );
+  /** A filter on an account that may still be named: its cards would be wrong, so none are shown. */
+  const naming = $derived(agents.rosterPending && namesUnknown(config.filter, board.ctx));
   const wide = $derived(scope.kind !== 'list');
   const title = $derived(
     scope.kind === 'everything'
@@ -158,7 +162,7 @@
         {title}
         {#if kiosk}<span class="muted view-name">· {active.name}</span>{/if}
       </h2>
-      {#if !inChat && !inDocs}<span class="list-count" title="Tasks currently visible in this view">{shown}</span>{/if}
+      {#if !inChat && !inDocs && !naming}<span class="list-count" title="Tasks currently visible in this view">{shown}</span>{/if}
       {#if scope.kind === 'everything' && !kiosk}
         <div class="seg" role="group" aria-label="Everything scope" data-everything-scope>
           <button
@@ -208,7 +212,7 @@
       <a class="project-tab" class:on={!inChat && !inDocs} aria-current={!inChat && !inDocs ? 'page' : undefined} href="#/section/{scope.id}">
         <Icon name="board" size={14} />
         <span>Tasks</span>
-        {#if shown}<span class="count">{shown}</span>{/if}
+        {#if shown && !naming}<span class="count">{shown}</span>{/if}
       </a>
       <a class="project-tab" class:on={inDocs} aria-current={inDocs ? 'page' : undefined} href="#/section/{scope.id}/docs">
         <Icon name="page" size={14} />
@@ -268,6 +272,9 @@
     <BulkBar />
   {/if}
 
+  {#if naming}
+    <Skeleton />
+  {:else}
   {#if !shown && !kiosk && (board.q.trim() || config.filter.rules.length)}
     <EmptyState
       icon="search"
@@ -297,6 +304,7 @@
     <TableView bind:this={layout} {groups} {config} {scope} />
   {:else}
     <ListLayout bind:this={layout} {groups} {config} {wide} />
+  {/if}
   {/if}
   {/if}
 </section>

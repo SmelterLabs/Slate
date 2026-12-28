@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from slate import dates
+from slate.ids import event_id_floor
 from slate.models import (
     SYSTEM_HANDLE,
     Account,
@@ -71,21 +72,26 @@ def roster(
     events_24h = dict(
         session.execute(
             select(Event.actor_id, func.count())
-            .where(Event.actor_id.in_(ids), Event.at >= since)
+            .where(
+                Event.actor_id.in_(ids),
+                # A day's slack on the id bound: `at` stays the exact test.
+                Event.id > event_id_floor(since - timedelta(days=1)),
+                Event.at >= since,
+            )
             .group_by(Event.actor_id)
         ).all()
     )
-    last_event = dict(
-        session.execute(
-            select(Event.actor_id, func.max(Event.id))
-            .where(Event.actor_id.in_(ids))
-            .group_by(Event.actor_id)
-        ).all()
+    # One step back from the end of each account's history, not a walk through all of it.
+    newest_at = (
+        select(Event.at)
+        .where(Event.actor_id == Account.id)
+        .order_by(Event.id.desc())
+        .limit(1)
+        .scalar_subquery()
     )
-    last_event_at = {
-        ev.actor_id: ev.at
-        for ev in session.scalars(select(Event).where(Event.id.in_(list(last_event.values()))))
-    }
+    last_event_at = dict(
+        session.execute(select(Account.id, newest_at).where(Account.id.in_(ids))).all()
+    )
     open_assigned = dict(
         session.execute(
             select(ItemAssignee.account_id, func.count())

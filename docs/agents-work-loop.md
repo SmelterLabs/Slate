@@ -79,7 +79,9 @@ clients, the skill), `docs/chat.md` (chat), `docs/notifications.md` (push).
 - **Roster** (`service/agents.py`, `GET /agents?kind=agent|person|all`, MCP `slate_agents`): one row
   per account with presence, whose personal agent it is (`account.owner_account_id`), what it is on
   (items whose flag it set), open assignments, events in
-  the last 24 h (index `ix_events_actor_id_id`) and how often the rate limit refused it. "What it
+  the last 24 h, the time of its newest event and how often the rate limit refused it. Both event
+  reads walk `ix_events_actor_id_id` back from its newest end (an id bound for the day, `LIMIT 1` for
+  the newest), so older history is read only for a caller who may see none of the newer events. "What it
   is on" and the open assignments leave out cards in an archived list or section or a reference
   list; "what it is on" lists only flagged items that are not archived, not trashed and not in a done or
   cancelled status, the same rule as Needs you (`web/src/lib/attention.ts`).

@@ -39,8 +39,9 @@ export interface Attention {
 
 const RANK: Record<Need, number> = { waiting: 0, blocked: 1, asked: 2, review: 3, finished: 4, stalled: 5 };
 
-/** Why this item needs `me`, or null. */
-export function needOf(item: Item, me: string, accounts: Record<string, Account>): Need | null {
+/** Why this item needs `me`, or null. While `naming` (accounts are still being loaded) a filer
+ * `accounts` does not hold may be a person, so their card is not called the viewer's yet. */
+export function needOf(item: Item, me: string, accounts: Record<string, Account>, naming = false): Need | null {
   if (item.archived_at || item.trashed_at || !isOpen(item)) return null;
   // Set aside on purpose (parked, or not yet started): the server's Today leaves these out too.
   if (item.later || isParked(item)) return null;
@@ -49,10 +50,11 @@ export function needOf(item: Item, me: string, accounts: Record<string, Account>
   // viewer in so many words (a wait above, an Ask here) still stands, as on the server's Today.
   if (item.agent?.state === 'failed') return item.open_asks?.includes(me) ? 'asked' : null;
   // On my card: I filed it, I'm on it, or an agent filed it for nobody in particular.
+  const filer = item.created_by ? accounts[item.created_by] : undefined;
   const mine =
     item.created_by === me ||
     item.assignees.some((a) => a.id === me) ||
-    (item.created_by ? accounts[item.created_by]?.kind : undefined) !== 'person';
+    (filer ? filer.kind !== 'person' : !(naming && item.created_by));
   const flag = item.agent;
   // Its reply is in (an open Ask for the agent): "Answered" until it picks it up, nothing to do.
   const answered = !!flag && !!item.open_asks?.includes(flag.by);
@@ -79,11 +81,12 @@ export function attention(
   items: Item[],
   me: string,
   accounts: Record<string, Account>,
+  naming = false,
 ): Attention[] {
   if (!me) return [];
   const out: Attention[] = [];
   for (const item of items) {
-    const need = needOf(item, me, accounts);
+    const need = needOf(item, me, accounts, naming);
     if (need) out.push({ item, need });
   }
   const at = (a: Attention) => a.item.ask?.at ?? a.item.agent?.at ?? a.item.updated_at;
