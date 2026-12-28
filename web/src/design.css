@@ -357,26 +357,61 @@ kbd {
   }
 }
 
+/* --- pulse ring: a dot sends out a ring that fades. The ring is a copy of the dot that scales and
+   fades, so nothing is repainted while it runs. --ring is its full width over the dot's: 5px out on
+   every side of an 8px dot, unless the dot sets its own. --- */
+.pulse-ring {
+  --ring: 2.25;
+  position: relative;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pulse-ring::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: inherit;
+    animation: pulse-ring 1.6s ease-in-out infinite;
+  }
+}
+@keyframes pulse-ring {
+  0%,
+  100% {
+    scale: 1;
+    opacity: 0.7;
+  }
+  50% {
+    scale: var(--ring);
+    opacity: 0;
+  }
+}
+
 /* --- skeletons: the shape of the board while it loads --- */
 @keyframes shimmer {
-  from {
-    background-position: 200% 0;
-  }
   to {
-    background-position: -200% 0;
+    translate: 66.6667% 0;
   }
 }
 .sk {
+  position: relative;
   display: block;
+  overflow: hidden;
   border-radius: 6px;
+}
+/* A strip three times as wide as its shape, painted with waves two shapes long: sliding it by one
+   wave ends where it began. */
+.sk::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 0 -200%;
   background: linear-gradient(
     90deg,
     color-mix(in srgb, var(--text) 6%, transparent) 25%,
     color-mix(in srgb, var(--text) 11%, transparent) 50%,
     color-mix(in srgb, var(--text) 6%, transparent) 75%
   );
-  background-size: 200% 100%;
-  animation: shimmer 1.4s linear infinite;
+  background-size: 66.6667% 100%;
+  animation: shimmer 0.7s linear infinite;
 }
 .skeleton-page {
   padding: 18px 24px;

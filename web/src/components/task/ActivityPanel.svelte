@@ -348,7 +348,7 @@
 
   {#if working}
     <div class="live" role="status" aria-live="polite" data-live-bubble>
-      <span class="live-dot" aria-hidden="true"></span>
+      <span class="live-dot pulse-ring" aria-hidden="true"></span>
       <div class="live-body">
         <div class="live-head">
           <strong>{board.accountName(working.by) ?? 'An agent'}</strong> is working{#if shownProgress(working.progress) != null}
@@ -652,21 +652,6 @@
     margin-top: 5px;
     border-radius: 50%;
     background: var(--accent);
-    animation: live-pulse 1.6s ease-in-out infinite;
-  }
-  @keyframes live-pulse {
-    0%,
-    100% {
-      box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 70%, transparent);
-    }
-    50% {
-      box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 0%, transparent);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .live-dot {
-      animation: none;
-    }
   }
   .live-body {
     min-width: 0;
