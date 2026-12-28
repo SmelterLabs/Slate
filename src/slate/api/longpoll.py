@@ -87,8 +87,8 @@ async def wait_async[T](
             return out
         caller = access.caller(session)
         look_by = deadline
+        await run_in_threadpool(session.rollback)
         with _waiting(session):
-            await run_in_threadpool(session.rollback)
             while not bus.stopping and loop.time() < deadline:
                 got: list[dict[str, Any]] = []
                 with contextlib.suppress(TimeoutError):
