@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import threading
+from collections import defaultdict
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import case, exists, func, select, true
 from sqlalchemy.orm import Session
 
-from slate.ids import new_event_id, seed_event_clock
+from slate.ids import event_id_floor, new_event_id, seed_event_clock
 from slate.models import (
     SYSTEM_HANDLE,
     Account,
@@ -17,6 +18,8 @@ from slate.models import (
     AttentionAlert,
     Comment,
     Event,
+    InboxMark,
+    InboxState,
     Item,
     Message,
     Priority,
@@ -45,7 +48,6 @@ BASE = {
     "update": (1, 1),
     "watching": (1, 1),
 }
-CLIMB_REASONS = ("waiting", "mention")
 DEFAULT_ESCALATE_MINUTES = 120
 ALERT_WINDOW = timedelta(days=1)
 AGENT_CHAT_WINDOW = timedelta(days=1)
@@ -203,11 +205,10 @@ def pending(session: Session, ev: Event, account: Account, reason: str) -> bool:
     from slate.service import email
 
     if reason == "waiting":
-        item = session.get(Item, ev.item_id) if ev.item_id else None
-        return bool(
-            item
-            and item.waiting_on_account_id == account.id
-            and any(q["id"] == item.id for q in open_questions(session, account.id, ev.at))
+        # Columns, not a loaded row: under the change lock this must be what is true now.
+        waits_on = session.scalar(select(Item.waiting_on_account_id).where(Item.id == ev.item_id))
+        return waits_on == account.id and any(
+            q["id"] == ev.item_id for q in open_questions(session, account.id, ev.at)
         )
     if ev.type.startswith("message."):
         live = session.scalar(
@@ -231,69 +232,153 @@ def original_event(session: Session, ev: Event, account: Account) -> Event | Non
 
 
 def escalate(session: Session, now: datetime) -> int:
-    """Record a single recipient event for each overdue open question or unseen person entry."""
-    from slate.service import inbox
+    """Record a single recipient event for each overdue open question or unseen person entry.
+
+    Starts from the few things that can climb, read for every account at once, so a tick costs
+    neither the roster nor the history; only an account with one of them is looked at."""
+    from slate.service import email, inbox
     from slate.service.due import system_actor
 
     release(session, now)
-    sent = 0
-    people = session.scalars(select(Account).where(Account.disabled_at.is_(None))).all()
-    for account in people:
+    longest = (now - datetime.min.replace(tzinfo=UTC)).total_seconds() / 60
+    climbing: dict[str, tuple[Account, int]] = {}
+    for account in session.scalars(
+        select(Account).where(Account.disabled_at.is_(None), Account.handle != SYSTEM_HANDLE)
+    ):
         minutes = (account.prefs_json or {}).get("escalate_after_minutes", DEFAULT_ESCALATE_MINUTES)
-        if not minutes or account.handle == SYSTEM_HANDLE:
+        if minutes and minutes <= longest:
+            climbing[account.id] = (account, minutes)
+    if not climbing:
+        return 0
+    latest = now - timedelta(minutes=min(minutes for _, minutes in climbing.values()))
+    since = now - inbox.WINDOW
+    # Event ids are time-ordered. A day's slack on the bound: `at` stays the exact test.
+    floor = event_id_floor(since - timedelta(days=1))
+    source = func.json_extract(Event.after_json, "$.event_id")
+    climbed = {
+        (aid, event_id)
+        for aid, event_id in session.execute(
+            select(Event.subject_id, source).where(
+                Event.type == "inbox.escalated", Event.id > floor
+            )
+        )
+    }
+
+    # People's mentions the account has not seen.
+    path = case((func.json_type(Event.after_json) == "array", "$"), else_="$.mentions")
+    named = func.json_each(Event.after_json, path).table_valued("value")
+    mentions = defaultdict(set)
+    for aid, event_id, at in session.execute(
+        select(Account.id, Event.id, Event.at)
+        .select_from(Event)
+        .join(named, true())
+        .join(Account, Account.handle == named.c.value)
+        .where(
+            Event.actor_id.in_(select(Account.id).where(Account.kind == AccountKind.person)),
+            Event.id > floor,
+            Event.at.between(since, latest),
+            # `|| ''` keeps SQLite off the type index: it walks what people did in the window
+            # (`ix_events_actor_id_id`), not every comment and message ever written.
+            (Event.type + "").in_(inbox.MENTION_TYPES),
+            Event.actor_id != Account.id,
+            comments.not_about_deleted_comment(),
+            ~email.seen_by(Account.id),
+        )
+    ):
+        if (
+            aid in climbing
+            and at <= now - timedelta(minutes=climbing[aid][1])
+            and (aid, event_id) not in climbed
+        ):
+            mentions[aid].add(event_id)
+
+    # Accounts with an unanswered question old enough, on a card that waits on them.
+    asked = set(
+        session.scalars(
+            select(Item.waiting_on_account_id)
+            .join(Comment, Comment.item_id == Item.id)
+            .where(
+                Item.waiting_on_account_id.in_(list(climbing)),
+                Comment.assignee_id == Item.waiting_on_account_id,
+                Comment.resolved_at.is_(None),
+                Comment.created_at <= latest,
+            )
+            .distinct()
+        )
+    )
+
+    sent = 0
+    for aid, (account, minutes) in climbing.items():
+        if aid not in mentions and aid not in asked:
             continue
-        if minutes > (now - datetime.min.replace(tzinfo=UTC)).total_seconds() / 60:
-            continue
-        cutoff = now - timedelta(minutes=minutes)
-        gate = access.EventGate(account.id)
+        gate = access.EventGate(aid)
         gate.load(session)
-        with access.reading_as(session, account):
-            questions = {q["id"]: q for q in open_questions(session, account.id, now)}
-            entries = inbox.entries(session, account, limit=None, now=now, for_climb=True)
-            candidates = []
-            waiting = set()
-            for entry in entries:
-                reason, view = entry["reason"], entry["event"]
-                if reason not in CLIMB_REASONS or view["type"] == "inbox.escalated":
-                    continue
-                ev = session.get(Event, view["id"])
-                if reason == "waiting":
-                    if ev.item_id in waiting:
-                        continue
-                    waiting.add(ev.item_id)
-                    item = session.get(Item, ev.item_id) if ev.item_id else None
-                    if (
-                        ev.item_id not in questions
-                        or not item
-                        or item.waiting_on_account_id != account.id
-                    ):
-                        continue
-                    age = questions[ev.item_id]["age_minutes"]
-                    if age < minutes:
-                        continue
-                elif (
-                    entry["read"]
-                    or not pending(session, ev, account, reason)
-                    or (author := session.get(Account, ev.actor_id)) is None
-                    or author.kind != AccountKind.person
+        candidates: list[tuple[Event, str]] = []
+        with access.reading_as(session, gate.reader):
+            if aid in asked:
+                overdue = [
+                    q["id"]
+                    for q in open_questions(session, aid, now)
+                    if q["age_minutes"] >= minutes
+                ]
+                # A question climbs by its card's newest wait that is still in the inbox. That
+                # reason names the account itself, whatever it follows.
+                follows_nothing = inbox.Follows(frozenset(), frozenset())
+                newest: dict[str, Event] = {}
+                for ev in session.scalars(
+                    select(Event)
+                    .join(Item, Item.id == Event.item_id)
+                    .where(
+                        Event.item_id.in_(overdue),
+                        Item.waiting_on_account_id == aid,
+                        inbox.made_wait(aid),
+                        Event.at >= since,
+                        Event.actor_id != aid,
+                        ~exists().where(
+                            InboxState.account_id == aid, InboxState.cleared_through >= Event.id
+                        ),
+                        ~exists().where(
+                            InboxMark.account_id == aid,
+                            InboxMark.event_id == Event.id,
+                            InboxMark.cleared,
+                        ),
+                    )
+                    .order_by(Event.id.desc())
                 ):
-                    continue
-                if ev.at <= cutoff and gate.project(session, event_payload(ev)) is not None:
-                    candidates.append((ev, reason, int((now - ev.at).total_seconds() // 60)))
+                    if inbox.reason_for(ev, account, follows_nothing) == "waiting":
+                        newest.setdefault(ev.item_id, ev)
+                candidates += [
+                    (ev, "waiting")
+                    for ev in newest.values()
+                    if ev.at <= now - timedelta(minutes=minutes) and (aid, ev.id) not in climbed
+                ]
+            for event_id in mentions[aid]:
+                # Asked again: another account's climb may have been written since the read above.
+                ev = session.scalar(
+                    select(Event).where(Event.id == event_id, comments.not_about_deleted_comment())
+                )
+                if ev is not None and pending(session, ev, account, "mention"):
+                    candidates.append((ev, "mention"))
+        candidates = [
+            (ev, reason)
+            for ev, reason in sorted(candidates, key=lambda c: c[0].id, reverse=True)
+            if gate.project(session, event_payload(ev)) is not None
+        ]
         if not candidates:
             continue
         with apply_change(session, system_actor(session)) as cx:
             already = set(
                 session.scalars(
-                    select(func.json_extract(Event.after_json, "$.event_id")).where(
+                    select(source).where(
                         Event.type == "inbox.escalated", Event.subject_id == account.id
                     )
                 )
             )
-            for ev, reason, age in candidates:
+            for ev, reason in candidates:
                 with access.reading_as(session, account):
                     still_pending = ev.id not in already and pending(session, ev, account, reason)
                 if still_pending:
+                    age = int((now - ev.at).total_seconds() // 60)
                     cx.record(
                         "inbox.escalated",
                         subject_id=account.id,
