@@ -973,15 +973,13 @@ def take(
             if item.completed_at is None:  # a closed card taken for an Ask is not the poked run
                 last = session.scalar(
                     select(func.max(Event.id)).where(
-                        Event.type == "item.work_finished",
-                        Event.item_id == item.id,
-                        Event.actor_id == actor.account_id,
+                        _finished_by(actor.account_id), Event.item_id == item.id
                     )
                 )
                 for ev in session.scalars(
                     select(Event)
                     .where(
-                        Event.type == "item.run_requested",
+                        _no_index(Event.type) == "item.run_requested",
                         Event.item_id == item.id,
                         Event.id > (last or ""),
                     )
@@ -1581,20 +1579,22 @@ def finish(
     return item
 
 
-def unanswered_ask(session: Session, account_id: str, item_id: str) -> bool:
-    """Whether the account's newest finish on the item was an `ask` whose question was then
-    closed without an answer: resolved by hand, or deleted. The next run is told so."""
+def _newest_finish(session: Session, account_id: str, item_id: str) -> dict[str, Any]:
+    """What the account's newest finish on the item recorded, {} when none."""
     after = session.scalar(
         select(Event.after_json)
-        .where(
-            Event.item_id == item_id,
-            Event.type == "item.work_finished",
-            Event.actor_id == account_id,
-        )
+        .where(_finished_by(account_id), Event.item_id == item_id)
         .order_by(Event.id.desc())
         .limit(1)
     )
-    if not isinstance(after, dict) or after.get("outcome") != "ask":
+    return after if isinstance(after, dict) else {}
+
+
+def unanswered_ask(session: Session, account_id: str, item_id: str) -> bool:
+    """Whether the account's newest finish on the item was an `ask` whose question was then
+    closed without an answer: resolved by hand, or deleted. The next run is told so."""
+    after = _newest_finish(session, account_id, item_id)
+    if after.get("outcome") != "ask":
         return False
     ask = session.execute(
         select(Comment.id, Comment.resolved_at)
@@ -1622,17 +1622,8 @@ def unanswered_ask(session: Session, account_id: str, item_id: str) -> bool:
 def last_failure(session: Session, account_id: str, item_id: str) -> str | None:
     """The note of the account's newest finish on the item when that finish was `failed`
     (what broke, in the machine's words), else None. The brief quotes it to the retried run."""
-    after = session.scalar(
-        select(Event.after_json)
-        .where(
-            Event.item_id == item_id,
-            Event.type == "item.work_finished",
-            Event.actor_id == account_id,
-        )
-        .order_by(Event.id.desc())
-        .limit(1)
-    )
-    if not isinstance(after, dict) or after.get("outcome") != "failed":
+    after = _newest_finish(session, account_id, item_id)
+    if after.get("outcome") != "failed":
         return None
     return str(after.get("note") or "").strip() or None
 

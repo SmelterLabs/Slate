@@ -27,7 +27,7 @@ def _ask(client, h, item):
     assert r.status_code == 201, r.text
 
 
-def _finishes(db, agent, rows):
+def _finishes(db, agent, rows, type_="item.work_finished"):
     """Record `(item id, outcome, at)` finishes by the agent, ids in the order given."""
     with apply_change(db, Actor(agent["id"], Source.api)) as cx:
         db.execute(
@@ -39,7 +39,7 @@ def _finishes(db, agent, rows):
                     "subject_id": item_id,
                     "actor_id": agent["id"],
                     "source": Source.api,
-                    "type": "item.work_finished",
+                    "type": type_,
                     "after_json": {"outcome": outcome},
                     "at": at,
                 }
@@ -67,7 +67,7 @@ def _steps(db, fn):
 
 
 @pytest.mark.parametrize("index", [None, "events (item_id, type, id)"])
-@pytest.mark.parametrize("read", ["own", "pool", "asks", "plan"])
+@pytest.mark.parametrize("read", ["own", "pool", "asks", "plan", "brief"])
 def test_an_agents_history_does_not_slow_its_next_task(
     client, alex, todo, make_account, db, read, index
 ):
@@ -88,8 +88,13 @@ def test_an_agents_history_does_not_slow_its_next_task(
         "pool": lambda: ids(True),
         "asks": lambda: {c.item_id for c in work.pending_asks(db, agent["id"])},
         "plan": lambda: {n["item_id"] for a in agents.plan(db) for n in a["next"]},
+        "brief": lambda: (
+            work.last_failure(db, agent["id"], mine[0]["id"]),
+            work.unanswered_ask(db, agent["id"], mine[0]["id"]),
+        ),
     }[read]
-    expected = {asked["id"]} if read == "asks" else {asked["id"], *(c["id"] for c in mine)}
+    ready = {asked["id"], *(c["id"] for c in mine)}
+    expected = {"asks": {asked["id"]}, "brief": (None, False)}.get(read, ready)
     before, few = _steps(db, fn)
 
     # History outlives its card, so 2,000 finishes need no cards of their own.
@@ -107,6 +112,18 @@ def test_an_agents_history_does_not_slow_its_next_task(
             cx.record("test.seeded")
     after, many = _steps(db, fn)
     assert before == after == expected
+    assert many < few * 1.5, f"{few} -> {many}"
+
+
+def test_history_does_not_slow_taking_a_card(client, alex, todo, make_account, db):
+    agent, _ = make_account("my-agent")
+    now, actor = utcnow(), Actor(agent["id"], Source.api)
+    cards = [_item(client, alex, todo, f"Mine {n}", assignees=["my-agent"]) for n in range(3)]
+    work.take(db, actor, cards[0]["id"])  # the first take also fills caches
+    _, few = _steps(db, lambda: work.take(db, actor, cards[1]["id"]))
+    for type_ in ("item.work_finished", "item.run_requested"):
+        _finishes(db, agent, [(new_id(), "done", now) for _ in range(2000)], type_)
+    _, many = _steps(db, lambda: work.take(db, actor, cards[2]["id"]))
     assert many < few * 1.5, f"{few} -> {many}"
 
 
