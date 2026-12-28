@@ -222,17 +222,27 @@ def ask_view(ask: dict[str, Any], answered: bool | None = None) -> dict[str, Any
     return out
 
 
+def _events_about(
+    session: Session, ids: Sequence[str], types: Sequence[str], *columns: Any
+) -> list[tuple[Any, ...]]:
+    """`(subject id, *columns)` of the events of `types` about these rows, oldest first. The type
+    is checked here, not in the query: given a type and many ids, SQLite reads every event of
+    that type in the workspace instead of the few about these rows."""
+    rows = session.execute(
+        select(Event.type, Event.subject_id, *columns)
+        .where(Event.subject_id.in_(ids))
+        .order_by(Event.id)
+    )
+    return [tuple(found) for type_, *found in rows if type_ in types]
+
+
 def answered_of(session: Session, comments: Sequence[Comment]) -> dict[str, bool]:
     """`{comment id: was it answered}` for the resolved agent asks among `comments`: False
     when the ask was closed without an answer (resolved by hand: `reason` is not `answered`)."""
     ids = [c.id for c in comments if c.ask_json is not None and c.resolved_at is not None]
     if not ids:
         return {}
-    rows = session.execute(
-        select(Event.subject_id, Event.after_json)
-        .where(Event.type == "comment.resolved", Event.subject_id.in_(ids))
-        .order_by(Event.id)
-    )
+    rows = _events_about(session, ids, ("comment.resolved",), Event.after_json)
     return {
         subject: isinstance(after, dict) and after.get("reason") == "answered"
         for subject, after in rows
@@ -251,7 +261,6 @@ def authorizing(
         agent_id,
         {c.id: c.author_id for c in comments},
         types=("item.commented", "comment.edited"),
-        written_id=Event.subject_id,
     )
 
 
@@ -261,10 +270,11 @@ def typed_in_charge(
     written: Mapping[str, str],
     *,
     types: Sequence[str],
-    written_id: Any,
+    doc_id: str | None = None,
 ) -> frozenset[str]:
-    """The rule of `authorizing` for anything written (`{id: author id}`): a card comment, a page
-    comment or a chat message, whose events of `types` name it in `written_id`."""
+    """The rule of `authorizing` for anything written (`{id: author id}`): a card comment or a
+    chat message, which its events of `types` are about, or a comment on the page `doc_id`, whose
+    events are about the page and name the comment in what they recorded."""
     agent = session.get(Account, agent_id) if agent_id else None
     if agent is None or agent.kind != AccountKind.agent or not written:
         return frozenset()
@@ -286,10 +296,20 @@ def typed_in_charge(
     theirs = [i for i, author_id in written.items() if author_id in people]
     if not theirs:
         return frozenset()
+    if doc_id is None:
+        found = _events_about(session, theirs, types, Event.source)
+    else:
+        comment_id = func.coalesce(
+            func.json_extract(Event.after_json, "$.comment_id"),
+            func.json_extract(Event.after_json, "$.id"),
+        )
+        found = session.execute(
+            select(comment_id, Event.source).where(
+                Event.subject_id == doc_id, Event.type.in_(types), comment_id.in_(theirs)
+            )
+        )
     sources: dict[str, set[str]] = defaultdict(set)
-    for found_id, source in session.execute(
-        select(written_id, Event.source).where(Event.type.in_(types), written_id.in_(theirs))
-    ):
+    for found_id, source in found:
         sources[found_id].add(source)
     return frozenset(cid for cid, seen in sources.items() if seen == {Source.ui})
 
@@ -330,11 +350,7 @@ def seen_of(session: Session, comment_ids: Sequence[str]) -> dict[str, tuple[Any
     working (`comment.seen`, recorded by the run's heartbeat: service/work.py)."""
     if not comment_ids:
         return {}
-    rows = session.execute(
-        select(Event.subject_id, Event.at, Event.actor_id)
-        .where(Event.type == "comment.seen", Event.subject_id.in_(comment_ids))
-        .order_by(Event.id)
-    )
+    rows = _events_about(session, comment_ids, ("comment.seen",), Event.at, Event.actor_id)
     return {subject: (at, actor) for subject, at, actor in rows}
 
 
