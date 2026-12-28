@@ -158,7 +158,7 @@ def test_a_connection_gets_its_busy_wait_back(board):
     finally:
         for conn in held:
             conn.close()
-    assert waits == {slate_db.BUSY_TIMEOUT_MS}
+    assert waits == {5000}
 
 
 @pytest.mark.parametrize("busy", ["change", "database"])

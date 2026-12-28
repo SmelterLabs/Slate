@@ -167,7 +167,7 @@ class SharedConnection(SerialConnection):
 
 
 # How long a write waits inside SQLite for another connection's before "database is locked".
-BUSY_TIMEOUT_MS = 5000
+BUSY_WAIT = "PRAGMA busy_timeout=5000"  # milliseconds
 
 
 def _ulower(value: str | None) -> str | None:
@@ -181,7 +181,7 @@ def _configure_sqlite(dbapi_connection, _record) -> None:  # noqa: ANN001
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.execute("PRAGMA journal_mode=WAL")
     cursor.execute(f"PRAGMA synchronous={settings.sqlite_synchronous}")
-    cursor.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+    cursor.execute(BUSY_WAIT)
     cursor.close()
 
 
@@ -409,7 +409,7 @@ def begin_write_now(session: Session) -> bool:
     except OperationalError:
         return False
     finally:
-        conn.exec_driver_sql(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+        conn.exec_driver_sql(BUSY_WAIT)
     return True
 
 
