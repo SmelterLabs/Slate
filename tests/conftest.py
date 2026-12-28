@@ -28,6 +28,7 @@ from slate import dates, models  # noqa: E402, F401
 from slate.app import create_app  # noqa: E402
 from slate.db import Base, SessionLocal, engine  # noqa: E402
 from slate.service import item_cache, updates  # noqa: E402
+from slate.service.bus import bus  # noqa: E402
 
 item_cache.VERIFY = True  # every cached GET /items is checked against a fresh build
 
@@ -38,6 +39,7 @@ def fresh_schema():
     Base.metadata.create_all(engine)
     item_cache.cache.clear()
     updates.clear_cache()
+    bus.stopping = False  # a test that stopped a server does not stop the next one
     yield
     dates.reset_workspace_defaults()
     # lists.default_status_id <-> statuses.list_id is circular, so drop with FKs off.
