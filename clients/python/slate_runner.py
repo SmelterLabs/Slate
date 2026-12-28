@@ -245,6 +245,8 @@ RETRY_FIRST = 5.0
 RETRY_MAX = 300.0
 # How often the live loop asks the server whether a lost or undelivered attempt is settled.
 SETTLE_EVERY = 60.0
+# How old the drain receipt may grow while admission is open; once closed it is written every pass.
+RECEIPT_EVERY = 30.0
 # A card cut off this many times without one finished run waits for a person: its own work may be
 # what keeps ending the run.
 CUT_OFF_MAX = 3
@@ -748,6 +750,7 @@ class Runner:
         self._retry: dict[str, tuple[float, float]] = {}
         self.drain_path = self.state_path.with_suffix(".drain") if self.state_path else None
         self.status_path = self.state_path.with_suffix(".status.json") if self.state_path else None
+        self._receipt_due = 0.0  # when the receipt is next written (monotonic)
         self._admission_closed = False
         self._no_activity = False  # set once a server answers that it has no live activity
         self._no_approval = False  # set once a server answers that it has no live approval endpoint
@@ -850,14 +853,17 @@ class Runner:
                 "admission_closed": closed,
                 "drained": closed and not (self._claimed or self.running or self._runs or unknown),
             }
-            if self.status_path:
+            # Open admission always reads the same, so only its time needs refreshing.
+            now = time.monotonic()
+            if self.status_path and (closed or now >= self._receipt_due):
                 self.status_path.parent.mkdir(parents=True, exist_ok=True)
                 tmp = self.status_path.with_suffix(".tmp")
                 tmp.write_text(json.dumps({**result, "pid": os.getpid(), "at": time.time()}))
                 try:
                     swap(tmp, self.status_path)
+                    self._receipt_due = now + RECEIPT_EVERY
                 except PermissionError:
-                    # Something is still reading the receipt. It is rewritten every second,
+                    # Something is still reading the receipt. It stays due for the next pass,
                     # and this thread also resends results: it must not die for a receipt.
                     self.log("drain receipt is held open by a reader; written on the next pass")
             return result
