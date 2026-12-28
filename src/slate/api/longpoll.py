@@ -10,6 +10,9 @@ because the subscription (or the published count) is taken before the first atte
 
 Each waiter looks again at every event anywhere in Slate, so an account holds a bounded number
 of waits (`waits`), and their later looks run beside the threads ordinary requests need.
+
+When the server stops (`bus.stop`), every wait ends at once as if its time had run out, so the
+caller gets the usual "nothing yet" and asks again.
 """
 
 from __future__ import annotations
@@ -36,9 +39,10 @@ _LOOKERS = anyio.CapacityLimiter(8)
 
 
 def _again[T](attempt: Callable[[], T | None], session: Session) -> T | None:
-    """A later look, by a caller whose token or share may have been taken away meanwhile."""
+    """A later look, by a caller whose token or share may have been taken away meanwhile. A
+    server that is stopping hands out nothing more: the taker could not report back."""
     access.refresh(session)
-    return attempt()
+    return None if bus.stopping else attempt()
 
 
 def _waiting(session: Session) -> contextlib.AbstractContextManager[None]:
@@ -62,7 +66,7 @@ async def wait_async[T](attempt: Callable[[], T | None], wait: float, session: S
         if out is not None or wait <= 0:
             return out
         with _waiting(session):
-            while (left := deadline - loop.time()) > 0:
+            while not bus.stopping and (left := deadline - loop.time()) > 0:
                 await run_in_threadpool(session.rollback)
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(sub.__anext__(), left)
@@ -82,7 +86,7 @@ def wait_sync[T](attempt: Callable[[], T | None], wait: float, session: Session)
     if out is not None or wait <= 0:
         return out
     with _waiting(session):
-        while (left := deadline - time.monotonic()) > 0:
+        while not bus.stopping and (left := deadline - time.monotonic()) > 0:
             session.rollback()
             bus.wait_sync(seq, left)
             seq = bus.seq
