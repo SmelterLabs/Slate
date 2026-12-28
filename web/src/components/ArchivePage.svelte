@@ -2,14 +2,17 @@
   // The Archive page (`#/archive`): finished tasks, archived tasks, archived lists and sections,
   // and the trash (restore, delete for good, empty). The header exports everything as JSON or
   // CSV, and admins can download a backup of the whole database. Item tabs ask the server
-  // (closed / archived / trashed filters, newest first) and reload when an item event arrives.
+  // (closed / archived / trashed filters, newest first; only the fields a row shows) and reload when
+  // an event changes what they list. A long tab draws its first rows and Show more adds the rest;
+  // the filter searches them all.
   import { onDestroy } from 'svelte';
   import { get, post } from '../lib/api';
   import { download, exportPath, purgeLabel } from '../lib/archive';
   import { ago } from '../lib/format';
   import { taskOf, withTaskHash } from '../lib/route';
+  import { MORE, RowGroups } from '../lib/rowgroups.svelte';
   import { board } from '../lib/store.svelte';
-  import type { Item } from '../lib/types';
+  import type { Item, SlateEvent } from '../lib/types';
   import EmptyState from './EmptyState.svelte';
   import Icon from './Icon.svelte';
   import { LEAVES } from '../lib/words';
@@ -26,13 +29,18 @@
     archived: '/items?archived=true&order=archived',
     trash: '/items?trashed=true&order=trashed',
   };
+  /** What a row shows. */
+  const FIELDS = ['title', 'list_id', 'parent_id', 'status', 'completed_at', 'archived_at', 'trashed_at', 'purge_at'] as const;
+  type Row = Pick<Item, 'id' | (typeof FIELDS)[number]>;
 
   function tabOfHash(): Tab {
     const t = new URLSearchParams(location.hash.split('?')[1] ?? '').get('tab') as Tab | null;
     return t && TABS.some((x) => x.key === t) ? t : 'done';
   }
   let tab = $state<Tab>(tabOfHash());
-  let rows = $state<Item[] | null>(null);
+  let rows = $state.raw<Row[] | null>(null);
+  const titles = $derived(new Map(rows?.map((r) => [r.id, r.title])));
+  const drawn = new RowGroups(); // how many rows each tab draws
   let q = $state('');
   let confirm = $state<string | null>(null); // item id, or 'empty'
   let busy = $state(false);
@@ -45,7 +53,7 @@
       return;
     }
     try {
-      const got = await get<Item[]>(QUERY[which]);
+      const got = await get<Row[]>(`${QUERY[which]}&fields=${FIELDS.join()}`);
       if (which === tab) rows = got;
     } catch (e) {
       board.fail(e);
@@ -58,11 +66,17 @@
     void load(tab);
   });
 
+  /** Whether an event can add, remove, reorder or reword a row of the open tab. */
+  function changesRows(ev: SlateEvent): boolean {
+    if (tab === 'lists') return ev.type.startsWith('list.') || ev.type.startsWith('section.');
+    if (ev.type === 'item.updated') return (FIELDS as readonly (string | null)[]).includes(ev.field);
+    if (ev.type === 'item.created' || ev.type === 'item.status_changed') return tab === 'done';
+    return /^item\.(archived|unarchived|moved|trashed|restored|purged|deleted)$/.test(ev.type);
+  }
+
   let timer: ReturnType<typeof setTimeout> | undefined;
   const off = board.onEvent((ev) => {
-    const hit =
-      tab === 'lists' ? ev.type.startsWith('list.') || ev.type.startsWith('section.') : ev.type.startsWith('item.');
-    if (!hit) return;
+    if (!changesRows(ev)) return;
     clearTimeout(timer);
     timer = setTimeout(() => void load(tab), 250);
   });
@@ -82,10 +96,10 @@
     const all = rows ?? [];
     return needle ? all.filter((i) => i.title.toLowerCase().includes(needle)) : all;
   });
-  const listName = (i: Item) => board.lists[i.list_id]?.name ?? '';
-  const parentTitle = (i: Item) => (i.parent_id ? (rows?.find((r) => r.id === i.parent_id)?.title ?? null) : null);
+  const limit = $derived(drawn.limit(tab));
+  const listName = (i: Row) => board.lists[i.list_id]?.name ?? '';
 
-  function when(i: Item): string {
+  function when(i: Row): string {
     if (tab === 'done' && i.completed_at) return `Completed ${ago(i.completed_at, board.now)}`;
     if (tab === 'archived' && i.archived_at) return `Put away ${ago(i.archived_at, board.now)}`;
     if (tab === 'trash' && i.trashed_at) return `Trashed ${ago(i.trashed_at, board.now)}`;
@@ -109,15 +123,15 @@
     }
   }
 
-  const restore = (i: Item) =>
+  const restore = (i: Row) =>
     act(i.id, async () => {
       if (!(await board.restore(i.id))) throw new Error('Not restored');
       board.flash(`Restored “${i.title}”`);
     });
-  const unarchive = (i: Item) => act(i.id, () => board.unarchive(i.id));
-  const archive = (i: Item) => act(i.id, () => post(`/items/${i.id}/archive`));
-  const toTrash = (i: Item) => act(i.id, () => board.trash(i.id));
-  const purge = (i: Item) =>
+  const unarchive = (i: Row) => act(i.id, () => board.unarchive(i.id));
+  const archive = (i: Row) => act(i.id, () => post(`/items/${i.id}/archive`));
+  const toTrash = (i: Row) => act(i.id, () => board.trash(i.id));
+  const purge = (i: Row) =>
     act(i.id, async () => {
       await post(`/items/${i.id}/purge`);
       board.flash(`Deleted “${i.title}” for good`);
@@ -247,12 +261,13 @@
       />
     {:else}
       <div class="inbox-list arch-list" role="list" aria-label={TABS.find((t) => t.key === tab)?.label}>
-        {#each shown as i (i.id)}
+        {#each shown.slice(0, limit) as i (i.id)}
+          {@const parent = i.parent_id && titles.get(i.parent_id)}
           <div class="arch-row" role="listitem" data-item={i.id}>
             <Icon name={tab === 'trash' ? 'trash' : tab === 'done' ? (i.status?.kind === 'cancelled' ? 'x' : 'check') : 'archive'} size={15} />
             <button class="arch-title" onclick={() => board.open(i.id)}>
               <span class="t" class:struck={tab === 'done'}>{i.title}</span>
-              {#if parentTitle(i)}<span class="muted small">in {parentTitle(i)}</span>{/if}
+              {#if parent}<span class="muted small">in {parent}</span>{/if}
               {#if listName(i)}<span class="arch-where">{listName(i)}</span>{/if}
             </button>
             <span class="arch-when muted small" title={tab === 'trash' ? purgeLabel(i.purge_at, board.now) : ''}>
@@ -270,7 +285,7 @@
                 <button class="danger-btn small" disabled={busy} onclick={() => purge(i)}>Delete for good?</button>
                 <button class="link small" onclick={() => (confirm = null)}>Cancel</button>
               {:else}
-                <button class="secondary small" disabled={busy || !!(i.parent_id && rows?.some((r) => r.id === i.parent_id))} onclick={() => restore(i)}
+                <button class="secondary small" disabled={busy || !!(i.parent_id && titles.has(i.parent_id))} onclick={() => restore(i)}
                   ><Icon name="restore" size={13} /> Restore</button
                 >
                 <button class="link small danger" disabled={busy} onclick={() => (confirm = i.id)}>Delete forever</button>
@@ -279,6 +294,11 @@
           </div>
         {/each}
       </div>
+      {#if shown.length > limit}
+        <button class="link small more" onclick={() => drawn.more(tab)}
+          >Show {Math.min(MORE, shown.length - limit)} more of {shown.length - limit}</button
+        >
+      {/if}
     {/if}
   {/if}
 </section>
