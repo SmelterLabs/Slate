@@ -112,6 +112,7 @@ async function fetchStub(url: string, init: RequestInit = {}): Promise<Response>
   requests.push({ method, path, body });
   const route = routes.get(`${method} ${path}`) ?? routes.get(path);
   const answer = await (route?.(body) ?? []);
+  if (answer instanceof Response) return answer; // a body that arrives in pieces
   const status = isHeaderAnswer(answer) ? (answer.status ?? 200) : failed(answer) ? answer.status : 200;
   const data = isHeaderAnswer(answer) ? answer.body : failed(answer) ? answer.body : answer;
   const rawHeaders = isHeaderAnswer(answer) ? answer.headers : failed(answer) ? (answer.headers ?? {}) : {};
