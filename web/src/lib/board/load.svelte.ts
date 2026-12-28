@@ -86,13 +86,14 @@ export class BoardLoad extends BoardViews {
       }
       return sections;
     });
+    // Slow to answer, and nothing on a card waits for it (docs/board.md "Before the agents list").
+    const roster = agents.refreshRoster((what, e) => this.loadFailed(what, e));
     const [sections, lists, items, views, favorites] = await Promise.all([
       sectionsPromise,
       get<List[]>('/lists'),
       get<Item[]>('/items'),
       get<SavedView[]>('/views'),
       get<Favorite[]>('/favorites'),
-      agents.refreshRoster((what, e) => this.loadFailed(what, e)),
     ]);
     if (gen !== this.#loadGen) return; // a newer load is answering instead
     this.views = Object.fromEntries(views.map((v) => [v.id, v]));
@@ -148,16 +149,18 @@ export class BoardLoad extends BoardViews {
     void this.loadCommentDots(); // the dot in a card's corner
     void this.loadRules(); // repeat labels on cards
     this.seedAccounts();
+    void roster.then(() => {
+      if (gen === this.#loadGen) this.seedAccounts();
+    });
   }
 
-  /** Seed `this.accounts` synchronously from already-loaded board data before `ready` turns true. */
+  /** Name everyone the loaded data names: before `ready` turns true, and again with the roster. */
   protected seedAccounts() {
     const known: Record<string, Account> = {};
     if (this.me) known[this.me.account.id] = this.me.account;
     for (const a of this.#adminAccounts) known[a.id] = a;
-    // The scoped roster is already loaded with the board. Guests cannot call /accounts;
-    // shared agents still need names/handles for @picking and the chat turn indicator even
-    // in a brand-new project with no assigned tasks or previous messages.
+    // Guests cannot call /accounts; shared agents still need names/handles for @picking and the
+    // chat turn indicator even in a brand-new project with no assigned tasks or previous messages.
     for (const { account } of agents.roster) known[account.id] ??= account;
     for (const participants of this.#projectParticipants.values()) {
       for (const a of participants) {
@@ -169,7 +172,7 @@ export class BoardLoad extends BoardViews {
         known[a.id] = known[a.id] ? { ...known[a.id], ...(a.role ? { role: a.role } : {}) } : { ...a };
       }
     }
-    for (const i of Object.values(this.items)) for (const a of i.assignees) known[a.id] ??= a;
+    for (const i of this.plainItems) for (const a of i.assignees) known[a.id] ??= a;
     this.accounts = known;
   }
 

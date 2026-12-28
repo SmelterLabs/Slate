@@ -49,6 +49,33 @@ it('a failed roster refresh is reported once with what failed; a stale one is no
   expect(report).toHaveBeenCalledTimes(1);
 });
 
+it('the first roster is pending until one answers or the newest one fails, whichever door asked', async () => {
+  const entry = { account: { id: 'A', handle: 'my-agent', display_name: 'My Agent', kind: 'agent' } } as AgentEntry;
+  const asked: { ok: (r: AgentEntry[]) => void; no: (e: Error) => void }[] = [];
+  vi.mocked(get).mockImplementation((path) =>
+    path.startsWith('/events') ? Promise.resolve({ events: [] }) : new Promise((ok, no) => asked.push({ ok, no })),
+  );
+  // The board asks, the Agents page overtakes it, and both fail.
+  const reads = [agents.refreshRoster(vi.fn()), agents.load()];
+  asked[0].no(new Error('down'));
+  await reads[0];
+  expect(agents.rosterPending).toBe(true);
+  asked[1].no(new Error('down'));
+  await reads[1];
+  expect(agents.rosterPending).toBe(false);
+
+  // An answer overtaken by a later request counts, until the later one lands.
+  agents.resetRoster();
+  expect(agents.rosterPending).toBe(true);
+  const [first, second] = [agents.refreshRoster(vi.fn()), agents.refreshRoster(vi.fn())];
+  asked[2].ok([entry]);
+  await first;
+  expect([agents.rosterPending, agents.roster.length]).toEqual([false, 1]);
+  asked[3].ok([]);
+  await second;
+  expect(agents.roster).toEqual([]);
+});
+
 const AT = '2026-10-23T22:00:00.000000Z';
 
 describe('toFeed', () => {
