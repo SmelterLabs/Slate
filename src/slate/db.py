@@ -37,6 +37,7 @@ from sqlalchemy import (
     select,
     text,
 )
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -165,6 +166,10 @@ class SharedConnection(SerialConnection):
             super().close()
 
 
+# How long a write waits inside SQLite for another connection's before "database is locked".
+BUSY_TIMEOUT_MS = 5000
+
+
 def _ulower(value: str | None) -> str | None:
     return value.lower() if isinstance(value, str) else value
 
@@ -176,7 +181,7 @@ def _configure_sqlite(dbapi_connection, _record) -> None:  # noqa: ANN001
     cursor.execute("PRAGMA foreign_keys=ON")
     cursor.execute("PRAGMA journal_mode=WAL")
     cursor.execute(f"PRAGMA synchronous={settings.sqlite_synchronous}")
-    cursor.execute("PRAGMA busy_timeout=5000")
+    cursor.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
     cursor.close()
 
 
@@ -392,6 +397,20 @@ def text_matches_all(text_value: str | None, q: str) -> bool:
     if not terms:
         return False
     return all(term.lower() in hay for term in terms)
+
+
+def begin_write_now(session: Session) -> bool:
+    """Open a write transaction on `session` if SQLite's one writer is free this instant; False,
+    with the session as it was, if anything else is writing. For a write that may be put off."""
+    conn = session.connection()
+    conn.exec_driver_sql("PRAGMA busy_timeout=0")
+    try:
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+    except OperationalError:
+        return False
+    finally:
+        conn.exec_driver_sql(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
+    return True
 
 
 @event.listens_for(Session, "before_flush")

@@ -45,10 +45,11 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import event, func, inspect
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import ORMExecuteState, Session, object_session
 
 from slate.connection_models import AgentConnection
-from slate.db import SNAPSHOT_STATE_KEY
+from slate.db import SNAPSHOT_STATE_KEY, begin_write_now
 from slate.ids import new_id
 from slate.models import (
     ISO_FORMAT,
@@ -472,6 +473,35 @@ def _committed(session: Session) -> None:
 def in_change(session: Session) -> bool:
     """Is an apply_change() block open on `session`? (Bookkeeping then rides on its commit.)"""
     return session.info.get(_SCOPE_KEY) is not None
+
+
+# Credentials used since their row was last written: (model, id) -> when.
+_unstamped: dict[tuple[type, str], datetime] = {}
+
+
+def stamp_used(session: Session, credential: Token | CalendarFeed, at: datetime) -> None:
+    """Write `last_used_at` (bookkeeping: no event) without ever making the caller wait or fail.
+
+    Every read passes here once a minute, so while a change or anything else is writing, the use
+    is only remembered. The next stamp, whoever's it is, writes all that were remembered: a
+    person opening a page that shows them stamps their own token on the way in.
+    """
+    _unstamped[type(credential), credential.id] = at
+    if not write_lock.acquire(blocking=False):
+        return
+    try:
+        if not begin_write_now(session):
+            return
+        while _unstamped:
+            (model, row_id), used_at = _unstamped.popitem()
+            row = session.get(model, row_id)
+            if row is not None:
+                row.last_used_at = used_at
+        session.commit()
+    except OperationalError:  # a full disk stops changes; it must not stop reads too
+        session.rollback()
+    finally:
+        write_lock.release()
 
 
 def write_lock_stats() -> dict[str, float | int]:

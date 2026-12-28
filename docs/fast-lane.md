@@ -50,7 +50,8 @@ README). The internals:
 - **Fewer thread hops:** `db.get_session` and `auth.require()` are `async` (a sync dependency costs
   a worker-thread round trip each, ~0.3 ms). Token lookup is two primary-key reads on the loop;
   `accounts.authenticate(..., touch=False)` + `needs_touch()`/`touch_token()` keep the once-a-minute
-  `last_used_at` write in the threadpool so a busy writer never blocks the loop. Many routes are synchronous; async routes offload blocking work. `GET /me` went from ~4.2 to ~2.3 ms.
+  `last_used_at` write in the threadpool, off the loop; it never waits for a busy writer
+  (`core.stamp_used`, [`core.md`](core.md)). Many routes are synchronous; async routes offload blocking work. `GET /me` went from ~4.2 to ~2.3 ms.
 - **Measured hot spots fixed:** `UTCDateTime` parses with `datetime.fromisoformat` (strptime was
   ~40% of a 2,000-item list read); `links.links_of` builds its `aliased()` constructs once at import
   and skips the blocker query when no item has blockers (aliasing copied every column, ~2 ms per
