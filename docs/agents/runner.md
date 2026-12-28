@@ -544,7 +544,9 @@ sends an idempotent `claim_id`, so a retry after a transport timeout replays the
 For a noninterrupting upgrade, create each runner state path with suffix `.drain`, then wait
 for its `.status.json` with matching current pid, fresh timestamp, admission_closed=true and
 drained=true. Admission stays closed. Pending/unknown results or unstarted persisted claims
-prevent a drained receipt. Stop only after all runners are proven drained, install matching
+prevent a drained receipt. Once `.drain` is seen, normally within a second or two, the file is
+rewritten every second; until then it is refreshed about every 30 seconds, so without a drain a
+timestamp that old can still be a live runner. Stop only after all runners are proven drained, install matching
 files/server, and remove the drain files before starting fresh processes. Timeout means wait
 or abort, not kill active work.
 
