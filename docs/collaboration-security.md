@@ -85,7 +85,7 @@ refuses the ops that read one.
 - **Attachments inside the share work for guests** (`access.check_object`): the blob row has
   no `item_id`, so it is checked through its attachment's task instead of hitting the guest
   catch-all; outside the share an upload is still refused (`tests/test_guest_scope.py`).
-- **Chat files follow their message** (`chat_files.read_bytes`): a file is read through the
+- **Chat files follow their message** (`chat_files.get_file`): a file is read through the
   caller's read filter on its message, so a guest reads the files of the messages it can read
   and no others (a members-only message's file is a 404), and an unsent upload is its
   uploader's alone (`tests/test_chat_files.py`).
