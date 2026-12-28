@@ -1,5 +1,6 @@
 // The groups of the List and Table layouts: which are folded (Later is, until opened) and how many
-// rows each one renders. Kept while the layout is on screen, never saved.
+// rows each one renders (each tab of the Archive page too). Kept while the page is on screen, never
+// saved.
 
 const PAGE = 100;
 /** How many more rows "Show more" renders. */

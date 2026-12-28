@@ -503,7 +503,7 @@ More detail: [shared-project collaboration](docs/shared-project-collaboration.md
 
 ## Archive, trash and export
 
-**Archive** under **More** is where work goes when it leaves the board: **Done** (finished and cancelled tasks, newest first), **Put away** (**Bring back** returns one), **Lists and sections** you archived (**Restore**), and the **Trash**.
+**Archive** under **More** is where work goes when it leaves the board: **Done** (finished and cancelled tasks, newest first), **Put away** (**Bring back** returns one), **Lists and sections** you archived (**Restore**), and the **Trash**. A long tab shows its first 100 tasks and **Show more**; **Filter by title** searches them all.
 
 **Move to trash** is in a task's ⋯, a card's ⋯ and search. The task and its subtasks leave every board at once; **Undo** in the toast brings it back. In the trash, **Restore** puts it back where it was (restore the parent first if it’s also in the trash), and **Delete forever** removes it after you confirm. By default the server clears trashed items after 30 days (an administrator can change or disable that interval); each row says how long it has left. Admins can **Empty trash**. A trashed task can still be opened, with a red banner and Restore. Its history stays even after it is deleted.
 
