@@ -244,13 +244,11 @@
   }
 
   // A comment names the files sent with it (`📎 <filename>` lines, written by the comment box):
-  // those lines are shown as the pictures themselves, under the rest of the text.
+  // those lines are shown as the pictures themselves (Attachments loads them), under the rest of
+  // the text.
   function parts(c: Comment) {
     return commentFiles(c.body_md, item.attachments ?? []);
   }
-  $effect(() => {
-    for (const a of item.attachments ?? []) void task.thumb(a);
-  });
 
   function body(c: Comment): string {
     return highlightMentions(
@@ -446,9 +444,9 @@
                 <ul class="chat-files" aria-label="Files">
                   {#each sent.files as a (a.id)}
                     <li>
-                      {#if task.thumbs[a.id]}
+                      {#if task.pictures.urls[a.id]}
                         <button class="chat-file-image" title="Open {a.filename}" aria-label="Open {a.filename}" onclick={() => task.open(a)}>
-                          <img src={task.thumbs[a.id]} alt={a.filename} loading="lazy" />
+                          <img src={task.pictures.urls[a.id]} alt={a.filename} loading="lazy" />
                         </button>
                       {:else}
                         <button class="chat-file" title="Open {a.filename}" aria-label="Open {a.filename}" onclick={() => task.open(a)}>
