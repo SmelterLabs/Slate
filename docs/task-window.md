@@ -474,7 +474,9 @@ names it, `#Todo`), `section` (section name when in one), `at`, `list_id` on tas
   `AFTER INSERT/UPDATE/DELETE` triggers (`models.FTS_INDEXES`), with zero external services.
   `alembic/env.py` runs `models.ensure_fts_sync` after online migrations so any future SQLite
   `render_as_batch` table rebuild restores dropped triggers and rebuilds the FTS index when
-  `rowid`s shift. Tasks match exact card IDs (with or without `#`, including closed and archived
+  `rowid`s shift. Every start checks the triggers, that each index holds exactly its table's
+  rowids, and that it is sound; after a migration it also compares the text (FTS5
+  `integrity-check` with `rank` 1). Tasks match exact card IDs (with or without `#`, including closed and archived
   cards), titles, descriptions and comments (hiding workspace-agent comments from guests); docs
   match exact doc IDs, titles, page text and extracted file text (`docs.list_docs(q=)` +
   `summaries`); chat matches `messages.body_md` (deleted messages skipped). All three go through
