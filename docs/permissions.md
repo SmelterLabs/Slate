@@ -43,6 +43,10 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
 - **Criteria are lambdas** (`lambda c: c.list_id.in_(lists)`): plain expressions do not follow
   aliases (`statuses AS item_status` breaks them), and lambdas bind the closure values as
   parameters so the compiled-statement cache stays shared (a test runs two guests back to back).
+- **A row that belongs to a task is checked by one lookup** of that task (`access._item_seen`, a
+  correlated `EXISTS` on its primary key), and a link by one for each end: both must be visible.
+  `IN (SELECT every visible task)` there makes a card's read cost the whole board, and two of them
+  on a link make SQLite try every pair of visible tasks.
 - **Token scopes never outrank the role.** `accounts._lookup` drops `admin` from a non-admin's token
   (it becomes write) and from any limited token; `create_token` does the same at mint time. `GET
   /me` returns `access` (all, level, manage, limited, general, sections, lists); the board reads it

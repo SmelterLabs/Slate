@@ -39,7 +39,9 @@ def list_tags(session: Session) -> list[Tag]:
     q = select(Tag).order_by(Tag.name)
     caller = access.current(session)
     if caller is not None and caller.lists is not None:
-        reach = set(session.scalars(select(ItemTag.tag_id).distinct()))
+        # Joined to the task, so a caller who sees few tasks reads their tags, not every tag row.
+        on_items = select(ItemTag.tag_id).join(Item, Item.id == ItemTag.item_id).distinct()
+        reach = set(session.scalars(on_items))
         reach |= set(session.scalars(select(DocTag.tag_id).distinct()))
         with access.unrestricted(session):
             reach |= set(
