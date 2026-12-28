@@ -95,6 +95,7 @@ class EventBus:
         # The newest event id published per type family (`share`, `item`, ...): lets a reader
         # tell cheaply whether anything of a family happened since it last looked.
         self.last_id_by_family: dict[str, str] = {}
+        self.stopping = False  # the server is ending: nothing may wait for news any more
 
     @property
     def subscriber_count(self) -> int:
@@ -143,6 +144,12 @@ class EventBus:
         with self._published:
             self._seq += 1
             self._published.notify_all()
+
+    def stop(self) -> None:
+        """The server is ending: wake every waiter, and let none wait again."""
+        if not self.stopping:
+            self.stopping = True
+            self.wake()
 
     def wait_sync(self, seq: int, timeout: float) -> bool:
         """Block this (worker) thread until something is published after `seq`, at most
