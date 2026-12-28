@@ -3,13 +3,16 @@ may have changed, and one token cannot hold an unbounded number of streams."""
 
 from __future__ import annotations
 
-from sqlalchemy import select
+import pytest
+from sqlalchemy import event, select
 
+from conftest import raw_write
 from slate import db as slate_db
 from slate.api import events as events_api
-from slate.models import Token
+from slate.models import Event, Source, Token
 from slate.service import access
 from slate.service.bus import bus
+from slate.service.core import Actor, apply_change
 
 API = "/api/v1"
 
@@ -25,6 +28,30 @@ def _gate(client, headers):
         gate.load(s)
     events_api._fresh(gate, mark)
     return gate, token_id
+
+
+def _burst(gate, size):
+    """Record `size` events in one change; the cursor before them and their ids."""
+    with slate_db.SessionLocal() as s:
+        since = s.scalar(select(Event.id).order_by(Event.id.desc()).limit(1))
+        with apply_change(s, Actor(account_id=gate.account_id, source=Source.api)) as cx:
+            for n in range(size):
+                cx.record("item.updated", after={"n": n})
+        return since, list(s.scalars(select(Event.id).where(Event.id > since).order_by(Event.id)))
+
+
+def _statements(run):
+    """`run()` and the `(statement, parameters)` it sent."""
+    ran = []
+
+    def on_exec(_conn, _cursor, statement, params, *_):
+        ran.append((statement, params))
+
+    event.listen(slate_db.engine, "before_cursor_execute", on_exec)
+    try:
+        return run(), ran
+    finally:
+        event.remove(slate_db.engine, "before_cursor_execute", on_exec)
 
 
 def _payload(kind="item.updated"):
@@ -67,3 +94,77 @@ def test_one_account_holds_a_bounded_number_of_streams(client, alex, monkeypatch
         for path in ("events", "checkin"):  # one count for both doors
             r = client.get(f"{API}/{path}/stream", headers=alex)
             assert r.status_code == 429 and "streams" in r.json()["detail"]
+
+
+def test_a_heartbeat_seeks_both_ends_of_the_log_and_never_scans_it(client, alex):
+    """Every open stream runs `_db_state` every 15 s, so its cost must not grow with the log."""
+    gate, _ = _gate(client, alex)
+    _burst(gate, 20)
+    with slate_db.SessionLocal() as s:
+        ids = list(s.scalars(select(Event.id).order_by(Event.id)))
+    state, ran = _statements(lambda: events_api._db_state(ids[3], gate))
+    assert state == (ids[-1], ids[0], True, False)
+
+    with slate_db.engine.connect() as conn:
+        plan = [
+            row[3]
+            for statement, params in ran
+            for row in conn.exec_driver_sql(f"EXPLAIN QUERY PLAN {statement}", params)
+        ]
+    on_log = [step for step in plan if " events" in step]
+    assert len(on_log) == 3  # the oldest id, the newest id, the cursor
+    assert all(step.startswith("SEARCH events") for step in on_log), on_log
+
+
+def test_an_empty_log_has_no_newest_id_and_no_generation(db):
+    assert events_api._db_state() == ("", "", True, False)
+    assert events_api._db_state("0") == ("", "", True, False)
+    assert events_api._db_state("missing") == ("", "", False, False)
+
+
+def test_a_burst_checks_the_credentials_once_not_once_per_event(client, make_account):
+    _, member = make_account("member", ("read",), kind="person")
+    gate, _ = _gate(client, member)
+    counts = []
+    for size in (5, 60):
+        since, ids = _burst(gate, size)
+        (out, cursor, more, cut_off), ran = _statements(
+            lambda since=since: events_api._read_live_batch(since, gate)
+        )
+        assert [p["id"] for p in out] == ids
+        assert (cursor, more, cut_off) == (ids[-1], False, False)
+        counts.append(len(ran))
+    assert counts[0] == counts[1]
+
+
+@pytest.mark.parametrize(
+    "lapse",
+    [
+        "UPDATE tokens SET revoked_at = '2020-01-01T00:00:00Z' WHERE id = :token",
+        "UPDATE tokens SET expires_at = '2020-01-01T00:00:00Z' WHERE id = :token",
+        "UPDATE accounts SET disabled_at = '2020-01-01T00:00:00Z' WHERE id = :account",
+    ],
+)
+@pytest.mark.parametrize("reload", [False, True])
+@pytest.mark.parametrize("at", [1, 5])
+def test_a_lapse_while_a_burst_is_read_sends_none_of_it(
+    client, make_account, monkeypatch, lapse, at, reload
+):
+    """Written behind the service layer, so no event says so: only the check itself can tell."""
+    _, member = make_account("member", ("read",), kind="person")
+    gate, token_id = _gate(client, member)
+    since, ids = _burst(gate, 5)
+    if reload:  # the burst recomputes access first, which reads the same two rows
+        del events_api._gate_loaded[gate]
+    real, seen = gate.project, []
+
+    def project(session, payload):
+        seen.append(payload["id"])
+        if len(seen) == at:
+            params = {"token": token_id, "account": gate.account_id}
+            raw_write(lapse, {k: v for k, v in params.items() if f":{k}" in lapse})
+        return real(session, payload)
+
+    monkeypatch.setattr(gate, "project", project)
+    assert events_api._read_live_batch(since, gate) == ([], ids[-1], False, True)
+    assert gate.denied and len(seen) >= at
