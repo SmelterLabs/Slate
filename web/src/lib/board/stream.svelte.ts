@@ -24,7 +24,7 @@ import { DEFAULT_LEAD_DAYS, laterTimeCame } from '../format';
 import { withStorage } from '../storage';
 import { TOKEN_KEY } from './state.svelte';
 import { BoardLoad } from './load.svelte';
-import { EVENT_TYPES, STREAM_READY_TIMEOUT_MS, STREAM_STALL_MS } from './events';
+import { EVENT_TYPES, LOAD_STALL_MS, STREAM_READY_TIMEOUT_MS, STREAM_STALL_MS } from './events';
 
 export { STREAM_READY_TIMEOUT_MS, STREAM_STALL_MS };
 
@@ -56,7 +56,11 @@ export class BoardStream extends BoardLoad {
 
   constructor() {
     super();
-    configure({ token: () => this.token, onUnauthorized: () => this.signOut() });
+    configure({
+      token: () => this.token,
+      onUnauthorized: () => this.signOut(),
+      onArrival: (path) => this.#arrived(path),
+    });
     // A phone dropping Wi-Fi often leaves the socket looking open; trust the browser instead.
     window.addEventListener('offline', () => {
       this.online = false;
@@ -138,6 +142,7 @@ export class BoardStream extends BoardLoad {
     this.me = null;
     this.authenticated = false;
     this.ready = false;
+    this.#endWait();
     this.dbGeneration = '';
     this.#stop();
     this.forget();
@@ -152,12 +157,36 @@ export class BoardStream extends BoardLoad {
   // so a start overtaken by a newer one, or by signOut, gives up at its next await.
   #startGen = 0;
 
+  #stallTimer: ReturnType<typeof setTimeout> | undefined;
+  #startFailed = false;
+
+  /** Give the first load LOAD_STALL_MS from now to bring something. */
+  #waitForData() {
+    clearTimeout(this.#stallTimer);
+    this.stalled = false;
+    this.#stallTimer = setTimeout(() => (this.stalled = true), LOAD_STALL_MS);
+  }
+
+  /** Part of an answer came down. After a failed start only the tasks count: a server that answers
+   * `/me` and refuses the rest on every retry is not reached. */
+  #arrived(path: string) {
+    if (this.ready || !this.token || (this.#startFailed && path !== '/items')) return;
+    this.#waitForData();
+  }
+
+  #endWait() {
+    clearTimeout(this.#stallTimer);
+    this.stalled = false;
+    this.#startFailed = false;
+  }
+
   /** Stream first (buffering), then load, then apply the buffer: no gap, no reload loop.
    * The REST reads wait for the stream to be open, so an event committed between them and the
    * subscription cannot fall between the two. A failed start (any error but a 401, or the
    * stream dropping before the board is ready) retries with the reconnect backoff. */
   async start() {
     this.#stop();
+    if (!this.ready && !this.#startFailed) this.#waitForData();
     const gen = this.#startGen;
     this.#buffer = [];
     try {
@@ -188,6 +217,7 @@ export class BoardStream extends BoardLoad {
       this.#buffer = null;
       for (const ev of buffered) this.#apply(ev);
       this.ready = true;
+      this.#endWait();
       this.#backoff = 1000;
       this.#clock = setInterval(() => {
         const day = workspaceDay(this.now);
@@ -221,7 +251,10 @@ export class BoardStream extends BoardLoad {
   #retryStart() {
     this.#startGen++; // a start still in flight gives up at its next await
     this.cancelLoads();
-    if (!this.ready) this.authenticated = false;
+    if (!this.ready) {
+      this.authenticated = false;
+      this.#startFailed = true;
+    }
     this.#buffer = null;
     // The buffer is gone but the cursor already moved past what it held (and a pull to refresh
     // closed the old stream before it): with no cursor, the retry is always a full start.

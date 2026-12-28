@@ -429,10 +429,20 @@ function meHandle(ctx: Ctx): string | null {
   return ctx.me?.handle ?? null;
 }
 
-function accountIdOf(v: string, ctx: Ctx): string | null {
+function accountIdOf(v: string, ctx: Pick<Ctx, 'accounts' | 'me'>): string | null {
   if (v === 'me') return ctx.me?.id ?? null;
   if (ctx.accounts[v]) return v;
   return Object.values(ctx.accounts).find((a) => a.handle === v)?.id ?? null;
+}
+
+/** Does the filter ask who filed a card or whom it waits on, by a handle `accounts` does not hold? */
+export function namesUnknown(filter: FilterGroup, ctx: Pick<Ctx, 'accounts' | 'me'>): boolean {
+  return filter.rules.some((r) =>
+    'rules' in r
+      ? namesUnknown(r, ctx)
+      : (r.field === 'waiting_on' || r.field === 'created_by') &&
+        asArray(r.value).some((v) => accountIdOf(String(v), ctx) === null),
+  );
 }
 
 // Share completeness between evaluation, badges and summaries. False and zero are values;
