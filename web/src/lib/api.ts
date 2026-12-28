@@ -19,6 +19,8 @@ export class ApiError extends Error {
 export interface ApiConfig {
   token: () => string | null;
   onUnauthorized: () => void;
+  /** Called for each piece of a good answer as it comes down, with the path it answers. */
+  onArrival?: (path: string) => void;
 }
 
 let config: ApiConfig = { token: () => null, onUnauthorized: () => {} };
@@ -55,6 +57,18 @@ function detailOf(body: unknown, fallback: string): string {
   return fallback;
 }
 
+/** The same answer, telling `onArrival` about each piece of its body on the way through. */
+function noteArrival(res: Response, path: string): Response {
+  if (!config.onArrival || !res.body) return res;
+  const pass = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+    transform(piece, out) {
+      config.onArrival?.(path);
+      out.enqueue(piece);
+    },
+  });
+  return new Response(res.body.pipeThrough(pass));
+}
+
 export async function apiMeta<T>(
   method: string,
   path: string,
@@ -82,7 +96,7 @@ export async function apiMeta<T>(
   }
   const resHeaders = res.headers ?? new Headers();
   if (res.status === 204) return { data: undefined as T, headers: resHeaders };
-  const data = await res.json().catch(() => null);
+  const data = await (res.ok ? noteArrival(res, path) : res).json().catch(() => null);
   if (!res.ok) throw new ApiError(res.status, detailOf(data, `${res.status} ${res.statusText}`));
   recordResponseHeaders(data, resHeaders);
   return { data: data as T, headers: resHeaders };

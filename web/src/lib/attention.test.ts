@@ -38,6 +38,14 @@ describe('needOf', () => {
   it("review on another person's card is theirs", () => {
     expect(needOf(item({ created_by: 'guest', agent: flag('review') }), ME, accounts)).toBeNull();
   });
+  it('a filer nobody can name yet is not taken for an agent, until everyone who can be is named', () => {
+    for (const state of ['review', 'blocked'] as const) {
+      const card = item({ created_by: 'unknown', agent: flag(state) });
+      expect(needOf(card, ME, accounts, true)).toBeNull();
+      expect(needOf(card, ME, accounts)).toBe(state);
+      expect(needOf({ ...card, created_by: null }, ME, accounts, true)).toBe(state);
+    }
+  });
   it('review with standing.move_id routes to the named reviewer rather than the filer', () => {
     const forGuest = { line: 'Check draft', by_id: 'sc', at: '2026-10-29T10:00:00Z', move_id: 'guest' };
     const forMe = { line: 'Check draft', by_id: 'sc', at: '2026-10-29T10:00:00Z', move_id: ME };
