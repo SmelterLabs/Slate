@@ -25,13 +25,15 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
 import sqlite3
+from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import or_, select, true
+from sqlalchemy import Select, func, or_, select, true
 from sqlalchemy.orm import Session
 
 from slate.ids import slugify
@@ -40,6 +42,7 @@ from slate.models import (
     Checklist,
     ChecklistItem,
     Comment,
+    Doc,
     Item,
     ItemLink,
     List,
@@ -106,6 +109,12 @@ def _items(
     )
 
 
+def _among(ids: Iterable[str]) -> Select:
+    """A subquery of `ids`, for `column.in_()`. SQLite takes at most 32,766 variables in one
+    statement and an export names every task; this is one variable however many there are."""
+    return select(func.json_each(json.dumps(list(ids))).table_valued("value").c.value)
+
+
 def export_json(
     session: Session,
     *,
@@ -118,7 +127,7 @@ def export_json(
     agent_rules.check_read(session, "export")
     scope = scope_of(session, list_id=list_id, section_id=section_id)
     rows = _items(session, list_id, section_id, include_archived)
-    ids = [i.id for i in rows]
+    ids = _among(i.id for i in rows)
     list_ids = {i.list_id for i in rows}
     if list_id is not None:
         list_ids.add(list_id)
@@ -138,25 +147,19 @@ def export_json(
         return lists_svc.statuses_of(session, lid)
 
     def by_item(model: Any, *order: Any) -> list[dict[str, Any]]:
-        if not ids:
-            return []
         stmt = select(model).where(model.item_id.in_(ids)).order_by(*order)
         return [snapshot(r) for r in session.scalars(stmt)]
 
-    link_rows = (
-        list(
-            session.scalars(
-                select(ItemLink).where(
-                    or_(ItemLink.from_item_id.in_(ids), ItemLink.to_item_id.in_(ids))
-                )
+    link_rows = list(
+        session.scalars(
+            select(ItemLink).where(
+                or_(ItemLink.from_item_id.in_(ids), ItemLink.to_item_id.in_(ids))
             )
         )
-        if ids
-        else []
     )
     # A link whose other end the caller cannot read is left out, as the item views leave it.
     ends = {r.from_item_id for r in link_rows} | {r.to_item_id for r in link_rows}
-    readable = set(session.scalars(select(Item.id).where(Item.id.in_(ends)))) if ends else set()
+    readable = set(session.scalars(select(Item.id).where(Item.id.in_(_among(ends)))))
     links = [
         snapshot(r) for r in link_rows if r.from_item_id in readable and r.to_item_id in readable
     ]
@@ -170,21 +173,18 @@ def export_json(
     messages = list(
         session.scalars(select(Message).where(in_channels).order_by(Message.channel, Message.id))
     )
-    message_ids = [m.id for m in messages]
-    reactions = (
-        session.scalars(
-            select(MessageReaction)
-            .where(MessageReaction.message_id.in_(message_ids))
-            .order_by(MessageReaction.message_id, MessageReaction.created_at)
-        )
-        if message_ids
-        else []
+    reactions = session.scalars(
+        select(MessageReaction)
+        .where(MessageReaction.message_id.in_(_among(m.id for m in messages)))
+        .order_by(MessageReaction.message_id, MessageReaction.created_at)
     )
     visible = access.participant_ids(session)
     caller = access.current(session)
     docs_in_scope = doc_pages.in_scope(
         session, list_id=list_id, section_id=section_id, include_archived=include_archived
     )
+    # `in_scope` leaves the page bodies out; read them at once, not one by one in `snapshot`.
+    session.scalars(select(Doc).where(Doc.id.in_(_among(d.id for d in docs_in_scope)))).all()
     current = doc_files.current_revisions(session, docs_in_scope)
     docs_rows = [
         {
