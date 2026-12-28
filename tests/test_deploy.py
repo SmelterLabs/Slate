@@ -99,6 +99,13 @@ def test_dockerfile_runs_as_a_user_without_uv():
     assert "-o 10001 -g 10001 -m 0700 /data" in runtime
 
 
+def test_the_image_limits_malloc_arenas():
+    """glibc's default, a heap per thread, keeps hundreds of MB of freed memory."""
+    text = (PACK.parents[1] / "Dockerfile").read_text(encoding="utf-8")
+    runtime = text.rsplit("\nFROM ", 1)[1]
+    assert re.search(r"^(?:ENV|   ) .*\bMALLOC_ARENA_MAX=2\b", runtime, re.M)
+
+
 def test_data_and_backups_are_private_to_the_service_user():
     deploy = (PACK / "deploy.sh").read_text(encoding="utf-8")
     assert 'chmod 700 "$home/data" "$home/backups"' in deploy

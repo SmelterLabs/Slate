@@ -66,6 +66,15 @@ What changed:
 2. **Engine cursors limit write contention.** Push and email queue deliveries and advance the cursor in one transaction per page, before network I/O. Inactive consumers can skip to the latest event. Automations can checkpoint after a successful run. A local transaction cannot guarantee exactly-once delivery to an external receiver; make receivers idempotent. See [the shared cursor walk](../src/slate/service/cursors.py).
 3. **Check-in and `fields=` reads use the item cache.** The check-in queue and `GET /items?fields=` rebuilt their task views every call; they now render from the item cache and cut the cached JSON to the asked fields (`item_cache.trim`). The queue query reads ids only.
 
+## Memory over a busy day
+
+A server that had handled a busy day (12 to 40 connections, uploads, picture downloads, three exports; a seeded workspace of 3,650 tasks and 500 MB of files) stayed at 778 to 861 MB. Two settings bring that to 348 to 406 MB (four runs of each, Linux with glibc):
+
+- **`MALLOC_ARENA_MAX=2`**, set in the image. glibc gives each thread a heap of its own and rarely returns what is freed inside it, and Slate runs dozens of threads. A server run without the image needs the variable in its own environment before it starts.
+- **`cached_statements=0`** on every engine connection (`db.make_engine`). Python's `sqlite3` keeps 128 prepared statements per connection with the values last bound to them, so each idle pooled connection could hold the last file it stored.
+
+They cost CPU, most of it from compiling statements again: about 4% more for calls one at a time, 7 to 12% with 16 requests at once. With the arena limit alone the same day ends at 469 to 488 MB.
+
 ## What is left
 
 - **Regrouping by list** paints 50 columns of 25 cards (1.8 s under load). Painting fewer cards per column when there are many columns would help; the engine itself takes 5–15 ms at 20,000 tasks (`web/src/lib/views.perf.test.ts`).
