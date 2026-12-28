@@ -436,6 +436,8 @@ class Item(Base):
             unique=True,
             sqlite_where=text("external_ref IS NOT NULL"),
         ),
+        # A new card goes last in its list: the list's highest position.
+        Index("ix_items_list_id_position", "list_id", "position"),
     )
 
     id: Mapped[str] = _pk()
@@ -581,6 +583,10 @@ class Event(Base):
         Index("ix_events_item_id_at", "item_id", "at"),
         # Per-account audit and the Agents page: "what did this account do, newest first".
         Index("ix_events_actor_id_id", "actor_id", "id"),
+        # One item's events of a type, newest first: its last finish, its due-date changes.
+        Index("ix_events_item_id_type_id", "item_id", "type", "id"),
+        # The log filtered by type, in log order.
+        Index("ix_events_type_id", "type", "id"),
     )
 
     id: Mapped[str] = mapped_column(String(12), primary_key=True, default=new_event_id)
@@ -591,7 +597,7 @@ class Event(Base):
     subject_id: Mapped[str | None] = mapped_column(String(12), index=True)
     actor_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"))
     source: Mapped[Source] = mapped_column(_enum(Source, "event_source"))
-    type: Mapped[str] = mapped_column(String(40), index=True)
+    type: Mapped[str] = mapped_column(String(40))
     field: Mapped[str | None] = mapped_column(String(60))
     before_json: Mapped[Any | None] = mapped_column(JSON)
     after_json: Mapped[Any | None] = mapped_column(JSON)
