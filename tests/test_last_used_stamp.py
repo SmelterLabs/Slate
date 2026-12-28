@@ -17,11 +17,9 @@ from datetime import timedelta
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event
-from sqlalchemy.orm import sessionmaker
 
 from slate import db as slate_db
 from slate.app import create_app
-from slate.db import Base, make_engine
 from slate.models import CalendarFeed, Source, Token, utcnow
 from slate.service import accounts, core, feeds
 from slate.service.core import Actor
@@ -90,12 +88,8 @@ class Board:
 
 
 @pytest.fixture
-def board(tmp_path, monkeypatch) -> Iterator[Board]:
-    engine = make_engine(f"sqlite+pysqlite:///{(tmp_path / 'stamp.db').as_posix()}")
-    Base.metadata.create_all(engine)
-    monkeypatch.setattr(slate_db, "SessionLocal", sessionmaker(bind=engine, expire_on_commit=False))
-    yield Board(engine)
-    engine.dispose()
+def board(file_database) -> Board:
+    return Board(file_database)
 
 
 @contextlib.contextmanager

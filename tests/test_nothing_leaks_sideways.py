@@ -195,7 +195,7 @@ def test_a_hidden_tag_is_made_as_if_it_were_new(client, alex, todo, item, make_a
 # --- after access is taken away ------------------------------------------------------------------
 
 
-def test_a_waiting_request_ends_with_its_token(client, alex, todo, make_account):
+def test_a_waiting_request_ends_with_its_token(file_database, client, alex, todo, make_account):
     account, theirs = make_account("my-agent")
     tokens = _ok(client.get(f"{API}/accounts/{account['id']}/tokens", headers=alex))
     got = []
