@@ -386,15 +386,14 @@ describe('parallel startup and progressive accounts', () => {
     expect(calls).toContain('/sections/S_priv/project');
     expect(board.ready).toBe(false);
 
-    // Resolve remaining core reads while /accounts and /sections/S_priv/project are STILL pending
+    // Resolve remaining core reads while /agents, /accounts and /sections/S_priv/project are STILL pending
     listsDef.resolve([LIST]);
     itemsDef.resolve([item()]);
     viewsDef.resolve([]);
     favoritesDef.resolve([]);
-    agentsDef.resolve([]);
     await started;
 
-    // board.ready turns true without waiting for /accounts or /sections/S_priv/project
+    // board.ready turns true without waiting for /agents, /accounts or /sections/S_priv/project
     expect(board.ready).toBe(true);
     // Buffered SSE events applied once in order before ready
     expect(seen.map((e) => e.id)).toEqual(['E1', 'E2']);
@@ -405,6 +404,7 @@ describe('parallel startup and progressive accounts', () => {
     expect(board.sectionAgents.S_priv).toBeUndefined();
 
     // Resolving /accounts and /sections/S_priv/project updates accounts and sectionAgents reactively
+    agentsDef.resolve([]);
     accountsDef.resolve([ADMIN_ME.account, EXTRA_ADMIN_ACCOUNT]);
     projectDef.resolve({ participants: [PROJECT_AGENT] });
     await settle();
@@ -577,5 +577,229 @@ describe('parallel startup and progressive accounts', () => {
       docs.stop();
       chat.stop();
     }
+  });
+});
+
+describe('the first load keeps one copy of the tasks', () => {
+  it('copies them once for $state, with or without an edit in flight', async () => {
+    routes.set('/items', () => Array.from({ length: 50 }, (_, i) => item({ id: `I${i}`, tags: ['a'] })));
+    const copies = vi.spyOn(globalThis, 'structuredClone');
+    await startLive();
+    expect(board.plainItems).toHaveLength(50);
+    expect(copies).toHaveBeenCalledTimes(1);
+
+    // The mirror and the live map never share an object.
+    board.items.I1.tags.push('b');
+    expect(board.plainItems.find((i) => i.id === 'I1')?.tags).toEqual(['a']);
+
+    const saved = deferred<Failure>();
+    routes.set('PATCH /items/I2', () => saved.promise);
+    const move = board.moveToStatus('I2', LIST.statuses[1]);
+    const shown = () => [board.items.I2, board.plainItems.find((i) => i.id === 'I2')].map((i) => i?.status?.id);
+    copies.mockClear();
+    // @ts-expect-error reloadEverything is protected: the reload a list change causes
+    await board.reloadEverything();
+    const tasksCopied = copies.mock.calls.flatMap(([v]) => v as Item | Item[]).filter((v) => v && typeof v === 'object' && 'list_id' in v);
+    expect(tasksCopied).toHaveLength(50);
+    expect(shown()).toEqual([LIST.statuses[1].id, LIST.statuses[1].id]);
+    // Refused: what the server sent comes back.
+    saved.resolve({ status: 409, body: { detail: 'no' } });
+    await move;
+    expect(shown()).toEqual([item().status?.id, item().status?.id]);
+  });
+});
+
+describe('cards before the agents list arrives', () => {
+  const BOT: Account = { id: 'A_bot', handle: 'my-agent', display_name: 'My Agent', kind: 'agent' };
+  const OTHER_BOT: Account = { id: 'A_bot2', handle: 'other-agent', display_name: 'Other Agent', kind: 'agent' };
+  const PERSON: Account = { id: 'A_two', handle: 'two', display_name: 'Two', kind: 'person' };
+  const entry = (account: Account): AgentEntry => ({
+    account: { ...account, owner_account_id: null } as AgentEntry['account'], last_seen_at: null, last_seen_via: null, online: false, live_streams: 0,
+    working: [], open_assigned: 0, events_24h: 0, last_event_at: null, throttled: 0,
+  });
+  const flag = (state: 'working' | 'review') => ({ state, by: BOT.id, at: new Date().toISOString() });
+  const LATE = '2020-01-01T00:00:00Z';
+  let roster: ReturnType<typeof deferred<AgentEntry[] | Failure>>;
+
+  beforeEach(() => {
+    roster = deferred();
+    routes.set('/agents', () => roster.promise);
+    routes.set('/items', () => [
+      item({ id: 'working', assignees: [BOT], agent: flag('working') }),
+      item({ id: 'due', assignees: [BOT], due_at: LATE }),
+      item({ id: 'by-person', created_by: PERSON.id, agent: flag('review') }),
+      item({ id: 'by-agent', created_by: OTHER_BOT.id, agent: flag('review') }),
+      item({ id: 'asked', created_by: PERSON.id, open_asks: [ME.account.id] }),
+    ]);
+  });
+  const needs = () => board.needsMe.map((a) => a.item.id).sort();
+
+  it('shows them with the names on them, and claims nothing it cannot know yet', async () => {
+    await startLive();
+    expect(board.ready).toBe(true);
+    expect(board.accounts[BOT.id].display_name).toBe('My Agent');
+    expect(board.items.working.agent?.state).toBe('working');
+    // Who filed these two is unknown: neither is called the viewer's. What names the viewer is.
+    expect(needs()).toEqual(['asked']);
+    expect(board.needFor(board.items['by-person'])).toBeNull();
+    expect(board.pickup(board.items.due)).toBeNull();
+
+    // Half a minute later nothing has changed; a press of Run now still says it is waiting.
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(board.stalled).toBe(false);
+    expect(needs()).toEqual(['asked']);
+    board.runRequested.due = Date.now();
+    expect(board.pickup(board.items.due)?.state).toBe('requested');
+    delete board.runRequested.due;
+
+    roster.resolve([BOT, OTHER_BOT, PERSON].map(entry));
+    await settle();
+    expect(needs()).toEqual(['asked', 'by-agent']);
+    expect(board.accounts[PERSON.id].display_name).toBe('Two');
+    expect(board.pickup(board.items.due)?.state).toBe('no-runner');
+  });
+
+  it('a list that fails leaves the board up, says so once, and holds nothing back', async () => {
+    await startLive();
+    roster.resolve({ status: 500, body: { detail: 'roster down' } });
+    await settle();
+    expect(board.ready).toBe(true);
+    expect(board.toast).toContain('roster down');
+    expect(needs()).toEqual(['asked', 'by-agent', 'by-person']); // as when the list never named them
+    expect(board.pickup(board.items.due)?.state).toBe('unclaimed');
+  });
+
+  it('a guest keeps the project role of a shared agent when the list lands', async () => {
+    routes.set('/me', () => ({ ...ME, account: { ...ME.account, role: 'guest' } }));
+    routes.set('/sections', () => [{ id: 'S1', name: 'Project', position: 0, private: true, project: true, archived_at: null }]);
+    routes.set('/sections/S1/project', () => ({ participants: [{ ...OTHER_BOT, role: 'guest' }] }));
+    await startLive();
+    await settle();
+    expect(board.pickable.map((a) => a.id)).toContain(OTHER_BOT.id);
+    roster.resolve([entry(OTHER_BOT)]);
+    await settle();
+    expect(board.accounts[OTHER_BOT.id].role).toBe('guest');
+    expect(board.pickable.map((a) => a.id)).toContain(OTHER_BOT.id);
+    expect(calls).not.toContain('/accounts');
+  });
+
+  it('a list that lands after sign-out names no one', async () => {
+    await startLive();
+    board.signOut();
+    roster.resolve([entry(BOT)]);
+    await settle();
+    expect(board.accounts).toEqual({});
+  });
+
+  it('live events meanwhile do not ask for the list again, unless they change it', async () => {
+    await startLive();
+    const asked = () => calls.filter((p) => p === '/agents').length;
+    for (let i = 1; i <= 5; i++) {
+      FakeEventSource.last.emit(ev({ id: `E${i}`, item_id: 'due', actor_id: OTHER_BOT.id, field: 'title', after: `t${i}` }));
+      await vi.advanceTimersByTimeAsync(400);
+    }
+    expect(asked()).toBe(1);
+    // A report does ask again, and the first answer is still used when it comes.
+    FakeEventSource.last.emit(ev({ id: 'E6', type: 'item.reported', item_id: 'working', actor_id: BOT.id, after: { state: 'working' } }));
+    const first = roster;
+    roster = deferred();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(asked()).toBe(2);
+    first.resolve([entry(OTHER_BOT)]);
+    await settle();
+    expect(board.accounts[OTHER_BOT.id].display_name).toBe('Other Agent');
+  });
+});
+
+describe('"Can\'t reach Slate"', () => {
+  /** An answer whose body the test sends piece by piece. */
+  function pieces() {
+    let out!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start: (c) => void (out = c) });
+    return {
+      answer: new Response(body, { headers: { 'Content-Type': 'application/json' } }),
+      send: async (text: string) => {
+        out.enqueue(new TextEncoder().encode(text));
+        await vi.advanceTimersByTimeAsync(0);
+      },
+      end: () => out.close(),
+      cut: () => out.error(new TypeError('network error')),
+    };
+  }
+  const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+  it('after eight seconds in which nothing came', async () => {
+    void board.start();
+    await wait(7_900);
+    expect(board.stalled).toBe(false);
+    await wait(200);
+    expect(board.stalled).toBe(true);
+    board.signOut();
+    expect(board.stalled).toBe(false);
+  });
+
+  it('not while the tasks are still coming down, however long that takes', async () => {
+    const tasks = pieces();
+    routes.set('/items', () => tasks.answer);
+    const started = startLive();
+    await wait(0);
+    await tasks.send('[');
+    for (let i = 0; i < 6; i++) {
+      await wait(7_000);
+      expect(board.stalled).toBe(false);
+      await tasks.send(`${i ? ',' : ''}${JSON.stringify(item({ id: `I${i}` }))}`);
+    }
+    // The line goes quiet mid-way: now it says so, and takes it back when data comes again.
+    await wait(8_100);
+    expect(board.stalled).toBe(true);
+    await tasks.send(']');
+    expect(board.stalled).toBe(false);
+    tasks.end();
+    await started;
+    expect(board.ready).toBe(true);
+    expect(Object.keys(board.items)).toHaveLength(6);
+    await wait(20_000);
+    expect(board.stalled).toBe(false);
+  });
+
+  it('a server that answers /me and refuses the tasks on every retry is not reached', async () => {
+    const me = () => new Response(JSON.stringify(ME));
+    routes.set('/me', me);
+    routes.set('/items', () => ({ status: 503, body: { detail: 'busy' } }));
+    await startLive();
+    const said: boolean[] = [];
+    for (let i = 0; i < 40; i++) {
+      await wait(1_000);
+      if (!FakeEventSource.last.closed) FakeEventSource.last.open();
+      said.push(board.stalled);
+    }
+    expect(said.indexOf(true)).toBeLessThanOrEqual(9);
+    expect(said.slice(said.indexOf(true))).not.toContain(false); // it does not blink with each retry
+    const tasks = pieces();
+    routes.set('/items', () => tasks.answer);
+    for (let i = 0; i < 31 && !board.ready && board.stalled; i++) {
+      await wait(1_000);
+      if (!FakeEventSource.last.closed) FakeEventSource.last.open();
+      if (tasks.answer.body?.locked) await tasks.send(' ');
+    }
+    expect(board.stalled).toBe(false); // the tasks are coming: back to the outline
+  });
+
+  it('a line cut mid-way through the tasks starts over', async () => {
+    const tasks = pieces();
+    routes.set('/items', () => tasks.answer);
+    const started = startLive();
+    await wait(0);
+    await tasks.send('[{"id":');
+    tasks.cut();
+    await started;
+    expect(board.ready).toBe(false);
+    expect(board.conn).toBe('reconnecting');
+    routes.set('/items', () => [item()]);
+    await wait(2_000);
+    FakeEventSource.last.open();
+    await settle();
+    expect(board.ready).toBe(true);
+    expect(board.stalled).toBe(false);
   });
 });

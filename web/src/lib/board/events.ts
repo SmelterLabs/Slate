@@ -4,6 +4,8 @@ import type { SlateEvent } from '../types';
 export const STREAM_READY_TIMEOUT_MS = 15_000;
 /** Max silence without a `heartbeat` or event before tearing down a half-open stream (3x 15 s). */
 export const STREAM_STALL_MS = 45_000;
+/** How long the first load may bring nothing before the board says it can't reach Slate. */
+export const LOAD_STALL_MS = 8_000;
 
 /** A whole list's cards became current work or stopped being it: it was archived, restored, or
  * made a reference list or not, or its section was archived or restored. */
