@@ -639,6 +639,7 @@ def reading_as(session: Session, who: Account | Access) -> Iterator[Access]:
 # --- Read filter -----------------------------------------------------------------------------
 
 _items = Item.__table__
+_seen_items = _items.alias("seen_items")
 _messages = Message.__table__
 _accounts = Account.__table__
 _comments = Comment.__table__
@@ -799,6 +800,16 @@ def _classify() -> None:
         | frozenset(_LIST_SCOPED_BY_TABLE)
     )
     _FILTERED_TABLES_ORDERED = tuple(sorted(_FILTERED_TABLES, key=lambda t: t.name))
+
+
+def _item_seen(item_id: Any, lists: list[str]) -> Any:
+    """SQL: the task `item_id` (a column of the row being judged) is in one of `lists`, by one
+    primary-key lookup per row. `IN (SELECT every visible task)` lists the whole board for every
+    read of a few rows, and two of them on a link make SQLite try every pair of visible tasks."""
+    t = _seen_items
+    return exists(
+        select(t.c.id).where(t.c.id == item_id, t.c.list_id.in_(lists)).correlate_except(t)
+    )
 
 
 def _visible_docs(lists: list[str], sections: list[str], general: bool) -> Any:
@@ -1113,10 +1124,7 @@ class _RestrictedCriteriaCache:
         elif table is ItemLink.__table__:
             opt = with_loader_criteria(
                 ItemLink,
-                lambda c: (
-                    c.from_item_id.in_(select(_items.c.id).where(_items.c.list_id.in_(lists)))
-                    & c.to_item_id.in_(select(_items.c.id).where(_items.c.list_id.in_(lists)))
-                ),
+                lambda c: and_(_item_seen(c.from_item_id, lists), _item_seen(c.to_item_id, lists)),
                 include_aliases=True,
             )
         # Rows one hop from a task or a message (no `item_id` or `channel` of their own to
@@ -1201,7 +1209,7 @@ class _RestrictedCriteriaCache:
             else:
                 opt = with_loader_criteria(
                     cls,
-                    lambda c: c.item_id.in_(select(_items.c.id).where(_items.c.list_id.in_(lists))),
+                    lambda c: _item_seen(c.item_id, lists),
                     include_aliases=True,
                 )
         elif (cls := _LIST_SCOPED_BY_TABLE.get(table)) is not None:
