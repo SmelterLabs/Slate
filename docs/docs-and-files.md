@@ -185,8 +185,18 @@ list. The same tree also holds **file docs**.
 - **Tables**: `docs` (title, icon, `parent_id` |
   `section_id` | `list_id` for a top page, `body_md`, `position`, `revision` bumped on every save,
   `version_no`, archived_at), `doc_versions` (one row per sitting: title + body as they stood,
-  author, note), `doc_files` (bytes in SQLite, deferred column), `doc_links` (one row per distinct `[[doc:<id>]]` or `[[task:<id>]]` embed, indexed by target). The migration also widens the
+  author, note), `doc_files` (bytes in SQLite, deferred column; see Listings never read the files), `doc_links` (one row per distinct `[[doc:<id>]]` or `[[task:<id>]]` embed, indexed by target). The migration also widens the
   favorites `favorite_kind` CHECK to `doc` (batch recreate).
+- **Listings never read the files.** SQLite reaches a column stored after `data` by reading every
+  page of the file before it, even when the bytes themselves are not asked for. So
+  `ix_doc_files_listing` holds everything `doc_files.file_rows` selects, `has_text` as the expression
+  `text IS NOT NULL` included, and `ix_message_files_listing` everything `chat_files.files_of` does:
+  the docs index, a drawer, an open document, its revisions and a page of chat are answered from the
+  index. A column added to either read, or to the read filter on those tables, goes into the index
+  too. `ix_doc_files_uploaded_by_size` answers the storage limit's sum the same way. SQLite 3.46 and
+  3.53 use the indexed expression this way; 3.40 does not, and gives the same answers by reading the
+  files. The text inside a file still sits behind its bytes, so a search reads the current revision
+  of each document that has text. Tests: `tests/test_read_costs.py`.
 - **Service** `doc_pages.py` owns the page and drawer tree, versions, search, links and views.
   `doc_files.py` owns uploads, revisions and extraction. `doc_threads.py` owns discussion,
   review and file comparison. Each writes through the shared change path. Events:
