@@ -229,7 +229,6 @@ def test_a_chat_turn_says_who_wrote_each_message_and_whose_word_counts(client, a
 
 
 def test_words_typed_on_the_board_by_whoever_is_in_charge_authorize(client, db, place):
-    from slate.models import Event
     from slate.service import chat, comments
     from slate.service.core import Actor, Source
 
@@ -246,7 +245,6 @@ def test_words_typed_on_the_board_by_whoever_is_in_charge_authorize(client, db, 
         place.agent["id"],
         {m.id: m.author_id for m in (typed, scripted, theirs)},
         types=("message.posted", "message.edited"),
-        written_id=Event.subject_id,
     )
     assert found == {typed.id}
     chat.edit(db, Actor(place.owner["id"], Source.api), typed.id, body_md="@alex-agent stop")
@@ -255,7 +253,6 @@ def test_words_typed_on_the_board_by_whoever_is_in_charge_authorize(client, db, 
         place.agent["id"],
         {typed.id: place.owner["id"]},
         types=("message.posted", "message.edited"),
-        written_id=Event.subject_id,
     )
 
 
