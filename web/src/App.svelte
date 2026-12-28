@@ -332,18 +332,6 @@
     };
   });
 
-  // The board has not loaded after a while: say so instead of showing its outline for ever. It
-  // keeps trying by itself (lib/board/stream.svelte.ts).
-  let slow = $state(false);
-  $effect(() => {
-    if (board.ready || !board.token) return;
-    const t = setTimeout(() => (slow = true), 8000);
-    return () => {
-      clearTimeout(t);
-      slow = false;
-    };
-  });
-
   const missing = $derived.by(() => {
     const s = board.selection;
     if (s.kind === 'list') return !board.lists[s.id];
@@ -607,7 +595,7 @@
           </div>
         </div>
       {/if}
-      {#if !board.ready && slow}
+      {#if !board.ready && board.stalled}
         <EmptyState icon="wifiOff" title="Can't reach Slate" hint="Still trying. The board opens by itself when Slate answers.">
           <button class="secondary" onclick={() => location.reload()}>Reload</button>
         </EmptyState>
