@@ -782,3 +782,204 @@ def test_read_criteria_fallback_with_loader_options_and_compiled_cache_reuse(
     access.attach(db, acc2)
     assert [i.id for i in db.scalars(select(Item)).all()] == [world["renewal"]["id"]]
     assert len(compiled_cache) == before
+
+
+# --- Links across a private border ------------------------------------------------------------
+
+
+def _read_as(db, headers) -> None:
+    """Read through `db` as the caller of `headers`."""
+    from slate.service import access, accounts
+
+    db.info.pop(access.ACCESS_KEY, None)
+    who = accounts.authenticate(db, headers["Authorization"].removeprefix("Bearer "))
+    access.bind(db, who.account, who.token_id)
+
+
+def test_a_link_is_seen_only_by_who_sees_both_its_tasks(client, alex, world, db):
+    from sqlalchemy import select
+    from sqlalchemy.orm import aliased
+
+    from slate.models import Item, ItemLink
+    from slate.service import links
+
+    post, account = world["post"], world["account"]
+    todo, clients = world["todo"]["id"], world["clients"]["id"]
+    milk, renewal = world["milk"]["id"], world["renewal"]["id"]
+    client.patch(f"{API}/sections/{world['work']['id']}", json={"private": True}, headers=alex)
+    bread = post("/items", {"list_id": todo, "title": "Bake bread"})["id"]
+    invoice = post("/items", {"list_id": clients, "title": "Send invoice"})["id"]
+    shared, private = (milk, bread), (renewal, invoice)
+    into_private, out_of_private = (milk, renewal), (invoice, bread)
+    everything = {shared, private, into_private, out_of_private}
+    for source, target in everything:
+        post(f"/items/{source}/links", {"kind": "blocks", "item_id": target})
+
+    guest, guest_h = account("guest", "guest")
+    share(client, alex, guest["id"], "section", world["personal"]["id"], "edit")
+    private_guest, private_guest_h = account("private-guest", "guest")
+    share(client, alex, private_guest["id"], "list", clients, "view")
+    insider, insider_h = account("insider", "member")
+    share(client, alex, insider["id"], "section", world["work"]["id"], "view")
+    limit = {"list_ids": [todo]}
+    callers = {
+        "owner": (alex, everything),
+        "owner, list-limited token": (
+            _token(client, alex, _me(client, alex), limit=limit),
+            {shared},
+        ),
+        "member": (account("member", "member")[1], {shared}),
+        "member of the private section": (insider_h, everything),
+        "agent": (account("my-agent", "member", kind="agent")[1], {shared}),
+        "agent, list-limited token": (
+            account("other-agent", "member", kind="agent", limit=limit)[1],
+            {shared},
+        ),
+        "guest of the open section": (guest_h, {shared}),
+        "guest of the private list": (private_guest_h, {private}),
+        "guest of nothing": (account("stranger", "guest")[1], set()),
+    }
+    cards = [milk, bread, renewal, invoice]
+    for name, (h, seen) in callers.items():
+        _read_as(db, h)
+        for link in (ItemLink, aliased(ItemLink)):
+            rows = db.execute(select(link.from_item_id, link.to_item_id)).all()
+            assert sorted(map(tuple, rows)) == sorted(seen), name
+        found = links.links_of(db, cards)
+        assert {(a, b) for a in cards for b in found[a]["blocking"]} == seen, name
+        assert {(a, b) for b in cards for a in found[b]["blocked_by"]} == seen, name
+        blocked = db.scalars(select(Item.id).where(Item.id.in_(links.blocked_item_ids())))
+        assert set(blocked) == {b for _, b in seen}, name
+        for card in cards:
+            r = client.get(f"{API}/items/{card}/links", headers=h)
+            if r.status_code == 404:
+                assert all(card not in link for link in seen), name
+                continue
+            assert r.status_code == 200, r.text
+            assert set(r.json()["blocking"]) == {b for a, b in seen if a == card}, name
+            assert set(r.json()["blocked_by"]) == {a for a, b in seen if b == card}, name
+
+
+def _steps(db, read) -> int:
+    """How many SQLite steps `read()` takes on `db`: work a busy machine cannot change."""
+    steps = 0
+
+    def step() -> int:
+        nonlocal steps
+        steps += 1
+        return 0
+
+    driver = db.connection().connection.driver_connection
+    driver.set_progress_handler(step, 1)
+    try:
+        read()
+    finally:
+        driver.set_progress_handler(None, 0)
+    return steps
+
+
+def _more_tasks(lst: dict, account_id: str, tag_id: str) -> None:
+    """300 more tasks in `lst`, each with a comment and a tag."""
+    from sqlalchemy import insert
+
+    from conftest import raw_write
+    from slate.models import Comment, Item, ItemTag, utcnow
+
+    now = utcnow()
+    ids = [f"chore{n:07d}" for n in range(300)]
+    chore = {
+        "list_id": lst["id"],
+        "kind": "task",
+        "title": "Chore",
+        "body_md": "",
+        "status_id": lst["default_status_id"],
+        "position": 1,
+        "created_by": account_id,
+        "created_at": now,
+        "updated_at": now,
+    }
+    comment = {"author_id": account_id, "body_md": "Noted", "created_at": now}
+    raw_write(insert(Item).values([{**chore, "id": i} for i in ids]))
+    raw_write(insert(Comment).values([{**comment, "id": i, "item_id": i} for i in ids]))
+    raw_write(insert(ItemTag).values([{"item_id": i, "tag_id": tag_id} for i in ids]))
+
+
+def test_reading_a_card_does_not_cost_more_as_the_board_grows(client, alex, world, db):
+    """What a restricted caller pays to read a card's links, comments, tags and assignees follows
+    those rows, not the tasks it can see: never a list of every visible task, let alone one
+    against every other."""
+    from sqlalchemy import select
+
+    from slate.models import Comment, Item, ItemAssignee, ItemTag
+    from slate.service import links
+
+    post = world["post"]
+    todo, milk = world["todo"], world["milk"]["id"]
+    client.patch(f"{API}/sections/{world['work']['id']}", json={"private": True}, headers=alex)
+    agent, h = world["account"]("my-agent", "member", kind="agent")
+    tag = post("/tags", {"name": "shop"})
+    bread = post("/items", {"list_id": todo["id"], "title": "Bake bread"})["id"]
+    post(f"/items/{milk}/links", {"kind": "blocks", "item_id": bread})
+    post(f"/items/{milk}/comments", {"body_md": "Two litres"})
+    r = client.patch(
+        f"{API}/items/{milk}", json={"tags": ["shop"], "assignees": ["my-agent"]}, headers=alex
+    )
+    assert r.status_code == 200, r.text
+    _read_as(db, h)
+
+    def read_links() -> None:
+        assert links.links_of(db, [milk, bread])[bread]["open_blockers"] == [milk]
+
+    def read_blocked() -> None:
+        assert db.scalars(links.blocked_item_ids()).all() == [bread]
+
+    def read_rows(model):
+        def read() -> None:
+            rows = db.scalars(select(model.item_id).where(model.item_id.in_([milk, bread]))).all()
+            assert rows == [milk]
+
+        return read
+
+    reads = {
+        "links": read_links,
+        "blocked": read_blocked,
+        **{m.__tablename__: read_rows(m) for m in (Comment, ItemTag, ItemAssignee)},
+    }
+    before = {name: _steps(db, read) for name, read in reads.items()}
+    _more_tasks(todo, agent["id"], tag["id"])
+    assert len(db.scalars(select(Item.id)).all()) == 302
+    after = {name: _steps(db, read) for name, read in reads.items()}
+    # The blocked rule walks the visible tasks once: a few steps for each of the 300.
+    assert 0 < after.pop("blocked") < before.pop("blocked") + 300 * 20
+    assert all(0 < after[k] < before[k] * 1.5 for k in before), (before, after)
+
+
+def test_a_caller_who_sees_few_tasks_does_not_pay_for_the_rest(client, alex, world, db):
+    """Listing tags and a search that finds no word read a list-limited caller's own tasks, not
+    every tag and comment in the workspace."""
+    from slate.service import search, tags
+
+    post, milk = world["post"], world["milk"]["id"]
+    limit = {"list_ids": [world["todo"]["id"]]}
+    agent, h = world["account"]("my-agent", "member", kind="agent", limit=limit)
+    shop, office = post("/tags", {"name": "shop"}), post("/tags", {"name": "office"})
+    post(f"/items/{milk}/comments", {"body_md": "Two litres"})
+    r = client.patch(f"{API}/items/{milk}", json={"tags": ["shop"]}, headers=alex)
+    assert r.status_code == 200, r.text
+    _read_as(db, h)
+
+    def list_tags() -> None:
+        assert [t.id for t in tags.list_tags(db)] == [shop["id"]]
+
+    def search_for(q: str, found: list[str]):
+        def read() -> None:
+            assert [hit["id"] for hit in search.search(db, q)] == found
+
+        return read
+
+    # "itre" is inside a word: only the scan of the comments' text finds it.
+    reads = {"tags": list_tags, "none": search_for("zzz", []), "part": search_for("itre", [milk])}
+    before = {name: _steps(db, read) for name, read in reads.items()}
+    _more_tasks(world["clients"], agent["id"], office["id"])
+    after = {name: _steps(db, read) for name, read in reads.items()}
+    assert all(0 < after[k] < before[k] + 300 for k in before), (before, after)
