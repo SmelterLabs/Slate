@@ -54,7 +54,7 @@ Due columns: Overdue (open, due before today) · Today · `due_window_days` name
 
 All drops are optimistic through `#optimistic()`, which isolates pending client edits per field over the committed server item so a refused drag or out-of-order response never overwrites another tab's committed edit. Multi-batch manual reorders (`reposition`) refetch server truth and report partial progress if a later batch fails. Bulk edits use `POST /items/bulk` in chunks of 500. On a list page the status picker applies the exact status to local cards and the matching kind to cards from **Also show**. Saved views: `GET /views` at load; `view.*` events reload them (debounced 50 ms). Tags likewise: any `tag.*` event reloads `GET /tags` (debounced 50 ms) whether or not the tag manager is open, because a pill whose tag the board has not loaded falls back to the name-hash palette colour (`tagColor`); `tagColor` also uses a tag's own colour only when it is a six-digit hex, so a colour name or short hex stored through the API shows the palette colour. Unsaved changes are the account pref `view_drafts[viewKey]` (`board/views.svelte.ts` `setConfig`, a diff against the saved view, sent 400 ms after the last change and flushed on `pagehide`); a scope with no saved view shows `default:<scope>` (`defaultConfig()`), and saving it creates a view. With no `/v/` in the address a scope opens the tab last opened there (prefs `last_view`), else its first view. **Delete view** archives the view (`POST /views/{id}/archive`).
 
-A checkbox or select that saves as it changes is bound one way to the saved value and saves through `saveControl` (`lib/control.ts`), which puts it back when the save is refused: Svelte rewrites a one-way value only when that value changes. `setPrefs` puts a refused preference back too, except `view_drafts`, which are sent again. A load not finished after eight seconds shows "Can't reach Slate" while it keeps trying, and a list or section that does not exist says it is gone.
+A checkbox or select that saves as it changes is bound one way to the saved value and saves through `saveControl` (`lib/control.ts`), which puts it back when the save is refused: Svelte rewrites a one-way value only when that value changes. `setPrefs` puts a refused preference back too, except `view_drafts`, which are sent again. A first load that nothing has arrived for in eight seconds shows "Can't reach Slate" while it keeps trying (`board.stalled`, `board/stream.svelte.ts`): `lib/api.ts` reports every piece of a good answer as it comes down, so a slow download keeps its outline; after a failed start only the tasks themselves count, so a server that answers `/me` and refuses the rest is still not reached, and a list or section that does not exist says it is gone.
 
 ### Also show
 
@@ -91,6 +91,8 @@ sidebar and omit open and overdue badges. The board reads these fields from
 The store holds **every non-archived item** (`GET /items` with no filter) keyed by id, plus sections, lists (with statuses) and accounts. Boards, the list view, nav counts, the overdue count and the sidebar's Today count (`#tally()`: open per list, overdue, due by end of today, computed once per change) are all derived from that one map, so a single event updates every view. `lists` holds only live lists (neither archived nor in an archived section), and an archived list's cards stay in the item map without saying so themselves. So anything that crosses lists reads a derived set, never the map: `liveItems` (cards in a live list: the pickers and searches) or `workItems` (those in a list that is not a reference list: My Work, Needs you, a project's home and every count). Archiving therefore needs only the structure reload, and restoring reloads everything. The tally skips Later cards entirely; a Parked card counts as open on its list but never as overdue or due today; the open count is top-level cards only. Done items stay in the map; `hiddenAsFinished()` hides done/cancelled items finished before today's midnight in the workspace timezone, client-side only. At 20,000 items the first load is about 1.5 s (`docs/PERFORMANCE.md`); the server answers it from its item cache.
 
 Accounts: `GET /accounts` needs `admin`; with a lower-scoped token the store knows `/me`, the agents roster, every assignee it has seen and the participants of each private section it can read (`GET /sections/{id}/project`, which also fills `sectionAgents` for the Ask picker); unknown actors show as "Someone".
+
+**Before the agents list.** `ready`, and so the first card, waits for `/me`, sections, lists, items, views and favorites, never for `GET /agents`, which is the slowest of them. Assignees are named from the items. Accounts are seeded again when the roster lands (`seedAccounts`). While `agents.rosterPending` (no roster has answered or failed since sign-in) the board does not guess at what only the roster can tell: a card whose filer has no known account is not "Needs you" on that ground, a card shows no pickup state unless its Run now was pressed while the page was open, and a view that filters on a person or agent nobody has named yet (`namesUnknown` in `lib/views.ts`) shows the outline. A roster that a later request overtakes still counts, or a busy board would never get its first one.
 
 `applyEvent()` mutates the store in place (it works the same on a plain object in tests and on the `$state` proxy) and returns `Effects`:
 
@@ -162,10 +164,10 @@ text, and at most 10,000 cells per body are added to fill short rows up to their
 While `pickup.isWorking` holds, two things move together: a band of light crosses the card every
 4 seconds (`.card-sweep` in `Card.svelte`, with a thin accent edge), and stripes run through the
 agent pill (`.stripes` in `AgentBadge.svelte`; the pill in the List and Table layouts has them too).
-The task window's full badge pulses its dot instead. Every other card is still. The sweep lies
-inside the card's border, so the priority stripe, the needs-you ring and the selected outline are
-untouched, and a dragged card drops it. Both animate `translate` only. Under reduced motion the
-edge and the stripes stay, without moving.
+The task window's full badge pulses its dot instead (`.pulse-ring`, `design.css`). Every other card
+is still. The sweep lies inside the card's border, so the priority stripe, the needs-you ring and the
+selected outline are untouched, and a dragged card drops it. Both animate `translate` only. Under
+reduced motion the edge and the stripes stay, without moving.
 
 The pill fits itself to its row (`container: agent-pill` on a card's
 `.card-agent` and a row's `.agent-slot`). "Working" is never cut:
@@ -178,8 +180,8 @@ name go. The tooltip always has all of it. Tests: `pickup.test.ts`, `Card.test.t
 
 `Card.svelte` shows one dot in the bottom-right corner (`.card-dot`, `board.css`) when a comment is
 new to the viewer since they last opened the card: `agent` (small gray), `human` (blue; guests are
-people) or `mention` (blue, pulsing `card-dot-pulse`; still glow under reduced motion), strongest
-wins. Rules and SQL: `service/item_reads.py`. Per-account, so they are not in the item view (the
+people) or `mention` (blue, pulsing `card-dot-pulse` on its `.pulse-ring`; still glow under reduced
+motion), strongest wins. Rules and SQL: `service/item_reads.py`. Per-account, so they are not in the item view (the
 item cache serves one view to everyone): `board.commentDots` is loaded from `GET /me/comment-dots`
 with the board and reloaded (150 ms debounce) when `lib/commentdots.ts dotsChangedBy` says an event
 may change it: someone else's `item.commented`, `comment.edited`, `item.mentioned`,

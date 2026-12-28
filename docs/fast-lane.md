@@ -79,7 +79,9 @@ Measured numbers and the story are in `docs/PERFORMANCE.md`. What a fresh agent 
   names it (blockers, `_near`/`_rev` index); **any other event type clears the whole cache**, so a
   new event type is safe by default and only needs classifying if it is hot. `begin()` returns a
   sequence token and clears the cache when the newest event id moved without passing through
-  `invalidate` (another process wrote, e.g. the CLI); `put()` tags stored entries with `token` and
+  `invalidate` (another process wrote, e.g. the CLI). It asks the driver for that id, past the
+  caller's visibility filter: the cache is shared, so what one reader may see must not decide
+  whether it is dropped, and the id never leaves the cache. `put()` tags stored entries with `token` and
   refuses views built from a snapshot older than an invalidation, and `get_many(..., max_seq=token)`
   skips entries built at a newer sequence than the caller's own WAL snapshot. Misses build in 2,000-item chunks, single-flight above 200 misses.
   `app.lifespan` warms it in a background thread. `fields=` reads (`GET /items?fields=`,

@@ -43,6 +43,11 @@ Paths like `service/items.py` are relative to [src/slate](../src/slate/). See th
   rewrite an append-only table.
 - **`events.subject_id`**: the id of the row the event is about (account, token,
   list, section…; equals `item_id` for item events). The type prefix names the table.
+- **Finding events:** `(item_id, type, id)` answers "this item's newest event of a type",
+  `(type, id)` a type filter in log order, `(actor_id, id)` one account's history. The first two go
+  together: with `(type, id)` alone SQLite walks a whole type for each item. No `ANALYZE` runs, so
+  SQLite chooses by the columns an index covers, not by the data. `items (list_id, position)` gives
+  a new card the end of its list.
 - **`items.last_due_event`**: the last due stage emitted for the item, which makes due events
   idempotent (`docs/recurrence.md`, Due events).
 - **`lists.default_status_id` ↔ `statuses.list_id`** is a circular FK; `use_alter=True` names it,

@@ -1,12 +1,16 @@
 """The HTTP connection itself, below the app: how `slate serve` treats a client that opens one
-and sends nothing. uvicorn waits for a request's first line and headers for as long as the
-client likes, and no app code runs until they are in, so this is the only place to stop it."""
+and sends nothing, and how open requests hear that the server is stopping. uvicorn waits for a
+request's first line and headers for as long as the client likes, and no app code runs until
+they are in, so this is the only place to stop it. On a stop it waits for every open request
+before it tells the app, so a parked long-poll has to hear of it here."""
 
 from __future__ import annotations
 
 import asyncio
 
 from uvicorn.protocols.http.httptools_impl import HttpToolsProtocol
+
+from slate.service.bus import bus
 
 HEAD_SECONDS = 15.0  # from opening the connection, or a request's first byte, to its headers
 # Connections open at once, live streams and long-polls included; past it a request gets 503.
@@ -36,6 +40,10 @@ class Protocol(HttpToolsProtocol):
     def on_headers_complete(self) -> None:
         self._headers_came()
         super().on_headers_complete()
+
+    def shutdown(self) -> None:  # uvicorn calls it on every open connection when it stops
+        bus.stop()
+        super().shutdown()
 
     def connection_lost(self, exc: Exception | None) -> None:
         self._headers_came()

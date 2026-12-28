@@ -36,6 +36,8 @@ export class BoardRun extends BoardItems {
   /** Shared by the card and task window; derives from live board reports, not runner capacity. */
   pickup(item: Item) {
     if (this.runMode(item) !== 'run') return null;
+    // Nobody can say yet whether a runner is connected, unless the wait is one this page saw begin.
+    if (agents.rosterPending && !(item.id in this.runRequested)) return null;
     // A press this page saw, else the item's own stamp (so a wait survives a reload).
     const stamp = item.run_requested_at ? Date.parse(item.run_requested_at) : undefined;
     const since = pickupSince(item, this.runRequested[item.id] ?? stamp, this.now);

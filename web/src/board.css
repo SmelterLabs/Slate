@@ -468,21 +468,24 @@
 }
 .card-dot.dot-mention {
   background: var(--dot-blue);
-  box-shadow: 0 0 0 0 color-mix(in srgb, var(--dot-blue) 60%, transparent);
+}
+/* Its ring (.pulse-ring, design.css) goes out 7px, then rests. */
+.card-dot.dot-mention::after {
   animation: card-dot-pulse 1.6s ease-out infinite;
 }
 @keyframes card-dot-pulse {
   0% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--dot-blue) 60%, transparent);
+    scale: 1;
+    opacity: 0.6;
   }
   70%,
   100% {
-    box-shadow: 0 0 0 7px color-mix(in srgb, var(--dot-blue) 0%, transparent);
+    scale: 2.75;
+    opacity: 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {
   .card-dot.dot-mention {
-    animation: none;
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--dot-blue) 35%, transparent);
   }
 }
