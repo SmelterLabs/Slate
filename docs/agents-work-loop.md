@@ -228,15 +228,31 @@ direct reads. Work offers, queue counts and the daily digest omit them.
   `runtime_state` `unknown`, `evidence` naming which), the holder's flag cleared, the lease
   dropped, so a card handed to another agent is free for it.
 - **Long-poll** (`api/longpoll.py`): `wait_async` (REST: subscribe to the bus first, attempt, on
-  nothing roll the session back so the next attempt reads a fresh WAL snapshot, wait for any bus
-  message, drain the burst, attempt again) and `wait_sync` (MCP local calls run in a worker thread:
-  `bus.seq` + `bus.wait_sync`, a `threading.Condition` notified on every publish). Every later
-  attempt first looks at the caller's token, account and shares again (`access.refresh`): a wait
+  nothing roll the session back so the next attempt reads a fresh WAL snapshot, wait for a bus
+  message, take the burst, attempt again if any of it may concern the caller) and `wait_sync`
+  (MCP local calls run in a worker thread: `bus.seq` + `bus.wait_sync`, a `threading.Condition`
+  notified on every publish; it attempts again on every one). A burst of more than
+  `longpoll.BURST` events is not sorted through: it brings an attempt. A skipped event is still
+  followed by an attempt within `longpoll.SKIPPED_LOOK` (10 s), because a start date passing or a
+  pause ending records no event. `pool=False` says the attempt never offers unassigned tasks.
+  Every later attempt first looks at the caller's token, account and shares again (`access.refresh`): a wait
   whose token was revoked ends in a 403 and takes nothing. `/work/next` and
   `/checkin` take `wait` (≤ 60 s; MCP ≤ 25 s to stay under the stdio bridge's 30 s HTTP timeout).
+- **Whom an event may concern** (`checkin.may_concern`): the agent stream and the long-polls ask
+  this before anything else, so a change costs a connected agent it has nothing to do with one
+  small indexed read instead of a plan of its work. An event of a type in
+  `checkin.SKIPPABLE_TYPES` is skipped when its payload names neither the account's id nor its
+  handle and the account has no tie to the task (`checkin._tied`: assignee, watcher, waited on,
+  open Ask, saved thread, or with `pool` a task nobody is assigned to; with `pool` a guest, or a
+  guest's own agent, always looks, because a workspace agent's assignment is hidden from it).
+  Everything else is looked at in full: any other type, a new one, an item event with no item.
+  A new event type, or a new column tying an account to a task, fails
+  `tests/test_agent_fanout.py` until it is decided; a new way for an event to concern an agent
+  goes into `_tied` unless the payload names the agent.
 - **Agent stream** (`GET /checkin/stream`, in `api/checkin.py`): built on `api/events.payloads()`
   (the `/events/stream` replay-then-live generator, factored out; same permission gate,
-  `EventGate`). Each visible event goes through `_judge` in the threadpool: `checkin.why()` (on a
+  `EventGate`). Each visible event goes through `_judge` in the threadpool: unless
+  `checkin.may_concern` rules it out, `checkin.why()` (on a
   `SimpleNamespace` built from the payload, `work.as_event`) gives a `news` message; an `item.*`
   event (minus comments, watches, reminders and due nudges: `work.may_free_work`) whose item
   `work.is_takeable` for the caller gives a `work` hint. Both carry `id` = the event id, so
