@@ -1147,10 +1147,31 @@ class DocFile(Base):
     changed (required on upload). `restored_from` names the revision a restore copied."""
 
     __tablename__ = "doc_files"
-    __table_args__ = (UniqueConstraint("doc_id", "revision_no"),)
+    __table_args__ = (
+        UniqueConstraint("doc_id", "revision_no"),
+        # Everything `doc_files.file_rows` reads. SQLite reaches a column stored after `data` by
+        # reading the whole file, so a listing is answered from this index and never the row.
+        Index(
+            "ix_doc_files_listing",
+            "doc_id",
+            "revision_no",
+            "id",
+            "filename",
+            "content_type",
+            "size",
+            "uploaded_by",
+            "created_at",
+            "note",
+            "superseded_at",
+            "restored_from",
+            text("(text IS NOT NULL)"),
+        ),
+        # How much an account stores, asked under the write lock by each upload.
+        Index("ix_doc_files_uploaded_by_size", "uploaded_by", "size"),
+    )
 
     id: Mapped[str] = _pk()
-    doc_id: Mapped[str] = mapped_column(ForeignKey("docs.id", ondelete="CASCADE"), index=True)
+    doc_id: Mapped[str] = mapped_column(ForeignKey("docs.id", ondelete="CASCADE"))
     filename: Mapped[str] = mapped_column(String(255))
     content_type: Mapped[str] = mapped_column(String(127))
     size: Mapped[int] = mapped_column(Integer)
@@ -1278,12 +1299,24 @@ class MessageFile(Base):
     `data`. Deleting the message deletes its files."""
 
     __tablename__ = "message_files"
+    __table_args__ = (
+        # Everything `chat_files.files_of` reads, `uploaded_by` for the caller's read filter
+        # included, so a page of chat never reads the files on it (see DocFile).
+        Index(
+            "ix_message_files_listing",
+            "message_id",
+            "created_at",
+            "id",
+            "filename",
+            "content_type",
+            "size",
+            "uploaded_by",
+        ),
+    )
 
     id: Mapped[str] = _pk()
     channel: Mapped[str] = mapped_column(String(40))
-    message_id: Mapped[str | None] = mapped_column(
-        ForeignKey("messages.id", ondelete="CASCADE"), index=True
-    )
+    message_id: Mapped[str | None] = mapped_column(ForeignKey("messages.id", ondelete="CASCADE"))
     filename: Mapped[str] = mapped_column(String(255))
     content_type: Mapped[str] = mapped_column(String(127))
     size: Mapped[int] = mapped_column(Integer)
