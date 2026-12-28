@@ -54,7 +54,8 @@
   // Older pages cached before files existed carry none.
   const files = $derived(m.files ?? []);
   $effect(() => {
-    if (!m.deleted_at) for (const f of files) void chat.thumb(f);
+    void board.conn; // a picture the line cut off is asked for again when it is back
+    if (!m.deleted_at) for (const f of files) void chat.pictures.load(f);
   });
   const mentionsMe = $derived(!!handle && m.mentions.includes(handle) && !mine);
 
@@ -213,9 +214,9 @@
       <ul class="chat-files" aria-label="Files">
         {#each files as f (f.id)}
           <li>
-            {#if chat.thumbs[f.id]}
+            {#if chat.pictures.urls[f.id]}
               <button class="chat-file-image" title="Open {f.filename}" aria-label="Open {f.filename}" onclick={() => chat.openFile(f, files)}>
-                <img src={chat.thumbs[f.id]} alt={f.filename} loading="lazy" />
+                <img src={chat.pictures.urls[f.id]} alt={f.filename} loading="lazy" />
               </button>
             {:else}
               <button class="chat-file" title="Open {f.filename}" aria-label="Open {f.filename}" onclick={() => chat.openFile(f, files)}>

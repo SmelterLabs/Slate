@@ -263,9 +263,9 @@
   {#if files.length || uploading}
     <ul class="chat-attach" aria-label="Files to send">
       {#each files as f (f.id)}
-        <li class:image={!!chat.thumbs[f.id]}>
-          {#if chat.thumbs[f.id]}
-            <img src={chat.thumbs[f.id]} alt={f.filename} title={f.filename} />
+        <li class:image={!!chat.pictures.urls[f.id]}>
+          {#if chat.pictures.urls[f.id]}
+            <img src={chat.pictures.urls[f.id]} alt={f.filename} title={f.filename} />
           {:else}
             <Icon name="clip" size={14} />
             <span class="chat-attach-name" title={f.filename}>{f.filename}</span>
