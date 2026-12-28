@@ -59,7 +59,7 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 | `webpush.py` | Web Push protocol: VAPID, ES256 JWT, aes128gcm. |
 | `mailer.py` | SMTP delivery for the email notification engine (`service/email.py`). |
 | `fastlane.py` | `Timing`, `GZip` (not for stored files that are compressed already), `Conditional` (ETags from the event cursor, `CACHEABLE`). |
-| `wire.py` | The HTTP connection below the app: a client that sends no request is cut off, and how many connections are open at once. |
+| `wire.py` | The HTTP connection below the app: a client that sends no request is cut off, how many connections are open at once, and a stopping server ends its long-polls. |
 | `extract.py` | Reading an uploaded file's text and tables, run as a process of its own with limits on time and memory ([`docs/collaboration-security.md`](docs/collaboration-security.md#extraction-cap)). |
 | `batch.py` | `/batch` and `slate_batch`: many MCP actions in one request, atomic by default. |
 | `ratelimit.py`, `presence.py`, `monitor.py` | In-memory per-token buckets and `Slots` (how much one account, and everyone, has going on at once), who is around, what the Health page counts. |
