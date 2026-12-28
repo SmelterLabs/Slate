@@ -94,7 +94,7 @@ refuses the ops that read one.
   so a chunked request (no `Content-Length`) cannot skip the pre-check and be buffered whole; a
   non-numeric length is a 422, not a 500.
 - **Every request body is capped** (`api/uploads.BodyLimit`, outermost middleware): 36 MB on the
-  routes a file may come through (`/mcp`, `/batch`, attachments, files and revisions), which
+  routes a file may come through (`/mcp`, `/mcp/stdio`, `/batch`, attachments, files and revisions), which
   fits a 25 MB file sent as base64 JSON; 8 MB on every other route; 64 KB on the OAuth forms. A
   body that sends nothing for 30 s, or takes over 10 minutes, is a 408. Bodies over 64 KB share
   `SLATE_UPLOAD_MAX_CONCURRENT_BYTES` (100 MB) of memory, about half of it for any one account;

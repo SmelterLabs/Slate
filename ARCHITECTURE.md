@@ -64,7 +64,7 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 | `batch.py` | `/batch` and `slate_batch`: many MCP actions in one request, atomic by default. |
 | `ratelimit.py`, `presence.py`, `monitor.py` | In-memory per-token buckets and `Slots` (how much one account, and everyone, has going on at once), who is around, what the Health page counts. |
 | `liveactivity.py` | In-memory lines a run posts about what it is doing now; sent to boards as id-less `item.activity`, and kept with the run's answer when it finishes (`comment_runs`). |
-| `mcp_tools.py`, `mcp_server.py` | The MCP tool table and the server ([`docs/mcp-server.md`](docs/mcp-server.md)). |
+| `mcp_tools.py`, `mcp_server.py`, `mcp_stdio.py` | The MCP tool table, the server, and the `slate-mcp` command, which imports the standard library only ([`docs/mcp-server.md`](docs/mcp-server.md)). |
 | `docgen.py` | Generates [`docs/agents/reference/`](docs/agents/reference/) (`uv run slate docs`); `EVENT_DOCS`. |
 | `build.py` | The build revision (`rev`, `commit`, `commits_ahead`) on `/healthz`. |
 | `cli.py` | `slate serve`, `migrate`, `backup`, `restore`, `docs`, `check-targets`, `reset-owner`. |

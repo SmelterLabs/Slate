@@ -68,7 +68,8 @@ CACHEABLE = re.compile(
 
 
 def _measured(path: str) -> bool:
-    return path.startswith("/api/v1/") or path == "/mcp" or path.startswith("/mcp/")
+    # Not `/mcp/stdio`: the REST calls it makes are measured themselves.
+    return path.startswith("/api/v1/") or path in ("/mcp", "/mcp/")
 
 
 # --- latency ---------------------------------------------------------------------------------

@@ -6,9 +6,10 @@ Two transports, one tool table (`slate.mcp_tools.TOOLS`):
   token from the `Authorization` header: `BearerGate` answers 401 before MCP sees the request,
   and each call resolves the token again into an `Actor` with `source=mcp`. Tools call the
   service layer directly (`LocalBackend`), exactly as the REST routers do.
-- **stdio**, the `slate-mcp` console script (`main()`). A thin client: every call becomes a REST
-  request to `SLATE_URL` with `SLATE_TOKEN` (`RestBackend`). It never opens the SQLite file, so a
-  laptop can run it against a remote server.
+- **stdio**, the `slate-mcp` console script (`slate.mcp_stdio`): every call becomes a REST request
+  with `SLATE_TOKEN` (`RestBackend`, source `api`). The bridge runs in the server (`stdio_door`,
+  `/mcp/stdio`), so the script on the client's machine starts at once; it runs there
+  (`serve_stdio`) when the server cannot be asked. The script never opens the SQLite file.
 
 Each `Action` therefore carries two bindings: `local` (service functions, shaped with the REST
 response models so both transports return the same JSON) and `rest` (the equivalent REST call).
@@ -18,15 +19,13 @@ the service layer's plain-English message. See docs/mcp-server.md to add a tool.
 
 from __future__ import annotations
 
-import argparse
 import json
 import logging
 import os
-import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any, Protocol, TextIO
 from urllib.parse import parse_qs
 
 import anyio
@@ -34,15 +33,20 @@ import httpx
 from fastapi import FastAPI
 from mcp import types
 from mcp.server.lowlevel import Server
+from mcp.server.stdio import stdio_server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.shared.memory import create_client_server_memory_streams
+from mcp.shared.message import SessionMessage
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session
-from starlette.responses import JSONResponse
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
 from slate import __version__, db, monitor
+from slate.api import uploads
 from slate.batch import BatchIn
 from slate.mcp_tools import (
     CORE,
@@ -349,14 +353,6 @@ def advertised_tools(spec: str | None = None) -> list[str]:
     return names or list(CORE)
 
 
-def tools_from_args(argv: list[str]) -> str | None:
-    """``--tools`` from argv, or None when the flag is absent. Unknown args are ignored."""
-    parser = argparse.ArgumentParser(prog="slate-mcp", add_help=False)
-    parser.add_argument("--tools", default=None)
-    args, _rest = parser.parse_known_args(argv)
-    return args.tools
-
-
 def _profile_from_request(request: Any) -> str | None:
     if request is None:
         return None
@@ -623,8 +619,8 @@ def _token_ok(token: str) -> bool:
 class BearerGate:
     """ASGI wrapper: 401 with RFC 9728 discovery unless `Authorization: Bearer <valid token>`."""
 
-    def __init__(self, manager: StreamableHTTPSessionManager) -> None:
-        self.manager = manager
+    def __init__(self, handle: Callable[[Scope, Receive, Send], Awaitable[None]]) -> None:
+        self.handle = handle
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
@@ -667,7 +663,7 @@ class BearerGate:
                 )
                 await response(scope, receive, send)
                 return
-        await self.manager.handle_request(scope, receive, send)
+        await self.handle(scope, receive, send)
 
 
 def install(app: FastAPI) -> None:
@@ -686,34 +682,65 @@ def install(app: FastAPI) -> None:
         security_settings=TransportSecuritySettings(enable_dns_rebinding_protection=False),
     )
     app.state.mcp_manager = manager
-    app.router.routes.append(Route("/mcp", endpoint=BearerGate(manager)))
+    app.router.routes.append(Route("/mcp", endpoint=BearerGate(manager.handle_request)))
+    app.router.routes.append(Route("/mcp/stdio", endpoint=BearerGate(stdio_door)))
 
 
-# --- stdio: the `slate-mcp` console script ---------------------------------------------------
+# --- stdio: the bridge behind the `slate-mcp` console script (slate.mcp_stdio) ----------------
 
 
-def main() -> None:
-    """`slate-mcp`: MCP over stdio, calling Slate's REST API at SLATE_URL with SLATE_TOKEN."""
-    chosen = advertised_tools(tools_from_args(sys.argv[1:]))
-    url = os.environ.get("SLATE_URL", "").strip()
-    token = os.environ.get("SLATE_TOKEN", "").strip()
-    missing = [n for n, v in (("SLATE_URL", url), ("SLATE_TOKEN", token)) if not v]
-    if missing:
-        raise SystemExit(
-            f"slate-mcp: set {' and '.join(missing)} (e.g. "
-            "SLATE_URL=https://slate.example.com and a token from an admin)"
-        )
+async def stdio_door(scope: Scope, receive: Receive, send: Send) -> None:
+    """`POST /mcp/stdio?tools=<spec>`: one request of a `slate-mcp` client, answered by the stdio
+    bridge run here. The body is the client's `initialize` line, then the request's own; the
+    answer is the line to print (204 when the bridge would print none).
 
-    async def serve() -> None:
-        from mcp.server.stdio import stdio_server
-
-        async with httpx.AsyncClient(base_url=url, timeout=30) as client:
-            backend = RestBackend(client, token)
-            server = build_server(lambda _ctx: backend, chosen)
-            async with stdio_server() as (read, write):
-                await server.run(read, write, server.create_initialization_options())
-
+    Its REST calls go through the app like any other, so scopes, limits, events (source `api`)
+    and errors are those of the REST API.
+    """
+    request = Request(scope, receive)
     try:
-        anyio.run(serve)
-    except KeyboardInterrupt:  # pragma: no cover
-        sys.exit(0)
+        names = advertised_tools(request.query_params.get("tools", ""))
+    except SystemExit as exc:
+        await JSONResponse({"detail": str(exc)}, 400)(scope, receive, send)
+        return
+    messages = []
+    for line in (await request.body()).split(b"\n"):
+        try:
+            message = types.jsonrpc_message_adapter.validate_json(line, by_name=False)
+        except ValidationError:
+            message = None
+        if not isinstance(message, types.JSONRPCRequest):
+            await Response(status_code=204)(scope, receive, send)
+            return
+        messages.append(message)
+
+    async def app(inner: Scope, receive: Receive, send: Send) -> None:
+        await scope["app"]({**inner, uploads.COUNTED: True}, receive, send)
+
+    async with (
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app, raise_app_exceptions=False),
+            base_url=str(request.base_url),
+            headers={"Accept-Encoding": "identity"},
+        ) as client,
+        create_client_server_memory_streams() as ((answers, requests), streams),
+        anyio.create_task_group() as tg,
+    ):
+        backend = RestBackend(client, _bearer(request.headers) or "")
+        server = build_server(lambda _ctx: backend, names)
+        tg.start_soon(server.run, *streams, server.create_initialization_options())
+        for message in messages:
+            await requests.send(SessionMessage(message))
+            answer = await answers.receive()
+        tg.cancel_scope.cancel()
+    text = answer.message.model_dump_json(by_alias=True, exclude_unset=True)
+    await Response(text, media_type="application/json")(scope, receive, send)
+
+
+async def serve_stdio(url: str, token: str, names: list[str], stdin: TextIO, stdout: Any) -> None:
+    """The bridge in the client's own process, calling the REST API at `url` with `token`."""
+    async with httpx.AsyncClient(base_url=url, timeout=30) as client:
+        backend = RestBackend(client, token)
+        server = build_server(lambda _ctx: backend, names)
+        async with stdio_server(anyio.wrap_file(stdin), anyio.wrap_file(stdout)) as streams:
+            await server.run(*streams, server.create_initialization_options())
