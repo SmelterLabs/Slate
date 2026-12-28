@@ -93,7 +93,7 @@ async def wait_async[T](
                     got += sub.take_ready()  # look once for all of them
                 if (
                     0 < len(got) <= BURST
-                    and loop.time() < deadline
+                    and loop.time() < look_by
                     and caller is not None
                     and not await anyio.to_thread.run_sync(
                         _concerns, caller.account_id, got, pool, limiter=_LOOKERS

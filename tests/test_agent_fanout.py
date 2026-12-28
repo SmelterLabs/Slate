@@ -586,6 +586,27 @@ async def test_a_waiting_agent_looks_again_when_it_cannot_tell(live, cause):  # 
             assert await asyncio.wait_for(poll.task, 2) == "looked"
 
 
+async def test_steady_traffic_does_not_put_off_the_look(live, monkeypatch):  # noqa: F811
+    """A steady run of events that are not the caller's never pushes the look they owe past
+    `SKIPPED_LOOK`."""
+    monkeypatch.setattr(longpoll, "SKIPPED_LOOK", 0.5)
+    monkeypatch.setattr(longpoll, "BURST", 10_000)  # a slow machine gathers many at once
+    async with live.client() as client:
+        todo = await _setup(client, live.admin_token)
+        agent, _ = await _agent(client, live.admin_token, "agent")
+        task = await _live_item(client, live.admin_token, todo["id"], "A", assignees=["alex"])
+        async with Poll(live, agent) as poll:
+            poll.answer = "looked"
+            quiet = _payload("item.updated", task["id"], "someone")
+            start = asyncio.get_running_loop().time()
+            async with asyncio.timeout(5):
+                while not poll.task.done():
+                    bus.publish(quiet)
+                    await asyncio.sleep(0.02)
+            assert poll.task.result() == "looked" and poll.looks == 2
+            assert asyncio.get_running_loop().time() - start >= 0.5  # owed, not brought by one
+
+
 async def test_a_skipped_event_still_brings_a_look_soon(live, monkeypatch):  # noqa: F811
     """A start date passing writes no event. The next change anywhere used to show it to a
     waiting agent, so a skipped one is followed by a look within `SKIPPED_LOOK` seconds."""
