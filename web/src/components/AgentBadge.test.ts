@@ -128,3 +128,19 @@ describe('AgentBadge reconciliation hold', () => {
     await unmount(app);
   });
 });
+
+describe('AgentBadge pulse', () => {
+  it('rings the dot only in the task window, while the work is fresh', async () => {
+    const rings = async (state: 'working' | 'blocked', at: string, full: boolean) => {
+      const target = document.createElement('div');
+      const app = mount(AgentBadge, { target, props: { flag: { state, by: 'sc', at }, item: null, full } });
+      const ringed = target.querySelector('.dot')!.classList.contains('pulse-ring');
+      await unmount(app);
+      return ringed;
+    };
+    expect(await rings('working', '2026-10-29T11:55:00Z', true)).toBe(true);
+    expect(await rings('working', '2026-10-29T11:55:00Z', false)).toBe(false);
+    expect(await rings('working', '2026-10-28T12:00:00Z', true)).toBe(false);
+    expect(await rings('blocked', '2026-10-29T11:55:00Z', true)).toBe(false);
+  });
+});

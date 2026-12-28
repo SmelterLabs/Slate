@@ -58,7 +58,8 @@ it:
   `BOARD_CSP`, as does the Docs & Files PDF view);
   `task.media()`/`task.step()` walk the task's media, Escape is handled first in `App.onKey` so it
   closes the viewer and not the task window, and the object URL is revoked on close (`task.reset()`
-  closes it with the task). Why not a new tab: the blob has to be fetched with the token first,
+  closes it with the task). An image or video of any shape is scaled to fit the stage, whose one
+  grid row is held to the stage's height. Why not a new tab: the blob has to be fetched with the token first,
   and a click on a `target=_blank` link after an `await` is not a user gesture, so browsers
   block the tab and nothing happens. Other files download, which is not blocked.
   **Documents:** Word (.docx), Excel (.xlsx), CSV and text attachments open in the same

@@ -80,7 +80,7 @@
 >
   {#if striped}<span class="stripes" aria-hidden="true" data-agent-stripes><i></i></span>{/if}
   <span class="ab-row">
-    <span class="dot" aria-hidden="true"></span>
+    <span class="dot" class:pulse-ring={full && flag.state === 'working' && !stale} aria-hidden="true"></span>
     <span class="bot" aria-hidden="true"><Icon name="robot" size={12} /></span>
     <span class="who">{who}</span>
     <span class="sep">·</span>
@@ -319,18 +319,7 @@
     border-radius: 50%;
     background: var(--tone);
     flex: none;
-  }
-  .full.state-working:not(.stale) .dot {
-    animation: pulse 1.6s ease-in-out infinite;
-  }
-  @keyframes pulse {
-    0%,
-    100% {
-      box-shadow: 0 0 0 0 color-mix(in srgb, var(--tone) 70%, transparent);
-    }
-    50% {
-      box-shadow: 0 0 0 4px color-mix(in srgb, var(--tone) 0%, transparent);
-    }
+    --ring: calc(15 / 7); /* .pulse-ring (design.css): 4px out on every side */
   }
   .striped {
     position: relative;
@@ -365,7 +354,6 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .state-working .dot,
     .stripes i {
       animation: none;
     }
