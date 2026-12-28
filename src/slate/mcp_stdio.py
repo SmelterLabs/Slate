@@ -116,7 +116,10 @@ class Door:
             conn = (
                 HTTPConnection(self.host, self.port)
                 if self.tls is None
-                else HTTPSConnection(self.host, self.port, context=self.tls)
+                # The rule is about Python before 3.4.3; `_tls` checks certificate and host name.
+                else HTTPSConnection(  # nosemgrep: python.lang.security.audit.httpsconnection-detected.httpsconnection-detected  # noqa: E501
+                    self.host, self.port, context=self.tls
+                )
             )
             conn.sock = sock
             return conn

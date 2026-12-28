@@ -14,9 +14,11 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import ip_address
+from pathlib import Path
 
 import pytest
 import uvicorn
@@ -432,10 +434,11 @@ def test_a_client_that_leaves_during_the_hand_over_ends_it_cleanly(between):
         assert answered in ([], [7])
 
 
-def test_https_is_spoken_to_a_server_whose_certificate_is_trusted(between, tmp_path):
-    _url, handler = between
-    handler.answers = staticmethod(lambda _path, _body: (200, HELLO))
-    key = ec.generate_private_key(ec.SECP256R1())
+@contextmanager
+def https_server(handler: type[Between], folder: Path, address: str) -> Iterator[tuple[str, str]]:
+    """`handler` on 127.0.0.1 behind a self-signed certificate for `address`: the URL, and the
+    file that makes a client trust it."""
+    key = ec.generate_private_key(ec.SECP384R1())
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "slate test")])
     now = datetime.now(UTC)
     certificate = (
@@ -447,12 +450,12 @@ def test_https_is_spoken_to_a_server_whose_certificate_is_trusted(between, tmp_p
         .not_valid_before(now - timedelta(days=1))
         .not_valid_after(now + timedelta(days=1))
         .add_extension(
-            x509.SubjectAlternativeName([x509.IPAddress(ip_address("127.0.0.1"))]), critical=False
+            x509.SubjectAlternativeName([x509.IPAddress(ip_address(address))]), critical=False
         )
         .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
         .sign(key, hashes.SHA256())
     )
-    pem = tmp_path / "server.pem"
+    pem = folder / "server.pem"
     trusted = certificate.public_bytes(serialization.Encoding.PEM)
     pem.write_bytes(
         key.private_bytes(
@@ -462,21 +465,55 @@ def test_https_is_spoken_to_a_server_whose_certificate_is_trusted(between, tmp_p
         )
         + trusted
     )
-    (tmp_path / "trusted.pem").write_bytes(trusted)
+    (folder / "trusted.pem").write_bytes(trusted)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(pem)
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     server.socket = context.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        secure = f"https://127.0.0.1:{server.server_address[1]}"
-        with Stdio(secure, "t", SSL_CERT_FILE=str(tmp_path / "trusted.pem")) as bridge:
-            assert bridge.initialize() == json.loads(HELLO)
-            assert bridge.ask("ping", ident=0) == json.loads(HELLO)
-            assert not bridge.loaded() & HEAVY
+        yield f"https://127.0.0.1:{server.server_address[1]}", str(folder / "trusted.pem")
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_https_is_spoken_to_a_server_whose_certificate_is_trusted(between, tmp_path):
+    _url, handler = between
+    handler.answers = staticmethod(lambda _path, _body: (200, HELLO))
+    with (
+        https_server(handler, tmp_path, "127.0.0.1") as (url, trusted),
+        Stdio(url, "t", SSL_CERT_FILE=trusted) as bridge,
+    ):
+        assert bridge.initialize() == json.loads(HELLO)
+        assert bridge.ask("ping", ident=0) == json.loads(HELLO)
+        assert not bridge.loaded() & HEAVY
+
+
+@pytest.mark.parametrize(
+    ("address", "trust", "why"),
+    [
+        ("127.0.0.1", False, "self-signed certificate"),
+        ("127.0.0.2", True, "not valid for '127.0.0.1'"),
+    ],
+)
+def test_a_server_with_a_bad_certificate_is_never_sent_the_token(
+    between, tmp_path, monkeypatch, address, trust, why
+):
+    _url, handler = between
+    asked = []
+    handler.answers = staticmethod(lambda path, _body: (asked.append(path), (200, HELLO))[1])
+    monkeypatch.setattr(mcp_stdio, "getproxies", dict)
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    with https_server(handler, tmp_path, address) as (url, trusted):
+        if trust:
+            monkeypatch.setenv("SSL_CERT_FILE", trusted)
+        door = mcp_stdio.Door(url, "secret", "")
+        assert door.usable  # refused by the light path itself, not left to the full bridge
+        with pytest.raises(ssl.SSLCertVerificationError, match=why):
+            door.post(b"{}", 5)
+    assert asked == []  # the headers, token included, only follow a finished handshake
 
 
 def test_a_server_that_goes_away_leaves_the_tools_listed(between):
