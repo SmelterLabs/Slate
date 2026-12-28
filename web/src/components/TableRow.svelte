@@ -3,6 +3,7 @@
   // focused; then the editors mount (status and priority selects, date pickers, pickers for
   // people and tags), so a few hundred rows stay cheap.
   import { blockedTitle, dueLabel, isOpen, isOverdue, openBlockers } from '../lib/format';
+  import { hoverRow, leaveRow } from '../lib/itemrow';
   import { priorityLabel } from '../lib/priority';
   import { pointer } from '../lib/pointer.svelte';
   import { board } from '../lib/store.svelte';
@@ -92,11 +93,9 @@
   }}
   onmouseenter={() => {
     armed = true;
-    board.focusId = item.id;
+    hoverRow(item.id);
   }}
-  onmouseleave={(e) => {
-    if (board.focusId === item.id && !e.currentTarget.classList.contains('kb-focus')) board.focusId = null;
-  }}
+  onmouseleave={(e) => leaveRow(item.id, e.currentTarget)}
   onfocusin={() => {
     armed = true;
     board.focusId = item.id;

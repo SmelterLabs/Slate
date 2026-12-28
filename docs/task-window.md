@@ -444,8 +444,9 @@ selection").
 - **Keys** (`App.svelte` `onKey`; the list people see is `components/Shortcuts.svelte`, shown by
   `?` and Settings → Shortcuts): Ctrl/Cmd+K opens or closes the palette; Ctrl/Cmd+Z undoes (not
   while typing). Single keys act only outside text fields and without modifiers: `j`/`k` move a
-  cursor over the visible `main [data-item]` elements in DOM order (`.kb-focus`), or step to the
-  next/previous task while `TaskModal` is open; Enter opens the cursor's card when focus is on the
+  cursor over the visible `main [data-item]` elements in DOM order (`.kb-focus`), from the card the
+  mouse last moved onto or else the highlighted one (cards that scroll under a resting mouse do not
+  count), or step to the next/previous task while `TaskModal` is open; Enter opens the cursor's card when focus is on the
   page body; `e` toggles complete on the open task or a keyboard-focused card (never a resting
   pointer hover); `x` toggles selection; `s` stars; `/` focuses the view's text filter (opening the
   Filter menu first); `c` opens the global Quick Add modal (`QuickAddModal.svelte`) from any page;
