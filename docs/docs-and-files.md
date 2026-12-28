@@ -245,7 +245,17 @@ list. The same tree also holds **file docs**.
   (escape-first, like
   `markdown.ts`), `lib/docs.ts` holds the pure editing helpers (slash commands, list continuation,
   tree), `lib/docs.svelte.ts` the store (900 ms autosave debounce, serialized PATCHes, conflict
-  state). Tree expansion follows the account (`prefs.docs_expanded`). The palette searches page
+  state). **A save reads nothing back.** The PATCH answer is the whole page, so it replaces the open
+  page and its index row, and the save's own `doc.updated` events only add their activity line and
+  mark older page comments outdated (`#absorb`). An event counts as the save's own when this
+  account changed the page's title or text from the board and its id is not past the answer's
+  `X-Slate-Cursor`; one that arrives before the answer waits for it (`#held`). Anything else (another
+  person, another tab, the API, an icon or tag change, a save that failed) reads the page, the index and
+  the activity again. The cursor alone is not enough: someone else's change can commit between a
+  save and its answer. A page read never overlaps a save: it waits for one, and is made again when one
+  started meanwhile. An index read that a save overtook is made again too. While a document is
+  open in a drawer, the drawer's Files table is read again on the way back, not on each event.
+  While someone types, the editor does not render the page: `blocks` is read only to draw. Tree expansion follows the account (`prefs.docs_expanded`). The palette searches page
   titles locally and page text on the server; `g p` opens Docs. Styles in `docs.css`; checklists use
   `.md-check` because the global `.check` is the board's round check button (in the editor an entry
   is `li.md-li-check > input + text`, normalized after every keystroke). Editor gotchas: Chrome can
@@ -329,8 +339,9 @@ list. The same tree also holds **file docs**.
   revision and anchor, preventing recovery onto a different span. Closing the phone panel retains
   text; sending or explicit Cancel clears that form. After reload, reselecting the same span on the
   same revision recovers its review fields. This is browser storage, not a server note or an event
-  payload. Regression gates: `docs-store.test.ts`, `drafts.test.ts`, and
-  `doc-session.spec.ts` (synthetic accounts/database, 401/403 and delayed responses).
+  payload. Regression gates: `docs-store.test.ts`, `drafts.test.ts`,
+  `doc-session.spec.ts` (synthetic accounts/database, 401/403 and delayed responses) and
+  `doc-autosave.spec.ts` (requests per save, two people or tabs, failed and lost saves, closing).
 - The drawer filter matches names in the current folder only and is labelled so ("Filter this
   folder by name"). Phone drawer entry opens content, not the discussion overlay; the toggle and
   thread deep links remain reachable. Task destinations exclude drawers; success is announced only
