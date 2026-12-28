@@ -56,7 +56,7 @@ from slate.db import page_within
 from slate.models import Account, AccountKind, Event, Token, utcnow
 from slate.presence import presence
 from slate.ratelimit import Slots
-from slate.service import access, accounts, items, revert
+from slate.service import access, accounts, catchup, items, revert
 from slate.service.bus import bus
 from slate.service.core import EVENT_SIZE, event_payload
 
@@ -87,6 +87,8 @@ class Filters:
     item_id: str | None = None
     actor_id: str | None = None
     actor_kind: str | None = None  # person | agent (polling only)
+    # Replay after `items.changed`: nothing that message stands for, nor anything past it.
+    beside_cards_until: str | None = None
 
     @classmethod
     def parse(cls, type: str | None, item_id: str | None, actor_id: str | None = None) -> Filters:
@@ -132,6 +134,8 @@ def read_events(
         q = q.where(Event.item_id == filters.item_id)
     if filters.actor_id is not None:
         q = q.where(Event.actor_id == filters.actor_id)
+    if filters.beside_cards_until is not None:
+        q = q.where(Event.id <= filters.beside_cards_until, ~catchup.changes_card())
     found, more = page_within(session, q, Event.id, EVENT_SIZE, limit, newest=tail)
     rows = [event_payload(ev) for ev in found]
     return (rows[::-1] if tail else rows), more
@@ -321,20 +325,31 @@ def _lapsed(session: Session, gate: access.EventGate) -> bool:
     )
 
 
+def _bind(session: Session, gate: access.EventGate) -> bool:
+    """Read as the stream's caller, reach recomputed; False when they are cut off."""
+    mark = _reach_mark()
+    gate.load(session)
+    _fresh(gate, mark)
+    if gate.denied:
+        return False
+    # Always bound, unrestricted callers too: an unbound replay skipped the personal-
+    # event filter and the webhook-address mask that `GET /events` applies.
+    access.attach(session, gate.reader)
+    return True
+
+
 def _read_page(
     since: str, filters: Filters, gate: access.EventGate | None = None
 ) -> tuple[list[dict], bool]:
     with db.SessionLocal() as session:
-        if gate is not None:
-            mark = _reach_mark()
-            gate.load(session)
-            _fresh(gate, mark)
-            if gate.denied:
-                return [], False
-            # Always bound, unrestricted callers too: an unbound replay skipped the personal-
-            # event filter and the webhook-address mask that `GET /events` applies.
-            access.attach(session, gate.reader)
+        if gate is not None and not _bind(session, gate):
+            return [], False
         return read_events(session, since, filters, REPLAY_PAGE)
+
+
+def _read_missed(since: str, gate: access.EventGate) -> catchup.Missed | None:
+    with db.SessionLocal() as session:
+        return catchup.missed(session, since) if _bind(session, gate) else None
 
 
 def _project_with_session(
@@ -426,7 +441,7 @@ def _newest_id() -> str:
 
 
 def _sse(payload: dict[str, Any]) -> ServerSentEvent:
-    # An id-less message (`item.activity`) leaves the client's Last-Event-ID where it was.
+    # An id-less message (`item.activity`, `items.changed`) leaves the client's Last-Event-ID alone.
     return ServerSentEvent(
         data=json.dumps(payload, separators=(",", ":")),
         event=payload["type"],
@@ -453,10 +468,11 @@ async def _stream(
     *,
     generation: str | None = None,
     controls: bool = False,
+    coalesce: bool = False,
 ) -> AsyncIterator[ServerSentEvent]:
     async with streaming(gate):
         async for message in _stream_events(
-            since, filters, gate, generation=generation, controls=controls
+            since, filters, gate, generation=generation, controls=controls, coalesce=coalesce
         ):
             yield message
 
@@ -495,12 +511,15 @@ async def payloads(
     *,
     live: bool = False,
     expected_generation: str | None = None,
+    coalesce: bool = False,
 ) -> AsyncIterator[StreamItem]:
     """Every event after `since` that the caller may see, in id order: the replay from the
     SQLite `events` table, then `Ready`, then durable live rows woken by the bus (or caught on
     periodic `Heartbeat` checks). Shared by `/events/stream` and `/checkin/stream`. `live` adds
     the id-less transient messages (`item.activity`, `updates.available`): they pass the same
-    gate and filters, and never move the cursor."""
+    gate and filters, and never move the cursor. `coalesce` (a caller with no filters) replaces
+    the replayed card events with one id-less `items.changed` naming the cards to fetch again
+    (`catchup.missed`), sent first: a link that drops after it has moved no cursor past it."""
     async with bus.subscribe(live=live) as sub:
         if since is None:
             cursor, generation, _, lapsed = await stream_read(_db_state, None, gate)
@@ -517,8 +536,16 @@ async def payloads(
                 cursor = newest
                 yield Ready(cursor=cursor, generation=generation, reset=True)
             else:
-                cursor = since
-                async for payload in _replay(cursor, filters, gate):
+                cursor, replay = since, filters
+                if coalesce and gate is not None and filters == Filters():
+                    missed = await stream_read(_read_missed, since, gate)
+                    if missed is None:
+                        return
+                    if missed.ids != []:
+                        yield {"type": "items.changed", "ids": missed.ids}
+                    newest = missed.until
+                    replay = replace(filters, beside_cards_until=newest)
+                async for payload in _replay(cursor, replay, gate):
                     if gate is not None and gate.denied:
                         return
                     cursor = payload["id"]
@@ -631,10 +658,13 @@ async def _stream_events(
     *,
     generation: str | None = None,
     controls: bool = False,
+    coalesce: bool = False,
 ) -> AsyncIterator[ServerSentEvent]:
     """Replay uses current read filters; live delivery checks credentials and current reach."""
     emit_controls = controls or (generation is not None)
-    async for item in payloads(since, filters, gate, live=True, expected_generation=generation):
+    async for item in payloads(
+        since, filters, gate, live=True, expected_generation=generation, coalesce=coalesce
+    ):
         if isinstance(item, Ready):
             if emit_controls:
                 yield _control_sse(
@@ -685,6 +715,14 @@ async def stream_events(
             "clients that omit both receive bare : ready and : heartbeat SSE comments.",
         ),
     ] = False,
+    coalesce: Annotated[
+        bool,
+        Query(
+            description="Catch up by card: the missed events that change a card arrive as one "
+            "`items.changed` message naming the cards to fetch again. Ignored with a `type`, "
+            "`item_id` or `actor` filter.",
+        ),
+    ] = False,
     type: Types = None,
     item_id: ItemId = None,
     actor: Actor = None,
@@ -698,6 +736,9 @@ async def stream_events(
     periodic `heartbeat` events carry `{cursor, generation}` (and `reset: true` on `ready` when a
     cursor is stale or the database generation changed); without either, control frames are sent
     as `: ready` and `: heartbeat` SSE comments so older event-only clients see only event data.
+    With `coalesce=true` the replay starts with one `items.changed` message (no `id`) in place of
+    every event that changes a card: `ids` are the cards to read again with `GET /items?ids=`
+    (one that does not come back is gone for you), or null to load everything again.
     One token holds at most 10 open streams (429 beyond that).
     """
     actor_id = await stream_read(_actor_id, actor) if actor else None
@@ -716,6 +757,7 @@ async def stream_events(
             gate,
             generation=generation,
             controls=controls or (generation is not None),
+            coalesce=coalesce,
         ),
         ping=0,
         send_timeout=30,

@@ -50,6 +50,8 @@ export function toFeed(events: SlateEvent[]): SlateEvent[] {
   return out.reverse();
 }
 
+const recent = () => get<{ events: SlateEvent[] }>('/events?tail=true&limit=100&actor_kind=agent');
+
 class Agents {
   roster = $state<AgentEntry[]>([]);
   /** Newest first. */
@@ -74,7 +76,7 @@ class Agents {
     try {
       const [roster, tail] = await Promise.all([
         get<AgentEntry[]>('/agents?kind=all'),
-        get<{ events: SlateEvent[] }>('/events?tail=true&limit=100&actor_kind=agent'),
+        recent(),
       ]);
       if (scope !== this.#scopeGeneration) return;
       this.#show(roster, generation);
@@ -108,6 +110,18 @@ class Agents {
 
   entry(accountId: string): AgentEntry | undefined {
     return this.roster.find((r) => r.account.id === accountId);
+  }
+
+  /** The board was away: read the feed again (the board re-reads the roster on every reconnect). */
+  async caughtUp(report: (what: string, e: unknown) => void) {
+    if (!this.loaded) return;
+    const scope = this.#scopeGeneration;
+    try {
+      const tail = await recent();
+      if (scope === this.#scopeGeneration) this.feed = toFeed(tail.events);
+    } catch (e) {
+      if (scope === this.#scopeGeneration) report('refresh agent activity', e);
+    }
   }
 
   /** Every stream event passes through here (from the board store). */

@@ -1,8 +1,9 @@
 // Signing in and out, the board's lifecycle and the live stream. Data flow: open the SSE
 // stream first, buffer what it sends, load everything over REST, then apply the buffer
 // and go live. `lastEventId` is the cursor for every reconnect, so a dropped connection
-// replays exactly what it missed (docs/live-stream.md). Each event goes through the pure
-// reducer (lib/reducer.ts); what it cannot supply is fetched again here.
+// loses nothing: the server names the cards that changed meanwhile and replays every other event
+// (docs/live-stream.md). Each event goes through the pure reducer (lib/reducer.ts); what it
+// cannot supply is fetched again here.
 
 import { flushSync } from 'svelte';
 import { applyDateTimePrefs, setWorkspaceSchedule, setWorkspaceTimezone } from '../timezone';
@@ -23,7 +24,7 @@ import { workspaceDay } from '../quickadd';
 import { DEFAULT_LEAD_DAYS, laterTimeCame } from '../format';
 import { withStorage } from '../storage';
 import { TOKEN_KEY } from './state.svelte';
-import { BoardLoad } from './load.svelte';
+import { BoardLoad, REFETCH_CHUNK } from './load.svelte';
 import { EVENT_TYPES, LOAD_STALL_MS, STREAM_READY_TIMEOUT_MS, STREAM_STALL_MS } from './events';
 
 export { STREAM_READY_TIMEOUT_MS, STREAM_STALL_MS };
@@ -47,6 +48,15 @@ export class BoardStream extends BoardLoad {
   #laterAsked = new Map<string, number>();
   #projectRefetch = new Set<string>();
   #refetchTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The cards in the one refetch under way, and the open card's. */
+  #refetching: string[] | null = null;
+  #detailFlight: { id: string; again: boolean } | null = null;
+  /** What the board must read again if the link drops before it is known to have arrived: `cards`
+   * is what it shows beside the cards (known once the link has held for a heartbeat), `all` is
+   * everything (known once a full load finished). */
+  #unsettled: 'cards' | 'all' | null = null;
+  #settleDue = false; // on this connection, once `ready` and the named cards are in
+  #refetchSize = REFETCH_CHUNK;
   #clock: ReturnType<typeof setInterval> | undefined;
   #viewsTimer: ReturnType<typeof setTimeout> | undefined;
   #favoritesTimer: ReturnType<typeof setTimeout> | undefined;
@@ -287,6 +297,11 @@ export class BoardStream extends BoardLoad {
     clearTimeout(this.#refetchTimer);
     this.#refetchQueue.clear();
     this.#projectRefetch.clear();
+    this.#refetching = null;
+    this.#detailFlight = null;
+    this.#unsettled = null;
+    this.#settleDue = false;
+    this.#refetchSize = REFETCH_CHUNK;
     this.cancelRefetchRetry();
     this.#laterAsked.clear();
     clearInterval(this.#clock);
@@ -302,13 +317,15 @@ export class BoardStream extends BoardLoad {
 
   /** Coalesce structure and full reloads. A full reload also loads the structure. */
   #scheduleReload(all: boolean) {
+    if (!all && this.#settleDue) return; // read once, when the cards are in
     this.#reloadAll ||= all;
     clearTimeout(this.#reloadTimer);
     this.#reloadTimer = setTimeout(() => {
       this.#reloadTimer = undefined;
       const all = this.#reloadAll;
       this.#reloadAll = false;
-      const load = all ? this.loadAll() : this.loadStructure();
+      if (all) this.#unsettled = 'all';
+      const load = all ? this.loadAll().then(() => this.#loadedAll()) : this.loadStructure();
       load.catch((e) => this.loadFailed(all ? 'refresh the board' : 'refresh board structure', e));
     }, 100);
   }
@@ -359,6 +376,7 @@ export class BoardStream extends BoardLoad {
     params.set('controls', '1');
     if (this.lastEventId) {
       params.set('since', this.lastEventId);
+      params.set('coalesce', '1');
       if (this.dbGeneration) params.set('generation', this.dbGeneration);
     }
     // One stream at a time: a source left open here would keep delivering events twice.
@@ -380,6 +398,7 @@ export class BoardStream extends BoardLoad {
         // Headers arrived; keep the ready-timeout watchdog armed until `ready` confirms the
         // server's durable log subscription, while allowing initial parallel REST reads to proceed.
         this.#armWatchdog(source, STREAM_READY_TIMEOUT_MS);
+        this.#linkIsBack();
         finish(true);
       };
       source.addEventListener('ready', (m) => {
@@ -409,7 +428,8 @@ export class BoardStream extends BoardLoad {
         if (typeof ctrl.generation === 'string' && ctrl.generation) {
           this.dbGeneration = ctrl.generation;
         }
-        if (!this.lastEventId && typeof ctrl.cursor === 'string' && ctrl.cursor) {
+        // Everything up to here has arrived, the changes that came as `items.changed` too.
+        if (typeof ctrl.cursor === 'string' && ctrl.cursor > this.lastEventId) {
           this.lastEventId = ctrl.cursor;
         }
         this.conn = 'live';
@@ -421,6 +441,9 @@ export class BoardStream extends BoardLoad {
           this.#backoff = 1000;
           void agents.refreshRoster((what, e) => this.loadFailed(what, e));
           if (this.openId) void liveActivity.load(this.openId);
+          this.#refreshOpen();
+          this.#settleDue = this.#unsettled !== null;
+          this.#settle();
         }
         finish(true);
       });
@@ -450,6 +473,8 @@ export class BoardStream extends BoardLoad {
         if (typeof ctrl.generation === 'string' && ctrl.generation) {
           this.dbGeneration = ctrl.generation;
         }
+        if (this.#unsettled === 'cards' && !this.#settleDue) this.#unsettled = null;
+        this.#refetchSize = REFETCH_CHUNK;
       });
       source.onmessage = (m) => this.#receive(source, m);
       // Named SSE events (`event: item.updated`) do not reach onmessage; listen by type prefix
@@ -533,13 +558,69 @@ export class BoardStream extends BoardLoad {
       updates.takeEvent(ev);
       return;
     }
+    if (ev.type === 'items.changed') {
+      if (this.#source === source) this.#catchUp((ev as unknown as { ids: string[] | null }).ids);
+      return;
+    }
     if (!ev.id || ev.id <= this.lastEventId) return;
     this.lastEventId = ev.id;
+    // A long replay over a link that keeps dropping gets a little further each time: try again
+    // soon, not later and later.
+    if (this.ready) this.#backoff = 1000;
     if (this.#buffer) this.#buffer.push(ev);
     else {
       this.#incoming.push(ev);
       this.#scheduleDrain();
     }
+  }
+
+  // --- catching up --------------------------------------------------------------------------
+
+  /** What changed while the board was away: the cards to fetch again, or null when its own access
+   * did and everything may differ. It comes before the replay and moves no cursor, so a link that
+   * drops before `ready` brings it again. */
+  #catchUp(ids: string[] | null) {
+    this.#unsettled = ids && this.#unsettled !== 'all' ? 'cards' : 'all';
+    this.#settleDue = true;
+    // Asked for while away, or answered: a fresh load would know only what the card says.
+    if (!ids) this.runRequested = {};
+    for (const id of ids ?? []) {
+      delete this.runRequested[id];
+      this.#refetchQueue.add(id);
+    }
+    void this.#flushRefetch();
+  }
+
+  /** Once per catch-up, what each missed event would have asked for: the nav, the dots and
+   * whatever else is on screen. The cards go first: on a slow link the rest would only delay
+   * them. A link that drops again may cut any of these off, so they are asked for on each
+   * reconnect until it holds. */
+  #settle() {
+    if (!this.#settleDue || this.conn !== 'live' || this.#refetching || this.#refetchQueue.size) return;
+    this.#settleDue = false;
+    if (this.#unsettled === 'all') this.#scheduleAccessReload();
+    else {
+      this.#scheduleReload(false);
+      this.#scheduleDots();
+    }
+    void agents.caughtUp((what, e) => this.loadFailed(what, e));
+    for (const fn of this.#listeners) fn({ type: 'items.changed' } as SlateEvent);
+  }
+
+  /** A full load finished; what it starts and does not wait for (the dots) may still be on its way. */
+  #loadedAll() {
+    if (this.#unsettled === 'all') this.#unsettled = 'cards';
+  }
+
+  /** A request from before a drop may never be answered: what it asked for goes out again, fewer
+   * cards at a time, as an answer that did not fit between two drops would not fit the next time. */
+  #linkIsBack() {
+    const cut = [...(this.#refetching ?? []), ...this.takeRefetchRetry()];
+    if (cut.length) this.#refetchSize = Math.max(25, this.#refetchSize / 2);
+    for (const id of cut) this.#refetchQueue.add(id);
+    this.#refetching = null;
+    this.#detailFlight = null;
+    void this.#flushRefetch();
   }
 
   // Live events are applied in batches. Every applied batch re-runs the views over every item
@@ -622,14 +703,10 @@ export class BoardStream extends BoardLoad {
         location.reload(); // discard docs, blobs, chat and details that may have lost access
         return;
       }
-      clearTimeout(this.#accessTimer);
-      this.#accessTimer = setTimeout(() => void this.#reloadAccess(), 100);
+      this.#scheduleAccessReload();
     }
     agents.onEvent(ev, (what, e) => this.loadFailed(what, e)); // the Agents page's roster and live feed
-    if (dotsChangedBy(ev, this.me?.account.id)) {
-      clearTimeout(this.#dotsTimer);
-      this.#dotsTimer = setTimeout(() => void this.loadCommentDots(), 150);
-    }
+    if (dotsChangedBy(ev, this.me?.account.id)) this.#scheduleDots();
     if (ev.item_id && ev.type === 'item.run_requested') {
       const reason = (ev.after as { reason?: string } | null)?.reason;
       const item = this.items[ev.item_id];
@@ -718,9 +795,35 @@ export class BoardStream extends BoardLoad {
     if (this.openId && ev.item_id) {
       const touched = this.items[ev.item_id];
       if (ev.item_id === this.openId || touched?.parent_id === this.openId) {
-        void this.refreshDetail();
+        this.#refreshOpen();
       }
     }
+  }
+
+  #scheduleDots() {
+    clearTimeout(this.#dotsTimer);
+    this.#dotsTimer = setTimeout(() => void this.loadCommentDots(), 150);
+  }
+
+  #scheduleAccessReload() {
+    clearTimeout(this.#accessTimer);
+    this.#accessTimer = setTimeout(() => void this.#reloadAccess(), 100);
+  }
+
+  /** The open card changed. One fetch at a time: changes that come meanwhile share the next. */
+  #refreshOpen() {
+    const id = this.openId;
+    if (!id) return;
+    if (this.#detailFlight?.id === id) {
+      this.#detailFlight.again = true;
+      return;
+    }
+    const flight = (this.#detailFlight = { id, again: false });
+    void this.refreshDetail().then(() => {
+      if (this.#detailFlight !== flight) return;
+      this.#detailFlight = null;
+      if (flight.again) this.#refreshOpen();
+    });
   }
 
   #accessTimer: ReturnType<typeof setTimeout> | undefined;
@@ -734,21 +837,26 @@ export class BoardStream extends BoardLoad {
       setWorkspaceTimezone(me.timezone);
       setWorkspaceSchedule(me);
       await this.loadAll();
+      this.#loadedAll();
     } catch (e) {
       this.loadFailed('refresh board access', e);
     }
   }
 
+  /** Fetch the queued cards, one request at a time: on a slow link the changes that arrive
+   * meanwhile share the next one instead of each starting their own. */
   async #flushRefetch() {
-    const gen = this.#startGen;
-    const ids = [...this.#refetchQueue];
-    const pendingProjects = [...this.#projectRefetch];
-    this.#refetchQueue.clear();
-    this.#projectRefetch.clear();
-    await this.refetchItems(ids);
-    if (gen === this.#startGen && this.#inProject(...pendingProjects.map((id) => this.items[id]?.list_id))) {
-      this.#scheduleReload(false);
+    while (this.#refetchQueue.size && !this.#refetching) {
+      const ids = [...this.#refetchQueue].slice(0, this.#refetchSize);
+      for (const id of ids) this.#refetchQueue.delete(id);
+      this.#refetching = ids;
+      await this.refetchItems(ids);
+      if (this.#refetching !== ids) return; // a restart or a reconnect took over
+      this.#refetching = null;
+      const projects = ids.filter((id) => this.#projectRefetch.delete(id));
+      if (this.#inProject(...projects.map((id) => this.items[id]?.list_id))) this.#scheduleReload(false);
     }
+    this.#settle();
   }
 
   #inProject(...listIds: (string | undefined)[]) {

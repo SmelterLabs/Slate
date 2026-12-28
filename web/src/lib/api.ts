@@ -46,6 +46,13 @@ export const OFFLINE_DETAIL = (method = 'GET') =>
       ? 'Could not reach Slate (weak connection?)'
       : 'Could not reach Slate, so that change was not saved (weak connection?). Try again.';
 
+/** A good answer whose body never finished arriving, or is not what Slate sends. It is no answer
+ * for a read; for a write the change was made, and only its result is unknown. */
+const CUT_OFF_DETAIL = (method: string) =>
+  method === 'GET'
+    ? OFFLINE_DETAIL()
+    : 'Slate took that change, but its answer was cut off (weak connection?). Check it before trying again.';
+
 function detailOf(body: unknown, fallback: string): string {
   const d = (body as { detail?: unknown } | null)?.detail;
   if (typeof d === 'string') return d;
@@ -96,8 +103,15 @@ export async function apiMeta<T>(
   }
   const resHeaders = res.headers ?? new Headers();
   if (res.status === 204) return { data: undefined as T, headers: resHeaders };
-  const data = await (res.ok ? noteArrival(res, path) : res).json().catch(() => null);
-  if (!res.ok) throw new ApiError(res.status, detailOf(data, `${res.status} ${res.statusText}`));
+  if (!res.ok) {
+    const problem = await res.json().catch(() => null);
+    throw new ApiError(res.status, detailOf(problem, `${res.status} ${res.statusText}`));
+  }
+  const data = await noteArrival(res, path)
+    .json()
+    .catch(() => {
+      throw new ApiError(0, CUT_OFF_DETAIL(method));
+    });
   recordResponseHeaders(data, resHeaders);
   return { data: data as T, headers: resHeaders };
 }

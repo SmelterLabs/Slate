@@ -163,6 +163,7 @@ export const EVENT_TYPES = [
   'push.unsubscribed',
   'push.expired',
   'settings.changed',
+  'items.changed',
   'updates.available',
   'doc.created',
   'doc.updated',

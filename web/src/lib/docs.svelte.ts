@@ -379,7 +379,10 @@ class Docs {
       else if (this.current && /^doc\.(created|moved|archived|unarchived|deleted)$/.test(ev.type)) {
         this.#scheduleRefresh();
       }
-    } else if (this.current && ev.item_id && this.current.missing_tasks.includes(ev.item_id)) {
+    } else if (
+      this.current?.missing_tasks.length &&
+      (ev.type === 'items.changed' || (ev.item_id && this.current.missing_tasks.includes(ev.item_id)))
+    ) {
       this.#scheduleRefresh();
     }
   }
