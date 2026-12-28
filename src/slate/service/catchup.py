@@ -20,7 +20,7 @@ from typing import Any
 from sqlalchemy import and_, case, not_, or_, select
 from sqlalchemy.orm import Session
 
-from slate.models import Event, Item, ItemLink, ItemTag, List, Role
+from slate.models import Event, Item, ItemLink, ItemTag, List, Role, Share
 from slate.service import access, guests
 from slate.service.item_cache import ITEM_SCOPED, NO_EFFECT
 
@@ -61,10 +61,15 @@ def missed(session: Session, since: str) -> Missed:
     reader = access.caller(session)
     steps: list[_Step] = []
     tags: set[str] = set()
-    until, reload = since, _shares_changed(session, reader, since)
+    until, reload = since, False
     # Whose changes to a list or a section a guest's stream passes on but its replay leaves out.
     agents = guests.workspace_agent_ids(session) if reader.role == Role.guest else set()
-    placed = or_(Event.field == "list_id", Event.type.in_(GONE), Event.field.in_(REACH_FIELDS))
+    placed = or_(
+        Event.field == "list_id",
+        Event.type.in_(GONE),
+        Event.field.in_(REACH_FIELDS),
+        Event.type.startswith("share."),
+    )
     query = (
         select(
             Event.id,
@@ -161,6 +166,8 @@ def _changes_reach(session: Session, reader: access.Access, ev: Any) -> bool:
         return ev.subject_id == reader.account_id and (
             ev.type == "account.role_changed" or ev.field == "scope_json"
         )
+    if ev.type.startswith("share."):
+        return not reader.unrestricted and _share_account(session, ev) == reader.account_id
     if reader.is_admin or ev.field not in REACH_FIELDS:
         return False
     if ev.type == "section.updated":  # a member saw it before it was private; a guest did not
@@ -173,9 +180,10 @@ def _changes_reach(session: Session, reader: access.Access, ev: Any) -> bool:
     return reader.list_level(ev.subject_id) > 0 or any(reader.section_level(p) for p in places)
 
 
-def _shares_changed(session: Session, reader: access.Access, since: str) -> bool:
-    """A share of the reader's own came, changed or went (the only ones its read filter shows)."""
-    if reader.unrestricted:
-        return False
-    shares = select(Event.id).where(Event.id > since, Event.type.startswith("share."))
-    return session.scalar(shares.limit(1)) is not None
+def _share_account(session: Session, ev: Any) -> str | None:
+    """Whose share the event is about: its snapshot says, or for a new level the share itself (one
+    revoked since has an event of its own)."""
+    snap = ev.after or ev.before
+    if isinstance(snap, dict):
+        return snap.get("account_id")
+    return session.scalar(select(Share.account_id).where(Share.id == ev.subject_id))

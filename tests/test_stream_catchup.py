@@ -283,6 +283,36 @@ def test_a_workspace_agents_change_to_a_list_reaches_a_guest_that_was_away(world
     assert board.replay()[0] == [{"type": "items.changed", "ids": None}]
 
 
+@pytest.mark.parametrize("who", ("member", "guest"))
+def test_a_share_changed_by_a_workspace_agent_loads_the_board_again(world, who):
+    """The replay leaves the agent's share events out of a guest's, but its reach did change."""
+    world.call("PUT", "/settings/agents", {"denied": []})  # the owner lets agents share
+    robot = world.post(
+        "/accounts", handle="other-agent", display_name="Other", kind="agent", role="admin"
+    )
+    token = world.post(f"/accounts/{robot['id']}/tokens", scopes=["admin"])["token"]
+    admin = {"Authorization": f"Bearer {token}"}
+    account = getattr(world, who)
+    body = {"account_id": account["id"], "scope_kind": "list", "scope_id": world.secret["id"]}
+    card = world.card("Shared by the agent", world.secret)
+    board = Away(world, who)
+    for level in ("view", "edit", None):  # granted, changed, revoked
+        board.since = _cursor()
+        if level:
+            share = world.call("PUT", "/shares", {**body, "level": level}, h=admin)
+        else:
+            world.call("DELETE", f"/shares/{share['id']}", h=admin)
+        assert board.wake() is None, level
+        assert (card in board.cards) == bool(level)
+        board.assert_right()
+
+    # Someone else's share is no news to this reader.
+    board.since = _cursor()
+    other = world.member if who == "guest" else world.guest
+    world.call("PUT", "/shares", {**body, "account_id": other["id"], "level": "view"}, h=admin)
+    assert board.wake() == []
+
+
 # --- the wire --------------------------------------------------------------------------------
 
 
