@@ -51,7 +51,12 @@ Where work goes when it leaves the board, and how data leaves Slate.
   (`closed=true&archived=false&order=completed`), Put away, Lists and sections (the
   archived ones), Trash (Restore, Delete forever with a confirm, admin Empty trash,
   days left). Header: Export JSON/CSV and owner Backup, downloaded through a blob because they need
-  the token (`lib/archive.ts`). It reloads on item events (250 ms debounce). "Move to trash" is in
+  the token (`lib/archive.ts`). A tab reads its whole list with `fields=` cut to what a row shows
+  (`FIELDS`), and reads it again (250 ms debounce) only on an event that can add, remove, reorder or
+  reword one of its rows (`changesRows`): a comment, a report or a priority change asks for nothing.
+  It draws 100 rows and **Show more** adds 300 (`lib/rowgroups.svelte.ts`); the filter searches
+  every row, and a row finds its parent's title through one map. A field a row starts to show goes in
+  `FIELDS`. "Move to trash" is in
   the task window ⋯, the card menu and the palette, with Undo (restore) in the toast; list and
   section ⋯ menus export that scope. The reducer treats `item.trashed`/`item.restored` like archive
   (sets `trashed_at` and `archived_at`; restore of an unknown item refetches) and `item.purged` like
