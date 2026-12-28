@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -41,7 +41,7 @@ from slate.models import (
     ItemRead,
     utcnow,
 )
-from slate.service import accounts, attention, cursors
+from slate.service import access, accounts, attention, cursors
 from slate.service.accounts import hash_token
 from slate.service.core import Actor, apply_change
 from slate.service.errors import Forbidden, Gone
@@ -133,25 +133,37 @@ def _recipients(session: Session) -> dict[str, Account]:
     }
 
 
+def seen_by(account_id: Any) -> Any:
+    """SQL: the account (an id, or the `accounts.id` column) has seen the event on the board
+    since it happened."""
+    exposed = func.json_each(ChannelRead.exposed_ids).table_valued("value")
+    return or_(
+        exists().where(InboxState.account_id == account_id, InboxState.read_through >= Event.id),
+        exists().where(InboxMark.account_id == account_id, InboxMark.event_id == Event.id),
+        exists().where(
+            ItemRead.account_id == account_id,
+            ItemRead.item_id == Event.item_id,
+            ItemRead.read_at >= Event.at,
+        ),
+        and_(
+            Event.type.startswith("message."),
+            exists().where(
+                ChannelRead.account_id == account_id,
+                ChannelRead.channel == func.json_extract(Event.after_json, "$.channel"),
+                or_(
+                    ChannelRead.read_through >= Event.subject_id,
+                    Event.subject_id.in_(select(exposed.c.value)),
+                ),
+            ),
+        ),
+    )
+
+
 def seen(session: Session, account: Account, ev: Event) -> bool:
     """Whether the account has seen `ev` on the board since it happened."""
-    state = session.get(InboxState, account.id)
-    if state and state.read_through and ev.id <= state.read_through:
-        return True
-    if session.get(InboxMark, (account.id, ev.id)) is not None:
-        return True
-    if ev.item_id:
-        read = session.get(ItemRead, (account.id, ev.item_id))
-        if read is not None and read.read_at >= ev.at:
-            return True
-    if ev.type.startswith("message.") and ev.subject_id:
-        channel = (ev.after_json or {}).get("channel") if isinstance(ev.after_json, dict) else None
-        row = session.get(ChannelRead, (account.id, channel)) if channel else None
-        if row is not None and (
-            ev.subject_id <= row.read_through or ev.subject_id in (row.exposed_ids or [])
-        ):
-            return True
-    return False
+    # Unfiltered: an event the account can no longer reach is not one it has not seen.
+    with access.unrestricted(session):
+        return bool(session.scalar(select(seen_by(account.id)).where(Event.id == ev.id)))
 
 
 def process(session: Session, send: Sender | None, now: datetime | None = None) -> int:
