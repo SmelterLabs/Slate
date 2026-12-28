@@ -8,6 +8,7 @@ import {
   defaultConfig,
   dueBucket,
   matchFilter,
+  namesUnknown,
   normalizeConfig,
   onDay,
   quickDays,
@@ -376,6 +377,16 @@ describe('filters', () => {
     expect(m(item({ created_by: null }), f([{ field: 'created_by', cmp: 'is_not', value: 'me' }]))).toBe(true);
     expect(m(item({ created_at: '2026-10-20T00:00:00Z' }), f([{ field: 'created', cmp: 'within_days', value: 7 }]))).toBe(true);
     expect(m(item({ updated_at: '2026-10-01T00:00:00Z' }), f([{ field: 'updated', cmp: 'within_days', value: 7 }]))).toBe(false);
+  });
+
+  it('knows when a filter asks about an account it cannot name', () => {
+    const asks = (field: string, value: unknown, cmp = 'is') => namesUnknown(f([{ field, cmp, value }]), ctx());
+    expect(asks('created_by', 'nobody')).toBe(true);
+    expect(asks('waiting_on', ['agent', 'nobody'])).toBe(true);
+    expect(namesUnknown(f([f([{ field: 'created_by', cmp: 'is_not', value: 'nobody' }], 'or')]), ctx())).toBe(true);
+    expect(asks('created_by', ['me', 'agent', 'A_agent'])).toBe(false);
+    expect(asks('waiting_on', null, 'empty')).toBe(false);
+    expect(asks('assignee', 'nobody')).toBe(false); // matched on the card's own handles
   });
 
   it('ignores unfinished rules and empty nested groups instead of widening OR filters', () => {

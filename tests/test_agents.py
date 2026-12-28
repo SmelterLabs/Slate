@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
-import pytest
+from datetime import datetime, timedelta
 
-from conftest import API
+import pytest
+from sqlalchemy import insert
+
+from conftest import API, raw_write
+from slate.db import SessionLocal
+from slate.ids import event_id_floor
+from slate.models import Account, Event, utcnow
 from slate.presence import presence
 from slate.ratelimit import limiter
+from slate.service import access, agents
 from slate.settings import settings
 
 
@@ -277,3 +284,163 @@ async def test_a_refused_mcp_call_costs_no_access_computation(alex, counted_bind
     refused = [a for a in answers if a.is_error and "rate limit" in a.content[0].text]
     assert len(refused) == 2
     assert counted_binds["n"] == 2
+
+
+# --- The roster reads the newest event and the last day, not every event ----------------------
+
+
+def _write_events(rows: list[tuple[str, datetime, datetime, str | None]]) -> None:
+    """Events as another day left them: `(actor id, id minted at, at, item id)`."""
+    raw_write(
+        insert(Event).values(
+            [
+                {
+                    "id": event_id_floor(minted)[:7] + f"{n:05d}",
+                    "actor_id": actor,
+                    "item_id": item,
+                    "subject_id": item,
+                    "source": "api",
+                    "type": "item.updated",
+                    "at": at,
+                }
+                for n, (actor, minted, at, item) in enumerate(rows)
+            ]
+        )
+    )
+
+
+def _roster_by_handle(client, h, kind="all") -> dict[str, dict]:
+    r = client.get(f"{API}/agents", params={"kind": kind}, headers=h)
+    assert r.status_code == 200, r.text
+    return {row["account"]["handle"]: row for row in r.json()}
+
+
+def test_the_roster_costs_the_same_whatever_the_history(client, alex, todo, make_account, db):
+    """SQLite's own step count, which a busy machine cannot move: ten times the old events must
+    not cost more, for a caller who sees everything and for one with a filter on every event."""
+    agent, _ = make_account("my-agent")
+    member, _ = make_account("member", kind="person")
+    item = _item(client, alex, todo["id"])
+    now = utcnow()
+
+    def steps(account_id: str | None) -> int:
+        with SessionLocal() as session:
+            if account_id is not None:
+                access.attach(session, access.compute(session, session.get(Account, account_id)))
+            agents.roster(session, now=now)  # the caller's own access is read once
+            raw = session.connection().connection.driver_connection
+            count = 0
+
+            def tick() -> int:
+                nonlocal count
+                count += 1
+                return 0
+
+            raw.set_progress_handler(tick, 1)
+            try:
+                rows = agents.roster(session, now=now)
+            finally:
+                raw.set_progress_handler(None, 0)
+            assert [r["account"]["handle"] for r in rows] == ["my-agent"]
+            assert rows[0]["last_event_at"] is not None
+            return count
+
+    old = now - timedelta(days=90)
+
+    def history(first: int, n: int) -> None:
+        times = [old + timedelta(minutes=first + i) for i in range(n)]
+        _write_events([(agent["id"], t, t, item["id"]) for t in times])
+
+    history(0, 200)
+    before = {who: steps(who) for who in (None, member["id"])}
+    history(200, 2000)
+    after = {who: steps(who) for who in (None, member["id"])}
+    for who, cost in before.items():
+        assert after[who] <= cost * 1.1, (who, before, after)
+
+
+def test_the_roster_counts_a_day_by_the_time_of_the_event(client, alex, todo, make_account, db):
+    """`at` decides the 24 hours, to the microsecond, though the read starts from the id: an id's
+    clock may run ahead of `at` or behind it. The newest event is the one with the newest id."""
+    agent, _ = make_account("my-agent")
+    make_account("other-agent")  # it has never done anything
+    now = utcnow() + timedelta(days=30)
+    since = now - agents.ACTIVITY_WINDOW
+    tick, hour = timedelta(microseconds=1), timedelta(hours=1)
+    newest_at = now - 3 * hour
+    _write_events(
+        [
+            (agent["id"], since - tick, since - tick, None),  # just outside
+            (agent["id"], since, since, None),  # exactly a day ago counts
+            (agent["id"], since - 20 * hour, since + hour, None),  # id behind `at`
+            (agent["id"], since + 2 * hour, since - hour, None),  # id ahead of `at`
+            (agent["id"], now - 2 * hour, now - hour, None),
+            (agent["id"], now - hour, newest_at, None),
+        ]
+    )
+    rows = {r["account"]["handle"]: r for r in agents.roster(db, now=now)}
+    assert rows["my-agent"]["events_24h"] == 4
+    assert rows["my-agent"]["last_event_at"] == newest_at
+    assert rows["other-agent"]["events_24h"] == 0
+    assert rows["other-agent"]["last_event_at"] is None
+    assert list(rows) == ["my-agent", "other-agent"]
+
+
+def test_the_roster_tells_each_caller_of_the_newest_event_it_may_see(
+    client, alex, todo, make_account
+):
+    """The newest event is looked up behind the caller's filter: a later one on a private list
+    neither shows its time nor hides the older one."""
+    agent, _ = make_account("my-agent")
+    _, member = make_account("member", kind="person")
+    guest = client.post(
+        f"{API}/accounts",
+        json={"handle": "guest", "display_name": "Guest", "kind": "person", "role": "guest"},
+        headers=alex,
+    ).json()
+    token = client.post(
+        f"{API}/accounts/{guest['id']}/tokens", json={"scopes": ["read"]}, headers=alex
+    ).json()["token"]
+    shared = _item(client, alex, todo["id"])
+    private = client.post(
+        f"{API}/lists", json={"section_id": todo["section_id"], "name": "Private"}, headers=alex
+    ).json()
+    client.patch(
+        f"{API}/lists/{private['id']}", json={"private": True}, headers=alex
+    ).raise_for_status()
+    hidden = _item(client, alex, private["id"])
+    client.put(
+        f"{API}/shares",
+        json={
+            "account_id": guest["id"],
+            "scope_kind": "list",
+            "scope_id": todo["id"],
+            "level": "view",
+        },
+        headers=alex,
+    ).raise_for_status()
+
+    owner_id = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
+    ahead = utcnow() + timedelta(minutes=5)  # newer than everything the setup wrote
+    on_shared, on_private = ahead, ahead + timedelta(minutes=1)
+    _write_events(
+        [
+            (who, at, at, item["id"])
+            for who in (agent["id"], owner_id)
+            for at, item in ((on_shared, shared), (on_private, hidden))
+        ]
+    )
+
+    def last(h, handle):
+        at = _roster_by_handle(client, h)[handle]["last_event_at"]
+        return datetime.fromisoformat(at)
+
+    assert last(alex, "my-agent") == last(alex, "alex") == on_private
+    assert last(member, "my-agent") == last(member, "alex") == on_shared
+    as_guest = {"Authorization": f"Bearer {token}"}
+    assert last(as_guest, "alex") == on_shared
+    assert "my-agent" not in _roster_by_handle(client, as_guest)
+    assert (
+        _roster_by_handle(client, alex)["my-agent"]["events_24h"]
+        == _roster_by_handle(client, member)["my-agent"]["events_24h"] + 1
+    )

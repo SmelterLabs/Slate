@@ -79,7 +79,9 @@ clients, the skill), `docs/chat.md` (chat), `docs/notifications.md` (push).
 - **Roster** (`service/agents.py`, `GET /agents?kind=agent|person|all`, MCP `slate_agents`): one row
   per account with presence, whose personal agent it is (`account.owner_account_id`), what it is on
   (items whose flag it set), open assignments, events in
-  the last 24 h (index `ix_events_actor_id_id`) and how often the rate limit refused it. "What it
+  the last 24 h, the time of its newest event and how often the rate limit refused it. Both event
+  reads walk `ix_events_actor_id_id` back from its newest end (an id bound for the day, `LIMIT 1` for
+  the newest), so older history is read only for a caller who may see none of the newer events. "What it
   is on" and the open assignments leave out cards in an archived list or section or a reference
   list; "what it is on" lists only flagged items that are not archived, not trashed and not in a done or
   cancelled status, the same rule as Needs you (`web/src/lib/attention.ts`).
@@ -185,6 +187,11 @@ direct reads. Work offers, queue counts and the daily digest omit them.
   Order: own before pool, priority, due (nulls last), position, created. **Every NOT branch tests
   for NULL first**: `NOT (lease.account_id = me)` is NULL for an item without a lease and would drop
   the row.
+  **A card's events are found by the card.** The per-card lookups (newest finish, open Asks, last Run
+  now) match event type and actor through `work._no_index` (SQL `+column`), so SQLite reads the
+  card's own events instead of everything the agent ever did; without `pool` the select starts from
+  the caller's own cards. `tests/test_work_cost.py` holds the cost flat as history grows. The agent
+  plan and the digest run the same select per agent.
 - **Races:** take, renewal, expiry and finish share the mutation lock. WorkLease/ChatWake carry
   per-attempt run_id; direct report guards and proof checks prevent same-account duplicates and
   foreign takeover. Tests exercise late finish, renewal-versus-expiry and lost result-response
@@ -234,6 +241,9 @@ direct reads. Work offers, queue counts and the daily digest omit them.
   attempt first looks at the caller's token, account and shares again (`access.refresh`): a wait
   whose token was revoked ends in a 403 and takes nothing. `/work/next` and
   `/checkin` take `wait` (≤ 60 s; MCP ≤ 25 s to stay under the stdio bridge's 30 s HTTP timeout).
+  uvicorn waits for every open request before it stops, so on a stop `wire.Protocol.shutdown`
+  calls `bus.stop()`: each wait checks the caller once more, takes nothing, and returns the answer
+  it gives when its time runs out. Anything new that parks a request must watch `bus.stopping`.
 - **Agent stream** (`GET /checkin/stream`, in `api/checkin.py`): built on `api/events.payloads()`
   (the `/events/stream` replay-then-live generator, factored out; same permission gate,
   `EventGate`). Each visible event goes through `_judge` in the threadpool: `checkin.why()` (on a

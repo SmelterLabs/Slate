@@ -318,6 +318,12 @@ def test_guest_audit_sees_only_shared(client, alex, world):
     assert not any(
         e["type"] == "account.created" and e["subject_id"] != guest["id"] for e in entries
     )
+    # The filter menus offer only what is in the log this guest can read.
+    facets = client.get(f"{API}/audit/facets", headers=gh).json()
+    assert facets["types"] == sorted({e["type"] for e in entries})
+    assert {a["id"] for a in facets["actors"]} == {e["actor"]["id"] for e in entries}
+    everything = client.get(f"{API}/audit/facets", headers=alex).json()
+    assert set(facets["types"]) < set(everything["types"])
 
 
 def test_mcp_honours_access(client, alex, world, db):
