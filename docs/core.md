@@ -46,8 +46,10 @@ Paths like `service/items.py` are relative to [src/slate](../src/slate/). See th
 - **Finding events:** `(item_id, type, id)` answers "this item's newest event of a type",
   `(type, id)` a type filter in log order, `(actor_id, id)` one account's history. The first two go
   together: with `(type, id)` alone SQLite walks a whole type for each item. No `ANALYZE` runs, so
-  SQLite chooses by the columns an index covers, not by the data. `items (list_id, position)` gives
-  a new card the end of its list.
+  SQLite chooses by the columns an index covers, not by the data. Given a type and many subject ids
+  it walks the type, so a read of the events about a set of rows asks by `subject_id` alone and
+  checks the type in Python (`comments._events_about`). `items (list_id, position)` gives a new card
+  the end of its list.
 - **`items.last_due_event`**: the last due stage emitted for the item, which makes due events
   idempotent (`docs/recurrence.md`, Due events).
 - **`lists.default_status_id` ↔ `statuses.list_id`** is a circular FK; `use_alter=True` names it,
