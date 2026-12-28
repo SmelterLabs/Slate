@@ -357,15 +357,19 @@ def members(session: Session) -> list[dict[str, Any]]:
     counts = dict(
         session.execute(select(Share.account_id, func.count()).group_by(Share.account_id)).all()
     )
-    last = dict(
-        session.execute(select(Event.actor_id, func.max(Event.at)).group_by(Event.actor_id)).all()
+    last_active = (
+        select(Event.at)
+        .where(Event.actor_id == Account.id)
+        .order_by(Event.id.desc())
+        .limit(1)
+        .scalar_subquery()
     )
     return [
         {
             "account": a,
             "role": _role(a),
             "shares": counts.get(a.id, 0),
-            "last_active_at": last.get(a.id),
+            "last_active_at": last,
         }
-        for a in session.scalars(select(Account).order_by(Account.handle))
+        for a, last in session.execute(select(Account, last_active).order_by(Account.handle))
     ]
