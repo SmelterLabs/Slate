@@ -23,6 +23,47 @@ test('load failures tell you which board data could not be refreshed', async ({ 
   await expect(page.getByRole('alert')).toContainText('Could not load task details');
 });
 
+test('cards show before the agents list, and a view that needs its names waits for them', async ({ page }) => {
+  const { sectionId } = seed();
+  // An agent no card is assigned to: only the lists of accounts name it.
+  const bot = await api<{ id: string }>('POST', '/accounts', { handle: 'other-agent', display_name: 'Other Agent', kind: 'agent' });
+  const { token } = await api<{ token: string }>('POST', `/accounts/${bot.id}/tokens`, { label: 'e2e', scopes: ['read', 'write'] });
+  const list = await api<{ id: string }>('POST', '/lists', { section_id: sectionId, name: 'Before the roster' });
+  const make = (title: string, token?: string) => api('POST', '/items', { list_id: list.id, title }, token);
+  await make('Filed by alex');
+  await make('Filed by the agent', token);
+  await api('POST', '/views', { scope_kind: 'list', scope_id: list.id, name: 'All cards', config: {} });
+  const filed = await api<{ id: string }>('POST', '/views', {
+    scope_kind: 'list', scope_id: list.id, name: 'From the agent',
+    config: { filter: { op: 'and', rules: [{ field: 'created_by', cmp: 'is', value: ['other-agent'] }] } },
+  });
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  for (const path of ['**/api/v1/agents?kind=all', '**/api/v1/accounts']) {
+    await page.route(path, async (route) => {
+      await held;
+      await route.continue();
+    });
+  }
+  await signIn(page);
+  await page.goto(`/#/list/${list.id}`);
+  const cards = page.locator('main .card');
+  await expect(cards).toHaveCount(2);
+
+  // Who `other-agent` is has not arrived: an outline, not "No tasks match" and not the wrong cards.
+  await page.locator(`a[data-view="${filed.id}"]`).click();
+  await expect(page.locator('main .skeleton-page')).toBeVisible();
+  await expect(cards).toHaveCount(0);
+  await expect(page.getByText('No tasks match')).toHaveCount(0);
+
+  release();
+  await expect(cards).toHaveCount(1);
+  await expect(cards).toContainText('Filed by the agent');
+  await expect(page.locator('main .skeleton-page')).toHaveCount(0);
+  await api('PATCH', `/lists/${list.id}`, { archived: true });
+  await api('PATCH', `/accounts/${bot.id}`, { disabled: true });
+});
+
 test('a refused save leaves the control showing what is saved', async ({ page }) => {
   await page.route('**/api/v1/settings/agents', (route) =>
     route.request().method() === 'PUT'
