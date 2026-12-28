@@ -384,7 +384,7 @@ def test_runner_files_survive_a_reader_holding_them_open(
     client, alex, todo, make_account, tmp_path, monkeypatch
 ):
     """On Windows a file someone has open cannot be replaced. The state file is tried again;
-    the drain receipt, rewritten every second, is skipped instead of killing its thread."""
+    the drain receipt, tried again on the next pass, is skipped instead of killing its thread."""
     import slate_runner
 
     _, h = make_account("agent")
