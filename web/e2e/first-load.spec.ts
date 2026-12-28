@@ -148,8 +148,16 @@ test('My Work and a list with only finished tasks wait for them too', async ({ p
   await page.goto('/#/home');
   const tile = page.locator('.work-tile', { hasText: 'Done this week' });
   await expect(tile).toContainText('…');
+  // The tile leads somewhere before its tasks are in: their card, which says they are coming.
+  const finished = page.locator('[data-card="done-recently"]');
+  await page.setViewportSize({ width: 1280, height: 320 });
+  await expect(finished).not.toBeInViewport();
+  await tile.click();
+  await expect(finished).toBeInViewport();
+  await expect(finished).toContainText('Still loading finished tasks');
   release();
   await expect(tile).not.toContainText('…');
-  await expect(page.locator('[data-card="done-recently"]')).toContainText('Already swept');
+  await expect(finished).toContainText('Already swept');
+  await expect(finished).not.toContainText('Still loading');
   await api('PATCH', `/lists/${list.id}`, { archived: true });
 });
