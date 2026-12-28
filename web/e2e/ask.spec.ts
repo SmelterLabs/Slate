@@ -25,9 +25,9 @@ test('Ask Agent, Agent asks back, only explicit Resolve closes the human Ask', a
   expect(news.news.map((n) => n.why)).toContain('asked');
   await page.keyboard.press('Escape');
 
-  // Asked-only finish explicitly answers its taken Ask, then it asks Alex back.
+  // Answering leaves the card open (`done` would close it: Alex asked), then it asks Alex back.
   const taken = await api<{ lease: { run_id: string } }>('POST', '/work/next', { item_id: item.id }, agent);
-  await api('POST', `/work/${item.id}/finish`, { run_id: taken.lease.run_id, outcome: 'done', reply: 'Lakeside, $20 a head.' }, agent);
+  await api('POST', `/work/${item.id}/finish`, { run_id: taken.lease.run_id, outcome: 'answered', reply: 'Lakeside, $20 a head.' }, agent);
   await api('POST', `/items/${item.id}/comments`, { body_md: 'Book it for Friday?', assignee: 'alex' }, agent);
   const card = page.locator('.card', { hasText: 'Pick a caterer' });
   await expect(card.locator('[data-needs-you]')).toHaveText('Needs you');
