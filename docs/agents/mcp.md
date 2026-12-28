@@ -92,7 +92,8 @@ SLATE_URL=https://slate.example.com SLATE_TOKEN=slate_... \
   uvx --from git+https://github.com/SmelterLabs/Slate slate-mcp
 ```
 
-Same tools, same results. Writes made this way are recorded with source `api` (they arrive
+Same tools, same results. It starts without the server, lists the tools and says on the first
+call that Slate cannot be reached; it starts faster when the server is up. Writes made this way are recorded with source `api` (they arrive
 over REST); over HTTP they are `mcp`.
 
 ## How a call looks
