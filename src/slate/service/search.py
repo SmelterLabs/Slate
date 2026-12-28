@@ -123,6 +123,11 @@ def _visible_comment_matches(session: Session, q: str, *, use_fts: bool = True) 
         else contains_all((Comment.body_md,), q)
     )
     stmt = select(Comment.item_id).where(cond)
+    caller = access.current(session)
+    if not use_fts and caller is not None and caller.lists is not None:
+        # The read filter allows no other comments anyway: said here, a caller who sees few tasks
+        # reads their comments instead of every comment's text.
+        stmt = stmt.where(Comment.item_id.in_(select(Item.id)))
     if guests.viewer_is_guest(session):
         ws = guests.workspace_agent_ids(session)
         if ws:

@@ -99,12 +99,15 @@ _task: asyncio.Task | None = None
 _tick_lock = threading.Lock()
 
 
-def tick(now: datetime | None = None) -> datetime:
-    """Run every hook once at `now` (default: the current time). Returns `now`."""
+def tick(now: datetime | None = None, stopping: threading.Event | None = None) -> datetime:
+    """Run every hook once at `now` (default: the current time). Returns `now`. Once `stopping`
+    is set no further hook starts; the next start's first tick runs them all."""
     global last_tick_at
     now = now or utcnow()
     with _tick_lock:
         for hook in list(hooks):
+            if stopping is not None and stopping.is_set():
+                return now
             key = POLLERS.get(hook) or getattr(hook, "__name__", str(hook))
             monitor.pollers.begin(key)
             start = time.perf_counter()
@@ -132,12 +135,16 @@ def tick(now: datetime | None = None) -> datetime:
 
 
 async def _loop(interval: float) -> None:
-    while True:
-        try:
-            await asyncio.to_thread(tick)
-        except Exception:  # tick already isolates hooks; this guards the loop itself
-            log.exception("scheduler tick failed")
-        await asyncio.sleep(interval)
+    stopping = threading.Event()
+    try:
+        while True:
+            try:
+                await asyncio.to_thread(tick, stopping=stopping)
+            except Exception:  # tick already isolates hooks; this guards the loop itself
+                log.exception("scheduler tick failed")
+            await asyncio.sleep(interval)
+    finally:
+        stopping.set()  # cancelling does not reach the thread, and the process waits for it
 
 
 def running() -> bool:
@@ -155,7 +162,7 @@ def start(interval: float | None = None) -> asyncio.Task:
 
 
 async def stop() -> None:
-    """Cancel the loop and wait for it. A tick already inside a hook finishes its thread."""
+    """Cancel the loop and wait for it. A tick already inside a hook finishes that hook only."""
     global _task
     task, _task = _task, None
     if task is None:

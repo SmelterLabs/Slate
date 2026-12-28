@@ -14,6 +14,9 @@ seconds, because some tasks come free by the clock alone (a start date passes, a
 
 An account holds a bounded number of waits (`waits`), and their later looks run beside the
 threads ordinary requests need.
+
+When the server stops (`bus.stop`), every wait ends at once as if its time had run out, so the
+caller gets the usual "nothing yet" and asks again.
 """
 
 from __future__ import annotations
@@ -44,9 +47,10 @@ _LOOKERS = anyio.CapacityLimiter(8)
 
 
 def _again[T](attempt: Callable[[], T | None], session: Session) -> T | None:
-    """A later look, by a caller whose token or share may have been taken away meanwhile."""
+    """A later look, by a caller whose token or share may have been taken away meanwhile. A
+    server that is stopping hands out nothing more: the taker could not report back."""
     access.refresh(session)
-    return attempt()
+    return None if bus.stopping else attempt()
 
 
 def _waiting(session: Session) -> contextlib.AbstractContextManager[None]:
@@ -85,7 +89,7 @@ async def wait_async[T](
         look_by = deadline
         with _waiting(session):
             await run_in_threadpool(session.rollback)
-            while loop.time() < deadline:
+            while not bus.stopping and loop.time() < deadline:
                 got: list[dict[str, Any]] = []
                 with contextlib.suppress(TimeoutError):
                     got.append(await asyncio.wait_for(sub.get(), look_by - loop.time()))
@@ -98,6 +102,7 @@ async def wait_async[T](
                     and not await anyio.to_thread.run_sync(
                         _concerns, caller.account_id, got, pool, limiter=_LOOKERS
                     )
+                    and not bus.stopping  # asked last: a stop meanwhile still gets its look
                 ):
                     look_by = min(look_by, loop.time() + SKIPPED_LOOK)
                     continue
@@ -117,7 +122,7 @@ def wait_sync[T](attempt: Callable[[], T | None], wait: float, session: Session)
     if out is not None or wait <= 0:
         return out
     with _waiting(session):
-        while (left := deadline - time.monotonic()) > 0:
+        while not bus.stopping and (left := deadline - time.monotonic()) > 0:
             session.rollback()
             bus.wait_sync(seq, left)
             seq = bus.seq
