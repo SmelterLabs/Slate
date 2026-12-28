@@ -326,3 +326,30 @@ def test_a_comment_deleted_during_one_accounts_climb_does_not_climb_for_the_next
 
     monkeypatch.setattr(attention, "apply_change", change)
     assert attention.escalate(db, later(5)) == 1
+
+
+@pytest.mark.parametrize("read", ["all", "entry", "opened"])
+def test_a_mention_read_just_before_access_is_lost_does_not_climb(
+    client, db, alex, todo, crew, monkeypatch, read
+):
+    """What the person has seen is theirs to know, even on a card they can no longer reach."""
+    h = crew["person_h"]
+    iid = card(client, alex, todo)
+    comment(client, alex, iid, "@alex-reviewer look")
+    entry = ok(client.get(f"{API}/inbox", headers=h))[0]["event"]["id"]
+    real, landed = attention.apply_change, []
+
+    def change(session, actor):
+        if not landed:
+            landed.append(True)
+            if read == "opened":
+                ok(client.post(f"{API}/items/{iid}/read", headers=h))
+            else:
+                body = {"all": True} if read == "all" else {"event_ids": [entry]}
+                ok(client.post(f"{API}/inbox/read", json=body, headers=h))
+            ok(client.patch(f"{API}/lists/{todo['id']}", json={"private": True}, headers=alex))
+        return real(session, actor)
+
+    monkeypatch.setattr(attention, "apply_change", change)
+    assert attention.escalate(db, later(5)) == 0
+    assert landed

@@ -41,7 +41,7 @@ from slate.models import (
     ItemRead,
     utcnow,
 )
-from slate.service import accounts, attention, cursors
+from slate.service import access, accounts, attention, cursors
 from slate.service.accounts import hash_token
 from slate.service.core import Actor, apply_change
 from slate.service.errors import Forbidden, Gone
@@ -161,7 +161,9 @@ def seen_by(account_id: Any) -> Any:
 
 def seen(session: Session, account: Account, ev: Event) -> bool:
     """Whether the account has seen `ev` on the board since it happened."""
-    return bool(session.scalar(select(seen_by(account.id)).where(Event.id == ev.id)))
+    # Unfiltered: an event the account can no longer reach is not one it has not seen.
+    with access.unrestricted(session):
+        return bool(session.scalar(select(seen_by(account.id)).where(Event.id == ev.id)))
 
 
 def process(session: Session, send: Sender | None, now: datetime | None = None) -> int:
