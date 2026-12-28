@@ -286,7 +286,9 @@ picked file (`service/chat_files.py`, `message_files`, migration `b4f8d2e6a1c9`)
   `Screenshot <date> <time>.png`. Changing channel takes back what was not sent.
   `MessageItem` shows images inline and other files as chips; a click opens `MediaViewer`
   (`task.open(file, {files, path})`, the same viewer as task attachments, mounted in `App`
-  whether or not a task is open) and steps through that message's files.
+  whether or not a task is open) and steps through that message's files. Images are kept in
+  `chat.pictures` (`Pictures`, `docs/task-window.md`): each is downloaded once, the newest 200 stay
+  for the next visit to a channel, and all go on sign-out.
 - **Agents.** The Hermes adapter's chat prompt lists each message's `files` and where to read
   them. Tests: `tests/test_chat_files.py`, `web/e2e/chat-files.spec.ts`.
 
