@@ -33,7 +33,12 @@ test('gray for an agent, blue for a person, pulsing for a mention; opening clear
   // Bottom-right corner.
   expect(box.x).toBeGreaterThan(cardBox.x + cardBox.width - 30);
   expect(box.y).toBeGreaterThan(cardBox.y + cardBox.height - 30);
-  expect(await dot.evaluate((el) => getComputedStyle(el).animationName)).toBe('card-dot-pulse');
+  expect(await dot.evaluate((el) => getComputedStyle(el, '::after').animationName)).toBe('card-dot-pulse');
+  // Reduced motion: no ring moves, a still glow stays.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await dot.evaluate((el) => getComputedStyle(el, '::after').content)).toBe('none');
+  expect(await dot.evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe('none');
+  await page.emulateMedia({ reducedMotion: null });
 
   await card.getByText('Book the venue').click();
   await expect(page.locator('.tw')).toBeVisible();

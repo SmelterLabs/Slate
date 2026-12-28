@@ -275,7 +275,7 @@
 
   <!-- New comments since you last opened the card (lib/commentdots.ts). Bottom-right, under
        the copy button, which takes its place on hover. -->
-  {#if dot}<span class="card-dot dot-{dot}" role="img" aria-label={DOT_TITLE[dot]} title={DOT_TITLE[dot]} data-dot={dot}
+  {#if dot}<span class="card-dot dot-{dot}" class:pulse-ring={dot === 'mention'} role="img" aria-label={DOT_TITLE[dot]} title={DOT_TITLE[dot]} data-dot={dot}
     ></span>{/if}
 
   <!-- Action bar: display:contents keeps .card-tools (top-right) and .card-copy (bottom-right,
