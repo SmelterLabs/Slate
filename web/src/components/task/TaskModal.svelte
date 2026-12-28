@@ -11,7 +11,7 @@
   // On a card an agent is on, the conversation is the action: the reference fields (assignees,
   // dates, tags, list, repeats, dependencies) fold into one Details line once any is
   // set, and on the phone the thread comes straight after the title instead of under them.
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import { api, get } from '../../lib/api';
   import { stamp } from '../../lib/activity';
   import { isMyMove } from '../../lib/attention';
@@ -241,13 +241,19 @@
   });
   onDestroy(offReminders);
 
-  // A different task opened (or this one renamed elsewhere): take its title, reset the column.
+  // A different task opened: what the last one held goes at once, so its downloads do not hold up
+  // the new one, and before (`pre`) the new one's own parts ask for anything.
+  $effect.pre(() => {
+    void board.openId;
+    untrack(() => task.reset());
+  });
+
+  // Take the new task's title and fields; the title also follows a rename made elsewhere.
   let shownId = '';
   $effect(() => {
     if (!d) return;
     if (d.id !== shownId) {
       shownId = d.id;
-      task.reset();
       addingSubtask = false;
       showDone = !!d.acceptance_md;
       refsOpen = false;
