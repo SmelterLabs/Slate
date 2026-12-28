@@ -16,7 +16,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,10 +30,11 @@ jobs:
       - run: uv run ruff format --check .
       # Slate's own tests never need the optional adapters (AGENTS.md rule 5): they run with
       # integrations/ moved away, then it comes back for the adapters' own step below.
+      # One process per CPU, a whole test file to each, so a file's tests still run in order.
       - name: pytest (without integrations/)
         run: |
           mv integrations "$RUNNER_TEMP/integrations"
-          uv run pytest -q
+          uv run pytest -q -n auto --dist loadfile
           mv "$RUNNER_TEMP/integrations" integrations
       # Optional adapters (AGENTS.md rule 5): tested on their own; Slate's tests never need them.
       - run: if [ -d integrations ]; then uv run pytest -q integrations; fi
