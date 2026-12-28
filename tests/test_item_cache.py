@@ -449,3 +449,110 @@ def test_restricted_caller_computes_later_and_fields_without_touching_cache(
     assert got == [{"id": card["id"], "title": "Scoped future", "later": True}]
     assert item_cache.cache.hits == hits_before
     assert item_cache.cache.stats()["items"] == 0
+
+
+# --- Who reads must not matter ---------------------------------------------------------------
+
+
+@pytest.fixture
+def readers(client, alex, board, make_account):
+    """Callers who each see only part of the event log, by name."""
+    _, member = make_account("member", kind="person")
+    worker, agent = make_account("my-agent")
+    guest = client.post(
+        f"{API}/accounts",
+        json={"handle": "guest", "display_name": "Guest", "kind": "person", "role": "guest"},
+        headers=alex,
+    ).json()
+    shared = client.put(
+        f"{API}/shares",
+        json={
+            "account_id": guest["id"],
+            "scope_kind": "list",
+            "scope_id": board["list"]["id"],
+            "level": "view",
+        },
+        headers=alex,
+    )
+    assert shared.status_code < 300, shared.text
+
+    def token(account_id, **extra):
+        r = client.post(
+            f"{API}/accounts/{account_id}/tokens",
+            json={"name": "t", "scopes": ["read"], **extra},
+            headers=alex,
+        )
+        assert r.status_code == 201, r.text
+        return {"Authorization": f"Bearer {r.json()['token']}"}
+
+    return {
+        "member": member,
+        "agent": agent,
+        "guest": token(guest["id"]),
+        "limited token": token(worker["id"], limit={"list_ids": [board["list"]["id"]]}),
+    }
+
+
+READERS = ["member", "agent", "guest", "limited token"]
+READS = ["/items", "/items?fields=id,title&limit=2", "/today", "/checkin"]
+
+
+def _hidden_event(client, alex):
+    """Record a personal event of alex's, the newest in the log; returns its id."""
+    r = client.patch(f"{API}/me/prefs", json={"lead_days": 20}, headers=alex)
+    assert r.status_code == 200, r.text
+    page = client.get(
+        f"{API}/events", params={"type": "account.prefs_changed", "limit": 50}, headers=alex
+    ).json()
+    return page["events"][-1]["id"]
+
+
+@pytest.mark.parametrize("who", READERS)
+def test_a_reader_who_cannot_see_the_newest_event_keeps_the_cache(
+    who, client, alex, board, readers
+):
+    _hidden_event(client, alex)
+    _warm(client, alex)
+    kept = dict(item_cache.cache._entries)
+    assert len(kept) == 4
+    for path in READS:
+        assert client.get(f"{API}{path}", headers=readers[who]).status_code == 200
+    assert item_cache.cache._entries == kept  # the same entries, not rebuilt ones
+    misses = item_cache.cache.misses
+    _warm(client, alex)
+    assert item_cache.cache.misses == misses
+
+
+@pytest.mark.parametrize("who", READERS)
+def test_a_hidden_event_reaches_no_reader(who, client, alex, board, readers):
+    """The cache looks at the whole log; its reader still learns nothing from that."""
+    reader = readers[who]
+    before = [client.get(f"{API}{path}", headers=reader).content for path in READS[:2]]
+    hidden = _hidden_event(client, alex)
+    assert [client.get(f"{API}{path}", headers=reader).content for path in READS[:2]] == before
+    for path in (*READS, "/events?limit=500"):
+        r = client.get(f"{API}{path}", headers=reader)
+        assert r.status_code == 200, r.text
+        assert hidden not in r.text
+
+
+@pytest.mark.parametrize("who", READERS)
+def test_a_hidden_write_from_another_process_still_drops_the_cache(
+    who, client, alex, board, readers
+):
+    """The reader who comes first cannot see the outside event; the cache notices it anyway."""
+    from conftest import raw_write
+    from slate.ids import new_event_id
+
+    _warm(client, alex)
+    me = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
+    raw_write("UPDATE items SET title = 'outside' WHERE id = :id", {"id": board["a"]["id"]})
+    raw_write(
+        "INSERT INTO events (id, subject_id, actor_id, source, type, at) "
+        "VALUES (:id, :me, :me, 'system', 'account.prefs_changed', "
+        "'2026-10-24T00:00:00.000000Z')",
+        {"id": new_event_id(), "me": me},
+    )
+    for headers in (readers[who], alex):
+        titles = {i["id"]: i["title"] for i in client.get(f"{API}/items", headers=headers).json()}
+        assert titles[board["a"]["id"]] == "outside"
