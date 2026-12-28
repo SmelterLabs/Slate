@@ -98,7 +98,7 @@
     pending = [];
   });
   $effect(() => {
-    for (const a of pending) void task.thumb(a);
+    for (const a of pending) void task.pictures.load(a);
   });
 
   /** Attach pasted or dropped files to the task; they wait above the box until Send. */
@@ -187,9 +187,9 @@
   {#if pending.length || attaching}
     <ul class="chat-attach" aria-label="Files to send">
       {#each pending as a (a.id)}
-        <li class:image={!!task.thumbs[a.id]}>
-          {#if task.thumbs[a.id]}
-            <img src={task.thumbs[a.id]} alt={a.filename} title={a.filename} />
+        <li class:image={!!task.pictures.urls[a.id]}>
+          {#if task.pictures.urls[a.id]}
+            <img src={task.pictures.urls[a.id]} alt={a.filename} title={a.filename} />
           {:else}
             <Icon name="clip" size={14} />
             <span class="chat-attach-name" title={a.filename}>{a.filename}</span>
