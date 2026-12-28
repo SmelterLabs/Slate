@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from slate.db import page_within
@@ -383,12 +383,17 @@ def page(
 
 def facets(session: Session) -> dict[str, Any]:
     """What the filter menus offer: event types seen and the accounts that acted."""
-    types = sorted(set(session.scalars(select(Event.type).distinct())))
-    actor_ids = set(session.scalars(select(Event.actor_id).distinct()))
+    # From each type straight to the next one in the index: DISTINCT would read every event.
+    seen = select(func.min(Event.type).label("type")).cte("seen", recursive=True)
+    following = select(func.min(Event.type)).where(Event.type > seen.c.type).scalar_subquery()
+    seen = seen.union_all(select(following).where(seen.c.type.is_not(None)))
+    types = list(session.scalars(select(seen.c.type).where(seen.c.type.is_not(None))))
     actors = [
         {"id": a.id, "handle": a.handle, "display_name": a.display_name, "kind": a.kind}
         for a in session.scalars(
-            select(Account).where(Account.id.in_(actor_ids)).order_by(Account.handle)
+            select(Account)
+            .where(exists().where(Event.actor_id == Account.id))
+            .order_by(Account.handle)
         )
     ]
     sections = [
