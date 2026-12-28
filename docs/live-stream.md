@@ -21,7 +21,8 @@ Module: `src/slate/api/events.py`, mounted from `app.py` by `events.install(app)
   frame every 15 s (`data` = `{"cursor", "generation"}`, no `id`); without `controls` or
   `generation`, those frames are sent as `: ready` and `: heartbeat` SSE comments so older
   event-only clients never receive control payloads as events. Every heartbeat tick checks the
-  SQLite `events` table for out-of-band commits or database restores. When a supplied `since`
+  SQLite `events` table for out-of-band commits or database restores, at a cost that does not grow
+  with the log (`_db_state` seeks its oldest id, its newest id and the cursor). When a supplied `since`
   cursor is missing from `events` or `generation` does not match, `ready` carries `reset: true` at
   the current database cursor instead of replaying from a stale timeline. The replay and live reads
   enforce the caller's own access, bound for every caller (unrestricted ones too), so they show
@@ -74,8 +75,10 @@ writer.
 **Disconnect.** sse-starlette cancels the generator on client disconnect; the `async with
 bus.subscribe()` exits and unsubscribes.
 
-**Rechecks and limits.** Before each live message `_gate_check` rereads the token and the
-account, so a revoked or expired token or a disabled account is cut off at the next event. The
+**Rechecks and limits.** The token and the account are reread before anything live is sent, so a
+revoked or expired token or a disabled account is cut off at the next event: `_read_live_batch`
+does it once per batch, after its last event is read and before the first is sent (a lapse at any
+point while the batch is read sends none of it), and `_gate_check` before each id-less message. The
 caller's whole reach (`access.compute`) is recomputed only when something that may change it has
 been published since the last computation (any event outside `events.CONTENT_FAMILIES`, such as a
 share, account, token, section or list event, on any stream or none; the bus keeps the newest id
