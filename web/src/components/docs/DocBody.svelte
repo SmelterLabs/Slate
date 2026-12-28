@@ -981,6 +981,7 @@
     title="Embed a task"
     placeholder="Find a task"
     options={taskOptions}
+    loading={board.partial}
     onclose={() => (picking = null)}
     onpick={(id) => {
       picking = null;

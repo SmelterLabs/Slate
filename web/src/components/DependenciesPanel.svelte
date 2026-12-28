@@ -35,7 +35,7 @@
   });
 
   function title(id: string): string {
-    return board.items[id]?.title ?? 'An item not on the board';
+    return board.items[id]?.title ?? (board.partial ? 'Loading…' : 'An item not on the board');
   }
 
   async function pick(other: Item) {

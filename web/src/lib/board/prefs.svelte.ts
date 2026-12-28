@@ -134,7 +134,7 @@ export abstract class BoardPrefs extends BoardState {
   }
 
   /** The list's own section, its name and how many of its own cards a board shows: its pill in
-   *  the Also show bar. */
+   *  the Also show bar. Null while the tasks finished today are still to come. */
   alsoShowOwn(listId: string) {
     const list = this.lists[listId];
     const section = this.sections.find((s) => s.id === list?.section_id);
@@ -143,7 +143,7 @@ export abstract class BoardPrefs extends BoardState {
     for (const item of this.plainItems) {
       if (item.list_id === listId && !item.archived_at && !item.parent_id && !hiddenAsFinished(item, this.now)) count++;
     }
-    return { section, list: list.name, count };
+    return { section, list: list.name, count: this.partial ? null : count };
   }
 
   alsoShowOptions(listId: string) {
@@ -163,7 +163,7 @@ export abstract class BoardPrefs extends BoardState {
     }
     return this.sections.flatMap((section) => {
       const count = counts.get(section.id);
-      return count === undefined ? [] : [{ section, count }];
+      return count === undefined ? [] : [{ section, count: this.partial ? null : count }];
     });
   }
 

@@ -212,6 +212,9 @@ view code is in `web/`; the server's part is `comment_count` on `ItemOut` (batch
   Its `Drop` is `{kind: 'done'}`, so dropping a card on it completes it. Items closed before today
   still need `show_closed`. The default Everything/section view does not filter to open items and
   sorts by due date, then priority (the seeded "This week" view matches).
+- **Counts while loading**: with `ctx.partial` (only the open tasks have loaded, `docs/board.md`
+  "Open tasks first") `runView` marks each group whose tasks may still be missing `pending`; a
+  layout shows "…" for its count.
 - **Folding**: a column is a strip when the viewer folded it, else when it is **Later**, else
   when it is empty and `collapse_empty` is on (`cards.isCollapsed`). The viewer's folds are per
   view key in the account pref `collapsed` (`board.collapsedFor`/`setCollapsed`), not in the saved

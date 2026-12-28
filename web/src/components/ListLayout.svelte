@@ -133,9 +133,9 @@
         >
           <span class="caret"><Icon name={groupRows.isFolded(g.key) ? 'chevronRight' : 'down'} size={12} /></span>
           {#if g.color}<span class="dot" style:background={g.color}></span>{/if}
-          <span>{g.key === 'later' ? `Later (${g.items.length})` : g.title}</span>
+          <span>{g.key === 'later' ? `Later (${g.pending ? '…' : g.items.length})` : g.title}</span>
           {#if g.hint && g.hint !== g.title}<span class="muted small">{g.hint}</span>{/if}
-          {#if g.key !== 'later'}<span class="count">{g.items.length}</span>{/if}
+          {#if g.key !== 'later'}<span class="count">{g.pending ? '…' : g.items.length}</span>{/if}
         </button>
       {/if}
       {#if !groupRows.isFolded(g.key)}
@@ -145,12 +145,12 @@
         {#if slot?.group === g.key && slot.before === null}<div class="slot-end" aria-hidden="true"></div>{/if}
         {#if g.items.length > limit}
           <button class="link small more" onclick={() => groupRows.more(g.key)}
-            >Show {Math.min(MORE, g.items.length - limit)} more of {g.items.length - limit}</button
+            >Show {Math.min(MORE, g.items.length - limit)} more{g.pending ? '' : ` of ${g.items.length - limit}`}</button
           >
         {/if}
       {/if}
     </div>
   {:else}
-    <p class="muted pad">Nothing matches this view.</p>
+    {#if !board.partial}<p class="muted pad">Nothing matches this view.</p>{/if}
   {/each}
 </div>

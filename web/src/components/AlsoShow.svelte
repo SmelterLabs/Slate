@@ -7,8 +7,9 @@
   // list's own section first (on to start with; off hides the list's own cards, which it can be
   // only while another section is on, or the board would be empty), then every other section.
   let { options, own, setting, saving = false, onchange }: {
-    options: { section: Section; count: number }[];
-    own?: { section: Section; list: string; count: number };
+    /** A null count is not known yet. */
+    options: { section: Section; count: number | null }[];
+    own?: { section: Section; list: string; count: number | null };
     setting: AlsoShowSetting;
     saving?: boolean;
     onchange: (setting: AlsoShowSetting) => void;
@@ -47,7 +48,7 @@
         onclick={toggleOwn}
       >
         {#if ownOn}<span class="tick" aria-hidden="true">✓</span>{:else}<span class="dot" aria-hidden="true"></span>{/if}
-        {own.section.name} · {own.list} <span class="count">{own.count}</span>
+        {own.section.name} · {own.list} <span class="count">{own.count ?? '…'}</span>
       </button>
     {/if}
     {#each options as { section, count } (section.id)}
@@ -59,11 +60,11 @@
         disabled={!pressed && setting.sections.length >= 100}
         class="chip"
         style:--chip={safeColor(section.color, 'var(--accent)')}
-        title={pressed ? `Showing ${section.name} here. Click to hide it.` : `Show ${section.name} cards on this board (${count} open)`}
+        title={pressed ? `Showing ${section.name} here. Click to hide it.` : `Show ${section.name} cards on this board${count === null ? '' : ` (${count} open)`}`}
         onclick={() => toggle(section.id)}
       >
         {#if pressed}<span class="tick" aria-hidden="true">✓</span>{:else}<span class="dot" aria-hidden="true"></span>{/if}
-        {section.name} <span class="count">{count}</span>
+        {section.name} <span class="count">{count ?? '…'}</span>
       </button>
     {/each}
     {#if setting.sections.length}

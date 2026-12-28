@@ -48,6 +48,6 @@
   </div>
 {:else}
   <div class="task-embed missing" contenteditable="false">
-    <Icon name="alert" size={14} /> This task is gone (deleted or in the trash).
+    {#if board.partial}Loading this task…{:else}<Icon name="alert" size={14} /> This task is gone (deleted or in the trash).{/if}
   </div>
 {/if}

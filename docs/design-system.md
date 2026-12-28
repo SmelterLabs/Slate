@@ -85,7 +85,8 @@ One look across every screen, ClickUp-style, with a violet brand.
 - **Shared pieces**: `Skeleton.svelte` (first load), `EmptyState.svelte` (icon, title, hint,
   optional action buttons as children). ScopePage shows "No tasks match" when a search or filter
   hides everything, and "Nothing here yet" for empty list and table layouts (the board keeps its
-  own empty columns). `PageLoad.svelte` stands in for an on-demand page while it loads (see
+  own empty columns). While `board.partial` it says what is still loading instead of either.
+  `PageLoad.svelte` stands in for an on-demand page while it loads (see
   `docs/board.md`).
 - **Build identity** (`src/slate/build.py`, `web/src/lib/build.svelte.ts`): the sidebar shows
   `vX.Y.Z` from `/healthz` and adds `+N` when `commits_ahead` is positive. In that case the

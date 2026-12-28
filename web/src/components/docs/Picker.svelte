@@ -24,6 +24,7 @@
     onclose,
     oncreate = undefined,
     createLabel = 'Create',
+    loading = false,
   }: {
     title: string;
     placeholder?: string;
@@ -32,6 +33,8 @@
     onclose: () => void;
     oncreate?: (text: string) => void;
     createLabel?: string;
+    /** More options are still to come: finding none is not final. */
+    loading?: boolean;
   } = $props();
 
   let query = $state('');
@@ -111,6 +114,6 @@
         onclick={() => choose(shown.length)}>＋ {createLabel} “{query.trim()}”</button
       >
     {/if}
-    {#if !total}<p class="muted pk-empty">Nothing matches.</p>{/if}
+    {#if !total}<p class="muted pk-empty">{loading ? 'Still loading…' : 'Nothing matches.'}</p>{/if}
   </div>
 </div>

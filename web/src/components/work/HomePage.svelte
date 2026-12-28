@@ -80,7 +80,7 @@
     { label: 'Due today', n: work.buckets.today.length, hot: false, href: null, action: () => void jumpTo('[data-bucket="today"]', 'today') },
     { label: 'Open', n: work.openCount, hot: false, href: null, action: () => void jumpTo('.work-main') },
     { label: 'Unread', n: inbox.unread, hot: inbox.unread > 0, href: '#/inbox', action: null },
-    { label: 'Done this week', n: work.doneRecently.length, hot: false, href: null, action: () => void jumpTo('[data-card="done-recently"]') },
+    { label: 'Done this week', n: board.partial ? '…' : work.doneRecently.length, hot: false, href: null, action: () => void jumpTo('[data-card="done-recently"]') },
   ]);
 </script>
 
