@@ -7,6 +7,7 @@
 // plain copies kept in step by `sync`, which every write to `items` must call (proxy
 // reads cost ~10x at 3,000 items).
 
+import { agents } from '../agents.svelte';
 import { ApiError } from '../api';
 import { withStorage } from '../storage';
 import { scheduleTimezone, whenDay, workspaceTimezone } from '../timezone';
@@ -84,6 +85,8 @@ export class BoardState {
   /** True once the SSE stream is open and GET /me has resolved for the active session. */
   authenticated = $state(false);
   ready = $state(false);
+  /** The first load is not done and nothing has arrived for a while: "Can't reach Slate". */
+  stalled = $state(false);
   sections = $state<Section[]>([]);
   lists = $state<Record<string, List>>({});
   items = $state<Record<string, Item>>({});
@@ -336,10 +339,10 @@ export class BoardState {
   get needsMe(): Attention[] {
     void this.rev;
     const me = this.me?.account.id ?? '';
-    const key = `${this.rev}|${me}|${Object.keys(this.accounts).length}|${[...this.#workLists()].join(',')}`;
+    const key = `${this.rev}|${me}|${Object.keys(this.accounts).length}|${agents.rosterPending}|${[...this.#workLists()].join(',')}`;
     if (key !== this.#attnKey) {
       this.#attnKey = key;
-      this.#attn = attention(this.workItems, me, this.accounts);
+      this.#attn = attention(this.workItems, me, this.accounts, agents.rosterPending);
       this.#attnByList = byList(this.#attn);
     }
     return this.#attn;
@@ -348,7 +351,8 @@ export class BoardState {
   /** Why this one card needs the viewer, or null: `needsMe` for a single card, so a reference or
    * archived list's card is never marked while the counts leave it out. */
   needFor(item: Item): Need | null {
-    return this.#isWork(this.lists[item.list_id]) ? needOf(item, this.me?.account.id ?? '', this.accounts) : null;
+    if (!this.#isWork(this.lists[item.list_id])) return null;
+    return needOf(item, this.me?.account.id ?? '', this.accounts, agents.rosterPending);
   }
 
   /** Every surface's one Needs-you total: item needs plus project needs. */
@@ -640,33 +644,23 @@ export class BoardState {
         this.#committed.delete(id);
       }
     }
-    const plainFresh = fresh.map((i) => cloneVal(i));
-    if (!this.#pending.size) {
-      this.items = Object.fromEntries(cloneVal(plainFresh).map((i) => [i.id, i]));
-      this.syncAll(plainFresh);
-      return;
-    }
-    const projectedPlain: Item[] = [];
-    const stateEntries: [string, Item][] = [];
-    for (const it of plainFresh) {
+    // `fresh` becomes the plain mirror as it is (syncAll), so `$state` gets the one copy.
+    const live = Object.fromEntries(structuredClone(fresh).map((i) => [i.id, i]));
+    for (const it of fresh) {
       const pMap = this.#pending.get(it.id);
-      if (!pMap?.size) {
-        projectedPlain.push(it);
-        stateEntries.push([it.id, cloneVal(it)]);
-      } else {
-        const cMap = this.#committed.get(it.id)!;
-        const plainCopy = cloneVal(it) as unknown as Record<string, unknown>;
-        for (const [k, entry] of pMap) {
-          cMap.set(k, { value: cloneVal(plainCopy[k]), updated: true });
-          plainCopy[k] = cloneVal(entry.value);
-        }
-        const proj = plainCopy as unknown as Item;
-        projectedPlain.push(proj);
-        stateEntries.push([it.id, cloneVal(proj)]);
+      if (!pMap?.size) continue;
+      // Edits still being saved stay on top; what the server sent waits underneath.
+      const cMap = this.#committed.get(it.id)!;
+      const plainRec = it as unknown as Record<string, unknown>;
+      const liveRec = live[it.id] as unknown as Record<string, unknown>;
+      for (const [k, entry] of pMap) {
+        cMap.set(k, { value: plainRec[k], updated: true });
+        plainRec[k] = cloneVal(entry.value);
+        liveRec[k] = cloneVal(entry.value);
       }
     }
-    this.items = Object.fromEntries(stateEntries);
-    this.syncAll(projectedPlain);
+    this.items = live;
+    this.syncAll(fresh);
   }
 
   protected dropItemLocally(id: string) {

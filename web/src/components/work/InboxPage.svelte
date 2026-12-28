@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { agents } from '../../lib/agents.svelte';
   import type { HistoryContext } from '../../lib/history';
   import { describeEntry, groupEntries, inbox, isActivityEntry, REASON_LABEL, type InboxEntry, type Reason } from '../../lib/inbox.svelte';
   import { ago } from '../../lib/format';
@@ -99,7 +100,7 @@
   {:else if !groups.length}
     <div class="inbox-empty">
       <div class="big">✓</div>
-      <p>{tab === 'all' ? (board.needsMe.length ? 'Inbox zero. Needs you above is what is left to act on.' : 'Inbox zero, and nothing needs you.') : 'Nothing here.'}</p>
+      <p>{tab === 'all' ? (board.needsMe.length ? 'Inbox zero. Needs you above is what is left to act on.' : agents.rosterPending ? 'Inbox zero.' : 'Inbox zero, and nothing needs you.') : 'Nothing here.'}</p>
     </div>
   {:else}
     <div class="inbox-list" role="list">

@@ -57,7 +57,10 @@ class Agents {
   loaded = $state(false);
   /** Presence is also used on cards, before the Agents page/feed is opened. */
   rosterAt = $state<number | null>(null);
+  /** The first roster is still on its way: who an unknown account is may yet be learned. */
+  rosterPending = $state(true);
   #rosterGeneration = 0;
+  #rosterShown = 0;
   #scopeGeneration = 0;
   #watchRoster = false;
   error = $state<string | null>(null);
@@ -74,17 +77,25 @@ class Agents {
         get<{ events: SlateEvent[] }>('/events?tail=true&limit=100&actor_kind=agent'),
       ]);
       if (scope !== this.#scopeGeneration) return;
-      if (generation === this.#rosterGeneration) {
-        this.roster = roster;
-        this.rosterAt = Date.now();
-      }
+      this.#show(roster, generation);
       this.feed = toFeed(tail.events);
       this.loaded = true;
       this.error = null;
     } catch (e) {
       if (scope !== this.#scopeGeneration) return;
+      if (generation === this.#rosterGeneration) this.rosterPending = false;
       this.error = e instanceof Error ? e.message : String(e);
     }
+  }
+
+  /** Take a roster unless a newer one is up. One overtaken by a later request still counts: on a
+   * busy board there is always a later request. */
+  #show(roster: AgentEntry[], generation: number) {
+    if (generation < this.#rosterShown) return;
+    this.#rosterShown = generation;
+    this.roster = roster;
+    this.rosterAt = Date.now();
+    this.rosterPending = false;
   }
 
   get agents(): AgentEntry[] {
@@ -113,8 +124,9 @@ class Agents {
         this.feed = [ev, ...this.feed].slice(0, FEED_MAX);
       }
     }
-    // Reports move "working on"; new accounts join the roster. Re-read, coalesced.
-    if (changesWorkLists(ev) || ev.type === 'item.reported' || ev.type === 'item.run_requested' || ev.type.startsWith('account.') || !who) {
+    // Reports move "working on"; new accounts join the roster. Re-read, coalesced. Before the
+    // first roster everyone is unknown, which says nothing.
+    if (changesWorkLists(ev) || ev.type === 'item.reported' || ev.type === 'item.run_requested' || ev.type.startsWith('account.') || (!who && !this.rosterPending)) {
       clearTimeout(this.#reload);
       this.#reload = setTimeout(() => void this.refreshRoster(report), 300);
     }
@@ -122,12 +134,13 @@ class Agents {
 
   resetRoster() {
     connections.reset();
-    this.#rosterGeneration++;
+    this.#rosterShown = ++this.#rosterGeneration;
     this.#scopeGeneration++;
     this.#watchRoster = false;
     clearTimeout(this.#reload);
     this.roster = [];
     this.rosterAt = null;
+    this.rosterPending = true;
     this.loaded = false;
     this.feed = [];
     this.#last = undefined;
@@ -139,12 +152,11 @@ class Agents {
     const generation = ++this.#rosterGeneration;
     try {
       const roster = await get<AgentEntry[]>('/agents?kind=all');
-      if (generation !== this.#rosterGeneration) return;
-      this.roster = roster;
-      this.rosterAt = Date.now();
+      this.#show(roster, generation);
     } catch (e) {
       if (generation !== this.#rosterGeneration) return;
       this.rosterAt = null;
+      this.rosterPending = false;
       report('refresh agent roster', e);
     }
   }
