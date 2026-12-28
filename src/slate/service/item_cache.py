@@ -31,10 +31,10 @@ from datetime import datetime
 from typing import Any
 
 from pydantic import TypeAdapter
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from slate.models import Account, Event, Item, List, utcnow
+from slate.models import Account, Item, List, utcnow
 
 # Events that never change any item view.
 NO_EFFECT = (
@@ -190,7 +190,9 @@ class ItemCache:
         events this process never saw."""
         if _uncommitted(session):
             return self._seq
-        newest = session.scalar(select(func.max(Event.id))) or ""
+        # Asked of the driver, not the ORM: `access.read_criteria` would answer with the newest
+        # event this caller may see, and the cache is everyone's. The id stays in this object.
+        newest = session.connection().exec_driver_sql("SELECT max(id) FROM events").scalar() or ""
         with self._lock:
             if newest != self._newest:
                 self._seq += 1
