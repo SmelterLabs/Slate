@@ -58,8 +58,9 @@ maintainer's denylist of SHA-256 hashes.
 
 `.github/workflows/ci.yml` runs on pull requests, pushes to `main` and `v*` tags, and by hand.
 
-- `test` (30 min): `uv sync --frozen`, `ruff check`, `ruff format --check`, then `pytest` with
-  `integrations/` moved away, `pytest integrations` when the folder exists, and
+- `test` (45 min): `uv sync --frozen`, `ruff check`, `ruff format --check`, then `pytest` with
+  `integrations/` moved away (one process per CPU, each test file kept whole: `pytest -n auto
+  --dist loadfile`, which also works locally), `pytest integrations` when the folder exists, and
   `pytest clients/python/tests`.
 - `private-terms` (10 min): above.
 - `bench` (30 min): `scripts/load_test.py --ci`, which fails when a budget in `bench/budgets.json`
