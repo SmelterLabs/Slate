@@ -915,7 +915,6 @@ def _chat_view(session: Session, row: ChatWake) -> dict[str, Any]:
         row.account_id,
         said,
         types=("message.posted", "message.edited"),
-        written_id=Event.subject_id,
     )
     views = {}
     for v in chat.message_views(session, [*msgs, msg]):
@@ -1224,10 +1223,7 @@ def _doc_view(session: Session, row: DocWake) -> dict[str, Any]:
         row.account_id,
         {c.id: c.author_id for c in thread},
         types=("doc.commented", "doc.comment_edited"),
-        written_id=func.coalesce(
-            func.json_extract(Event.after_json, "$.comment_id"),
-            func.json_extract(Event.after_json, "$.id"),
-        ),
+        doc_id=doc.id,
     )
     said = [
         {**v, "authorizes": v["id"] in authorizes}
