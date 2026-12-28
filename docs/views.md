@@ -141,10 +141,29 @@ viewer; `GET /today` defaults to `scope=mine` and accepts `scope=all` for a work
 object (runView 60–130 ms vs 8 ms). The store therefore keeps a plain mirror of every item,
 `board.plainItems` (reactive through `board.rev`), refreshed by `#sync(id)` at every write to
 `board.items`. Any new code that mutates `board.items` must call `#sync`, or the views will not see
-the change. The engine also gets snapshots of the config and lists, columns render 25 cards before
-"Show more", and hover actions mount on first hover. Measured with 3,000 items in Chromium: regroup
-60–100 ms including two paint frames, an API PATCH visible on the board in ~50 ms. Details, the
-event and drop tables: `docs/board.md`.
+the change. The engine also gets snapshots of the config and lists, columns show 25 cards before
+"Show more", only the cards near the screen are built, and hover actions mount on first hover.
+Measured with 3,000 items in Chromium: regroup 60–100 ms including two paint frames, an API PATCH
+visible on the board in ~50 ms. Details, the event and drop tables: `docs/board.md`.
+
+**Cards near the screen** (`lib/near.svelte.ts`): a board grouped by list or tag has a hundred
+columns and shows five, so Board, List and Table build only what is near. Every group renders its
+head, count and drop target. The columns that fit the window start with 8 cards, and the first group
+of List and Table with 25 rows; a group further on starts with none. An empty `data-rest` element
+holds the place of the cards not built, at an estimated height, so scrollbars are about right. When
+it comes within half a screen of view its group builds more, doubling each time, up to the group's
+limit (25 cards or 100 rows, more after **Show more**). A card once built stays until the view,
+grouping or scope changes. What follows from that:
+
+- Code must not take the cards in the DOM for the cards of a group. Read `groups`, or ask first:
+  `near.build(key, count)` (**Show on board**, a drag in manual order) or `neighbour()` (`j`, `k`,
+  the Table's arrow keys).
+- **Show on board** jumps instead of scrolling smoothly to a row more than two screens away: the
+  groups passed on the way would build and move it.
+- A table column is as wide as its widest cell, so `TableView` puts the widest value of each column
+  in a row of no height under the heads (`.t-size`). Without it columns move while you scroll.
+- The browser's find-in-page, printing and a screen reader's list of the page see built cards only.
+  The board's own search (**Ctrl K**, the search row) sees every task.
 
 **Bulk status kind:** `POST /items/bulk` takes `changes.status_kind`; the service resolves it per
 item to the first status of that kind in the item's own list (after any `list_id` move), so a
@@ -219,8 +238,8 @@ view code is in `web/`; the server's part is `comment_count` on `ItemOut` (batch
   holds under the old `slate.collapsed.<viewKey>` keys are handed to the account once
   (`adoptLocalPrefs`). A folded column still takes drops.
 - **Column ⋯** (`BoardView`): **Collapse column**, **Select all N** (adds the column's cards to the
-  selection) and **Add task**; the **+** beside it opens the same box. A column renders 25 cards,
-  then **Show N more** adds 200 at a time; a List group renders 100, then 300 at a time.
+  selection) and **Add task**; the **+** beside it opens the same box. A column shows 25 cards,
+  then **Show N more** adds 200 at a time; a List group shows 100, then 300 at a time.
 - **+ Add Task** files through `board.quickAdd(listId, parsed, board.columnDefaults(drop, listId))`:
   the column's drop says what the new task gets (that due day as a date-only date, status, status
   of that kind in the target list, priority, assignee, tag, list); quick-add syntax in the text
