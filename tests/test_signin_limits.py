@@ -341,6 +341,8 @@ def test_junk_guesses_never_keep_the_real_invitation_out(client, alex):
 
 
 def test_the_password_check_before_an_update_is_limited(client, alex):
+    r = client.put(f"{API}/auth/password", json={"new_password": PASSWORD}, headers=alex)
+    assert r.status_code == 204, r.text
     codes = [
         client.post(
             f"{API}/settings/updates/apply", json={"confirm_password": "nope"}, headers=alex
