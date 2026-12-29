@@ -76,7 +76,7 @@ from slate.models import (
 )
 from slate.service import access, guests
 from slate.service.attachments import attach_pasted, split_pasted
-from slate.service.core import Actor, apply_change, snapshot
+from slate.service.core import Actor, apply_change, one_change, snapshot
 from slate.service.errors import Conflict, Forbidden, Invalid, NotFound
 from slate.service.items import get_item, resolve_account
 
@@ -628,6 +628,7 @@ def _escape_md_inline(text: str) -> str:
     return re.sub(r"([\\`*_[\]~:])", r"\\\1", text)
 
 
+@one_change
 def answer(
     session: Session,
     actor: Actor,
@@ -860,6 +861,7 @@ def close_open_asks(cx: Any, item: Item) -> None:
             _resolve(cx, ask, cx.actor.account_id, "resolved")
 
 
+@one_change
 def resolve_comment(
     session: Session,
     actor: Actor,
@@ -942,6 +944,7 @@ def edit_comment(session: Session, actor: Actor, comment_id: str, *, body_md: st
     return comment
 
 
+@one_change
 def delete_comment(session: Session, actor: Actor, comment_id: str) -> None:
     """Delete a comment for good: its author may delete their own, an owner or admin anyone's.
     Its reactions go with it, and an open Ask it carried closes with it (an agent's question:
@@ -987,6 +990,7 @@ def clean_emoji(value: str) -> str:
     return emoji
 
 
+@one_change
 def react(session: Session, actor: Actor, comment_id: str, *, emoji: str) -> Comment:
     """Add the caller's `emoji` to a comment. Reacting twice with the same emoji changes nothing
     and records nothing."""
@@ -1008,6 +1012,7 @@ def react(session: Session, actor: Actor, comment_id: str, *, emoji: str) -> Com
     return comment
 
 
+@one_change
 def unreact(session: Session, actor: Actor, comment_id: str, *, emoji: str) -> Comment:
     """Take back the caller's `emoji`. Absent is fine (nothing recorded)."""
     comment = get_comment(session, comment_id)

@@ -59,7 +59,7 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 | `webpush.py` | Web Push protocol: VAPID, ES256 JWT, aes128gcm. |
 | `mailer.py` | SMTP delivery for the email notification engine (`service/email.py`). |
 | `fastlane.py` | `Timing`, `GZip` (not for stored files that are compressed already), `Conditional` (ETags from the event cursor, `CACHEABLE`). |
-| `wire.py` | The HTTP connection below the app: a client that sends no request is cut off, how many connections are open at once, and a stopping server ends its long-polls. |
+| `wire.py` | The HTTP connection below the app: a client that sends no request is cut off, how many connections are open at once, and a stopping server ends its long-polls and gives other requests 10 s. On Windows, the event loop that keeps listening when a client is gone before it is accepted. |
 | `extract.py` | Reading an uploaded file's text and tables, run as a process of its own with limits on time and memory ([`docs/collaboration-security.md`](docs/collaboration-security.md#extraction-cap)). |
 | `batch.py` | `/batch` and `slate_batch`: many MCP actions in one request, atomic by default. |
 | `ratelimit.py`, `presence.py`, `monitor.py` | In-memory per-token buckets and `Slots` (how much one account, and everyone, has going on at once), who is around, what the Health page counts. |
@@ -69,7 +69,7 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 | `build.py` | The build revision (`rev`, `commit`, `commits_ahead`) on `/healthz`. |
 | `cli.py` | `slate serve`, `migrate`, `backup`, `restore`, `docs`, `check-targets`, `reset-owner`. |
 | `connection_models.py`, `runner_compat.py` | Agent connection rows; the runner protocol floor (426 for old runners). |
-| `service/core.py` | `apply_change()`, `Actor`, the write guard, `BOOKKEEPING`, `event_payload()`. |
+| `service/core.py` | `apply_change()`, `one_change` (a whole function under the write lock, for one that looks before it writes), `Actor`, the write guard, `BOOKKEEPING`, `event_payload()`. |
 | `service/bus.py` | In-process pub/sub the stream and engines wake on. |
 | `service/catchup.py` | The cards a board that was away must fetch again, as its reader may see them ([`docs/live-stream.md`](docs/live-stream.md#catching-a-board-up)). |
 | `service/errors.py` | `NotFound`/`Conflict`/`Invalid`/`Forbidden`/`Gone`/`Busy`/`Unavailable` → 404/409/422/403/410/429/503. |
@@ -241,6 +241,8 @@ or not yet run. For stalled work use [Health](docs/health.md): `/health` is a ca
   (`web/src/lib/board/events.ts` `EVENT_TYPES`). A new event type is silently never heard until it is added there; the symptom is
   "the write succeeds, nothing live-updates". `tests/test_board_event_types.py` fails when the list
   is incomplete; add the type there in the same change as `docgen.EVENT_DOCS`.
+- A check made before `apply_change()` can be out of date when the write happens. A function that looks
+  before it writes takes `@one_change` ([`docs/core.md`](docs/core.md#service-layer-and-the-event-log)).
 - `apply_change()` holds the process write lock from the outermost entry to the last publish, so never
   `await` or block on I/O inside it ([`docs/live-stream.md`](docs/live-stream.md) says why the lock exists).
 

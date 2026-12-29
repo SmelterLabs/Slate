@@ -25,7 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from slate.models import Item, utcnow
-from slate.service.core import Actor, Change, apply_change
+from slate.service.core import Actor, Change, apply_change, one_change
 from slate.service.errors import Invalid
 from slate.settings import settings
 
@@ -156,6 +156,7 @@ def _purge(cx: Change, item: Item) -> int:
     return sum(len(level) for level in levels)
 
 
+@one_change
 def purge_item(session: Session, actor: Actor, item_id: str) -> None:
     """Delete a trashed item for good (with its subtasks). Its events stay."""
     item = _get(session, item_id)
@@ -182,11 +183,13 @@ def _top_trashed(session: Session, *, before: datetime | None = None) -> list[It
 def empty_trash(session: Session, actor: Actor) -> int:
     """Delete everything in the trash for good. Returns how many items went."""
     count = 0
-    while batch := _top_trashed(session):
+    while True:
         with apply_change(session, actor) as cx:
+            batch = _top_trashed(session)  # in the change: one restored meanwhile is not in it
             for item in batch:
                 count += _purge(cx, item)
-    return count
+        if not batch:
+            return count
 
 
 def purge_expired(session: Session, now: datetime) -> int:
@@ -205,7 +208,7 @@ def purge_expired(session: Session, now: datetime) -> int:
     for item_id in ids:  # one change each: one tree that fails cannot hold back the rest
         try:
             with apply_change(session, actor) as cx:
-                item = session.get(Item, item_id)
+                item = session.get(Item, item_id, populate_existing=True)
                 if item is not None and item.trashed_at is not None:
                     count += _purge(cx, item)
         except Exception:  # noqa: BLE001  # logged; the next tick tries it again

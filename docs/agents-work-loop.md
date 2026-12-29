@@ -247,7 +247,8 @@ direct reads. Work offers, queue counts and the daily digest omit them.
   `/checkin` take `wait` (≤ 60 s; MCP ≤ 25 s to stay under the stdio bridge's 30 s HTTP timeout).
   uvicorn waits for every open request before it stops, so on a stop `wire.Protocol.shutdown`
   calls `bus.stop()`: each wait checks the caller once more, takes nothing, and returns the answer
-  it gives when its time runs out. Anything new that parks a request must watch `bus.stopping`.
+  it gives when its time runs out. Anything new that parks a request must watch `bus.stopping`: what is
+  still open after `wire.STOP_SECONDS` (10 s) is cut off.
 - **Whom an event may concern** (`checkin.may_concern`): the agent stream and the long-polls ask
   this before anything else, so a change costs a connected agent it has nothing to do with one
   small indexed read instead of a plan of its work. An event of a type in

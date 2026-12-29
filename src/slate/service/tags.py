@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from slate.models import Doc, DocTag, Event, Item, ItemTag, Recurrence, Tag
 from slate.service import access
 from slate.service.colors import clean_color
-from slate.service.core import Actor, Change, apply_change
+from slate.service.core import Actor, Change, apply_change, one_change
 from slate.service.errors import Conflict, Invalid, NotFound
 
 
@@ -86,6 +86,7 @@ def get_tag(session: Session, ref: str) -> Tag:
 # --- Writes --------------------------------------------------------------------------------
 
 
+@one_change
 def create_tag(session: Session, actor: Actor, *, name: str, color: str | None = None) -> Tag:
     name = normalize(name)
     color = clean_color(color)

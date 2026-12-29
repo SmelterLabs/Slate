@@ -215,7 +215,8 @@ list. The same tree also holds **file docs**.
   `replace_section` / `replace` edit on that row, so a save that committed while the request
   waited for the lock is a 409, not a silent overwrite, and two appends both land. `move_doc`
   reads the tree and checks it (not under itself, at most `MAX_DEPTH` deep) inside its
-  `apply_change`, with `all_docs(fresh=True)`, so two moves at once cannot build a parent cycle; the
+  `apply_change`, with `all_docs(fresh=True)`, so two moves at once cannot build a parent cycle, and
+  `create_doc` and `delete_doc` run whole under the lock (`@one_change`); the
   tree walkers (`ancestors`, `_descendants`, `height`, `tree_order`) still stop on one. There is
   no database trigger for doc cycles (items have one). **Gotcha**:
   any query inside `apply_change` autoflushes, and an uncovered dirty row raises

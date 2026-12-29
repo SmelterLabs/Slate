@@ -109,6 +109,17 @@ Push keys `p256dh` and `auth` (`core.SECRET_COLUMNS`), nor how a person signs in
 value). `event_snapshots` strips the same columns from events an older version stored, and
 `invitation.*` events are read by admins and the invited account only.
 
+**`@one_change`** makes the whole of a function `fn(session, actor, ...)` one change, from its first
+line. Use it when the function looks before it writes: is this name free, is the link there already,
+does it close a loop, is the question still open, which place comes next. Looked up before
+`apply_change()`, two requests at the same moment both get the old answer, and the second one then
+breaks a unique constraint (a 500) or leaves two of what may exist once. It also has every row the
+session read before the lock read again, since a request may hold an old copy. The function must wait
+on nothing but the database; one that also calls the network or hashes a password does that first
+and looks inside its own `apply_change()` block, with `populate_existing=True` for a row it may
+already hold (`push.subscribe`, `collaboration.accept`). `tests/test_same_moment.py` stops two
+requests at the lock and lets them go one after the other; add a case there.
+
 **The guard** (`core.guard_flush`/`guard_bulk`/`guard_cursor`, hooked onto every `Session` and
 the engine in `db.py` so import order cannot skip it):
 
@@ -144,7 +155,8 @@ uses bare connections only for reads (`/healthz`, the newest event id for the st
 seeding the event id clock).
 
 **How to add a mutation:** write a function in `src/slate/service/<area>.py` taking `(session, actor,
-...)`, validate, then do every write through `cx.*` inside `apply_change()`. Then classify it in
+...)`, validate, then do every write through `cx.*` inside `apply_change()`; if what it checks can be
+changed by someone else, put `@one_change` on it. Then classify it in
 `tests/test_no_write_without_event.py`: `MUTATIONS` with a scenario (or `None` when another test
 checks its attribution), `READS`, or `INFRASTRUCTURE` (helpers that run inside a caller's change
 or write as Slate's own account). The test walks every public function in `slate.service` and
@@ -337,7 +349,8 @@ removed. If items sit on a removed status, `fallback` (name or id in the new set
 (To do, In progress, Done) unless it is created with its own.
 
 **How to add an endpoint:** (1) write the service function in `service/<area>.py` (`(session, actor,
-...)`, validate first, write only through `cx.*` inside `apply_change()`); (2) classify it in
+...)`, validate first, write only through `cx.*` inside `apply_change()`, `@one_change` when it looks
+before it writes); (2) classify it in
 `tests/test_no_write_without_event.py` (`READS`, or `MUTATIONS` with a scenario); (3) add
 request/response models to `api/schemas.py`; (4) add the route to the resource's router with
 `ReadAuth`/`WriteAuth`, passing `auth.actor`; (5) a new router module goes into the tuple in

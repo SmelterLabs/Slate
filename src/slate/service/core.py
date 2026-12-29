@@ -34,15 +34,16 @@ tables are themselves the delivery logs, so a retry is a row, never an event.
 from __future__ import annotations
 
 import enum
+import functools
 import logging
 import threading
 import time
 from collections import deque
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, Concatenate
 
 from sqlalchemy import event, func, inspect
 from sqlalchemy.exc import OperationalError
@@ -452,6 +453,26 @@ def apply_change(session: Session, actor: Actor) -> Iterator[Change]:
             log.exception("event bus publish failed after commit; waking subscribers from SQLite")
             bus.wake()
         _lock_times.append((got - asked, time.perf_counter() - got))
+
+
+def one_change[**P, R](
+    fn: Callable[Concatenate[Session, Actor, P], R],
+) -> Callable[Concatenate[Session, Actor, P], R]:
+    """Run `fn(session, actor, ...)` as one change from its first line, so that what it checks is
+    still so when it writes. For a function that looks before it writes: is this name free, is the
+    link there already, is the question still open? Looked up before the write lock, two requests at
+    the same moment both get the old answer. What the session read earlier is read again, so `fn`
+    must not wait on anything but the database (`apply_change`)."""
+
+    @functools.wraps(fn)
+    def whole(session: Session, actor: Actor, *args: P.args, **kwargs: P.kwargs) -> R:
+        if in_change(session):  # already under the lock, and what it changed must stay
+            return fn(session, actor, *args, **kwargs)
+        with apply_change(session, actor):
+            session.expire_all()
+            return fn(session, actor, *args, **kwargs)
+
+    return whole
 
 
 def _ended_under_change(session: Session, how: str) -> None:

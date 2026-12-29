@@ -49,7 +49,7 @@ from slate.service import links as links_svc
 from slate.service import lists as lists_svc
 from slate.service import tags as tags_svc
 from slate.service import trash as trash_svc
-from slate.service.core import EVENT_SIZE, Actor, Change, apply_change, event_payload
+from slate.service.core import EVENT_SIZE, Actor, Change, apply_change, event_payload, one_change
 from slate.service.errors import Conflict, ExternalRefTaken, Invalid, NotFound
 
 UNDO_WINDOW = timedelta(minutes=10)
@@ -986,6 +986,7 @@ def _insert(cx: Change, item: Item, fields: Mapping[str, Any], *, by_rule: bool 
     return item
 
 
+@one_change
 def create_item(
     session: Session,
     actor: Actor,
@@ -1022,6 +1023,7 @@ def create_item(
         return _insert(cx, item, fields)
 
 
+@one_change
 def split(
     session: Session, actor: Actor, item_id: str, children: Sequence[Mapping[str, Any]]
 ) -> list[Item]:
@@ -1433,6 +1435,7 @@ def unarchive_item(session: Session, actor: Actor, item_id: str) -> Item:
     return item
 
 
+@one_change
 def delete_item(session: Session, actor: Actor, item_id: str) -> None:
     """Hard delete as an undo: only by its creator within 10 minutes of creation.
 

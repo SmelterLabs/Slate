@@ -1,16 +1,25 @@
-"""Stopping the server while agents wait: each parked request is answered at once, with what it
-would have got when its time ran out, so the process ends instead of waiting for them."""
+"""Stopping the server. While agents wait, each parked request is answered at once, with what it
+would have got when its time ran out, so the process ends instead of waiting for them. A request
+under way may finish; a client that does not take its answer cannot hold the process up."""
 
 from __future__ import annotations
 
 import asyncio
 import json
+import re
+import socket
+import struct
+import sys
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
+import uvicorn
 
-from measure import ARRIVES, until
+from measure import ARRIVES, until, wait_until
+from slate import cli, wire
 from slate.api import longpoll
 from slate.service import access
 from slate.service.bus import EventBus, bus
@@ -29,7 +38,7 @@ async def _parked(n: int) -> None:
 
 
 async def _stop(live) -> None:  # noqa: F811
-    live.server.config.timeout_graceful_shutdown = None  # as `slate serve`: no limit
+    live.server.config.timeout_graceful_shutdown = None  # no limit: they end by themselves
     live.server.should_exit = True
     await asyncio.to_thread(live.thread.join, ARRIVES)
     assert not live.thread.is_alive(), "the server is still waiting for a parked request"
@@ -134,3 +143,94 @@ def test_stopping_wakes_waiters_once():
     assert woken == [True] and own.stopping
     own.stop()  # uvicorn tells every open connection
     assert own.seq == seq + 1
+
+
+def test_a_client_that_takes_nothing_does_not_hold_up_a_stop(live):  # noqa: F811
+    """Two downloads are under way when the server stops: one client reads on and gets the whole
+    file, the other never reads. Without a limit the second would keep the process for good."""
+    auth = _bearer(live.admin_token)
+    size = 24 * 1024 * 1024  # more than the sockets on the way can hold
+    with httpx.Client(base_url=live.url, headers=auth, timeout=ARRIVES) as client:
+        section = client.post(f"{API}/sections", json={"name": "S", "audience": "work"}).json()
+        board = client.post(f"{API}/lists", json={"section_id": section["id"], "name": "L"}).json()
+        item = client.post(f"{API}/items", json={"list_id": board["id"], "title": "T"}).json()
+        file = client.post(
+            f"{API}/items/{item['id']}/attachments",
+            params={"filename": "big.bin"},
+            content=bytes(size),
+        ).json()
+        path = f"{API}/attachments/{file['id']}"
+        host, port = live.url.removeprefix("http://").split(":")
+        with socket.create_connection((host, int(port))) as stuck:
+            stuck.sendall(f"GET {path} HTTP/1.1\r\nHost: x\r\nAuthorization: ".encode())
+            stuck.sendall(f"{auth['Authorization']}\r\n\r\n".encode())
+            assert stuck.recv(12) == b"HTTP/1.1 200"
+            live.server.config.timeout_graceful_shutdown = 5
+            with client.stream("GET", path) as reading:
+                pieces = reading.iter_raw()
+                got = len(next(pieces))
+                live.server.should_exit = True
+                wait_until(lambda: not live.server.servers[0].is_serving(), "the stop to begin")
+                got += sum(len(piece) for piece in pieces)
+            assert got == size
+            live.thread.join(ARRIVES)
+            assert not live.thread.is_alive(), "the server still waits for a client that is stuck"
+
+
+def test_a_stop_ends_before_a_container_is_killed(monkeypatch):
+    """`slate serve` sets the limit, and leaves as long again for the engines to finish."""
+    ran = {}
+    monkeypatch.setattr(uvicorn, "run", lambda *_, **options: ran.update(options))
+    assert cli.main(["serve"]) == 0
+    assert ran["timeout_graceful_shutdown"] == wire.STOP_SECONDS
+    root = Path(__file__).parents[1]
+    for name in ("compose.yaml", "deploy/server/compose.yml"):
+        grace = re.search(r"stop_grace_period: (\d+)s", (root / name).read_text(encoding="utf-8"))
+        assert int(grace[1]) >= 2 * wire.STOP_SECONDS, name
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows fails to accept such a client")
+def test_clients_that_leave_at_once_do_not_stop_the_server_listening():
+    """asyncio closes the listener on Windows when a client is gone before it is accepted."""
+    refused = []
+
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 204, "headers": []})
+        await send({"type": "http.response.body"})
+
+    config = uvicorn.Config(
+        app,
+        port=0,
+        http=wire.Protocol,
+        loop="slate.wire:new_loop",
+        lifespan="off",
+        log_config=None,
+        timeout_graceful_shutdown=1,
+    )
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    wait_until(lambda: server.started, "uvicorn")
+    port = server.servers[0].sockets[0].getsockname()[1]
+
+    def leave(times: int) -> None:
+        for _ in range(times):
+            with socket.socket() as client:
+                client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh", 1, 0))
+                try:
+                    client.connect(("127.0.0.1", port))
+                except OSError as exc:
+                    refused.append(exc)
+
+    leaving = [threading.Thread(target=leave, args=(100,)) for _ in range(12)]
+    for one in leaving:
+        one.start()
+    for one in leaving:
+        one.join(ARRIVES)
+    try:
+        assert not refused, f"{len(refused)} refused, first: {refused[0]!r}"
+        assert httpx.get(f"http://127.0.0.1:{port}/", timeout=ARRIVES).status_code == 204
+    finally:
+        server.should_exit = True
+        thread.join(ARRIVES)
+    assert not thread.is_alive()
