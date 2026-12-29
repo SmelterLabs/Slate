@@ -47,7 +47,7 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 |---|---|
 | `app.py` | `create_app()`: the REST routers, the MCP app at `/mcp`, the middleware (fast lane, runner protocol check, and outermost the request body cap), `BoardFiles` (the built board, security headers), `/healthz`, `GET /health` (cached 10 s), `/docs` (Swagger UI pinned by version and SRI, under its own CSP; no ReDoc), the lifespan (MCP session manager, scheduler, automations, push, email, cache warm-up). |
 | `settings.py` | `Settings` (pydantic-settings, `SLATE_*` env vars; every one is listed in `deploy/server/env.example`, and the root `env.example` is the short starter for a first run). |
-| `db.py` | Engine, `SessionLocal`, `get_session`, the write-guard hooks on every `Session`, `SerialCursor` ([`docs/fast-lane.md`](docs/fast-lane.md)), `SharedConnection` (the tests' one in-memory connection, used by one thread at a time: [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)). |
+| `db.py` | Engine, `SessionLocal`, `get_session`, `read_blob` (a piece of a stored file), the write-guard hooks on every `Session`, `SerialCursor` ([`docs/fast-lane.md`](docs/fast-lane.md)), `SharedConnection` (the tests' one in-memory connection, used by one thread at a time: [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)). |
 | `models.py` | Domain and bookkeeping tables (agent connections are in `connection_models.py`), SQLAlchemy 2 `Mapped` style, `UTCDateTime`, enums, the SQLite triggers (`TRIGGERS`) and FTS5 virtual tables (`FTS_INDEXES`). |
 | `ids.py` | `new_id()` 12-char base62 keys; `new_event_id()` time-ordered ids for events and messages. |
 | `dates.py` | `parse_when()` (the date rule), `local_day_bounds()`, `run_at()`, `overdue_at()`, `is_date_only_input()`. |
@@ -58,13 +58,13 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 | `engine.py` | The one bus-woken loop those three engines run; reports each step to Health. |
 | `webpush.py` | Web Push protocol: VAPID, ES256 JWT, aes128gcm. |
 | `mailer.py` | SMTP delivery for the email notification engine (`service/email.py`). |
-| `fastlane.py` | `Timing`, GZip, `Conditional` (ETags from the event cursor, `CACHEABLE`). |
+| `fastlane.py` | `Timing`, `GZip` (not for stored files that are compressed already), `Conditional` (ETags from the event cursor, `CACHEABLE`). |
 | `wire.py` | The HTTP connection below the app: a client that sends no request is cut off, how many connections are open at once, and a stopping server ends its long-polls. |
 | `extract.py` | Reading an uploaded file's text and tables, run as a process of its own with limits on time and memory ([`docs/collaboration-security.md`](docs/collaboration-security.md#extraction-cap)). |
 | `batch.py` | `/batch` and `slate_batch`: many MCP actions in one request, atomic by default. |
 | `ratelimit.py`, `presence.py`, `monitor.py` | In-memory per-token buckets and `Slots` (how much one account, and everyone, has going on at once), who is around, what the Health page counts. |
 | `liveactivity.py` | In-memory lines a run posts about what it is doing now; sent to boards as id-less `item.activity`, and kept with the run's answer when it finishes (`comment_runs`). |
-| `mcp_tools.py`, `mcp_server.py` | The MCP tool table and the server ([`docs/mcp-server.md`](docs/mcp-server.md)). |
+| `mcp_tools.py`, `mcp_server.py`, `mcp_stdio.py` | The MCP tool table, the server, and the `slate-mcp` command, which imports the standard library only ([`docs/mcp-server.md`](docs/mcp-server.md)). |
 | `docgen.py` | Generates [`docs/agents/reference/`](docs/agents/reference/) (`uv run slate docs`); `EVENT_DOCS`. |
 | `build.py` | The build revision (`rev`, `commit`, `commits_ahead`) on `/healthz`. |
 | `cli.py` | `slate serve`, `migrate`, `backup`, `restore`, `docs`, `check-targets`, `reset-owner`. |
@@ -95,7 +95,7 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 | `service/health.py` | The health report. |
 | `service/updates.py` | Self-update checks (`stable` GitHub Releases or `main` branch, cached 20 min), periodic scheduler polling with live admin-only `updates.available` SSE broadcasts, and optional one-click updates through the host updater helper (`scripts/slate_updater.py`). |
 | `service/workspace_settings.py` | Workspace schedule settings (`GET`/`PUT /settings/schedule`): workspace timezone (saved by first-run setup when `SLATE_TIMEZONE` is unset), default date-only due time (`17:00`), and date-only agent start time (`06:00`), synced into `dates.py` at startup and on change. A change of zone or default due time re-anchors every stored date-only due date to its same day (`item.due_realigned`). |
-| `api/auth.py`, `api/schemas.py`, `api/uploads.py`, `api/longpoll.py` | `require(scope)` and the `Auth` aliases; the core request/response models and the text-field limits; the app-wide request body cap (`BodyLimit`), counted raw upload bodies, and `file_response`, the safe response every stored file is served with; the long-poll helpers. |
+| `api/auth.py`, `api/schemas.py`, `api/uploads.py`, `api/longpoll.py` | `require(scope)` and the `Auth` aliases; the core request/response models and the text-field limits; the app-wide request body cap (`BodyLimit`), counted raw upload bodies, and `file_response`, the safe response every stored file is served with, a piece at a time; the long-poll helpers. |
 | `api/*.py` (the rest) | One router per resource: accounts, auth_human, oauth, connections, collaboration, permissions, sections, lists, items, comments, checklists, attachments, tags, today, views, favorites, inbox, chat, links, stats, batch, agents, checkin, work, automations, reminders, docs, doc_comments, templates, importer, feeds, data (export, backup, empty trash), health, search, settings (workspace inbox, AI settings, agent rules, finish review and updates); plus `events` and `recurrences`. |
 
 ## Schema notes

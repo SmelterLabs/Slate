@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -104,6 +105,24 @@ async def test_a_stop_still_refuses_a_revoked_caller(db, monkeypatch):
     await _parked(1)
     monkeypatch.setattr(access, "refresh", gone)
     bus.stop()
+    with pytest.raises(access.Forbidden):
+        await asyncio.wait_for(waiting, STOPPED_WITHIN)
+
+
+async def test_a_stop_while_an_event_is_judged_still_checks_the_caller(db, monkeypatch):
+    def gone(session):
+        raise access.Forbidden("this token no longer works")
+
+    def not_theirs(*_):
+        bus.stop()
+        return False
+
+    monkeypatch.setattr(access, "caller", lambda session: SimpleNamespace(account_id="someone"))
+    monkeypatch.setattr(access, "refresh", gone)
+    monkeypatch.setattr(longpoll, "_concerns", not_theirs)
+    waiting = asyncio.create_task(longpoll.wait_async(lambda: None, 60, db))
+    await _parked(1)
+    bus.publish({"type": "item.updated"})
     with pytest.raises(access.Forbidden):
         await asyncio.wait_for(waiting, STOPPED_WITHIN)
 

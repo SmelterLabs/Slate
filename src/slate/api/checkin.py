@@ -161,7 +161,7 @@ async def get_checkin(
         out = build(session, account, since, limit, queue_limit, wanted)
         return out if out["news"] or since is None or not wait else None
 
-    out = await longpoll.wait_async(attempt, wait, session)
+    out = await longpoll.wait_async(attempt, wait, session, pool=False)
     if out is None:  # waited the whole time: the answer as it stands now
         out = await run_in_threadpool(build, session, account, since, limit, queue_limit, wanted)
     return Response(dump(out), media_type="application/json")
@@ -218,6 +218,8 @@ def _judge(
     out: list[ServerSentEvent] = []
     item_id = payload.get("item_id")
     with db.SessionLocal() as session:
+        if not checkin.may_concern(session, me, payload, pool=pool):
+            return []
         if gate.reader is not None:  # bound for unrestricted callers too (personal events)
             access.attach(session, gate.reader)
         ev = work.as_event(payload)

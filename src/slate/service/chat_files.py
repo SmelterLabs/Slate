@@ -5,7 +5,7 @@ nobody else can read it, and its `message.file_uploaded` event names no channel,
 or agent hears of it. `chat.post(file_ids=...)` then sends it with a message, in the
 message's own change, so whoever hears `message.posted` (an agent woken by the mention
 included) finds the files on the message. From then on a file is read exactly where its
-message is (`read_bytes` goes through the caller's read filter: channel, share date,
+message is (`get_file` goes through the caller's read filter: channel, share date,
 members-only), and it is deleted with the message.
 
 Bytes stay in the database (`message_files.data`), like attachment blobs, so the one backup
@@ -23,7 +23,7 @@ from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import Row, func, select
 from sqlalchemy.orm import Session
 
 from slate.ids import new_id
@@ -39,7 +39,7 @@ MAX_UNSENT_BYTES = 100 * 1024 * 1024
 SWEEP_BATCH = 200
 
 
-def view(f: MessageFile) -> dict[str, Any]:
+def view(f: MessageFile | Row[Any]) -> dict[str, Any]:
     """A file as messages and events carry it. Read the bytes at `/message-files/{id}`."""
     return {
         "id": f.id,
@@ -50,11 +50,18 @@ def view(f: MessageFile) -> dict[str, Any]:
 
 
 def files_of(session: Session, message_ids: Sequence[str]) -> dict[str, list[dict[str, Any]]]:
-    """{message id: its files, in upload order} for the messages that have any."""
+    """{message id: its files, in upload order} for the messages that have any. Selects only
+    what `ix_message_files_listing` holds: any other column would read the whole file."""
     out: dict[str, list[dict[str, Any]]] = defaultdict(list)
     if message_ids:
-        for f in session.scalars(
-            select(MessageFile)
+        for f in session.execute(
+            select(
+                MessageFile.message_id,
+                MessageFile.id,
+                MessageFile.filename,
+                MessageFile.content_type,
+                MessageFile.size,
+            )
             .where(MessageFile.message_id.in_(message_ids))
             .order_by(MessageFile.created_at, MessageFile.id)
         ):
@@ -90,9 +97,9 @@ def unsent(
     return [found[i] for i in ids]
 
 
-def read_bytes(session: Session, account_id: str, file_id: str) -> tuple[MessageFile, bytes]:
-    """A file and its bytes, for a caller who can read its message (or who uploaded it, while
-    it is unsent). Anyone else gets the same NotFound as for a file that does not exist."""
+def get_file(session: Session, account_id: str, file_id: str) -> MessageFile:
+    """A file (its bytes not loaded), for a caller who can read its message (or who uploaded it,
+    while it is unsent). Anyone else gets the same NotFound as for a file that does not exist."""
     f = session.get(MessageFile, file_id)
     if f is None:
         raise NotFound(f"file {file_id} not found")
@@ -104,7 +111,7 @@ def read_bytes(session: Session, account_id: str, file_id: str) -> tuple[Message
         readable = session.scalar(select(Message).where(Message.id == f.message_id)) is not None
     if not readable:
         raise NotFound(f"file {file_id} not found")
-    return f, f.data
+    return f
 
 
 def upload(

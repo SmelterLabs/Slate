@@ -85,7 +85,7 @@ refuses the ops that read one.
 - **Attachments inside the share work for guests** (`access.check_object`): the blob row has
   no `item_id`, so it is checked through its attachment's task instead of hitting the guest
   catch-all; outside the share an upload is still refused (`tests/test_guest_scope.py`).
-- **Chat files follow their message** (`chat_files.read_bytes`): a file is read through the
+- **Chat files follow their message** (`chat_files.get_file`): a file is read through the
   caller's read filter on its message, so a guest reads the files of the messages it can read
   and no others (a members-only message's file is a 404), and an unsent upload is its
   uploader's alone (`tests/test_chat_files.py`).
@@ -94,12 +94,16 @@ refuses the ops that read one.
   so a chunked request (no `Content-Length`) cannot skip the pre-check and be buffered whole; a
   non-numeric length is a 422, not a 500.
 - **Every request body is capped** (`api/uploads.BodyLimit`, outermost middleware): 36 MB on the
-  routes a file may come through (`/mcp`, `/batch`, attachments, files and revisions), which
+  routes a file may come through (`/mcp`, `/mcp/stdio`, `/batch`, attachments, files and revisions), which
   fits a 25 MB file sent as base64 JSON; 8 MB on every other route; 64 KB on the OAuth forms. A
   body that sends nothing for 30 s, or takes over 10 minutes, is a 408. Bodies over 64 KB share
   `SLATE_UPLOAD_MAX_CONCURRENT_BYTES` (100 MB) of memory, about half of it for any one account;
-  one that finds no room in 20 s is a 503. A declared `Content-Length` over it is a 413 before any
-  byte is read; a chunked body is counted as it arrives and refused with 413 at the cap, so no
+  one that finds no room in 20 s is a 503. A body takes room for its whole declared length before
+  its first byte is read, so parallel uploads take turns instead of each holding a part and waiting
+  for the rest; what comes without a declared length, or beyond it, is counted as it arrives. Bodies
+  over 1 MB get room in the order they came; 8 MB is kept for smaller ones, so a page save goes
+  through while large files are on their way. A declared `Content-Length` over the cap is a 413
+  before any byte is read; a chunked body is refused with 413 the moment it passes the cap, so no
   JSON route buffers an unbounded body. The long text fields have their own limits
   (`api/schemas.py`): a task's body and acceptance 200,000 characters, a comment 50,000, a page
   body 1,000,000, a split 100 children, `content_base64` a 25 MB file's length. The service then
@@ -120,6 +124,14 @@ refuses the ops that read one.
 - **Served files** (`uploads.file_response`): an inline text file is sent as `text/plain`, so an
   uploaded script never loads as one from Slate's address; `+xml` types and everything else not
   shown inline download as `application/octet-stream`.
+- **A served file is sent in pieces** (`uploads.PIECE_BYTES`, 1 MB). Access is checked once, then
+  the request's connection goes back to the pool and each piece is a read of its own
+  (`db.read_blob`), so a slow client holds a piece or two in memory and no connection or snapshot.
+  Each piece finds its row by id, never by a remembered rowid: SQLite gives a deleted row's rowid
+  to the next upload. A file deleted while it is being sent ends the connection instead of the
+  file. One `Range` is answered with 206 (416 past the end), checked for access like any other
+  request; several ranges, or `If-Range` (no answer carries a validator), get the whole file.
+  Text is compressed on the way (`doc_files.text_kind`); everything else goes as it is stored.
 - **Conditional GETs** answer 304 only to the exact ETag (never `*`), and only with a bearer
   header (the tag is derived from the token), so a made-up token learns nothing.
 
@@ -127,7 +139,8 @@ Tests: `tests/test_collaboration_security_final.py` (xlsx bomb refused before op
 4 MB traced; absurd ratio; a small workbook still indexes; PDF budget),
 `tests/test_doc_compare.py` (compare reads stored tables with every parser monkeypatched to
 fail; the not-indexed message; an over-cap upload succeeds, opens, is unindexed),
-`tests/test_uploads.py` (chunked bodies through httpx), `tests/test_body_limits.py` (the app
+`tests/test_file_downloads.py` (pieces, slow readers, `Range`), `tests/test_uploads.py` (chunked
+bodies through httpx), `tests/test_body_limits.py` (the app
 cap, declared and chunked; 25 MB raw and base64 uploads still pass; the field limits),
 `tests/test_doc_extract_limits.py` (the per-format extraction budgets).
 

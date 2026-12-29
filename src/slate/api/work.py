@@ -588,7 +588,7 @@ async def next_task(body: NextIn, auth: WriteAuth, session: DbSession) -> dict[s
     `doc_id` (+ `thread_id`) takes that turn. Reply with `POST /work/doc/finish`. `kinds`
     limits what you take."""
     got = await longpoll.wait_async(
-        lambda: take_next(session, auth.actor, body), body.wait, session
+        lambda: take_next(session, auth.actor, body), body.wait, session, pool=body.pool
     )
     return got or nothing()
 

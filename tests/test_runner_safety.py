@@ -2,6 +2,8 @@
 
 import io
 import json
+import os
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -289,6 +291,80 @@ def test_restart_with_unstarted_take_cannot_claim_drained(
     restarted = _runner(client, h, tmp_path)
     restarted.drain_path.write_text("upgrade")
     assert restarted.drain_status() == {"admission_closed": True, "drained": False}
+
+
+@pytest.fixture
+def receipts(client, make_account, tmp_path, monkeypatch):
+    """A runner on a clock the test moves: `tick()` is one pass of the live loop, and
+    `written` holds the time of every receipt that reached the disk."""
+    import slate_runner
+
+    _, h = make_account("agent")
+    clock = SimpleNamespace(now=1000.0, written=[], held=False)
+    monkeypatch.setattr(slate_runner.time, "monotonic", lambda: clock.now)
+    monkeypatch.setattr(slate_runner.time, "time", lambda: clock.now)
+    real = slate_runner.swap
+
+    def swap(tmp, path):
+        if path == clock.runner.status_path:
+            if clock.held:
+                raise PermissionError(5, "Access is denied")
+            clock.written.append(clock.now)
+        real(tmp, path)
+
+    def tick():
+        clock.now += 1
+        clock.runner.drain_status()
+        return json.loads(clock.runner.status_path.read_text())
+
+    monkeypatch.setattr(slate_runner, "swap", swap)
+    clock.runner = _runner(client, h, tmp_path)
+    clock.tick = tick
+    return clock
+
+
+def test_an_idle_runner_rarely_writes_its_receipt_and_still_reads_as_alive(receipts):
+    ages = []
+    for _ in range(3600):
+        said = receipts.tick()
+        ages.append(receipts.now - said["at"])
+    assert len(receipts.written) <= 120  # an hour of one-second passes
+    assert max(ages) <= 30
+
+
+def test_a_drain_is_answered_on_the_next_pass_and_kept_fresh_every_second(receipts):
+    runner = receipts.runner
+    assert receipts.tick()["admission_closed"] is False
+    runner.running["it1"] = object()
+    runner.drain_path.write_text("upgrade")
+    for _ in range(5):
+        said = receipts.tick()
+        assert said == {
+            "admission_closed": True,
+            "drained": False,
+            "pid": os.getpid(),
+            "at": receipts.now,
+        }
+    del runner.running["it1"]
+    for _ in range(5):
+        said = receipts.tick()
+        assert said["drained"] is True and said["at"] == receipts.now
+
+
+def test_a_new_runner_replaces_a_dead_ones_receipt_on_its_first_pass(receipts):
+    path = receipts.runner.status_path
+    path.write_text(json.dumps({"admission_closed": True, "drained": True, "pid": 1, "at": 999.0}))
+    said = receipts.tick()
+    assert said["pid"] == os.getpid() and said["admission_closed"] is False
+
+
+def test_a_receipt_a_reader_held_open_is_written_on_the_next_pass(receipts):
+    receipts.tick()
+    receipts.now += 60
+    receipts.held = True
+    assert receipts.tick()["at"] < receipts.now  # refused: the old one is still there
+    receipts.held = False
+    assert receipts.tick()["at"] == receipts.now
 
 
 def test_drain_closes_admission_but_never_kills_existing_work(

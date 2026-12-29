@@ -19,7 +19,7 @@ from slate.api.auth import DbSession, ReadAuth, WriteAuth
 from slate.api.lists import list_out
 from slate.api.schemas import PAGE_BODY_MAX, AgentTurnOut, ChildIn, ItemOut, ListOut, TagNames
 from slate.api.uploads import BASE64_MAX_CHARS, file_response, read_body
-from slate.models import DOC_TITLE_MAX
+from slate.models import DOC_TITLE_MAX, DocFile
 from slate.service import access, doc_files, doc_pages, doc_threads
 from slate.service import attachments as attachments_svc
 
@@ -792,12 +792,12 @@ def promote_attachment(
 
 @router.get("/doc-files/{file_id}", response_class=Response)
 def download_file(
-    file_id: str, _: ReadAuth, session: DbSession, download: bool = False
+    file_id: str, request: Request, _: ReadAuth, session: DbSession, download: bool = False
 ) -> Response:
-    """The file's bytes; images, PDFs and plain text show inline unless `?download=true`
-    (HTML, SVG and XML always download)."""
+    """The file's bytes, or the part one `Range` header asks for; images, PDFs and plain text
+    show inline unless `?download=true` (HTML, SVG and XML always download)."""
     f = doc_files.get_file(session, file_id)
-    return file_response(f.filename, f.content_type, f.data, download=download)
+    return file_response(request, session, f, DocFile.data, download=download)
 
 
 @router.delete("/doc-files/{file_id}", status_code=status.HTTP_204_NO_CONTENT)

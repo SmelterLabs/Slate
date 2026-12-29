@@ -14,8 +14,8 @@ from test_api_events import _bearer, _open, live  # noqa: F401 (live is a fixtur
 
 API = "/api/v1"
 # How long to wait for an event that must come. Each wait ends when it does, so this only bounds
-# a missing one; a busy machine running test files side by side can take seconds. That a change
-# is live within one second is test_api_events' to check.
+# a missing one; a busy machine running test files side by side can take seconds. That an agent
+# hears within one second has its own test, which one slow moment cannot fail.
 ARRIVES = 20
 
 
@@ -64,10 +64,8 @@ async def test_assignment_arrives_as_news_and_a_work_hint(live):  # noqa: F811
 
         item = await _item(client, live.admin_token, todo["id"], "Do it", assignees=["agent"])
         # Both notifications share one deadline after the acknowledged write.
-        start = time.monotonic()
         async with asyncio.timeout(ARRIVES):
             got = [await stream.event(ARRIVES), await stream.event(ARRIVES)]
-        assert time.monotonic() - start < ARRIVES
         kinds = {(m.event, m.data.get("why")) for m in got}
         assert ("news", "assigned") in kinds
         assert ("work", None) in kinds
@@ -85,6 +83,27 @@ async def test_assignment_arrives_as_news_and_a_work_hint(live):  # noqa: F811
         msg = await stream.event(ARRIVES)
         assert msg.event == "news" and msg.data["why"] == "on_your_item"
         assert msg.data["type"] == "item.commented"
+
+
+async def test_an_agent_hears_of_a_task_within_a_second(live):  # noqa: F811
+    """Any of several tries will do: a busy machine is slow now and then, while a stream that
+    waits or polls is slow every time."""
+    async with live.client() as client, AsyncExitStack() as stack:
+        todo = await _setup(client, live.admin_token)
+        _, tok = await _agent(client, live.admin_token, "agent")
+        stream = await _open(client, stack, f"{API}/checkin/stream", headers=_bearer(tok))
+        await stream.ready(ARRIVES)
+        took = []
+        while not took or (min(took) >= 1 and len(took) < 8):
+            item = await _item(
+                client, live.admin_token, todo["id"], f"Task {len(took)}", assignees=["agent"]
+            )
+            start = time.monotonic()  # the write is acknowledged
+            got = [await stream.event(ARRIVES), await stream.event(ARRIVES)]
+            took.append(time.monotonic() - start)
+            assert {m.event for m in got} == {"news", "work"}
+            assert {m.data["item_id"] for m in got} == {item["id"]}
+        assert min(took) < 1, took
 
 
 async def test_resume_from_last_event_id_replays_what_was_missed(live):  # noqa: F811

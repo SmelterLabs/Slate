@@ -7,8 +7,9 @@ Three pure-ASGI middlewares, installed by `install()` (outermost first):
   the request spent from, which `api.auth` leaves in the request state), and keeps the last
   `SAMPLES` durations per route template in memory for `GET /api/v1/stats` (`latency()`).
   Authenticated requests are also counted per token for the Health page (`slate.monitor`).
-- GZip (Starlette's, level 1) compresses responses over 1 KB; it leaves
-  `text/event-stream` alone.
+- `GZip` (Starlette's, level 1) compresses responses over 1 KB; it leaves alone
+  `text/event-stream`, a part of a file (206) and a file whose route set
+  `request.state.send_as_is`, because it is compressed already (`api.uploads.file_response`).
 - `Conditional` gives the cacheable reads (`CACHEABLE`) a weak `ETag` and answers a matching
   `If-None-Match` with `304` before the route runs (after verifying the bearer token). Every
   authenticated successful API response also carries `X-Slate-Cursor`: the newest event id in
@@ -67,7 +68,8 @@ CACHEABLE = re.compile(
 
 
 def _measured(path: str) -> bool:
-    return path.startswith("/api/v1/") or path == "/mcp" or path.startswith("/mcp/")
+    # Not `/mcp/stdio`: the REST calls it makes are measured themselves.
+    return path.startswith("/api/v1/") or path in ("/mcp", "/mcp/")
 
 
 # --- latency ---------------------------------------------------------------------------------
@@ -297,8 +299,27 @@ class Conditional:
         await self.app(scope, receive, tagged_send)
 
 
+class GZip:
+    """Starlette's gzip, passed by when the route set `send_as_is` in the request state. The
+    response's own type cannot say it: every download is `application/octet-stream`."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        async def inner(scope: Scope, receive: Receive, gzip_send: Send) -> None:
+            async def either(message: Message) -> None:
+                as_is = scope.get("state", {}).get("send_as_is")
+                await (send if as_is else gzip_send)(message)
+
+            await self.app(scope, receive, either)
+
+        gzip = GZipMiddleware(inner, minimum_size=GZIP_MIN_BYTES, compresslevel=GZIP_LEVEL)
+        await gzip(scope, receive, send)
+
+
 def install(app: Any) -> None:
     """Order matters: Starlette wraps the last-added middleware outermost."""
     app.add_middleware(Conditional)
-    app.add_middleware(GZipMiddleware, minimum_size=GZIP_MIN_BYTES, compresslevel=GZIP_LEVEL)
+    app.add_middleware(GZip)
     app.add_middleware(Timing)

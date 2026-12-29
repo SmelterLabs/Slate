@@ -97,6 +97,19 @@ export async function streamLive(page: Page): Promise<void> {
 }
 
 /**
+ * Scroll through the board, list or table until it has built `target`, a card or row that may be
+ * far down a column other specs have filled: only the cards near the screen are built.
+ */
+export async function scrollToCard(page: Page, target: Locator): Promise<void> {
+  const unbuilt = page.locator('main [data-rest]').first();
+  await expect(async () => {
+    if (!(await target.count())) await unbuilt.evaluate((el) => el.scrollIntoView(), undefined, { timeout: 250 });
+    await expect(target).toBeAttached({ timeout: 250 });
+  }).toPass({ timeout: 10_000 });
+  await target.scrollIntoViewIfNeeded();
+}
+
+/**
  * Count the requests the page sends from now on with `method` to a path ending in `suffix`
  * (matched decoded, so `/channels/section:abc/read` works). A request is counted as the page
  * sends it, so a check made after the page has handled an input sees what that input sent;

@@ -31,7 +31,7 @@ Every error is `{"detail": "..."}` with plain-English text you can show or log.
 | `410` | gone: `POST /bootstrap` after the first account |
 | `422` | the request is invalid; FastAPI validation errors give `detail` as a list of `{loc, msg}` |
 | `429` | rate limited: wait `Retry-After` seconds |
-| `503` | a feature that needs configuration is off (automation signing without `SLATE_SECRET_KEY`) |
+| `503` | a feature that needs configuration is off (automation signing without `SLATE_SECRET_KEY`), or too many uploads are in progress: try again shortly |
 
 A failed `POST /batch` op adds `"failed_op": <index>` to the body.
 
@@ -44,6 +44,7 @@ A failed `POST /batch` op adds `"failed_op": <index>` to the body.
 | Only what changed | `GET /items?changed_since=<event id>` (a previous `X-Slate-Cursor` or `next_since`) |
 | Nothing if nothing changed | send the last `ETag` back as `If-None-Match`; an unchanged answer is `304` with no body |
 | Smaller bytes | send `Accept-Encoding: gzip`; JSON over 1 KB is compressed |
+| Part of a file | `Range: bytes=0-1023` on `/attachments/{id}`, `/doc-files/{id}` or `/message-files/{id}` answers `206` with that part, so a dropped download can go on where it stopped |
 
 `ETag`s cover reads that depend only on stored state, such as item events, lists, tags and
 views. The generated reference marks each one. Item lists, item detail and check-in

@@ -185,8 +185,18 @@ list. The same tree also holds **file docs**.
 - **Tables**: `docs` (title, icon, `parent_id` |
   `section_id` | `list_id` for a top page, `body_md`, `position`, `revision` bumped on every save,
   `version_no`, archived_at), `doc_versions` (one row per sitting: title + body as they stood,
-  author, note), `doc_files` (bytes in SQLite, deferred column), `doc_links` (one row per distinct `[[doc:<id>]]` or `[[task:<id>]]` embed, indexed by target). The migration also widens the
+  author, note), `doc_files` (bytes in SQLite, deferred column; see Listings never read the files), `doc_links` (one row per distinct `[[doc:<id>]]` or `[[task:<id>]]` embed, indexed by target). The migration also widens the
   favorites `favorite_kind` CHECK to `doc` (batch recreate).
+- **Listings never read the files.** SQLite reaches a column stored after `data` by reading every
+  page of the file before it, even when the bytes themselves are not asked for. So
+  `ix_doc_files_listing` holds everything `doc_files.file_rows` selects, `has_text` as the expression
+  `text IS NOT NULL` included, and `ix_message_files_listing` everything `chat_files.files_of` does:
+  the docs index, a drawer, an open document, its revisions and a page of chat are answered from the
+  index. A column added to either read, or to the read filter on those tables, goes into the index
+  too. `ix_doc_files_uploaded_by_size` answers the storage limit's sum the same way. SQLite 3.46 and
+  3.53 use the indexed expression this way; 3.40 does not, and gives the same answers by reading the
+  files. The text inside a file still sits behind its bytes, so a search reads the current revision
+  of each document that has text. Tests: `tests/test_read_costs.py`.
 - **Service** `doc_pages.py` owns the page and drawer tree, versions, search, links and views.
   `doc_files.py` owns uploads, revisions and extraction. `doc_threads.py` owns discussion,
   review and file comparison. Each writes through the shared change path. Events:
@@ -245,7 +255,17 @@ list. The same tree also holds **file docs**.
   (escape-first, like
   `markdown.ts`), `lib/docs.ts` holds the pure editing helpers (slash commands, list continuation,
   tree), `lib/docs.svelte.ts` the store (900 ms autosave debounce, serialized PATCHes, conflict
-  state). Tree expansion follows the account (`prefs.docs_expanded`). The palette searches page
+  state). **A save reads nothing back.** The PATCH answer is the whole page, so it replaces the open
+  page and its index row, and the save's own `doc.updated` events only add their activity line and
+  mark older page comments outdated (`#absorb`). An event counts as the save's own when this
+  account changed the page's title or text from the board and its id is not past the answer's
+  `X-Slate-Cursor`; one that arrives before the answer waits for it (`#held`). Anything else (another
+  person, another tab, the API, an icon or tag change, a save that failed) reads the page, the index and
+  the activity again. The cursor alone is not enough: someone else's change can commit between a
+  save and its answer. A page read never overlaps a save: it waits for one, and is made again when one
+  started meanwhile. An index read that a save overtook is made again too. While a document is
+  open in a drawer, the drawer's Files table is read again on the way back, not on each event.
+  While someone types, the editor does not render the page: `blocks` is read only to draw. Tree expansion follows the account (`prefs.docs_expanded`). The palette searches page
   titles locally and page text on the server; `g p` opens Docs. Styles in `docs.css`; checklists use
   `.md-check` because the global `.check` is the board's round check button (in the editor an entry
   is `li.md-li-check > input + text`, normalized after every keystroke). Editor gotchas: Chrome can
@@ -329,8 +349,9 @@ list. The same tree also holds **file docs**.
   revision and anchor, preventing recovery onto a different span. Closing the phone panel retains
   text; sending or explicit Cancel clears that form. After reload, reselecting the same span on the
   same revision recovers its review fields. This is browser storage, not a server note or an event
-  payload. Regression gates: `docs-store.test.ts`, `drafts.test.ts`, and
-  `doc-session.spec.ts` (synthetic accounts/database, 401/403 and delayed responses).
+  payload. Regression gates: `docs-store.test.ts`, `drafts.test.ts`,
+  `doc-session.spec.ts` (synthetic accounts/database, 401/403 and delayed responses) and
+  `doc-autosave.spec.ts` (requests per save, two people or tabs, failed and lost saves, closing).
 - The drawer filter matches names in the current folder only and is labelled so ("Filter this
   folder by name"). Phone drawer entry opens content, not the discussion overlay; the toggle and
   thread deep links remain reachable. Task destinations exclude drawers; success is announced only
