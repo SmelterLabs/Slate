@@ -5,7 +5,8 @@
 and refused with 413 the moment it passes the cap): `MAX_REQUEST_BYTES` where a file may come,
 which fits the largest upload Slate takes, a 25 MB file sent as base64 JSON; `MAX_JSON_BYTES`
 elsewhere; `MAX_ANONYMOUS_BYTES` without a valid credential. It also bounds how long a body may
-take to arrive (408) and how much of them is held in memory at once (503).
+take to arrive (408) and how much of them is held in memory at once (503): a body takes room for
+its declared length before its first byte is read, and for whatever arrives beyond that as it comes.
 
 Reading a body under a size cap without trusting `Content-Length`: a chunked request carries
 no length, and `await request.body()` would buffer the whole thing before the service's own
@@ -21,10 +22,12 @@ read and sent a piece at a time, so a slow client costs a piece of memory, not a
 from __future__ import annotations
 
 import asyncio
+import itertools
 import math
 import re
 from collections import Counter
 from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -58,6 +61,9 @@ IDLE_SECONDS = 30.0
 BODY_SECONDS = 600.0
 ANONYMOUS_BODY_SECONDS = 15.0
 UPLOAD_WAIT_SECONDS = 20.0  # for room in memory among the other uploads
+# Up to this a body, or a piece of one with no declared length, does not queue for that room.
+SMALL_BYTES = 1024 * 1024
+SMALL_ROOM = 8 * 1024 * 1024  # and this much of it is not for larger ones
 # Set in the scope of a request Slate makes to itself for one whose body is held already
 # (`mcp_server.stdio_door`): counted twice, one large file would leave no room for itself.
 COUNTED = "slate-body-counted"
@@ -73,38 +79,66 @@ class BodyRefused(HTTPException):
     """The request body will not be read (any further): too large, too slow, or no room."""
 
 
+@dataclass(eq=False)
+class _Waiting:
+    account_id: str
+    size: int
+    look: asyncio.Event = field(default_factory=asyncio.Event)  # the room or the line changed
+
+
 class _Budget:
     """Request bytes held in memory at once, all requests together
     (`SLATE_UPLOAD_MAX_CONCURRENT_BYTES`), and about half of that by one account, so nobody's
-    uploads keep everyone else's out. A body waits its turn a while before it is refused."""
+    uploads keep everyone else's out. A body waits its turn a while before it is refused.
+
+    Large ones go in the order they came, or a stream of smaller ones would keep the largest
+    out. A small one goes as soon as it fits, and `SMALL_ROOM` is kept for them: a page save
+    does not wait for a video, and a body read piece by piece, which others may be waiting for,
+    can finish."""
 
     def __init__(self) -> None:
         self._held: Counter[str] = Counter()
-        self._freed = asyncio.Event()
+        self._line: list[_Waiting] = []
 
-    def _fits(self, account_id: str, size: int, cap: int) -> bool:
-        share = max(cap // 2, min(cap, MAX_REQUEST_BYTES))  # always room for one whole upload
-        return self._held.total() + size <= cap and self._held[account_id] + size <= share
+    def _may_go(self, me: _Waiting, cap: int) -> bool:
+        whole = min(cap, MAX_REQUEST_BYTES)  # always room for one whole upload
+        share = max(cap // 2, whole)
+        held, total = self._held[me.account_id] + me.size, self._held.total() + me.size
+        if me.size <= SMALL_BYTES:
+            return held <= share + SMALL_ROOM and total <= cap
+        if held > share or total > max(cap - SMALL_ROOM, whole):
+            return False
+        # One that waits for its own account's share is in nobody else's way.
+        return not any(
+            body.account_id == me.account_id or self._held[body.account_id] + body.size <= share
+            for body in itertools.takewhile(lambda body: body is not me, self._line)
+        )
 
     async def take(self, account_id: str, size: int) -> None:
         cap = settings.upload_max_concurrent_bytes
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + UPLOAD_WAIT_SECONDS
-        while cap and not self._fits(account_id, size, cap):
-            freed = self._freed
-            try:
-                async with asyncio.timeout_at(deadline):
-                    await freed.wait()
-            except TimeoutError:
-                raise BodyRefused(503, "too many uploads in progress; try again shortly") from None
-        self._held[account_id] += size
+        me = _Waiting(account_id, size)
+        self._line.append(me)
+        try:
+            async with asyncio.timeout(UPLOAD_WAIT_SECONDS):
+                while cap and not self._may_go(me, cap):
+                    me.look.clear()
+                    await me.look.wait()
+            self._held[account_id] += size
+        except TimeoutError:
+            raise BodyRefused(503, "too many uploads in progress; try again shortly") from None
+        finally:
+            self._line.remove(me)
+            self._wake()  # whoever stood behind this one
 
     def give(self, account_id: str, size: int) -> None:
         self._held[account_id] -= size
         if self._held[account_id] <= 0:
             del self._held[account_id]
-        self._freed.set()  # wake whoever waits now; the next to wait gets a new event
-        self._freed = asyncio.Event()
+        self._wake()
+
+    def _wake(self) -> None:
+        for body in self._line:
+            body.look.set()
 
 
 budget = _Budget()
@@ -129,6 +163,7 @@ class _Body:
         self._counted = COUNTED in scope
         self._account_id: str | None = None
         self._limit = MAX_ANONYMOUS_BYTES
+        self.declared = 0
         self._seen = self._held = 0
         self._started: float | None = None
         self._done = False
@@ -147,9 +182,20 @@ class _Body:
         if size > self._limit:
             raise BodyRefused(413, _over(self._limit))
 
+    async def _hold(self, size: int) -> None:
+        """Take room for `size` bytes of this body in all, less what it has already."""
+        if self._account_id is None or self._counted or size <= MAX_ANONYMOUS_BYTES:
+            return
+        if size > self._held:
+            await budget.take(self._account_id, size - self._held)
+            self._held = size
+
     async def receive(self) -> Message:
         if self._done:
             return await self._receive()  # waiting for the client to leave: a stream may, long
+        # The whole of it before the first byte: uploads that each held a part would wait for
+        # one another. Not sooner, so a request refused without its body waits for nothing.
+        await self._hold(self.declared)
         loop = asyncio.get_running_loop()
         self._started = self._started or loop.time()
         whole = BODY_SECONDS if self._account_id else ANONYMOUS_BODY_SECONDS
@@ -164,9 +210,7 @@ class _Body:
         self._done = not message.get("more_body", False)
         self._seen += len(message.get("body", b""))
         await self.allow(self._seen)
-        if self._account_id is not None and self._seen > MAX_ANONYMOUS_BYTES and not self._counted:
-            await budget.take(self._account_id, self._seen - self._held)
-            self._held = self._seen
+        await self._hold(self._seen)  # no length declared, or more came than it said
         return message
 
     def release(self) -> None:
@@ -197,7 +241,8 @@ class BodyLimit:
         try:
             for name, value in scope.get("headers") or []:
                 if name == b"content-length" and value.strip().isdigit():
-                    await body.allow(int(value))
+                    body.declared = int(value)
+                    await body.allow(body.declared)
             await self.app(scope, body.receive, watched)
         except BodyRefused as exc:
             if started:
