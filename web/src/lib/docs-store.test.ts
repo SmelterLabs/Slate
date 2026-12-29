@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(), patch: vi.fn(), post: vi.fn(),
 }));
 vi.mock('./store.svelte', () => ({ board: mocks.board }));
-vi.mock('./api', () => ({ ...mocks, api: vi.fn(), authHeaders: vi.fn(),
+vi.mock('./api', () => ({ ...mocks, api: vi.fn(), authHeaders: vi.fn(), SILENCE_MS: 20_000,
   ApiError: class extends Error { constructor(public status: number) { super(String(status)); } },
 }));
 const initial = (id = 'A', body = 'Original') => ({ id, title: 'Title', body_md: body, icon: null, revision: 1, missing_tasks: [] }) as unknown as Doc;
@@ -270,6 +270,88 @@ describe('a save and its own live event', () => {
     expect(docs.comments[0].outdated).toBe(true);
     mocks.get.mockResolvedValueOnce({ comments: [], events: [event('E2'), event('E3')] }); await docs.loadActivity('A');
     hear(event('E3')); expect(docs.activity.map((e) => e.id)).toEqual(['E2', 'E3']);
+  });
+});
+describe('a conflict whose newer page never arrived', () => {
+  const lost = () => new ApiError(0, 'Could not reach Slate');
+  const theirs = (revision = 2) => ({ ...initial('A', 'Theirs'), revision }) as Doc;
+  /** What each read of page A brings from now on, the last one again and again. */
+  function pageReads(...answers: (() => Doc | Promise<Doc>)[]) {
+    mocks.get.mockImplementation(async (p: string) => p.endsWith('/activity') ? { comments: [], events: [] }
+      : p === '/docs' ? [] : p !== '/docs/A' ? initial('B') : (answers.length > 1 ? answers.shift()! : answers[0])());
+  }
+  const fails = () => Promise.reject(lost());
+  /** Typed, refused as out of date, and the read after it goes as `first` does. */
+  async function refused(first: () => Doc | Promise<Doc>, ...later: (() => Doc | Promise<Doc>)[]) {
+    await docs.open('A');
+    pageReads(first, ...later);
+    mocks.patch.mockRejectedValueOnce(new ApiError(409, 'Conflict'));
+    docs.edit({ body_md: 'Mine' });
+    const saving = docs.flush(); await settle();
+    expect(docs.phase).toBe('conflict'); expect(docs.remote).toBeNull();
+    mocks.patch.mockClear(); mocks.get.mockClear();
+    mocks.patch.mockImplementation(async (_: string, body: { base_revision: number }) => ({ ...theirs(), ...body, revision: body.base_revision + 1 }));
+    return saving;
+  }
+  const sent = () => mocks.patch.mock.calls.map(([, body]) => body);
+
+  it('Keep mine reads the page itself and saves over the revision it read', async () => {
+    await refused(fails, () => theirs(4));
+    await docs.keepMine();
+    expect(sent()).toEqual([{ body_md: 'Mine', base_revision: 4 }]);
+    expect(docs.phase).toBe('saved'); expect(docs.current?.revision).toBe(5);
+    expect(localStorage.getItem('slate.doc-draft:Alice:A')).toBeNull();
+  });
+  it('Keep mine says so when that read is lost too, keeps the words, and works when pressed again', async () => {
+    await refused(fails, fails, () => theirs());
+    await docs.keepMine();
+    expect(mocks.board.fail).toHaveBeenCalledOnce();
+    expect(sent()).toEqual([]); expect(docs.phase).toBe('conflict'); expect(docs.draft?.body_md).toBe('Mine');
+    expect(localStorage.getItem('slate.doc-draft:Alice:A')).toContain('Mine');
+    await docs.keepMine();
+    expect(sent()).toEqual([{ body_md: 'Mine', base_revision: 2 }]);
+  });
+  it('Take theirs says so when its read is lost, and works when pressed again', async () => {
+    await refused(fails, fails, () => theirs());
+    await docs.reload();
+    expect(mocks.board.fail).toHaveBeenCalledOnce();
+    expect(docs.phase).toBe('conflict'); expect(docs.draft?.body_md).toBe('Mine');
+    await docs.reload();
+    expect(docs.draft?.body_md).toBe('Theirs'); expect(docs.phase).toBe('idle'); expect(sent()).toEqual([]);
+  });
+  it('pressing Keep mine again while it reads saves once, and later words still save', async () => {
+    const slow = [deferred<Doc>(), deferred<Doc>()];
+    await refused(fails, () => slow[0].promise, () => slow[1].promise);
+    const presses = [docs.keepMine(), docs.keepMine()]; await settle();
+    slow[0].resolve(theirs()); await settle();
+    slow[1].resolve(theirs()); await Promise.all(presses);
+    expect(sent()).toEqual([{ body_md: 'Mine', base_revision: 2 }]);
+    docs.edit({ body_md: 'Mine, and more' }); await docs.flush();
+    expect(sent()[1]).toEqual({ body_md: 'Mine, and more', base_revision: 3 });
+  });
+  it('pressing it while the first read is still under way waits for that one', async () => {
+    const slow = deferred<Doc>();
+    const saving = refused(() => slow.promise); await settle();
+    const press = docs.keepMine(); await settle();
+    slow.resolve(theirs()); await Promise.all([saving, press]);
+    expect(mocks.get).not.toHaveBeenCalled();
+    expect(sent()).toEqual([{ body_md: 'Mine', base_revision: 2 }]);
+    expect(docs.remote).toBeNull(); expect(docs.phase).toBe('saved');
+  });
+  it('gives these reads up when they go silent: a press waits behind them', async () => {
+    await docs.open('A'); mocks.get.mockClear();
+    mocks.get.mockRejectedValue(lost()); mocks.patch.mockRejectedValueOnce(new ApiError(409, 'Conflict'));
+    docs.edit({ body_md: 'Mine' }); await docs.flush(); await docs.keepMine();
+    expect(mocks.get.mock.calls).toEqual(Array(2).fill(['/docs/A', { giveUpAfter: 20_000 }]));
+  });
+  it('writes nothing when the page was left while Keep mine read it', async () => {
+    const slow = deferred<Doc>();
+    await refused(fails, () => slow.promise);
+    const press = docs.keepMine(); await settle();
+    await docs.open('B');
+    slow.resolve(theirs()); await press;
+    expect(sent()).toEqual([]); expect(docs.current?.id).toBe('B'); expect(docs.phase).toBe('idle');
+    expect(localStorage.getItem('slate.doc-draft:Alice:A')).toContain('Mine');
   });
 });
 describe('agent turns on a page', () => {

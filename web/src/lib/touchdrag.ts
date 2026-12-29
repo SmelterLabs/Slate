@@ -181,6 +181,16 @@ export function installTouchDrag() {
   let lastOver = 0;
   let wasDraggable = false;
 
+  // A touch keeps going to the element it began on. Once a redraw has taken that off the page, its
+  // events no longer reach the document, so they are heard on the element itself.
+  const TOUCH_EVENTS = ['touchmove', 'touchend', 'touchcancel'] as const;
+  function onStray(e: Event) {
+    if (origin?.isConnected) return; // the document has heard it
+    if (e.type === 'touchmove') onMove(e as TouchEvent);
+    else if (e.type === 'touchend') onEnd(e as TouchEvent);
+    else onCancel();
+  }
+
   function reset() {
     if (timer) clearTimeout(timer);
     timer = null;
@@ -195,6 +205,7 @@ export function installTouchDrag() {
     document.removeEventListener('touchmove', onMove, { capture: true } as EventListenerOptions);
     document.removeEventListener('touchend', onEnd, true);
     document.removeEventListener('touchcancel', onCancel, true);
+    for (const type of TOUCH_EVENTS) origin?.removeEventListener(type, onStray);
     window.removeEventListener('scroll', onScroll, true);
     src = null;
     origin = null;
@@ -294,6 +305,7 @@ export function installTouchDrag() {
     document.addEventListener('touchmove', onMove, { capture: true, passive: false });
     document.addEventListener('touchend', onEnd, true);
     document.addEventListener('touchcancel', onCancel, true);
+    for (const type of TOUCH_EVENTS) target!.addEventListener(type, onStray, { passive: false });
     window.addEventListener('scroll', onScroll, true);
   }
 
@@ -331,7 +343,7 @@ export function installTouchDrag() {
       if (over) fire('dragleave', over, x, y, d);
       fire('dragend', from, x, y, d);
       reset();
-      at?.dispatchEvent(
+      (at?.isConnected ? at : from).dispatchEvent(
         new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 2 }),
       );
       return;
