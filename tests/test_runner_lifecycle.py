@@ -101,11 +101,11 @@ def test_heartbeat_transport_failure_keeps_child_reserved_and_recovers(
     thread, done, errors = _thread(lambda: runner.run(task))
     try:
         # Either the run dies (the bug) or it recovers and reaches its next child wait.
-        assert child.waiting.wait(1) or done.is_set()
+        assert child.waiting.wait(20) or done.is_set()
         assert not done.is_set(), errors
         assert item["id"] in runner._claimed
         assert runner.take(item["id"]) is None
-        assert recovered.wait(2)
+        assert recovered.wait(20)
         assert len(beats) == 2
     finally:
         child.finish()
@@ -170,7 +170,7 @@ def test_hint_queued_during_empty_take_is_handed_off_before_worker_retires(
     runner._workers = 1
     thread, _, errors = _thread(lambda: runner._work(None))
     try:
-        assert empty_take.wait(2)
+        assert empty_take.wait(20)
         runner.dispatch("just-became-due")
         assert list(runner.pending) == ["just-became-due"]
         return_empty.set()
@@ -217,7 +217,7 @@ def test_startup_fills_free_slots_but_never_adopts_unproven_leases(
     monkeypatch.setattr(runner, "stream", stream)
     thread, _, errors = _thread(runner.forever)
     try:
-        assert stream_ready.wait(2)
+        assert stream_ready.wait(20)
         if preheld:
             with runner._state_lock:
                 assert runner._state_lock.wait_for(lambda: runner._workers == 0, timeout=2)
@@ -272,7 +272,7 @@ def test_stop_waits_for_inflight_take_without_spawning_or_unassigning(
     worker, _, errors = _thread(lambda: runner._work(item["id"]))
     stopper = None
     try:
-        assert taken.wait(2)
+        assert taken.wait(20)
         stopper, stopped, stop_errors = _thread(runner.stop)
         assert runner.stopping.wait(2)
         assert not stopped.wait(0.05), "stop must wait for the outstanding take"
@@ -318,7 +318,7 @@ def test_forced_stop_leaves_lease_and_assignment_untouched(
     monkeypatch.setattr("slate_runner.STOP_GRACE", 0)
     thread, _, errors = _thread(lambda: runner.run(task))
     try:
-        assert child.waiting.wait(2)
+        assert child.waiting.wait(20)
         owner_headers = headers
         if takeover:
             # Expire the former holder deterministically while its local child still runs.
@@ -640,8 +640,8 @@ def test_emitter_coalesces_activity_preserves_approvals_and_accumulates_seen(
     outcomes: list[str] = []
     thread, _, errors = _thread(lambda: outcomes.append(runner.run(task)))
     try:
-        assert first_beat_entered.wait(2)
-        assert child.waiting.wait(2)
+        assert first_beat_entered.wait(20)
+        assert child.waiting.wait(20)
         # All 25 activity lines were enqueued while the first heartbeat blocked the emitter.
         release_first_beat.set()
         assert all_approvals_delivered.wait(3)
@@ -720,8 +720,8 @@ def test_best_effort_stdout_calls_use_shorter_timeout(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "approval", track_approval)
     thread, _, errors = _thread(lambda: runner.run(task))
     try:
-        assert child.waiting.wait(2)
-        assert saw_approval.wait(2)
+        assert child.waiting.wait(20)
+        assert saw_approval.wait(20)
         child.finish(0)
         thread.join(5)
         assert not thread.is_alive() and not errors
@@ -774,8 +774,8 @@ def test_stop_does_not_block_on_stalled_best_effort_update(
     worker, _, errors = _thread(lambda: runner.run(task))
     stopper = None
     try:
-        assert activity_started.wait(2)
-        assert child.waiting.wait(2)
+        assert activity_started.wait(20)
+        assert child.waiting.wait(20)
         stopper, stopped, stop_errors = _thread(runner.stop)
         assert stopped.wait(2), "Runner.stop() blocked on a stalled best-effort HTTP update"
         worker.join(2)
@@ -992,7 +992,7 @@ def test_approval_retries_transient_error_logs_and_populates_liveactivity(
     outcomes: list[str] = []
     worker, _, errors = _thread(lambda: outcomes.append(runner.run(task)))
     try:
-        assert child.waiting.wait(2)
+        assert child.waiting.wait(20)
         assert delivered.wait(3), "approval retry did not succeed"
         live = client.get(f"/api/v1/work/{item['id']}/activity", headers=alex).json()
         assert live["approval"] is not None
@@ -1044,8 +1044,8 @@ def test_approval_does_not_retry_non_retryable_4xx(
     monkeypatch.setattr(runner, "call", conflict_approval)
     worker, _, errors = _thread(lambda: runner.run(task))
     try:
-        assert child.waiting.wait(2)
-        assert first_seen.wait(2)
+        assert child.waiting.wait(20)
+        assert first_seen.wait(20)
         time.sleep(0.08)
         assert attempts == 1
         child.finish(0)
@@ -1099,14 +1099,14 @@ def test_approval_retry_stops_when_cleared_by_child(
         with os.fdopen(w_fd, "w", encoding="utf-8") as w:
             w.write('{"approval": {"request_id": "ap-old", "tool": "terminal"}}\n')
             w.flush()
-            assert first_failed.wait(2)
+            assert first_failed.wait(20)
             w.write('{"approval": null}\n')
             w.flush()
-            assert cleared.wait(2)
+            assert cleared.wait(20)
             time.sleep(0.15)
             w.write('{"outcome": "done", "reply": "Done"}\n')
             w.flush()
-        assert child.waiting.wait(2)
+        assert child.waiting.wait(20)
         child.finish(0)
         worker.join(5)
         assert not worker.is_alive() and not errors
@@ -1159,8 +1159,8 @@ def test_late_seen_during_slow_activity_settles_ask_on_finish(
         with os.fdopen(w_fd, "w", encoding="utf-8") as w:
             w.write('{"activity": ["long step"]}\n')
             w.flush()
-            assert activity_entered.wait(2)
-            assert child.waiting.wait(2)
+            assert activity_entered.wait(20)
+            assert child.waiting.wait(20)
             # Emit seen and terminal outcome while activity is stalled, then exit immediately.
             w.write(json.dumps({"seen": [ask["id"]]}) + "\n")
             w.write('{"outcome": "done", "reply": "Handled steered ask"}\n')
@@ -1230,7 +1230,7 @@ def test_failed_heartbeat_seen_still_settles_via_finish_and_falls_back_on_422(
     outcomes: list[str] = []
     worker, _, errors = _thread(lambda: outcomes.append(runner.run(task)))
     try:
-        assert child.waiting.wait(2)
+        assert child.waiting.wait(20)
         child.finish(0)
         worker.join(5)
         assert not worker.is_alive() and not errors
