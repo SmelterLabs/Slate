@@ -40,7 +40,7 @@ from mcp.shared.memory import create_client_server_memory_streams
 from mcp.shared.message import SessionMessage
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
@@ -670,6 +670,12 @@ class BearerGate:
                 await response(scope, receive, send)
                 return
         await self.handle(scope, receive, send)
+
+
+# The SDK logs a client that left before its body was in as an error, with a traceback each.
+logging.getLogger("mcp.server.streamable_http").addFilter(
+    lambda record: not (record.exc_info and isinstance(record.exc_info[1], ClientDisconnect))
+)
 
 
 def install(app: FastAPI) -> None:
