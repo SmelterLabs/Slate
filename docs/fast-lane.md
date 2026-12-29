@@ -71,10 +71,18 @@ Measured numbers and the story are in `docs/PERFORMANCE.md`. What a fresh agent 
   of `db.TURN` (3 ms): the first under `db.STATEMENT_LOCK`, any later ones among the other
   `db.LONG_READS`, so a small read never waits for a long one to finish. Results are therefore fully
   buffered; do not rely on streaming a huge result row by row. `fastlane.current_cursor()` uses its
-  own plain `sqlite3` connection (outside the turns) so the event loop never waits for one;
-  `:memory:` databases fall back to the engine.
+  own plain `sqlite3` connection per thread (outside the turns) so the event loop never waits for
+  one, closed when the thread ends; `:memory:` databases fall back to the engine.
 - **No kept statements.** Engine connections open with `cached_statements=0`: sqlite3 would keep the
   last 128 statements of each pooled connection with their bound values, a stored file included.
+- **Frozen heap.** A full garbage collection stops every request and stream while it walks each
+  object it knows, and about 470,000 of the server's own (routes, models, compiled statements) are
+  there for good. `app.lifespan` calls `gc.freeze()` before the first request, and `_freeze_again`
+  collects and freezes what was built since, at the gaps in `FREEZE_AGAIN`, when no request is on a
+  worker thread (it waits at most `QUIET_WITHIN`). Frozen objects are still freed when their last
+  reference goes; only a reference cycle that becomes garbage later stays, so the number of freezes
+  is fixed. A server on an in-memory database (the tests) never freezes: an app is built per test
+  and must be freed.
 - **Item cache** (`service/item_cache.py`, the module-level `cache`). Holds each item's `ItemOut`
   JSON bytes. Restricted list access bypasses shared renders; `_apply_later` recomputes the time-dependent flag for the reader. Link edits invalidate the whole cache. `core.apply_change` calls `cache.invalidate(session, events)` after commit, under the
   write lock, before publishing. Rules: event types in `NO_EFFECT` change nothing an item view

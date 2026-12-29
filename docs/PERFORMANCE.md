@@ -77,6 +77,19 @@ A server that had handled a busy day (12 to 40 connections, uploads, picture dow
 
 They cost CPU, most of it from compiling statements again: about 4% more for calls one at a time, 7 to 12% with 16 requests at once. With the arena limit alone the same day ends at 469 to 488 MB.
 
+## Full garbage collections
+
+A full collection stops every request and stream while Python walks each object it knows. A warm server has about 475,000 for good, so one took about 230 ms, and load brings them more often. The server freezes that heap (`app._freeze_again`; see "Frozen heap" in `docs/fast-lane.md`), so a collection walks only what is newer. Linux, 12 clients flat out for 14 s beside one client reading `/me`, two paired runs:
+
+| | Without the freeze | With it |
+|---|---:|---:|
+| Longest full collection, 3,650 tasks | 227, 231 ms | 12, 11 ms |
+| Longest full collection, 36,500 tasks | 257, 295 ms | 19, 18 ms |
+| `/me` p99, 3,650 tasks | 335, 339 ms | 140, 147 ms |
+| `/me` p99, 36,500 tasks | 404, 490 ms | 258, 214 ms |
+
+Memory after the busy day above is the same. Python's collection thresholds stay at their defaults: once the heap is frozen, raising them saves 1 to 2% of CPU, which is within the noise.
+
 ## What is left
 
 - **An agent's first check-in** (no cursor) scans back up to 5,000 events; under load that is about 0.9 s. It happens once per agent start.

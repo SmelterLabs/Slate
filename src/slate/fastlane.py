@@ -199,6 +199,19 @@ class Timing:
 _MAX_EVENT_ID = select(func.max(Event.id))
 
 
+class _CursorReader:
+    """One thread's connection for `current_cursor`, closed when the thread ends. sqlite3 ties a
+    connection to itself: one only dropped keeps its file and page cache until a garbage
+    collection, and for good when the heap was frozen meanwhile (`app._freeze_again`)."""
+
+    def __init__(self, path: str, conn: sqlite3.Connection) -> None:
+        self.path = path
+        self.conn = conn
+
+    def __del__(self) -> None:
+        self.conn.close()
+
+
 _cursor_local = threading.local()
 
 
@@ -213,16 +226,12 @@ def current_cursor() -> str:
     if db_path == ":memory:":  # tests: one shared connection
         with db.engine.connect() as conn:
             return conn.scalar(_MAX_EVENT_ID) or "0"
-    conn: sqlite3.Connection | None = getattr(_cursor_local, "conn", None)
-    cached_path: str | None = getattr(_cursor_local, "path", None)
-    if conn is None or cached_path != db_path:
-        if conn is not None:
-            conn.close()
+    reader: _CursorReader | None = getattr(_cursor_local, "reader", None)
+    if reader is None or reader.path != db_path:
         conn = sqlite3.connect(db_path, check_same_thread=False, isolation_level=None)
         conn.execute("PRAGMA busy_timeout=5000")
-        _cursor_local.conn = conn
-        _cursor_local.path = db_path
-    row = conn.execute("SELECT max(id) FROM events").fetchone()
+        reader = _cursor_local.reader = _CursorReader(db_path, conn)
+    row = reader.conn.execute("SELECT max(id) FROM events").fetchone()
     return (row[0] if row else None) or "0"
 
 
