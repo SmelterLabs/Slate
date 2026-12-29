@@ -47,6 +47,13 @@ sys.stdin.reconfigure(encoding="utf-8"), sys.stdout.reconfigure(encoding="utf-8"
 asyncio.run(mcp_server.serve_stdio(url, token, names, sys.stdin, sys.stdout))
 """
 SMALL_BRIDGE = "from slate.mcp_stdio import main; main()"
+# The same with all the time in the world for the first answer. By default a server that takes over
+# a second, as a busy test machine can, makes it load the full bridge: right, but not the subject.
+PATIENT_BRIDGE = """
+from slate import mcp_stdio
+mcp_stdio.LATE_SECONDS = mcp_stdio.FIRST_TIMEOUT = 60
+mcp_stdio.main()
+"""
 # None of these may load before an agent sees its tools: they are the seconds and the memory.
 HEAVY = {"fastapi", "starlette", "sqlalchemy", "pydantic", "mcp", "httpx", "anyio", "asyncio"}
 
@@ -174,7 +181,7 @@ def seed_list(bridge: Stdio) -> dict:
 
 
 def test_a_session_loads_no_server_code_and_writes_as_api(live):
-    with Stdio(live.url, live.token, "--tools", "all") as bridge:
+    with Stdio(live.url, live.token, "--tools", "all", code=PATIENT_BRIDGE) as bridge:
         assert bridge.initialize()["result"]["serverInfo"]["name"] == "slate"
         listed = bridge.ask("tools/list")["result"]["tools"]
         assert [tool["name"] for tool in listed] == list(mcp_tools.TOOLS)
@@ -273,7 +280,7 @@ def test_a_client_that_skips_the_handshake_gets_the_same_answers(live):
         ("tools/call", {**MODERN, "name": "slate_nope", "arguments": {}}),
     ]
     with (
-        Stdio(live.url, live.token) as small,
+        Stdio(live.url, live.token, code=PATIENT_BRIDGE) as small,
         Stdio(live.url, live.token, code=FULL_BRIDGE) as full,
     ):
         for method, params in asks:
@@ -371,7 +378,7 @@ def test_a_call_that_fails_on_the_way_is_reported_and_never_sent_again(between):
         return replies[len(calls) - 1]
 
     handler.answers = staticmethod(answers)
-    with Stdio(url, "t") as bridge:
+    with Stdio(url, "t", code=PATIENT_BRIDGE) as bridge:
         bridge.initialize()
         assert failure(bridge.call("slate_list", "list")).startswith("could not reach Slate at ")
         assert failure(bridge.call("slate_list", "list")) == "Slate answered HTTP 502"
@@ -483,7 +490,7 @@ def test_https_is_spoken_to_a_server_whose_certificate_is_trusted(between, tmp_p
     handler.answers = staticmethod(lambda _path, _body: (200, HELLO))
     with (
         https_server(handler, tmp_path, "127.0.0.1") as (url, trusted),
-        Stdio(url, "t", SSL_CERT_FILE=trusted) as bridge,
+        Stdio(url, "t", SSL_CERT_FILE=trusted, code=PATIENT_BRIDGE) as bridge,
     ):
         assert bridge.initialize() == json.loads(HELLO)
         assert bridge.ask("ping", ident=0) == json.loads(HELLO)
