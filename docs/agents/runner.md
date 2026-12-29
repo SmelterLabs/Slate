@@ -571,7 +571,9 @@ command again; `--retry-delivery KEY` (a task id, or the `chat:`/`doc:` key in t
 does it by hand and exits 0 delivered, 2 nothing saved for that key, 3 still undelivered. If the
 server settles that run first (its lease ran out and a person cleared it, or a person asked
 again), its next grant for the card is run, and the earlier result is kept for review: in the
-state file, and on the server when it accepts late results. A
+state file, and on the server when it accepts late results. Once Slate has a result the state file
+drops it, and it lists only the newest 50 delivered runs, so the file does not grow with the number
+of finished cards. A
 record that a runner killed mid-run left behind is read as unknown remote state on the next
 start, like an interrupted run.
 
