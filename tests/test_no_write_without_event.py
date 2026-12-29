@@ -571,6 +571,7 @@ INFRASTRUCTURE = {
     "slate.service.errors": set(),
     # The permission hooks (read filter, write check) and their helpers.
     "slate.service.access": {
+        "count_events",
         "effective_preview",
         "agent_projects",
         "hidden_agents",
