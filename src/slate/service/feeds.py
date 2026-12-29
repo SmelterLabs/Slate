@@ -26,7 +26,7 @@ from slate.models import (
     utcnow,
 )
 from slate.service import access, accounts
-from slate.service.core import Actor, apply_change
+from slate.service.core import Actor, apply_change, stamp_used
 from slate.service.errors import Invalid, NotFound
 from slate.service.lists import WORK_LIST
 
@@ -182,8 +182,7 @@ def render_ics_for_token(
         # A guest's access is a session with an end; their calendar does not outlive it.
         raise NotFound("calendar feed not found")
     if feed.last_used_at is None or now - feed.last_used_at >= _TOUCH_INTERVAL:
-        feed.last_used_at = now
-        session.commit()
+        stamp_used(session, feed, now)
 
     tz = accounts.timezone_of(account)
     tz_name = accounts.timezone_name(account)

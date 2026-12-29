@@ -23,10 +23,12 @@ os.environ.setdefault("SLATE_PUSH_ENDPOINT_HOSTS", '["push.example.com"]')
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy.orm import sessionmaker  # noqa: E402
 
 from slate import dates, models  # noqa: E402, F401
+from slate import db as slate_db  # noqa: E402
 from slate.app import create_app  # noqa: E402
-from slate.db import Base, SessionLocal, engine  # noqa: E402
+from slate.db import Base, SessionLocal, engine, make_engine  # noqa: E402
 from slate.service import item_cache, updates  # noqa: E402
 from slate.service.bus import bus  # noqa: E402
 
@@ -137,6 +139,20 @@ def confirm_email(client, headers) -> None:
 def db():
     with SessionLocal() as session:
         yield session
+
+
+@pytest.fixture
+def file_database(tmp_path, monkeypatch):
+    """Requests use a file database, as in production; yields its engine. For a test whose
+    requests overlap: in memory they share one connection, so one request closing its session
+    rolls back what another has not committed yet. Name it before `client`. The `db` fixture
+    stays on the in-memory database."""
+    file_engine = make_engine(f"sqlite+pysqlite:///{(tmp_path / 'slate.db').as_posix()}")
+    Base.metadata.create_all(file_engine)
+    factory = sessionmaker(bind=file_engine, expire_on_commit=False)
+    monkeypatch.setattr(slate_db, "SessionLocal", factory)
+    yield file_engine
+    file_engine.dispose()
 
 
 @pytest.fixture

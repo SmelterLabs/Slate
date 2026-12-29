@@ -151,11 +151,11 @@ class Stream:
     async def next(self, timeout: float = 2) -> Msg:
         return await asyncio.wait_for(anext(self._it), timeout)
 
-    async def ready(self) -> list[Msg]:
+    async def ready(self, timeout: float = 2) -> list[Msg]:
         """Read until the `ready` event; return the replayed events before it."""
         replayed = []
         while True:
-            m = await self.next()
+            m = await self.next(timeout)
             if m.event == "ready" or m.comment == "ready":
                 self.last_ready = m
                 return replayed

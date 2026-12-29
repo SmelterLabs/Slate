@@ -377,7 +377,8 @@ def test_a_connection_that_never_sends_a_request_is_closed(monkeypatch):
         await send({"type": "http.response.start", "status": 200, "headers": []})
         await send({"type": "http.response.body", "body": b"ok"})
 
-    config = uvicorn.Config(app, port=0, http=wire.Protocol, lifespan="off", log_level="error")
+    # No log_level either: both change uvicorn's loggers for every later test in this process.
+    config = uvicorn.Config(app, port=0, http=wire.Protocol, lifespan="off", log_config=None)
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run)
     thread.start()
