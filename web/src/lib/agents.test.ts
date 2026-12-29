@@ -76,6 +76,32 @@ it('the first roster is pending until one answers or the newest one fails, which
   expect(agents.roster).toEqual([]);
 });
 
+it('reports that never stop still bring the roster, about once a second and one at a time', async () => {
+  vi.useFakeTimers();
+  try {
+    let out = 0;
+    let most = 0;
+    vi.mocked(get).mockReset().mockImplementation(async () => {
+      most = Math.max(most, ++out);
+      await new Promise((done) => setTimeout(done, 400));
+      out -= 1;
+      return [];
+    });
+    void agents.refreshRoster(vi.fn());
+    await vi.advanceTimersByTimeAsync(1_000);
+    vi.mocked(get).mockClear();
+    for (let ms = 0; ms < 12_000; ms += 100) {
+      agents.onEvent(ev({ type: 'item.reported', actor_id: 'A' }), vi.fn());
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(vi.mocked(get).mock.calls.length).toBeGreaterThanOrEqual(11);
+    expect(vi.mocked(get).mock.calls.length).toBeLessThanOrEqual(12);
+    expect(most).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 const AT = '2026-10-23T22:00:00.000000Z';
 
 describe('toFeed', () => {

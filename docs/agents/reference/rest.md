@@ -1475,8 +1475,9 @@ Up to 100 operations in one round trip. Each op is an MCP call: `{tool, action, 
 
 Scope: `read`
 
-What each agent is about to run in the next 24 hours, read with the work loop's own rule (`POST /work/next`): tasks whose run time comes (the due gate), tasks someone pressed Run now on, open Asks addressed to it, and the tasks it holds now with their age. Agents with the soonest work first. A restricted token sees only the agents and lists it reaches.
+What each agent is about to run in the next 24 hours, read with the work loop's own rule (`POST /work/next`): tasks whose run time comes (the due gate), tasks someone pressed Run now on, open Asks addressed to it, and the tasks it holds now with their age. Agents with the soonest work first. A restricted token sees only the agents and lists it reaches. To keep a copy current, ask for some agents only: `items` (comma-separated task ids) for those on a task that changed, `agents` (agent ids) for those your copy shows it under; given both, an agent that fits either is in the answer.
 
+- Query: `agents`, `items`
 - Returns: `200` [PlanOut](#planout)
 
 ### `GET /agents`
