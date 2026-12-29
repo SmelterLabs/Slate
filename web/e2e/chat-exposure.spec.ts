@@ -70,6 +70,24 @@ test('background mount preserves unread; focused viewport excludes unopened repl
   await phone.close(); await context.close();
 });
 
+test('First unread clicked before the messages are here still goes to it', async ({ page }) => {
+  const section = await api('POST', '/sections', { name: 'Early click', audience: 'work' });
+  const key = `section:${section.id}`;
+  const first = await api('POST', `/channels/${key}/messages`, { body_md: 'Earliest of many' }, seed().agent);
+  for (let i = 0; i < 60; i++) await api('POST', `/channels/${key}/messages`, { body_md: `Later ${i}` }, seed().agent);
+  let release = () => {};
+  const held = new Promise<void>((done) => { release = done; });
+  await page.route('**/channels/*/messages?*', async (route) => { await held; await route.continue(); });
+  await login(page, seed().alex, `/#/section/${section.id}/chat`);
+  await page.getByRole('button', { name: /First unread/ }).click();
+  release();
+  const target = page.locator(`.chat-main [data-message="${first.id}"]`);
+  await expect(target).toBeInViewport();
+  // And it stays there: nothing scrolls on to the newest message afterwards.
+  await page.waitForTimeout(500);
+  await expect(target).toBeInViewport();
+});
+
 test('First unread opens the earliest unread reply, not the bottom of a long thread', async ({ page }) => {
   const section = await api('POST', '/sections', { name: 'Thread review', audience: 'work' });
   const key = `section:${section.id}`;
