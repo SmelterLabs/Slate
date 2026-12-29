@@ -14,11 +14,12 @@ big read never holds up a small one for more than a chunk.
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 import sqlite3
 import threading
 import weakref
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -296,6 +297,12 @@ def page_within(
     edge = sizes[taken - 1][0]
     rows = session.scalars(q.where(key >= edge if newest else key <= edge).order_by(order))
     return list(rows), len(sizes) > taken
+
+
+def one_of(ids: Iterable[str]) -> Select:
+    """`column.in_(one_of(ids))`: any number of ids as one parameter, where a list is limited to
+    the parameters SQLite takes in one statement."""
+    return select(func.json_each(json.dumps(sorted(ids))).table_valued("value").c.value)
 
 
 def like_pattern(q: str) -> str:
