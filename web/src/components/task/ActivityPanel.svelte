@@ -597,7 +597,7 @@
       <div class="typing" class:has-lines={liveLines.length > 0 || !!liveApproval} data-agent-pending={pending.picked ? 'working' : 'sent'}>
         <div class="typing-head" role="status" aria-live="polite">
           {#if pending.picked}
-            <span class="dots" aria-hidden="true"><span class="typing-dot"></span><span class="typing-dot"></span><span class="typing-dot"></span></span>
+            <span class="dots" aria-hidden="true"><span></span><span></span><span></span></span>
           {/if}
           <span>
             <strong>{board.accountName(pending.id) ?? 'The agent'}</strong>
@@ -737,17 +737,17 @@
     display: inline-flex;
     gap: 3px;
   }
-  .typing-dot {
+  .dots span {
     width: 6px;
     height: 6px;
     border-radius: 50%;
     background: var(--accent);
     animation: typing-bounce 1.2s ease-in-out infinite;
   }
-  .typing-dot:nth-child(2) {
+  .dots span:nth-child(2) {
     animation-delay: 0.15s;
   }
-  .typing-dot:nth-child(3) {
+  .dots span:nth-child(3) {
     animation-delay: 0.3s;
   }
   @keyframes typing-bounce {
@@ -763,7 +763,7 @@
     }
   }
   @media (prefers-reduced-motion: reduce) {
-    .typing-dot {
+    .dots span {
       animation: none;
     }
   }

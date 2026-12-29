@@ -24,7 +24,6 @@
   import AiReceipt from './components/AiReceipt.svelte';
   import ChatPanel from './components/chat/ChatPanel.svelte';
   import { pointerMoved, stepTo } from './lib/itemrow';
-  import { installStillness } from './lib/stillness';
   import { board, scopeKey } from './lib/store.svelte';
   import { taskWindow } from './lib/taskwindow.svelte';
   import { checkForNewBuild } from './lib/freshness';
@@ -266,8 +265,6 @@
       document.removeEventListener('visibilitychange', update);
     };
   });
-  // A wall monitor never sees a hand, and people do look at it: its dots go on.
-  $effect(() => (kiosk ? undefined : installStillness()));
   const where = $derived.by(() => {
     const s = board.selection;
     if (s.kind === 'list') return board.lists[s.id]?.name ?? '';
