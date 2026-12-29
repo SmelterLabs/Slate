@@ -8,12 +8,13 @@ const board = vi.hoisted(() => ({
 }));
 vi.mock('./store.svelte', () => ({ board }));
 
-import { rowHandlers } from './itemrow';
+import { pointerMoved, rowHandlers, stepTo } from './itemrow';
 
 const hooks = () => ({ arm: vi.fn(), menu: vi.fn(), drag: vi.fn() });
 const mouse = (over: Partial<MouseEvent> = {}) => ({ shiftKey: false, preventDefault: vi.fn(), ...over }) as unknown as MouseEvent;
 
 beforeEach(() => {
+  pointerMoved();
   board.focusId = null;
   board.selected.clear();
   board.open.mockClear();
@@ -66,6 +67,28 @@ describe('rowHandlers (a card and a list row)', () => {
     board.focusId = 'I2';
     h.onmouseleave(mouse({ currentTarget: { classList: { contains: () => false } } as unknown as EventTarget }));
     expect(board.focusId).toBe('I2');
+  });
+
+  it('after j/k, cards sliding under a resting mouse do not take the focus until the mouse moves', () => {
+    const k = hooks();
+    const under = rowHandlers('I9', k);
+    const row = { currentTarget: { classList: { contains: () => false } } as unknown as EventTarget };
+    stepTo('I2');
+    under.onmouseenter();
+    expect(board.focusId).toBe('I2');
+    expect(k.arm).toHaveBeenCalled(); // its menus are still there for a click
+    under.onmouseleave(mouse(row));
+    expect(board.focusId).toBe('I2');
+
+    pointerMoved(); // over no card now: the place stays
+    expect(board.focusId).toBe('I2');
+
+    stepTo('I3');
+    under.onmouseenter();
+    pointerMoved(); // on the card that slid under it
+    expect(board.focusId).toBe('I9');
+    under.onmouseleave(mouse(row));
+    expect(board.focusId).toBeNull();
   });
 
   it("a right-click opens the row's menu instead of the browser's", () => {
