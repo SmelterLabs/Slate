@@ -38,6 +38,13 @@ Paths like `service/items.py` are relative to [src/slate](../src/slate/). See th
   are the same. It keeps that history's last revision id, so a database at that revision
   or later needs no baseline conversion; still run the normal upgrade to head. A database at an older revision is refused by `alembic/env.py` with the
   advice to upgrade it with Slate 0.1.0 first. Later migrations chain after the baseline as usual.
+- **`slate migrate` runs at every start and must stay cheap when there is nothing to migrate**, since
+  nothing is served meanwhile. A run that changed the revision ends with `PRAGMA foreign_key_check`
+  over the whole database in the migration's own transaction, and a broken key rolls the upgrade
+  back. A run that changed nothing skips it: every other connection has foreign keys on, and each
+  verified backup runs the same check. The search indexes are checked at every start
+  (`docs/task-window.md`), before the server answers: the check holds the write lock, and until it
+  is done a search could miss rows.
 - **`events.item_id` and `events.subject_id` have no foreign key** on purpose: history outlives its
   subject (an undo hard-delete keeps its `item.deleted` event), and a cascading FK would need to
   rewrite an append-only table.

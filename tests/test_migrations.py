@@ -6,9 +6,11 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -18,11 +20,11 @@ from slate.models import FTS_INDEXES, TRIGGERS, ensure_fts_sync, fts_trigger_ddl
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _alembic(db: Path, *args: str) -> subprocess.CompletedProcess:
+def _alembic(db: Path, *args: str, cwd: Path = ROOT) -> subprocess.CompletedProcess:
     env = {**os.environ, "SLATE_DATABASE_PATH": str(db)}
     return subprocess.run(
         [sys.executable, "-m", "alembic", *args],
-        cwd=ROOT,
+        cwd=cwd,
         env=env,
         capture_output=True,
         text=True,
@@ -232,6 +234,129 @@ def test_a_start_finds_a_search_index_that_differs_from_its_table(tmp_path, dama
     assert in_step() == (damage != "text changed")
     assert _alembic(db, "downgrade", "-1").returncode == 0
     assert in_step()
+
+
+# `slate migrate` in its own process, printing how many steps SQLite took and each statement's text.
+COUNTED_START = """
+import json
+from sqlalchemy import event
+from slate import cli
+from slate.db import engine
+steps, statements = [0], []
+def step():
+    steps[0] += 1
+@event.listens_for(engine, "connect")
+def count(dbapi_connection, _record):
+    dbapi_connection.set_progress_handler(step, 1)
+@event.listens_for(engine, "before_cursor_execute")
+def note(_conn, _cursor, statement, *_rest):
+    statements.append(statement)
+cli.main(["migrate"])
+print(json.dumps([steps[0], statements]))
+"""
+
+
+def _counted_start(db: Path) -> tuple[int, list[str]]:
+    env = {**os.environ, "SLATE_DATABASE_PATH": str(db)}
+    run = subprocess.run(
+        [sys.executable, "-c", COUNTED_START], cwd=ROOT, env=env, capture_output=True, text=True
+    )
+    assert run.returncode == 0, run.stderr
+    steps, statements = json.loads(run.stdout.splitlines()[-1])
+    return steps, statements
+
+
+KEY_CHECK = "PRAGMA foreign_key_check"
+
+
+def test_a_start_with_nothing_to_migrate_does_not_read_the_history(tmp_path):
+    """The key check looks up every row of every table, minutes on a slow disk with the server
+    down, so only a start that ran a migration pays for it."""
+    db = tmp_path / "slate.db"
+    _, statements = _counted_start(db)
+    assert statements.count(KEY_CHECK) == 1  # a new database ran every migration
+    with sqlite3.connect(db) as conn:
+        _row(conn, "accounts", id="alex00000001", handle="alex", kind="person", role="owner")
+    small, statements = _counted_start(db)
+    assert KEY_CHECK not in statements
+    with sqlite3.connect(db) as conn:
+        for n in range(2000):
+            _row(conn, "events", id=f"evt{n:09}", actor_id="alex00000001", source="api")
+    assert _counted_start(db)[0] == small
+
+
+def _orphan_token(db: Path) -> None:
+    with sqlite3.connect(db) as conn:
+        _row(conn, "tokens", id="tok000000001", account_id="gone00000001", token_hash="h")
+
+
+def _revision(db: Path) -> str:
+    with sqlite3.connect(db) as conn:
+        return conn.execute("SELECT version_num FROM alembic_version").fetchone()[0]
+
+
+def test_only_a_migration_is_refused_over_a_broken_key(tmp_path):
+    db = tmp_path / "slate.db"
+    assert _alembic(db, "upgrade", "head").returncode == 0
+    head = _revision(db)
+    assert _alembic(db, "downgrade", "-1").returncode == 0
+    before = _revision(db)
+    _orphan_token(db)
+
+    up = _alembic(db, "upgrade", "head")
+    assert up.returncode != 0
+    assert "broken foreign key" in up.stderr
+    assert _revision(db) == before  # the whole upgrade rolled back
+    # A second start tries the same migration again, so it is refused again.
+    assert _alembic(db, "upgrade", "head").returncode != 0
+
+    with sqlite3.connect(db) as conn:
+        conn.execute("DELETE FROM tokens")
+    assert _alembic(db, "upgrade", "head").returncode == 0
+    assert _revision(db) == head
+    _orphan_token(db)
+    assert _alembic(db, "upgrade", "head").returncode == 0
+
+
+def test_a_migration_that_breaks_a_key_is_rolled_back_whole(tmp_path):
+    root = tmp_path / "source"
+    shutil.copytree(ROOT / "alembic", root / "alembic")
+    shutil.copy(ROOT / "alembic.ini", root)
+    db = tmp_path / "slate.db"
+    assert _alembic(db, "upgrade", "head", cwd=root).returncode == 0
+    head = _revision(db)
+    with sqlite3.connect(db) as conn:
+        _row(conn, "accounts", id="alex00000001", handle="alex", kind="person", role="owner")
+        _row(conn, "tokens", id="tok000000001", account_id="alex00000001", token_hash="h")
+    (root / "alembic" / "versions" / "breaks_a_key.py").write_text(
+        f"from alembic import op\nrevision = 'breaksakey01'\ndown_revision = {head!r}\n"
+        "def upgrade():\n    op.execute('DELETE FROM accounts')\n",
+        encoding="utf-8",
+    )
+    for _ in range(2):  # the next start tries it again and is refused again
+        up = _alembic(db, "upgrade", "head", cwd=root)
+        assert up.returncode != 0
+        assert "migration left 1 broken foreign key(s)" in up.stderr
+        assert _revision(db) == head
+        with sqlite3.connect(db) as conn:
+            assert conn.execute("SELECT count(*) FROM accounts").fetchone() == (1,)
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_two_starts_at_once_run_a_migration_once_or_are_both_refused(tmp_path, broken):
+    db = tmp_path / "slate.db"
+    assert _alembic(db, "upgrade", "head").returncode == 0
+    head = _revision(db)
+    assert _alembic(db, "downgrade", "-1").returncode == 0
+    before = _revision(db)
+    if broken:
+        _orphan_token(db)
+    with ThreadPoolExecutor(2) as pool:
+        starts = list(pool.map(lambda _: _alembic(db, "upgrade", "head"), range(2)))
+    assert [s.returncode != 0 for s in starts] == [broken, broken], [s.stderr for s in starts]
+    if broken:
+        assert all("broken foreign key" in s.stderr for s in starts)
+    assert _revision(db) == (before if broken else head)
 
 
 def test_upgrade_wraps_existing_structured_asks(tmp_path):
