@@ -51,3 +51,36 @@ it('revoke reads back the exact account before claiming disconnection', async ()
   expect(get).toHaveBeenCalledWith('/agent-connections?account_id=A');
   expect(connections.byAccount.A.rows[0].state).toBe('revoked');
 });
+
+it('with a new roster, reads again only what no event would put right, and not at once', async () => {
+  vi.useFakeTimers();
+  const answers: Record<string, unknown> = {
+    empty: { connections: [] },
+    gone: { connections: [{ id: 'C1', state: 'revoked' }] },
+    live: { connections: [{ id: 'C2', state: 'ready' }] },
+    mine: { connections: [{ id: 'C3', state: 'ready' }] },
+  };
+  const asked = () => vi.mocked(get).mock.calls.map(([path]) => path.split('=')[1]);
+  vi.mocked(get).mockImplementation(async (path) => {
+    const id = path.split('=')[1];
+    if (id === 'broken') throw new Error('down');
+    return answers[id];
+  });
+  const stops = ['empty', 'gone', 'live', 'broken'].map((id) => connections.watch(id));
+  stops.push(connections.watch('mine', false)); // a member's own agent: its events go to admins
+  await vi.advanceTimersByTimeAsync(0);
+
+  const after = async (ms: number) => {
+    vi.mocked(get).mockClear();
+    await vi.advanceTimersByTimeAsync(ms);
+    for (let i = 0; i < 20; i++) connections.recheck();
+    await vi.advanceTimersByTimeAsync(0);
+    return asked();
+  };
+  expect(await after(9_000)).toEqual([]);
+  expect(await after(1_000)).toEqual(['broken', 'mine']);
+  expect(await after(1_000)).toEqual([]);
+  expect(await after(109_000)).toEqual(['live', 'broken', 'mine']);
+  for (const stop of stops) stop();
+  expect(await after(600_000)).toEqual([]);
+});
