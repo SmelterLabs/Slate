@@ -160,6 +160,7 @@ export SLATE_DATABASE_PATH="$PWD/data/slate.db"
 export SLATE_TIMEZONE="America/New_York"   # optional; unset, first-run setup chooses the zone
 export SLATE_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
 # Persist that key securely before restarting; do not generate a new one every startup.
+export MALLOC_ARENA_MAX=2   # Linux (glibc): keeps the server's memory down; the image sets it
 slate migrate
 slate serve --host 127.0.0.1 --port 8000
 ```

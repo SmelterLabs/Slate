@@ -196,7 +196,14 @@ POOL_SIZE = 20
 
 def make_engine(url: str | None = None) -> Engine:
     url = url or settings.database_url
-    kwargs: dict = {"connect_args": {"check_same_thread": False, "factory": SerialConnection}}
+    # No prepared statements kept between uses: sqlite3 keeps 128 per connection with the values
+    # last bound to them, so an idle connection would hold the last file it stored.
+    connect_args = {
+        "check_same_thread": False,
+        "factory": SerialConnection,
+        "cached_statements": 0,
+    }
+    kwargs: dict = {"connect_args": connect_args}
     if url.endswith(":memory:"):
         kwargs["poolclass"] = StaticPool
         kwargs["connect_args"]["factory"] = SharedConnection
