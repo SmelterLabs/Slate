@@ -26,7 +26,7 @@ dependencies = [
 
 [project.scripts]
 slate = "slate.cli:main"
-slate-mcp = "slate.mcp_server:main"
+slate-mcp = "slate.mcp_stdio:main"
 
 [dependency-groups]
 dev = [

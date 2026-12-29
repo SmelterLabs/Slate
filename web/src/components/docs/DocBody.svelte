@@ -185,14 +185,12 @@
   }
 
   // Draw when the page changes from outside (an agent, another device, a restore) and, while
-  // nobody is typing here, when a task or page title in it changes.
-  let stale = false;
+  // nobody is typing here, when a task or page title in it changes. What was typed here is on
+  // screen already: `blocks` stays unread, so a letter does not render the whole page.
   $effect(() => {
+    if (!ed || (focused && text === shown)) return;
     void blocks;
-    if (!ed) return;
-    if (text !== shown) draw();
-    else if (!focused) draw();
-    else stale = true;
+    draw();
   });
 
   /** Read the screen back into the page text and save it. */
@@ -802,7 +800,6 @@
       focused = false;
       slash = null;
       // Show exactly what was saved (tidied formatting, fresh task titles).
-      stale = false;
       draw();
     }, 120);
   }
