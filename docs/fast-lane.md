@@ -67,11 +67,12 @@ Measured numbers and the story are in `docs/PERFORMANCE.md`. What a fresh agent 
 
 - **`db.SerialCursor`.** Python's `sqlite3` releases the GIL per stepped row, so concurrent readers
   convoy (10 threads made a 13 ms read take 12 s). Every engine connection is a `SerialConnection`
-  whose cursor runs the statement's first step outside the lock, then fetches all rows in 500-row
-  chunks under `db.STATEMENT_LOCK` into a buffer. Results are therefore fully buffered; do not rely
-  on streaming a huge result row by row. `fastlane.current_cursor()` uses its own plain `sqlite3`
-  connection (outside the lock) so the event loop never waits behind it; `:memory:` databases fall
-  back to the engine.
+  whose cursor runs the statement's first step freely, then fetches all rows into a buffer in turns
+  of `db.TURN` (3 ms): the first under `db.STATEMENT_LOCK`, any later ones among the other
+  `db.LONG_READS`, so a small read never waits for a long one to finish. Results are therefore fully
+  buffered; do not rely on streaming a huge result row by row. `fastlane.current_cursor()` uses its
+  own plain `sqlite3` connection (outside the turns) so the event loop never waits for one;
+  `:memory:` databases fall back to the engine.
 - **No kept statements.** Engine connections open with `cached_statements=0`: sqlite3 would keep the
   last 128 statements of each pooled connection with their bound values, a stored file included.
 - **Item cache** (`service/item_cache.py`, the module-level `cache`). Holds each item's `ItemOut`
