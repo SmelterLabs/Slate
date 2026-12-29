@@ -8,7 +8,7 @@ import threading
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.orm import sessionmaker
 
 from measure import ARRIVES, wait_until
@@ -121,6 +121,7 @@ def at(tmp_path, monkeypatch):
             assert not thread.is_alive()
         return got
 
+    home = threading.current_thread()
     with Session() as s:
         owner, token, _ = accounts.bootstrap(
             s, handle="alex", display_name="Alex", seed_starter=False
@@ -132,12 +133,27 @@ def at(tmp_path, monkeypatch):
         agent = accounts.create_account(
             s, me, handle="my-agent", display_name="My agent", kind="agent"
         )
-        by = accounts.Principal(account=owner, scopes=frozenset({"admin"}), token_id=token.id)
+
+        @event.listens_for(s, "do_orm_execute")
+        def _own_thread_only(_state) -> None:
+            # A row of this session read by a call would be two threads on one connection.
+            assert threading.current_thread() is home, "a call reads through the test's session"
+
+        owner_id, token_id = owner.id, token.id
+
+        def by(session):
+            """Alex signed in on `session`, as each request loads its own caller."""
+            return accounts.Principal(
+                account=session.get(Account, owner_id),
+                scopes=frozenset({"admin"}),
+                token_id=token_id,
+            )
+
         yield SimpleNamespace(
             s=s,
             me=me,
             by=by,
-            agent=agent,
+            agent=agent.id,
             robot=Actor(agent.id, Source.api),
             section=section.id,
             board=board.id,
@@ -246,14 +262,14 @@ def test_a_name_taken_meanwhile_is_a_conflict(at):
         ),
         "personal agent": lambda s: (
             accounts.create_personal_agent(
-                s, at.me, by=at.by, handle="helper-agent", display_name="Helper"
+                s, at.me, by=at.by(s), handle="helper-agent", display_name="Helper"
             ).id
         ),
         "address": lambda s: (
             collaboration.issue(
                 s,
                 at.me,
-                by=at.by,
+                by=at.by(s),
                 handle=f"sam-{threading.get_ident()}",
                 display_name="Sam",
                 role="member",
@@ -276,7 +292,7 @@ def test_an_address_two_accounts_ask_for_is_a_conflict(at):
     got = at.together(
         *(
             lambda s, p=p: (
-                human_auth.set_email(s, at.me, account_id=p, email="us@example.com", by=at.by).id
+                human_auth.set_email(s, at.me, account_id=p, email="us@example.com", by=at.by(s)).id
             )
             for p in people
         )
@@ -295,8 +311,8 @@ def test_new_cards_with_the_same_new_tag_share_it(at):
 
 
 def test_what_is_added_at_once_gets_a_place_of_its_own(at):
-    cl = checklists.create_checklist(at.s, at.me, at.cards[0])
-    entries = twice(at, lambda s: checklists.add_entry(s, at.me, cl.id, title="Step").position)
+    cl = checklists.create_checklist(at.s, at.me, at.cards[0]).id
+    entries = twice(at, lambda s: checklists.add_entry(s, at.me, cl, title="Step").position)
     assert sorted(entries) == [0, 1]
     pages = twice(at, lambda s: doc_pages.create_doc(s, at.me, title="P", list_id=at.board).id)
     both(pages)
@@ -331,27 +347,27 @@ def test_a_double_tap_is_one_tap(at, monkeypatch):
     monkeypatch.setattr(push, "_check_keys", lambda *_: None)
     monkeypatch.setattr(push.outbound, "check_target", lambda *_: None)
     card = at.cards[0]
-    note = comments.add_comment(at.s, at.me, card, body_md="Hello")
-    said = chat.post(at.s, at.me, "general", body_md="Hello")
+    note = comments.add_comment(at.s, at.me, card, body_md="Hello").id
+    said = chat.post(at.s, at.me, "general", body_md="Hello").id
     items.update_item(at.s, at.me, card, {"due_at": "2030-01-01T10:00:00Z"})
-    share = {"account_id": at.agent.id, "scope_kind": "list", "scope_id": at.board}
+    share = {"account_id": at.agent, "scope_kind": "list", "scope_id": at.board}
     taps = {
-        "comment.reacted": lambda s: comments.react(s, at.me, note.id, emoji="👍").id,
-        "comment.unreacted": lambda s: comments.unreact(s, at.me, note.id, emoji="👍").id,
-        "message.reacted": lambda s: chat.react(s, at.me, said.id, emoji="👍").id,
-        "message.unreacted": lambda s: chat.unreact(s, at.me, said.id, emoji="👍").id,
+        "comment.reacted": lambda s: comments.react(s, at.me, note, emoji="👍").id,
+        "comment.unreacted": lambda s: comments.unreact(s, at.me, note, emoji="👍").id,
+        "message.reacted": lambda s: chat.react(s, at.me, said, emoji="👍").id,
+        "message.unreacted": lambda s: chat.unreact(s, at.me, said, emoji="👍").id,
         "item.watched": lambda s: len(watchers.watch(s, at.me, card, "my-agent")),
         "item.unwatched": lambda s: len(watchers.unwatch(s, at.me, card, "my-agent")),
         "favorite.added": lambda s: favorites.add_favorite(s, at.me, kind="item", target_id=card),
         "item.reminder_set": lambda s: reminders.add_reminder(s, at.me, card, before_minutes=5),
-        "share.granted": lambda s: permissions.share(s, at.me, by=at.by, level="edit", **share),
-        "share.revoked": lambda s: permissions.share(s, at.me, by=at.by, level=None, **share),
+        "share.granted": lambda s: permissions.share(s, at.me, by=at.by(s), level="edit", **share),
+        "share.revoked": lambda s: permissions.share(s, at.me, by=at.by(s), level=None, **share),
     }
-    for event, call in taps.items():
-        before = at.events(event)
+    for kind, call in taps.items():
+        before = at.events(kind)
         got = twice(at, call)
-        assert not [g for g in got if isinstance(g, Exception)], (event, got)
-        assert at.events(event) == before + 1, event
+        assert not [g for g in got if isinstance(g, Exception)], (kind, got)
+        assert at.events(kind) == before + 1, kind
     assert at.count(Favorite) == at.count(Reminder) == 1
     assert at.count(MessageReaction) == at.count(Share) == 0
     keys = {"endpoint": "https://push.example.com/x", "p256dh": "k", "auth": "a"}
@@ -360,19 +376,19 @@ def test_a_double_tap_is_one_tap(at, monkeypatch):
 
 
 def test_a_message_becomes_one_task(at):
-    said = chat.post(at.s, at.me, "general", body_md="Fix the gate")
-    refused(twice(at, lambda s: chat.make_task(s, at.me, said.id, list_id=at.board).id))
+    said = chat.post(at.s, at.me, "general", body_md="Fix the gate").id
+    refused(twice(at, lambda s: chat.make_task(s, at.me, said, list_id=at.board).id))
     assert at.events("message.task_created") == 1
 
 
 def test_a_deleted_message_keeps_no_words(at):
-    said = chat.post(at.s, at.me, "general", body_md="Secret")
+    said = chat.post(at.s, at.me, "general", body_md="Secret").id
     got = at.together(
-        lambda s: chat.delete(s, at.me, said.id).id,
-        lambda s: chat.edit(s, at.me, said.id, body_md="Secret, again").id,
+        lambda s: chat.delete(s, at.me, said).id,
+        lambda s: chat.edit(s, at.me, said, body_md="Secret, again").id,
     )
     assert [type(g) for g in got if isinstance(g, Exception)] in ([], [Invalid]), got
-    kept = at.s.get(Message, said.id, populate_existing=True)
+    kept = at.s.get(Message, said, populate_existing=True)
     assert kept.deleted_at is not None and kept.body_md == ""
 
 
@@ -386,9 +402,10 @@ def test_a_question_is_answered_once(at):
         assignee="alex",
         ask={"questions": [{"question": "Red or blue?", "options": ["red", "blue"]}]},
     )
+    ask_id = ask.id
     got = at.together(
         *(
-            lambda s, o=o: comments.answer(s, at.me, ask.id, option=o).body_md
+            lambda s, o=o: comments.answer(s, at.me, ask_id, option=o).body_md
             for o in ("red", "blue")
         )
     )
@@ -410,10 +427,11 @@ def test_two_answers_to_different_questions_are_both_kept(at):
             ]
         },
     )
+    ask_id = ask.id
     both(
         at.together(
-            lambda s: comments.answer(s, at.me, ask.id, question_id="colour", option="red").id,
-            lambda s: comments.answer(s, at.me, ask.id, question_id="size", option="large").id,
+            lambda s: comments.answer(s, at.me, ask_id, question_id="colour", option="red").id,
+            lambda s: comments.answer(s, at.me, ask_id, question_id="size", option="large").id,
         )
     )
     at.s.refresh(ask)
@@ -449,7 +467,7 @@ def test_two_settings_changed_at_once_are_both_kept(at):
 def test_a_project_agent_stays_in_one_project(at):
     robot = accounts.create_account(
         at.s, at.me, handle="other-agent", display_name="Other", kind="agent", role="guest"
-    )
+    ).id
     home = sections.create_section(at.s, at.me, name="Home", audience="work").id
     got = at.together(
         *(
@@ -457,8 +475,8 @@ def test_a_project_agent_stays_in_one_project(at):
                 permissions.share(
                     s,
                     at.me,
-                    by=at.by,
-                    account_id=robot.id,
+                    by=at.by(s),
+                    account_id=robot,
                     scope_kind="section",
                     scope_id=p,
                     level="edit",
@@ -468,18 +486,18 @@ def test_a_project_agent_stays_in_one_project(at):
         )
     )
     refused(got)
-    assert len(access.agent_projects(at.s, robot.id)) == 1
+    assert len(access.agent_projects(at.s, robot)) == 1
 
 
 def test_an_agent_made_a_guest_has_one_project(at):
     home = sections.create_section(at.s, at.me, name="Home", audience="work").id
-    grant = {"account_id": at.agent.id, "scope_kind": "section", "level": "edit"}
-    permissions.share(at.s, at.me, by=at.by, scope_id=home, **grant)
+    grant = {"account_id": at.agent, "scope_kind": "section", "level": "edit"}
+    permissions.share(at.s, at.me, by=at.by(at.s), scope_id=home, **grant)
     refused(
         at.together(
-            lambda s: permissions.share(s, at.me, by=at.by, scope_id=at.section, **grant).id,
+            lambda s: permissions.share(s, at.me, by=at.by(s), scope_id=at.section, **grant).id,
             lambda s: (
-                permissions.set_role(s, at.me, by=at.by, account_id=at.agent.id, role="guest").id
+                permissions.set_role(s, at.me, by=at.by(s), account_id=at.agent, role="guest").id
             ),
         )
     )
@@ -568,13 +586,13 @@ def test_a_page_deleted_while_it_gets_a_subpage(at):
 
 def test_a_card_put_on_a_status_while_it_is_removed(at):
     rows = lists.statuses_of(at.s, at.board)
-    first, second = rows[0], rows[1]
-    items.update_item(at.s, at.me, at.cards[0], {"status": first.id})
+    first, second = rows[0].id, rows[1].id
+    items.update_item(at.s, at.me, at.cards[0], {"status": first})
     for card in at.cards[1:]:
-        items.update_item(at.s, at.me, card, {"status": first.id})
-    kept = [{"id": r.id, "name": r.name, "kind": r.kind.value} for r in rows if r is not second]
+        items.update_item(at.s, at.me, card, {"status": first})
+    kept = [{"id": r.id, "name": r.name, "kind": r.kind.value} for r in rows if r.id != second]
     got = at.together(
-        lambda s: items.update_item(s, at.me, at.cards[0], {"status": second.id}).id,
+        lambda s: items.update_item(s, at.me, at.cards[0], {"status": second}).id,
         lambda s: len(lists.set_statuses(s, at.me, at.board, kept)),
     )
     refused(got)
