@@ -5,7 +5,7 @@ import type { RunMode, Item } from '../types';
 import { ApiError, get, post } from '../api';
 import { cursorOf } from '../cursor';
 import { agents } from '../agents.svelte';
-import { pickupSince, pickupStatus } from '../pickup';
+import { noRunnerText, pickupSince, pickupStatus } from '../pickup';
 import { isClosed } from '../views';
 import { BoardItems } from './items.svelte';
 
@@ -46,6 +46,17 @@ export class BoardRun extends BoardItems {
       .filter((a) => a.kind === 'agent' && (this.accounts[a.id]?.wake ?? 'push') === 'push')
       .map((a) => a.id);
     return pickupStatus(item, since, ids, this.workingByAgent, agents.roster, agents.rosterAt, this.now);
+  }
+
+  /** Until the roster is in, the longest `pickup` may say about a task that is due: a card holds
+   * room for it, so it does not grow then. Null when nothing is to come, or when nobody knows yet
+   * that a runner wakes its agents. */
+  pickupToCome(item: Item): string | null {
+    if (!agents.rosterPending || item.id in this.runRequested) return null;
+    const woken = item.assignees.filter((a) => a.kind === 'agent' && this.accounts[a.id]?.wake === 'push');
+    const stamp = item.run_requested_at ? Date.parse(item.run_requested_at) : undefined;
+    if (!woken.length || pickupSince(item, stamp, this.now) == null) return null;
+    return noRunnerText(woken.map((a) => a.display_name));
   }
 
   /** The names of the task's agents that no runner wakes (for the Nudge and brief text). */

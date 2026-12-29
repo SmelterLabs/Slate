@@ -28,7 +28,7 @@ export const REFETCH_CHUNK = 200; // ids in one `GET /items?ids=`
 
 /** What the first load asks of each task: all but its description, most of what a task weighs.
  * A field of `Item` left out here does not compile (docs/board.md "Open tasks first"). */
-const FIRST_FIELDS: Record<Exclude<keyof Item, 'body_md' | 'source'>, true> = {
+const FIRST_FIELDS: Record<Exclude<keyof Item, 'body_md' | 'has_body' | 'source'>, true> = {
   id: true,
   list_id: true,
   parent_id: true,
@@ -77,7 +77,19 @@ const FIRST_FIELDS: Record<Exclude<keyof Item, 'body_md' | 'source'>, true> = {
   parked_until: true,
   parked_note: true,
 };
-const FIRST_ITEMS = `/items?closed=false&fields=${Object.keys(FIRST_FIELDS)}`;
+const OPEN_ITEMS = `/items?closed=false&fields=${Object.keys(FIRST_FIELDS)}`;
+
+/** The open tasks, each with whether it has a description, so its card is drawn at its height. */
+async function openItems(): Promise<Item[]> {
+  const opts = { giveUpAfter: LOAD_SILENCE_MS };
+  try {
+    return await get<Item[]>(`${OPEN_ITEMS},has_body`, opts);
+  } catch (e) {
+    // An older server refuses the name: its cards keep a space for the mark instead.
+    if (e instanceof ApiError && e.status === 422) return get<Item[]>(OPEN_ITEMS, opts);
+    throw e;
+  }
+}
 
 export class BoardLoad extends BoardViews {
   override async setPrefs(changes: Partial<Record<keyof Prefs, unknown>>) {
@@ -148,9 +160,10 @@ export class BoardLoad extends BoardViews {
     const [sections, lists, items, views, favorites] = await Promise.all([
       sectionsPromise,
       get<List[]>('/lists', { giveUpAfter: LOAD_SILENCE_MS }),
-      get<Item[]>(whole ? '/items' : FIRST_ITEMS, { giveUpAfter: LOAD_SILENCE_MS }),
+      whole ? get<Item[]>('/items', { giveUpAfter: LOAD_SILENCE_MS }) : openItems(),
       get<SavedView[]>('/views', { giveUpAfter: LOAD_SILENCE_MS }),
       get<Favorite[]>('/favorites', { giveUpAfter: LOAD_SILENCE_MS }),
+      this.loadRules(), // a card's repeat label, which can take a line of it; failing holds nothing up
     ]);
     if (gen !== this.#loadGen) return; // a newer load is answering instead
     this.views = Object.fromEntries(views.map((v) => [v.id, v]));
@@ -167,7 +180,6 @@ export class BoardLoad extends BoardViews {
     this.#takeItems(items, sentAtSeq, whole);
     void this.loadTags(); // tag colours on chips
     void this.loadCommentDots(); // the dot in a card's corner
-    void this.loadRules(); // repeat labels on cards
     void roster.then(() => {
       if (gen === this.#loadGen) this.seedAccounts();
     });
@@ -450,7 +462,7 @@ export class BoardLoad extends BoardViews {
   async loadRules() {
     try {
       // Ended rules too: the Repeating page lists them, and their cards no longer say they repeat.
-      const rules = await get<Recurrence[]>('/recurrences?include_ended=true');
+      const rules = await get<Recurrence[]>('/recurrences?include_ended=true', { giveUpAfter: SILENCE_MS });
       this.recurrences = Object.fromEntries(rules.map((r) => [r.id, r]));
     } catch (e) {
       this.loadFailed('load repeat rules', e);

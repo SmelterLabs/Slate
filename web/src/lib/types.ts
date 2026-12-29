@@ -253,6 +253,8 @@ export interface Item {
   title: string;
   /** Absent while only the open tasks have loaded (`board.partial`): not the same as empty. */
   body_md?: string;
+  /** Whether it has a description, while `body_md` is absent; an older server does not say. */
+  has_body?: boolean;
   source?: TaskSource | null;
   source_chat?: ChatSource | null;
   status: Status | null;

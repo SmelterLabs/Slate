@@ -50,6 +50,7 @@
   let menuOpen = $state(false);
   const closed = $derived(isClosed(item));
   const pickup = $derived(board.pickup(item));
+  const pickupToCome = $derived(board.pickupToCome(item));
   const working = $derived(isWorking(item.agent, item, board.now));
   const show = $derived(new Set(config.card_fields));
   const selected = $derived(board.selected.has(item.id));
@@ -63,8 +64,9 @@
   // whatever the card's field settings.
   const need = $derived(board.needFor(item));
   const blockers = $derived(item.blocked && !closed ? openBlockers(item, board.items) : []);
-  // Until the description arrives its mark is an empty space, so cards do not grow when it does.
-  const hasBody = $derived(item.body_md === undefined || !!item.body_md.trim());
+  // Before the description arrives the server says whether there is one. An older server does not
+  // (undefined): the mark is then an empty space, so cards do not grow when it does.
+  const hasBody = $derived(item.body_md === undefined ? item.has_body : !!item.body_md.trim());
   const dot = $derived(board.commentDots[item.id]);
   const standing = $derived.by(() => {
     const { ask, standing } = item;
@@ -82,7 +84,7 @@
   // Its section's colour, worn on every page.
   const tint = $derived(board.sectionColours[board.lists[item.list_id]?.section_id ?? '']);
   const counts = $derived(
-    (show.has('description') && hasBody) ||
+    (show.has('description') && hasBody !== false) ||
       (show.has('subtasks') && item.subtask_count > 0) ||
       (show.has('comments') && item.comment_count > 0) ||
       (show.has('checklist') && !!item.checklist_total) ||
@@ -164,8 +166,8 @@
 
   {#if item.agent}<span class="card-agent"><AgentBadge flag={item.agent} {item} /></span>{/if}
   {#if item.stalled}<span class="card-agent"><StalledBadge {item} /></span>{/if}
-  {#if (pickup || item.id in board.runRequested) && item.agent?.state !== 'working' && item.agent?.state !== 'failed' && !item.stalled}<span class="card-agent"
-      ><RunNow {item} /></span
+  {#if (pickup || pickupToCome || item.id in board.runRequested) && item.agent?.state !== 'working' && item.agent?.state !== 'failed' && !item.stalled}<span class="card-agent"
+      ><RunNow {item} toCome={pickupToCome} /></span
     >{/if}
 
   {#if itemHasDraft(item.id)}<span class="card-draft" title="You started typing on this card and didn't send it"
@@ -174,9 +176,9 @@
 
   {#if counts}
     <span class="card-counts">
-      {#if show.has('description') && hasBody}<span
+      {#if show.has('description') && hasBody !== false}<span
           class="count-ic"
-          style:visibility={item.body_md === undefined ? 'hidden' : undefined}
+          style:visibility={hasBody === undefined ? 'hidden' : undefined}
           title="Has a description"><Icon name="lines" /></span
         >{/if}
       {#if show.has('subtasks') && item.subtask_count > 0}<span class="count-ic" title="Subtasks"

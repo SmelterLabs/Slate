@@ -26,7 +26,7 @@ README). The internals:
   derive `later` from the clock and the caller's lead days. Sections derive the next step
   from the same rule. These reads always run the route.
 - **`GET /items` extras** (`api/items.py`, `service/items.query_items`): `fields` (projection,
-  validated against `ItemOut`; `parse_fields()` is shared with MCP), `limit`/`offset`,
+  validated against `ItemOut`, plus `has_body`, which `item_cache` works out from the cached view; `parse_fields()` is shared with MCP), `limit`/`offset`,
   `changed_since` (items with any event id > cursor: `Item.id IN (SELECT item_id FROM events WHERE
   id > ?)`). The route returns a `Response` serialised in one `TypeAdapter(list[ItemOut]).dump_json`
   call instead of FastAPI's per-route path; `response_model` stays for OpenAPI.
