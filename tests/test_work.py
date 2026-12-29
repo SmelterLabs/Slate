@@ -9,6 +9,7 @@ from datetime import timedelta
 import pytest
 
 from conftest import API
+from measure import ARRIVES, HELD
 from run_proofs import remember, run_fields
 from slate import db as slate_db
 from slate.models import Item, Source, WorkLease, utcnow
@@ -390,10 +391,10 @@ def test_next_waits_for_work_to_appear(file_db, client, alex, todo, make_account
     t = threading.Thread(target=later)
     t.start()
     start = time.monotonic()
-    got = _next(client, ch, wait=5)
+    got = _next(client, ch, wait=HELD)
     t.join()
     assert got["item"]["title"] == "fresh"
-    assert time.monotonic() - start < 4
+    assert time.monotonic() - start < ARRIVES
 
 
 def test_pool_respects_token_list_limits(client, alex, todo, make_account):

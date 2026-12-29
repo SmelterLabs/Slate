@@ -164,6 +164,7 @@ READS = {
         "normalize_email",
         "hash_password",
         "verify_password",
+        "require_full_power",
         "send_magic_link_email",
         "oidc_enabled",
         "oidc_provider_label",

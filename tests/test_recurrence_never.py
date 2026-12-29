@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import time
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
 import pytest
+from dateutil import rrule
 
 from slate.models import MissedPolicy, Recurrence, RecurTrigger, Source
 from slate.service import accounts, core, lists, recurrences, sections
@@ -38,16 +38,37 @@ def chores(db, actor):
     return lists.create_list(db, actor, section_id=section.id, name="Chores")
 
 
-@pytest.mark.parametrize(("rrule", "dtstart"), NEVER)
-def test_a_rule_that_never_occurs_is_refused_quickly(db, actor, chores, rrule, dtstart):
-    started = time.perf_counter()
+@pytest.fixture
+def walked(monkeypatch) -> list[int]:
+    """The days, weeks, months or years dateutil has looked through so far."""
+    count = [0]
+    for name in ("ydayset", "mdayset", "wdayset", "ddayset"):
+        look = getattr(rrule._iterinfo, name)
+
+        def counted(*args, look=look):
+            count[0] += 1
+            return look(*args)
+
+        monkeypatch.setattr(rrule._iterinfo, name, counted)
+    recurrences._occurs.cache_clear()
+    return count
+
+
+# Two 400-year cycles of days. Walking to year 9999, as dateutil does by itself, takes 2.9 million.
+ONE_WALK = 2 * 146_097
+
+
+@pytest.mark.parametrize(("rule", "dtstart"), NEVER)
+def test_a_rule_that_never_occurs_is_refused_after_one_short_walk(
+    db, actor, chores, walked, rule, dtstart
+):
     with pytest.raises(Invalid, match="never occurs"):
         recurrences.create_recurrence(
-            db, actor, list_id=chores.id, title_template="x", rrule=rrule, dtstart=dtstart, now=NOW
+            db, actor, list_id=chores.id, title_template="x", rrule=rule, dtstart=dtstart, now=NOW
         )
     with pytest.raises(Invalid, match="never occurs"):
-        recurrences.preview(rrule, dtstart=dtstart, now=NOW)
-    assert time.perf_counter() - started < 1.5
+        recurrences.preview(rule, dtstart=dtstart, now=NOW)
+    assert 0 < walked[0] <= ONE_WALK
 
 
 def test_update_to_a_never_rule_is_refused_and_changes_nothing(db, actor, chores):
@@ -77,7 +98,7 @@ def test_rare_rules_that_do_occur_are_kept(db, actor, chores):
     assert rule.next_run_at.astimezone(CT).date().isoformat() == "2044-02-29"
 
 
-def test_a_stored_never_rule_is_cheap_to_view(db, actor, chores):
+def test_a_stored_never_rule_is_cheap_to_view(db, actor, chores, walked):
     """A rule saved before the check existed: every view, list and tick stays cheap."""
     rule = Recurrence(
         id="never-rule",
@@ -94,10 +115,9 @@ def test_a_stored_never_rule_is_cheap_to_view(db, actor, chores):
         copy_checklists=True,
         created_by=actor.account_id,
     )
-    started = time.perf_counter()
     for _ in range(10):
         assert recurrences.recurrence_view(db, rule, NOW)["next_occurrences"] == []
-    assert time.perf_counter() - started < 1.0
+    assert 0 < walked[0] <= ONE_WALK
 
 
 def test_update_walks_the_rule_before_taking_the_write_lock(db, actor, chores, monkeypatch):

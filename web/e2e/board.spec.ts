@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { workspaceDay } from '../src/lib/quickadd';
 import { addDays } from '../src/lib/when';
 import { today, WORKSPACE_TIMEZONE } from './seed';
-import { api, calendarTest as test, screenshots, seed, signedIn, tokenForm } from './support';
+import { api, calendarTest as test, screenshots, scrollToCard, seed, signedIn, streamLive, tokenForm, watchFor } from './support';
 
 const shot = screenshots('SLATE_SCREENSHOTS', { scheme: 'dark' });
 
@@ -67,15 +67,13 @@ test('dragging a card to another column changes its status', async ({ page }) =>
     .toBe('Ready');
 });
 
-test('a change made through the API appears without a reload within 2 s', async ({ page }) => {
+test('a change made through the API appears without a reload', async ({ page }) => {
   await openList(page);
   await page.evaluate(() => ((window as unknown as { marker: number }).marker = 42));
   const { agent, liveId } = seed();
   await api('PATCH', `/items/${liveId}`, { title: 'Agent renamed this', priority: 'high' }, agent);
 
-  await expect(page.locator('.card', { hasText: 'Agent renamed this' })).toBeVisible({
-    timeout: 2000,
-  });
+  await expect(page.locator('.card', { hasText: 'Agent renamed this' })).toBeVisible();
   await expect(page.locator('.card', { hasText: 'Agent renamed this' }).locator('.prio')).toHaveText('High');
   // Same page, no reload.
   expect(await page.evaluate(() => (window as unknown as { marker: number }).marker)).toBe(42);
@@ -134,6 +132,8 @@ test('the old Today page opens the Agenda view, which lists overdue items', asyn
   const overdue = page.locator('[data-group="overdue"]');
   await expect(overdue).toContainText('Pay the water bill');
   await shot(page, 'today');
+  // Everything opens on the view it was last left on: leave it as it was.
+  await api('PATCH', '/me/prefs', { last_view: null });
 });
 
 test('a refused token anywhere returns to the token screen', async ({ page }) => {
@@ -162,6 +162,27 @@ test('usable at 390 px: nav drawer, horizontal board, full-screen task window', 
   await shot(page, 'mobile-task-window');
 });
 
+// Any of several tries will do: a busy machine is slow now and then, while a board that waits or
+// polls is slow every time.
+test('a change made through the API is on the board within a second', async ({ page }) => {
+  await openList(page);
+  await streamLive(page);
+  const { agent, listId } = seed();
+  const { id } = await api<{ id: string }>('POST', '/items', { list_id: listId, title: 'Timed' });
+  await scrollToCard(page, page.locator(`.card[data-item="${id}"]`)); // other specs' cards share its column
+  const took: number[] = [];
+  while (!took.length || (Math.min(...took) >= 1000 && took.length < 8)) {
+    const title = `Timed ${took.length}`;
+    const shown = await watchFor(page.locator('main'), { text: title });
+    await api('PATCH', `/items/${id}`, { title }, agent);
+    const start = performance.now(); // the write is acknowledged
+    await shown();
+    took.push(performance.now() - start);
+  }
+  await api('DELETE', `/items/${id}`);
+  expect(Math.min(...took), `ms per try: ${took.map(Math.round)}`).toBeLessThan(1000);
+});
+
 test('a dropped stream shows the banner, then catches up what it missed', async ({
   page,
   context,
@@ -177,9 +198,7 @@ test('a dropped stream shows the banner, then catches up what it missed', async 
   await api('PATCH', `/items/${dragId}`, { title: 'Changed while offline' }, agent);
   await context.setOffline(false);
 
-  await expect(page.locator('.card', { hasText: 'Changed while offline' })).toBeVisible({
-    timeout: 10_000,
-  });
+  await expect(page.locator('.card', { hasText: 'Changed while offline' })).toBeVisible();
   await expect(page.getByRole('status')).toHaveCount(0);
 });
 
@@ -215,8 +234,9 @@ test('the task window edits title, autosaves the description, adds subtasks and 
 
   // No Edit button: click into the box, type, and it saves itself.
   await desc.locator('.md').click();
+  const saved = await watchFor(desc, { text: '✓ Saved' });
   await desc.getByLabel('Description').fill('Paid *online*.');
-  await expect(desc).toContainText('Saved', { timeout: 5000 });
+  await saved();
   await desc.getByLabel('Description').press('Escape');
   await expect(desc.locator('.md em')).toHaveText('online');
   await expect(page.locator('.tw')).toBeVisible(); // Esc left the box, not the window
@@ -281,7 +301,8 @@ test('a description that fails to save stays in the box, and Retry sends it', as
   await expect(desc.locator('.md')).toHaveText('Kept after a failed save');
 
   await page.unroute('**/api/v1/items/*', fail);
+  const saved = await watchFor(desc, { text: '✓ Saved' });
   await retry.click();
-  await expect(desc).toContainText('Saved', { timeout: 5000 });
+  await saved();
   await expect(desc.locator('.md')).toHaveText('Kept after a failed save');
 });

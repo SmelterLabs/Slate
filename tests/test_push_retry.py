@@ -7,6 +7,7 @@ import pytest
 from sqlalchemy import select
 
 from conftest import API
+from measure import STARTS
 from slate import webpush
 from slate.db import SessionLocal
 from slate.models import Event, PushDelivery, utcnow
@@ -301,7 +302,7 @@ with SessionLocal() as session:
             env=env,
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=STARTS,
             check=True,
         )
         outcomes.append(json.loads(result.stdout))

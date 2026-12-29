@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
+from measure import ARRIVES, HELD, until
 from slate import scheduler
 from slate.app import create_app
 from slate.models import Item, Source
@@ -84,10 +85,7 @@ async def test_loop_ticks_until_stopped(monkeypatch):
     monkeypatch.setattr(scheduler, "hooks", [lambda s, now: ticks.append(now)])
     task = scheduler.start(interval=0.01)
     try:
-        for _ in range(200):
-            if len(ticks) >= 3:
-                break
-            await asyncio.sleep(0.01)
+        await until(lambda: len(ticks) >= 3, "three ticks")
     finally:
         await scheduler.stop()
     assert len(ticks) >= 3
@@ -104,13 +102,13 @@ async def test_a_tick_the_server_stops_in_runs_no_further_hook(monkeypatch):
 
     def slow(session, now):
         inside.set()
-        go_on.wait(10)
+        go_on.wait(HELD)
         ran.append("slow")
 
     monkeypatch.setattr(scheduler, "hooks", [slow, lambda s, now: ran.append("next")])
     before = scheduler.last_tick_at
     scheduler.start(interval=60)
-    await asyncio.to_thread(inside.wait, 10)
+    await asyncio.to_thread(inside.wait, ARRIVES)
     await scheduler.stop()
     go_on.set()
     await asyncio.to_thread(

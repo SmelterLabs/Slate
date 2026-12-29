@@ -18,6 +18,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import event
 
+from measure import ARRIVES
 from slate import db as slate_db
 from slate.app import create_app
 from slate.models import CalendarFeed, Source, Token, utcnow
@@ -104,12 +105,12 @@ def change_running() -> Iterator[None]:
 
     thread = threading.Thread(target=hold)
     thread.start()
-    assert held.wait(5)
+    assert held.wait(ARRIVES)
     try:
         yield
     finally:
         done.set()
-        thread.join(5)
+        thread.join(ARRIVES)
 
 
 @contextlib.contextmanager

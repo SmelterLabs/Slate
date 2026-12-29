@@ -173,7 +173,7 @@ test.describe('on a phone', () => {
     await expect(page.locator('.touch-lifted')).toHaveCount(1);
     await touch('touchMove', from.x + 60);
     await touch('touchMove', 386); // held at the edge, the board scrolls along
-    await expect.poll(async () => ((await group(page, tag(6)).boundingBox())?.x ?? 999) < 150, { timeout: 15_000 }).toBe(true);
+    await expect.poll(async () => ((await group(page, tag(6)).boundingBox())?.x ?? 999) < 150).toBe(true);
     await touch('touchMove', 195);
     await expect(page.locator('.column.over')).toHaveCount(1);
     const over = (await page.locator('.column.over').getAttribute('data-group'))!;

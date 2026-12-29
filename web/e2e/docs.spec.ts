@@ -2,7 +2,7 @@
 // embeds as a live card; Alex edits the page and it autosaves; the slash menu adds a checklist;
 // page history lists the versions; and a phone gets the same page and tools.
 import { expect, test } from '@playwright/test';
-import { api, seed, signIn } from './support';
+import { api, seed, signIn, watchFor } from './support';
 
 interface Doc {
   id: string;
@@ -43,8 +43,9 @@ test('an agent writes a page, the board follows live, and Alex edits it', async 
   const editor = page.getByRole('textbox', { name: 'Page text', exact: true });
   await expect(editor).toBeFocused();
   await editor.press('ControlOrMeta+End');
+  const saved = await watchFor(page.locator('main'), { text: '✓ Saved' });
   await editor.pressSequentially('\nEvening: dinner.');
-  await expect(page.locator('.doc-save')).toContainText('Saved');
+  await saved();
   await expect
     .poll(async () => (await api<Doc>('GET', `/docs/${doc.id}`)).body_md)
     .toContain('Evening: dinner.');

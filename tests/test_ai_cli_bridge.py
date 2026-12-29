@@ -20,6 +20,7 @@ import httpx
 import pytest
 
 from conftest import API
+from measure import ARRIVES, STARTS
 from slate.service import ai_settings, aiadd
 from slate.settings import settings
 
@@ -124,7 +125,7 @@ def test_the_bridge_will_not_start_without_a_token():
         [sys.executable, str(BRIDGE), "--port", "0"],
         capture_output=True,
         text=True,
-        timeout=20,
+        timeout=STARTS,
         env=env,
         check=False,
     )
@@ -155,7 +156,7 @@ def bridge_server(monkeypatch):
 def _post(url: str, body: bytes, headers: dict[str, str]) -> int:
     req = urllib.request.Request(url, data=body, method="POST", headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=5) as r:
+        with urllib.request.urlopen(req, timeout=ARRIVES) as r:
             return r.status
     except urllib.error.HTTPError as e:
         return e.code

@@ -14,6 +14,7 @@ import zlib
 
 import pytest
 
+from measure import ARRIVES
 from slate import extract as parsers
 from slate.service import doc_files
 
@@ -403,7 +404,7 @@ def test_a_file_that_takes_too_long_is_given_up_and_the_upload_kept(monkeypatch,
     monkeypatch.setattr(doc_files, "READ_SECONDS", 0.5)
     started = time.monotonic()
     assert doc_files.extract("a.pdf", "application/pdf", b"%PDF") == (None, None)
-    assert time.monotonic() - started < 20
+    assert time.monotonic() - started < ARRIVES
 
 
 def test_a_reader_that_dies_leaves_the_file_unindexed(monkeypatch, tmp_path):

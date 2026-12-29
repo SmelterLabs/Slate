@@ -1,7 +1,7 @@
 // "Show on board" on a Needs you row: it finds the card where it sits, scrolls to it, lights it and
 // gives it the keyboard, without opening the task or changing the saved view.
 import { expect, test, type Page } from '@playwright/test';
-import { api, screenshots, seed, signedIn } from './support';
+import { api, screenshots, seed, signedIn, watchFor } from './support';
 
 const shot = screenshots('SHOW_ON_BOARD_SHOTS');
 const LONG = 32; // more cards than a column renders at first
@@ -31,8 +31,11 @@ const show = async (page: Page, id: string) => {
   await page.locator('.nb-pill').click();
   await page.locator(`.nb-pop [data-item="${id}"] [data-show-on-board]`).click();
 };
-const shown = async (page: Page, id: string) => {
-  await expect(card(page, id)).toHaveClass(/located/);
+/** Do `act`, which shows the card on its board: lit for a moment, in view, focused. */
+const shown = async (page: Page, id: string, act: () => Promise<unknown> = () => show(page, id)) => {
+  const lit = await watchFor(page.locator('body'), { selector: `[data-item="${id}"].located` });
+  await act();
+  await lit();
   await expect(card(page, id)).toBeFocused();
   // Its whole height: a Table row can be wider than the window.
   await expect.poll(() => card(page, id).evaluate((el) => {
@@ -59,7 +62,6 @@ test('an off-screen card on this page: Board, List and Table scroll to it and li
       await shot(page, 'panel');
       await page.keyboard.press('Escape');
     }
-    await show(page, list.card);
     await shown(page, list.card);
     expect(page.url()).toBe(url);
     await shot(page, `shown-${view.toLowerCase()}`);
@@ -73,7 +75,6 @@ test('a section page that shows the card keeps its place', async ({ page }) => {
   await signedIn(page, `/#/section/${list.section_id}`, { ready: true });
   await expect(page.locator('.card').first()).toBeVisible();
   const url = page.url();
-  await show(page, list.card);
   await shown(page, list.card);
   expect(page.url()).toBe(url);
   await list.done();
@@ -82,14 +83,12 @@ test('a section page that shows the card keeps its place', async ({ page }) => {
 test('a card on another list: goes to its own list, from a list and from My Work', async ({ page }) => {
   const [list, other] = [await longList('Far away'), await newList('Elsewhere')];
   await signedIn(page, `/#/list/${other.id}`, { ready: true });
-  await show(page, list.card);
-  await expect(page).toHaveURL(new RegExp(`#/list/${list.id}`));
   await shown(page, list.card);
+  await expect(page).toHaveURL(new RegExp(`#/list/${list.id}`));
 
   await page.goto('/#/home');
-  await page.locator(`.needs [data-item="${list.card}"] [data-show-on-board]`).press('Enter');
+  await shown(page, list.card, () => page.locator(`.needs [data-item="${list.card}"] [data-show-on-board]`).press('Enter'));
   await expect(page).toHaveURL(new RegExp(`#/list/${list.id}`));
-  await shown(page, list.card);
   await list.done();
   await other.done();
 });
@@ -107,7 +106,6 @@ test('a collapsed column opens for this visit, and the account keeps its fold', 
   const folds = async () => (await api<{ prefs: { collapsed?: object } }>('GET', '/me')).prefs.collapsed;
   const before = await folds();
   expect(before).toBeTruthy();
-  await show(page, list.card);
   await shown(page, list.card);
   expect(await folds()).toEqual(before);
   await page.reload();
@@ -144,7 +142,6 @@ test('reduced motion: a still highlight and no animated scroll', async ({ page }
       real.call(this, o);
     };
   });
-  await show(page, list.card);
   await shown(page, list.card);
   expect(await page.evaluate(() => (window as any).scrolled)).toBe('auto');
   expect(await card(page, list.card).evaluate((el) => parseFloat(getComputedStyle(el).animationDuration))).toBeLessThan(0.01);
@@ -162,7 +159,6 @@ test('on a phone the button shares the row’s first line and is large enough to
   expect(box.y).toBeLessThan(main.y + main.height);
   expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
   await shot(page, 'phone');
-  await button.click();
-  await shown(page, list.card);
+  await shown(page, list.card, () => button.click());
   await list.done();
 });
