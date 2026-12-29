@@ -67,3 +67,34 @@ it('builds a group as its end comes near, and keeps what it built through a pref
     target.remove();
   }
 });
+
+it('holds the place of rows as tall as the first built ones, measured once until the board starts over', () => {
+  const target = document.body.appendChild(document.createElement('div'));
+  let tall = 73;
+  // Rows lie one under the other, each `tall` high.
+  const spy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const group = this.closest('[data-group]');
+    const at = group ? [...group.querySelectorAll('[data-item], [data-rest]')].indexOf(this) : 0;
+    return { top: at * tall, bottom: (at + 1) * tall, height: tall } as DOMRect;
+  });
+  const groups: Group[] = ['a', 'b', 'c'].map((key) => ({ key, title: key, items: items(key, 60), drop: null }));
+  const app = mount(ListLayout, { target, props: { groups, config: { ...defaultConfig({ kind: 'list', id: 'L1' }), layout: 'list', group_by: 'tag' }, wide: false } });
+  const rest = (key: string) => target.querySelector<HTMLElement>(`[data-group="${key}"] [data-rest]`)!;
+  const scope = board.everythingScope;
+  try {
+    flushSync();
+    expect([rest('a').style.height, rest('c').style.height]).toEqual([`${35 * 73}px`, `${60 * 73}px`]);
+    // Another group's rows are taller: what is held elsewhere stays.
+    tall = 120;
+    near(rest('b'));
+    expect([rest('b').style.height, rest('c').style.height]).toEqual([`${35 * 73}px`, `${60 * 73}px`]);
+    board.everythingScope = scope === 'all' ? 'mine' : 'all';
+    flushSync();
+    expect(rest('c').style.height).toBe(`${60 * 120}px`);
+  } finally {
+    board.everythingScope = scope;
+    spy.mockRestore();
+    void unmount(app);
+    target.remove();
+  }
+});

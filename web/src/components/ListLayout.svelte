@@ -14,8 +14,6 @@
 
   const groupRows = new RowGroups();
   export const reveal = groupRows.reveal;
-  /** About how tall a row and its gap are, for the place held for rows not built yet. */
-  const ROW_HEIGHT = 40;
   let dragOver = $state<string | null>(null);
 
   // Grouped by status, the Status column would repeat every group's name: it goes.
@@ -154,8 +152,8 @@
           <div
             data-rest
             aria-hidden="true"
-            style:height="{Math.max(0, Math.min(limit, g.items.length) - count) * ROW_HEIGHT}px"
-            {@attach groupRows.near.rest(g.key, count, g.items.length, limit)}
+            style:height="{Math.max(0, Math.min(limit, g.items.length) - count) * groupRows.rowHeight}px"
+            {@attach groupRows.rest(g.key, count, g.items.length, limit)}
           ></div>
         {:else if g.items.length > limit}
           <button class="link small more" onclick={() => groupRows.more(g.key)}
