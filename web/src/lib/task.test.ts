@@ -4,6 +4,7 @@
 // detail is read again; a refused one shows Slate's reason. Only `fetch` and `EventSource` are
 // faked (board/testkit.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SILENCE_MS } from './api';
 import { ev, item } from './fixtures';
 import type { Attachment, Comment } from './types';
 import { FakeEventSource, calls, deferred, freshBoard, requests, routes, settle, startLive, tearDown, writes, type Board } from './board/testkit';
@@ -384,4 +385,48 @@ it('a task link keeps the page and adds the task to the hash', () => {
   expect(task.link('I1')).toBe(`${location.origin}${location.pathname}#/list/L1?task=I1`);
   location.hash = '';
   expect(task.link('I1')).toBe(`${location.origin}${location.pathname}#/everything?task=I1`);
+});
+
+describe("the task's activity", () => {
+  const entry = (id: string) => [{ kind: 'comment', id }];
+  const reads = () => calls.filter((p) => p === '/items/I1/activity').length;
+
+  it('is read again when a read never answers, with or without another change', async () => {
+    const before = reads();
+    routes.set('/items/I1/activity', () => new Promise(() => {}));
+    void task.loadActivity('I1');
+    await settle();
+    void task.loadActivity('I1'); // a change that came meanwhile: it shares the next read
+    expect(reads()).toBe(before + 1);
+    await vi.advanceTimersByTimeAsync(SILENCE_MS);
+    expect(reads()).toBe(before + 2);
+    await vi.advanceTimersByTimeAsync(SILENCE_MS * 2);
+    routes.set('/items/I1/activity', () => entry('C9'));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(task.activity).toEqual(entry('C9'));
+    expect(reads()).toBe(before + 3);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(reads()).toBe(before + 3);
+  });
+
+  it('of a task left while its read hung does not hold back or replace the next one', async () => {
+    routes.set('/items/I1/activity', () => new Promise(() => {}));
+    void task.loadActivity('I1');
+    await vi.advanceTimersByTimeAsync(SILENCE_MS - 1000);
+    routes.set('/items/I2', () => ({ ...DETAIL, id: 'I2' }));
+    await board.open('I2');
+    const slow = deferred<unknown>();
+    routes.set('/items/I2/activity', () => slow.promise);
+    void task.loadActivity('I2');
+    await settle();
+    void task.loadActivity('I2');
+    await vi.advanceTimersByTimeAsync(1000); // the first task's read is given up here
+    routes.set('/items/I2/activity', () => entry('C8'));
+    slow.resolve(entry('C7'));
+    await settle();
+    expect(task.activity).toEqual(entry('C8'));
+    const before = reads();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(reads()).toBe(before);
+  });
 });

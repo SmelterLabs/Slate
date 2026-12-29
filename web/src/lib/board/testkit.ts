@@ -103,6 +103,14 @@ export const urls: string[] = [];
 /** Every request with its method and body, in order. */
 export const requests: { method: string; path: string; body: unknown }[] = [];
 
+/** The answer, or the browser's error if the request is given up first. */
+function unlessAborted(answer: Answer, signal?: AbortSignal | null): Promise<Answer> {
+  return new Promise((resolve, reject) => {
+    signal?.addEventListener('abort', () => reject(signal.reason));
+    Promise.resolve(answer).then(resolve, reject);
+  });
+}
+
 async function fetchStub(url: string, init: RequestInit = {}): Promise<Response> {
   const [path, query] = url.replace(/^\/api\/v1/, '').split('?');
   const method = init.method ?? 'GET';
@@ -111,8 +119,9 @@ async function fetchStub(url: string, init: RequestInit = {}): Promise<Response>
   urls.push(url);
   requests.push({ method, path, body });
   const route = routes.get(`${method} ${path}`) ?? routes.get(path);
-  const answer = await (route?.(body, new URLSearchParams(query)) ?? []);
-  if (answer instanceof Response) return answer; // a body that arrives in pieces
+  const answer = await unlessAborted(route?.(body, new URLSearchParams(query)) ?? [], init.signal);
+  // A body that arrives in pieces: giving the request up cuts it off, as the browser does.
+  if (answer instanceof Response) return new Response(answer.body!.pipeThrough(new TransformStream(), { signal: init.signal ?? undefined }), answer);
   const status = isHeaderAnswer(answer) ? (answer.status ?? 200) : failed(answer) ? answer.status : 200;
   const data = isHeaderAnswer(answer) ? answer.body : failed(answer) ? answer.body : answer;
   const rawHeaders = isHeaderAnswer(answer) ? answer.headers : failed(answer) ? (answer.headers ?? {}) : {};
