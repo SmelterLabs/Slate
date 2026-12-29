@@ -173,7 +173,7 @@ def resolve_account(session: Session, ref: str) -> Account:
         select(Account).where(Account.handle == ref.strip().lower())
     )
     if account is not None:
-        reach = access.participant_ids(session)
+        reach = access.participant_ids(session, [account.id])
         if reach is not None and account.id not in reach:
             account = None
     if account is None:

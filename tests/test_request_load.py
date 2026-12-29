@@ -746,9 +746,9 @@ def test_the_people_in_a_discussion_are_looked_up_once(client, alex, item, monke
     calls = []
     real = comments.access.participant_ids
 
-    def counted(session):
+    def counted(*args):
         calls.append(1)
-        return real(session)
+        return real(*args)
 
     monkeypatch.setattr(comments.access, "participant_ids", counted)
     rows = _ok(client.get(url, headers=alex))

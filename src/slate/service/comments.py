@@ -102,13 +102,12 @@ def mentions_of(session: Session, bodies: Sequence[str | None]) -> list[list[str
     wanted = [
         list(dict.fromkeys(m.lower() for m in MENTION_RE.findall(body or ""))) for body in bodies
     ]
-    if not any(wanted):
+    named = set().union(*wanted)
+    if not named:
         return wanted
-    q = select(Account.handle)
-    visible = access.participant_ids(session)
-    if visible is not None:
-        q = q.where(Account.id.in_(visible))
-    known = set(session.scalars(q))
+    ids = {h: i for h, i in session.execute(select(Account.handle, Account.id)) if h in named}
+    visible = access.participant_ids(session, ids.values())
+    known = {h for h, i in ids.items() if visible is None or i in visible}
     return [[h for h in handles if h in known] for handles in wanted]
 
 

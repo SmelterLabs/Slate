@@ -65,6 +65,37 @@ def test_a_message_hidden_by_an_edit_is_hidden_on_an_open_stream(client, alex, w
         assert gate.project(s, event_payload(edited)) is None
 
 
+def test_a_deleted_agents_comment_leaves_a_guest_no_trace(client, alex, world):  # noqa: F811
+    """Its row is gone, so only its `comment.deleted` event still says whose it was."""
+    url = f"{API}/items/{world['ids']['item_id'][0]}/comments"
+    agents = {"body_md": SECRET, "assignee": "my-agent"}
+    asked = _ok(client.post(url, json=agents, headers=alex))["id"]
+    plain = _ok(client.post(url, json={"body_md": "For all"}, headers=alex))["id"]
+    for comment in (asked, plain):
+        _ok(client.post(f"{API}/comments/{comment}/reactions", json={"emoji": "👍"}, headers=alex))
+        _ok(client.delete(f"{API}/comments/{comment}", headers=alex), 200, 204)
+    with SessionLocal() as s:
+        reader = s.query(Account).filter_by(handle="guest").one()
+        about = {
+            c: [e for e in s.query(Event).order_by(Event.id) if c in (e.subject_id, _named(e))]
+            for c in (asked, plain)
+        }
+        assert all(len(events) >= 3 for events in about.values())
+        with access.reading_as(s, reader):
+            history = {i for (i,) in s.query(Event.id)}
+        for comment, events in about.items():
+            ids = {e.id for e in events}
+            shown = ids if comment == plain else set()
+            assert ids & history == shown
+            assert access.shown_to_guest(s, ids) == shown
+            assert {e.id for e in events if _live(s, reader.id, e)} == shown
+
+
+def _named(ev: Event) -> str | None:
+    said = ev.after_json
+    return said.get("comment_id") if isinstance(said, dict) else None
+
+
 def test_a_deleted_message_is_gone_for_everyone_but_admins(client, alex, world):  # noqa: F811
     channel = f"{API}/channels/section:{world['ids']['section_id'][0]}/messages"
     said = _ok(client.post(channel, json={"body_md": "a password"}, headers=alex))
