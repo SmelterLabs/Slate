@@ -137,7 +137,7 @@ def verify_password(password: str, stored: str | None) -> bool:
     return hmac.compare_digest(actual, expected)
 
 
-def _require_full_power(session: Session, by: accounts.Principal, what: str) -> None:
+def require_full_power(session: Session, by: accounts.Principal, what: str) -> None:
     """Refuse a credential weaker than its account's role. What a person signs in with opens a
     browser session, which carries the role's full power, so a list-limited token, or a write
     token of an admin, would otherwise hand itself what it was issued without."""
@@ -166,7 +166,7 @@ def set_password(
     if account.disabled_at is not None:
         raise Invalid("account is disabled")
     if by is not None:
-        _require_full_power(session, by, "set or change a password")
+        require_full_power(session, by, "set or change a password")
         if by.account.id == account.id:
             if account.password_hash and not verify_password(
                 current_password or "", account.password_hash
@@ -219,7 +219,7 @@ def set_email(
     if account.kind != AccountKind.person:
         raise Invalid("email addresses are only for person accounts")
     if by is not None:
-        _require_full_power(session, by, "change an account email")
+        require_full_power(session, by, "change an account email")
         accounts.require_self_or_admin(by, account_id)
         accounts._require_outranks(by, account, "change the email of")
     cleaned = normalize_email(email)

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // Update now for each way of being signed in: a browser session is one click; a token needs the
-// person's password, because a copied token must not be able to restart the server.
+// person's password when they have one, because a copied token must not be able to restart the server.
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -132,13 +132,12 @@ describe('signed in with a token', () => {
     expect(vi.mocked(post)).toHaveBeenLastCalledWith('/settings/updates/apply', { ref: 'v0.3.0', confirm_password: SECRET });
   });
 
-  it('an admin with no password set is told how to get past it', () => {
+  it('an owner with no password set updates in one click: there is none to ask for', async () => {
     open('slate_x', false);
     expect(field()).toBeNull();
-    expect(update()).toBeUndefined();
-    expect(target.textContent).toContain('this account has none');
-    expect(target.querySelector('a[href="#/settings/account"]')).not.toBeNull();
-    expect(post).not.toHaveBeenCalled();
+    update().click();
+    await vi.waitFor(() => expect(updates.isRunning).toBe(true));
+    expect(vi.mocked(post).mock.calls).toEqual([['/settings/updates/apply', { ref: 'v0.3.0' }]]);
   });
 
   it('asks nothing when there is nothing to start from here', () => {

@@ -12,7 +12,6 @@
   let copiedTimer: ReturnType<typeof setTimeout> | null = null;
   const s = $derived(updates.status);
   const summary = $derived(targetSummary(s));
-  const noPassword = $derived(updates.needsPassword && board.me?.has_password === false);
   let password = $state('');
   let problem = $state<string | null>(null);
   let passwordEl = $state<HTMLInputElement>();
@@ -143,12 +142,7 @@
     {#if s && !updates.isRunning && s.available}
       {#if s.updater_configured}
         <form class="upd-actions" onsubmit={start}>
-          {#if noPassword}
-            <p class="upd-ask">
-              You are signed in with a token, so updating needs your password, and this account has none. Set one in
-              <a href="#/settings/account" onclick={() => updates.closeDialog()}>Settings → Account</a>, then come back here.
-            </p>
-          {:else if updates.needsPassword}
+          {#if updates.needsPassword}
             <label class="upd-ask">
               <span>You are signed in with a token, so confirm this with your password.</span>
               <input
@@ -163,12 +157,10 @@
             </label>
             {#if problem}<p class="upd-problem" role="alert">{problem}</p>{/if}
           {/if}
-          {#if !noPassword}
-            <button class="primary" disabled={updates.checking || (updates.needsPassword && !password)}>
-              <Icon name="download" size={14} />
-              <span>Update now</span>
-            </button>
-          {/if}
+          <button class="primary" disabled={updates.checking || (updates.needsPassword && !password)}>
+            <Icon name="download" size={14} />
+            <span>Update now</span>
+          </button>
           <button type="button" class="secondary" onclick={() => updates.closeDialog()}>Cancel</button>
           {#if s.release_url}
             <a
@@ -288,9 +280,6 @@
     margin: 0;
     font-size: 13px;
     line-height: 1.45;
-  }
-  .upd-actions .upd-ask a {
-    white-space: normal;
   }
   .upd-ask input {
     width: 100%;

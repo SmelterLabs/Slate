@@ -543,8 +543,8 @@ An owner or admin can select the version by the logo or open **Settings → Upda
    Wait for the refresh. Check the current and proposed versions and the **Active work** count.
    It counts task runs, not every conversation. The server will restart.
 4. On a managed installation, confirm with **Update now** or choose **Cancel**. If you signed in with
-   an API token, type your password first; it is sent once and not kept. An account with no password
-   sets one in **Settings → Account**. A normal browser sign-in is not asked. If the update
+   an API token and your account has a password, type it first; it is sent once and not kept. A normal
+   browser sign-in, or an account with no password, is not asked. If the update
    stalls, check **Updater log** and the version before retrying. If you see **Copy** instead,
    send the instructions to your operator. Have them check the [installation type and image tag](README.md#local-server-with-docker)
    before running a command; the Linux service uses a [different procedure](deploy/server/RUNBOOK.md#updates-from-the-board).
