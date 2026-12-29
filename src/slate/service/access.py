@@ -1290,6 +1290,25 @@ def read_criteria(state: ORMExecuteState) -> None:
         state.statement = state.statement.options(*opts)
 
 
+def count_events(session: Session) -> int:
+    """How many events the session's caller can read. The filter opens every row to decide, so for
+    an admin, from whom it keeps only other people's unshared views and templates, everything is
+    counted from an index and only the events about views and templates are opened."""
+    everything = select(func.count()).select_from(Event)
+    bound = caller(session)
+    if bound is None or not bound.is_admin:
+        return session.scalar(everything) or 0
+    c, me = _events.c, bound.account_id
+    # `startswith` cannot use the index on the type; "/" is the character after ".".
+    about = or_(*(and_(c.type >= f"{kind}.", c.type < f"{kind}/") for kind in ("view", "template")))
+    seen = and_(_view_events(c, me), _template_events(c, me))
+    kept = select(func.count()).select_from(_events).where(about, seen.is_not(True))
+    # On the connection: the session would add the filter to these.
+    return session.connection().scalar(
+        select(everything.scalar_subquery() - kept.scalar_subquery())
+    )
+
+
 # --- What a guest never sees ----------------------------------------------------------------
 #
 # A project's guest sees no trace of a workspace agent (service/guests.py). Rows are kept out by
