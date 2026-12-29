@@ -69,6 +69,14 @@ it('a browser session updates in one click, with nothing to type', async () => {
   expect(vi.mocked(post).mock.calls).toEqual([['/settings/updates/apply', { ref: 'v0.3.0' }]]);
 });
 
+it('without the one-click helper it says where to run the command, and shows it', () => {
+  updates.status = { ...status, updater_configured: false };
+  open(COOKIE_SESSION, true);
+  expect(update()).toBeUndefined();
+  expect(target.querySelector('.upd-checklist')!.textContent).toContain('in the folder with Slate’s compose.yaml');
+  expect(target.querySelector('.upd-cmd-box code')!.textContent).toBe('docker compose pull');
+});
+
 it('an update that failed partway says so in the dialog until the next try, which starts afresh', async () => {
   updates.status = { ...status, updater_status: { state: 'failed', stage: 'failed', error: 'The backup did not finish.' } };
   let answer!: (v: unknown) => void;

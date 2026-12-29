@@ -96,7 +96,8 @@
             {#if s.updater_configured}
               Slate backs up the SQLite database, pulls and rebuilds the container, restarts Slate, and reloads this tab.
             {:else}
-              Run the command below on your Slate host to pull the new image and restart the container.
+              On the computer that runs Slate, open a terminal in the folder with Slate’s <code>compose.yaml</code> and run the
+              command below. It downloads the new version and restarts Slate; your data stays.
             {/if}
           </li>
           <li>
