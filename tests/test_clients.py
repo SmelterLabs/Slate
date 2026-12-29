@@ -251,6 +251,19 @@ def _runner(client, h, tmp_path, command=None, **kw):
     )
 
 
+def _finishes(runner):
+    """The body of every finish the runner sends from now on, in order."""
+    sent, call = [], runner.call
+
+    def record(method, path, body=None):
+        if path.endswith("/finish"):
+            sent.append(body)
+        return call(method, path, body)
+
+    runner.call = record
+    return sent
+
+
 def test_runner_once_runs_the_example_and_finishes_done(client, alex, todo, make_account, tmp_path):
     _, h = make_account("agent")
     item = _assign(client, alex, todo, title="Order printer ink")
@@ -279,9 +292,10 @@ def test_runner_a_failing_command_finishes_failed_and_waits_on_nobody(
     item = _assign(client, alex, todo, title="Print labels", who=("agent", "alex"))
     monkeypatch.setenv("RUN_ONE_FAIL", "1")
     runner = _runner(client, h, tmp_path)
+    sent = _finishes(runner)
 
     assert runner.once(item["id"]) == 1
-    saved = json.loads(runner.state_path.read_text())["runs"][item["id"]]["result"]
+    [saved] = sent
     assert saved["outcome"] == "failed"
     assert "could not reach the printer" in saved["note"]
     assert "waiting_on" not in saved
@@ -470,8 +484,9 @@ def test_runner_plain_output_exit_zero_is_not_terminal_evidence(
     item = _assign(client, alex, todo, title="Say hi")
     cmd = f'"{sys.executable}" -c "print(\'hello from the agent\')"'
     runner = _runner(client, h, tmp_path, cmd)
+    sent = _finishes(runner)
     assert runner.once(item["id"]) == 1
-    saved = json.loads(runner.state_path.read_text())["runs"][item["id"]]["result"]
+    [saved] = sent
     assert saved["outcome"] == "failed"
     assert "without an explicit terminal result" in saved["note"]
     assert "waiting_on" not in saved
