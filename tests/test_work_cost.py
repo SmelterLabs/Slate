@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import insert, text
 
 from conftest import API
+from measure import steps
 from slate.ids import new_event_id, new_id
 from slate.models import Event, Item, Source, utcnow
 from slate.service import agents, work
@@ -49,23 +50,6 @@ def _finishes(db, agent, rows, type_="item.work_finished"):
         cx.record("test.seeded")
 
 
-def _steps(db, fn):
-    """`fn()` and how many SQLite steps it took, in tens."""
-    raw = db.connection().connection.driver_connection
-    count = 0
-
-    def tick():
-        nonlocal count
-        count += 1
-        return 0
-
-    raw.set_progress_handler(tick, 10)
-    try:
-        return fn(), count
-    finally:
-        raw.set_progress_handler(None, 0)
-
-
 @pytest.mark.parametrize("index", [None, "events (item_id, type, id)"])
 @pytest.mark.parametrize("read", ["own", "pool", "asks", "plan", "brief"])
 def test_an_agents_history_does_not_slow_its_next_task(
@@ -95,7 +79,7 @@ def test_an_agents_history_does_not_slow_its_next_task(
     }[read]
     ready = {asked["id"], *(c["id"] for c in mine)}
     expected = {"asks": {asked["id"]}, "brief": (None, False)}.get(read, ready)
-    before, few = _steps(db, fn)
+    before, few = steps(db, fn)
 
     # History outlives its card, so 2,000 finishes need no cards of their own.
     _finishes(db, agent, [(new_id(), "done", now) for _ in range(2000)])
@@ -110,7 +94,7 @@ def test_an_agents_history_does_not_slow_its_next_task(
                 ],
             )
             cx.record("test.seeded")
-    after, many = _steps(db, fn)
+    after, many = steps(db, fn)
     assert before == after == expected
     assert many < few * 1.5, f"{few} -> {many}"
 
@@ -120,10 +104,10 @@ def test_history_does_not_slow_taking_a_card(client, alex, todo, make_account, d
     now, actor = utcnow(), Actor(agent["id"], Source.api)
     cards = [_item(client, alex, todo, f"Mine {n}", assignees=["my-agent"]) for n in range(3)]
     work.take(db, actor, cards[0]["id"])  # the first take also fills caches
-    _, few = _steps(db, lambda: work.take(db, actor, cards[1]["id"]))
+    _, few = steps(db, lambda: work.take(db, actor, cards[1]["id"]))
     for type_ in ("item.work_finished", "item.run_requested"):
         _finishes(db, agent, [(new_id(), "done", now) for _ in range(2000)], type_)
-    _, many = _steps(db, lambda: work.take(db, actor, cards[2]["id"]))
+    _, many = steps(db, lambda: work.take(db, actor, cards[2]["id"]))
     assert many < few * 1.5, f"{few} -> {many}"
 
 

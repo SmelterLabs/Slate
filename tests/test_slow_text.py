@@ -4,37 +4,33 @@ lock, so a slow match stalls every request in the process)."""
 
 from __future__ import annotations
 
-import time
-
 import pytest
 
 from conftest import API
+from measure import assert_reads_once
 from slate.service import aiadd, attachments, brief, doc_pages, reports
-
-# Seconds of this process's own CPU, which other work on the machine does not add to; the
-# inputs below took from 4 s to many minutes before.
-FAST = 1.0
-
-
-def _timed(fn, *args):
-    t0 = time.process_time()
-    out = fn(*args)
-    elapsed = time.process_time() - t0
-    assert elapsed < FAST, f"{fn.__name__} took {elapsed:.2f}s"
-    return out
 
 
 def test_a_long_heading_line_is_read_once(client, alex, todo):
-    body = "# " + "a " * 2000 + "\n\ntext\n## " + " " * 4000 + "x" + " " * 4000 + "\n"
-    outline = _timed(doc_pages.outline, body)
-    assert [h["level"] for h in outline] == [1, 2]
-    doc = client.post(
-        f"{API}/docs", json={"title": "Long", "list_id": todo["id"], "body_md": body}, headers=alex
-    )
-    assert doc.status_code == 201, doc.text
-    t0 = time.process_time()
-    assert client.get(f"{API}/docs/{doc.json()['id']}", headers=alex).status_code == 200
-    assert time.process_time() - t0 < FAST
+    def body(n: int) -> str:
+        return "# " + "a " * (n // 2) + "\n\ntext\n## " + " " * n + "x" + " " * n + "\n"
+
+    assert_reads_once(doc_pages.outline, body, 4000)
+    assert [h["level"] for h in doc_pages.outline(body(4000))] == [1, 2]
+
+    def page(n: int) -> str:
+        made = client.post(
+            f"{API}/docs",
+            json={"title": "Long", "list_id": todo["id"], "body_md": body(n)},
+            headers=alex,
+        )
+        assert made.status_code == 201, made.text
+        return f"{API}/docs/{made.json()['id']}"
+
+    def read(url: str) -> None:
+        assert client.get(url, headers=alex).status_code == 200
+
+    assert_reads_once(read, page, 4000)
 
 
 @pytest.mark.parametrize(
@@ -55,8 +51,11 @@ def test_headings_read_as_before(line, level, text):
 
 
 def test_ai_add_repeat_words_are_read_once():
-    _timed(aiadd._extract_rrule, "every " + "thursand" * 40 + "thursx")
-    _timed(aiadd._extract_rrule, "every" + " " * 20000 + "x")
+    read = aiadd._extract_rrule
+    assert_reads_once(
+        read, lambda n: "every " + "thursand" * n + "thursx", 24
+    )  # a careless pattern takes 2 ** n steps
+    assert_reads_once(read, lambda n: "every" + " " * n + "x", 20_000)
     assert aiadd._extract_rrule("water plants every tues and thursday")[0] == (
         "FREQ=WEEKLY;BYDAY=TU,TH"
     )
@@ -64,8 +63,9 @@ def test_ai_add_repeat_words_are_read_once():
 
 
 def test_pasted_media_is_cut_in_one_pass():
-    _timed(attachments.split_pasted, "base64, " + "![" * 32000)
-    _timed(attachments.split_pasted, "[a](data:a/b;base64,A" + " " * 50000 + "!")
+    read = attachments.split_pasted
+    assert_reads_once(read, lambda n: "base64, " + "![" * n, 32_000)
+    assert_reads_once(read, lambda n: "[a](data:a/b;base64,A" + " " * n + "!", 30_000)
     text, files = attachments.split_pasted("see ![shot](data:image/png;base64,QUJD RA==) end")
     assert text == "see 📎 shot.png (attached) end" and files[0].data == b"ABCD"
     text, files = attachments.split_pasted("bare data:text/plain;base64,QUJD\nnext")
@@ -73,22 +73,24 @@ def test_pasted_media_is_cut_in_one_pass():
 
 
 def test_a_long_closing_line_is_read_once():
-    _timed(brief.closing_line, "SLATE: done: a" + " " * 60000 + "b")
-    _timed(brief.closing_line, "SLATE: ask @alex: " + "[" * 30000 + "?")
+    assert_reads_once(brief.closing_line, lambda n: "SLATE: done: a" + " " * n + "b", 30_000)
+    assert_reads_once(brief.closing_line, lambda n: "SLATE: ask @alex: " + "[" * n + "?", 30_000)
     line = brief.closing_line("Work\nSLATE: ask @alex: Which one? [Red | Blue]")
     assert line.questions == [{"question": "Which one?", "options": ["Red", "Blue"]}]
     assert brief.closing_line("SLATE: done: Shipped it.  ").status == "Shipped it."
 
 
 def test_a_long_standing_line_is_cut_before_its_links_are_read():
-    out = _timed(reports.standing_line, "[" * 40000)
+    assert_reads_once(reports.standing_line, lambda n: "[" * n, 40_000)
+    out = reports.standing_line("[" * 40_000)
     assert out is not None and len(out) <= reports.STATUS_MAX
 
 
-def test_a_huge_diff_reports_counts_instead_of_lines():
+def test_a_huge_diff_reports_counts_instead_of_lines(monkeypatch):
     before = "\n".join(f"line {n}" for n in range(doc_pages.MAX_DIFF_LINES + 500))
     after = before.replace("line 7\n", "line seven\n")
-    text, added, removed = _timed(doc_pages.unified, before, after, "v1", "v2")
+    monkeypatch.setattr(doc_pages.difflib, "unified_diff", lambda *_, **__: pytest.fail("compared"))
+    text, added, removed = doc_pages.unified(before, after, "v1", "v2")
     assert (added, removed) == (1, 1)
     assert "Too long to compare" in text
 

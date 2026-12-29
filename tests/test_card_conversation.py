@@ -370,7 +370,7 @@ async def test_a_reply_wakes_the_agent_with_the_comment_id(live):  # noqa: F811
         answer = r.json()
         hint = None
         for _ in range(6):
-            msg = await stream.event(timeout=1)
+            msg = await stream.event()
             if msg.event == "work":
                 hint = msg.data
                 break
@@ -400,7 +400,7 @@ async def test_run_now_by_the_agents_own_account_wakes_its_runner(live):  # noqa
         assert r.status_code == 202, r.text
         hint = None
         for _ in range(6):
-            msg = await stream.event(timeout=1)
+            msg = await stream.event()
             if msg.event == "work":
                 hint = msg.data
                 break

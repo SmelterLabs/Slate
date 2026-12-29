@@ -29,6 +29,7 @@ from cryptography.x509.oid import NameOID
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
+from measure import ARRIVES, STARTS, wait_until
 from slate import db as slate_db
 from slate import mcp_stdio, mcp_tools
 from slate.api import uploads
@@ -76,14 +77,11 @@ def live(tmp_path, monkeypatch) -> Iterator[Live]:
     )
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
-    deadline = time.monotonic() + 20
-    while not server.started:
-        assert time.monotonic() < deadline, "uvicorn did not start"
-        time.sleep(0.01)
+    wait_until(lambda: server.started, "uvicorn")
     port = server.servers[0].sockets[0].getsockname()[1]
     yield Live(f"http://127.0.0.1:{port}", token, session)
     server.should_exit = True
-    thread.join(timeout=10)
+    thread.join(ARRIVES)
     engine.dispose()
 
 
@@ -121,16 +119,16 @@ class Stdio:
 
     def __exit__(self, *_exc) -> None:
         self.process.kill()
-        self.process.wait(10)
+        self.process.wait(ARRIVES)
         for reader in self.readers:
-            reader.join(10)
+            reader.join(ARRIVES)
 
     def send(self, line: str | dict) -> None:
         text = line if isinstance(line, str) else json.dumps(line)
         self.process.stdin.write(text.encode() + b"\n")
         self.process.stdin.flush()
 
-    def read(self, timeout: float = 60) -> dict:
+    def read(self, timeout: float = STARTS) -> dict:
         return json.loads(self.lines.get(timeout=timeout))
 
     def ask(self, method: str, params: dict | None = None, ident: object = 1) -> dict:
@@ -152,9 +150,9 @@ class Stdio:
     def loaded(self) -> set[str]:
         """The top-level packages it had imported when it ended."""
         self.process.stdin.close()
-        self.process.wait(20)
+        self.process.wait(ARRIVES)
         for reader in self.readers:
-            reader.join(10)
+            reader.join(ARRIVES)
         names = (e.rsplit("|", 1)[1].strip() for e in self.errors if e.startswith("import time:"))
         return {name.split(".")[0] for name in names}
 
@@ -309,9 +307,9 @@ def test_a_bad_token_is_named_by_the_call_not_by_the_start(live):
 def test_an_unknown_tool_name_ends_it_with_the_names_to_use(live):
     with Stdio(live.url, live.token, "--tools", "slate_nope") as bridge:
         bridge.send({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {}})
-        assert bridge.process.wait(60) == 1
+        assert bridge.process.wait(STARTS) == 1
         for reader in bridge.readers:
-            reader.join(10)
+            reader.join(ARRIVES)
         assert "slate-mcp: unknown tool 'slate_nope'. Profiles: core" in "".join(bridge.errors)
 
 
@@ -493,14 +491,14 @@ def test_a_client_that_leaves_during_the_hand_over_ends_it_cleanly(between):
     with Stdio(url, "t", code=SLOW_HAND_OVER) as bridge:
         bridge.initialize()
         bridge.send({"jsonrpc": "2.0", "id": 7, "method": "tools/list"})
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + STARTS
         while not any("handing over" in line for line in bridge.errors):
             assert time.monotonic() < deadline, "the full bridge never started"
             time.sleep(0.01)
         bridge.process.stdin.close()
-        assert bridge.process.wait(20) == 0
+        assert bridge.process.wait(ARRIVES) == 0
         for reader in bridge.readers:
-            reader.join(10)
+            reader.join(ARRIVES)
         assert "Traceback" not in "".join(bridge.errors)
         # The MCP SDK may drop a request it was still reading when its input ended.
         answered = [json.loads(line)["id"] for line in bridge.lines.queue]
@@ -626,13 +624,13 @@ def test_requests_overlap_a_cancelled_one_is_not_answered_and_the_end_is_prompt(
                 }
             )
             bridge.process.stdin.close()
-            assert bridge.process.wait(10) == 0
+            assert bridge.process.wait(ARRIVES) == 0
             assert bridge.read(10) == {
                 "jsonrpc": "2.0",
                 "id": "b",
                 "error": {"code": -32000, "message": "Connection closed"},
             }
-            bridge.readers[0].join(10)
+            bridge.readers[0].join(ARRIVES)
             assert bridge.lines.empty()
     finally:
         parked.set()

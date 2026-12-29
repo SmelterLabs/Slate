@@ -26,6 +26,7 @@ The Svelte 5 single-page app under `web/`, served by FastAPI at `/` from `SLATE_
 | `src/lib/history.ts` | One event -> "My Agent moved this to Ready · 2 min ago via MCP". |
 | `src/lib/markdown.ts` | A small, escape-first markdown renderer (headings, lists, code, bold/italic, http(s), mailto and `obsidian:` links). Output is safe for `{@html}`. |
 | `src/lib/rrule.ts` | Recurrence presets <-> one RRULE line (`toRrule`, `fromRrule`, `presetFor`, `nthOf`). |
+| `src/lib/savedset.svelte.ts` | A set saved whole (tags, assignees) and edited faster than it is saved: the next edit starts from the set last sent, and the saves run one at a time |
 | `src/lib/when.ts` | Date and time pickers: `splitWhen`/`joinWhen` (a date and optional time on the board's clock <-> what is stored and sent: an instant, or a bare date), `quickPicks`, `TIME_PRESETS`, `TIME_SLOTS`, `parseTimeInput` and `filterTimeSlots`. |
 | `src/lib/structure.ts` | `reorder()` (move up/down) and `place()` (drag or move a list into a section before another list) for the nav, the statuses editor's `strandedCount`/`draftProblem`/`draftWarning`. |
 | `src/components/` | `TokenScreen`, `Nav`, `ScopePage` (one scope through its view), `ViewTabs`, `Toolbar`, `FilterBuilder` (recursive), `MultiPick`, `Dropdown`, `BoardView` (columns), `ColumnAdd` (+ Add Task), `ListLayout` (grouped table), `TableView`/`TableRow`, `Card`, `CardMenu` (a card's or row's ⋯, also opened by right-click or a still long-press), `MovePicker`, `ItemRow`, `QuickActions` (hover reschedule/priority), `QuickAddBar` (with a list picker in wide scopes), `AlsoShow`, `BulkBar`, `SearchBar`, `NeedsBadge`, `FavoritesBar`, `PullToRefresh`, `ShortcutSheet` (its list is `Shortcuts`), `Avatars`; the task window in `components/task/` (`TaskModal`, `TurnBanner`, `ActivityPanel`, `AskQuestions`, `Composer`, `AutoText`, `StatusPicker`, `PriorityPicker`, `Subtasks`, `Checklists`, `Attachments`, `Icon`; see `docs/task-window.md`); structure and editors: `Menu` (the generic ⋯ the nav, the task window and docs use), `ListSettings`, `DatePicker`, `TimePicker`, `DuePicker`, `TagEditor`, `AssigneePicker`, `RecurrenceEditor`, and structure management in `Nav`. |
@@ -170,7 +171,8 @@ before the check is ignored and the status kind's theme colour shows instead.
 Markdown anyone posts is drawn for everyone who opens it, so `lib/mdcore.ts` renders in time that
 grows with the text: no pattern rescans the line from each opening, a table over 100 columns stays
 text, and at most 10,000 cells per body are added to fill short rows up to their header.
-`lib/slowtext.test.ts` holds the crafted inputs; a new pattern gets one there.
+`lib/slowtext.test.ts` holds the crafted inputs and checks how the time grows with each one
+("Speed checks" in `docs/repository-checks.md`); a new pattern gets one there.
 
 ## A card an agent is working on
 

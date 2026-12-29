@@ -1,7 +1,7 @@
 // Heavy pages load on demand: the board's first load does not carry Docs, Agents, Members,
 // Audit, Health, Archive or Chat. A page whose file can't be fetched says so and can try again.
 import { expect, test } from '@playwright/test';
-import { signIn } from './support';
+import { api, signIn } from './support';
 
 const PAGES = ['AgentsPage', 'DocsPage', 'MembersPage', 'AuditPage', 'HealthPage', 'ArchivePage', 'ChatPage'];
 
@@ -17,11 +17,12 @@ test('the first load names no page chunk; the board works without one', async ({
     refused++;
     return r.abort();
   });
+  await api('PATCH', '/me/prefs', { last_view: null, view_drafts: null }); // open as a board, whatever view was last
   await signIn(page);
   await page.goto('/#/everything');
   await expect(page.locator('.column').first()).toBeVisible();
   // The board starts it when the browser is idle, at most 3 seconds after it is ready.
-  await expect.poll(() => refused, { timeout: 15_000 }).toBeGreaterThan(0);
+  await expect.poll(() => refused).toBeGreaterThan(0);
 
   // Opening it says what went wrong; once the file is there again, Try again opens the page.
   await page.goto('/#/docs');

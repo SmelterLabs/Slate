@@ -7,13 +7,14 @@ import importlib.util
 import json
 import os
 import threading
-import time
 from pathlib import Path
 
 import pytest
 
 from conftest import API
+from measure import ARRIVES, HELD, wait_until
 from slate import cli, outbound
+from slate.api import longpoll
 from slate.models import Event, Source, utcnow
 from slate.service import ai_settings, aiadd, automations, export, recurrences
 from slate.settings import settings
@@ -201,16 +202,16 @@ def test_a_waiting_request_ends_with_its_token(file_database, client, alex, todo
     got = []
     waiting = threading.Thread(
         target=lambda: got.append(
-            client.post(f"{API}/work/next", json={"wait": 20}, headers=theirs)
+            client.post(f"{API}/work/next", json={"wait": HELD}, headers=theirs)
         )
     )
     with client:
         waiting.start()
-        time.sleep(0.7)
+        wait_until(lambda: longpoll.waits._held.total(), "the agent to wait")
         _ok(client.delete(f"{API}/tokens/{tokens[0]['id']}", headers=alex))
         body = {"list_id": todo["id"], "title": "For the agent", "assignees": ["my-agent"]}
         card = _ok(client.post(f"{API}/items", json=body, headers=alex))
-        waiting.join(15)
+        waiting.join(ARRIVES)
     assert got and got[0].status_code == 403, got and got[0].text
     assert _ok(client.get(f"{API}/items/{card['id']}", headers=alex))["agent"] is None
 

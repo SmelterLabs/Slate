@@ -144,9 +144,9 @@ test('a change made through the API appears live on the Everything board', async
   const { agent, tasksId } = seed();
   const [item] = await api<{ id: string }[]>('GET', `/items?list_id=${tasksId}&q=Someday`);
   await api('PATCH', `/items/${item.id}`, { due_at: addDays(today(), 1) }, agent);
-  await expect(column(page, addDays(today(), 1))).toContainText('Someday maybe', { timeout: 2000 });
+  await expect(column(page, addDays(today(), 1))).toContainText('Someday maybe');
   await api('PATCH', `/items/${item.id}`, { due_at: null }, agent);
-  await expect(column(page, 'none')).toContainText('Someday maybe', { timeout: 2000 });
+  await expect(column(page, 'none')).toContainText('Someday maybe');
 });
 
 test('monitor mode hides nav and toolbar, shows a clock, stays live', async ({ page }) => {
@@ -158,7 +158,7 @@ test('monitor mode hides nav and toolbar, shows a clock, stays live', async ({ p
   await expect(page.getByLabel('Quick add')).toHaveCount(0);
   const { agent, todayId } = seed();
   await api('PATCH', `/items/${todayId}`, { title: 'Today errand (kiosk)' }, agent);
-  await expect(card(page, 'Today errand (kiosk)')).toBeVisible({ timeout: 2000 });
+  await expect(card(page, 'Today errand (kiosk)')).toBeVisible();
   await api('PATCH', `/items/${todayId}`, { title: 'Today errand' }, agent);
   await shot(page, 'kiosk');
 });

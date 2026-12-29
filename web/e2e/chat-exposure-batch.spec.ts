@@ -14,9 +14,12 @@ test('messages scrolled into view are read in one call, not one call each', asyn
       if (ids) reads.push(ids);
     }
   });
+  // The page's clock is ours to run: past the exposure dwell and the read batch in one step.
+  await page.clock.install();
   await signIn(page, token);
   await page.goto(`/#/section/${section.id}/chat`);
   await expect(page.getByText('Short note 11', { exact: true })).toBeVisible();
+  await page.clock.runFor(2000);
   await expect.poll(async () => (await api('GET', `/channels/${key}`, undefined, token)).unread).toBeLessThan(12);
   const exposed = reads.flat().length;
   expect(exposed).toBeGreaterThan(1);

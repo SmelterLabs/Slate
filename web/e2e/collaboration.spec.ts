@@ -79,7 +79,7 @@ test('admin invitation UI, guest project, cookie reload, docs, discussion, logou
   await expect(guest.getByRole('button', { name: 'New section' })).toBeHidden();
   const peer = await api('POST', '/accounts', { handle: 'project-peer', display_name: 'Peer Guest', kind: 'person', role: 'guest' });
   await api('PUT', '/shares', { account_id: peer.id, scope_kind: 'section', scope_id: section.id, level: 'edit' });
-  await expect(guest.getByLabel('Project participants')).toContainText('Peer Guest', { timeout: 1000 });
+  await expect(guest.getByLabel('Project participants')).toContainText('Peer Guest');
   await guest.getByText('External whiteboard settings', { exact: true }).click();
   await guest.getByRole('button', { name: 'Edit whiteboard link' }).click();
   await guest.getByLabel('Whiteboard HTTPS URL').fill('https://example.com/customer-board');
@@ -173,7 +173,7 @@ test('revoking a project share removes an open guest doc without manual refresh'
   await guest.goto(`/#/docs/${doc.id}`);
   await expect(guest.getByText('Content disappears after revocation', { exact: true })).toBeVisible();
   await api('PUT', '/shares', { account_id: invitation.account_id, scope_kind: 'section', scope_id: section.id, level: null });
-  await expect(guest.getByText('Content disappears after revocation', { exact: true })).toBeHidden({ timeout: 10000 });
+  await expect(guest.getByText('Content disappears after revocation', { exact: true })).toBeHidden();
   await expect(guest.locator('.nav-section')).toHaveCount(0);
   await guest.close();
 });

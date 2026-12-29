@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 
+from measure import ARRIVES
 from slate.service.bus import EventBus
 
 
@@ -13,7 +14,10 @@ async def test_subscriber_receives_published_events_in_order():
     async with bus.subscribe() as sub:
         bus.publish({"n": 1})
         bus.publish({"n": 2})
-        got = [await asyncio.wait_for(anext(sub), 1), await asyncio.wait_for(anext(sub), 1)]
+        got = [
+            await asyncio.wait_for(anext(sub), ARRIVES),
+            await asyncio.wait_for(anext(sub), ARRIVES),
+        ]
     assert got == [{"n": 1}, {"n": 2}]
 
 
@@ -21,8 +25,8 @@ async def test_every_subscriber_gets_every_event():
     bus = EventBus()
     async with bus.subscribe() as a, bus.subscribe() as b:
         bus.publish({"n": 1})
-        assert await asyncio.wait_for(anext(a), 1) == {"n": 1}
-        assert await asyncio.wait_for(anext(b), 1) == {"n": 1}
+        assert await asyncio.wait_for(anext(a), ARRIVES) == {"n": 1}
+        assert await asyncio.wait_for(anext(b), ARRIVES) == {"n": 1}
 
 
 async def test_publish_from_a_worker_thread_reaches_the_loop():
@@ -32,7 +36,7 @@ async def test_publish_from_a_worker_thread_reaches_the_loop():
         t = threading.Thread(target=bus.publish, args=({"from": "thread"},))
         t.start()
         t.join()
-        assert await asyncio.wait_for(anext(sub), 1) == {"from": "thread"}
+        assert await asyncio.wait_for(anext(sub), ARRIVES) == {"from": "thread"}
 
 
 async def test_closed_subscription_is_removed():
@@ -50,7 +54,7 @@ async def test_full_queue_drops_oldest_and_counts_it(caplog):
             bus.publish({"n": n})
         await asyncio.sleep(0)
         assert sub.dropped == 3
-        got = [await asyncio.wait_for(anext(sub), 1) for _ in range(2)]
+        got = [await asyncio.wait_for(anext(sub), ARRIVES) for _ in range(2)]
     assert got == [{"n": 3}, {"n": 4}]
     assert "dropping oldest" in caplog.text
 
@@ -69,7 +73,7 @@ async def test_unconsumed_subscriber_never_blocks_publish():
         t = threading.Thread(target=publish, daemon=True)
         t.start()
         # Keep the subscriber unconsumed until the publisher has finished.
-        await asyncio.wait_for(published.wait(), 10)
+        await asyncio.wait_for(published.wait(), ARRIVES)
         assert sub.dropped == 2
         assert await anext(sub) == {"n": 2}
 

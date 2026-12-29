@@ -26,7 +26,7 @@ async def test_a_message_and_stop_for_a_running_task_arrive_as_control(live):  #
             """The messages up to and including the first `kind` one for an event `type_`."""
             got = []
             for _ in range(8):
-                got.append(await stream.event(timeout=3))
+                got.append(await stream.event())
                 if got[-1].event == kind and got[-1].data["type"] == type_:
                     return got
             raise AssertionError([(m.event, m.data.get("type")) for m in got])
