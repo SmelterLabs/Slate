@@ -100,9 +100,12 @@ refuses the ops that read one.
   `SLATE_UPLOAD_MAX_CONCURRENT_BYTES` (100 MB) of memory, about half of it for any one account;
   one that finds no room in 20 s is a 503. A body takes room for its whole declared length before
   its first byte is read, so parallel uploads take turns instead of each holding a part and waiting
-  for the rest; what comes without a declared length, or beyond it, is counted as it arrives. Bodies
-  over 1 MB get room in the order they came; 8 MB is kept for smaller ones, so a page save goes
-  through while large files are on their way. A declared `Content-Length` over the cap is a 413
+  for the rest; what comes without a declared length, or beyond it, is counted as it arrives. A body
+  that sends nothing for 5 s gives back the room it has not used, so a client that vanished does not
+  keep the next upload out. When it sends again it takes room for all the rest if there is some, and
+  is otherwise counted as it arrives. An upload its client abandons ends without an error in the
+  log. Bodies over 1 MB get room in the order they came; 8 MB is kept for smaller ones, so a page
+  save goes through while large files are on their way. A declared `Content-Length` over the cap is a 413
   before any byte is read; a chunked body is refused with 413 the moment it passes the cap, so no
   JSON route buffers an unbounded body. The long text fields have their own limits
   (`api/schemas.py`): a task's body and acceptance 200,000 characters, a comment 50,000, a page
