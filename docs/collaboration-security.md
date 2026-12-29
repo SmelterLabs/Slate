@@ -98,8 +98,12 @@ refuses the ops that read one.
   fits a 25 MB file sent as base64 JSON; 8 MB on every other route; 64 KB on the OAuth forms. A
   body that sends nothing for 30 s, or takes over 10 minutes, is a 408. Bodies over 64 KB share
   `SLATE_UPLOAD_MAX_CONCURRENT_BYTES` (100 MB) of memory, about half of it for any one account;
-  one that finds no room in 20 s is a 503. A declared `Content-Length` over it is a 413 before any
-  byte is read; a chunked body is counted as it arrives and refused with 413 at the cap, so no
+  one that finds no room in 20 s is a 503. A body takes room for its whole declared length before
+  its first byte is read, so parallel uploads take turns instead of each holding a part and waiting
+  for the rest; what comes without a declared length, or beyond it, is counted as it arrives. Bodies
+  over 1 MB get room in the order they came; 8 MB is kept for smaller ones, so a page save goes
+  through while large files are on their way. A declared `Content-Length` over the cap is a 413
+  before any byte is read; a chunked body is refused with 413 the moment it passes the cap, so no
   JSON route buffers an unbounded body. The long text fields have their own limits
   (`api/schemas.py`): a task's body and acceptance 200,000 characters, a comment 50,000, a page
   body 1,000,000, a split 100 children, `content_base64` a 25 MB file's length. The service then

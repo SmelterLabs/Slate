@@ -111,6 +111,7 @@ def test_one_accounts_uploads_leave_room_for_everyone_elses(
     client, alex, make_account, monkeypatch
 ):
     monkeypatch.setattr(uploads, "MAX_REQUEST_BYTES", 200_000)
+    monkeypatch.setattr(uploads, "SMALL_ROOM", 0)
     monkeypatch.setattr(settings, "upload_max_concurrent_bytes", 400_000)
     monkeypatch.setattr(uploads, "UPLOAD_WAIT_SECONDS", 0.05)
     _, other = make_account("sam", ("write",), kind="person")
@@ -127,6 +128,238 @@ def test_one_accounts_uploads_leave_room_for_everyone_elses(
     assert _through(path, alex, [_part(150_000)], app=holding)[0] == 200
     assert got["same account"][0] == 503 and got["another"][0] == 200
     assert _through(path, alex, [_part(150_000)])[0] == 200  # given back at the end
+
+
+PIECE = 40_000
+
+
+class _Uploads:
+    """Many request bodies on their way at once, a piece each in turn. `most` is the most bytes
+    the apps behind `BodyLimit` ever held together, bodies of up to 64 KB aside, which are not
+    counted: a body is held until its request ends."""
+
+    def __init__(self) -> None:
+        self.now = self.most = 0
+
+    async def send(
+        self,
+        headers: dict,
+        size: int,
+        *,
+        declared: int | None = None,
+        then: str = "end",
+        gate: asyncio.Event | None = None,
+    ) -> tuple[int, int]:
+        """Upload `size` bytes; the status and how many were read. `then` is what comes after
+        the last piece: "end", "leave" (the client is gone) or "stall". `gate` keeps the
+        request open after its body is in."""
+        held = sent = 0
+        status = []
+
+        async def app(scope, receive, send):
+            nonlocal held
+            while True:
+                message = await receive()
+                size = held + len(message.get("body", b""))
+                if size > uploads.MAX_ANONYMOUS_BYTES:
+                    self.now += size - (held if held > uploads.MAX_ANONYMOUS_BYTES else 0)
+                held = size
+                self.most = max(self.most, self.now)
+                if not message.get("more_body"):
+                    break
+            if gate:
+                await gate.wait()
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+
+        async def receive():
+            nonlocal sent
+            await asyncio.sleep(0)
+            if sent == size and then == "leave":
+                return {"type": "http.disconnect"}
+            if sent == size and then == "stall":
+                await asyncio.sleep(3600)
+            piece = min(PIECE, size - sent)
+            sent += piece
+            return _part(piece, more=sent < size or then != "end")
+
+        async def send(message):
+            if message["type"] == "http.response.start":
+                status.append(message["status"])
+
+        raw = [(k.lower().encode(), v.encode()) for k, v in headers.items()]
+        if declared is not None:
+            raw.append((b"content-length", str(declared).encode()))
+        scope = {"type": "http", "path": f"{API}/items/abc/attachments", "headers": raw}
+        try:
+            await uploads.BodyLimit(app)(scope, receive, send)
+        finally:
+            self.now -= held if held > uploads.MAX_ANONYMOUS_BYTES else 0
+        return status[0], sent
+
+
+@pytest.fixture
+def small_budget(monkeypatch):
+    """Room for 1.6 MB in all and 800 KB an account, and nobody waits for long."""
+    monkeypatch.setattr(uploads, "MAX_REQUEST_BYTES", 800_000)
+    monkeypatch.setattr(settings, "upload_max_concurrent_bytes", 1_600_000)
+    monkeypatch.setattr(uploads, "UPLOAD_WAIT_SECONDS", 1.0)
+    monkeypatch.setattr(uploads, "SMALL_BYTES", 2 * PIECE)
+    monkeypatch.setattr(uploads, "SMALL_ROOM", 4 * PIECE)
+    monkeypatch.setattr(uploads, "budget", uploads._Budget())
+    yield
+    assert not uploads.budget._held  # everything was given back
+
+
+def test_uploads_that_do_not_fit_together_take_turns(client, alex, small_budget):
+    """Three at once, larger together than the account's share: none waits for the others with
+    part of the room in its hands, so all of them are stored."""
+    up = _Uploads()
+
+    async def run():
+        return await asyncio.gather(*(up.send(alex, 600_000, declared=600_000) for _ in range(3)))
+
+    assert asyncio.run(run()) == [(200, 600_000)] * 3
+    assert up.most <= 800_000
+
+
+def test_an_upload_with_no_room_is_refused_before_it_is_read(client, alex, small_budget):
+    up = _Uploads()
+
+    async def run():
+        gate = asyncio.Event()
+        first = asyncio.create_task(up.send(alex, 600_000, declared=600_000, gate=gate))
+        await asyncio.sleep(0.2)
+        assert await up.send(alex, 600_000, declared=600_000) == (503, 0)
+        gate.set()
+        assert await first == (200, 600_000)
+
+    asyncio.run(run())
+
+
+def test_a_request_answered_without_its_body_waits_for_no_room(client, alex, small_budget):
+    """A 403 or a 404 comes at once, however many uploads are on their way."""
+    up = _Uploads()
+
+    async def refuse(scope, receive, send):
+        await send({"type": "http.response.start", "status": 403, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    async def run():
+        gate = asyncio.Event()
+        first = asyncio.create_task(up.send(alex, 800_000, declared=800_000, gate=gate))
+        await asyncio.sleep(0.2)
+        headers = {**alex, "Content-Length": "150000"}
+        path = f"{API}/items/abc/attachments"
+        status, _ = await asyncio.to_thread(_through, path, headers, [], app=refuse)
+        gate.set()
+        await first
+        return status
+
+    assert asyncio.run(run()) == 403
+
+
+def test_whatever_length_a_body_claims_the_memory_limit_holds(
+    client, alex, make_account, small_budget, monkeypatch
+):
+    monkeypatch.setattr(uploads, "IDLE_SECONDS", 0.3)
+    who = [alex, *(make_account(f"p{n}", ("write",), kind="person")[1] for n in range(3))]
+    up = _Uploads()
+
+    async def run():
+        jobs = {}
+        for n, headers in enumerate(who):
+            jobs |= {
+                ("true", n): up.send(headers, 480_000, declared=480_000),
+                ("none", n): up.send(headers, 480_000),
+                ("less", n): up.send(headers, 480_000, declared=280_000),
+                ("tiny", n): up.send(headers, 480_000, declared=10),
+                ("more", n): up.send(headers, 360_000, declared=760_000),
+                ("over", n): up.send(headers, 480_000, declared=800_001),
+                ("past", n): up.send(headers, 1_200_000, declared=280_000),
+                ("left", n): up.send(headers, 360_000, declared=720_000, then="leave"),
+                ("stall", n): up.send(headers, 360_000, declared=720_000, then="stall"),
+            }
+        return dict(zip(jobs, await asyncio.gather(*jobs.values()), strict=True))
+
+    got = asyncio.run(run())
+    assert 800_000 < up.most <= 1_600_000
+    assert {got["over", n] for n in range(4)} == {(413, 0)}
+    assert {got["past", n][0] for n in range(4)} <= {413, 503}
+    assert {got["stall", n][0] for n in range(4)} <= {408, 503}
+    assert 200 in {status for (kind, _), (status, _) in got.items() if kind == "true"}
+
+
+def test_smaller_uploads_do_not_keep_a_large_one_out(client, alex, small_budget):
+    """The account's share stays full: as each file ends, the next one is there already. A
+    large one that came before them gets the room first."""
+    up = _Uploads()
+
+    async def run():
+        def smaller():
+            gate = asyncio.Event()
+            return gate, asyncio.create_task(up.send(alex, 200_000, declared=200_000, gate=gate))
+
+        running = [smaller() for _ in range(4)]
+        await asyncio.sleep(0.2)
+        large = asyncio.create_task(up.send(alex, 760_000, declared=760_000))
+        await asyncio.sleep(0.1)
+        after = []
+        for gate, task in running:
+            after.append(smaller())
+            await asyncio.sleep(0.05)
+            gate.set()
+            await task
+        assert await large == (200, 760_000)
+        for gate, task in after:
+            gate.set()
+            assert await task == (200, 200_000)
+
+    asyncio.run(run())
+
+
+def test_a_small_body_does_not_stand_in_line_behind_a_large_one(client, alex, small_budget):
+    up = _Uploads()
+
+    async def run():
+        gate = asyncio.Event()
+        first = asyncio.create_task(up.send(alex, 440_000, declared=440_000, gate=gate))
+        await asyncio.sleep(0.2)
+        waiting = asyncio.create_task(up.send(alex, 760_000, declared=760_000))
+        await asyncio.sleep(0.1)
+        assert await up.send(alex, 320_000) == (200, 320_000)  # counted a piece at a time
+        assert not waiting.done()
+        gate.set()
+        assert [await first, await waiting] == [(200, 440_000), (200, 760_000)]
+
+    asyncio.run(run())
+
+
+def test_a_small_body_goes_while_large_ones_take_all_they_may(
+    client, alex, make_account, small_budget
+):
+    """A page can be saved while large files are on their way, one's own or everyone's."""
+    sam, kim = (make_account(n, ("write",), kind="person")[1] for n in ("sam", "kim"))
+    up = _Uploads()
+
+    async def run():
+        gate = asyncio.Event()
+        going = []
+        for who, size in (
+            (alex, 800_000),
+            (sam, 640_000),
+            (sam, 120_000),  # within the share, but the rest is for small ones
+            (alex, 70_000),
+            (kim, 70_000),
+        ):
+            going.append(asyncio.create_task(up.send(who, size, declared=size, gate=gate)))
+            await asyncio.sleep(0.1)
+        assert up.now == 1_580_000  # all but that one are in
+        assert await up.send(kim, 70_000, declared=70_000) == (503, 0)  # the limit still holds
+        gate.set()
+        got = [status for status, _ in await asyncio.gather(*going)]
+        assert got == [200, 200, 503, 200, 200]
+
+    asyncio.run(run())
 
 
 # --- connections, waits and threads --------------------------------------------------------------
