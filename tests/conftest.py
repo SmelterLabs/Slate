@@ -30,7 +30,7 @@ from slate import dates, models  # noqa: E402, F401
 from slate import db as slate_db  # noqa: E402
 from slate.app import create_app  # noqa: E402
 from slate.db import Base, SessionLocal, engine, make_engine  # noqa: E402
-from slate.service import doc_files, item_cache, updates  # noqa: E402
+from slate.service import doc_files, fanout, item_cache, updates  # noqa: E402
 from slate.service.bus import bus  # noqa: E402
 
 item_cache.VERIFY = True  # every cached GET /items is checked against a fresh build
@@ -42,6 +42,7 @@ def fresh_schema():
     dates.reset_workspace_defaults()
     Base.metadata.create_all(engine)
     item_cache.cache.clear()
+    fanout.recent.clear()  # the last test's events
     updates.clear_cache()
     bus.stopping = False  # a test that stopped a server does not stop the next one
     yield

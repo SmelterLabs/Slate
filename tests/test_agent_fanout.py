@@ -1,17 +1,19 @@
-"""An event wakes only the agents it may concern (`checkin.may_concern`), and never misses one.
+"""An event wakes only the agents it may concern (`service/fanout.py`), and never misses one.
 
-The agent stream and the long-polls skip an event whose payload does not name the account and
-whose task has no tie to it. The tests here compare that with the full answer of `_judge`, and
-fail when an event type or a column tying an account to a task is added without a decision."""
+The agent stream and the long-polls skip an event that does not name the account and whose task
+has no tie to it. The tests here compare that with the full answer of `_judge`, and fail when an
+event type or a column tying an account to a task is added without a decision."""
 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
+import threading
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import JSON, Boolean, Integer, insert, update
+from sqlalchemy import JSON, Boolean, Integer, func, insert, select, update
 from sqlalchemy import event as sa_event
 
 from conftest import API, raw_write
@@ -22,10 +24,11 @@ from slate.api import checkin as checkin_api
 from slate.api import events as events_api
 from slate.api import longpoll
 from slate.db import Base
-from slate.models import Account, Item, UTCDateTime, utcnow
-from slate.service import access, checkin, work
+from slate.models import Account, Event, Item, Source, UTCDateTime, utcnow
+from slate.service import access, fanout
 from slate.service.bus import bus
-from slate.service.core import apply_change
+from slate.service.core import Actor, apply_change, event_payload
+from slate.service.fanout import Listener, recent
 from test_agent_stream import _agent, _setup
 from test_agent_stream import _item as _live_item
 from test_api_events import _bearer, live  # noqa: F401 (live is a fixture)
@@ -33,8 +36,8 @@ from test_work import _finish, _item, _link, _next
 
 # Always looked at in full: they change who may see or take what, name the account in a way of
 # their own, or are too rare to matter. A new event type goes here or in
-# `checkin.SKIPPABLE_TYPES`; it is safe there only if it concerns nobody but the accounts its
-# payload names and those `checkin.may_concern` finds tied to its task.
+# `fanout.SKIPPABLE_TYPES`; it is safe there only if it concerns nobody but the accounts it
+# names and those `fanout._ties` finds tied to its task.
 FULL_LOOK = {
     "account.created",
     "account.digest",
@@ -172,17 +175,23 @@ def _account_columns():
 
 
 def test_every_event_type_is_decided():
-    decided = checkin.SKIPPABLE_TYPES | FULL_LOOK
-    assert not checkin.SKIPPABLE_TYPES & FULL_LOOK
+    decided = fanout.SKIPPABLE_TYPES | FULL_LOOK
+    assert not fanout.SKIPPABLE_TYPES & FULL_LOOK
     assert decided == set(docgen.EVENT_DOCS), (
-        "decide in tests/test_agent_fanout.py or checkin.SKIPPABLE_TYPES: "
+        "decide in tests/test_agent_fanout.py or fanout.SKIPPABLE_TYPES: "
         f"{sorted(decided ^ set(docgen.EVENT_DOCS))}"
     )
 
 
+def test_an_event_that_may_change_who_reads_what_is_never_skipped():
+    """A stream is cut off, or its reach computed again, when it is shown one of those."""
+    families = {kind.split(".", 1)[0] for kind in fanout.SKIPPABLE_TYPES}
+    assert families <= events_api.CONTENT_FAMILIES
+
+
 def test_every_tie_between_an_account_and_a_task_is_decided():
     found = {f"{table.name}.{column.name}" for table, column in _account_columns()}
-    assert found == set(TIES), f"decide in TIES and checkin._TIED: {sorted(found ^ set(TIES))}"
+    assert found == set(TIES), f"decide in TIES and fanout._ties: {sorted(found ^ set(TIES))}"
 
 
 def _tie(table, column, agent_id: str, ids: dict[str, str]) -> None:
@@ -210,30 +219,43 @@ def _tie(table, column, agent_id: str, ids: dict[str, str]) -> None:
     raw_write(insert(table).values(row))
 
 
-def _payload(kind: str, item_id: str, actor: str, **kw) -> dict:
-    return {
-        "id": "zzzzzzzzzzzz",
-        "type": kind,
-        "item_id": item_id,
-        "subject_id": item_id,
-        "actor_id": actor,
-        "field": None,
-        "before": None,
-        "after": None,
-        **kw,
-    }
+def _record(actor_id: str, *events: dict) -> list[dict]:
+    """Write these events through the service layer; their payloads."""
+    with slate_db.SessionLocal() as s:
+        with apply_change(s, Actor(account_id=actor_id, source=Source.api)) as cx:
+            rows = [cx.record(**e) for e in events]
+        return [event_payload(ev) for ev in rows]
 
 
-def _full(monkeypatch, *args) -> list:
-    """What `_judge` says when nothing is skipped."""
-    with monkeypatch.context() as patched:
-        patched.setattr(checkin, "may_concern", lambda *_a, **_k: True)
-        return [(m.event, m.data) for m in checkin_api._judge(*args)]
+def _heard(account_id: str, pool: bool, payloads: list[dict]) -> set[str]:
+    """The ids of `payloads` (the newest events) the account looks at. A live stream asks by the
+    ties an event was read with, a replay and a page further back than what is kept by those of
+    now: with nothing in between they must agree."""
+    who, ids = Listener(account_id, pool), [p["id"] for p in payloads]
+    recent.catch_up()
+    looks = {i for i in ids if recent.any_for({i}, who)}
+    before = _before(ids[0])
+    assert (recent.quiet(before, who) is None) == bool(looks)
+    assert set(recent.missed(before, who).ids) == looks
+    kept, recent._kept = recent._kept, dataclasses.replace(recent._kept, floor="zzzzzzzzzzzz")
+    try:
+        assert recent.quiet(before, who) is None and recent.missed(before, who) is None
+        assert {p["id"] for p in recent.sift(payloads, who)} == looks
+    finally:
+        recent._kept = kept
+    return looks
 
 
-def test_a_task_concerns_the_accounts_tied_to_it_and_no_others(
-    client, alex, todo, make_account, monkeypatch
-):
+def _before(event_id: str) -> str:
+    with slate_db.SessionLocal() as s:
+        return s.scalar(select(func.max(Event.id)).where(Event.id < event_id)) or "0"
+
+
+def _says(*args) -> list:
+    return [(m.event, m.data) for m in checkin_api._judge(*args)]
+
+
+def test_a_task_concerns_the_accounts_tied_to_it_and_no_others(client, alex, todo, make_account):
     """One agent per column, tied to a task of its own by that column alone, against every
     skippable type: a skipped event is one `_judge` has nothing to say about."""
     me = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
@@ -255,14 +277,22 @@ def test_a_task_concerns_the_accounts_tied_to_it_and_no_others(
         ids |= {"comments": said["id"], "lists": todo["id"], "checklists": checklist["id"]}
         _tie(table, column, agent["id"], ids)
         who = checkin_api._me(agent["id"])
-        for kind in sorted(checkin.SKIPPABLE_TYPES):
-            after = done if kind == "item.status_changed" else None
-            payload = _payload(kind, task["id"], me, after=after)
-            with slate_db.SessionLocal() as s:
-                looks = checkin.may_concern(s, who, payload, pool=False)
-            assert looks == TIES[name], f"{name}: {kind}"
-            if not looks or kind == "item.status_changed":
-                said_ = _full(monkeypatch, gate, who, False, payload, set())
+        payloads = _record(
+            me,
+            *(
+                {
+                    "type": kind,
+                    "item_id": task["id"],
+                    "after": done if kind == "item.status_changed" else None,
+                }
+                for kind in sorted(fanout.SKIPPABLE_TYPES)
+            ),
+        )
+        looked = _heard(agent["id"], False, payloads)
+        assert looked == ({p["id"] for p in payloads} if TIES[name] else set()), name
+        for payload in payloads:
+            if not TIES[name] or payload["type"] == "item.status_changed":
+                said_ = _says(gate, who, False, payload, set())
                 says.setdefault(name, set()).update(event for event, _ in said_)
     # An untied column that made `_judge` speak would be a missed wake-up.
     assert {name for name, events in says.items() if events} == {
@@ -274,25 +304,21 @@ def test_an_unassigned_task_concerns_agents_that_take_from_the_pool(
     client, alex, todo, make_account
 ):
     agent, _ = make_account("my-agent")
-    who = checkin_api._me(agent["id"])
+    me = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
     free = _item(client, alex, todo["id"], "Free")
     taken = _item(client, alex, todo["id"], "Taken", assignees=["alex"])
-    with slate_db.SessionLocal() as s:
-        for task, pool, expected in (
-            (free, True, True),
-            (free, False, False),
-            (taken, True, False),
-        ):
-            payload = _payload("item.updated", task["id"], "someone")
-            assert checkin.may_concern(s, who, payload, pool=pool) is expected
+    for task, pool, expected in ((free, True, True), (free, False, False), (taken, True, False)):
+        payloads = _record(me, {"type": "item.updated", "item_id": task["id"]})
+        assert bool(_heard(agent["id"], pool, payloads)) is expected
 
 
 def test_a_task_held_by_an_agent_a_guest_cannot_see_is_not_skipped(
-    client, alex, todo, make_account, monkeypatch
+    client, alex, todo, make_account
 ):
     """A guest is not shown a workspace agent's assignment, so with `pool` the task looks free to
     it, and to an agent of its own."""
     make_account("my-agent")
+    me = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
     task = _item(client, alex, todo["id"], "Task", assignees=["my-agent"])
     guest = client.post(
         f"{API}/accounts",
@@ -307,43 +333,46 @@ def test_a_task_held_by_an_agent_a_guest_cannot_see_is_not_skipped(
         "UPDATE accounts SET owner_account_id = :owner WHERE id = :id",
         {"owner": guest["id"], "id": own["id"]},
     )
-    payload = _payload("item.updated", task["id"], "someone")
+    payloads = _record(me, {"type": "item.updated", "item_id": task["id"]})
     for account in (guest, own):
         gate, who = access.EventGate(account["id"]), checkin_api._me(account["id"])
         with slate_db.SessionLocal() as s:
             gate.load(s)
-        full = _full(monkeypatch, gate, who, True, payload, set())
-        assert [event for event, _ in full] == ["work"], account["handle"]
-        got = [(m.event, m.data) for m in checkin_api._judge(gate, who, True, payload, set())]
-        assert got == full, account["handle"]
+        said = _says(gate, who, True, payloads[0], set())
+        assert [event for event, _ in said] == ["work"], account["handle"]
+        assert _heard(account["id"], True, payloads), account["handle"]
 
 
 def test_what_is_not_understood_is_looked_at_in_full(client, alex, todo, make_account):
-    agent, _ = make_account("my-agent")
-    who = checkin_api._me(agent["id"])
+    agent, other = make_account("my-agent")[0]["id"], make_account("other-agent")[0]["id"]
+    me = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
     task = _item(client, alex, todo["id"], "Task", assignees=["alex"])
-    with slate_db.SessionLocal() as s:
 
-        def looks(**kw) -> bool:
-            return checkin.may_concern(
-                s, who, {**_payload("item.updated", task["id"], "someone"), **kw}, pool=False
-            )
+    def looks(actor_id=me, **kw) -> bool:
+        event = {"type": "item.updated", "item_id": task["id"], **kw}
+        return bool(_heard(agent, False, _record(actor_id, event)))
 
-        assert not looks()
-        assert looks(type="item.invented") and looks(type=None)
-        assert looks(item_id=None)  # an item event that names no item
-        assert checkin.may_concern(s, who, {"_wake": True}, pool=False)
-        for named in ({"deep": [{"er": agent["id"]}]}, ["my-agent"], agent["id"], {agent["id"]: 1}):
-            assert looks(after=named) and looks(before=named)
-        assert looks(actor_id=agent["id"]) and looks(subject_id=agent["id"])
+    assert not looks()
+    assert looks(type="item.invented")
+    assert looks(item_id=None)  # an item event that names no item
+    for named in ({"deep": [{"er": agent}]}, ["my-agent"], agent, {agent: 1}):
+        assert looks(after=named) and looks(before=named)
+    assert looks(actor_id=agent) and looks(subject_id=agent) and looks(field=agent)
+    assert not looks(actor_id=other)
+    # An account the list has not seen, and an event it does not hold.
+    (payload,) = _record(me, {"type": "item.updated", "item_id": task["id"]})
+    recent.catch_up()
+    assert recent.any_for({payload["id"]}, Listener("nobody", False))
+    assert recent.quiet(_before(payload["id"]), Listener("nobody", False)) is None
+    assert not recent.any_for({payload["id"]}, Listener(agent, False))
+    assert recent.any_for({payload["id"], "zzzzzzzzzzzz"}, Listener(agent, False))
 
 
 class Watch:
-    """Several agents following the log: every new event is judged for each of them, with and
-    without the skip, at the moment it happens."""
+    """Several agents following the log: every new event is judged for each of them at the moment it
+    happens, and one that is skipped must be one there is nothing to say about."""
 
-    def __init__(self, monkeypatch, accounts: list[dict]) -> None:
-        self.monkeypatch = monkeypatch
+    def __init__(self, accounts: list[dict]) -> None:
         self.agents = [(access.EventGate(a["id"], None), a) for a in accounts]
         self.since = events_api._newest_id()
         self.said: set[tuple[str, str, str]] = set()  # (handle, message, why or event type)
@@ -354,23 +383,24 @@ class Watch:
         assert self.since > since
         for gate, account in self.agents:
             who = checkin_api._me(account["id"])
-            for payload in events_api._read_live_batch(since, gate)[0]:
-                for pool in (False, True):
-                    args = (gate, who, pool, payload)
-                    full = _full(self.monkeypatch, *args, set())
-                    got = [(m.event, m.data) for m in checkin_api._judge(*args, set())]
-                    assert got == full, (account["handle"], payload["type"], pool)
-                    with slate_db.SessionLocal() as s:
-                        self.skipped += not checkin.may_concern(s, who, payload, pool=pool)
-                    for message, data in full:
+            payloads = events_api._read_live_batch(since, gate)[0]
+            for pool in (False, True):
+                heard = _heard(account["id"], pool, payloads)
+                batch = events_api._read_live_batch(since, gate, Listener(account["id"], pool))
+                assert {p["id"] for p in batch[0]} == heard
+                assert batch[1:] == (events_api._newest_id(), False, False)
+                for payload in payloads:
+                    said = _says(gate, who, pool, payload, set())
+                    if payload["id"] not in heard:
+                        assert said == [], (account["handle"], payload["type"], pool)
+                        self.skipped += 1
+                    for message, data in said:
                         news = json.loads(data)
                         about = news.get("why") or news["type"]
                         self.said.add((account["handle"], message, about))
 
 
-def test_real_changes_reach_every_agent_they_reached_before(
-    client, alex, todo, make_account, monkeypatch, db
-):
+def test_real_changes_reach_every_agent_they_reached_before(client, alex, todo, make_account, db):
     """Assignment, delegation, waiting on, questions, mentions, watchers, the pool, a dependency
     coming free, dates, Run now, Stop, closing, moving, chat and a member's own agent."""
     first, h1 = make_account("my-agent")
@@ -388,7 +418,7 @@ def test_real_changes_reach_every_agent_they_reached_before(
     ).json()
     done = next(s["name"] for s in todo["statuses"] if s["kind"] == "done")
     opened = next(s["name"] for s in todo["statuses"] if s["kind"] != "done")
-    watch = Watch(monkeypatch, [first, second, own])
+    watch = Watch([first, second, own])
     path = f"/items/{task['id']}"
 
     def do(method: str, url: str, body: dict | None = None, headers=alex) -> dict:
@@ -476,30 +506,198 @@ def test_real_changes_reach_every_agent_they_reached_before(
     assert expected <= watch.said, sorted(expected - watch.said)
 
 
-def test_an_edit_plans_no_work_for_the_agents_it_does_not_concern(
-    client, alex, todo, make_account, monkeypatch
-):
-    """What a connected agent costs for an event that is nothing to it: one small read."""
-    task = _item(client, alex, todo["id"], "Task", assignees=["alex"])
-    agents = [make_account(f"agent-{n}")[0] for n in range(5)]
-    me = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
-    monkeypatch.setattr(work, "is_takeable", lambda *_a, **_k: pytest.fail("planned its work"))
+def _statements(run) -> int:
     ran: list[str] = []
 
     def on_exec(_conn, _cursor, statement, *_):
         ran.append(statement)
 
-    whos = [checkin_api._me(a["id"]) for a in agents]
     sa_event.listen(slate_db.engine, "before_cursor_execute", on_exec)
     try:
-        for who in whos:
-            payload = _payload("item.updated", task["id"], me, field="title", after="New")
-            for pool in (False, True):
-                args = (access.EventGate(None), who, pool, payload, set())
-                assert checkin_api._judge(*args) == []
+        run()
     finally:
         sa_event.remove(slate_db.engine, "before_cursor_execute", on_exec)
-    assert len(ran) == 2 * len(agents)
+    return len(ran)
+
+
+def test_new_events_are_read_once_however_many_there_are_and_whoever_asks(
+    client, alex, todo, make_account
+):
+    task = _item(client, alex, todo["id"], "Task", assignees=["alex"])
+    agents = [make_account(f"agent-{n}")[0]["id"] for n in range(5)]
+    me = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
+    recent.catch_up()
+    reads = []
+    for size in (1, 50):
+        since = events_api._newest_id()
+        _record(me, *[{"type": "item.updated", "item_id": task["id"]}] * size)
+        reads.append(_statements(recent.catch_up))
+        assert not _statements(
+            lambda since=since: [
+                pytest.fail("looked")
+                for a in agents
+                for pool in (False, True)
+                if recent.quiet(since, Listener(a, pool)) is None
+            ]
+        )
+    assert reads[0] == reads[1] <= 4
+    # Catching up asks for one account's ties once, not once per event.
+    assert _statements(lambda: recent.missed("0", Listener(agents[0], True))) == 2
+
+
+# --- what is kept ------------------------------------------------------------------------------
+
+
+def test_a_gap_longer_than_what_is_kept_misses_nothing(
+    client, alex, todo, make_account, monkeypatch
+):
+    monkeypatch.setattr(fanout, "KEEP", 10)
+    monkeypatch.setattr(events_api, "REPLAY_PAGE", 7)
+    agent = make_account("my-agent")[0]["id"]
+    me = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
+    task = _item(client, alex, todo["id"], "Task", assignees=["alex"])
+    who = Listener(agent, False)
+    recent.catch_up()
+    start = events_api._newest_id()
+
+    def edits(n: int, *mine: int) -> list[str]:
+        """`n` edits in one change; those numbered in `mine` name the agent. Their ids."""
+        kinds = [{"after": agent if k in mine else k} for k in range(n)]
+        events = [{"type": "item.updated", "item_id": task["id"], **e} for e in kinds]
+        return [p["id"] for p in _record(me, *events)]
+
+    def replay(since: str) -> list[str]:
+        """What a stream reads from there on: catching up and live, which must agree."""
+        gate = access.EventGate(agent)
+
+        async def caught_up() -> list:
+            return [p async for p in events_api._replay_heard(since, gate, who)]
+
+        got = asyncio.run(caught_up())
+        assert got[-1] == events_api._newest_id()
+        out, more = [], True
+        while more:
+            batch, since, more, _ = events_api._read_live_batch(since, gate, who)
+            out += [p["id"] for p in batch]
+        assert since == got[-1] and out == [p["id"] for p in got if isinstance(p, dict)]
+        return out
+
+    first = edits(8, 2)  # joins up with what is kept, and pushes the oldest out
+    recent.catch_up()
+    assert len(recent._kept.notes) == 10 and recent.quiet(start, who) is None
+    assert recent.quiet(first[2], who) == first[-1]
+    assert replay("0") == [i for i in replay("0") if i <= start] + [first[2]]
+    second = edits(40, 1, 25, 39)  # more at once than is kept: nothing joins up any more
+    recent.catch_up()
+    assert len(recent._kept.notes) <= 10 and recent._kept.floor >= second[29]
+    for since in (first[2], first[-1], second[0]):  # a live stream that far behind looks itself
+        assert recent.quiet(since, who) is None
+    assert replay(first[-1]) == [second[1], second[25], second[39]]
+    assert replay(second[1]) == [second[25], second[39]]
+    assert replay(second[-2]) == [second[39]]
+    # A restart: the same answers from an empty list.
+    recent.clear()
+    assert replay(first[-1]) == [second[1], second[25], second[39]]
+
+
+def test_what_is_kept_is_bounded_by_its_text_too(client, alex, todo, make_account, monkeypatch):
+    agent = make_account("my-agent")[0]["id"]
+    me = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
+    task = _item(client, alex, todo["id"], "Task", assignees=["alex"])
+    recent.catch_up()
+    monkeypatch.setattr(fanout, "PAGE_CHARS", 5_000)
+    for size in (1_000, 1_000, 1_000, 1_000, 1_000, 1_000, 9_000):
+        (p,) = _record(me, {"type": "item.updated", "item_id": task["id"], "after": "x" * size})
+        recent.catch_up()
+        kept = recent._kept
+        assert kept.chars == sum(len(n.text) for n in kept.notes) <= 5_000
+        assert kept.newest == p["id"]
+        heard = recent.missed(_before(p["id"]), Listener(agent, False))
+        assert heard == (fanout.Heard([], p["id"]) if size < 5_000 else None)
+    assert not kept.notes and kept.floor == p["id"]
+
+
+def test_an_event_left_out_at_a_gap_does_not_count_as_kept_text(client, alex, todo, monkeypatch):
+    """A start with a longer log than is kept: the oldest event read is only where the list begins.
+    Counted, one larger than the limit would keep the list empty from then on."""
+    me = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
+    task = _item(client, alex, todo["id"], "Task", assignees=["alex"])
+    for reads in (fanout, slate_db):  # what is kept, and what one page holds
+        monkeypatch.setattr(reads, "PAGE_CHARS", 5_000)
+
+    def edit(size: int) -> str:
+        event = {"type": "item.updated", "item_id": task["id"], "after": "x" * size}
+        (payload,) = _record(me, event)
+        recent.catch_up()
+        kept = recent._kept
+        assert kept.chars == sum(len(n.text) for n in kept.notes)
+        return payload["id"]
+
+    recent.clear()
+    large = edit(9_000)  # alone fills a page, with older events left behind it
+    assert not recent._kept.notes and recent._kept.floor == large
+    assert [edit(100), edit(100)] == [n.id for n in recent._kept.notes]
+
+
+def test_a_change_that_was_rolled_back_is_never_kept(file_database, client, alex, todo):
+    me = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
+    task = _item(client, alex, todo["id"], "Task", assignees=["alex"])
+    recent.catch_up()
+    before = recent._kept
+    with (
+        pytest.raises(ZeroDivisionError),
+        slate_db.SessionLocal() as s,
+        apply_change(s, Actor(account_id=me, source=Source.api)) as cx,
+    ):
+        cx.record("item.updated", item_id=task["id"], after="undone")
+        s.flush()
+        recent.catch_up()  # while it is being written
+        assert recent._kept is before
+        raise ZeroDivisionError
+    recent.catch_up()
+    assert recent._kept is before
+    (kept,) = _record(me, {"type": "item.updated", "item_id": task["id"]})
+    recent.catch_up()
+    assert [n.id for n in recent._kept.after(before.newest)] == [kept["id"]]
+
+
+def test_a_tie_made_since_the_event_counts_when_catching_up(client, alex, todo, make_account):
+    agent, _ = make_account("my-agent")
+    me = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
+    task = _item(client, alex, todo["id"], "Task", assignees=["alex"])
+    since = events_api._newest_id()
+    (edit,) = _record(me, {"type": "item.updated", "item_id": task["id"]})
+    recent.catch_up()
+    who = Listener(agent["id"], False)
+    assert recent.missed(since, who).ids == []
+    client.patch(f"{API}/items/{task['id']}", json={"assignees": ["my-agent"]}, headers=alex)
+    assert recent.missed(since, who).ids[0] == edit["id"]
+
+
+async def test_waiters_share_one_read_and_one_that_leaves_ends_it_for_nobody(
+    live,  # noqa: F811
+    monkeypatch,
+):
+    reads, hold = [], threading.Event()
+    real = recent.catch_up
+
+    def slow() -> None:
+        reads.append(1)
+        assert hold.wait(ARRIVES)
+        real()
+
+    monkeypatch.setattr(recent, "catch_up", slow)
+    (event_id,) = live.ping()
+    waiting = [asyncio.create_task(recent.reach(event_id)) for _ in range(20)]
+    await until(lambda: reads, "the read to start")
+    waiting[0].cancel()
+    await asyncio.sleep(0)
+    hold.set()
+    assert await asyncio.wait_for(asyncio.gather(*waiting[1:]), ARRIVES) == [True] * 19
+    assert len(reads) == 1
+    # An event the log does not hold: it says so after a look, instead of waiting for it.
+    assert await asyncio.wait_for(recent.reach("zzzzzzzzzzzz"), ARRIVES) is False
+    assert len(reads) == 3
 
 
 # --- the long-polls ---------------------------------------------------------------------------
@@ -605,11 +803,10 @@ async def test_steady_traffic_does_not_put_off_the_look(live, monkeypatch):  # n
         task = await _live_item(client, live.admin_token, todo["id"], "A", assignees=["alex"])
         async with Poll(live, agent) as poll:
             poll.answer = "looked"
-            quiet = _payload("item.updated", task["id"], "someone")
             start = asyncio.get_running_loop().time()
             async with asyncio.timeout(ARRIVES):
                 while not poll.task.done():
-                    bus.publish(quiet)
+                    live.ping(item_id=task["id"], type_="item.updated")
                     await asyncio.sleep(0.02)
             assert poll.task.result() == "looked" and poll.looks == 2
             assert asyncio.get_running_loop().time() - start >= 0.5  # owed, not brought by one
