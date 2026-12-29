@@ -120,7 +120,7 @@ for workspace agents, `doc.mentioned` mentioning only workspace agents, `item.re
 workspace agent (with historical reconciled rows lacking `after.agent_id` resolved through
 `after.through` on `item.work_started` and failing closed when ambiguous); `items.views` drops its
 agent badge, session links, waits and `created_by` (guest views are never cached:
-`item_cache._restricted`), and `doc_pages._visible_editors` resolves `updated_by` to the last
+`item_cache.render`), and `doc_pages._visible_editors` resolves `updated_by` to the last
 visible editor so workspace-agent saves do not surface as `edited by Someone`.
 
 What a visible row says about a workspace agent is blanked in one place, `access.scrub`: its id

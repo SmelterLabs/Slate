@@ -225,3 +225,21 @@ it('archive alertdialog traps Tab, dismisses on Escape without leaking, and retu
     rects.mockRestore();
   }
 });
+
+it('opening a page kept under More shows it there, though More was left closed', async () => {
+  const [{ default: Nav }, { flushSync, mount, unmount }] = await Promise.all([import('./Nav.svelte'), import('svelte')]);
+  const me = board.me;
+  localStorage.setItem(`slate.nav.more.${ME.account.id}`, 'false');
+  board.me = null; // the page opens before the account has loaded
+  const nav = mount(Nav, { target, props: { page: 'archive' } });
+  mounted.push(() => unmount(nav));
+  flushSync();
+  const more = () => target.querySelector<HTMLElement>('#nav-more')!;
+  expect(more().hidden).toBe(false);
+  board.me = me;
+  flushSync();
+  expect(more().hidden).toBe(false);
+  target.querySelector<HTMLButtonElement>('[aria-controls="nav-more"]')!.click();
+  flushSync();
+  expect(more().hidden).toBe(true); // a person can still close it
+});

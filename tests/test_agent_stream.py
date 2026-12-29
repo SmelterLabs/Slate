@@ -7,10 +7,19 @@ from __future__ import annotations
 import asyncio
 import time
 from contextlib import AsyncExitStack
+from datetime import timedelta
 
 import httpx
+import pytest
+from sqlalchemy import event as sa_event
 
-from measure import ARRIVES, quickest
+from measure import ARRIVES, HELD, quickest, until
+from slate import db as slate_db
+from slate.api import events as events_api
+from slate.models import utcnow
+from slate.service import fanout
+from slate.service.bus import bus
+from slate.service.core import apply_change
 from test_api_events import _bearer, _open, live  # noqa: F401 (live is a fixture)
 
 API = "/api/v1"
@@ -136,8 +145,6 @@ async def test_a_long_replay_that_concerns_nobody_keeps_the_stream_alive(
 ):
     """An agent back after weeks replays thousands of events that say nothing to it. Silence that
     long reads as a dead connection, and the client would start the same replay over for ever."""
-    from slate.api import events as events_api
-
     async with live.client() as client:
         todo = await _setup(client, live.admin_token)
         _, tok = await _agent(client, live.admin_token, "agent")
@@ -287,3 +294,249 @@ async def test_a_chat_mention_reaches_the_runner_as_a_work_hint(live):  # noqa: 
         assert hint.data["queued"] is False and hint.data["message_id"] == r.json()["id"]
         r = await client.post(f"{API}/work/next", json={"channel": key}, headers=_bearer(tok))
         assert r.json()["chat"]["message_id"] == hint.data["message_id"]
+
+
+async def _statements_for(live, act) -> int:  # noqa: F811
+    """How many statements the server and its streams send for `act()`, until all is quiet."""
+    ran: list[str] = []
+
+    def on_exec(_conn, _cursor, statement, *_):
+        ran.append(statement)
+
+    engine = live.Session.kw["bind"]
+    sa_event.listen(engine, "before_cursor_execute", on_exec)
+    try:
+        await act()
+        seen = -1
+        while seen != len(ran):
+            seen = len(ran)
+            await asyncio.sleep(0.3)
+    finally:
+        sa_event.remove(engine, "before_cursor_execute", on_exec)
+    return len(ran)
+
+
+async def test_an_edit_costs_the_same_however_many_agents_are_connected(live):  # noqa: F811
+    """Each new event is read once for all of them: an agent it does not concern reads nothing."""
+    admin = _bearer(live.admin_token)
+    async with live.client() as client, AsyncExitStack() as stack:
+        todo = await _setup(client, live.admin_token)
+        task = await _item(client, live.admin_token, todo["id"], "A", assignees=["alex"])
+
+        async def edit() -> None:
+            r = await client.patch(
+                f"{API}/items/{task['id']}", json={"title": f"A{time.monotonic()}"}, headers=admin
+            )
+            assert r.status_code == 200, r.text
+
+        counts, streams = [], []
+        for size in (1, 6):
+            for n in range(size):
+                _, tok = await _agent(client, live.admin_token, f"agent-{size}-{n}")
+                stream = await _open(client, stack, f"{API}/checkin/stream", headers=_bearer(tok))
+                await stream.ready(ARRIVES)
+                streams.append(stream)  # one that is let go of closes
+            await _statements_for(live, edit)  # the first event after a start reads more
+            counts.append(await _statements_for(live, edit))
+        assert counts[0] == counts[1], counts
+
+
+# --- a stream that passes events over -------------------------------------------------------------
+
+
+@pytest.fixture
+def no_heartbeat(monkeypatch):
+    """Whatever ends or wakes a stream here is an event, not the look every 15 s."""
+    monkeypatch.setattr(events_api, "PING_SECONDS", HELD)
+
+
+async def _passed(live, item_id: str) -> None:  # noqa: F811
+    """An edit that is nothing to whoever is connected, seen and passed over by them."""
+    (event_id,) = live.ping(item_id=item_id, type_="item.updated")
+    await until(lambda: fanout.recent._kept.newest >= event_id, "the shared read")
+    await asyncio.sleep(0.1)
+
+
+async def _ended(stream) -> list:
+    """What still arrives before the server closes the stream."""
+    got = []
+    async with asyncio.timeout(ARRIVES):
+        while True:
+            try:
+                got.append(await anext(stream._it))
+            except StopAsyncIteration:
+                return got
+
+
+async def test_a_task_moved_unheard_is_looked_for_where_it_is_now(live, no_heartbeat):  # noqa: F811
+    """A move that is nothing to an agent is passed over, but it decides whether the agent may
+    read what happens to the task next."""
+    admin = _bearer(live.admin_token)
+    async with live.client() as client, AsyncExitStack() as stack:
+        seen = await _setup(client, live.admin_token)
+        body = {"section_id": seen["section_id"], "name": "Secret"}
+        hidden = (await client.post(f"{API}/lists", json=body, headers=admin)).json()
+        _, tok = await _agent(client, live.admin_token, "agent", list_ids=[seen["id"]])
+        comes = await _item(client, live.admin_token, hidden["id"], "Comes", assignees=["alex"])
+        goes = await _item(client, live.admin_token, seen["id"], "Goes", assignees=["alex"])
+        stream = await _open(client, stack, f"{API}/checkin/stream", headers=_bearer(tok))
+        await stream.ready(ARRIVES)
+
+        async def ask(task: dict, text: str) -> None:
+            body = {"body_md": f"@agent {text}"}
+            r = await client.post(f"{API}/items/{task['id']}/comments", json=body, headers=admin)
+            assert r.status_code == 201, r.text
+
+        await ask(comes, "one")  # each place is looked up and remembered
+        await ask(goes, "two")
+        assert (await stream.event(ARRIVES)).data["item_id"] == goes["id"]
+        for task, to in ((comes, seen), (goes, hidden)):
+            body = {"ids": [task["id"]], "changes": {"list_id": to["id"]}}
+            r = await client.post(f"{API}/items/bulk", json=body, headers=admin)
+            assert r.status_code == 200, r.text
+        await _passed(live, comes["id"])
+        await ask(goes, "three")
+        await ask(comes, "four")
+        msg = await stream.event(ARRIVES)
+        assert (msg.data["item_id"], msg.data["why"]) == (comes["id"], "mentioned")
+
+
+@pytest.mark.parametrize("how", ["revoked", "expired", "disabled", "narrowed"])
+async def test_a_stream_that_passes_events_over_is_cut_off_at_the_next_one(
+    live,  # noqa: F811
+    no_heartbeat,
+    how,
+):
+    admin = _bearer(live.admin_token)
+    async with live.client() as client, AsyncExitStack() as stack:
+        todo = await _setup(client, live.admin_token)
+        body = {"section_id": todo["section_id"], "name": "Other"}
+        other = (await client.post(f"{API}/lists", json=body, headers=admin)).json()
+        task = await _item(client, live.admin_token, todo["id"], "A", assignees=["alex"])
+        body = {"handle": "agent", "display_name": "Agent", "kind": "agent"}
+        account = (await client.post(f"{API}/accounts", json=body, headers=admin)).json()
+        account_url = f"{API}/accounts/{account['id']}"
+        scope = {"list_ids": [todo["id"], other["id"]]}
+        r = await client.patch(account_url, json={"scope": scope}, headers=admin)
+        assert r.status_code == 200, r.text
+        lasts = 2 if how == "expired" else 600
+        ends = (utcnow() + timedelta(seconds=lasts)).isoformat()
+        body = {"scopes": ["write"], "expires_at": ends}
+        r = await client.post(f"{account_url}/tokens", json=body, headers=admin)
+        assert r.status_code == 201, r.text
+        token = r.json()
+        stream = await _open(
+            client, stack, f"{API}/checkin/stream", headers=_bearer(token["token"])
+        )
+        await stream.ready(ARRIVES)
+        await _passed(live, task["id"])
+        assert bus.subscriber_count == 1
+        if how == "revoked":
+            r = await client.delete(f"{API}/tokens/{token['id']}", headers=admin)
+        elif how == "expired":
+            await asyncio.sleep(lasts)
+            await _passed(live, task["id"])
+        else:
+            scope = {"list_ids": [todo["id"]]}
+            body = {"disabled": True} if how == "disabled" else {"scope": scope}
+            r = await client.patch(account_url, json=body, headers=admin)
+        assert r.is_success, r.text
+        assert [m for m in await _ended(stream) if m.data] == []
+
+
+async def test_steady_traffic_for_others_does_not_put_off_the_heartbeat(live, monkeypatch):  # noqa: F811
+    """It keeps the connection alive, moves the client's cursor on and rechecks the token."""
+    monkeypatch.setattr(events_api, "PING_SECONDS", 0.5)
+    async with live.client() as client, AsyncExitStack() as stack:
+        todo = await _setup(client, live.admin_token)
+        task = await _item(client, live.admin_token, todo["id"], "A", assignees=["alex"])
+        _, tok = await _agent(client, live.admin_token, "agent")
+        url = f"{API}/checkin/stream?controls=true"
+        stream = await _open(client, stack, url, headers=_bearer(tok))
+        await stream.ready(ARRIVES)
+        sent: list[str] = []
+
+        async def others() -> None:
+            while True:
+                sent.extend(await asyncio.to_thread(live.ping, 1, task["id"], "item.updated"))
+                await asyncio.sleep(0.02)
+
+        traffic = asyncio.create_task(others())
+        try:
+            cursors = []
+            for _ in range(4):
+                msg = await stream.next(ARRIVES)
+                assert msg.event == "heartbeat"
+                cursors.append(msg.data["cursor"])
+            assert cursors == sorted(set(cursors)) and set(cursors[1:]) <= set(sent)
+        finally:
+            traffic.cancel()
+
+
+@pytest.mark.parametrize("cause", ["lost publish", "another process", "far behind"])
+async def test_what_the_bus_did_not_bring_is_still_heard(
+    live,  # noqa: F811
+    no_heartbeat,
+    monkeypatch,
+    cause,
+):
+    async with live.client() as client, AsyncExitStack() as stack:
+        todo = await _setup(client, live.admin_token)
+        agent, tok = await _agent(client, live.admin_token, "agent")
+        task = await _item(client, live.admin_token, todo["id"], "A", assignees=["alex"])
+        if cause == "far behind":
+            monkeypatch.setattr(bus, "_max_queue", 2)
+            monkeypatch.setattr(fanout, "KEEP", 5)
+        stream = await _open(client, stack, f"{API}/checkin/stream", headers=_bearer(tok))
+        await stream.ready(ARRIVES)
+        await _passed(live, task["id"])
+
+        real = bus.publish
+
+        def broken(message) -> None:
+            if message["type"] == "item.commented":
+                raise RuntimeError("no payload")
+            real(message)
+
+        with live.Session() as s, monkeypatch.context() as patched:
+            if cause == "lost publish":  # `apply_change` wakes everyone instead
+                patched.setattr(bus, "publish", broken)
+            elif cause == "another process":
+                patched.setattr(bus, "publish", lambda _message: None)
+            with apply_change(s, live.actor) as cx:
+                cx.record("item.updated", item_id=task["id"], after={})
+                said = cx.record(
+                    "item.commented", item_id=task["id"], after={"reply_to": [agent["id"]]}
+                )
+                for _ in range(30 if cause == "far behind" else 0):
+                    cx.record("item.updated", item_id=task["id"], after={})
+        if cause == "another process":
+            await _passed(live, task["id"])  # the next event of its own brings it
+        msg = await stream.event(ARRIVES)
+        assert (msg.id, msg.data["why"]) == (said.id, "reply")
+
+
+@pytest.mark.parametrize("path", ["events", "checkin"])
+async def test_a_token_taken_away_during_the_replay_ends_it_without_ready(
+    live,  # noqa: F811
+    monkeypatch,
+    path,
+):
+    """`ready` says "caught up", and a client keeps its cursor: it would never ask again for what
+    it was not sent."""
+    reader = live.token("reader")
+    monkeypatch.setattr(events_api, "REPLAY_PAGE", 5)
+    live.ping(20)
+    real, pages = events_api._read_page, []
+
+    def read_page(since, filters, gate=None):
+        pages.append(since)
+        if len(pages) == 2:
+            with slate_db.SessionLocal.kw["bind"].begin() as conn:
+                conn.exec_driver_sql("UPDATE tokens SET revoked_at = '2020-01-01T00:00:00Z'")
+        return real(since, filters, gate)
+
+    monkeypatch.setattr(events_api, "_read_page", read_page)
+    async with live.client() as client, asyncio.timeout(ARRIVES):
+        r = await client.get(f"{API}/{path}/stream?since=0", headers=_bearer(reader))
+        assert len(pages) == 2 and ": ready" not in r.text
