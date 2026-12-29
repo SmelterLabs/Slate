@@ -11,13 +11,15 @@ import pytest
 from conftest import API
 from slate.service import aiadd, attachments, brief, doc_pages, reports
 
-FAST = 1.0  # seconds; the inputs below took from 4 s to many minutes before
+# Seconds of this process's own CPU, which other work on the machine does not add to; the
+# inputs below took from 4 s to many minutes before.
+FAST = 1.0
 
 
 def _timed(fn, *args):
-    t0 = time.perf_counter()
+    t0 = time.process_time()
     out = fn(*args)
-    elapsed = time.perf_counter() - t0
+    elapsed = time.process_time() - t0
     assert elapsed < FAST, f"{fn.__name__} took {elapsed:.2f}s"
     return out
 
@@ -30,9 +32,9 @@ def test_a_long_heading_line_is_read_once(client, alex, todo):
         f"{API}/docs", json={"title": "Long", "list_id": todo["id"], "body_md": body}, headers=alex
     )
     assert doc.status_code == 201, doc.text
-    t0 = time.perf_counter()
+    t0 = time.process_time()
     assert client.get(f"{API}/docs/{doc.json()['id']}", headers=alex).status_code == 200
-    assert time.perf_counter() - t0 < FAST
+    assert time.process_time() - t0 < FAST
 
 
 @pytest.mark.parametrize(
