@@ -9,6 +9,38 @@
 // the checkbox, a pill) keeps the row from opening. A native listener on the row would run first.
 import { board } from './store.svelte';
 
+// j/k scroll the page, which slides cards under a resting mouse: the browser sends them
+// mouse-enter and mouse-leave although nobody pointed at anything. From a j/k step until the mouse
+// itself moves, those only note the card that is now under it (`under`).
+let stepped = false;
+let under: string | null = null;
+
+/** j/k moved to this card. */
+export function stepTo(id: string | null) {
+  stepped = true;
+  board.focusId = id;
+}
+
+/** The mouse itself moved (a window `pointermove`, which comes before the card's mouse-enter):
+ * it takes over, on the card that slid under it if one did. */
+export function pointerMoved() {
+  if (under) board.focusId = under;
+  stepped = false;
+  under = null;
+}
+
+/** The mouse is over this card. */
+export function hoverRow(id: string) {
+  if (stepped) under = id;
+  else board.focusId = id;
+}
+
+/** The mouse left this card; the card j/k highlighted stays the one the shortcuts act on. */
+export function leaveRow(id: string, row: Element | null | undefined) {
+  if (under === id) under = null;
+  if (!stepped && board.focusId === id && !row?.classList.contains('kb-focus')) board.focusId = null;
+}
+
 export interface RowHooks {
   /** First hover, focus or right-click: mount what the row only needs once someone is there. */
   arm: () => void;
@@ -37,12 +69,11 @@ export function rowHandlers(id: string, hooks: RowHooks) {
       arm();
       hooks.menu();
     },
-    onmouseenter: arm,
-    onmouseleave: (e?: MouseEvent) => {
-      if (board.focusId === id && !(e?.currentTarget as HTMLElement | null)?.classList?.contains('kb-focus')) {
-        board.focusId = null;
-      }
+    onmouseenter: () => {
+      hoverRow(id);
+      hooks.arm();
     },
+    onmouseleave: (e: MouseEvent) => leaveRow(id, e.currentTarget as HTMLElement | null),
     onfocusin: arm,
   };
 }
