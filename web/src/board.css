@@ -173,6 +173,10 @@
 .kanban.cu-board.compact .column:not(.collapsed) {
   flex-basis: 216px;
 }
+/* The place held for cards not built yet (lib/near.svelte.ts) keeps its height. */
+.cu-board .cards > [data-rest] {
+  flex: none;
+}
 
 /* A folded column: a thin strip with its name running down it. */
 .cu-board .column.collapsed {

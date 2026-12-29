@@ -77,7 +77,6 @@ They cost CPU, most of it from compiling statements again: about 4% more for cal
 
 ## What is left
 
-- **Regrouping by list** paints 50 columns of 25 cards (1.8 s under load). Painting fewer cards per column when there are many columns would help; the engine itself takes 5–15 ms at 20,000 tasks (`web/src/lib/views.perf.test.ts`).
 - **An agent's first check-in** (no cursor) scans back up to 5,000 events; under load that is about 0.9 s. It happens once per agent start.
 
 ## The regression check
