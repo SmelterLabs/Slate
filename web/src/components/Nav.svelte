@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { download, exportPath } from '../lib/archive';
   import { withStorage } from '../lib/storage';
   import { board } from '../lib/store.svelte';
@@ -45,7 +46,8 @@
     // it, keep what is showing: a click on More in that moment must not be undone.
     const key = moreKey;
     const stored = withStorage((storage) => storage.getItem(key), null);
-    if (stored !== null) moreOpen = stored === 'true';
+    // A page kept under More stays in sight, whatever was stored.
+    if (stored !== null) moreOpen = stored === 'true' || untrack(() => secondary);
   });
   // Settings and its categories (Members, Health, Audit log) are reached from the gear, not More.
   const settingsPage = $derived(page === 'settings' || page === 'members' || page === 'audit' || page === 'health');
