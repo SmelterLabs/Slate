@@ -198,7 +198,7 @@ name go. The tooltip always has all of it. Tests: `pickup.test.ts`, `Card.test.t
 `Card.svelte` shows one dot in the bottom-right corner (`.card-dot`, `board.css`) when a comment is
 new to the viewer since they last opened the card: `agent` (small gray), `human` (blue; guests are
 people) or `mention` (blue, pulsing `card-dot-pulse` on its `.pulse-ring`; still glow under reduced
-motion), strongest wins. Rules and SQL: `service/item_reads.py`. Per-account, so they are not in the item view (the
+motion, held still while nobody is at the board, see "Pulsing dots" in `docs/design-system.md`), strongest wins. Rules and SQL: `service/item_reads.py`. Per-account, so they are not in the item view (the
 item cache serves one view to everyone): `board.commentDots` is loaded from `GET /me/comment-dots`
 with the board and reloaded (150 ms debounce) when `lib/commentdots.ts dotsChangedBy` says an event
 may change it: someone else's `item.commented`, `comment.edited`, `item.mentioned`,

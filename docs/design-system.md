@@ -42,6 +42,14 @@ One look across every screen, ClickUp-style, with a violet brand.
   `background-position`: the browser would repaint on every frame for as long as it is on screen. A
   dot that pulses wears `.pulse-ring` (`design.css`), whose ring is a pseudo-element that scales and
   fades. `lib/animations.test.ts` fails on a new one and lists the one exception.
+- **Pulsing dots hold still while nobody is at the board** (`lib/stillness.ts`, installed by `App`):
+  an endless animation makes the browser draw the page at the screen's full rate for as long as it is
+  on screen, however small it is. When the window is not in front, or a minute after the last pointer
+  move, press, wheel turn or key, `<html>` gets `data-still` and one rule in `design.css` pauses the
+  dots it names where they are; the next input, or the window coming to the front, sets them going.
+  Monitor mode (`?kiosk=1`) is left out, and so are the stripes and the light band on a card an agent
+  is working on. A new endless animation joins that rule, or `MOVES_ON` in `lib/animations.test.ts`
+  with its reason; the test fails until it does.
 - **Icons**: one set, `components/Icon.svelte` (`IconName` type; 24 px grid, `stroke` prop, `fill`
   for solid stars). Use this component in the task window too. Add a path
   here rather than an emoji or text glyph (the `↻` on Make recurring is the one kept, since tests
