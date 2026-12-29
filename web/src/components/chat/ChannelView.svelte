@@ -54,6 +54,8 @@
   let scroller = $state<HTMLElement>();
   let threadScroller = $state<HTMLElement>();
   let nearBottom = true;
+  /** The channel's first page, there and scrolled to its end. */
+  let opened: Promise<void> = Promise.resolve();
   let threadNearBottom = true;
   let threadJump: string | null = null;
 
@@ -86,7 +88,7 @@
     // Loading is not reading; each message separately observes actual viewport exposure.
     return untrack(() => {
       nearBottom = true;
-      void chat.load(key).then(() => toBottom(true));
+      opened = chat.load(key).then(() => toBottom(true));
     });
   });
 
@@ -154,11 +156,16 @@
       setThread(channel.first_unread_thread_id);
       return;
     }
-    while (!chat.pages[channelKey]?.some(m => m.id === id) && chat.older[channelKey]) {
-      const length = chat.pages[channelKey]?.length;
-      await chat.loadOlder(channelKey);
-      if (chat.pages[channelKey]?.length === length) break;
+    // The button is there before the messages are.
+    const key = channelKey;
+    await opened;
+    while (channelKey === key && !chat.pages[key]?.some(m => m.id === id) && chat.older[key]) {
+      const length = chat.pages[key]?.length;
+      await chat.loadOlder(key);
+      if (chat.pages[key]?.length === length) break;
     }
+    if (channelKey !== key) return;
+    nearBottom = false; // opening scrolled to the end, which set it again
     await tick();
     scroller?.querySelector(`[data-message="${id}"]`)?.scrollIntoView({ block: 'center' });
   }
