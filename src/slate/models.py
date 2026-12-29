@@ -436,12 +436,47 @@ class Item(Base):
             unique=True,
             sqlite_where=text("external_ref IS NOT NULL"),
         ),
-        # A new card goes last in its list: the list's highest position.
-        Index("ix_items_list_id_position", "list_id", "position"),
+        # Everything tasks are picked by. The columns after `body_md` are stored behind the text, so
+        # without this a filter on a status or a date reads every task's text. Led by the list, in
+        # board order: a new card goes last in its list, the list's highest position. Not led by
+        # `id`: SQLite then takes it for looking up one task and plans other reads far worse.
+        Index(
+            "ix_items_listing",
+            "list_id",
+            "position",
+            "id",
+            "trashed_at",
+            "archived_at",
+            "completed_at",
+            "status_id",
+            "parked_until",
+            "due_at",
+            "due_date_only",
+            "start_at",
+            "priority",
+            "waiting_on_account_id",
+            "created_by",
+            "created_at",
+        ),
+        # The due check, every minute: in its order, with what it leaves a task out by.
+        Index(
+            "ix_items_due_at",
+            "due_at",
+            "id",
+            "archived_at",
+            "parked_until",
+            "status_id",
+            "list_id",
+            "last_due_event",
+        ),
+        # Few tasks are in the trash or carry an agent's badge. An index that also held the others
+        # would look to SQLite like a good way to find "not in the trash", which is nearly all.
+        Index("ix_items_trashed_at", "trashed_at", sqlite_where=text("trashed_at IS NOT NULL")),
+        Index("ix_items_agent_state", "agent_state", sqlite_where=text("agent_state IS NOT NULL")),
     )
 
     id: Mapped[str] = _pk()
-    list_id: Mapped[str] = mapped_column(ForeignKey("lists.id"), index=True)
+    list_id: Mapped[str] = mapped_column(ForeignKey("lists.id"))
     parent_id: Mapped[str | None] = mapped_column(ForeignKey("items.id"), index=True)
     kind: Mapped[ItemKind] = mapped_column(_enum(ItemKind, "item_kind"), default=ItemKind.task)
     title: Mapped[str] = mapped_column(String(ITEM_TITLE_MAX))
@@ -451,7 +486,7 @@ class Item(Base):
     status_id: Mapped[str | None] = mapped_column(ForeignKey("statuses.id"), index=True)
     priority: Mapped[Priority | None] = mapped_column(_enum(Priority, "priority"))
     start_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
-    due_at: Mapped[datetime | None] = mapped_column(UTCDateTime, index=True)
+    due_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     # The due date was given without a time (a bare YYYY-MM-DD). It is still stored as 17:00
     # workspace time that day, but the flag says so: the board hides the time, and an agent's
     # task runs at 06:00 that morning (dates.run_at). service/items.py sets it with due_at.
@@ -506,7 +541,7 @@ class Item(Base):
     # In the trash since then (service.trash). Trashing also archives (when not archived
     # already), so everything that hides archived items hides trashed ones; auto-purged after
     # `settings.trash_days`.
-    trashed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, index=True)
+    trashed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class ItemAssignee(Base):
@@ -540,6 +575,17 @@ class ItemTag(Base):
 
 class Comment(Base):
     __tablename__ = "comments"
+    __table_args__ = (
+        # The open questions, among all that was ever said.
+        Index(
+            "ix_comments_open_ask",
+            "item_id",
+            "created_at",
+            "id",
+            "assignee_id",
+            sqlite_where=text("assignee_id IS NOT NULL AND resolved_at IS NULL"),
+        ),
+    )
 
     id: Mapped[str] = _pk()
     item_id: Mapped[str] = mapped_column(ForeignKey("items.id", ondelete="CASCADE"), index=True)
@@ -1276,6 +1322,8 @@ class Message(Base):
     __table_args__ = (
         Index("ix_messages_channel_id", "channel", "id"),
         Index("ix_messages_parent_id", "parent_id", "id"),
+        # The message a task was made from: asked for each task that is built.
+        Index("ix_messages_item_id", "item_id", sqlite_where=text("item_id IS NOT NULL")),
     )
 
     id: Mapped[str] = mapped_column(String(12), primary_key=True, default=new_event_id)
