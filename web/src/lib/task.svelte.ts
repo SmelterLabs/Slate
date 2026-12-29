@@ -4,7 +4,7 @@ import { authHeaders } from './api';
 // `board.update`, so cards and the window stay one source of truth. Every write here is one REST
 // call; the stream then refreshes `board.detail`, which reloads the activity.
 
-import { ApiError, api, get, patch, post, put } from './api';
+import { ApiError, SILENCE_MS, api, get, noAnswer, patch, post, put } from './api';
 import { toggleReaction } from './activity';
 import { pastedName } from './chat';
 import { viewerKind } from './docs';
@@ -31,8 +31,8 @@ class TaskWindow {
   revealing = $state<{ commentId: string | null; n: number } | null>(null);
   /** Comment IDs whose single-question Ask answer POST is currently in flight -> chosen option. */
   answering = $state<Record<string, string>>({});
-  #loading: string | null = null;
-  #again = false;
+  #reading: { id: string; again: boolean } | null = null;
+  #retry: ReturnType<typeof setTimeout> | undefined;
 
   get me(): string {
     return board.me?.account.id ?? '';
@@ -49,23 +49,31 @@ class TaskWindow {
     this.pictures.clear();
   }
 
-  async loadActivity(id: string) {
-    if (this.#loading === id) {
-      this.#again = true;
+  /** One read at a time: changes that come meanwhile share the next. One that gets no answer is asked
+   * for again, waiting twice as long each time up to 30 s. */
+  async loadActivity(id: string, retryIn = 2000) {
+    if (this.#reading?.id === id) {
+      this.#reading.again = true;
       return;
     }
-    this.#loading = id;
+    clearTimeout(this.#retry);
+    const reading = (this.#reading = { id, again: false });
+    // Another task was opened meanwhile, or this one again after it: that read has taken over.
+    const current = () => this.#reading === reading && board.openId === id;
+    let lost = false;
     try {
-      const entries = await get<ActivityEntry[]>(`/items/${id}/activity`);
-      if (board.openId === id) this.activity = entries;
+      const entries = await get<ActivityEntry[]>(`/items/${id}/activity`, { giveUpAfter: SILENCE_MS });
+      if (current()) this.activity = entries;
     } catch (e) {
-      if (board.openId === id) board.loadFailed('refresh task activity', e);
-    } finally {
-      this.#loading = null;
-      if (this.#again) {
-        this.#again = false;
-        if (board.openId === id) void this.loadActivity(id);
-      }
+      if (current()) board.loadFailed('refresh task activity', e);
+      lost = noAnswer(e);
+    }
+    const wanted = current();
+    if (this.#reading === reading) this.#reading = null;
+    if (!wanted) return;
+    if (reading.again) void this.loadActivity(id);
+    else if (lost) {
+      this.#retry = setTimeout(() => board.openId === id && void this.loadActivity(id, Math.min(retryIn * 2, 30_000)), retryIn);
     }
   }
 

@@ -7,7 +7,7 @@
 
 import { flushSync } from 'svelte';
 import { applyDateTimePrefs, setWorkspaceSchedule, setWorkspaceTimezone } from '../timezone';
-import { ApiError, api, configure, get, post } from '../api';
+import { ApiError, SILENCE_MS, api, configure, get, noAnswer, post } from '../api';
 import { cursorOf } from '../cursor';
 import { agents } from '../agents.svelte';
 import { affectsMyAccess } from '../permissions';
@@ -24,8 +24,8 @@ import { workspaceDay } from '../quickadd';
 import { DEFAULT_LEAD_DAYS, laterTimeCame } from '../format';
 import { withStorage } from '../storage';
 import { TOKEN_KEY } from './state.svelte';
-import { BoardLoad, REFETCH_CHUNK } from './load.svelte';
-import { EVENT_TYPES, LOAD_STALL_MS, STREAM_READY_TIMEOUT_MS, STREAM_STALL_MS } from './events';
+import { BoardLoad, REFETCH_CHUNK, REFETCH_RETRY_MS } from './load.svelte';
+import { EVENT_TYPES, LOAD_SILENCE_MS, LOAD_STALL_MS, STREAM_READY_TIMEOUT_MS, STREAM_STALL_MS } from './events';
 
 export { STREAM_READY_TIMEOUT_MS, STREAM_STALL_MS };
 
@@ -206,7 +206,7 @@ export class BoardStream extends BoardLoad {
       if (!(await this.#connect())) return;
       if (gen !== this.#startGen) return;
       const accountsGen = this.beginAccountsLoad();
-      const loadMe = get<Me>('/me').then((me) => {
+      const loadMe = get<Me>('/me', { giveUpAfter: LOAD_SILENCE_MS }).then((me) => {
         if (gen !== this.#startGen) return;
         this.me = me;
         setWorkspaceTimezone(me.timezone);
@@ -296,6 +296,7 @@ export class BoardStream extends BoardLoad {
     clearTimeout(this.#retryTimer);
     clearTimeout(this.#reloadTimer);
     this.#reloadAll = false;
+    clearTimeout(this.#accessTimer);
     clearTimeout(this.#refetchTimer);
     this.#refetchQueue.clear();
     this.#projectRefetch.clear();
@@ -317,8 +318,11 @@ export class BoardStream extends BoardLoad {
   #reloadTimer: ReturnType<typeof setTimeout> | undefined;
   #reloadAll = false;
 
+  /** The wait before a reload that got no answer is asked for again: 2 s, then twice the last. */
+  #nextTry = (wait: number) => Math.min(30_000, Math.max(REFETCH_RETRY_MS, wait * 2));
+
   /** Coalesce structure and full reloads. A full reload also loads the structure. */
-  #scheduleReload(all: boolean) {
+  #scheduleReload(all: boolean, wait = 100) {
     if (!all && this.#settleDue) return; // read once, when the cards are in
     this.#reloadAll ||= all;
     clearTimeout(this.#reloadTimer);
@@ -328,8 +332,12 @@ export class BoardStream extends BoardLoad {
       this.#reloadAll = false;
       if (all) this.#unsettled = 'all';
       const load = all ? this.loadAll().then(() => this.#loadedAll()) : this.loadStructure();
-      load.catch((e) => this.loadFailed(all ? 'refresh the board' : 'refresh board structure', e));
-    }, 100);
+      const gen = this.#startGen;
+      load.catch((e) => {
+        this.loadFailed(all ? 'refresh the board' : 'refresh board structure', e);
+        if (noAnswer(e) && gen === this.#startGen) this.#scheduleReload(all, this.#nextTry(wait));
+      });
+    }, wait);
   }
 
   // --- live stream --------------------------------------------------------------------------
@@ -510,7 +518,7 @@ export class BoardStream extends BoardLoad {
     if (!this.token) return;
     let meCursor: string | null = null;
     try {
-      const fresh = await get<Me>('/me'); // a 401 signs out instead of retrying forever
+      const fresh = await get<Me>('/me', { giveUpAfter: SILENCE_MS }); // a 401 signs out instead of retrying forever
       meCursor = cursorOf(fresh);
       setWorkspaceTimezone(fresh.timezone);
       setWorkspaceSchedule(fresh);
@@ -811,10 +819,10 @@ export class BoardStream extends BoardLoad {
     this.#dotsTimer = setTimeout(() => void this.loadCommentDots(), 150);
   }
 
-  #scheduleAccessReload() {
+  #scheduleAccessReload(wait = 100) {
     this.#unsettled = 'all';
     clearTimeout(this.#accessTimer);
-    this.#accessTimer = setTimeout(() => void this.#reloadAccess(), 100);
+    this.#accessTimer = setTimeout(() => void this.#reloadAccess(wait), wait);
   }
 
   /** The open card changed. One fetch at a time: changes that come meanwhile share the next. */
@@ -836,9 +844,10 @@ export class BoardStream extends BoardLoad {
   #accessTimer: ReturnType<typeof setTimeout> | undefined;
   #participantsTimer: ReturnType<typeof setTimeout> | undefined;
 
-  async #reloadAccess() {
+  async #reloadAccess(wait: number) {
+    const gen = this.#startGen;
     try {
-      const me = await get<Me>('/me');
+      const me = await get<Me>('/me', { giveUpAfter: SILENCE_MS });
       if (this.me) me.prefs = this.me.prefs;
       this.me = me;
       setWorkspaceTimezone(me.timezone);
@@ -847,6 +856,7 @@ export class BoardStream extends BoardLoad {
       this.#loadedAll();
     } catch (e) {
       this.loadFailed('refresh board access', e);
+      if (noAnswer(e) && gen === this.#startGen) this.#scheduleAccessReload(this.#nextTry(wait));
     }
   }
 
