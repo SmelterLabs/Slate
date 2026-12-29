@@ -2283,6 +2283,7 @@ class EventGate:
         self.reader: Access | None = None
         self.denied = False
         self.narrowed = False
+        self.expires_at: datetime | None = None  # the token's, as last loaded
         self._loaded = False
         self._connection_manager = False
         self._item_list: dict[str, str | None] = {}
@@ -2297,6 +2298,7 @@ class EventGate:
         self._agent_handles = set()
         account = session.get(Account, self.account_id)
         token = session.get(Token, self.token_id) if self.token_id else None
+        self.expires_at = token.expires_at if token is not None else None
         owner_disabled = False
         if account is not None and account.owner_account_id is not None:
             owner = session.get(Account, account.owner_account_id)
@@ -2353,6 +2355,12 @@ class EventGate:
 
     def needs_reload(self, payload: dict[str, Any]) -> bool:
         return str(payload.get("type", "")).startswith(_REACH_TYPES)
+
+    def forget_places(self) -> None:
+        """Look up again where each task and page is: for a caller that was not shown every event,
+        one of which may have moved something."""
+        self._item_list.clear()
+        self._doc_place.clear()
 
     def _list_of(self, session: Session, item_id: str) -> str | None:
         if item_id not in self._item_list:

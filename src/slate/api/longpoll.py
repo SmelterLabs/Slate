@@ -9,7 +9,7 @@ published event wakes a waiter, which then simply asks again, and never misses a
 because the subscription (or the published count) is taken before the first attempt.
 
 `wait_async` asks again at once only for an event that may concern its caller
-(`checkin.may_concern`). One that does not is still followed by a look within `SKIPPED_LOOK`
+(`fanout.recent`). One that does not is still followed by a look within `SKIPPED_LOOK`
 seconds, because some tasks come free by the clock alone (a start date passes, a pause ends).
 
 An account holds a bounded number of waits (`waits`), and their later looks run beside the
@@ -31,12 +31,11 @@ import anyio
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
-from slate import db
-from slate.models import Account
 from slate.ratelimit import Slots
-from slate.service import access, checkin
+from slate.service import access
 from slate.service.bus import bus
 from slate.service.core import in_change
+from slate.service.fanout import Listener, recent
 
 MAX_WAIT = 60  # seconds; below the usual 60-100 s proxy and MCP client timeouts
 SKIPPED_LOOK = 10.0  # seconds from an event that was not the caller's to the next look
@@ -65,12 +64,9 @@ def _not_in_change(session: Session, wait: float) -> None:
         raise RuntimeError("a long-poll cannot wait inside a change (apply_change)")
 
 
-def _concerns(account_id: str, messages: list[dict[str, Any]], pool: bool) -> bool:
-    with db.SessionLocal() as session:
-        account = session.get(Account, account_id)
-        return account is None or any(
-            checkin.may_concern(session, account, m, pool=pool) for m in messages
-        )
+async def _concerns(who: Listener, messages: list[dict[str, Any]]) -> bool:
+    ids = {m.get("id") for m in messages}
+    return None in ids or not await recent.reach(max(ids)) or recent.any_for(ids, who)
 
 
 async def wait_async[T](
@@ -99,9 +95,7 @@ async def wait_async[T](
                     0 < len(got) <= BURST
                     and loop.time() < look_by
                     and caller is not None
-                    and not await anyio.to_thread.run_sync(
-                        _concerns, caller.account_id, got, pool, limiter=_LOOKERS
-                    )
+                    and not await _concerns(Listener(caller.account_id, pool), got)
                     and not bus.stopping  # asked last: a stop meanwhile still gets its look
                 ):
                     look_by = min(look_by, loop.time() + SKIPPED_LOOK)

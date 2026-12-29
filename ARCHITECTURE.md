@@ -71,6 +71,7 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 | `connection_models.py`, `runner_compat.py` | Agent connection rows; the runner protocol floor (426 for old runners). |
 | `service/core.py` | `apply_change()`, `Actor`, the write guard, `BOOKKEEPING`, `event_payload()`. |
 | `service/bus.py` | In-process pub/sub the stream and engines wake on. |
+| `service/fanout.py` | Whom an event may concern: the newest events, read once for every connected agent ([`docs/live-stream.md`](docs/live-stream.md#one-read-for-every-agent)). |
 | `service/catchup.py` | The cards a board that was away must fetch again, as its reader may see them ([`docs/live-stream.md`](docs/live-stream.md#catching-a-board-up)). |
 | `service/errors.py` | `NotFound`/`Conflict`/`Invalid`/`Forbidden`/`Gone`/`Busy`/`Unavailable` → 404/409/422/403/410/429/503. |
 | `service/accounts.py`, `sessions.py`, `collaboration.py`, `connections.py`, `human_auth.py`, `oauth.py`, `oauth_server.py` | Accounts, expiring tokens, human browser sessions, bootstrap guard and owner recovery; guest-session expiry notices; unified member/guest invitations and cookie sign-in; agent pairing; Argon2id passwords, magic links and OIDC sign-in; OAuth 2.1 PKCE client registration, consent and code exchange for remote MCP and OAuth server primitives. |

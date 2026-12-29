@@ -33,7 +33,7 @@ from slate.api.events import (
 from slate.api.items import parse_fields
 from slate.api.schemas import ItemOut
 from slate.models import Account, Item, Status
-from slate.service import access, checkin, item_cache, items, lists, reports, work
+from slate.service import access, checkin, fanout, item_cache, items, lists, reports, work
 
 router = APIRouter(tags=["checkin"])
 
@@ -218,8 +218,6 @@ def _judge(
     out: list[ServerSentEvent] = []
     item_id = payload.get("item_id")
     with db.SessionLocal() as session:
-        if not checkin.may_concern(session, me, payload, pool=pool):
-            return []
         if gate.reader is not None:  # bound for unrestricted callers too (personal events)
             access.attach(session, gate.reader)
         ev = work.as_event(payload)
@@ -371,7 +369,13 @@ async def _agent_stream(
     emit_controls = controls or (generation is not None)
     sent = time.monotonic()
     async with streaming(gate):
-        async for payload in payloads(since, Filters(), gate, expected_generation=generation):
+        async for payload in payloads(
+            since,
+            Filters(),
+            gate,
+            expected_generation=generation,
+            listener=fanout.Listener(me.id, pool),
+        ):
             if isinstance(payload, Ready):
                 hinted = set()
                 if emit_controls:
