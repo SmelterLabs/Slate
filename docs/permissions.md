@@ -167,8 +167,9 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   also checks the destination of a `list_id` set (so a recurrence rule cannot be moved into a
   view-only list), and a `move_list` action needs edit on its target list when the rule is
   created or changed (`automations.clean_actions`). `EventGate.load` treats a disabled account or a revoked token as no
-  access. Restricted callers bypass the item cache (`item_cache._restricted`): cached views are shared and theirs
-  differ (filtered links).
+  access. The item cache holds one view for everyone; a restricted caller is given it only when it sees
+  every item and message the view names, and a guest never (`item_cache.render`; "Who the cached view
+  is for" in [`fast-lane.md`](fast-lane.md)).
 - **Links.** Blocking a task needs edit on that task as well as on the one that blocks it. An event
   about a link leaves out the id of a task the reader cannot see (`access._visible_links`).
 - **Templates** copy tasks, so a token limited to some lists neither sees nor saves one.
