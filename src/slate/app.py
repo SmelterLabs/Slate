@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import gc
 import hashlib
 import logging
 import re
@@ -12,6 +13,7 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
+import anyio
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.openapi.docs import get_swagger_ui_html
@@ -149,6 +151,26 @@ def _warm_items() -> None:
         log.exception("item cache warm-up failed")
 
 
+# Seconds between the freezes after the one at start. Routes and statements are built at their first
+# use: a busy server has used most of them in the first seconds, a quiet one within the hour.
+FREEZE_AGAIN = (15, 300, 3600)
+QUIET_WITHIN = 30.0  # how long a freeze waits for a moment without a request
+
+
+async def _freeze_again() -> None:
+    """Take what the server has built since start out of garbage collection. A full collection
+    stops every request while it walks each object it knows, and these stay for good. A request
+    under way could have its own objects frozen with them, so it waits for a quiet moment."""
+    workers = anyio.to_thread.current_default_thread_limiter()
+    for wait in FREEZE_AGAIN:
+        await asyncio.sleep(wait)
+        latest = time.monotonic() + QUIET_WITHIN
+        while workers.borrowed_tokens and time.monotonic() < latest:
+            await asyncio.sleep(0.01)
+        gc.collect()  # what is garbage now would be kept for good
+        gc.freeze()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     crypto.ensure_secret_key()
@@ -171,13 +193,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             monitor.track("scheduler", scheduler.start())
         else:
             monitor.track("scheduler", None, "SLATE_SCHEDULER_ENABLED=false")
-        engine_tasks = scheduler.start_engines()
+        tasks = scheduler.start_engines()
+        if engine.url.database != ":memory:":  # not in tests: a frozen app is never freed
+            gc.freeze()  # nothing is served yet, and importing leaves next to no garbage
+            tasks.append(asyncio.create_task(_freeze_again(), name="slate-freeze"))
         # The first board to open after a restart finds its items built (docs/PERFORMANCE.md).
         threading.Thread(target=_warm_items, name="slate-warm", daemon=True).start()
         try:
             yield
         finally:
-            for task in reversed(engine_tasks):
+            for task in reversed(tasks):
                 task.cancel()
                 with suppress(asyncio.CancelledError):
                     await task

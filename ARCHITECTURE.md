@@ -34,7 +34,7 @@ Server-Sent Events. Primary users are agents; the board is for the people who ow
   scheduler (twelve hooks on one tick: recurrences, due events with failed-run retries,
   stale badges, stalled cards and returning Parked cards, reminders, escalation, digest, trash purge, lease expiry,
   chat-turn expiry, doc-turn expiry, session-expiry notices, the sweep of unsent chat files, update checks),
-  plus the automations, push and email engines. A thread warms the item cache. The tick and the three engines have separate enablement; disabling the scheduler alone does not stop the engines.
+  plus the automations, push and email engines. A thread warms the item cache, and a task that is not tracked takes the server's own objects out of garbage collection ([`docs/fast-lane.md`](docs/fast-lane.md), "Frozen heap"). The tick and the three engines have separate enablement; disabling the scheduler alone does not stop the engines.
 
 ### Modules
 
@@ -45,7 +45,7 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 
 | Path | What it is |
 |---|---|
-| `app.py` | `create_app()`: the REST routers, the MCP app at `/mcp`, the middleware (fast lane, runner protocol check, and outermost the request body cap), `BoardFiles` (the built board, security headers), `/healthz`, `GET /health` (cached 10 s), `/docs` (Swagger UI pinned by version and SRI, under its own CSP; no ReDoc), the lifespan (MCP session manager, scheduler, automations, push, email, cache warm-up). |
+| `app.py` | `create_app()`: the REST routers, the MCP app at `/mcp`, the middleware (fast lane, runner protocol check, and outermost the request body cap), `BoardFiles` (the built board, security headers), `/healthz`, `GET /health` (cached 10 s), `/docs` (Swagger UI pinned by version and SRI, under its own CSP; no ReDoc), the lifespan (MCP session manager, scheduler, automations, push, email, cache warm-up, heap freeze). |
 | `settings.py` | `Settings` (pydantic-settings, `SLATE_*` env vars; every one is listed in `deploy/server/env.example`, and the root `env.example` is the short starter for a first run). |
 | `db.py` | Engine, `SessionLocal`, `get_session`, `read_blob` (a piece of a stored file), the write-guard hooks on every `Session`, `SerialCursor` ([`docs/fast-lane.md`](docs/fast-lane.md)), `SharedConnection` (the tests' one in-memory connection, used by one thread at a time: [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)). |
 | `models.py` | Domain and bookkeeping tables (agent connections are in `connection_models.py`), SQLAlchemy 2 `Mapped` style, `UTCDateTime`, enums, the SQLite triggers (`TRIGGERS`) and FTS5 virtual tables (`FTS_INDEXES`). |
