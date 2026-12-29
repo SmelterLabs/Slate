@@ -1051,7 +1051,7 @@ The same as the raw upload, for clients that can only send JSON (the MCP stdio b
 
 Scope: `read`
 
-The file's bytes. Images and PDFs show inline unless `?download=true`.
+The file's bytes, or the part one `Range` header asks for. Images and PDFs show inline unless `?download=true`.
 
 - Query: `download`
 - Returns: `200`
@@ -1330,7 +1330,7 @@ The same as the raw upload, for clients that can only send JSON (the MCP stdio b
 
 Scope: `read`
 
-A chat file's bytes, for whoever can read its message. Images and PDFs show inline unless `?download=true`.
+A chat file's bytes, or the part one `Range` header asks for, for whoever can read its message. Images and PDFs show inline unless `?download=true`.
 
 - Query: `download`
 - Returns: `200`
@@ -2166,7 +2166,7 @@ Move a task's attachment into Docs & Files: a new file doc with the bytes as rev
 
 Scope: `read`
 
-The file's bytes; images, PDFs and plain text show inline unless `?download=true` (HTML, SVG and XML always download).
+The file's bytes, or the part one `Range` header asks for; images, PDFs and plain text show inline unless `?download=true` (HTML, SVG and XML always download).
 
 - Query: `download`
 - Returns: `200`
