@@ -3,7 +3,7 @@
 // is. Only `fetch` and `EventSource` are faked (board/testkit.ts).
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ev } from '../lib/fixtures';
-import { FakeEventSource, ME, freshBoard, routes, settle, startLive, tearDown, writes, type Board } from '../lib/board/testkit';
+import { FakeEventSource, ME, calls, freshBoard, routes, settle, startLive, tearDown, urls, writes, type Board } from '../lib/board/testkit';
 
 const roster = (id: string, name: string, owner_account_id: string | null) => ({
   account: { id, handle: name.toLowerCase().replace(' ', '-'), display_name: name, kind: 'agent', owner_account_id },
@@ -91,7 +91,7 @@ it.each(['list', 'section'])('archiving or restoring a %s refreshes the counts a
   }));
   const hear = async (type: string) => {
     FakeEventSource.last.emit(ev({ type, item_id: null, subject_id: kind === 'list' ? 'L1' : 'S1', actor_id: ME.account.id }));
-    await vi.advanceTimersByTimeAsync(500);
+    await vi.advanceTimersByTimeAsync(1_000); // at most one read a second
     await settle();
     svelte.flushSync();
     return {
@@ -107,4 +107,27 @@ it.each(['list', 'section'])('archiving or restoring a %s refreshes the counts a
   expect(await hear(`${kind}.archived`)).toEqual({ assigned: '0 assigned', rows: 0, toReview: '0', next: false });
   archived = false;
   expect(await hear(`${kind}.unarchived`)).toEqual(current);
+});
+
+it('a report asks for the roster and one agent’s plan, never about every agent', async () => {
+  const report = () => FakeEventSource.last.emit(ev({ type: 'item.reported', item_id: 'I7', actor_id: 'SHARED' }));
+  calls.length = urls.length = 0;
+  for (let n = 0; n < 5; n++) {
+    report();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await settle();
+  }
+  const count = (path: string) => calls.filter((c) => c === path).length;
+  expect(count('/agent-connections')).toBe(0);
+  expect(count('/agents')).toBe(5);
+  expect(urls.filter((u) => u.includes('/agents/plan'))).toEqual(Array(5).fill('/api/v1/agents/plan?items=I7&agents='));
+
+  // A member is not sent their own agent's connection events: the roster brings it up to date,
+  // now and then, and asks about nobody else's.
+  await vi.advanceTimersByTimeAsync(10_000);
+  urls.length = 0;
+  report();
+  await vi.advanceTimersByTimeAsync(1_000);
+  await settle();
+  expect(urls.filter((u) => u.includes('/agent-connections'))).toEqual(['/api/v1/agent-connections?account_id=MINE']);
 });

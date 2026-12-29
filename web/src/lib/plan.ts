@@ -1,5 +1,5 @@
 // The agent plan (GET /agents/plan): what each agent is about to run, for the Agents page's
-// "Next up" block. Pure helpers here; the page fetches and listens.
+// "Next up" block. Pure helpers here; lib/nextup.svelte.ts fetches and listens.
 
 import { workspaceDay } from './quickadd';
 import { workspaceFormatter } from './timezone';
@@ -59,17 +59,12 @@ export const REASON_LABEL: Record<PlanReason, string> = {
   ask: 'asked',
 };
 
-/** Events after which the plan is re-read (anything that moves a task's gate or an Ask). */
-export function movesPlan(type: string): boolean {
-  return type === 'items.changed' || type.startsWith('item.') || type.startsWith('comment.') || type.startsWith('account.');
-}
-
 /** The two words of a held task's line: a live run is "holding … held 4 min"; one whose lease
  * ran out is "timed out … clear its badge to free it", so a dead run never reads as work. */
-export function leaseLine(l: Pick<PlanLease, 'state' | 'age_seconds'>): { when: string; why: string } {
+export function leaseLine(l: Pick<PlanLease, 'state' | 'claimed_at'>, now: Date): { when: string; why: string } {
   return l.state === 'expired'
     ? { when: 'timed out', why: 'clear its badge to free it' }
-    : { when: 'holding', why: heldFor(l.age_seconds) };
+    : { when: 'holding', why: heldFor((now.getTime() - Date.parse(l.claimed_at)) / 1000) };
 }
 
 /** "held 4 min" / "held 2 h 05 min": how long an agent has had a lease. */
