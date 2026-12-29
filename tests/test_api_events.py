@@ -12,7 +12,6 @@ import asyncio
 import json
 import logging
 import threading
-import time
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
@@ -23,6 +22,7 @@ import uvicorn
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
 
+from measure import ARRIVES, quickest, until, wait_until
 from slate import db as slate_db
 from slate import wire
 from slate.api import events as events_api
@@ -96,16 +96,13 @@ def live(tmp_path, monkeypatch) -> Live:
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
-    deadline = time.monotonic() + 10
-    while not server.started:
-        assert time.monotonic() < deadline, "uvicorn did not start"
-        time.sleep(0.01)
+    wait_until(lambda: server.started, "uvicorn")
     port = server.servers[0].sockets[0].getsockname()[1]
 
     yield Live(f"http://127.0.0.1:{port}", Session, actor, admin_token, server, thread)
 
     server.should_exit = True
-    thread.join(timeout=5)
+    thread.join(ARRIVES)
     engine.dispose()
 
 
@@ -148,10 +145,10 @@ class Stream:
         self._it = _messages(resp)
         self.last_ready: Msg | None = None
 
-    async def next(self, timeout: float = 2) -> Msg:
+    async def next(self, timeout: float = ARRIVES) -> Msg:
         return await asyncio.wait_for(anext(self._it), timeout)
 
-    async def ready(self, timeout: float = 2) -> list[Msg]:
+    async def ready(self, timeout: float = ARRIVES) -> list[Msg]:
         """Read until the `ready` event; return the replayed events before it."""
         replayed = []
         while True:
@@ -162,7 +159,7 @@ class Stream:
             if m.event and m.event != "heartbeat":
                 replayed.append(m)
 
-    async def event(self, timeout: float = 2) -> Msg:
+    async def event(self, timeout: float = ARRIVES) -> Msg:
         while True:
             m = await self.next(timeout)
             if m.event and m.event not in ("ready", "heartbeat"):
@@ -180,17 +177,24 @@ def _bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-async def _wait_for(predicate, timeout: float = 2) -> None:
-    deadline = time.monotonic() + timeout
-    while not predicate():
-        assert time.monotonic() < deadline
-        await asyncio.sleep(0.02)
-
-
 # --- stream: live delivery -----------------------------------------------------------------
 
 
-async def test_service_change_reaches_stream_within_one_second(live):
+async def test_a_change_reaches_an_open_board_within_a_second(live):
+    """The write and its way to the board together: AGENTS.md, "Live or nothing"."""
+    async with live.client() as client, AsyncExitStack() as stack:
+        reader = live.token("reader")
+        stream = await _open(client, stack, f"{API}/events/stream", headers=_bearer(reader))
+        await stream.ready()
+
+        async def change() -> None:
+            (sent,) = live.ping()
+            assert (await stream.event()).id == sent
+
+        await quickest(change, within=1)
+
+
+async def test_a_service_change_reaches_the_stream(live):
     reader = live.token("reader")
     async with live.client() as client, AsyncExitStack() as stack:
         stream = await _open(client, stack, f"{API}/events/stream", headers=_bearer(reader))
@@ -200,9 +204,7 @@ async def test_service_change_reaches_stream_within_one_second(live):
             acct = accounts.create_account(
                 s, live.actor, handle="agent", display_name="Agent", kind="agent"
             )
-        start = time.monotonic()
-        msg = await stream.event(timeout=1)
-        assert time.monotonic() - start < 1
+        msg = await stream.event()
 
         with live.Session() as s:
             ev = s.scalar(select(Event).where(Event.subject_id == acct.id))
@@ -222,16 +224,14 @@ async def test_two_streams_both_see_a_third_partys_change(live):
         await sa.ready()
         await sb.ready()
 
-        # The third party writes through the REST API. Time delivery after acknowledgement.
+        # The third party writes through the REST API.
         r = await client.post(
             f"{API}/accounts",
             json={"handle": "agent2", "display_name": "Agent 2", "kind": "agent"},
             headers=_bearer(live.admin_token),
         )
         assert r.status_code == 201
-        start = time.monotonic()
-        ma, mb = await asyncio.gather(sa.event(timeout=1), sb.event(timeout=1))
-        assert time.monotonic() - start < 1
+        ma, mb = await asyncio.gather(sa.event(), sb.event())
         assert ma.event == mb.event == "account.created"
         assert ma.id == mb.id
         assert ma.data["subject_id"] == r.json()["id"]
@@ -380,7 +380,7 @@ async def test_disconnect_unsubscribes(live):
     ):
         await Stream(resp).ready()
         assert bus.subscriber_count == base + 1
-    await _wait_for(lambda: bus.subscriber_count == base)
+    await until(lambda: bus.subscriber_count == base, "the stream to let go")
 
 
 @pytest.mark.parametrize(
@@ -548,14 +548,14 @@ async def test_stream_emits_visible_ready_and_heartbeat_events_without_id(live, 
             params={"controls": "true"},
             headers=_bearer(reader),
         )
-        first = await stream.next(timeout=2)
+        first = await stream.next()
         assert first.event == "ready"
         assert first.id is None
         assert first.comment is None
         assert first.retry == str(events_api.RETRY_MS)
         assert first.data == {"cursor": tip, "generation": first_id, "reset": False}
 
-        hb = await stream.next(timeout=1)
+        hb = await stream.next()
         assert hb.event == "heartbeat"
         assert hb.id is None
         assert hb.comment is None
@@ -587,7 +587,7 @@ async def test_legacy_stream_without_controls_emits_comments_so_older_clients_on
         data_buf: list[str] = []
 
         async def next_line() -> str:
-            return await asyncio.wait_for(anext(lines_iter), timeout=1.5)
+            return await asyncio.wait_for(anext(lines_iter), ARRIVES)
 
         while not (saw_ready_comment and saw_heartbeat_comment):
             line = await next_line()
@@ -630,7 +630,7 @@ async def test_stream_reads_durable_sqlite_log_on_wake_and_out_of_band_commit(li
                 recorded = cx.record("test.durable_wake", after={"step": 1})
             expected_1 = recorded.id
         bus.wake()
-        got1 = await stream.event(timeout=1)
+        got1 = await stream.event()
         assert got1.id == expected_1
         assert got1.event == "test.durable_wake"
 
@@ -639,7 +639,7 @@ async def test_stream_reads_durable_sqlite_log_on_wake_and_out_of_band_commit(li
             with apply_change(s, live.actor) as cx:
                 recorded2 = cx.record("test.durable_heartbeat", after={"step": 2})
             expected_2 = recorded2.id
-        got2 = await stream.event(timeout=1)
+        got2 = await stream.event()
         assert got2.id == expected_2
         assert got2.event == "test.durable_heartbeat"
 
@@ -702,7 +702,7 @@ async def test_stream_resets_cleanly_on_stale_cursor_or_restored_db_generation(
         )
         await active.ready()
         (post_backup_id,) = live.ping(1)
-        assert (await active.event(timeout=1)).id == post_backup_id
+        assert (await active.event()).id == post_backup_id
 
         # Restore the pre-write backup into the live SQLite database.
         bkp_con = sqlite3.connect(backup_path)
@@ -714,7 +714,7 @@ async def test_stream_resets_cleanly_on_stale_cursor_or_restored_db_generation(
 
         # Next heartbeat tick sees `post_backup_id` is gone from SQLite and emits ready(reset=True).
         while True:
-            msg = await active.next(timeout=2)
+            msg = await active.next()
             if msg.event == "ready":
                 assert msg.data == {
                     "cursor": ids[-1],

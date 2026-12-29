@@ -8,6 +8,7 @@ from sqlalchemy import select
 
 from conftest import API
 from conftest import item_events as _events
+from measure import ARRIVES
 from slate.models import Event
 from test_mcp import call, err, http_mcp, ok
 from test_permissions import share
@@ -230,7 +231,7 @@ def test_a_change_that_lands_during_a_revert_is_never_overwritten(tmp_path, monk
     with Session() as s:
         revert.revert_event(s, actor, ev.id)
     for t in threads:
-        t.join(5)
+        t.join(ARRIVES)
     with Session() as s:
         assert s.get(Item, item.id).title == "third"
     engine.dispose()

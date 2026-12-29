@@ -271,7 +271,7 @@
               <div class="rule-edit-row">
                 <div class="rule-edit-assignees">
                   <span class="muted small">Assignees</span>
-                  <AssigneePicker assignees={editWhoAccounts} onchange={(h) => (editAssignees = h)} />
+                  <AssigneePicker assignees={editWhoAccounts} onchange={(h) => { editAssignees = h; }} />
                 </div>
                 <label class="inline small">
                   <input type="checkbox" bind:checked={editSkipWeekends} /> Skip weekends

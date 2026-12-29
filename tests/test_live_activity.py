@@ -156,7 +156,7 @@ async def test_lines_reach_an_open_board_with_no_id_and_leave_its_cursor_alone(l
         )
         assert r.status_code == 204, r.text
 
-        msg = await board.event(timeout=1)
+        msg = await board.event()
         assert msg.event == "item.activity" and msg.id is None
         assert msg.data["item_id"] == item_id and msg.data["actor_id"] == agent_id
         assert "id" not in msg.data
@@ -168,7 +168,7 @@ async def test_lines_reach_an_open_board_with_no_id_and_leave_its_cursor_alone(l
         again = (await client.get(f"{API}/events", headers=admin)).json()
         assert again["next_since"] == polled["next_since"]
         (stored,) = live.ping()
-        nxt = await board.event(timeout=1)
+        nxt = await board.event()
         assert nxt.id == stored and nxt.event == "test.pinged"
 
 

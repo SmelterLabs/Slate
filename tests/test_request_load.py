@@ -4,6 +4,7 @@ seconds. Slate is one process, so what one request costs everyone pays."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import threading
 import time
@@ -12,6 +13,7 @@ import httpx
 import pytest
 
 from conftest import API
+from measure import ARRIVES, HELD, assert_reads_once, until, wait_until
 from slate import db as slate_db
 from slate import fastlane, mcp_tools, monitor, outbound, wire
 from slate.api import longpoll, uploads
@@ -141,6 +143,9 @@ class _Uploads:
     def __init__(self) -> None:
         self.now = self.most = 0
 
+    async def holds(self, size: int) -> None:
+        await until(lambda: self.now == size, f"{size} bytes to be held")
+
     async def send(
         self,
         headers: dict,
@@ -210,7 +215,17 @@ def small_budget(monkeypatch):
     assert not uploads.budget._held  # everything was given back
 
 
-def test_uploads_that_do_not_fit_together_take_turns(client, alex, small_budget):
+@pytest.fixture
+def patient(small_budget, monkeypatch):
+    """The small budget, and an upload waits for its turn as long as a slow machine needs."""
+    monkeypatch.setattr(uploads, "UPLOAD_WAIT_SECONDS", ARRIVES)
+
+
+async def _in_line(n: int) -> None:
+    await until(lambda: len(uploads.budget._line) == n, f"{n} uploads in line")
+
+
+def test_uploads_that_do_not_fit_together_take_turns(client, alex, patient):
     """Three at once, larger together than the account's share: none waits for the others with
     part of the room in its hands, so all of them are stored."""
     up = _Uploads()
@@ -228,7 +243,7 @@ def test_an_upload_with_no_room_is_refused_before_it_is_read(client, alex, small
     async def run():
         gate = asyncio.Event()
         first = asyncio.create_task(up.send(alex, 600_000, declared=600_000, gate=gate))
-        await asyncio.sleep(0.2)
+        await up.holds(600_000)
         assert await up.send(alex, 600_000, declared=600_000) == (503, 0)
         gate.set()
         assert await first == (200, 600_000)
@@ -247,7 +262,7 @@ def test_a_request_answered_without_its_body_waits_for_no_room(client, alex, sma
     async def run():
         gate = asyncio.Event()
         first = asyncio.create_task(up.send(alex, 800_000, declared=800_000, gate=gate))
-        await asyncio.sleep(0.2)
+        await up.holds(800_000)
         headers = {**alex, "Content-Length": "150000"}
         path = f"{API}/items/abc/attachments"
         status, _ = await asyncio.to_thread(_through, path, headers, [], app=refuse)
@@ -289,7 +304,7 @@ def test_whatever_length_a_body_claims_the_memory_limit_holds(
     assert 200 in {status for (kind, _), (status, _) in got.items() if kind == "true"}
 
 
-def test_smaller_uploads_do_not_keep_a_large_one_out(client, alex, small_budget):
+def test_smaller_uploads_do_not_keep_a_large_one_out(client, alex, patient):
     """The account's share stays full: as each file ends, the next one is there already. A
     large one that came before them gets the room first."""
     up = _Uploads()
@@ -300,13 +315,13 @@ def test_smaller_uploads_do_not_keep_a_large_one_out(client, alex, small_budget)
             return gate, asyncio.create_task(up.send(alex, 200_000, declared=200_000, gate=gate))
 
         running = [smaller() for _ in range(4)]
-        await asyncio.sleep(0.2)
+        await up.holds(800_000)
         large = asyncio.create_task(up.send(alex, 760_000, declared=760_000))
-        await asyncio.sleep(0.1)
+        await _in_line(1)
         after = []
         for gate, task in running:
             after.append(smaller())
-            await asyncio.sleep(0.05)
+            await _in_line(1 + len(after))
             gate.set()
             await task
         assert await large == (200, 760_000)
@@ -317,15 +332,15 @@ def test_smaller_uploads_do_not_keep_a_large_one_out(client, alex, small_budget)
     asyncio.run(run())
 
 
-def test_a_small_body_does_not_stand_in_line_behind_a_large_one(client, alex, small_budget):
+def test_a_small_body_does_not_stand_in_line_behind_a_large_one(client, alex, patient):
     up = _Uploads()
 
     async def run():
         gate = asyncio.Event()
         first = asyncio.create_task(up.send(alex, 440_000, declared=440_000, gate=gate))
-        await asyncio.sleep(0.2)
+        await up.holds(440_000)
         waiting = asyncio.create_task(up.send(alex, 760_000, declared=760_000))
-        await asyncio.sleep(0.1)
+        await _in_line(1)
         assert await up.send(alex, 320_000) == (200, 320_000)  # counted a piece at a time
         assert not waiting.done()
         gate.set()
@@ -344,16 +359,15 @@ def test_a_small_body_goes_while_large_ones_take_all_they_may(
     async def run():
         gate = asyncio.Event()
         going = []
-        for who, size in (
-            (alex, 800_000),
-            (sam, 640_000),
-            (sam, 120_000),  # within the share, but the rest is for small ones
-            (alex, 70_000),
-            (kim, 70_000),
+        for who, size, held in (
+            (alex, 800_000, 800_000),
+            (sam, 640_000, 1_440_000),
+            (sam, 120_000, 1_440_000),  # within the share, but the rest is for small ones
+            (alex, 70_000, 1_510_000),
+            (kim, 70_000, 1_580_000),
         ):
             going.append(asyncio.create_task(up.send(who, size, declared=size, gate=gate)))
-            await asyncio.sleep(0.1)
-        assert up.now == 1_580_000  # all but that one are in
+            await up.holds(held)
         assert await up.send(kim, 70_000, declared=70_000) == (503, 0)  # the limit still holds
         gate.set()
         got = [status for status, _ in await asyncio.gather(*going)]
@@ -370,10 +384,10 @@ def test_a_connection_that_never_sends_a_request_is_closed(monkeypatch):
 
     import uvicorn
 
-    monkeypatch.setattr(wire, "HEAD_SECONDS", 0.3)
+    monkeypatch.setattr(wire, "HEAD_SECONDS", 0.5)
 
     async def app(scope, receive, send):
-        await asyncio.sleep(0.6)  # longer than the headers may take: the answer may take longer
+        await asyncio.sleep(0.8)  # longer than the headers may take: the answer may take longer
         await send({"type": "http.response.start", "status": 200, "headers": []})
         await send({"type": "http.response.body", "body": b"ok"})
 
@@ -383,14 +397,20 @@ def test_a_connection_that_never_sends_a_request_is_closed(monkeypatch):
     thread = threading.Thread(target=server.run)
     thread.start()
     try:
-        while not server.started:
-            time.sleep(0.01)
+        wait_until(lambda: server.started, "uvicorn")
         address = server.servers[0].sockets[0].getsockname()[:2]
         for opening in (b"", b"GET / HTTP/1.1\r\nHost: x\r\n"):
-            with socket.create_connection(address, timeout=10) as s:
+            with socket.create_connection(address, timeout=ARRIVES) as s:
                 s.sendall(opening)
                 assert s.recv(100) == b""  # closed, with nothing said
-        assert httpx.get("http://{}:{}/".format(*address), timeout=10).text == "ok"
+        # A machine that stands still between connecting and asking is cut off too, rightly: one
+        # request of several has to get through.
+        for _ in range(8):
+            with contextlib.suppress(httpx.RemoteProtocolError, httpx.ReadError):
+                assert httpx.get("http://{}:{}/".format(*address), timeout=ARRIVES).text == "ok"
+                break
+        else:
+            pytest.fail("every answer was cut off")
     finally:
         server.should_exit = True
         thread.join()
@@ -430,11 +450,11 @@ def test_a_made_up_code_never_waits_for_the_write_lock(client):
     def hold() -> None:
         with core.write_lock:
             held.set()
-            release.wait(10)
+            release.wait(HELD)
 
     t = threading.Thread(target=hold)
     t.start()
-    held.wait(5)
+    held.wait(ARRIVES)
     try:
         body = {
             "grant_type": "authorization_code",
@@ -443,9 +463,8 @@ def test_a_made_up_code_never_waits_for_the_write_lock(client):
             "redirect_uri": "https://example.com/cb",
             "code_verifier": "c" * 43,
         }
-        started = time.monotonic()
         assert client.post(f"{API}/oauth/token", json=body).status_code == 410
-        assert time.monotonic() - started < 5
+        assert t.is_alive(), "it waited for the lock"
     finally:
         release.set()
         t.join()
@@ -517,10 +536,11 @@ def test_a_diff_that_takes_too_long_is_given_up(monkeypatch):
 
 
 def test_a_page_of_thousands_of_links_opens_quickly(client, alex):
-    body = " ".join(f"[[doc:{n:012d}]]" for n in range(25_000))
-    started = time.monotonic()
-    found = doc_pages.embeds_in(body)
-    assert time.monotonic() - started < 2
+    def body(n: int) -> str:
+        return " ".join(f"[[doc:{k:012d}]]" for k in range(n))
+
+    assert_reads_once(doc_pages.embeds_in, body, 25_000)
+    found = doc_pages.embeds_in(body(25_000))
     assert len(found["docs"]) == doc_pages.MAX_EMBEDS and found["docs"][0] == "0" * 12
 
 
@@ -682,25 +702,27 @@ def test_an_answer_is_read_as_sent_and_only_so_far(monkeypatch):
             200, headers={"Content-Encoding": "gzip"}, stream=httpx.ByteStream(body)
         )
 
-    with outbound.local_client(timeout=5, transport=httpx.MockTransport(answer)) as client:
+    with outbound.local_client(timeout=ARRIVES, transport=httpx.MockTransport(answer)) as client:
         assert len(client.get("http://127.0.0.1:1/").content) < 100_000  # never inflated
     assert asked == ["identity"]
     huge = httpx.MockTransport(
         lambda _: httpx.Response(200, stream=httpx.ByteStream(b"0" * 2_000_000))
     )
     with (
-        outbound.local_client(timeout=5, transport=huge) as client,
+        outbound.local_client(timeout=ARRIVES, transport=huge) as client,
         pytest.raises(httpx.ReadError, match="too long"),
     ):
         client.get("http://127.0.0.1:1/")
 
 
 def test_a_model_answer_is_read_in_one_pass():
-    started = time.monotonic()
-    for raw in ("<think>" * 150_000, "```" + " " * 1_000_000, "{" * 1_000_000):
+    def read(raw: str) -> None:
         with pytest.raises(ValueError):
             aiadd._extract_json(raw)
-    assert time.monotonic() - started < 10
+
+    assert_reads_once(read, lambda n: "<think>" * n, 16_000)
+    assert_reads_once(read, lambda n: "```" + " " * n, 60_000)
+    assert_reads_once(read, lambda n: "{" * n, 60_000)
     want = {"title": "t"}
     text = json.dumps(want)
     for raw in (

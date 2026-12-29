@@ -30,6 +30,11 @@ export default defineConfig({
   fullyParallel: false,
   workers: 1,
   retries: 0,
+  // These end a test that waits for something that never comes. They are not speed checks: each wait
+  // ends when its thing arrives, and a shared machine can stand still for seconds. A wait in a spec
+  // names a shorter time only as one look inside a `toPass` loop.
+  timeout: 120_000,
+  expect: { timeout: 20_000 },
   reporter: process.env.CI ? 'github' : 'list',
   globalSetup: './e2e/global-setup.ts',
   use: {

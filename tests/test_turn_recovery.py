@@ -355,7 +355,7 @@ async def test_a_clear_that_leaves_a_mention_waiting_wakes_the_runner(live):  # 
         assert r.status_code == 200 and r.json()["pending"] is True
         hint = None
         for _ in range(4):
-            msg = await stream.event(timeout=1)
+            msg = await stream.event()
             if msg.event == "work":
                 hint = msg
                 break

@@ -62,7 +62,8 @@ test('a drawer from the sidebar: folder, upload, reading state, pin, move', asyn
 
   // Reading state: click the file; the rail and discussion open; pin the revision.
   await page.getByTestId('drawer-table').locator('tr[data-kind="folder"] .row-link').click();
-  await page.getByTestId('drawer-table').locator('tr[data-kind="file"] .row-link').click();
+  // By name: until the folder is open, the file on show is the one at the top.
+  await page.getByTestId('drawer-table').locator('tr[data-kind="file"]', { hasText: 'notes' }).locator('.row-link').click();
   await expect(page.getByRole('complementary', { name: 'In this drawer' })).toContainText('notes');
   await expect(page.getByRole('complementary', { name: 'Discussion' })).toBeVisible();
   await expect(page.getByTestId('file-meta')).toContainText('Revision 1');

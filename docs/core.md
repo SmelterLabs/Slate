@@ -293,9 +293,9 @@ then `created_at`, then `id` by default; `order=completed|archived|trashed|updat
 newest first by that date (items without it last). Pagination is `limit` (1 to 1000) and
 `offset` (`docs/fast-lane.md`). New items get `position = max + 1` in their list. `views()` turns
 rows into output dicts with a fixed set of batch queries (statuses, assignees, tags, subtask
-counts, links…), never one per item. Measured: 10,000 items in
-5 lists, `GET /items?list_id=&tag=` returns 176 rows in ~11 ms median through the test client
-(`tests/test_perf.py`, marker `perf`; skip with `-m "not perf"`).
+counts, links…), never one per item. Asking one
+list for a tag costs what that list holds, however many tasks the other lists have
+(`tests/test_perf.py` counts SQLite's steps).
 
 **`external_ref` is unique when set** (partial unique index `ux_items_external_ref`): one card
 per thing an outside filer tracks. `service/items.py` `_claim_ref` checks

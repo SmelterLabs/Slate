@@ -1,8 +1,10 @@
 <script lang="ts">
   // Assignees are accounts (AGENTS.md rule 2): people first, then agents (🤖). A searchable
   // portaled popover; ticking toggles and saves at once (one PATCH of the whole set, by handle).
-  // The popover stays open for several ticks in a row and closes on a click outside or Escape.
+  // The popover stays open for several ticks in a row and closes on a click outside or Escape;
+  // a tick made before the last one is saved keeps it (`savedSet`).
   import { isPhoneViewport, placePopover, popover, portal } from '../lib/popover';
+  import { savedSet } from '../lib/savedset.svelte';
   import { board } from '../lib/store.svelte';
   import type { Assignee } from '../lib/types';
   import Avatars from './Avatars.svelte';
@@ -10,7 +12,7 @@
   let {
     assignees,
     onchange,
-  }: { assignees: Assignee[]; onchange: (handles: string[]) => void } = $props();
+  }: { assignees: Assignee[]; onchange: (handles: string[]) => void | Promise<unknown> } = $props();
 
   let open = $state(false);
   let q = $state('');
@@ -53,9 +55,11 @@
       ),
   );
 
+  const edited = savedSet(() => assignees.map((a) => a.handle), (next) => onchange(next));
+
   function toggle(handle: string) {
-    const have = assignees.map((a) => a.handle);
-    onchange(have.includes(handle) ? have.filter((h) => h !== handle) : [...have, handle]);
+    const have = edited.now;
+    void edited.set(have.includes(handle) ? have.filter((h) => h !== handle) : [...have, handle]);
   }
 </script>
 
@@ -87,7 +91,7 @@
       <input aria-label="Find someone" placeholder="Find a person or agent" bind:this={search} bind:value={q} />
       <ul class="picker-list">
         {#each candidates as a (a.id)}
-          {@const on = assignees.some((x) => x.id === a.id)}
+          {@const on = edited.now.includes(a.handle)}
           <li>
             <label>
               <input type="checkbox" checked={on} onchange={() => toggle(a.handle)} />
