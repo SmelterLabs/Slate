@@ -55,8 +55,20 @@ Paths like `service/items.py` are relative to [src/slate](../src/slate/). See th
   together: with `(type, id)` alone SQLite walks a whole type for each item. No `ANALYZE` runs, so
   SQLite chooses by the columns an index covers, not by the data. Given a type and many subject ids
   it walks the type, so a read of the events about a set of rows asks by `subject_id` alone and
-  checks the type in Python (`comments._events_about`). `items (list_id, position)` gives a new card
-  the end of its list.
+  checks the type in Python (`comments._events_about`).
+- **Picking tasks never reads their text.** A task's status, dates and archive mark are stored after
+  `body_md`, and SQLite reaches them by reading the text first. So `ix_items_listing` holds what
+  tasks are picked by: the board, a list, the archive, Today and the tag and agent counts are
+  answered from the index, and only the tasks shown are read. A column added to one of those filters,
+  or to the board's order, goes into the index too; `updated_at` stays out, because every write
+  changes it. It starts with `list_id, position`, which also gives a new card the end of its list.
+  An index on these columns that starts with `id` makes SQLite plan other reads far worse.
+  `ix_items_due_at` does the same for the due check, in the order it works. To count rows that hang
+  on open tasks, ask for `item_id IN (open tasks)`; a join reads each task's row.
+- **Few among many** get a partial index: the trash, agent badges, open questions
+  (`ix_comments_open_ask`) and messages turned into tasks (`ix_messages_item_id`). With the other
+  rows in it, SQLite uses the trash index to find what is not in the trash, which is nearly
+  everything. Tests for both: `tests/test_read_costs.py`.
 - **`items.last_due_event`**: the last due stage emitted for the item, which makes due events
   idempotent (`docs/recurrence.md`, Due events).
 - **`lists.default_status_id` ↔ `statuses.list_id`** is a circular FK; `use_alter=True` names it,

@@ -1,10 +1,12 @@
 """What reading the log and filing a card cost, in SQLite steps, which other load cannot move:
 events and cards that a read does not return must not add to it. And naming a stored file must not
-read the file."""
+read the file, nor picking tasks by status or date their text."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 
 import pytest
 from sqlalchemy import event, insert
@@ -22,19 +24,24 @@ from slate.models import (
     DocWake,
     Event,
     Item,
+    Message,
     MessageFile,
     Source,
     utcnow,
 )
 from slate.service import (
     access,
+    agents,
     attachments,
     audit,
     chat,
     comments,
     doc_threads,
+    due,
     items,
     permissions,
+    tags,
+    today,
     turns,
 )
 from slate.service.core import Actor, apply_change
@@ -236,11 +243,13 @@ def test_members_and_facets_name_who_acted(client, alex, todo, make_account, db)
 
 
 @contextmanager
-def _walks_no_file(db):
-    """Fails if a SELECT run inside reads a stored file's row at or past its bytes: SQLite
-    reaches a later column by reading every page of the file before it. Judged from the compiled
+def _reads(db, *tables) -> Iterator[list[tuple[str, dict[str, set[str]]]]]:
+    """Fills the list, at the end, with each SELECT run inside and the columns it takes from the
+    rows of `tables`: `{table: columns}`, a table left out when it is not even opened. SQLite
+    reaches a column by reading what is stored before it in the row. Judged from the compiled
     statement (`EXPLAIN`), because how a plan is worded differs between SQLite versions."""
     seen: list[tuple] = []
+    found: list[tuple[str, dict[str, set[str]]]] = []
 
     def note(_conn, _cursor, sql, params, *_):
         if sql.startswith(("SELECT", "WITH")):  # a guest's filter is a recursive CTE
@@ -248,26 +257,38 @@ def _walks_no_file(db):
 
     event.listen(engine, "before_cursor_execute", note)
     try:
-        yield
+        yield found
     finally:
         event.remove(engine, "before_cursor_execute", note)
     raw = db.connection().connection.driver_connection
-    bytes_at = {  # the table's root page: where `data` stands in its rows
+    at_page = {
         raw.execute(
             "SELECT rootpage FROM sqlite_master WHERE type = 'table' AND name = ?", (t.name,)
-        ).fetchone()[0]: list(t.c).index(t.c.data)
-        for t in (DocFile.__table__, MessageFile.__table__)
+        ).fetchone()[0]: t
+        for t in (model.__table__ for model in tables)
     }
-    checked = 0
     for sql, params in seen:
         ops = raw.execute(f"EXPLAIN {sql}", params).fetchall()
-        first = {
-            p1: bytes_at[p2] for _, op, p1, p2, *_ in ops if op == "OpenRead" if p2 in bytes_at
-        }
-        late = [p2 for _, op, p1, p2, *_ in ops if op == "Column" and p2 >= first.get(p1, 1000)]
-        assert not late, f"reads columns {late} of a file's row: {sql}"
-        checked += "doc_files" in sql or "message_files" in sql
-    assert checked, "no statement read a files table"
+        reads = [(p1, p2) for _, op, p1, p2, *_ in ops if op == "OpenRead"]
+        opened = {cursor: at_page[page] for cursor, page in reads if page in at_page}
+        rows: dict[str, set[str]] = {t.name: set() for t in opened.values()}
+        for _, op, p1, p2, *_ in ops:
+            if op == "Column" and p1 in opened:
+                rows[opened[p1].name].add(opened[p1].c[p2].name)
+        found.append((sql, rows))
+
+
+@contextmanager
+def _walks_no_file(db):
+    """Fails if a SELECT run inside reads a stored file's row at or past its bytes."""
+    with _reads(db, DocFile, MessageFile) as reads:
+        yield
+    for sql, rows in reads:
+        for model in (DocFile, MessageFile):
+            names = [c.name for c in model.__table__.c]
+            late = rows.get(model.__tablename__, set()) & set(names[names.index("data") :])
+            assert not late, f"reads {late} of a file's row: {sql}"
+    assert any("doc_files" in sql or "message_files" in sql for sql, _ in reads), "no file read"
 
 
 @pytest.mark.parametrize("who", ["owner", "guest"])
@@ -354,3 +375,116 @@ def test_an_upload_does_not_read_every_file_to_check_the_quota(make_account, db,
         attachments.check_storage(db, member["id"], 1000)
     with pytest.raises(Invalid, match="storage limit"):
         attachments.check_storage(db, member["id"], 1001)
+
+
+@pytest.mark.parametrize("read", ["board", "list", "archive", "agenda", "everyone", "tags"])
+def test_picking_tasks_does_not_read_them(client, alex, todo, actor, db, read):
+    """A task's status, dates and archive mark are stored after its text."""
+    card = {"list_id": todo["id"], "title": "Milk", "due_at": "2020-01-01", "tags": ["shop"]}
+    kept, gone = (client.post(f"{API}/items", json=card, headers=alex).json() for _ in "ab")
+    client.post(f"{API}/items/{gone['id']}/archive", headers=alex)
+    me = actor.account_id
+    fn = {
+        "board": lambda: items.query_items(db, only_ids=True),
+        "list": lambda: items.query_items(db, list_id=todo["id"], closed=False, only_ids=True),
+        "archive": lambda: items.query_items(db, archived=True, order="archived", only_ids=True),
+        "agenda": lambda: [i.id for i in today.today(db, me, keys_only=True)["overdue"]],
+        "everyone": lambda: [
+            i.id for i in today.today(db, me, keys_only=True, scope="all")["overdue"]
+        ],
+        "tags": lambda: list(tags.usage_counts(db).values()),
+    }[read]
+    with _reads(db, Item) as reads:
+        got = fn()
+    assert got == {"archive": [gone["id"]], "tags": [1]}.get(read, [kept["id"]])
+    assert [rows for sql, rows in reads if "FROM items" in sql or "JOIN items" in sql]
+    # The Asks of an agenda start from the few open questions and look their cards up.
+    assert not [sql for sql, rows in reads if "items" in rows and "min(comments" not in sql]
+
+
+def test_counting_an_agents_open_tasks_does_not_read_them(client, alex, todo, make_account, db):
+    make_account("my-agent")
+    card = {"list_id": todo["id"], "title": "Milk", "assignees": ["my-agent"]}
+    client.post(f"{API}/items", json=card, headers=alex)
+    with _reads(db, Item) as reads:
+        roster = agents.roster(db)
+    assert [a["open_assigned"] for a in roster] == [1]
+    counts = [rows for sql, rows in reads if "count(*)" in sql and "item_assignees" in sql]
+    assert counts == [{}]
+
+
+def test_the_due_check_reads_only_the_tasks_it_acts_on(client, alex, todo, db):
+    card = {"list_id": todo["id"], "title": "Milk", "due_at": "2020-01-01"}
+    client.post(f"{API}/items", json=card, headers=alex)
+    with _reads(db, Item) as reads:
+        assert due.emit_due_events(db, now=utcnow())
+        db.rollback()
+    picked = next(rows["items"] for sql, rows in reads if "items.last_due_event !=" in sql)
+    # The row itself is only read for a task that passed: what it is judged by is in the index.
+    assert not picked & {"due_at", "archived_at", "parked_until", "last_due_event", "status_id"}
+
+
+def _more(db, actor, todo, n):
+    """`n` more tasks and `n` more chat messages, none of them in question."""
+    task = {
+        "list_id": todo["id"],
+        "title": "Old card",
+        "created_by": actor.account_id,
+        "status_id": todo["default_status_id"],
+    }
+    said = {"channel": "general", "author_id": actor.account_id, "body_md": "Hi"}
+    with apply_change(db, actor) as cx:
+        db.execute(insert(Item), [{**task, "id": new_id()} for _ in range(n)])
+        db.execute(insert(Message), [{**said, "id": new_event_id()} for _ in range(n)])
+        cx.record("test.seeded")
+
+
+@pytest.mark.parametrize("read", ["open", "badges", "retries"])
+def test_more_tasks_and_chat_do_not_slow_a_read_of_one(client, alex, todo, actor, db, read):
+    body = {"list_id": todo["id"], "title": "Milk"}
+    card = client.post(f"{API}/items", json=body, headers=alex).json()["id"]
+    now = utcnow() + timedelta(days=1)
+    fn = {
+        "open": lambda: items.views(db, [db.get(Item, card)])[0]["title"],
+        "badges": lambda: due.clear_stale_badges(db, now=now),
+        "retries": lambda: due.retry_failed_runs(db, now=now),
+    }[read]
+    _more(db, actor, todo, 100)
+    fn()
+    before, few = steps(db, fn)
+    _more(db, actor, todo, 2000)
+    after, many = steps(db, fn)
+    assert after == before
+    assert many < few * 1.5 + 200, f"{few} -> {many}"
+
+
+def test_finding_open_questions_does_not_read_the_discussion(client, alex, todo, make_account, db):
+    make_account("my-agent")
+    body = {"list_id": todo["id"], "title": "Milk"}
+    card = client.post(f"{API}/items", json=body, headers=alex).json()["id"]
+    for text, asked in (("Hello", None), ("Which?", "my-agent")):
+        note = {"body_md": text} | ({"assignee": asked} if asked else {})
+        r = client.post(f"{API}/items/{card}/comments", json=note, headers=alex)
+        assert r.status_code == 201, r.text
+    with _reads(db, Comment) as reads:
+        view = items.views(db, [db.get(Item, card)])[0]
+    assert view["comment_count"] == 2
+    [asks] = [r for sql, r in reads if sql.startswith("SELECT comments.item_id, comments.assignee")]
+    assert not asks.get("comments")
+
+
+def test_an_agenda_lists_equal_tasks_oldest_first(client, alex, todo, actor, db):
+    """Same priority, same due date: in the order they were filed, whichever list they are in."""
+    body = {"section_id": todo["section_id"], "name": "Errands"}
+    other = client.post(f"{API}/lists", json=body, headers=alex).json()
+    filed = [
+        client.post(
+            f"{API}/items",
+            json={"list_id": place["id"], "title": "Milk", "due_at": "2020-01-01"},
+            headers=alex,
+        ).json()["id"]
+        for place in (todo, other, todo, other)
+    ]
+    for scope in ("mine", "all"):
+        r = client.get(f"{API}/today", params={"scope": scope, "fields": "id"}, headers=alex)
+        assert [i["id"] for i in r.json()["overdue"]] == filed
