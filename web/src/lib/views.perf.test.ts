@@ -1,7 +1,9 @@
-// The board at scale: regrouping 20,000 items must stay well under a frame budget's worth of
-// work per live event. Budgets are generous (CI runners are slow); the measured numbers are in
-// docs/PERFORMANCE.md. Prints its timings so a regression shows before it fails.
+// The board at scale: every live event regroups its items, 20,000 of them here. What that costs is
+// compared with the least any grouping could do with the same items (one pass, one sort, one map),
+// and with an eighth of them eight times over, both timed beside it: a check in milliseconds would
+// measure the machine. The numbers in milliseconds are in docs/PERFORMANCE.md.
 import { describe, expect, it } from 'vitest';
+import { costsAtMost, growsWithSize, plainly } from '../test-speed';
 import { LIST, item } from './fixtures';
 import type { Account, Item, List, Section } from './types';
 import { normalizeConfig, runView, type Ctx, type Scope, type ViewConfig } from './views';
@@ -60,19 +62,9 @@ const ctx: Ctx = {
 };
 const EVERYTHING: Scope = { kind: 'everything' };
 
-function time(fn: () => unknown, runs = 7): number {
-  fn(); // warm the day cache and the JIT
-  const xs: number[] = [];
-  for (let i = 0; i < runs; i++) {
-    const t = performance.now();
-    fn();
-    xs.push(performance.now() - t);
-  }
-  return xs.sort((a, b) => a - b)[Math.floor(runs / 2)];
-}
-
-describe('runView at 20,000 items', () => {
+describe(`runView at ${ITEMS} items`, () => {
   const items = seeded();
+  const eighth = items.filter((_, n) => n % 8 === 0);
   const cases: [string, Partial<ViewConfig>][] = [
     ['due (This week)', { group_by: 'due' }],
     ['status', { group_by: 'status_kind' }],
@@ -81,13 +73,13 @@ describe('runView at 20,000 items', () => {
     ['priority, sorted by due', { group_by: 'priority', sort: [{ field: 'due', dir: 'asc' }] }],
   ];
   for (const [name, over] of cases) {
-    it(`groups by ${name} in under 250 ms`, () => {
+    it(`groups by ${name} for a few times the least it could cost, however many there are`, () => {
       const config = { ...normalizeConfig(null, EVERYTHING), ...over } as ViewConfig;
-      const groups = runView(items, EVERYTHING, config, ctx);
-      expect(groups.reduce((n, g) => n + g.items.length, 0)).toBeGreaterThan(ITEMS / 3);
-      const ms = time(() => runView(items, EVERYTHING, config, ctx));
-      console.log(`runView ${ITEMS} items, group by ${name}: ${ms.toFixed(1)} ms`);
-      expect(ms).toBeLessThan(250);
+      const run = (some: Item[]) => runView(some, EVERYTHING, config, ctx);
+      expect(run(items).reduce((n, g) => n + g.items.length, 0)).toBeGreaterThan(ITEMS / 3);
+      // It costs 0.3 to 2 times the plain grouping.
+      costsAtMost(5, () => run(items), () => plainly(items), `group by ${name}`);
+      growsWithSize(run, items, eighth, `group by ${name}`);
     });
   }
 });

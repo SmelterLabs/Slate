@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from conftest import API
+from measure import ARRIVES, HELD
 from slate.models import Event
 
 
@@ -477,12 +478,12 @@ def test_a_doc_upload_waiting_for_the_write_lock_does_not_stall_other_requests(
     def hold() -> None:
         with core.write_lock:  # any slow change holding the lock
             held.set()
-            release.wait(5)
+            release.wait(HELD)
 
     with client:  # one shared event loop, as under uvicorn
         holder = threading.Thread(target=hold)
         holder.start()
-        held.wait(2)
+        held.wait(ARRIVES)
         result = {}
         up = threading.Thread(
             target=lambda: result.setdefault(
@@ -497,13 +498,12 @@ def test_a_doc_upload_waiting_for_the_write_lock_does_not_stall_other_requests(
         )
         up.start()
         time.sleep(0.3)  # the upload is now waiting for the lock
-        t0 = time.perf_counter()
         r = client.get("/healthz")
-        waited = time.perf_counter() - t0
+        still_held = holder.is_alive()
         release.set()
         holder.join()
         up.join()
-    assert r.status_code == 200 and waited < 1.0, waited
+    assert r.status_code == 200 and still_held, "/healthz waited behind the upload"
     assert result["r"].status_code == 201, result["r"].text
 
 

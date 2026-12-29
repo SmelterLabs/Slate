@@ -41,7 +41,7 @@ for (const color of [null, 'blue']) {
                   await el(id).getByLabel('Select').click();
                   await expect(el(id)).toHaveClass(/selected/);
                 }
-                await page.waitForTimeout(250); // the shadow's own transition
+                await el(id).evaluate((e) => Promise.allSettled(e.getAnimations().map((a) => a.finished))); // the shadow's own transition
                 seen.push(await shadow(el(id)));
                 if (state === 'selected') await el(id).getByLabel('Select').click();
               }

@@ -2,8 +2,10 @@
 // Everything (a page that mixes sections) a wash and a section pill on its cards. Cleared with
 // "No colour", both go. Needs a server that stores Section.color.
 import { expect, test } from '@playwright/test';
-import { api, seed, signedIn } from './support';
+import { api, scrollToCard, seed, signedIn } from './support';
 
+// Everything opens as its own first view, not as whichever one another spec left.
+test.beforeEach(() => api('PATCH', '/me/prefs', { last_view: null, view_drafts: null }));
 test.afterEach(async () => {
   await api('PATCH', `/sections/${seed().sectionId}`, { color: null });
 });
@@ -12,7 +14,7 @@ test('give a section a colour from its menu, see it in the sidebar and on Everyt
   await signedIn(page, '/#/everything', { ready: true });
   const section = page.locator(`.nav-section[data-section-id="${seed().sectionId}"]`);
   const card = page.locator(`.card[data-item="${seed().dragId}"]`);
-  await expect(card).toBeVisible();
+  await scrollToCard(page, card); // other specs' cards share its column
   await expect(card).not.toHaveClass(/section-tint/);
 
   await section.getByRole('button', { name: 'Personal options' }).click();

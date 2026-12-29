@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 
 import test_permissions
+from measure import steps
 from test_permissions import share  # noqa: F401
 
 world = test_permissions.world
@@ -860,24 +861,6 @@ def test_a_link_is_seen_only_by_who_sees_both_its_tasks(client, alex, world, db)
             assert set(r.json()["blocked_by"]) == {a for a, b in seen if b == card}, name
 
 
-def _steps(db, read) -> int:
-    """How many SQLite steps `read()` takes on `db`: work a busy machine cannot change."""
-    steps = 0
-
-    def step() -> int:
-        nonlocal steps
-        steps += 1
-        return 0
-
-    driver = db.connection().connection.driver_connection
-    driver.set_progress_handler(step, 1)
-    try:
-        read()
-    finally:
-        driver.set_progress_handler(None, 0)
-    return steps
-
-
 def _more_tasks(lst: dict, account_id: str, tag_id: str) -> None:
     """300 more tasks in `lst`, each with a comment and a tag."""
     from sqlalchemy import insert
@@ -945,10 +928,10 @@ def test_reading_a_card_does_not_cost_more_as_the_board_grows(client, alex, worl
         "blocked": read_blocked,
         **{m.__tablename__: read_rows(m) for m in (Comment, ItemTag, ItemAssignee)},
     }
-    before = {name: _steps(db, read) for name, read in reads.items()}
+    before = {name: steps(db, read)[1] for name, read in reads.items()}
     _more_tasks(todo, agent["id"], tag["id"])
     assert len(db.scalars(select(Item.id)).all()) == 302
-    after = {name: _steps(db, read) for name, read in reads.items()}
+    after = {name: steps(db, read)[1] for name, read in reads.items()}
     # The blocked rule walks the visible tasks once: a few steps for each of the 300.
     assert 0 < after.pop("blocked") < before.pop("blocked") + 300 * 20
     assert all(0 < after[k] < before[k] * 1.5 for k in before), (before, after)
@@ -979,7 +962,7 @@ def test_a_caller_who_sees_few_tasks_does_not_pay_for_the_rest(client, alex, wor
 
     # "itre" is inside a word: only the scan of the comments' text finds it.
     reads = {"tags": list_tags, "none": search_for("zzz", []), "part": search_for("itre", [milk])}
-    before = {name: _steps(db, read) for name, read in reads.items()}
+    before = {name: steps(db, read)[1] for name, read in reads.items()}
     _more_tasks(world["clients"], agent["id"], office["id"])
-    after = {name: _steps(db, read) for name, read in reads.items()}
+    after = {name: steps(db, read)[1] for name, read in reads.items()}
     assert all(0 < after[k] < before[k] + 300 for k in before), (before, after)

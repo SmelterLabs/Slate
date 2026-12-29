@@ -95,14 +95,18 @@ jobs:
           python3 -I pr/.trusted/check_private_terms.py --message "$RUNNER_TEMP/commits.txt"
 
   # Slate under load (scripts/load_test.py --ci): a 5,000-item board, five agents checking in
-  # and writing in batches, two boards on the live stream. Fails when a number in
-  # bench/budgets.json is broken; the numbers are kept as an artifact. docs/PERFORMANCE.md.
+  # and writing in batches, two boards on the live stream. The baseline commit that
+  # bench/budgets.json names runs on the same machine, and the job fails when this one is slower by
+  # more than the multiples written there; the numbers are kept as an artifact. docs/PERFORMANCE.md.
   bench:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      # The whole history holds the baseline commit: later steps have no token to fetch it with, and
+      # a private copy of this repository would need one.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:

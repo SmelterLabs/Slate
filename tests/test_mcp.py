@@ -16,6 +16,7 @@ from mcp.client.streamable_http import streamable_http_client
 from sqlalchemy import select
 
 from conftest import API
+from measure import ARRIVES
 from slate import mcp_server, mcp_stdio, mcp_tools
 from slate.app import create_app
 from slate.db import SessionLocal
@@ -1251,6 +1252,30 @@ async def test_stdio_mode_calls_rest_with_the_token():
     assert first.headers["x-slate-session-ref"] == "laptop"
 
 
+@pytest.mark.parametrize(
+    ("status", "body"), [(200, b"<html>Sign in"), (200, b""), (202, b""), (302, b"")]
+)
+async def test_stdio_mode_takes_only_slate_s_reply_for_success(status, body):
+    """A sign-in page or a redirect in front of Slate must not read as a finished write."""
+    backend = mcp_server.RestBackend(
+        httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _request: httpx.Response(status, content=body)),
+            base_url="http://slate.example.com",
+        ),
+        token="t",
+    )
+    async with Client(
+        mcp_server.build_server(lambda _ctx: backend, list(mcp_tools.TOOLS))
+    ) as client:
+        for action, params in (
+            ("create", {"list_id": "L1", "title": "x"}),
+            ("delete", {"id": "a"}),
+        ):
+            assert err(
+                await call(client, "slate_item", action, **params)
+            ) == mcp_stdio.not_from_slate("http://slate.example.com", status)
+
+
 async def test_stdio_mode_end_to_end_against_the_rest_api(client, alex, todo):
     """The REST client's paths and bodies are right: route MockTransport into the real app."""
 
@@ -1650,12 +1675,10 @@ async def test_item_list_by_external_ref_and_409_carries_existing_id(alex):
 
 async def test_mcp_work_next_longpoll_wakes_on_new_task(client, alex, todo, make_account):
     import asyncio
-    import time
 
     agent, agent_headers = make_account("my-agent", ("read", "write"))
     async with http_mcp(agent_headers) as mcp:
-        started = time.perf_counter()
-        waiter = asyncio.create_task(call(mcp, "slate_work", "next", wait=5))
+        waiter = asyncio.create_task(call(mcp, "slate_work", "next", wait=25))
         await asyncio.sleep(0.15)
         created = client.post(
             f"{API}/items",
@@ -1663,9 +1686,7 @@ async def test_mcp_work_next_longpoll_wakes_on_new_task(client, alex, todo, make
             headers=alex,
         )
         assert created.status_code == 201, created.text
-        got = ok(await asyncio.wait_for(waiter, timeout=3.0))
-        elapsed = time.perf_counter() - started
-        assert elapsed < 2.5, f"work next waited {elapsed:.2f} s instead of waking"
+        got = ok(await asyncio.wait_for(waiter, ARRIVES))  # woken: `wait` is longer
         assert got["item"]["id"] == created.json()["id"]
         assert got["lease"]["run_id"]
 
@@ -1674,7 +1695,6 @@ async def test_mcp_checkin_longpoll_wakes_on_event_and_handles_fields(
     client, alex, todo, make_account
 ):
     import asyncio
-    import time
 
     agent, agent_headers = make_account("my-agent", ("read", "write"))
     async with http_mcp(agent_headers) as mcp:
@@ -1684,9 +1704,8 @@ async def test_mcp_checkin_longpoll_wakes_on_event_and_handles_fields(
         initial = ok(await call(mcp, "slate_checkin"))
         since = initial["next_since"]
 
-        started = time.perf_counter()
         waiter = asyncio.create_task(
-            call(mcp, "slate_checkin", since=since, wait=5, fields=["title"])
+            call(mcp, "slate_checkin", since=since, wait=25, fields=["title"])
         )
         await asyncio.sleep(0.15)
         created = client.post(
@@ -1695,9 +1714,7 @@ async def test_mcp_checkin_longpoll_wakes_on_event_and_handles_fields(
             headers=alex,
         )
         assert created.status_code == 201, created.text
-        got = ok(await asyncio.wait_for(waiter, timeout=3.0))
-        elapsed = time.perf_counter() - started
-        assert elapsed < 2.5, f"checkin waited {elapsed:.2f} s instead of waking"
+        got = ok(await asyncio.wait_for(waiter, ARRIVES))  # woken: `wait` is longer
         assert any(n["why"] == "assigned" for n in got["news"]), got["news"]
         assert got["queue"]
         assert set(got["queue"][0]) == {"id", "title"}

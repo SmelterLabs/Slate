@@ -9,6 +9,7 @@ import json
 import pytest
 
 from conftest import API
+from measure import ARRIVES, HELD
 from slate import batch, ratelimit
 from slate.service import attachments, checklists, comments, core, doc_files, doc_pages
 from slate.service import templates as templates_svc
@@ -294,16 +295,17 @@ def test_a_batch_that_only_reads_takes_no_lock(client, alex, item):
     def hold() -> None:
         with core.write_lock:
             held.set()
-            release.wait(10)
+            release.wait(HELD)
 
     t = threading.Thread(target=hold)
     t.start()
-    held.wait(5)
+    held.wait(ARRIVES)
     try:
         ops = [{"tool": "item", "action": "get", "params": {"id": item["id"]}}] * 3
         assert _ok(_batch(client, alex, ops))["results"][2]["result"]["id"] == item["id"]
         r = _batch(client, alex, [*ops, {"tool": "item", "action": "get", "params": {"id": "no"}}])
         assert r.status_code == 404 and r.json()["failed_op"] == 3  # still all or nothing
+        assert t.is_alive(), "the batches waited for the lock"
     finally:
         release.set()
         t.join()
