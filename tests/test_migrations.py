@@ -185,6 +185,55 @@ def test_ensure_fts_sync_recovers_after_batch_table_rebuild(tmp_path):
         ).fetchall() == [("itm000000003",)]
 
 
+FTS_DAMAGE = {
+    # Each leaves the triggers exactly as the models declare them.
+    "text changed": "UPDATE items SET title = 'Quiet harbour' WHERE id = 'itm000000002'",
+    "row deleted": "DELETE FROM items WHERE id = 'itm000000002'",
+    "rowid moved": "UPDATE items SET rowid = 40 WHERE id = 'itm000000002'",
+}
+
+
+@pytest.mark.parametrize("damage", FTS_DAMAGE)
+def test_a_start_finds_a_search_index_that_differs_from_its_table(tmp_path, damage):
+    db = tmp_path / "slate.db"
+    assert _alembic(db, "upgrade", "head").returncode == 0
+    with sqlite3.connect(db) as conn:
+        _row(conn, "accounts", id="alex00000001", handle="alex", kind="person", role="owner")
+        _row(conn, "sections", id="sec000000001", slug="home", audience="personal")
+        _row(conn, "lists", id="lst000000001", section_id="sec000000001", slug="todo")
+        for n, title in enumerate(("Lighthouse", "Beacon", "Foghorn"), start=1):
+            _row(
+                conn,
+                "items",
+                id=f"itm00000000{n}",
+                list_id="lst000000001",
+                kind="task",
+                title=title,
+                created_by="alex00000001",
+            )
+        triggers = fts_trigger_ddl("items", "items_fts", FTS_INDEXES["items"][1])
+        for suffix in ("ai", "ad", "au"):
+            conn.execute(f"DROP TRIGGER items_fts_{suffix}")
+        conn.execute(FTS_DAMAGE[damage])
+        for sql in triggers:
+            conn.execute(sql)
+
+    def in_step() -> bool:
+        with sqlite3.connect(db) as conn:
+            try:
+                conn.execute("INSERT INTO items_fts(items_fts, rank) VALUES('integrity-check', 1)")
+            except sqlite3.DatabaseError:
+                return False
+        return True
+
+    assert not in_step()
+    # With no migration to run, a start compares rowids; text is compared once one has run.
+    assert _alembic(db, "upgrade", "head").returncode == 0
+    assert in_step() == (damage != "text changed")
+    assert _alembic(db, "downgrade", "-1").returncode == 0
+    assert in_step()
+
+
 def test_upgrade_wraps_existing_structured_asks(tmp_path):
     db = tmp_path / "slate.db"
     prior = "9eb6bad16d52"

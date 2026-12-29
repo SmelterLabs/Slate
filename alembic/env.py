@@ -123,8 +123,11 @@ def run_migrations_online() -> None:
                 transactional_ddl=False,
             )
             with context.begin_transaction():
+                migrations = context.get_context()
+                before = migrations.get_current_heads()
                 context.run_migrations()
-                models.ensure_fts_sync(connection)
+                migrated = migrations.get_current_heads() != before
+                models.ensure_fts_sync(connection, compare_text=migrated)
             broken = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
             if broken:
                 raise RuntimeError(

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { blockedTitle, dueLabel, isOpen, isOverdue, openBlockers } from '../../lib/format';
+  import { hoverRow, leaveRow } from '../../lib/itemrow';
   import { priorityLong } from '../../lib/priority';
   import { board } from '../../lib/store.svelte';
   import { swipe } from '../../lib/swipe';
@@ -39,12 +40,8 @@
   <button
     class="work-title"
     onclick={() => board.open(item.id)}
-    onmouseenter={() => (board.focusId = item.id)}
-    onmouseleave={(e) => {
-      if (board.focusId === item.id && !e.currentTarget.closest('[data-item]')?.classList.contains('kb-focus')) {
-        board.focusId = null;
-      }
-    }}
+    onmouseenter={() => hoverRow(item.id)}
+    onmouseleave={(e) => leaveRow(item.id, e.currentTarget.closest('[data-item]'))}
   >
     {#if item.priority && item.priority !== 'normal'}
       <span class="work-prio prio-{item.priority}" title="{priorityLong(item.priority)}"></span>

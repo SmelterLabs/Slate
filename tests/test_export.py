@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import io
 import sqlite3
@@ -97,6 +98,88 @@ def test_csv_export(client, alex, todo, make_account):
     assert row["section"] == "Personal" and row["status_kind"] == "open"
     assert row["assignees"] == "agent" and row["tags"] == "a; b"
     assert row["created_by"] == "alex" and row["description"] == "line one\nline two"
+
+
+@contextlib.contextmanager
+def _sqlite_variables(limit):
+    """Lower SQLite's cap on variables in one statement, to reach it without 16,000 tasks."""
+    from slate.db import engine
+
+    cap = sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER
+    with engine.connect() as conn:
+        before = conn.connection.driver_connection.setlimit(cap, limit)
+    try:
+        yield
+    finally:
+        with engine.connect() as conn:
+            conn.connection.driver_connection.setlimit(cap, before)
+
+
+@pytest.mark.parametrize("scope", ["everything", "list"])
+def test_an_export_is_not_capped_by_sqlite_variables(client, alex, todo, monkeypatch, scope):
+    from slate.service import item_cache
+
+    made = [
+        new_item(client, alex, todo, title=f"Task {n:02}", tags=["home"], assignees=["alex"])
+        for n in range(45)
+    ]
+    for n, item in enumerate(made):
+        client.post(f"{API}/items/{item['id']}/comments", json={"body_md": f"c{n}"}, headers=alex)
+        client.post(
+            f"{API}/channels/list:{todo['id']}/messages", json={"body_md": f"m{n}"}, headers=alex
+        )
+    for a, b in zip(made, made[1:], strict=False):
+        r = client.post(
+            f"{API}/items/{a['id']}/links",
+            json={"item_id": b["id"], "kind": "blocks"},
+            headers=alex,
+        )
+        assert r.status_code < 300, r.text
+    params = {"list_id": todo["id"]} if scope == "list" else {}
+
+    def export(fmt):
+        return client.get(f"{API}/export", params={**params, "format": fmt}, headers=alex)
+
+    # Capped first: a statement SQLite has already prepared is reused without a new check.
+    with monkeypatch.context() as patch, _sqlite_variables(40):  # room for two batches of ids
+        patch.setattr(item_cache, "CHUNK", 10)
+        capped = export("json"), export("csv")
+    assert [r.status_code for r in capped] == [200, 200]
+
+    whole = export("json").json()
+    assert len(whole["items"]) == len(whole["comments"]) == len(whole["messages"]) == 45
+    assert len(whole["links"]) == 44
+    assert {**capped[0].json(), "exported_at": 0} == {**whole, "exported_at": 0}
+    assert capped[1].content == export("csv").content
+
+
+def test_a_json_export_reads_every_page_at_once(client, alex, todo):
+    from sqlalchemy import event
+
+    from slate.db import engine
+
+    def page(n):
+        body = {"title": f"Page {n}", "body_md": f"Text {n}", "list_id": todo["id"]}
+        assert client.post(f"{API}/docs", json=body, headers=alex).status_code == 201
+
+    def export():
+        seen = []
+        listen = lambda *a: seen.append(a[2])  # noqa: E731
+        event.listen(engine, "before_cursor_execute", listen)
+        try:
+            docs = client.get(f"{API}/export", headers=alex).json()["docs"]
+        finally:
+            event.remove(engine, "before_cursor_execute", listen)
+        return [d["body_md"] for d in docs], len(seen)
+
+    page(0)
+    export()  # the first request also does once-only work
+    _, one = export()
+    for n in range(1, 8):
+        page(n)
+    bodies, eight = export()
+    assert sorted(bodies) == [f"Text {n}" for n in range(8)]
+    assert eight == one
 
 
 def test_export_unknown_scope_is_404(client, alex):
