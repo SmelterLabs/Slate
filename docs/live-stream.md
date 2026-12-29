@@ -55,6 +55,37 @@ live SQLite read and is skipped if `id <= cursor`.
 `test_catch_up_has_no_gap_or_duplicate_across_the_subscribe_replay_seam` injects writes on both
 sides of the query.
 
+## One read for every agent
+
+Most events are nothing to most agents, so the agent stream (`/checkin/stream`) and the long-polls do
+not each read every event. `service/fanout.py` keeps the newest events once for the process
+(`recent`: `KEEP` of them, 5,000, and at most `db.PAGE_CHARS` of their text), each with the accounts
+tied to its task. It is the only place that decides whom an event may concern; the rule itself is
+in `docs/agents-work-loop.md`, "Whom an event may concern".
+
+- **Live.** The first stream an event wakes reads what is new (`Recent.reach`), and the others wait
+  for that read. A stream whose new events cannot concern its account (`Recent.quiet`) moves its
+  cursor on with no query, session or thread. Otherwise `_read_live_batch` reads the events that may
+  (`Recent.missed`), with the same projection and token check as for a board.
+- **Catching up** (`_replay_heard`) reads only the missed events that may concern the account. Its
+  ties are read again for that, once per page, as they are now: an agent hears what happened to a
+  task before it was given to it.
+- **Further back than what is kept** (after a start, the newest `KEEP` events), an account reads what
+  it may see of the log itself, `events.REPLAY_PAGE` events at a time, and `Recent.sift` picks from
+  that by the same rule. When more is committed at once than is kept, the list starts over from the
+  newest events.
+- **It fails open.** Whatever is not understood is looked at by everyone. A wake without an event
+  (`bus.wake`), an event the log does not hold and an expired token all take the full read. Each
+  shared read asks for `id > newest` in the log and not for the event on the bus, so a publish that
+  was lost and another process's write are found with the next event, or at the next heartbeat.
+- **It holds nothing of its own.** Only committed rows are read, so a change that is rolled back is
+  never in it, and it starts empty with the process.
+- **Places.** An event that is passed over may have moved a task, so before each read for an agent
+  its `EventGate` forgets where tasks and pages are (`forget_places`).
+- **Heartbeats** still come every 15 s: events that are passed over do not put them off. Each one
+  rechecks the token and the log, and its `cursor` covers what was passed over. A long catch-up that
+  finds nothing sends them too, before `ready`.
+
 ## Catching a board up
 
 A board that slept does not need every step it missed, only the cards as they are now. With
@@ -118,7 +149,11 @@ bus.subscribe()` exits and unsubscribes.
 **Rechecks and limits.** The token and the account are reread before anything live is sent, so a
 revoked or expired token or a disabled account is cut off at the next event: `_read_live_batch`
 does it once per batch, after its last event is read and before the first is sent (a lapse at any
-point while the batch is read sends none of it), and `_gate_check` before each id-less message. The
+point while the batch is read sends none of it), and `_gate_check` before each id-less message. An
+agent stream that passes an event over sends nothing and does not reread them, but is cut off just
+as soon: the event that takes access away (`token.*`, `account.*`, a share, a scope) concerns every
+stream, and the time a token expires is known to its gate (`EventGate.expires_at`). A replay that is
+cut off between two pages ends without `ready`, so the client keeps its place. The
 caller's whole reach (`access.compute`) is recomputed only when something that may change it has
 been published since the last computation (any event outside `events.CONTENT_FAMILIES`, such as a
 share, account, token, section or list event, on any stream or none; the bus keeps the newest id

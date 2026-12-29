@@ -249,22 +249,22 @@ direct reads. Work offers, queue counts and the daily digest omit them.
   calls `bus.stop()`: each wait checks the caller once more, takes nothing, and returns the answer
   it gives when its time runs out. Anything new that parks a request must watch `bus.stopping`: what is
   still open after `wire.STOP_SECONDS` (10 s) is cut off.
-- **Whom an event may concern** (`checkin.may_concern`): the agent stream and the long-polls ask
-  this before anything else, so a change costs a connected agent it has nothing to do with one
-  small indexed read instead of a plan of its work. An event of a type in
-  `checkin.SKIPPABLE_TYPES` is skipped when its payload names neither the account's id nor its
-  handle and the account has no tie to the task (`checkin._tied`: assignee, watcher, waited on,
-  open Ask, saved thread, or with `pool` a task nobody is assigned to; with `pool` a guest, or a
-  guest's own agent, always looks, because a workspace agent's assignment is hidden from it).
-  Everything else is looked at in full: any other type, a new one, an item event with no item.
-  A new event type, or a new column tying an account to a task, fails
-  `tests/test_agent_fanout.py` until it is decided; a new way for an event to concern an agent
-  goes into `_tied` unless the payload names the agent.
+- **Whom an event may concern** (`service/fanout.py`): the agent stream and the long-polls ask this
+  before anything else, so a change costs a connected agent it has nothing to do with no query at
+  all. An event of a type in `fanout.SKIPPABLE_TYPES` is skipped when it names neither the
+  account's id nor its handle and the account has no tie to the task (`fanout._ties`: assignee,
+  watcher, waited on, open Ask, saved thread, or with `pool` a task nobody is assigned to; with
+  `pool` a guest, or a guest's own agent, always looks, because a workspace agent's assignment is
+  hidden from it). Everything else is looked at in full: any other type, a new one, an item event
+  with no item, an account the list does not know. A new event type, or a new column tying an
+  account to a task, fails `tests/test_agent_fanout.py` until it is decided; a new way for an event
+  to concern an agent goes into `_ties` unless the event names the agent. How the events are read
+  once for everyone: `docs/live-stream.md`, "One read for every agent".
 - **Agent stream** (`GET /checkin/stream`, in `api/checkin.py`): built on `api/events.payloads()`
   (the `/events/stream` replay-then-live generator, factored out; same permission gate,
-  `EventGate`). Each visible event goes through `_judge` in the threadpool: unless
-  `checkin.may_concern` rules it out, `checkin.why()` (on a
-  `SimpleNamespace` built from the payload, `work.as_event`) gives a `news` message; an `item.*`
+  `EventGate`), which leaves out what `fanout.recent` rules out. Each event it does bring goes
+  through `_judge` in the threadpool: `checkin.why()` (on a `SimpleNamespace` built from the
+  payload, `work.as_event`) gives a `news` message; an `item.*`
   event (minus comments, watches, reminders and due nudges: `work.may_free_work`) whose item
   `work.is_takeable` for the caller gives a `work` hint. Both carry `id` = the event id, so
   `Last-Event-ID` resumes. During a replay a task is hinted once. The caller's own events are
