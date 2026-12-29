@@ -2,6 +2,7 @@
 // The first visit in two steps: open tasks without descriptions, then everything. What may be
 // asked for, what is held between the two answers, and what happens when the second one fails.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SILENCE_MS } from './api';
 import { ev, item } from './fixtures';
 import type { Item } from './types';
 import {
@@ -65,6 +66,7 @@ describe('the first visit', () => {
     const asked = new URL(itemReads()[0], 'http://board').searchParams;
     expect(asked.get('closed')).toBe('false');
     expect(asked.get('fields')!.split(',')).not.toContain('body_md');
+    expect(asked.get('fields')!.split(',')).toContain('has_body');
     expect(board.ready).toBe(false);
     first.resolve(withCursor('E01', open(WHOLE)));
     await started;
@@ -76,6 +78,46 @@ describe('the first visit', () => {
     expect(board.partial).toBe(false);
     expect(board.plainItems).toEqual(WHOLE);
     expect(itemReads()).toHaveLength(2);
+  });
+
+  it('an older server that refuses has_body is asked again without it', async () => {
+    const refused = { status: 422, body: { detail: "unknown field(s) ['has_body']" } };
+    routes.set('/items', (_, q) =>
+      q.get('fields')?.includes('has_body') ? refused : q.has('fields') ? withCursor('E01', open(WHOLE)) : rest.promise,
+    );
+    await start();
+    expect(board.ready).toBe(true);
+    expect(board.toast).toBeNull();
+    expect(Object.keys(board.items)).toEqual(['I1']);
+    expect(itemReads()).toHaveLength(3);
+    await arrive(withCursor('E01', structuredClone(WHOLE)));
+    expect(board.plainItems).toEqual(WHOLE);
+  });
+
+  it('any other failure of the first read is a failed load, not a reason to ask for less', async () => {
+    routes.set('/items', () => ({ status: 503, body: { detail: 'busy' } }));
+    await start();
+    expect(board.ready).toBe(false);
+    expect(itemReads()).toHaveLength(1);
+  });
+
+  it('shows its cards with the repeat rules in, and without them when that read fails or goes silent', async () => {
+    const rules = deferred<Answer>();
+    routes.set('/recurrences', () => rules.promise);
+    const started = start();
+    await settle();
+    expect(board.ready).toBe(false);
+    rules.resolve({ status: 503, body: { detail: 'busy' } });
+    await started;
+    expect(board.ready).toBe(true);
+
+    routes.set('/recurrences', () => new Promise(() => {}));
+    board.signOut();
+    board.token = 'tok';
+    const again = start();
+    await vi.advanceTimersByTimeAsync(SILENCE_MS + 1);
+    await again;
+    expect(board.ready).toBe(true);
   });
 
   it('a board that is up reloads whole: nothing on it goes missing for a moment', async () => {

@@ -12,7 +12,12 @@
   import Icon from './Icon.svelte';
   import { RUN_TITLE } from '../lib/runmode';
 
-  let { item, compact = false }: { item: Item; compact?: boolean } = $props();
+  let { item, compact = false, toCome = null }: {
+    item: Item;
+    compact?: boolean;
+    /** Only hold room for these words (`board.pickupToCome`). */
+    toCome?: string | null;
+  } = $props();
 
   const asked = $derived(board.runRequested[item.id]);
   const working = $derived(item.agent?.state === 'working');
@@ -28,6 +33,8 @@
   {:else if pickup}
     <a class="run-pill" class:late={pickup.warning} data-run-state={pickup.state}
       href="#/agents" title={pickup.title} onclick={(e) => e.stopPropagation()}>{pickup.text}</a>
+  {:else if toCome}
+    <span class="run-pill" style:visibility="hidden">{toCome}</span>
   {:else}
     <button
       class="run-now"

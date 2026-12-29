@@ -2,7 +2,7 @@
 // a list grouped by status, the day board (This week), and boards grouped by tag or section.
 // Mouse drags go through real mouse moves (not one jump), so the browser runs its own drag.
 // A column that can't take a card says why when you let go, instead of snapping back silently.
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { workspaceDay } from '../src/lib/quickadd';
 import { addDays } from '../src/lib/when';
 import { today } from './seed';
@@ -47,14 +47,26 @@ async function lab(cards: { title: string; due_at?: string; tags?: string[] }[],
 const column = (page: Page, key: string) => page.locator(`.column[data-group="${key}"]`);
 const card = (page: Page, title: string) => page.locator('.card', { hasText: title });
 
+type Pt = { x: number; y: number };
+
+async function centerOf(loc: Locator): Promise<Pt> {
+  const box = (await loc.boundingBox())!;
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+/** The middle of a card once it holds still with nothing over it: measure right before pressing. */
+async function restingAt(card: Locator): Promise<Pt> {
+  await card.click({ trial: true });
+  return centerOf(card);
+}
+
 /** A mouse drag the way a hand does it: press, wiggle past the drag threshold, glide, let go. */
-async function mouseDrag(page: Page, from: ReturnType<Page['locator']>, to: ReturnType<Page['locator']>) {
-  await from.scrollIntoViewIfNeeded();
-  const a = (await from.boundingBox())!;
-  const b = (await to.boundingBox())!;
-  await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+async function mouseDrag(page: Page, from: Locator, to: Locator) {
+  const a = await restingAt(from);
+  await page.mouse.move(a.x, a.y);
   await page.mouse.down();
-  await page.mouse.move(a.x + a.width / 2 + 12, a.y + a.height / 2 + 6, { steps: 4 });
+  await page.mouse.move(a.x + 12, a.y + 6, { steps: 4 });
+  const b = (await to.boundingBox())!;
   await page.mouse.move(b.x + b.width / 2, b.y + Math.min(60, b.height / 2), { steps: 20 });
   await page.mouse.up();
 }
@@ -86,14 +98,14 @@ test.describe('mouse', () => {
     await signedIn(page, `/#/list/${l.listId}`);
     const doing = page.locator('.column[data-status="Doing"]');
     const from = card(page, 'Low drop 4');
-    const a = (await from.boundingBox())!;
+    const a = await restingAt(from);
     const d = (await doing.boundingBox())!;
     // The Doing column ends well above the card: aim straight across, below the column.
-    expect(a.y).toBeGreaterThan(d.y + d.height);
-    await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+    expect((await from.boundingBox())!.y).toBeGreaterThan(d.y + d.height);
+    await page.mouse.move(a.x, a.y);
     await page.mouse.down();
-    await page.mouse.move(a.x + a.width / 2 + 12, a.y + a.height / 2, { steps: 4 });
-    await page.mouse.move(d.x + d.width / 2, a.y + a.height / 2, { steps: 20 });
+    await page.mouse.move(a.x + 12, a.y, { steps: 4 });
+    await page.mouse.move(d.x + d.width / 2, a.y, { steps: 20 });
     await expect(doing).toHaveClass(/over/);
     await page.mouse.up();
     await expect(doing).toContainText('Low drop 4');
@@ -138,13 +150,6 @@ test.describe('mouse', () => {
 
 // --- by finger ---------------------------------------------------------------------------------
 
-type Pt = { x: number; y: number };
-
-async function centerOf(page: Page, loc: ReturnType<Page['locator']>): Promise<Pt> {
-  const box = (await loc.boundingBox())!;
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-}
-
 /** A finger through Chromium's DevTools protocol: down, held until the card lifts, slide to
  * `to`, up once a column takes the drop. `during` runs while the finger is held still, before
  * it moves. */
@@ -169,8 +174,8 @@ test.describe('finger', () => {
   test('hold a card and drag it to another status column', async ({ page }) => {
     const l = await lab([{ title: 'Finger status card' }]);
     await signedIn(page, `/#/list/${l.listId}`);
-    const from = await centerOf(page, card(page, 'Finger status card'));
-    const to = await centerOf(page, page.locator('.column[data-status="Doing"]'));
+    const from = await restingAt(card(page, 'Finger status card'));
+    const to = await centerOf(page.locator('.column[data-status="Doing"]'));
     await fingerDrag(page, from, { x: to.x, y: from.y + 30 }, async () => {
       // While held, the browser's own drag is off (it would cancel ours on iOS and Android).
       await expect(card(page, 'Finger status card').first()).toHaveAttribute('draggable', 'false');
@@ -183,8 +188,8 @@ test.describe('finger', () => {
     const l = await lab([{ title: 'Finger day card', due_at: today() }]);
     await signedIn(page, `/#/section/${l.sectionId}`);
     const tomorrow = addDays(today(), 1);
-    const from = await centerOf(page, card(page, 'Finger day card'));
-    const to = await centerOf(page, column(page, tomorrow));
+    const from = await restingAt(card(page, 'Finger day card'));
+    const to = await centerOf(column(page, tomorrow));
     await fingerDrag(page, from, to);
     await expect.poll(async () => workspaceDay(new Date((await get<{ due_at: string }>(l.ids['Finger day card'])).due_at))).toBe(tomorrow);
   });

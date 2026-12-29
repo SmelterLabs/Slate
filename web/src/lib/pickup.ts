@@ -69,6 +69,9 @@ export interface PickupStatus {
   title: string;
 }
 
+/** What a card says when none of its agents has a live connection. */
+export const noRunnerText = (names: string[]) => `No live connection seen for ${names.join(' and ')}. Check agent status.`;
+
 export function pickupStatus(
   item: Item, since: number, ids: string[], work: WorkingItems,
   roster: AgentEntry[], rosterAt: number | null, now: Date,
@@ -82,7 +85,7 @@ export function pickupStatus(
   const disconnected = recentRoster && entries.length === ids.length && ids.length > 0 && entries.every((a) => a.live_streams === 0);
   if (disconnected) return {
     state: 'no-runner', warning: true,
-    text: `No live connection seen for ${entries.map((a) => a.account.display_name).join(' and ')}. Check agent status.`,
+    text: noRunnerText(entries.map((a) => a.account.display_name)),
     title: 'No live stream in the latest roster check. Open Agents to check its connection; this is not proof the agent is offline.',
   };
   const late = now.getTime() - since > PICKUP_WAIT_MS;

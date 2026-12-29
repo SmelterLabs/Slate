@@ -303,7 +303,7 @@ def render(
     as they are, the rest built with `views` (one batch per `CHUNK`) and stored under `token`
     (from `cache.begin()`, taken before `ids` was read). An id the caller cannot see, or deleted
     since it was read, is left out. `wanted` projects each item to that field set (None keeps it
-    whole)."""
+    whole); `has_body` in it adds whether the item's description has any text."""
     if _uncommitted(session) or guests.viewer_is_guest(session):
         entries = _build(session, ids, views, adapter)
     else:
@@ -444,7 +444,10 @@ def _finalize(
         proj = entry.projections.get(key)
         if proj is None:
             source = entry.raw_later if later else entry.raw
-            view = {k: v for k, v in json.loads(source).items() if k in wanted}
+            whole = json.loads(source)
+            view = {k: v for k, v in whole.items() if k in wanted}
+            if "has_body" in wanted:
+                view["has_body"] = bool(whole["body_md"].strip())
             proj = json.dumps(view, ensure_ascii=False, separators=(",", ":")).encode()
             cache.remember_projection(entry, key, proj)
         out.append(proj)

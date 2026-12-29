@@ -643,6 +643,14 @@ describe('cards before the agents list arrives', () => {
     expect(needs()).toEqual(['asked']);
     expect(board.needFor(board.items['by-person'])).toBeNull();
     expect(board.pickup(board.items.due)).toBeNull();
+    // Its card holds room for what the list may say, once it is known that a runner wakes the agent.
+    expect(board.pickupToCome(board.items.due)).toBeNull();
+    board.accounts[BOT.id] = { ...BOT, wake: 'push' };
+    expect(board.pickupToCome(board.items.due)).toBe('No live connection seen for My Agent. Check agent status.');
+    expect(board.pickupToCome(board.items.working)).toBeNull();
+    board.accounts[BOT.id] = { ...BOT, wake: 'pull' };
+    expect(board.pickupToCome(board.items.due)).toBeNull();
+    board.accounts[BOT.id] = BOT;
 
     // Half a minute later nothing has changed; a press of Run now still says it is waiting.
     await vi.advanceTimersByTimeAsync(30_000);
@@ -657,6 +665,7 @@ describe('cards before the agents list arrives', () => {
     expect(needs()).toEqual(['asked', 'by-agent']);
     expect(board.accounts[PERSON.id].display_name).toBe('Two');
     expect(board.pickup(board.items.due)?.state).toBe('no-runner');
+    expect(board.pickupToCome(board.items.due)).toBeNull();
   });
 
   it('a list that fails leaves the board up, says so once, and holds nothing back', async () => {
