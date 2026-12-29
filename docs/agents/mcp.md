@@ -93,7 +93,8 @@ SLATE_URL=https://slate.example.com SLATE_TOKEN=slate_... \
 ```
 
 Same tools, same results. It starts without the server, lists the tools and says on the first
-call that Slate cannot be reached; it starts faster when the server is up. Writes made this way are recorded with source `api` (they arrive
+call that Slate cannot be reached; it starts faster when the server is up. When a proxy or a
+network's sign-in page answers in Slate's place, the call fails and says so. Writes made this way are recorded with source `api` (they arrive
 over REST); over HTTP they are `mcp`.
 
 ## How a call looks
