@@ -130,7 +130,7 @@ it:
   sends one per author and item until a 10-minute pause (`cursors.EDIT_QUIET`). When the same actor's
   change also made the item wait on the account (an agent's ask: comment + report +
   `waiting_on`), the follow/watching entries within 2 s are dropped and only `waiting` is told
-  (`inbox.waits`/`waiting_covers`, inbox and push). An agent's report that it started
+  (`inbox.waits_among`/`waiting_covers`, inbox and push). An agent's report that it started
   (`item.reported` with state `working`) is an inbox entry at level 0 and is never pushed or
   emailed (`attention.event_level`): it follows the watcher's own message by a second, and the
   report that ends the run is the one that alerts. Auto-watch events are not check-in news.
@@ -286,8 +286,11 @@ selection").
   30-day window. The query (`_candidates`) keeps only events that name the account (its handle
   in `mentions` or `after`, its id in `reply_to`, `thread_followers`, `notify`, `assignee_id`,
   `waiting_on`, or an item it follows), so other people's traffic never crowds an entry out; it
-  pages (`PAGE`) until it has the entries asked for, and the window is also a primary-key range
-  (`ids.event_id_floor`), so the scan stops at the window's start. Read state is `inbox_state`
+  reads a first page of twice the entries asked for, then pages of `PAGE` until it has them, and
+  the window is also a primary-key range (`ids.event_id_floor`), so the scan stops at the window's
+  start. The waits that cover a page's follow entries are one read, by that page's cards
+  (`waits_among`), and so are the cards and the authors of the whole answer (`_finish`), which
+  gives each entry its loudness. Read state is `inbox_state`
   (read-through and cleared-through cursors, time-ordered event ids) plus `inbox_marks` (one event read or cleared). A chat mention or reply (`CHAT_TYPES`) is
   also read when its message is: `entries` asks `chat.read_check` (the channel cursor or exact
   exposure, one `channel_reads` query per call), so a message read on any device, by exposure,

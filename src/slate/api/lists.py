@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from fastapi import APIRouter, status
 from sqlalchemy.orm import Session
 
@@ -41,15 +43,20 @@ def _filing_fields(session: Session, auth: WriteAuth, changes: dict) -> dict:
 
 
 def list_out(session: Session, lst: List) -> ListOut:
-    fields = {name: getattr(lst, name) for name in ListOut.model_fields if name != "statuses"}
-    if (
-        fields["default_assignee_id"] is not None
-        and guests.viewer_is_guest(session)
-        and fields["default_assignee_id"] in guests.workspace_agent_ids(session)
-    ):
-        fields["default_assignee_id"] = None
-    statuses = [StatusOut.model_validate(s) for s in lists.statuses_of(session, lst.id)]
-    return ListOut(**fields, statuses=statuses)
+    return lists_out(session, [lst])[0]
+
+
+def lists_out(session: Session, found: Sequence[List]) -> list[ListOut]:
+    statuses = lists.statuses_by_list(session, [lst.id for lst in found])
+    hidden = guests.workspace_agent_ids(session) if guests.viewer_is_guest(session) else ()
+    out = []
+    for lst in found:
+        fields = {name: getattr(lst, name) for name in ListOut.model_fields if name != "statuses"}
+        if fields["default_assignee_id"] in hidden:
+            fields["default_assignee_id"] = None
+        columns = [StatusOut.model_validate(s) for s in statuses[lst.id]]
+        out.append(ListOut(**fields, statuses=columns))
+    return out
 
 
 @router.get("/lists", response_model=list[ListOut])
@@ -60,7 +67,7 @@ def list_lists(
     include_archived: bool = False,
 ) -> list[ListOut]:
     found = lists.list_lists(session, section_id=section_id, include_archived=include_archived)
-    return [list_out(session, lst) for lst in found]
+    return lists_out(session, found)
 
 
 @router.get("/lists/{list_id}", response_model=ListOut)
