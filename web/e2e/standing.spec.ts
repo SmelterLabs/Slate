@@ -2,7 +2,7 @@
 // live without a reload. Needs the server's `status` / `standing` support from s3-server; until
 // that merges this test fails at the finish call or standing assertion.
 import { expect, test } from '@playwright/test';
-import { api, seed, signIn } from './support';
+import { api, scrollToCard, seed, signIn } from './support';
 
 test('standing: finish with status shows on the row without a reload', async ({ page }) => {
   const { agent, listId } = seed();
@@ -16,6 +16,7 @@ test('standing: finish with status shows on the row without a reload', async ({ 
   await page.goto(`/#/list/${listId}`);
   await page.getByRole('button', { name: 'List', exact: true }).click();
   const row = page.locator(`[role="row"][data-item="${created.id}"]`);
+  await scrollToCard(page, row);
   await expect(row).toBeVisible();
 
   const taken = await api<{ lease: { run_id: string } }>('POST', '/work/next', { item_id: created.id }, agent);

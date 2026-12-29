@@ -15,12 +15,18 @@ test.beforeEach(() => api('PATCH', '/me/prefs', { last_view: null, view_drafts: 
 
 const column = (page: Page, key: string) => page.locator(`.column[data-group="${key}"]`);
 const card = (page: Page, title: string) => page.locator('.card', { hasText: title });
-/** The shared No due date column fills up across specs: open its "Show more" so a card past the cap counts. */
+/** The shared No due date column fills up across specs: scroll to its end, through "Show more", so
+ *  every card in it is built. */
 async function noneColumn(page: Page) {
   const col = column(page, 'none');
   await expect(col.locator('.card').first()).toBeVisible();
-  const more = col.locator('button.more');
-  if (await more.isVisible()) await more.click();
+  const total = Number(await col.locator('.count').textContent());
+  await expect(async () => {
+    const more = col.locator('button.more');
+    if (await more.isVisible()) await more.click();
+    await col.locator('.cards').evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(col.locator('.card')).toHaveCount(total, { timeout: 250 });
+  }).toPass();
   return col;
 }
 
