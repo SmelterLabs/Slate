@@ -7,6 +7,7 @@ which fits the largest upload Slate takes, a 25 MB file sent as base64 JSON; `MA
 elsewhere; `MAX_ANONYMOUS_BYTES` without a valid credential. It also bounds how long a body may
 take to arrive (408) and how much of them is held in memory at once (503): a body takes room for
 its declared length before its first byte is read, and for whatever arrives beyond that as it comes.
+One that goes quiet gives back the room it has not used, so a client that vanished keeps nobody out.
 
 Reading a body under a size cap without trusting `Content-Length`: a chunked request carries
 no length, and `await request.body()` would buffer the whole thing before the service's own
@@ -35,6 +36,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import InstrumentedAttribute, Session
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from slate import db
@@ -61,6 +63,9 @@ IDLE_SECONDS = 30.0
 BODY_SECONDS = 600.0
 ANONYMOUS_BODY_SECONDS = 15.0
 UPLOAD_WAIT_SECONDS = 20.0  # for room in memory among the other uploads
+# After this long without a byte a body keeps room only for what came: well before the next
+# upload stops waiting for it, and before the body is given up, as its client may only be slow.
+QUIET_SECONDS = 5.0
 # Up to this a body, or a piece of one with no declared length, does not queue for that room.
 SMALL_BYTES = 1024 * 1024
 SMALL_ROOM = 8 * 1024 * 1024  # and this much of it is not for larger ones
@@ -130,6 +135,14 @@ class _Budget:
             self._line.remove(me)
             self._wake()  # whoever stood behind this one
 
+    def take_now(self, account_id: str, size: int) -> bool:
+        """Take room if there is some, behind everyone who waits for it."""
+        cap = settings.upload_max_concurrent_bytes
+        if cap and not self._may_go(_Waiting(account_id, size), cap):
+            return False
+        self._held[account_id] += size
+        return True
+
     def give(self, account_id: str, size: int) -> None:
         self._held[account_id] -= size
         if self._held[account_id] <= 0:
@@ -167,6 +180,7 @@ class _Body:
         self._seen = self._held = 0
         self._started: float | None = None
         self._done = False
+        self._gave_back = False  # room for the part that has not come
 
     async def allow(self, size: int) -> None:
         """Refuse a body of `size` bytes, looking at who sends it only past the anonymous cap."""
@@ -190,27 +204,43 @@ class _Body:
             await budget.take(self._account_id, size - self._held)
             self._held = size
 
+    def _went_quiet(self) -> None:
+        if self._held > self._seen:
+            budget.give(self._account_id or "", self._held - self._seen)
+            self._held = self._seen
+            self._gave_back = True
+
     async def receive(self) -> Message:
         if self._done:
             return await self._receive()  # waiting for the client to leave: a stream may, long
-        # The whole of it before the first byte: uploads that each held a part would wait for
-        # one another. Not sooner, so a request refused without its body waits for nothing.
-        await self._hold(self.declared)
+        if self._gave_back:
+            # Heard from again: room for all the rest if nobody took it, else a piece at a time.
+            rest = max(self.declared - self._held, 0)
+            if budget.take_now(self._account_id or "", rest):
+                self._held += rest
+                self._gave_back = False
+        else:
+            # The whole of it before the first byte: uploads that each held a part would wait for
+            # one another. Not sooner, so a request refused without its body waits for nothing.
+            await self._hold(self.declared)
         loop = asyncio.get_running_loop()
         self._started = self._started or loop.time()
         whole = BODY_SECONDS if self._account_id else ANONYMOUS_BODY_SECONDS
         until = min(loop.time() + IDLE_SECONDS, self._started + whole)
+        quiet = loop.call_later(QUIET_SECONDS, self._went_quiet)
         try:
             async with asyncio.timeout_at(until):
                 message = await self._receive()
         except TimeoutError:
             raise BodyRefused(408, "the request body took too long to arrive") from None
+        finally:
+            quiet.cancel()
         if message["type"] != "http.request":
             return message
         self._done = not message.get("more_body", False)
         self._seen += len(message.get("body", b""))
         await self.allow(self._seen)
-        await self._hold(self._seen)  # no length declared, or more came than it said
+        await self._hold(self._seen)  # no length declared, more came than it said, or gave back
         return message
 
     def release(self) -> None:
@@ -248,6 +278,8 @@ class BodyLimit:
             if started:
                 raise
             await JSONResponse({"detail": exc.detail}, exc.status_code)(scope, receive, send)
+        except ClientDisconnect:
+            pass  # the client left before its body was in: nobody to answer, nothing went wrong
         finally:
             body.release()
 
