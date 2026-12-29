@@ -1099,7 +1099,7 @@ async def _checkin_async(lc: Local, p: CheckinQuery) -> dict:
         out = checkin_api.build(lc.session, account, p.since, p.limit, p.queue_limit)
         return out if out["news"] or p.since is None or not p.wait else None
 
-    out = await longpoll.wait_async(attempt, p.wait, lc.session)
+    out = await longpoll.wait_async(attempt, p.wait, lc.session, pool=False)
     if out is None:
         out = await run_in_threadpool(
             checkin_api.build, lc.session, account, p.since, p.limit, p.queue_limit
@@ -1131,7 +1131,10 @@ def _take_next(lc: Local, p: WorkNext) -> dict:
 async def _take_next_async(lc: Local, p: WorkNext) -> dict:
     body = NextIn.model_validate(p.model_dump(exclude_unset=True))
     got = await longpoll.wait_async(
-        lambda: work_api.take_next(lc.session, lc.actor, body), p.wait, lc.session
+        lambda: work_api.take_next(lc.session, lc.actor, body),
+        p.wait,
+        lc.session,
+        pool=body.pool,
     )
     return _dump(NextOut, got or work_api.nothing())
 

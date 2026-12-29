@@ -8,7 +8,7 @@ reference is `docs/agents/reference/mcp.md`.
 
 Modules: `src/slate/mcp_tools.py` (the tool table: params models, actions, schemas, descriptions)
 and `src/slate/mcp_server.py` (backends, the MCP `Server`, markdown resources, the `/mcp` mount, the
-`slate-mcp` entry point). Built on the SDK's **low-level `Server`** (`mcp` 2.3, the "v2" API:
+stdio bridge), with the `slate-mcp` entry point in `src/slate/mcp_stdio.py`. Built on the SDK's **low-level `Server`** (`mcp` 2.3, the "v2" API:
 handlers are `on_*` constructor arguments) rather than `MCPServer`, because we hand-write the input
 schemas, set annotations per tool and build `isError` results ourselves. SDK docs:
 <https://py.sdk.modelcontextprotocol.io/>.
@@ -53,7 +53,7 @@ that an update of one field leaves the others.
 | Mode | Backend | Calls | Actor |
 |---|---|---|---|
 | HTTP `/mcp` | `LocalBackend` | `local(Local(session, principal, actor), params)`: the REST handler itself, run in-process with an `Auth` built from the caller (see "An action is the REST handler plus an id" below), its answer rendered with the route's `response_model` | token's account, `source=mcp` |
-| stdio `slate-mcp` | `RestBackend` | `rest(params)` → one `Rest(method, path, query, body)` request to `SLATE_URL/api/v1/...` | token's account, `source=api` (it is a REST call) |
+| stdio `slate-mcp` | `RestBackend` | `rest(params)` → one `Rest(method, path, query, body)` request to `/api/v1/...` | token's account, `source=api` (it is a REST call) |
 
 Both return the same JSON; `compact()` then drops null fields and it goes out as one minified text
 block. `ToolError` and `ServiceError` become `isError` results carrying the plain-English message;
@@ -136,10 +136,26 @@ and a rebinding page cannot supply a bearer token anyway.
 instance). The `client` test fixture does not run lifespans, so plain REST tests are unaffected; MCP
 tests enter `app.state.mcp_manager.run()` themselves.
 
-**stdio.** `slate-mcp` (`mcp_server.main`) reads `SLATE_URL` and `SLATE_TOKEN`, exits with a message
-if either is missing, and serves over stdio with an `httpx.AsyncClient`. `--tools` selects the
-list (default `SLATE_MCP_TOOLS`, else the core). It never touches the
-database, so it runs on any machine that can reach Slate.
+**stdio.** `slate-mcp` (`mcp_stdio.main`) reads `SLATE_URL` and `SLATE_TOKEN` and exits with a
+message if either is missing. `--tools` selects the list (default `SLATE_MCP_TOOLS`, else the
+core). It never touches the database, so it runs on any machine that can reach Slate.
+
+A client starts one process per session and waits for it, so `mcp_stdio.py` imports the standard
+library only (`tests/test_mcp_stdio.py` fails when it loads more): importing the tool table loads
+the whole server. It posts each request to `/mcp/stdio?tools=<spec>` (`mcp_server.stdio_door`,
+behind `BearerGate`) and prints the line that comes back. The door is stateless: the client sends
+its `initialize` line again ahead of each request, and the door runs the SDK's stdio server over
+the two, with a `RestBackend` whose client calls the app itself. The answers, the REST limits and
+errors, and the event source (`api`) are therefore those of the bridge run on the client's side.
+The door's body is counted against the upload budget once (`uploads.COUNTED`), and only the REST
+call behind it appears in the latency figures.
+
+`Bridge.hand_over` loads that full bridge into the client's process (`mcp_server.serve_stdio`,
+a few seconds and about five times the memory) when the server cannot answer: it is down or takes
+over 3 s before its first answer (loading starts after one), has no such door (404 or 405, an older server), refuses the
+token, or a proxy is configured. The full bridge lists its tools without a server. A `tools/call`
+that fails on the way is answered with the error and never sent again, because it may have run.
+Changing what the door takes or answers must keep an older `slate-mcp` working against it.
 
 **Resources.** `slate://today` and the template `slate://item/{id}`, `text/markdown`, rendered from
 the same JSON the today and item reads return (times shown in the workspace timezone). Today is
@@ -149,7 +165,8 @@ not a listed tool.
 `httpx2.AsyncClient(transport=httpx2.ASGITransport(app))` (the SDK's client uses **httpx2**, not
 httpx). The stdio side runs `Client(build_server(lambda _: RestBackend(...)))` in memory over
 `httpx.MockTransport`, once with canned responses and once bridged into the real app through
-`TestClient`, which checks every REST path and body.
+`TestClient`, which checks every REST path and body. `tests/test_mcp_stdio.py` runs `slate-mcp` as
+a process against a live server and compares its answers with the full bridge's.
 
 **How to add a tool or action.** (1) Write or reuse the service function (see "How to add an
 endpoint"). (2) In `mcp_tools.py` add `bind(the_api.handler, "what it does")` to the tool's

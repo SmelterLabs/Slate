@@ -136,6 +136,13 @@ explicit mention (chat, task comment or doc) written by a person, reaches level 
 `escalate_after_minutes` (120 by default, 0 to disable). Non-mention channel chat does not
 escalate. The escalation keeps its original reason and begins "Still waiting: ".
 
+`attention.escalate` runs every minute, so it starts from what can climb instead of from each
+account's inbox: one read finds people's unseen mentions in the 30-day window for every account
+(walking `ix_events_actor_id_id`; `email.seen_by` is the one rule for "seen"), one finds the
+accounts with an overdue open question. Only an account named by either is looked at, through its
+own access. What was found is checked again under the change lock, from the database rather than
+from loaded rows, so an answer or a read that lands while the tick runs still counts.
+
 `item.due` and `item.overdue` on a card with no person assignee name its person creator, else
 the workspace owner, in `after.notify`, so someone still hears.
 

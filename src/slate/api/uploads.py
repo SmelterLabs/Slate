@@ -40,7 +40,7 @@ MAX_REQUEST_BYTES = 36 * 1024 * 1024
 # Any other request is JSON with at most one long text, a page of a million characters.
 MAX_JSON_BYTES = 8 * 1024 * 1024
 _CARRIES_FILES = re.compile(
-    r"/mcp/?$|/api/v1/batch$|/api/v1/.+/(attachments|files|revisions)(/base64)?$"
+    r"/mcp(/stdio)?/?$|/api/v1/batch$|/api/v1/.+/(attachments|files|revisions)(/base64)?$"
 )
 # A request with no verified credential (bootstrap, accepting an invitation, an agent pairing
 # exchange, or a stranger) carries a few small fields; its body is refused past this before
@@ -51,6 +51,9 @@ IDLE_SECONDS = 30.0
 BODY_SECONDS = 600.0
 ANONYMOUS_BODY_SECONDS = 15.0
 UPLOAD_WAIT_SECONDS = 20.0  # for room in memory among the other uploads
+# Set in the scope of a request Slate makes to itself for one whose body is held already
+# (`mcp_server.stdio_door`): counted twice, one large file would leave no room for itself.
+COUNTED = "slate-body-counted"
 
 
 def _over(limit: int) -> str:
@@ -116,6 +119,7 @@ class _Body:
             if _CARRIES_FILES.match(path)
             else MAX_JSON_BYTES
         )
+        self._counted = COUNTED in scope
         self._account_id: str | None = None
         self._limit = MAX_ANONYMOUS_BYTES
         self._seen = self._held = 0
@@ -153,7 +157,7 @@ class _Body:
         self._done = not message.get("more_body", False)
         self._seen += len(message.get("body", b""))
         await self.allow(self._seen)
-        if self._account_id is not None and self._seen > MAX_ANONYMOUS_BYTES:
+        if self._account_id is not None and self._seen > MAX_ANONYMOUS_BYTES and not self._counted:
             await budget.take(self._account_id, self._seen - self._held)
             self._held = self._seen
         return message

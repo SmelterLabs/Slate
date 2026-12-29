@@ -16,7 +16,7 @@ from mcp.client.streamable_http import streamable_http_client
 from sqlalchemy import select
 
 from conftest import API
-from slate import mcp_server, mcp_tools
+from slate import mcp_server, mcp_stdio, mcp_tools
 from slate.app import create_app
 from slate.db import SessionLocal
 from slate.models import Event, Source
@@ -384,7 +384,7 @@ async def test_a_named_extra_is_added_to_the_core(alex):
 
 def test_tools_flag_overrides_the_environment(monkeypatch):
     monkeypatch.setenv("SLATE_MCP_TOOLS", "all")
-    flag = mcp_server.tools_from_args(["--tools", "core,slate_doc"])
+    flag = mcp_stdio.tools_from_args(["--tools", "core,slate_doc"])
     assert mcp_server.advertised_tools(flag) == [*mcp_tools.CORE, "slate_doc"]
     assert mcp_server.advertised_tools(None) == list(mcp_tools.TOOLS)
     with pytest.raises(SystemExit, match="unknown tool 'slate_nope'"):
@@ -1395,13 +1395,6 @@ async def test_stdio_mode_end_to_end_against_the_rest_api(client, alex, todo):
         doc = (await mcp.read_resource(f"slate://item/{item['id']}")).contents[0]
         assert doc.text.startswith("# Renamed")
         assert "Today" in (await mcp.read_resource("slate://today")).contents[0].text
-
-
-def test_stdio_main_needs_url_and_token(monkeypatch):
-    monkeypatch.delenv("SLATE_TOKEN", raising=False)
-    monkeypatch.setenv("SLATE_URL", "http://slate.example.com")
-    with pytest.raises(SystemExit, match="SLATE_TOKEN"):
-        mcp_server.main()
 
 
 async def test_comments_checklists_attachments_and_activity_through_mcp(alex):

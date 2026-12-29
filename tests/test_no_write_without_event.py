@@ -355,7 +355,7 @@ READS = {
         "held_by",
     },
     "slate.service.brief": {"brief", "closing_line", "default_ask", "files_note", "quoted"},
-    "slate.service.checkin": {"checkin", "queue", "why"},
+    "slate.service.checkin": {"checkin", "queue", "why", "may_concern"},
     "slate.service.activity": {"activity"},
     "slate.service.favorites": {"list_favorites", "get_favorite", "favorite_out"},
     "slate.service.attention": {
@@ -377,6 +377,7 @@ READS = {
         "reason_for",
         "entries",
         "unread_count",
+        "made_wait",
         "waits",
         "waiting_covers",
     },
@@ -511,7 +512,7 @@ READS = {
         "reasons_for",
         "watch_verb",
     },
-    "slate.service.email": {"address", "confirmation", "compose", "reasons_for", "seen"},
+    "slate.service.email": {"address", "confirmation", "compose", "reasons_for", "seen", "seen_by"},
     "slate.service.recurrences": {
         "can_edit",
         "get_recurrence",
