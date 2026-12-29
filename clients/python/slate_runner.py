@@ -250,6 +250,9 @@ RECEIPT_EVERY = 30.0
 # A card cut off this many times without one finished run waits for a person: its own work may be
 # what keeps ending the run.
 CUT_OFF_MAX = 3
+# How many delivered records the state file keeps. Nothing needs one again: they are for a person
+# reading the file.
+DELIVERED_KEPT = 50
 
 
 class SlateHTTPError(Exception):
@@ -666,6 +669,19 @@ class _UpdateEmitter:
                     self._cond.notify_all()
 
 
+def _trim_delivered(records: dict[str, dict[str, Any]]) -> None:
+    """Keep the state file from growing with every finished card: it is rewritten each time the
+    stream moves on. Slate has a delivered result, so its record drops it, and only the newest
+    `DELIVERED_KEPT` of them (last in `records`) stay. A count of cut-off runs is still needed
+    when the card is taken again, so that record is never dropped."""
+    done = [k for k, r in records.items() if r.get("state") == "delivered"]
+    for key in done:
+        records[key].pop("path", None)
+        records[key].pop("result", None)
+    for key in [k for k in done if not records[k].get("cut_offs")][:-DELIVERED_KEPT]:
+        del records[key]
+
+
 def _digest_proof(value: str) -> str:
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
@@ -734,6 +750,7 @@ class Runner:
         if self.state_path and self.state_path.exists():
             saved = json.loads(self.state_path.read_text(encoding="utf-8"))
             self._records = saved.get("runs", {})
+            _trim_delivered(self._records)  # an older runner kept every one, whole
             self._retained = list(saved.get("retained") or [])
             self._cursor = saved.get("cursor")
             # A take or a run a dead process left behind: the server keeps that run until it
@@ -836,7 +853,8 @@ class Runner:
 
     def _record(self, key: str, **values: Any) -> None:
         with self._state_lock:
-            self._records[key] = {**self._records.get(key, {}), **values}
+            self._records[key] = {**self._records.pop(key, {}), **values}  # newest last
+            _trim_delivered(self._records)
             self._save_state()
 
     def _closed(self) -> bool:
@@ -1644,9 +1662,12 @@ class Runner:
                     time.sleep(0.1 * (attempt + 1))
             else:
                 with self._state_lock:
-                    for spent in ("stop", "cut_offs"):  # this run ended: they were about it
-                        self._records[key].pop(spent, None)
-                    self._record(key, state="delivered")
+                    record = self._records.get(key, {})
+                    # A resend can cross a new grant for the card: the record is that run's then.
+                    if record.get("run_id") == body.get("run_id"):
+                        for spent in ("stop", "cut_offs"):  # this run ended: they were about it
+                            record.pop(spent, None)
+                        self._record(key, state="delivered")
                 outcome = body.get("outcome", "release")
                 self.log(f"{key} {outcome} (delivered)")
                 return outcome
