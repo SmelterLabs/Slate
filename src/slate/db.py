@@ -2,13 +2,14 @@
 
 SQLite in WAL mode with foreign keys on. One engine per process; sessions are short-lived.
 
-Rows are fetched under one process-wide lock (`STATEMENT_LOCK`, in `SerialCursor`). Python's
-sqlite3 gives up the GIL around each row it steps; with several threads reading at once each
-row then waits for the GIL behind another thread, a convoy that turned a 13 ms read of 20,000
-rows into 12 s with ten readers (docs/PERFORMANCE.md). Fetching in turns keeps every read
-close to its time alone. The statement itself (up to its first row) runs outside the lock, and
-rows come in chunks of `FETCH_CHUNK` with the lock released between them, so a long query or a
-big read never holds up a small one for more than a chunk.
+Rows are fetched in turns (`SerialCursor`). Python's sqlite3 gives up the GIL around each row it
+steps; with several threads reading at once each row then waits for the GIL behind another
+thread, a convoy that turned a 13 ms read of 20,000 rows into 12 s with ten readers
+(docs/PERFORMANCE.md). Turns keep every read close to its time alone. The statement itself (up
+to its first row) runs outside them. Every read gets one turn of `TURN` seconds under
+`STATEMENT_LOCK`, enough for nearly all of them; one that is not over by then is copying or
+still searching for many rows, and goes on in turns with the other `LONG_READS`. So at most two
+threads step rows at once, and a small read never waits for a long one to finish.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import json
 import re
 import sqlite3
 import threading
+import time
 import weakref
 from collections.abc import AsyncIterator, Iterable, Sequence
 from pathlib import Path
@@ -49,12 +51,30 @@ class Base(DeclarativeBase):
     pass
 
 
-STATEMENT_LOCK = threading.Lock()
-FETCH_CHUNK = 500
+class FairLock:
+    """A lock that whoever lets go of cannot take straight back while another thread waits: the
+    one waiting holds `next` until it gets `held`. With a plain lock a long read would win every
+    turn, because it asks again before the thread it woke is running."""
+
+    def __init__(self) -> None:
+        self.next = threading.Lock()
+        self.held = threading.Lock()
+
+    def __enter__(self) -> None:
+        with self.next:
+            self.held.acquire()
+
+    def __exit__(self, *_exc) -> None:  # noqa: ANN002
+        self.held.release()
+
+
+TURN = 0.003  # seconds
+STATEMENT_LOCK = threading.Lock()  # a read's first turn
+LONG_READS = FairLock()  # its later ones
 
 
 class SerialCursor(sqlite3.Cursor):
-    """A cursor that fetches its rows only while holding `STATEMENT_LOCK`, and buffers them.
+    """A cursor that fetches its rows in turns (`STATEMENT_LOCK`, `LONG_READS`) and buffers them.
 
     SQLAlchemy reads results through `fetchone`/`fetchmany`/`fetchall`, which serve the buffer.
     """
@@ -70,7 +90,7 @@ class SerialCursor(sqlite3.Cursor):
             return self._execute(sql, parameters)
 
     def _execute(self, sql, parameters):  # noqa: ANN001, ANN202
-        # The statement runs (up to its first row) without the lock: a long aggregate or sort
+        # The statement runs (up to its first row) without a lock: a long aggregate or sort
         # steps once, without the GIL, and must not hold up anyone else. Only the row-by-row
         # fetch, where the convoy happens, takes turns.
         try:
@@ -81,14 +101,32 @@ class SerialCursor(sqlite3.Cursor):
             raise Invalid("a number in this request is too large") from None
         rows: list = []
         if self.description is not None:
-            while True:
-                with STATEMENT_LOCK:
-                    chunk = super().fetchmany(FETCH_CHUNK)
-                rows += chunk
-                if len(chunk) < FETCH_CHUNK:
-                    break
+            with STATEMENT_LOCK:
+                more = self._turn(rows, 2)  # a read of one row is over with its first two
+            while more:
+                with LONG_READS:
+                    more = self._turn(rows, 100)
         self._rows, self._pos = rows, 0
         return self
+
+    def _turn(self, rows: list, size: int) -> bool:
+        """Fetch into `rows` for `TURN` seconds; False once the statement is over.
+
+        SQLite finds each row inside the same call that copies it, so a turn looks at the clock
+        after every `size` rows and overruns by one such piece. A first turn, which small reads
+        wait for, starts with a tiny piece and grows it to 16 while rows come quickly. Long reads
+        take 100: handing a turn over costs a wait for the GIL, which is long while other
+        threads run Python."""
+        ends = time.perf_counter() + TURN
+        while True:
+            piece = super().fetchmany(size)
+            rows += piece
+            if len(piece) < size:
+                return False
+            if time.perf_counter() >= ends:
+                return True
+            if size < 16:
+                size *= 2
 
     def executemany(self, sql, seq_of_parameters, /):  # noqa: ANN001, ANN201
         turn = getattr(self.connection, "turn", None)
