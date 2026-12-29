@@ -133,8 +133,16 @@
     await tick();
     const el = find();
     if (!el) return;
-    // Groups passed on the way build their rows and would move the card meanwhile: go far at once.
-    const far = config.layout !== 'board' && Math.abs(el.getBoundingClientRect().top) > 2 * window.innerHeight;
+    // Groups passed on the way build their rows, which stops a smooth scroll or moves the card: go at once
+    // when it is far, or when rows not built yet lie between.
+    const { top } = el.getBoundingClientRect();
+    const screen = window.innerHeight;
+    const unbuilt = (rest: Element) => {
+      const at = rest.getBoundingClientRect();
+      return at.height > 0 && at.bottom > Math.min(top, 0) - screen && at.top < Math.max(top, screen) + screen;
+    };
+    const far =
+      config.layout !== 'board' && (Math.abs(top) > 2 * screen || [...pageEl!.querySelectorAll('[data-rest]')].some(unbuilt));
     const still = far || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     el.focus({ preventScroll: true });
     el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: still ? 'auto' : 'smooth' });
