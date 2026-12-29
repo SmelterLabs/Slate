@@ -569,7 +569,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 
 ### Installation, updates and recovery
 
-[Build and test](ARCHITECTURE.md#run--test--build) · [Host setup](deploy/server/RUNBOOK.md) · [Updater](deploy/server/RUNBOOK.md#updates-from-the-board) · [Repository checks](docs/repository-checks.md)
+[Installation guide](docs/install.md) · [Build and test](ARCHITECTURE.md#run--test--build) · [Host setup](deploy/server/RUNBOOK.md) · [Updater](deploy/server/RUNBOOK.md#updates-from-the-board) · [Repository checks](docs/repository-checks.md)
 
 - Run portable Compose from a prebuilt image or a local source build with persistent storage.
 - Install a Python API/MCP server separately; optionally serve a compiled board.

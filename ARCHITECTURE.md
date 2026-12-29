@@ -2,7 +2,8 @@
 
 Start with the [feature map](FEATURE-MAP.md) to locate a workflow, then use the
 [topic index](#topic-docs-the-rest-of-the-internals) for its contracts. For a first install
-see the [README](README.md); for controls see the [user guide](USER-GUIDE.md).
+see the [README](README.md), for every other way to run Slate the
+[installation guide](docs/install.md); for controls see the [user guide](USER-GUIDE.md).
 
 ## What Slate is
 
@@ -151,8 +152,9 @@ uv run slate serve
 The default database is `data/slate.db` relative to the working directory. Set
 `SLATE_DATABASE_PATH` before migration and keep it the same when serving. Set a persistent
 `SLATE_SECRET_KEY` for encrypted credentials, signing and Web Push. [All server settings](deploy/server/env.example)
-use environment variables or `.env`; the [portable Docker setup](README.md#local-server-with-docker)
-passes only a subset. Claim a new database using the README bootstrap step. Check
+use environment variables or `.env`; the [portable Docker setup](docs/install.md#settings) passes on what
+you add to its `.env`, except the database location and private outbound targets, which its Compose file
+sets. [Claim a new database](docs/install.md#claim-the-server) with the setup secret. Check
 `http://127.0.0.1:8000/healthz` and `/docs` (`/openapi.json` works without the Swagger CDN).
 `uv run uvicorn slate.app:app --reload` is an alternative after migration, not a second server.
 
@@ -191,7 +193,7 @@ with `uv run slate docs` after changing an interface or event, not by editing it
 
 ## Deploy
 
-Choose the [portable Compose or wheel path](README.md#choose-an-installation) or the
+Choose the [portable Compose or wheel path](docs/install.md#choose-an-installation) or the
 [Linux host runbook](deploy/server/RUNBOOK.md). Both Docker paths migrate before serving.
 Portable Compose can pull a published image; the host service builds its own checkout and
 provides backups and optional [in-app updates](deploy/server/RUNBOOK.md#updates-from-the-board).
@@ -247,6 +249,39 @@ or not yet run. For stalled work use [Health](docs/health.md): `/health` is a ca
 - `apply_change()` holds the process write lock from the outermost entry to the last publish, so never
   `await` or block on I/O inside it ([`docs/live-stream.md`](docs/live-stream.md) says why the lock exists).
 
+## The front page
+
+`README.md` is the repository's front page and the server package's readme. Its sections, in order:
+
+1. **Pitch:** what Slate is, who it is for, why it is different, and a screenshot. It changes only when
+   the maintainers agree on the new words.
+2. **How it works,** in plain words.
+3. **Highlights,** grouped by what a person can do. Add and improve; a highlight is never silently removed.
+4. **What's new:** the latest published release in a few lines, replaced each release. Older news lives in
+   `CHANGELOG.md` and the release notes, and what still matters later is also a highlight.
+5. **Install and first steps:** one recommended path, from nothing to a claimed board with a first agent.
+6. **Guides and licence.** Long reference detail belongs in a guide, linked from the page; installation
+   detail is in [`docs/install.md`](docs/install.md).
+
+Write it proud and concrete, for someone who has never seen Slate, without hype. Every claim is true of
+the published release; merged work that is not in a release waits for it. Before merging a change to it:
+
+- Compare it with the page at the last release tag. Every highlight there is still on the page, reworded
+  or merged, or the pull request names it and says why it went:
+
+  ```sh
+  git show "$(git describe --tags --abbrev=0 --match 'v*'):README.md"
+  ```
+
+- Run each command it shows, on a throwaway copy with its own Compose project name, port and volume.
+- Keep the headings other files link to (`git grep "README.md#"`).
+- Retake `docs/assets/slate-board-dark.png` and `slate-board-light.png` when the board looks different: the
+  published release, both themes, and an invented workspace that shows an agent at work, a card that needs
+  someone and a finished one. Compress them, and check that the status colours survive.
+
+At a release, replace What's new, move what lasts into Highlights, and check the description and topics on
+GitHub against the pitch.
+
 ## Topic docs (the rest of the internals)
 
 Each feature's internals live in one file under `docs/`. Paths are relative to the repository root.
@@ -276,5 +311,6 @@ Each feature's internals live in one file under `docs/`. Paths are relative to t
 | Repository checks: the private-terms check, the hooks, CI rules, how a check measures speed, how rule 5 is tested | [`docs/repository-checks.md`](docs/repository-checks.md) |
 | Measured performance story | [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) |
 | Release notes | [`docs/RELEASE-NOTES.md`](docs/RELEASE-NOTES.md) |
+| Installing and running Slate: Docker Compose settings, claiming, data, backups, volume ownership, updates and HTTPS; the Python wheels; the runner and adapters from a wheel | [`docs/install.md`](docs/install.md) |
 | Connect your own agent (user flow) | [`docs/connect-your-agent.md`](docs/connect-your-agent.md) |
 | Agent-facing docs (hand-written pages and the generated reference) | [`docs/agents/`](docs/agents/) |

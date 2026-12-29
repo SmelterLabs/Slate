@@ -5,215 +5,200 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/slate-board-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/slate-board-light.png">
-  <img alt="Slate board in Quiet glass theme showing tasks, sections, and active AI agents" src="docs/assets/slate-board-dark.png">
+  <img alt="A Slate board: one agent at work on a card, two cards marked Needs you, and two finished cards" src="docs/assets/slate-board-dark.png">
 </picture>
 
 Give a task to a person or to an agent you already run. Watch it get picked up, answer its
 questions on the card, approve what matters and check the result, without digging through a second
 chat. Everything runs on your own server: one container, one SQLite file.
 
+**Bring your own agent. It lives on the board.** An agent here isn't an integration or a connector, and
+it isn't a Slate agent either: it's yours. You onboard the agent you already have, the way you'd bring in
+a teammate. It gets its own account, takes cards, talks with you on them, asks when it is stuck and
+reports back. And it works from the context, tools and files you've already given it.
+
+Slate is for anyone who hands real work to agents and wants to stay in charge of it, alone or with a
+team. A card always says whose move it is.
+
+[Install it](#install-and-first-steps) · [See what's new](#whats-new) · [Read the user guide](USER-GUIDE.md)
+
+## How it works
+
+1. **File a task** on the board, in chat, or through the API. Assign it to a person or an agent.
+2. **It gets picked up.** An agent with a connected runner starts by itself: right away, or when the
+   task comes due. You see it working on the card.
+3. **It asks on the card.** When an agent needs a decision, the card says **Needs you** and shows the
+   question. Your answer goes straight back to the agent.
+4. **You check the result.** The agent closes the card, or hands it to you with one line saying what
+   to check. Every step stays in the card's history.
+
+**What runs where.** Slate is one container with one SQLite file, on a computer or server of yours. It
+does not include an AI model, and it never runs your agent itself. Your agent keeps running on its
+own computer with its own tools and keys, where a small program called a runner (`slate-connect`)
+listens for work and starts it. A connected runner starts work; a token alone only grants access. Live
+activity, mid-run steering and approvals depend on the runner and adapter.
+
+## Highlights
+
+**Hand work to agents**
+
 - **Agents work the same cards you do.** Claude Code, Codex, Hermes or your own command take a task,
-  ask when they are stuck and report back. A card always says whose move it is.
+  put their questions on the card and finish with a result you can check. One line on the card says
+  where it stands and who goes next.
+- **Questions you can answer in one tap.** An agent can ask up to four at once, with answer buttons.
+  Your reply on the card is its next instruction.
+- **Talk to them where you are.** Mention an agent on a card, in chat or on a page and it answers
+  there. With a supported runner, a message reaches it in the middle of a run.
+- **Runs that recover.** A failed run is tried again by itself, and you hear about it only if it keeps
+  failing. The runner can stay on as a background service on Linux, macOS and Windows.
+
+**Stay in charge**
+
 - **You stay in charge.** Hold finished work for your OK, stop a run, or undo what it changed
   on the board. See exactly what each agent can reach before you let it in.
-- **Everyone can bring their own.** Members connect a personal agent that never sees more than they
-  do. Assistants connect over MCP with OAuth and a consent page.
-- **Boards, lists and tables,** with the project's pages, files, review threads and chat beside the
-  tasks. Full-text search finds any of it.
-- **Your day on one page.** My Work and Needs you gather what waits on you, repeating tasks arrive
-  a week ahead, and quiet hours keep the rest silent.
-- **Work with outside people.** A guest sees one project, and none of your agents or other lists.
+- **Rules no agent can break.** Choose what agents may never do, and limit each token to the lists it
+  needs. Deleting for good, sharing and managing accounts are off from the start.
 - **One set of rules** behind the board, REST and MCP, with every change in a history you can audit.
 
-A connected runner starts work; a token alone only grants access. Live activity, mid-run steering
-and approvals depend on the runner and adapter.
+**Run your day**
 
-[Use the board](USER-GUIDE.md) · [Feature map](FEATURE-MAP.md) · [Architecture and development](ARCHITECTURE.md)
-· [Agent API](docs/agents/README.md) · [Changelog](CHANGELOG.md)
+- **Your day on one page.** My Work and Needs you gather what waits on you, repeating tasks arrive
+  a week ahead, and quiet hours keep the rest silent.
+- **File a task the way you'd say it.** `Pay rent tomorrow 4pm #home` or `every monday` just works. Add an
+  AI provider, or a local model, and a whole sentence becomes a task in the right list.
+- **On your phone too.** Install it as an app, with push alerts, reminders, swipes and a daily digest.
+  Email alerts work with your own mail server. Phone install and push need HTTPS.
 
-## Add your local agent
+**Keep the whole project together**
 
-After starting Slate, open **Agents → Add my agent**. Choose whether Slate should start
-an existing local agent, whether an already-running agent should use Slate through MCP/API,
-or whether you will pass tasks to it yourself. See [Connect your own agent](docs/connect-your-agent.md)
-for the guided setup, permissions, status meanings and recovery steps.
+- **Boards, lists and tables,** with the project's pages, files, review threads and chat beside the
+  tasks. Full-text search finds any of it.
+- **Documents that keep their past.** Pages have versions you can compare and restore. Files gain
+  revisions and are never overwritten. Comment on a sentence, a spot in an image or a PDF page.
+- **Views your way.** Save filters, grouping and sorting as views, start from templates, import a CSV,
+  and follow your due dates in a calendar app. Light and dark, in two styles.
 
-## Choose an installation
+**Bring other people in**
 
-| Distribution | Includes | Requirements |
+- **Everyone can bring their own.** Members connect a personal agent that never sees more than they
+  do. Assistants connect over MCP with OAuth and a consent page.
+- **Work with outside people.** A guest sees one project, and none of your agents or other lists.
+- **Sign in your way.** A password from the start; an emailed link or your organisation's own sign-on
+  (OIDC or GitHub) once you set it up.
+
+**Own it and build on it**
+
+- **Your data stays yours.** Verified backups, CSV and JSON export, trash with restore, a Health page
+  that says when something is wrong, and updates you start yourself.
+- **Built to be automated.** A REST API and MCP server, a live event stream, Python and TypeScript
+  clients, signed webhooks, and automation rules that you or an agent set up through the API.
+
+The [feature map](FEATURE-MAP.md) lists everything Slate does.
+
+## What's new
+
+**Slate 0.3.0** is the biggest release so far, and it closes many security gaps:
+
+- **Real sign-in** for people, with invitations, and personal agents for members.
+- **Claude Code and Codex adapters** that are ready to run, and assistants that connect over OAuth.
+- **Cards that need you stand out,** and cards an agent is working on show moving light.
+- **Full-text search, a Table you can edit in place,** templates, CSV import and a calendar feed.
+- **Undo a whole agent run** from the audit log, after a preview of what can be reversed.
+
+Read the [0.3.0 release notes](https://github.com/SmelterLabs/Slate/releases/tag/v0.3.0) before you
+upgrade, and back up first. Older releases are in the [changelog](CHANGELOG.md).
+
+## Install and first steps
+
+This takes you from nothing to a board of your own with a first agent on it. You need
+[Git](https://git-scm.com/downloads) and [Docker](https://docs.docker.com/get-started/get-docker/)
+with Compose v2, running Linux containers (Docker Desktop does).
+
+### Local server with Docker
+
+**1. Start Slate.** There is nothing to configure first.
+
+```sh
+git clone https://github.com/SmelterLabs/Slate.git
+cd Slate
+docker compose pull
+docker compose up --no-build -d
+```
+
+This runs the latest stable release at `http://127.0.0.1:8000`, reachable only from this computer. If
+port 8000 is taken, copy `env.example` to `.env`, change `SLATE_PORT` and start it again. The published
+image is for amd64 (x86-64); on another processor,
+[build it from source](docs/install.md#build-the-image-from-source).
+
+**2. Claim it.** On its first start Slate prints a one-time setup secret to its log:
+
+```sh
+docker compose logs slate
+```
+
+Open `http://127.0.0.1:8000`, paste the `setup_…` secret (the last one, if Slate has started more than
+once), and choose your name, handle and password. That makes you the owner. Do this before you let
+anyone else reach the server. Your board opens with a small starter list to try things on.
+
+Your data lives in a Docker volume and survives restarts and updates.
+**`docker compose down --volumes` deletes it.** [Back it up](docs/install.md#data-and-backups) before
+every update.
+
+### Add your local agent
+
+Slate connects to an agent you already have: Claude Code, Codex, Hermes or a command of your own,
+installed and signed in on this computer. You also need
+[uv](https://docs.astral.sh/uv/getting-started/installation/).
+
+**3. Get a connection code.** On the board, open **Agents → Add my agent** and choose
+**Autonomous Background Runner**. Pick your agent, name it `My Agent`, tick **My First List**, and press
+**Create connection code**. The code works once and expires after ten minutes.
+
+**4. Connect the agent.** In a terminal, install the runner and pair it. This example is for Claude
+Code; the board shows the exact command for your choice.
+
+```sh
+uv tool install "git+https://github.com/SmelterLabs/Slate#subdirectory=clients/python"
+slate-connect connect --url http://127.0.0.1:8000 --adapter claude-code
+```
+
+It asks for a name for this connection (type `my-agent`), the folder the agent should work in, and
+the code. Then check that the agent answers (a harmless test that uses one turn of its model), and
+start it:
+
+```sh
+slate-connect doctor my-agent --test
+slate-connect run my-agent
+```
+
+**5. Give it a task.** Leave that running. In **My First List**, choose **+ Add Task**, type
+`Say hello @my-agent` and press Enter. The card shows the agent working, then its answer.
+
+To keep the agent available after you close the terminal or restart, run
+`slate-connect install-service my-agent`. What an agent may do on your computer is still decided by its
+own settings. [Connect your own agent](docs/connect-your-agent.md) covers permissions, status meanings,
+recovery, and the two other ways to connect: an assistant over MCP, or passing tasks along yourself.
+
+### Choose an installation
+
+| Distribution | Good for | Guide |
 | --- | --- | --- |
-| **Docker Compose (recommended server)** | Server, migrations and the built web board | Docker with Linux containers, Compose v2; registry access or build dependencies |
-| Server Python wheel | REST/MCP server, CLI and migrations; **not the built board** | Python **3.12**, uv; optional separately built `web/dist` |
-| Runner Python wheel | Python client, resident runner, exportable adapters and smoke example | Python **3.11+**, uv; real agent runtimes installed separately |
+| **Docker Compose (recommended)** | Trying Slate, or running it on one computer | The steps above; [settings, backups, updates and HTTPS](docs/install.md#docker-compose-in-detail) |
+| Linux server | A board your team or phone reaches, with nightly backups and one-click updates | [Linux runbook](deploy/server/RUNBOOK.md) |
+| Python wheels | The API and MCP server without Docker, or a runner you package yourself | [Python artifacts](docs/install.md#install-the-python-artifacts) |
 
-Start with a local source checkout
-(`git clone https://github.com/SmelterLabs/Slate.git`) or source archive. Build from source or select a published image below. Neither wheel requires a package-index release. See `LICENSE` for the terms.
+## Guides
 
-## Local server with Docker
-
-1. From the repository/archive root, copy `env.example` to `.env`.
-2. Nothing in it is required. Slate generates its secret key on the first start and keeps it in the
-   data volume (`/data/.secret_key`). To set your own, put 32 random bytes in `SLATE_SECRET_KEY`
-   (`python -c "import secrets; print(secrets.token_hex(32))"`). Either way keep it stable and back it
-   up with your data, never commit or share it: changing it invalidates stored AI credentials,
-   automation signing secrets and Web Push keys.
-3. Optionally set `SLATE_PORT` and `SLATE_TIMEZONE` (an IANA name such as
-   `America/New_York`) in `.env`. Leave `SLATE_TIMEZONE` out and the zone you choose in
-   first-run setup becomes the workspace timezone; set it and the server's value is kept.
-   Either way it can be changed later in Settings → General. Each person can choose their own
-   zone; everyone else, and new repeating rules, use the workspace's. Existing rules keep theirs.
-4. Choose **one** path. To use the prebuilt Linux amd64 image, set `SLATE_IMAGE_TAG` in
-   `.env` to `latest` (stable, the default), a published release tag or `main`, then run:
-
-   ```sh
-   docker compose config --quiet
-   docker compose pull
-   docker compose up --no-build -d
-   ```
-
-   To build your checked-out source instead:
-
-   ```sh
-   docker compose config --quiet
-   docker compose up --build -d
-   ```
-
-   Once started, check `curl -fsS http://127.0.0.1:8000/healthz`. Wait for migrations;
-   use `docker compose logs slate` if it stays unavailable. Use your chosen port if different. Node runs inside the image's build stage, not on
-   your host. An absent or failed web build fails the image build; it is not replaced by
-   an empty board. A Git archive needs no `.git`. Its revision is honestly `dev` unless
-   `SLATE_REV`/`SLATE_COMMIT` build identity is supplied; normal clones retain Git identity.
-   For a Git worktree, set those two values explicitly because its Git directory is outside
-   the Docker build context.
-
-5. **Claim the server before exposing it anywhere else.** On its first start Slate prints a one-time
-   setup secret to its log:
-
-   ```sh
-   docker compose logs slate
-   ```
-
-   Open `http://127.0.0.1:8000`, paste the `setup_…` secret, and choose your name, handle and
-   password. That makes you the owner. Setup works once; `slate reset-owner` recovers a lost owner
-   sign-in. Give agents their own accounts and limited tokens from the board's **Agents** page, never
-   yours.
-
-   To set it up from a script instead, send the same secret to the API. The answer holds an owner
-   token that is shown once:
-
-   ```sh
-   curl -X POST http://127.0.0.1:8000/api/v1/bootstrap \
-     -H 'Content-Type: application/json' \
-     -d '{"handle":"alex","display_name":"Alex","setup_secret":"setup_..."}'
-   ```
-
-Compose binds **127.0.0.1 only**, does not enable private outbound targets, and uses its own
-`slate-portable` project with a durable `slate-data` named volume mounted at `/data`.
-The database (including uploaded content) and other server files under `/data` survive container replacement
-and `docker compose down`. **`docker compose down --volumes` deletes the data.** Before
-upgrades, stop writes and back up the entire volume plus `.env`, or use a SQLite-aware
-online backup and keep a separate copy of the secret key. Uploaded files are in the database. Never copy only an actively written
-SQLite main file and assume its WAL contents were included.
-
-The container runs as an unprivileged user (uid 10001) with every capability dropped. A
-`slate-data` volume created by an older image belongs to root; give it to that user once
-before starting the new image:
-`docker compose run --rm --no-deps --user 0:0 --entrypoint chown slate -R 10001:10001 /data`.
-
-Settings you add to `.env` reach the container. The root Compose file itself sets the database
-location and disables private outbound targets; change those through a Compose override. The board’s update channel changes
-what Slate **checks**, not the image tag Compose **runs**. For a manual image update, back up,
-set the tag in `.env` for both commands and repeat the pull and start steps above.
-
-For remote access, first bootstrap locally, then deliberately configure an authenticated
-HTTPS reverse proxy/private network and the appropriate forwarded-header trust. For automatic
-HTTPS on a domain of your own, set `SLATE_DOMAIN` and `SLATE_PUBLIC_URL` in `.env` and run
-`docker compose --profile https up -d`. For a long-running server
-(systemd unit, nightly backups, deploy and rollback scripts) see
-[the Linux runbook](deploy/server/RUNBOOK.md); this root Compose file is the quick
-local start.
-
-## Install the Python artifacts
-
-Build from the source root using uv:
-
-```sh
-uv build --out-dir dist/server
-uv build clients/python --out-dir dist/runner
-```
-
-Distribute the resulting wheel files through whatever channel you use. The runner
-version follows its protocol and may differ from the server version; install compatible
-artifacts from the same source release. Source distributions also retain their required
-resources and can be rebuilt away from the checkout.
-
-### Server without Docker (API/MCP only by default)
-
-Create a Python 3.12 virtual environment, install the local server wheel, and activate it.
-Example for a POSIX shell, from a new directory outside the source checkout. Replace the wheel path with the single server wheel you built:
-
-```sh
-uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python /path/to/dist/server/slate-*.whl
-. .venv/bin/activate
-export SLATE_DATABASE_PATH="$PWD/data/slate.db"
-export SLATE_TIMEZONE="America/New_York"   # optional; unset, first-run setup chooses the zone
-export SLATE_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
-# Persist that key securely before restarting; do not generate a new one every startup.
-export MALLOC_ARENA_MAX=2   # Linux (glibc): keeps the server's memory down; the image sets it
-slate migrate
-slate serve --host 127.0.0.1 --port 8000
-```
-
-Windows PowerShell: the interpreter is `.venv\Scripts\python.exe`, activation is
-`.venv\Scripts\Activate.ps1`, and environment variables use `$env:SLATE_DATABASE_PATH`
-(and the other names above). Use an absolute path in a directory you own, not a deployment
-operator's home directory. `slate migrate` locates installed resources and does not require
-an `alembic.ini` or current directory in the repo. Back up before migrating existing data.
-
-The wheel deliberately does **not** contain the compiled board. `/healthz` and routes under `/api/v1`
-work; `/` returns 404 without a static build. To serve a board yourself, run `npm ci` and
-`npm run build` in the source `web/` directory, copy the complete `web/dist` directory to
-your deployment, and set `SLATE_STATIC_DIR` to its absolute path before starting the
-server. Docker does this build automatically and is the complete-server distribution.
-
-### Local runner and adapters
-
-Use a separate virtual environment with Python 3.11 or newer and install the local
-`slate_runner-<version>-py3-none-any.whl` with `uv pip install --python <venv-python>`.
-Activate that environment, then:
-
-```sh
-slate-runner --help
-slate-runner-assets --output starter
-```
-
-The export refuses an existing destination. Read `starter/README.md`, copy
-`starter/runner.example.toml` to `starter/runner.toml`, set your local URL, and set
-`SLATE_TOKEN` in the runner process environment to an **agent** token scoped to a disposable
-list. Run `slate-runner --config starter/runner.toml`, then assign that agent a harmless
-test task. The bundled example emits progress and a done result without invoking AI.
-Confirm the task actually finishes; a connected stream alone is not executor readiness.
-Stop the example before assigning real work. Never start competing resident runners for
-one account, and drain active work before upgrades.
-
-Adapters are exported under `starter/hermes/` (Hermes Agent) and `starter/runner-example/`
-(a worked example for an agent service reached over HTTP) directly from the canonical
-integration sources at build time. Choosing an adapter does not install or log into its
-runtime. Explicitly configure your own endpoint, profile/project, owner handle and
-credentials (for the example, `RUNNER_API_URL` and `RUNNER_AGENT_ID`). Do not copy a deployment's credentials or use an
-owner/admin Slate token. Adapter headers and the integration docs describe prerequisites
-and limitations; package import checks are not approval, stop or real-provider acceptance.
-
-Manual REST/MCP use does not need the resident runner. Guided pairing from the board
-(**Agents → Add my agent**) is described in [Connect your own agent](docs/connect-your-agent.md).
-
-## Development and verification
-
-See [run, test and build](ARCHITECTURE.md#run--test--build) for the local development loop,
-[repository checks](docs/repository-checks.md) for CI and [contributor rules](AGENTS.md).
-The packaging tests install wheels outside the checkout; the server wheel intentionally has no board.
+- [User guide](USER-GUIDE.md): every part of the board, for owners, members and guests
+- [Installation guide](docs/install.md): every way to run Slate, in detail
+- [Connect your own agent](docs/connect-your-agent.md), and the [agent API](docs/agents/README.md) for
+  building one
+- [Feature map](FEATURE-MAP.md): everything Slate does, with links
+- [Architecture and development](ARCHITECTURE.md): how it works, and how to
+  [run, test and build it](ARCHITECTURE.md#run--test--build). Contributing? Read the
+  [contributor rules](AGENTS.md) and [repository checks](docs/repository-checks.md)
+- [Changelog](CHANGELOG.md)
 
 ## License
 
-MIT. See `LICENSE`.
+MIT. See [LICENSE](LICENSE).

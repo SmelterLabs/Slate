@@ -47,7 +47,8 @@ class RunnerCompat:
                 detail = (
                     f"This slate-runner speaks protocol {old}; this Slate server needs "
                     f"{MIN_RUNNER_PROTOCOL} or newer. Update the runner to the release that "
-                    "matches the server (uv tool upgrade slate-runner, or copy "
+                    "matches the server (uv tool uninstall slate-runner, then install its "
+                    "successor, slate-connect, as docs/connect-your-agent.md says; or copy "
                     "clients/python/slate_runner.py from the same commit) and restart it."
                 )
                 await JSONResponse({"detail": detail}, status_code=426)(scope, receive, send)
