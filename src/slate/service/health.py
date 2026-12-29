@@ -429,7 +429,7 @@ def _db(session: Session) -> dict[str, Any]:
         "bytes": size,
         "wal_bytes": wal,
         "disk_free_bytes": free,
-        "events": session.scalar(select(func.count()).select_from(Event)) or 0,
+        "events": access.count_events(session),
         "items": session.scalar(select(func.count()).select_from(Item)) or 0,
         # Bytes held by task attachments, doc files (pages' images and file docs' revisions)
         # and chat files: what grows the one SQLite file as documents are uploaded.
@@ -667,7 +667,7 @@ def report(
     }
     r["checks"] = _checks(r, uptime)
     if viewer is not None:
-        from slate.service import access, attention
+        from slate.service import attention
 
         failed = session.scalar(
             select(func.count())
@@ -682,7 +682,8 @@ def report(
             .select_from(Event)
             .where(
                 Event.type == "push.expired",
-                Event.actor_id == viewer.id,
+                # Not by the actor's index: that walks everything the viewer ever did.
+                Event.actor_id + "" == viewer.id,
                 Event.at >= now - timedelta(days=7),
             )
         )
