@@ -129,6 +129,9 @@ for (const who of ['owner', 'guest'] as const) {
       clearInterval(drops);
       await Promise.all([stayed.close(), away.close()]);
       link.close();
+      // Every spec shares one workspace: these cards would fill the columns of Everything.
+      await api('PATCH', `/sections/${section.id}`, { archived: true });
+      await api('PATCH', `/lists/${elsewhere.id}`, { archived: true });
     }
   });
 }
