@@ -514,44 +514,46 @@ def process(session: Session, send: Sender | None, *, now: datetime | None = Non
     subscriptions: dict[str, list[PushSubscription]] = {}
     for sub in _live_devices(session, session.scalars(select(PushSubscription)).all()):
         subscriptions.setdefault(sub.account_id, []).append(sub)
+    receipts: list[PushDelivery] = []
     for aid, devices in subscriptions.items():
         account = session.get(Account, aid)
         if account is None or account.disabled_at:
             continue
         reasons = reasons_for(account)
+        have = {
+            (sub_id, event_id)
+            for sub_id, event_id in session.execute(
+                select(PushDelivery.subscription_id, PushDelivery.event_id).where(
+                    PushDelivery.subscription_id.in_([sub.id for sub in devices]),
+                    PushDelivery.kind == "notification",
+                )
+            )
+        }
         for alert in attention.released(
             session, account, since=now - DELIVERY_WINDOW, render=False
         ):
-            if alert["reason"] not in reasons or alert["source_at"] + DELIVERY_WINDOW <= now:
+            event_id, at = alert["event_id"], alert["source_at"]
+            if alert["reason"] not in reasons or at + DELIVERY_WINDOW <= now:
                 continue
-            ev = session.get(Event, alert["event_id"])
-            for sub in devices:
-                if sub.created_at <= alert["source_at"]:
-                    row = _receipt(session, ev, sub, now=now)
-                    if row is not None:
-                        session.add(row)
+            receipts += [
+                # No payload, endpoint or key is stored: a receipt is the event id, the device,
+                # the account and the retry state.
+                PushDelivery(
+                    subscription_id=sub.id,
+                    event_id=event_id,
+                    kind="notification",
+                    account_id=aid,
+                    attempts=0,
+                    state="pending",
+                    next_attempt_at=now,
+                    expires_at=min(now, at) + DELIVERY_WINDOW,
+                )
+                for sub in devices
+                if sub.created_at <= at and (sub.id, event_id) not in have
+            ]
+    session.add_all(receipts)
     session.commit()
     return _drain(session, send, now)
-
-
-def _receipt(
-    session: Session, ev: Event, sub: PushSubscription, *, now: datetime, kind: str = "notification"
-) -> PushDelivery | None:
-    """A new receipt, or None when there is one already. No payload, endpoint or key is
-    stored: a receipt is the event id, the device, the account and the retry state."""
-    key = (sub.id, ev.id, kind)
-    if session.get(PushDelivery, key) is not None:
-        return None
-    return PushDelivery(
-        subscription_id=sub.id,
-        event_id=ev.id,
-        kind=kind,
-        account_id=sub.account_id,
-        attempts=0,
-        state="pending",
-        next_attempt_at=now,
-        expires_at=min(now, ev.at) + DELIVERY_WINDOW,
-    )
 
 
 def _send(

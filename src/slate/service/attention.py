@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import threading
 from collections import defaultdict
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, time, timedelta
+from functools import cached_property
 from typing import Any
 
 from sqlalchemy import case, exists, func, select, true
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
+from slate.db import one_of
 from slate.ids import event_id_floor, new_event_id, seed_event_clock
 from slate.models import (
     SYSTEM_HANDLE,
@@ -390,123 +393,154 @@ def escalate(session: Session, now: datetime) -> int:
     return sent
 
 
-def collect_event(
-    session: Session, ev: Event, *, now: datetime | None = None
-) -> list[AttentionAlert]:
-    """Collect `AttentionAlert` rows for one event (used when replaying a quarantined event)."""
-    from slate.service import inbox
+class _Judge:
+    """What each account is told about a batch of events. `read` loads what the batch needs for
+    every account at once; an account's reach is worked out when it is first about to be told
+    something."""
 
-    accounts = {
-        a.id: a
-        for a in session.scalars(
-            select(Account).where(
-                Account.disabled_at.is_(None),
-                Account.handle != SYSTEM_HANDLE,
+    def __init__(self, session: Session) -> None:
+        self.session = session
+        self.gates: dict[str, access.EventGate] = {}
+
+    @cached_property
+    def everyone(self) -> dict[str, Account]:
+        return {a.id: a for a in self.session.scalars(select(Account))}
+
+    @cached_property
+    def accounts(self) -> dict[str, Account]:
+        """The accounts that can be told anything."""
+        return {
+            aid: a
+            for aid, a in self.everyone.items()
+            if a.disabled_at is None and a.handle != SYSTEM_HANDLE
+        }
+
+    def read(self, events: Sequence[Event]) -> None:
+        from slate.service import inbox
+
+        self.follows = inbox.follows_among(self.session, self.accounts, events)
+        # Kept, so that `event_level` finds each card (and author) in the session.
+        self.cards = self.session.scalars(
+            select(Item)
+            .options(load_only(Item.priority))
+            .where(Item.id.in_(one_of({ev.item_id for ev in events if ev.item_id})))
+        ).all()
+
+    def verdict(self, ev: Event, account: Account) -> tuple[str, int] | None:
+        """(reason, level) of the alert this account gets for the event, or None."""
+        from slate.service import inbox
+
+        why = inbox.reason_for(ev, account, self.follows[account.id])
+        if not why or _is_muted_chat(account, ev, why):
+            return None
+        level = event_level(self.session, ev, why, account)
+        if not level:
+            return None
+        if account.id not in self.gates:
+            self.gates[account.id] = access.EventGate(account.id)
+            self.gates[account.id].load(self.session)
+        if self.gates[account.id].project(self.session, event_payload(ev)) is None:
+            return None
+        return why, level
+
+    def read_new(self, events: Sequence[Event]) -> None:
+        """`read`, plus what `new_alerts` needs."""
+        from slate.service import inbox
+
+        self.read(events)
+        self.waited = inbox.waits_among(self.session, events)
+        ids = [ev.id for ev in events]
+        self.known = {
+            (account_id, event_id)
+            for account_id, event_id in self.session.execute(
+                select(AttentionAlert.account_id, AttentionAlert.event_id).where(
+                    AttentionAlert.account_id.in_(list(self.everyone)),
+                    AttentionAlert.event_id.between(min(ids), max(ids)),
+                )
             )
-        )
-    }
-    gates = {a: access.EventGate(a) for a in accounts}
-    for gate in gates.values():
-        gate.load(session)
-    follows = {a: inbox.follows(session, a) for a in accounts}
-    rows: list[AttentionAlert] = []
-    for aid, account in accounts.items():
-        why = inbox.reason_for(ev, account, follows[aid])
-        if (
-            not why
-            or not event_level(session, ev, why)
-            or gates[aid].project(session, event_payload(ev)) is None
-        ):
-            continue
-        if why in inbox.FOLLOW_REASONS and inbox.waiting_covers(
-            ev, why, inbox.waits(session, aid, [ev.item_id or ""])
-        ):
-            continue
-        if session.get(AttentionAlert, (aid, ev.id)) is None:
-            rows.append(AttentionAlert(account_id=aid, event_id=ev.id, source_at=ev.at))
-    return rows
+        }
+
+    def new_alerts(self, ev: Event) -> Iterator[AttentionAlert]:
+        from slate.service import inbox
+
+        for aid, account in self.accounts.items():
+            found = self.verdict(ev, account)
+            if (
+                found
+                and not inbox.waiting_covers(ev, found[0], self.waited.get(aid, ()))
+                and (aid, ev.id) not in self.known
+            ):
+                yield AttentionAlert(account_id=aid, event_id=ev.id, source_at=ev.at)
+
+
+def collect_event(session: Session, ev: Event) -> list[AttentionAlert]:
+    """Collect `AttentionAlert` rows for one event (used when replaying a quarantined event)."""
+    judge = _Judge(session)
+    judge.read_new([ev])
+    return list(judge.new_alerts(ev))
 
 
 def release(session: Session, now: datetime) -> None:
-    """Collect new account entries and release the eligible ones once for all channels."""
+    """Collect new account entries and release the eligible ones once for all channels.
+
+    Runs every few seconds and after every change, so with nothing new and nothing held it is a
+    handful of indexed reads. Each half reads and judges everything first and writes last, in one
+    commit: a write holds SQLite's write lock until then."""
     from slate.service import inbox
 
     with _RELEASE_LOCK:
         session.expire_all()
-        accounts = {
-            a.id: a
-            for a in session.scalars(
-                select(Account).where(
-                    Account.disabled_at.is_(None),
-                    Account.handle != SYSTEM_HANDLE,
-                )
-            )
-        }
-        gates = {a: access.EventGate(a) for a in accounts}
-        for gate in gates.values():
-            gate.load(session)
-        follows = {a: inbox.follows(session, a) for a in accounts}
-
-        def handle(ev: Event):
-            for aid, account in accounts.items():
-                why = inbox.reason_for(ev, account, follows[aid])
-                if (
-                    not why
-                    or _is_muted_chat(account, ev, why)
-                    or not event_level(session, ev, why, account)
-                    or gates[aid].project(session, event_payload(ev)) is None
-                ):
-                    continue
-                if why in inbox.FOLLOW_REASONS and inbox.waiting_covers(
-                    ev, why, inbox.waits(session, aid, [ev.item_id or ""])
-                ):
-                    continue
-                if session.get(AttentionAlert, (aid, ev.id)) is None:
-                    yield AttentionAlert(account_id=aid, event_id=ev.id, source_at=ev.at)
-
+        judge = _Judge(session)
         cursors.follow(
             session,
             "push",
             now=now,
             window=ALERT_WINDOW,
-            handle=handle,
-            follows=follows,
-            refresh=lambda aid: inbox.follows(session, aid),
+            prepare=judge.read_new,
+            handle=judge.new_alerts,
         )
-        clock = cursors.engine_cursor(session, "alert_release")
-        pending_rows = session.scalars(
-            select(AttentionAlert)
-            .where(AttentionAlert.cursor.is_(None))
+        held = session.execute(
+            select(AttentionAlert, Event)
+            .join(Event, Event.id == AttentionAlert.event_id)
+            .where(
+                # Named for the index, `(account_id, cursor)`: released rows stay for a month.
+                AttentionAlert.account_id.in_(select(Account.id)),
+                AttentionAlert.cursor.is_(None),
+            )
             .order_by(AttentionAlert.event_id)
         ).all()
-        groups: dict[tuple, list[tuple[AttentionAlert, str, int]]] = {}
-        for row in pending_rows:
-            account = accounts.get(row.account_id)
-            ev = session.get(Event, row.event_id)
-            why = inbox.reason_for(ev, account, follows[account.id]) if account and ev else None
-            level = event_level(session, ev, why, account) if why else 0
-            if (
-                not level
-                or (account and ev and why and _is_muted_chat(account, ev, why))
-                or now >= row.source_at + ALERT_WINDOW
-                or gates[row.account_id].project(session, event_payload(ev)) is None
-            ):
-                session.delete(row)
-                continue
-            turn, live = (
-                inbox.notification_turn(session, ev, why, now)
-                if account.kind == AccountKind.person
-                else (None, False)
+        done = list(
+            session.scalars(
+                select(AttentionAlert)
+                .where(AttentionAlert.source_at < now - inbox.WINDOW)
+                .limit(500)
             )
-            if live:
-                continue
-            quiet = None
-            if level < 4:
-                quiet = quiet_until(account, now) or quiet_until(account, ev.at)
-            if quiet and quiet > now:
-                continue
-            group = quiet or turn or ev.id
-            groups.setdefault((account.id, group), []).append((row, why, level))
+        )
+        groups: dict[tuple, list[tuple[AttentionAlert, str, int]]] = {}
+        if held:
+            clock = cursors.engine_cursor(session, "alert_release")
+            judge.read([ev for _, ev in held])
+            due = []
+            for row, ev in held:
+                account = judge.accounts.get(row.account_id)
+                found = judge.verdict(ev, account) if account else None
+                if found is None or now >= row.source_at + ALERT_WINDOW:
+                    done.append(row)
+                    continue
+                why, level = found
+                quiet = None
+                if level < 4:
+                    quiet = quiet_until(account, now) or quiet_until(account, ev.at)
+                if not quiet or quiet <= now:
+                    # A person hears of an agent's run once, when it ends; a question at once.
+                    by_run = account.kind == AccountKind.person and why != "waiting"
+                    due.append((row, why, level, quiet, by_run))
+            runs = inbox.runs_behind(session, {r.event_id for r, *_, by_run in due if by_run}, now)
+            for row, why, level, quiet, by_run in due:
+                run, live = runs.get(row.event_id, (None, False)) if by_run else (None, False)
+                if not live:
+                    group = (row.account_id, quiet or run or row.event_id)
+                    groups.setdefault(group, []).append((row, why, level))
         if groups:
             seed_event_clock((clock.event_id,))
             for (_, group), batch in groups.items():
@@ -518,12 +552,9 @@ def release(session: Session, now: datetime) -> None:
                     winner.quiet_events = [
                         {"id": row.event_id, "reason": reason} for row, reason, _ in batch
                     ]
-                for row, _, _ in batch[1:]:
-                    session.delete(row)
+                done += [row for row, _, _ in batch[1:]]
             clock.updated_at = now
-        for row in session.scalars(
-            select(AttentionAlert).where(AttentionAlert.source_at < now - inbox.WINDOW).limit(500)
-        ):
+        for row in done:
             session.delete(row)
         session.commit()
 

@@ -372,15 +372,17 @@ READS = {
     },
     "slate.service.inbox": {
         "entry_view",
-        "notification_turn",
         "follows",
+        "follows_among",
         "person_recipients",
         "reason_for",
         "entries",
         "unread_count",
         "made_wait",
         "waits",
+        "waits_among",
         "waiting_covers",
+        "runs_behind",
     },
     "slate.service.today": {
         "today",

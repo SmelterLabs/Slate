@@ -1,17 +1,18 @@
 """Where an event-log engine has read up to, and the walk all three engines share.
 
     engine_cursor(session, name)      the `engine_cursors` row, made at the newest event
-    follow(session, name, now=, window=, handle=, follows=, active=)
+    follow(session, name, now=, window=, handle=, prepare=, active=)
 
 Automations, push and email each keep one `engine_cursors` row. A new row starts at the newest
 event, so a new install never replays history. Bookkeeping, like deliveries: no events.
 
 `follow` with a window is the notification walk: every event after the cursor up to the newest
-one at the start, at most `window` old, page by page. For each event `handle(ev)` returns the
-rows to queue (or None); they are added, and the cursor moves, in one commit per page, before any
-network I/O. Then the cursor jumps to the newest event, so a quiet engine (no recipients, or
-`active=False`) never builds a backlog. On the way it keeps `follows` current (a new watcher
-hears about what follows in the same batch) and skips repeat description saves (`EDIT_QUIET`).
+one at the start, at most `window` old, page by page. `prepare(page)` reads what judging the page
+needs, then `handle(ev)` returns the rows to queue for each event (or None). Nothing is written
+until the whole page is judged, because a write holds SQLite's write lock until its commit: the
+rows are added, and the cursor moves, in one commit per page, before any network I/O. Then the
+cursor jumps to the newest event, so a quiet engine (no recipients, or `active=False`) never
+builds a backlog. On the way it skips repeat description saves (`EDIT_QUIET`).
 
 `window=None` follows the full history through to the end, including events written during the
 walk, with no coalescing. The automation handler can return True to commit the cursor immediately
@@ -24,7 +25,7 @@ it; a database error is the whole step's failure (the engine loop reports and re
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -171,12 +172,13 @@ def follow(
     now: datetime,
     window: timedelta | None,
     handle: Callable[[Event], Iterable[Any] | bool | None],
-    follows: dict[str, Any] | None = None,
-    refresh: Callable[[str], Any] | None = None,
+    prepare: Callable[[Sequence[Event]], None] | None = None,
     active: bool = True,
 ) -> None:
     cursor = engine_cursor(session, name)
     top = session.scalar(select(func.max(Event.id))) if window is not None or not active else None
+    if top and cursor.event_id == top:
+        return
     if active and (top or window is None):
         while True:
             q = select(Event)
@@ -187,24 +189,20 @@ def follow(
             page = list(session.scalars(q.order_by(Event.id).limit(PAGE)))
             if not page:
                 break
+            if prepare is not None:
+                prepare(page)
+            rows: list[Any] = []
+            failed: list[tuple[str, str]] = []
             for ev in page:
-                if (
-                    follows is not None
-                    and refresh is not None
-                    and ev.type == "item.watched"
-                    and ev.after_json in follows
-                ):
-                    follows[ev.after_json] = refresh(ev.after_json)
                 if window is not None and _repeat_edit(session, ev):
                     continue
                 checkpoint = False
-                quarantined = False
                 try:
                     result = handle(ev)
                     if isinstance(result, bool):
-                        checkpoint, rows = result, []
+                        checkpoint = result
                     else:
-                        rows = list(result or ())
+                        rows += list(result or ())
                 except SQLAlchemyError:
                     raise
                 except Exception as exc:  # noqa: BLE001
@@ -214,20 +212,27 @@ def follow(
                     log.exception(
                         "%s: quarantining poison event %s, which could not be handled", name, ev.id
                     )
-                    quarantine_event(session, name, ev.id, f"{type(exc).__name__}: {exc}")
-                    quarantined = True
-                else:
-                    session.add_all(rows)
+                    failed.append((ev.id, f"{type(exc).__name__}: {exc}"))
                 if window is None:
                     cursor.event_id, cursor.updated_at = ev.id, utcnow()
-                    if checkpoint or quarantined:
-                        session.commit()
+                    if checkpoint or failed:
+                        _save(session, name, rows, failed)
             # Rows and the cursor are bookkeeping: one commit per page, before any send.
             if window is not None:
                 cursor.event_id, cursor.updated_at = page[-1].id, now
-            session.commit()
+            _save(session, name, rows, failed)
             if len(page) < PAGE:
                 break
     if top and cursor.event_id != top:
         cursor.event_id, cursor.updated_at = top, utcnow() if window is None else now
         session.commit()
+
+
+def _save(session: Session, name: str, rows: list[Any], failed: list[tuple[str, str]]) -> None:
+    """Commit the cursor with what was queued and quarantined up to it."""
+    for event_id, error in failed:
+        quarantine_event(session, name, event_id, error)
+    session.add_all(rows)
+    session.commit()
+    rows.clear()
+    failed.clear()
