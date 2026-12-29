@@ -1221,13 +1221,13 @@
 .chat-working-row .avatar {
   animation: chat-working-pulse 1.6s ease-in-out infinite;
 }
-.chat-working-dots span {
+.chat-working-dot {
   animation: chat-working-dot 1.2s ease-in-out infinite;
 }
-.chat-working-dots span:nth-child(2) {
+.chat-working-dot:nth-child(2) {
   animation-delay: 0.2s;
 }
-.chat-working-dots span:nth-child(3) {
+.chat-working-dot:nth-child(3) {
   animation-delay: 0.4s;
 }
 .chat-working-row[data-agent-turn='waiting'] .avatar,

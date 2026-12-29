@@ -60,3 +60,51 @@ test('gray for an agent, blue for a person, pulsing for a mention; opening clear
   await expect(otherCard.locator('[data-dot="agent"]')).toBeVisible();
   await expect(card.locator('[data-dot]')).toHaveCount(0);
 });
+
+test('pulsing dots hold still while nobody is at the board; an agent\'s stripes and a wall monitor go on', async ({ page }) => {
+  const { agent } = seed();
+  const section = await api<{ id: string }>('POST', '/sections', { name: 'Still dots', audience: 'personal' });
+  const list = await api<{ id: string }>('POST', '/lists', { section_id: section.id, name: 'Still list' });
+  const asked = await api<{ id: string }>('POST', '/items', { list_id: list.id, title: 'Pick a colour' });
+  const worked = await api<{ id: string }>('POST', '/items', { list_id: list.id, title: 'Paint the fence' });
+  await api('POST', `/items/${asked.id}/comments`, { body_md: '@alex which one?' }, agent);
+  await api('POST', `/items/${worked.id}/report`, { state: 'working', note: 'Painting' }, agent);
+
+  // How each endless animation on the page stands.
+  const states = () =>
+    page.evaluate(() =>
+      Object.fromEntries(
+        document
+          .getAnimations()
+          .filter((a) => a.effect?.getComputedTiming().iterations === Infinity)
+          .map((a) => [(a as CSSAnimation).animationName.replace(/^svelte-\w+-/, ''), a.playState]),
+      ),
+    );
+  // Playwright tells every page it is in front, so the page is told otherwise.
+  const leave = () =>
+    page.evaluate(() => {
+      document.hasFocus = () => false;
+      window.dispatchEvent(new Event('blur'));
+    });
+
+  await signIn(page);
+  await page.goto(`/#/list/${list.id}`);
+  const all = (dot: string) => ({ 'card-dot-pulse': dot, stripes: 'running', sweep: 'running' });
+  await page.mouse.move(5, 5);
+  await expect.poll(states).toEqual(all('running'));
+  await leave();
+  await expect.poll(states).toEqual(all('paused'));
+  await expect(page.locator('[data-dot="mention"]')).toBeVisible();
+  await page.mouse.move(9, 9);
+  await expect.poll(states).toEqual(all('running'));
+  await leave();
+  await expect.poll(states).toEqual(all('paused'));
+  await page.keyboard.press('Shift');
+  await expect.poll(states).toEqual(all('running'));
+
+  await page.goto(`/?kiosk=1#/list/${list.id}`);
+  await expect.poll(states).toEqual(all('running'));
+  await leave();
+  await expect(page.locator('html')).not.toHaveAttribute('data-still');
+  expect(await states()).toEqual(all('running'));
+});
