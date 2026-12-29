@@ -82,6 +82,7 @@ FULL_LOOK = {
     "invitation.created",
     "invitation.revoked",
     "item.activity",
+    "items.changed",
     "list.archived",
     "list.created",
     "list.statuses_changed",

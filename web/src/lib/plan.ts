@@ -61,7 +61,7 @@ export const REASON_LABEL: Record<PlanReason, string> = {
 
 /** Events after which the plan is re-read (anything that moves a task's gate or an Ask). */
 export function movesPlan(type: string): boolean {
-  return type.startsWith('item.') || type.startsWith('comment.') || type.startsWith('account.');
+  return type === 'items.changed' || type.startsWith('item.') || type.startsWith('comment.') || type.startsWith('account.');
 }
 
 /** The two words of a held task's line: a live run is "holding … held 4 min"; one whose lease

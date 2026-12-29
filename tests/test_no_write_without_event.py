@@ -114,6 +114,7 @@ READS = {
     },
     "slate.service.workspace_settings": {"get_schedule", "sync_from_db"},
     "slate.service.collaboration": {"whiteboard_url", "project", "send_invite_email"},
+    "slate.service.catchup": {"changes_card", "missed"},
     "slate.service.guests": {
         "workspace_agent",
         "is_guest",
@@ -574,6 +575,7 @@ INFRASTRUCTURE = {
         "hidden_agents",
         "reading_as",
         "scrub",
+        "shown_to_guest",
         "attach",
         "refresh",
         "bind",

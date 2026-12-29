@@ -102,6 +102,11 @@ export function applyEvent(data: BoardData, ev: SlateEvent): Effects {
 
   if (kind === 'tag') {
     fx.tags = true;
+    // A card carries its tags by name.
+    if (ev.type === 'tag.updated' && ev.field === 'name') {
+      const old = ev.before as string;
+      for (const item of Object.values(data.items)) if (item.tags.includes(old)) fx.refetch.push(item.id);
+    }
     return fx;
   }
   if (kind === 'view') {

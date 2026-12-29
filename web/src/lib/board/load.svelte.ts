@@ -23,6 +23,7 @@ import type {
 import { BoardViews } from './views.svelte';
 
 const REFETCH_RETRY_MS = 2000;
+export const REFETCH_CHUNK = 200; // ids in one `GET /items?ids=`
 
 /** What the first load asks of each task: all but its description, most of what a task weighs.
  * A field of `Item` left out here does not compile (docs/board.md "Open tasks first"). */
@@ -114,7 +115,7 @@ export class BoardLoad extends BoardViews {
     this.#loadGen++;
     this.#structureGen++;
     this.#accountsGen++;
-    this.#cancelRest();
+    this.cancelRest();
     this.#adminAccounts = [];
     this.#projectParticipants.clear();
   }
@@ -201,7 +202,7 @@ export class BoardLoad extends BoardViews {
     this.installLoadedItems(Object.values(baseMap));
     this.partial = !whole;
     this.restLate = false;
-    if (whole) this.#cancelRest(); // a full reload that lands first is the rest
+    if (whole) this.cancelRest(); // a full reload that lands first is the rest
     if (replayedRefetches.size) void this.refetchItems([...replayedRefetches]);
     this.seedAccounts();
   }
@@ -209,7 +210,8 @@ export class BoardLoad extends BoardViews {
   #restGen = 0;
   #restTimer: ReturnType<typeof setTimeout> | undefined;
 
-  #cancelRest() {
+  /** An answer still on its way is dropped; `partial` stays, so whoever cancels asks again. */
+  protected cancelRest() {
     this.#restGen++;
     clearTimeout(this.#restTimer);
   }
@@ -355,11 +357,11 @@ export class BoardLoad extends BoardViews {
     this.archivedLists = lists.filter((l) => l.archived_at && !gone.has(l.section_id));
   }
 
-  /** Several items in one `GET /items?ids=` per 200 (the item cache answers it); an id that
+  /** Several items in one `GET /items?ids=` per REFETCH_CHUNK (the item cache answers it); an id that
    * comes back missing was deleted or trashed, as a fresh load would leave it out. */
   async refetchItems(ids: string[], retrying = false) {
-    for (let i = 0; i < ids.length; i += 200) {
-      const chunk = ids.slice(i, i + 200);
+    for (let i = 0; i < ids.length; i += REFETCH_CHUNK) {
+      const chunk = ids.slice(i, i + REFETCH_CHUNK);
       const q = new URLSearchParams({ ids: chunk.join(','), include_archived: 'true' });
       const sentAtSeq = this.appliedEventSeq;
       try {
@@ -403,6 +405,13 @@ export class BoardLoad extends BoardViews {
       void this.refetchItems(again, true);
     }, this.#refetchRetryDelay);
     this.#refetchRetryDelay = Math.min(this.#refetchRetryDelay * 2, 30_000);
+  }
+
+  /** The link is back: the cards waiting to be asked about again need not wait any longer. */
+  protected takeRefetchRetry(): string[] {
+    const ids = [...this.#refetchRetry];
+    this.cancelRefetchRetry();
+    return ids;
   }
 
   /** The stream stopped (sign-out, a restart): a full load follows, or nothing is shown. */
