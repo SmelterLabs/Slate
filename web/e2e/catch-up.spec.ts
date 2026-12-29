@@ -46,6 +46,9 @@ async function relay() {
   };
 }
 
+/** Tall enough for every card here: a board builds only those near the screen. */
+const TALL = { viewport: { width: 1280, height: 2400 } };
+
 /** Every card on the page: its id, its column and its words. */
 const cards = (page: Page) =>
   page.locator('.card').evaluateAll((all) =>
@@ -76,7 +79,7 @@ for (const who of ['owner', 'guest'] as const) {
     const token = who === 'owner' ? seed().alex : await guest(section.id);
 
     const link = await relay();
-    const [stayed, away] = [await browser.newPage(), await browser.newPage()];
+    const [stayed, away] = [await browser.newPage(TALL), await browser.newPage(TALL)];
     let drops: ReturnType<typeof setInterval> | undefined;
     try {
       for (const [page, base] of [[stayed, BASE_URL], [away, link.url]] as const) {
@@ -113,7 +116,7 @@ for (const who of ['owner', 'guest'] as const) {
       link.up(40_000);
       drops = setInterval(link.cut, 2000);
       await expect(away.locator('.card', { hasText: 'Filed while away' })).toBeVisible({ timeout: 60_000 });
-      const fresh = await browser.newPage();
+      const fresh = await browser.newPage(TALL);
       await signIn(fresh, token);
       await fresh.goto(`${BASE_URL}/#/list/${list.id}`);
       await expect(fresh.locator('.card')).toHaveCount(9);
