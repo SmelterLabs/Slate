@@ -5,7 +5,7 @@ nobody else can read it, and its `message.file_uploaded` event names no channel,
 or agent hears of it. `chat.post(file_ids=...)` then sends it with a message, in the
 message's own change, so whoever hears `message.posted` (an agent woken by the mention
 included) finds the files on the message. From then on a file is read exactly where its
-message is (`read_bytes` goes through the caller's read filter: channel, share date,
+message is (`get_file` goes through the caller's read filter: channel, share date,
 members-only), and it is deleted with the message.
 
 Bytes stay in the database (`message_files.data`), like attachment blobs, so the one backup
@@ -97,9 +97,9 @@ def unsent(
     return [found[i] for i in ids]
 
 
-def read_bytes(session: Session, account_id: str, file_id: str) -> tuple[MessageFile, bytes]:
-    """A file and its bytes, for a caller who can read its message (or who uploaded it, while
-    it is unsent). Anyone else gets the same NotFound as for a file that does not exist."""
+def get_file(session: Session, account_id: str, file_id: str) -> MessageFile:
+    """A file (its bytes not loaded), for a caller who can read its message (or who uploaded it,
+    while it is unsent). Anyone else gets the same NotFound as for a file that does not exist."""
     f = session.get(MessageFile, file_id)
     if f is None:
         raise NotFound(f"file {file_id} not found")
@@ -111,7 +111,7 @@ def read_bytes(session: Session, account_id: str, file_id: str) -> tuple[Message
         readable = session.scalar(select(Message).where(Message.id == f.message_id)) is not None
     if not readable:
         raise NotFound(f"file {file_id} not found")
-    return f, f.data
+    return f
 
 
 def upload(

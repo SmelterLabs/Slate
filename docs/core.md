@@ -123,13 +123,21 @@ the engine in `db.py` so import order cannot skip it):
 - an `Event` modified or deleted → refused (and the database triggers refuse it too).
 
 The exemptions are bookkeeping, not changes to anything a person or an agent owns.
-`core.BOOKKEEPING` lists single columns: `Token.last_used_at` (refreshed by `resolve_token()` at
-most once a minute), `AgentConnection.last_seen_at` and `verified_at`,
+`core.BOOKKEEPING` lists single columns: `Token.last_used_at` and `CalendarFeed.last_used_at`
+(refreshed at most once a minute, see below), `AgentConnection.last_seen_at` and `verified_at`,
 `PushSubscription.last_ok_at` and `failures`, and `ChatWake.until` and `DocWake.until`.
 `core.BOOKKEEPING_MODELS` lists whole tables that are operational logs or indexes:
 `PushDelivery`, `EmailDelivery`, `AttentionAlert`, `AutomationRun`, `AutomationActionReceipt`,
 `WebhookOutbox`, `EngineCursor`, `PoisonEvent`, `WorkLease`, and `DocLink` (an index of what a page
 body embeds; the body's event is the record).
+
+**`last_used_at` never holds up a read.** `core.stamp_used()` writes it only when it can take the
+write lock and SQLite's writer at once (`db.begin_write_now()`, no busy wait). While a change, an
+engine's commit or another process is writing, the use is remembered in memory and the next stamp
+of any token or feed writes it with the time it happened. Someone who opens a page that shows
+these times stamps their own token on the way in, so once the writer is done the page is at most
+about a minute behind. A restart forgets uses not written yet.
+
 Notification delivery attempts are bookkeeping rows. SQL on a bare `engine.connect()`
 connection is outside the session guard. Only migrations and tests write through one (tests seed old rows with `conftest.raw_write`); the app
 uses bare connections only for reads (`/healthz`, the newest event id for the stream cursor,

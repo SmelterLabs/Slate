@@ -20,6 +20,7 @@ from slate.api.attachments import Base64In
 from slate.api.auth import DbSession, ReadAuth, WriteAuth
 from slate.api.schemas import AccountRefs, AgentTurnOut, ItemOut, ReactionIn, ReactionOut, TagNames
 from slate.api.uploads import file_response, read_body
+from slate.models import MessageFile
 from slate.service import attachments, chat, chat_files, items
 
 router = APIRouter(tags=["chat"])
@@ -298,12 +299,12 @@ def upload_file_base64(key: str, body: Base64In, auth: WriteAuth, session: DbSes
 
 @router.get("/message-files/{file_id}", response_class=Response)
 def download_file(
-    file_id: str, auth: ReadAuth, session: DbSession, download: bool = False
+    file_id: str, request: Request, auth: ReadAuth, session: DbSession, download: bool = False
 ) -> Response:
-    """A chat file's bytes, for whoever can read its message. Images and PDFs show inline
-    unless `?download=true`."""
-    f, data = chat_files.read_bytes(session, auth.account.id, file_id)
-    return file_response(f.filename, f.content_type, data, download=download)
+    """A chat file's bytes, or the part one `Range` header asks for, for whoever can read its
+    message. Images and PDFs show inline unless `?download=true`."""
+    f = chat_files.get_file(session, auth.account.id, file_id)
+    return file_response(request, session, f, MessageFile.data, download=download)
 
 
 @router.delete("/message-files/{file_id}", status_code=status.HTTP_204_NO_CONTENT)
