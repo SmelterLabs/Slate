@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
+import sqlite3
+import threading
 from datetime import timedelta
 
 import pytest
 
 from conftest import API, raw_write
 from measure import ARRIVES
+from slate import fastlane
 from slate.models import utcnow
 from slate.service import item_cache, items, sections
 
@@ -417,3 +421,33 @@ def test_snapshot_cursor_stays_pinned_to_wal_read_transaction_across_concurrent_
     finally:
         item_cache.cache.clear()
         eng.dispose()
+
+
+def test_a_worker_thread_closes_its_cursor_connection_when_it_ends(tmp_path, monkeypatch):
+    """sqlite3 ties a connection to itself, so one that is only dropped keeps its file and page
+    cache until a garbage collection, and for good once the heap is frozen (app._freeze_again)."""
+    from slate.settings import settings
+
+    db_file = tmp_path / "cursor.db"
+    with contextlib.closing(sqlite3.connect(db_file)) as conn:
+        conn.execute("CREATE TABLE events (id TEXT)")
+    monkeypatch.setattr(settings, "database_path", db_file)
+    opened = []
+    real = sqlite3.connect
+
+    def connect(*args, **kwargs):
+        opened.append(real(*args, **kwargs))
+        return opened[-1]
+
+    monkeypatch.setattr(sqlite3, "connect", connect)
+    read = []
+
+    def work():
+        read.extend([fastlane.current_cursor(), fastlane.current_cursor()])
+
+    thread = threading.Thread(target=work)
+    thread.start()
+    thread.join(ARRIVES)
+    assert read == ["0", "0"] and len(opened) == 1  # one connection for the thread's life
+    with pytest.raises(sqlite3.ProgrammingError, match="closed"):
+        opened[0].execute("SELECT 1")
