@@ -32,8 +32,6 @@
 
   const groupRows = new RowGroups();
   export const reveal = groupRows.reveal;
-  /** About how tall a row is, for the place held for rows not built yet. */
-  const ROW_HEIGHT = 41;
   let dragOver = $state<string | null>(null);
 
   const columns: Column[] = $derived.by(() => {
@@ -165,8 +163,8 @@
             <tr
               data-rest
               aria-hidden="true"
-              style:height="{Math.max(0, Math.min(limit, g.items.length) - count) * ROW_HEIGHT}px"
-              {@attach groupRows.near.rest(g.key, count, g.items.length, limit)}
+              style:height="{Math.max(0, Math.min(limit, g.items.length) - count) * groupRows.rowHeight}px"
+              {@attach groupRows.rest(g.key, count, g.items.length, limit)}
             ></tr>
           {:else if g.items.length > limit}
             <tr>
