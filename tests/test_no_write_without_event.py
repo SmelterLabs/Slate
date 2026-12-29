@@ -285,7 +285,7 @@ READS = {
         "writable",
         "muted_channels",
     },
-    "slate.service.chat_files": {"view", "files_of", "unsent", "read_bytes"},
+    "slate.service.chat_files": {"view", "files_of", "unsent", "get_file"},
     "slate.service.checklists": {"get_checklist", "get_entry", "checklists_of"},
     "slate.service.attachments": {
         "check_storage",

@@ -38,7 +38,7 @@ from sqlalchemy import (
     select,
     text,
 )
-from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy.orm import DeclarativeBase, InstrumentedAttribute, Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from slate.settings import settings
@@ -442,3 +442,32 @@ def release(session: Session) -> None:
     again. Call it before a request waits on anything that is not the database.
     """
     session.commit()
+
+
+def read_blob(column: InstrumentedAttribute[bytes], key: str, start: int, size: int) -> bytes:
+    """`size` bytes from `start` of the blob in `column` of the row `key`, without loading the
+    rest. The read is a short transaction of its own, over when this returns, so a file sent in
+    pieces holds nothing between them. `NotFound` once the row is gone.
+
+    The row is looked up by its key every time, in the same snapshot as the read: a deleted
+    row's rowid goes to the next one inserted, which may be a file the reader cannot see."""
+    from slate.service.errors import NotFound  # slate.service imports this module
+
+    table = column.class_.__table__
+    with SessionLocal() as session:
+        conn = session.connection()
+        raw = conn.connection.driver_connection
+        turn = getattr(raw, "turn", None)
+        if turn is None:  # a shared connection's turn is its snapshot: nobody else writes in it
+            conn.exec_driver_sql("BEGIN")
+        with turn or contextlib.nullcontext():
+            rowid = conn.scalar(
+                select(literal_column("rowid"))
+                .select_from(table)
+                .where(table.primary_key.columns[0] == key)
+            )
+            if rowid is None:
+                raise NotFound(f"file {key} was deleted")
+            with raw.blobopen(table.name, column.key, rowid, readonly=True) as blob:
+                blob.seek(start)
+                return blob.read(size)
