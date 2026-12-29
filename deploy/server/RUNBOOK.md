@@ -227,7 +227,8 @@ Writes made since that backup are only in `aside/`; keep it until you are sure.
 `docker ps --filter name=slate`, `docker compose -p slate ps` (in `/opt/slate/repo/deploy/server` with `SLATE_HOME` set for a non-default install).
 
 **Restart / stop:** `systemctl --user reload slate.service` (rebuild + recreate if changed) /
-`systemctl --user stop slate.service` (compose down; up to 20 s for in-flight work).
+`systemctl --user stop slate.service` (compose down). Requests already open get 10 s to finish; then a slow
+download or upload is cut off and Slate stops. Docker ends the container after 20 s in any case.
 
 **Backup now:** `systemctl --user start slate-backup.service`, then
 `journalctl --user -u slate-backup.service -n 5`. Backups use SQLite's online backup API from

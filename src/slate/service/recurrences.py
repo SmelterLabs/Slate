@@ -68,7 +68,7 @@ from slate.service import items as items_svc
 from slate.service import lists as lists_svc
 from slate.service import reminders as reminders_svc
 from slate.service import tags as tags_svc
-from slate.service.core import Actor, Change, apply_change
+from slate.service.core import Actor, Change, apply_change, one_change
 from slate.service.errors import Conflict, Forbidden, Invalid, NotFound
 
 log = logging.getLogger(__name__)
@@ -775,6 +775,7 @@ def create_recurrence(
     return rule
 
 
+@one_change
 def adopt_instance(
     session: Session, actor: Actor, rule_id: str, item_id: str, *, now: datetime | None = None
 ) -> Item:

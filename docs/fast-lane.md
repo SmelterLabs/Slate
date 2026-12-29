@@ -84,23 +84,37 @@ Measured numbers and the story are in `docs/PERFORMANCE.md`. What a fresh agent 
   is fixed. A server on an in-memory database (the tests) never freezes: an app is built per test
   and must be freed.
 - **Item cache** (`service/item_cache.py`, the module-level `cache`). Holds each item's `ItemOut`
-  JSON bytes. Restricted list access bypasses shared renders; `_apply_later` recomputes the time-dependent flag for the reader. Link edits invalidate the whole cache. `core.apply_change` calls `cache.invalidate(session, events)` after commit, under the
+  JSON bytes, one whole view for everyone; `_finalize` works out the time-dependent `later` flag for
+  the reader. Link edits invalidate the whole cache. `core.apply_change` calls `cache.invalidate(session, events)` after commit, under the
   write lock, before publishing. Rules: event types in `NO_EFFECT` change nothing an item view
   shows; item-scoped events (`item.*`, `comment.*`, `checklist.*` with an `item_id`) drop the item,
   its parent, any parent named in the snapshots or a `parent_id` change, and every item whose view
-  names it (blockers, `_near`/`_rev` index); **any other event type clears the whole cache**, so a
+  names it (linked items, `_near`/`_rev` index); `message.deleted` drops the items made from that
+  message; **any other event type clears the whole cache**, so a
   new event type is safe by default and only needs classifying if it is hot. `begin()` returns a
   sequence token and clears the cache when the newest event id moved without passing through
   `invalidate` (another process wrote, e.g. the CLI). It asks the driver for that id, past the
   caller's visibility filter: the cache is shared, so what one reader may see must not decide
   whether it is dropped, and the id never leaves the cache. `put()` tags stored entries with `token` and
-  refuses views built from a snapshot older than an invalidation, and `get_many(..., max_seq=token)`
-  skips entries built at a newer sequence than the caller's own WAL snapshot. Misses build in 2,000-item chunks, single-flight above 200 misses.
+  refuses views built from a snapshot older than an invalidation of the item or of anything its view
+  names, and `get_many(..., max_seq=token)` skips entries built at a newer sequence than the caller's
+  own WAL snapshot. A caller whose snapshot is older than the newest invalidation stores nothing. Misses build in 2,000-item chunks, single-flight above 200 misses.
   `app.lifespan` warms it in a background thread. `fields=` reads (`GET /items?fields=`,
   `/checkin?fields=`) use it too: `trim()` loads each cached view and keeps the wanted keys, about
   20x cheaper than rebuilding the view. Tests run with `item_cache.VERIFY = True`
   (every hit is compared with a fresh build and raises `StaleView`), and `tests/test_item_cache.py`
   checks each kind of change.
+- **Who the cached view is for.** Everyone who sees the item, guests excepted. A view follows from
+  the item's own list, apart from the fields in `item_cache.NAMES` (links and `source_chat`), which
+  name other items and a chat message. When the caller does not see everything (`access.current`),
+  `_as_seen()` asks in two reads which of the named ids it sees, and builds for that caller alone,
+  unstored, only the items that name one it does not; an item outside the caller's lists is left
+  out. Missing views are built without the caller's filter, so what one caller stores serves all.
+  Guests (`guests.viewer_is_guest`) and reads inside an atomic batch neither read nor fill the cache.
+  **A new item field** has to be listed in `tests/test_item_cache.py`
+  (`test_every_field_of_a_card_says_who_may_read_it`): when it can name something outside the item's
+  list, add it to `NAMES` and have `_names()` give the id. `VERIFY` compares what every caller is
+  given, restricted ones included, with a view built under that caller's own filter.
 - **`GET /items?ids=a,b,…`** (up to 1,000) is the board's refetch; ids missing from the answer are
   gone or not visible. `GET /today?fields=id` returns ids only.
 - **`/stats`** adds `write_lock` (wait/held p50/p95/max over the last 2,000 changes) and
