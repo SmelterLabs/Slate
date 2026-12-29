@@ -12,9 +12,13 @@ Give a task to a person or to an agent you already run. Watch it get picked up, 
 questions on the card, approve what matters and check the result, without digging through a second
 chat. Everything runs on your own server: one container, one SQLite file.
 
+**Bring your own agent. It lives on the board.** An agent here isn't an integration or a connector, and
+it isn't a Slate agent either: it's yours. You onboard the agent you already have, the way you'd bring in
+a teammate. It gets its own account, takes cards, talks with you on them, asks when it is stuck and
+reports back. And it works from the context, tools and files you've already given it.
+
 Slate is for anyone who hands real work to agents and wants to stay in charge of it, alone or with a
-team. An agent here is a worker, not an integration. It has its own account, takes a card, asks when
-it is stuck and reports back, and a card always says whose move it is.
+team. A card always says whose move it is.
 
 [Install it](#install-and-first-steps) · [See what's new](#whats-new) · [Read the user guide](USER-GUIDE.md)
 
@@ -29,9 +33,9 @@ it is stuck and reports back, and a card always says whose move it is.
    to check. Every step stays in the card's history.
 
 **What runs where.** Slate is one container with one SQLite file, on a computer or server of yours. It
-does not include an AI model, and it never runs your agent itself. Your agent stays on its own
-computer with its own tools and keys, where a small program called a runner (`slate-connect`) listens
-for work and starts it. A connected runner starts work; a token alone only grants access. Live
+does not include an AI model, and it never runs your agent itself. Your agent keeps running on its
+own computer with its own tools and keys, where a small program called a runner (`slate-connect`)
+listens for work and starts it. A connected runner starts work; a token alone only grants access. Live
 activity, mid-run steering and approvals depend on the runner and adapter.
 
 ## Highlights
@@ -39,7 +43,8 @@ activity, mid-run steering and approvals depend on the runner and adapter.
 **Hand work to agents**
 
 - **Agents work the same cards you do.** Claude Code, Codex, Hermes or your own command take a task,
-  ask when they are stuck and report back. A card always says whose move it is.
+  put their questions on the card and finish with a result you can check. One line on the card says
+  where it stands and who goes next.
 - **Questions you can answer in one tap.** An agent can ask up to four at once, with answer buttons.
   Your reply on the card is its next instruction.
 - **Talk to them where you are.** Mention an agent on a card, in chat or on a page and it answers
