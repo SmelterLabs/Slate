@@ -966,3 +966,244 @@ def test_a_caller_who_sees_few_tasks_does_not_pay_for_the_rest(client, alex, wor
     _more_tasks(world["clients"], agent["id"], office["id"])
     after = {name: steps(db, read)[1] for name, read in reads.items()}
     assert all(0 < after[k] < before[k] + 300 for k in before), (before, after)
+
+
+# --- History, reactions, files and runs across a private border -------------------------------
+
+
+def _said_and_done(client, alex, world) -> dict[str, dict[str, str]]:
+    """On a card of the open list and one of the private list, by alex: a comment with a reaction,
+    a file, a rule's run (and one of no card), and in the list's chat a message with a reaction
+    and a file. Their ids by kind and side."""
+    from sqlalchemy import insert
+
+    from conftest import raw_write
+    from slate.models import Automation, AutomationRun
+
+    def upload(path: str, side: str) -> str:
+        r = client.post(
+            f"{API}{path}", params={"filename": f"{side}.txt"}, content=b"text", headers=alex
+        )
+        assert r.status_code == 201, r.text
+        return r.json()["id"]
+
+    post, me = world["post"], _me(client, alex)
+    rule = {"trigger_json": {}, "conditions_json": [], "actions_json": [], "created_by": me}
+    raw_write(insert(Automation).values({"id": "rule", "name": "Rule", **rule}))
+    run = {"automation_id": "rule", "triggered_by": me, "status": "ok"}
+    raw_write(insert(AutomationRun).values({**run, "id": "run-none", "item_id": None}))
+    made: dict[str, dict[str, str]] = {"comment": {}, "file": {}, "message": {}}
+    for side, card, lst in (("open", "milk", "todo"), ("private", "renewal", "clients")):
+        item, channel = f"/items/{world[card]['id']}", f"/channels/list:{world[lst]['id']}"
+        row = {**run, "id": f"run-{side}", "item_id": world[card]["id"]}
+        raw_write(insert(AutomationRun).values(row))
+        made["file"][side] = upload(f"{item}/attachments", side)
+        comment = post(f"{item}/comments", {"body_md": f"About the {side} card"})["id"]
+        post(f"/comments/{comment}/reactions", {"emoji": "👍"})
+        sent = {"body_md": f"The {side} list", "file_ids": [upload(f"{channel}/files", side)]}
+        message = post(f"{channel}/messages", sent)["id"]
+        post(f"/messages/{message}/reactions", {"emoji": "👍"})
+        made["comment"][side], made["message"][side] = comment, message
+    return made
+
+
+def test_rows_one_hop_from_a_card_are_seen_only_by_who_sees_the_card(client, alex, world, db):
+    from sqlalchemy import select
+    from sqlalchemy.orm import aliased
+
+    from slate.models import (
+        AttachmentBlob,
+        AutomationRun,
+        CommentReaction,
+        Event,
+        MessageFile,
+        MessageReaction,
+    )
+
+    client.patch(f"{API}/sections/{world['work']['id']}", json={"private": True}, headers=alex)
+    made = _said_and_done(client, alex, world)
+    account = world["account"]
+    guest, guest_h = account("guest", "guest")
+    share(client, alex, guest["id"], "section", world["personal"]["id"], "edit")
+    private_guest, private_guest_h = account("private-guest", "guest")
+    share(client, alex, private_guest["id"], "list", world["clients"]["id"], "view")
+    insider, insider_h = account("insider", "member")
+    share(client, alex, insider["id"], "section", world["work"]["id"], "view")
+    limit = {"list_ids": [world["todo"]["id"]]}
+    both = {"open", "private"}
+    callers = {  # caller: the cards it sees, and whether it sees a run of no card
+        "owner": (alex, both, True),
+        "owner, list-limited token": (
+            _token(client, alex, _me(client, alex), limit=limit),
+            {"open"},
+            False,
+        ),
+        "member": (account("member", "member")[1], {"open"}, True),
+        "member of the private section": (insider_h, both, True),
+        "agent": (account("my-agent", "member", kind="agent")[1], {"open"}, True),
+        "agent, list-limited token": (
+            account("other-agent", "member", kind="agent", limit=limit)[1],
+            {"open"},
+            False,
+        ),
+        "guest of the open section": (guest_h, {"open"}, False),
+        "guest of the private list": (private_guest_h, {"private"}, False),
+        "guest of nothing": (account("stranger", "guest")[1], set(), False),
+    }
+    files = made["file"]
+    # Twice: the second round runs every statement from the cache the callers share.
+    for name, (h, sides, workspace) in [*callers.items(), *callers.items()]:
+        _read_as(db, h)
+        for alias in (lambda model: model, aliased):
+            reaction, chat_reaction = alias(CommentReaction), alias(MessageReaction)
+            blob, chat_file, run = alias(AttachmentBlob), alias(MessageFile), alias(AutomationRun)
+            event = alias(Event)
+            comments = {made["comment"][s] for s in sides}
+            messages = {made["message"][s] for s in sides}
+            assert set(db.scalars(select(reaction.comment_id))) == comments, name
+            assert set(db.scalars(select(chat_reaction.message_id))) == messages, name
+            assert set(db.scalars(select(chat_file.message_id))) == messages, name
+            assert set(db.scalars(select(blob.attachment_id))) == {files[s] for s in sides}, name
+            runs = {f"run-{s}" for s in sides} | ({"run-none"} if workspace else set())
+            assert set(db.scalars(select(run.id))) == runs, name
+            commented = select(event.subject_id).where(event.type == "item.commented")
+            assert set(db.scalars(commented)) == comments, name
+            posted = select(event.subject_id).where(event.type == "message.posted")
+            assert set(db.scalars(posted)) == messages, name
+        for side, card in (("open", world["milk"]), ("private", world["renewal"])):
+            code = 200 if side in sides else 404
+            for path in (f"/items/{card['id']}/activity", f"/attachments/{files[side]}"):
+                assert client.get(f"{API}{path}", headers=h).status_code == code, (name, path)
+
+
+def test_a_cards_history_does_not_cost_more_as_the_board_grows(client, alex, world, db):
+    """History, reactions, file contents and rule runs of one card, and the chat of one list, cost
+    a restricted caller what those rows cost: never a list of every visible card, comment, file or
+    message."""
+    from sqlalchemy import insert, select
+
+    from conftest import raw_write
+    from slate.models import (
+        AttachmentBlob,
+        AutomationRun,
+        CommentReaction,
+        Event,
+        Message,
+        MessageFile,
+        MessageReaction,
+        utcnow,
+    )
+    from slate.service import access, comments
+
+    client.patch(f"{API}/sections/{world['work']['id']}", json={"private": True}, headers=alex)
+    made = _said_and_done(client, alex, world)
+    milk = world["milk"]["id"]
+    comment, message, file = (made[kind]["open"] for kind in ("comment", "message", "file"))
+    agent, agent_h = world["account"]("my-agent", "member", kind="agent")
+    guest, guest_h = world["account"]("guest", "guest")
+    share(client, alex, guest["id"], "list", world["todo"]["id"], "edit")
+    tag = world["post"]("/tags", {"name": "shop"})
+    history = db.scalars(select(Event.id).where(Event.item_id == milk)).all()
+    assert len(history) >= 3
+    posted = db.scalars(select(Event.id).where(Event.subject_id == message)).all()
+
+    def rows(query, want):
+        def read() -> None:
+            assert sorted(db.scalars(query)) == sorted(want)
+
+        return read
+
+    def stream() -> None:
+        assert access.shown_to_guest(db, history) == set(history)
+
+    run = select(AutomationRun.id).where(AutomationRun.item_id == milk)
+    of_message = MessageReaction.message_id == message
+
+    def named() -> None:
+        assert comments.mentions_of(db, ["@alex and @nobody"]) == [["alex"]]
+
+    reads = {
+        "people named": named,
+        "history": rows(select(Event.id).where(Event.item_id == milk), history),
+        "chat history": rows(select(Event.id).where(Event.subject_id == message), posted),
+        "reactions": rows(
+            select(CommentReaction.comment_id).where(CommentReaction.comment_id == comment),
+            [comment],
+        ),
+        "file": rows(
+            select(AttachmentBlob.attachment_id).where(AttachmentBlob.attachment_id == file),
+            [file],
+        ),
+        "runs": rows(run, ["run-open"]),
+        "chat reactions": rows(select(MessageReaction.message_id).where(of_message), [message]),
+        "chat files": rows(
+            select(MessageFile.message_id).where(MessageFile.message_id == message), [message]
+        ),
+        "a guest's stream": stream,
+    }
+
+    def cost() -> dict[tuple[str, str], int]:
+        out = {}
+        for who, h in (("agent", agent_h), ("guest", guest_h)):
+            _read_as(db, h)
+            out.update({(who, name): steps(db, read)[1] for name, read in reads.items()})
+        return out
+
+    before = cost()
+    _more_tasks(world["todo"], agent["id"], tag["id"])
+    now = utcnow()
+    line = {"channel": f"list:{world['todo']['id']}", "author_id": agent["id"], "body_md": "Hi"}
+    ids = [f"line{n:08d}" for n in range(300)]
+    raw_write(
+        insert(Message).values(
+            [{**line, "id": i, "created_at": now, "members_only": n % 2} for n, i in enumerate(ids)]
+        )
+    )
+    after = cost()
+    assert all(0 < after[k] < before[k] * 1.5 for k in before), (before, after)
+
+
+def test_asking_about_one_account_answers_as_the_whole_directory_does(client, alex, world, db):
+    """`participant_ids(among=...)` skips the cards when a role or share settles the question;
+    whoever is asked about, it must agree with the list made from everything."""
+    from sqlalchemy import select
+
+    from slate.models import Account
+    from slate.service import access
+
+    account, post = world["account"], world["post"]
+    client.patch(f"{API}/sections/{world['work']['id']}", json={"private": True}, headers=alex)
+    guest, guest_h = account("guest", "guest")
+    share(client, alex, guest["id"], "section", world["work"]["id"], "edit")
+    _, member_h = account("member", "member")
+    account("other-member", "member")
+    account("other-agent", "member", kind="agent")
+    owned = post("/me/agents", {"handle": "my-agent", "display_name": "My agent"}, member_h)
+    # Known by a card alone: two assigned (one brings its own agent), one that filed it; and one
+    # known by nothing.
+    assigned, _ = account("assigned", "guest")
+    share(client, alex, assigned["id"], "list", world["clients"]["id"], "edit")
+    filer, filer_h = account("filer", "guest")
+    share(client, alex, filer["id"], "list", world["clients"]["id"], "edit")
+    post("/items", {"list_id": world["clients"]["id"], "title": "Filed"}, filer_h)
+    r = client.patch(
+        f"{API}/items/{world['renewal']['id']}",
+        json={"assignees": ["assigned", "member"]},
+        headers=alex,
+    )
+    assert r.status_code == 200, r.text
+    account("stranger", "guest")
+    for s in client.get(f"{API}/shares", headers=alex).json():
+        if s["account_id"] in (assigned["id"], filer["id"]):
+            assert client.delete(f"{API}/shares/{s['id']}", headers=alex).status_code == 204
+    everyone = list(db.scalars(select(Account.id)))
+    limited = _token(client, alex, _me(client, alex), limit={"list_ids": [world["clients"]["id"]]})
+    for h in (guest_h, member_h, limited):
+        _read_as(db, h)
+        whole = access.participant_ids(db)
+        assert whole and whole < set(everyone)
+        for one in everyone:
+            assert access.participant_ids(db, [one]) == whole & {one}
+        assert access.participant_ids(db, everyone) == whole
+        assert access.participant_ids(db, []) == set()
+    assert {assigned["id"], filer["id"], owned["id"]} <= whole

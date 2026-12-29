@@ -139,6 +139,9 @@ export async function apiMeta<T>(
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      // Asked to learn whether Slate is there and how far it has got. Offline, Firefox answers from
+      // its cache, and an old cursor would read as a restored server.
+      cache: path === '/me' ? 'no-store' : undefined,
       signal: silence?.signal,
     });
   } catch {

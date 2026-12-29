@@ -272,7 +272,8 @@ already maps `.webmanifest` to `application/manifest+json`).
   finger with no per-component code. A clone follows the finger (`.touch-ghost`), the original gets
   `.touch-lifted`, `html.touch-dragging` turns off the board's scroll-snap; `autoScroll` scrolls the
   nearest scroller near an edge (falling back to the boxes the drag started in when the finger is
-  past them). Hold and let go without moving dispatches `contextmenu` (the card menu). While a
+  past them). A touch keeps going to the element it began on, so when a redraw takes that part of the
+  card off the page its events are heard on the element itself (`onStray`). Hold and let go without moving dispatches `contextmenu` (the card menu). While a
   finger is down on a draggable, trusted `contextmenu`, `dragstart` (iOS/Android native drag) and
   `selectstart` are cancelled, and the element's `draggable` is set to `false` (class
   `.touch-pressed` keeps selection off) until the finger lifts: iOS 15+ and Android start their own

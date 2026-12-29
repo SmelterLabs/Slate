@@ -44,9 +44,13 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   aliases (`statuses AS item_status` breaks them), and lambdas bind the closure values as
   parameters so the compiled-statement cache stays shared (a test runs two guests back to back).
 - **A row that belongs to a task is checked by one lookup** of that task (`access._item_seen`, a
-  correlated `EXISTS` on its primary key), and a link by one for each end: both must be visible.
-  `IN (SELECT every visible task)` there makes a card's read cost the whole board, and two of them
-  on a link make SQLite try every pair of visible tasks.
+  correlated `EXISTS` on its primary key: `_has`), and a link by one for each end: both must be
+  visible. `IN (SELECT every visible task)` there makes a card's read cost the whole board, and two
+  of them on a link make SQLite try every pair of visible tasks. The hops go the same way: an event
+  to its task or message, a reaction or a file to its comment, attachment or message, and, for a
+  guest, an event to the comment it is about (`_hidden_comment`). Deleted agent comments are the
+  exception, listed once per statement: finding one by its subject would read a card's whole
+  history for each of its events.
 - **Token scopes never outrank the role.** `accounts._lookup` drops `admin` from a non-admin's token
   (it becomes write) and from any limited token; `create_token` does the same at mint time. `GET
   /me` returns `access` (all, level, manage, limited, general, sections, lists); the board reads it
@@ -125,7 +129,9 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   (`item.unwatched` whose `before` is you; `inbox.entries` adds the condition).
   `items.resolve_account` resolves a handle for a restricted caller only within
   `access.participant_ids()` and answers `no account '<ref>'` for both unknown and out-of-reach
-  handles, so watch/assign/reminder references cannot enumerate accounts. `GET /stats` is gated like
+  handles, so watch/assign/reminder references cannot enumerate accounts. A caller that asks about
+  certain accounts passes them (`among`): the cards in reach are read only when a role or a share
+  does not already settle every one of them. `GET /stats` is gated like
   `/health` (`health.require_viewer`): it names the database file and counts accounts.
 - **Audit log.** `GET /audit` (filters: actor, actor_kind, source, type with `prefix.`,
   item/list/section, since/until, q; cursor `before`), `/audit/facets`, `/audit.csv` (50,000 rows),

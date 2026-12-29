@@ -251,6 +251,39 @@ test('a connection lost before the answer leaves both texts, and the person pick
   await expect(editor(page)).toHaveText('First line sent and typed on');
 });
 
+test('Keep mine and Take theirs still work when the newer page could not be read', async ({ page }) => {
+  for (const [choice, text] of [['Keep mine', 'First line mine'], ['Take theirs', 'First line\n\nTheir line']] as const) {
+    const doc = await newPage();
+    await open(page, doc.id);
+    await toEnd(page);
+    // Nothing brings the newer page here: not its event, and not the read after the refused save.
+    let lost = 0;
+    await page.route(`**/api/v1/docs/${doc.id}`, (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      lost++;
+      return route.abort('connectionreset');
+    });
+    await api('PATCH', `/docs/${doc.id}`, { append_md: 'Their line', base_revision: 1 }, seed().agent);
+    await type(page, ' mine');
+    const conflict = page.locator('.doc-conflict');
+    await expect(conflict).toContainText('changed this page');
+    await expect.poll(() => lost).toBeGreaterThan(0);
+    // Pressed while the link is still down: it says so, and the words stay.
+    await conflict.getByRole('button', { name: choice }).click();
+    await expect(page.locator('.toast')).toContainText('Could not reach Slate');
+    await expect(conflict).toBeVisible();
+    await expect(editor(page)).toHaveText('First line mine');
+
+    await page.unroute(`**/api/v1/docs/${doc.id}`);
+    await conflict.getByRole('button', { name: choice }).click();
+    await expect(conflict).toHaveCount(0);
+    await expect.poll(async () => (await storedText(doc.id)()).trim()).toBe(text);
+    await toEnd(page);
+    await page.keyboard.type(' again');
+    await expect.poll(async () => (await storedText(doc.id)()).trim()).toBe(`${text} again`);
+  }
+});
+
 test('leaving a page while it saves loses nothing', async ({ page, context }) => {
   const doc = await newPage();
   const next = await newPage('Next page');
