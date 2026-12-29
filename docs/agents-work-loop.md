@@ -949,10 +949,13 @@ will run in the next day, from the work loop's own rule rather than a looser cop
   (`work._scope_lists`), the same as the work loop. So a view-only guest sees the agents in its
   projects with empty `next`. Note the plan is computed with the caller's access, not the agent's:
   an agent that is itself a guest may be shown tasks its own token could not take.
+- **Some agents only.** `?agents=<ids>` and `?items=<ids>` narrow the answer to those agents and the
+  agents on those tasks (`agents._on_items`: assigned, waited on, asked, or holding a lease), the
+  same rows the whole plan has for them. Reach applies first, so neither id says more than the
+  whole plan does. A new way for a task to reach an agent's plan goes in `_on_items` too.
 - **Board.** `AgentsPage.svelte` renders a "Next up" block above the live feed (`lib/plan.ts`:
-  `planWhen` says `now`, `6:00 AM` or `Wed 6:00 AM`; `REASON_LABEL`; `heldFor`), re-read 400 ms
-  after any `item.*`, `comment.*` or `account.*` event through `board.onEvent` (the audit log's
-  pattern), never polled.
+  `planWhen` says `now`, `6:00 AM` or `Wed 6:00 AM`; `REASON_LABEL`; `heldFor`), kept
+  current from the live stream and never polled (`docs/board.md` "Agents page").
 - **Digest.** `reminders.digest_for` adds `agents` ("Agents today": the plan until the end of the
   local day, `local_day_bounds`, computed under the recipient's access, at most `DIGEST_ITEMS` per
   agent) only when some agent has something; a digest with only agent news is still sent, the push
