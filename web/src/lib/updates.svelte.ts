@@ -1,5 +1,5 @@
 // Shared reactive state for Slate self-update checks, channel toggle, and one-click updates.
-import { get, post, put } from './api';
+import { SILENCE_MS, get, post, put } from './api';
 import { COOKIE_SESSION } from './collaboration';
 import { board } from './store.svelte';
 import type { SlateEvent } from './types';
@@ -242,7 +242,7 @@ class UpdatesStore {
     if (!this.applying) return;
     // First probe /healthz so we detect the new container even while the API session resets.
     try {
-      const h = await fetch('/healthz', { cache: 'no-store' });
+      const h = await fetch('/healthz', { cache: 'no-store', signal: AbortSignal.timeout(SILENCE_MS) });
       if (h.ok) {
         const body = (await h.json()) as { commit?: string | null };
         if (this.baselineCommit && body.commit && body.commit !== this.baselineCommit) {
@@ -270,7 +270,7 @@ class UpdatesStore {
     }
 
     try {
-      const fresh = await get<UpdateStatus>('/settings/updates');
+      const fresh = await get<UpdateStatus>('/settings/updates', { giveUpAfter: SILENCE_MS });
       this.status = fresh;
       const job = fresh.updater_status;
       if (job?.state === 'done') {
