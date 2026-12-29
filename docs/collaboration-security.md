@@ -85,7 +85,7 @@ refuses the ops that read one.
 - **Attachments inside the share work for guests** (`access.check_object`): the blob row has
   no `item_id`, so it is checked through its attachment's task instead of hitting the guest
   catch-all; outside the share an upload is still refused (`tests/test_guest_scope.py`).
-- **Chat files follow their message** (`chat_files.read_bytes`): a file is read through the
+- **Chat files follow their message** (`chat_files.get_file`): a file is read through the
   caller's read filter on its message, so a guest reads the files of the messages it can read
   and no others (a members-only message's file is a 404), and an unsent upload is its
   uploader's alone (`tests/test_chat_files.py`).
@@ -120,6 +120,14 @@ refuses the ops that read one.
 - **Served files** (`uploads.file_response`): an inline text file is sent as `text/plain`, so an
   uploaded script never loads as one from Slate's address; `+xml` types and everything else not
   shown inline download as `application/octet-stream`.
+- **A served file is sent in pieces** (`uploads.PIECE_BYTES`, 1 MB). Access is checked once, then
+  the request's connection goes back to the pool and each piece is a read of its own
+  (`db.read_blob`), so a slow client holds a piece or two in memory and no connection or snapshot.
+  Each piece finds its row by id, never by a remembered rowid: SQLite gives a deleted row's rowid
+  to the next upload. A file deleted while it is being sent ends the connection instead of the
+  file. One `Range` is answered with 206 (416 past the end), checked for access like any other
+  request; several ranges, or `If-Range` (no answer carries a validator), get the whole file.
+  Text is compressed on the way (`doc_files.text_kind`); everything else goes as it is stored.
 - **Conditional GETs** answer 304 only to the exact ETag (never `*`), and only with a bearer
   header (the tag is derived from the token), so a made-up token learns nothing.
 
@@ -127,7 +135,8 @@ Tests: `tests/test_collaboration_security_final.py` (xlsx bomb refused before op
 4 MB traced; absurd ratio; a small workbook still indexes; PDF budget),
 `tests/test_doc_compare.py` (compare reads stored tables with every parser monkeypatched to
 fail; the not-indexed message; an over-cap upload succeeds, opens, is unindexed),
-`tests/test_uploads.py` (chunked bodies through httpx), `tests/test_body_limits.py` (the app
+`tests/test_file_downloads.py` (pieces, slow readers, `Range`), `tests/test_uploads.py` (chunked
+bodies through httpx), `tests/test_body_limits.py` (the app
 cap, declared and chunked; 25 MB raw and base64 uploads still pass; the field limits),
 `tests/test_doc_extract_limits.py` (the per-format extraction budgets).
 

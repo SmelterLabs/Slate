@@ -17,7 +17,7 @@ from starlette.concurrency import run_in_threadpool
 from slate.api.auth import DbSession, ReadAuth, WriteAuth
 from slate.api.schemas import AttachmentOut
 from slate.api.uploads import BASE64_MAX_CHARS, file_response, read_body
-from slate.models import Attachment
+from slate.models import Attachment, AttachmentBlob
 from slate.service import attachments
 from slate.service.items import get_item
 
@@ -92,13 +92,15 @@ def add_attachment_base64(
 @router.get("/attachments/{attachment_id}", response_class=Response)
 def download(
     attachment_id: str,
+    request: Request,
     _: ReadAuth,
     session: DbSession,
     download: bool = False,
 ) -> Response:
-    """The file's bytes. Images and PDFs show inline unless `?download=true`."""
-    att, data = attachments.read_bytes(session, attachment_id)
-    return file_response(att.filename, att.content_type, data, download=download)
+    """The file's bytes, or the part one `Range` header asks for. Images and PDFs show inline
+    unless `?download=true`."""
+    att = attachments.get_attachment(session, attachment_id)
+    return file_response(request, session, att, AttachmentBlob.data, download=download)
 
 
 @router.delete("/attachments/{attachment_id}", status_code=status.HTTP_204_NO_CONTENT)
