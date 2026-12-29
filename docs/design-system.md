@@ -296,7 +296,8 @@ already maps `.webmanifest` to `application/manifest+json`).
   finger. Checklist entries reorder the same way (PATCH per write).
 - **Subtask lines** (`SubtaskLinks.svelte`, `web/src/subtasks.css`): with `show_subtasks` on,
   BoardView adds `.linked` (position: relative) and one 1×1 overflow-visible SVG drawn over the
-  cards (pointer-events none). It measures `.cards > .card[data-item]` on the next animation frame
+  cards (pointer-events none). It measures `.cards > .card[data-item]`, and for a card not built yet
+  the `data-rest` element holding its place (at least one end is a built card), on the next animation frame
   after a scroll (capture listener, columns scroll on their own), a resize (ResizeObserver on the
   board and each linked card) or a DOM change (MutationObserver, ignoring changes inside the SVG so
   redraws do not loop). Same column: an elbow down the 14px subtask indent; other column: a

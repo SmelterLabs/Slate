@@ -32,6 +32,8 @@
 
   const groupRows = new RowGroups();
   export const reveal = groupRows.reveal;
+  /** About how tall a row is, for the place held for rows not built yet. */
+  const ROW_HEIGHT = 41;
   let dragOver = $state<string | null>(null);
 
   const columns: Column[] = $derived.by(() => {
@@ -45,6 +47,25 @@
     if (show.has('priority')) cols.push({ key: 'priority', kind: 'priority', label: 'Priority', sort: 'priority' });
     if (show.has('tags')) cols.push({ key: 'tags', kind: 'tags', label: 'Tags', sort: null });
     return cols;
+  });
+
+  // A column is as wide as its widest cell, and rows are built only as they come near the screen: a
+  // row of no height under the heads holds the widest of each, so scrolling never moves a column.
+  // Dates and priorities fit their column's own minimum.
+  const widest = $derived.by(() => {
+    const row = { title: '', list: '', status: '', assignees: 0, tags: [] as string[] };
+    const longer = (a: string, b = '') => (b.length > a.length ? b : a);
+    const width = (tags: string[]) => tags.join('---').length;
+    for (const g of groups) {
+      for (const i of g.items) {
+        row.title = longer(row.title, i.title);
+        row.list = longer(row.list, board.lists[i.list_id]?.name);
+        row.status = longer(row.status, i.status?.name);
+        row.assignees = Math.max(row.assignees, i.assignees.length);
+        if (width(i.tags) > width(row.tags)) row.tags = i.tags;
+      }
+    }
+    return row;
   });
 
   function sortDir(field: SortField): 'ascending' | 'descending' | 'none' {
@@ -90,9 +111,24 @@
           </th>
         {/each}
       </tr>
+      <tr class="t-size" aria-hidden="true">
+        <td class="t-title"><div class="t-title-in"><span class="t-title-text" data-text={widest.title}></span></div></td>
+        {#each columns as c (c.key)}
+          <td class="t-cell t-{c.kind}">
+            <div>
+              {#if c.kind === 'list'}<span data-text={widest.list}></span>
+              {:else if c.kind === 'status'}<span class="status-pill" data-text={widest.status}></span>
+              {:else if c.kind === 'assignees' && widest.assignees}
+                <span class="avatars">{#each { length: widest.assignees }}<span class="avatar"></span>{/each}</span>
+              {:else if c.kind === 'tags'}{#each widest.tags as t (t)}<span class="tag-pill" data-text={t}></span>{/each}{/if}
+            </div>
+          </td>
+        {/each}
+      </tr>
     </thead>
-    {#each groups as g (g.key)}
+    {#each groups as g, index (g.key)}
       {@const limit = groupRows.limit(g.key)}
+      {@const count = groupRows.near.count(g.key, index, limit)}
       <tbody data-group={g.key}>
         {#if config.group_by !== 'none' || g.key === 'later'}
           {@const folded = groupRows.isFolded(g.key)}
@@ -122,10 +158,17 @@
           </tr>
         {/if}
         {#if !groupRows.isFolded(g.key)}
-          {#each g.items.slice(0, limit) as item (item.id)}
+          {#each g.items.slice(0, count) as item (item.id)}
             <TableRow {item} {columns} />
           {/each}
-          {#if g.items.length > limit}
+          {#if count < limit}
+            <tr
+              data-rest
+              aria-hidden="true"
+              style:height="{Math.max(0, Math.min(limit, g.items.length) - count) * ROW_HEIGHT}px"
+              {@attach groupRows.near.rest(g.key, count, g.items.length, limit)}
+            ></tr>
+          {:else if g.items.length > limit}
             <tr>
               <td colspan={columns.length + 1}>
                 <button class="link small more" onclick={() => groupRows.more(g.key)}

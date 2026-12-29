@@ -11,8 +11,9 @@ README). The internals:
 
 - **`src/slate/fastlane.py`**, inside the request body and runner-protocol middleware: `Timing` (pure ASGI;
   `Server-Timing: app;dur=` on `/api/v1` and `/mcp`, last 1,000 samples per route template in
-  memory, read by `GET /api/v1/stats` in `api/stats.py`), Starlette's GZip at level 1 (min 1 KB; SSE
-  is excluded by Starlette), and `Conditional`: every authenticated successful API response (except
+  memory, read by `GET /api/v1/stats` in `api/stats.py`), `GZip` (Starlette's, at level 1, min 1 KB; SSE
+  and 206 are excluded by Starlette, and a stored file that is not text by
+  `request.state.send_as_is`), and `Conditional`: every authenticated successful API response (except
   SSE streams) gets `X-Slate-Cursor` bound directly to the route's SQLite WAL read transaction
   (`db.SNAPSHOT_STATE_KEY` in `Session` `after_begin`, or the committed event id on mutations), and
   the `GET` reads matched by `CACHEABLE` get a weak `ETag` = hash(cursor, path, query,
@@ -50,7 +51,8 @@ README). The internals:
 - **Fewer thread hops:** `db.get_session` and `auth.require()` are `async` (a sync dependency costs
   a worker-thread round trip each, ~0.3 ms). Token lookup is two primary-key reads on the loop;
   `accounts.authenticate(..., touch=False)` + `needs_touch()`/`touch_token()` keep the once-a-minute
-  `last_used_at` write in the threadpool so a busy writer never blocks the loop. Many routes are synchronous; async routes offload blocking work. `GET /me` went from ~4.2 to ~2.3 ms.
+  `last_used_at` write in the threadpool, off the loop; it never waits for a busy writer
+  (`core.stamp_used`, [`core.md`](core.md)). Many routes are synchronous; async routes offload blocking work. `GET /me` went from ~4.2 to ~2.3 ms.
 - **Measured hot spots fixed:** `UTCDateTime` parses with `datetime.fromisoformat` (strptime was
   ~40% of a 2,000-item list read); `links.links_of` builds its `aliased()` constructs once at import
   and skips the blocker query when no item has blockers (aliasing copied every column, ~2 ms per

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { api, countRequests, seed, signIn } from './support';
+import { api, countRequests, scrollToCard, seed, signIn } from './support';
 
 test('load failures tell you which board data could not be refreshed', async ({ page }) => {
   const { listId } = seed();
@@ -13,6 +13,7 @@ test('load failures tell you which board data could not be refreshed', async ({ 
   await signIn(page);
   await page.goto(`/#/list/${listId}`);
   const card = page.locator('.card').filter({ hasText: 'Visible while tags fail' });
+  await scrollToCard(page, card);
   await expect(card).toBeVisible();
   await expect(page.getByRole('alert')).toContainText('Could not load tags');
 

@@ -1970,6 +1970,19 @@ a.nav-heading.active {
   height: 38px;
   box-sizing: border-box;
 }
+/* The widest value of each column, at no height (TableView). Drawn by CSS: it is not page text. */
+.grid-table .t-size td {
+  padding-block: 0;
+  border-bottom: none;
+}
+.t-size div {
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+.t-size [data-text]::before {
+  content: attr(data-text);
+}
 .grid-table .t-cell select,
 .grid-table .t-cell .datepick-value {
   padding: 2px 6px;

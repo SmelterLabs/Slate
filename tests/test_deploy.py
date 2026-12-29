@@ -307,7 +307,8 @@ def test_a_failed_backup_keeps_the_last_good_time(tmp_path):
 
 
 def test_scripts_always_name_the_compose_project():
-    for path in PACK.iterdir():
+    # Files only: a test that loads backup.py leaves a __pycache__ folder here.
+    for path in filter(Path.is_file, PACK.iterdir()):
         for line in path.read_text(encoding="utf-8").splitlines():
             if re.search(r"docker compose\s", line) and not line.lstrip().startswith("#"):
                 assert "-p slate" in line, f"{path.name}: {line}"

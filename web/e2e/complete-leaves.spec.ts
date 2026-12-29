@@ -69,5 +69,7 @@ test('a card that went overdue while the board was open still leaves Today when 
   await inToday.getByRole('button', { name: 'Complete' }).click();
   await expect(page.getByText('Completed “Bulk pickup”')).toBeVisible();
   await expect(inToday).toHaveCount(0);
-  await expect(page.locator(`.column[data-group="done"] .card[data-item="${item.id}"]`)).toBeVisible();
+  const done = page.locator('.column[data-group="done"]');
+  await done.scrollIntoViewIfNeeded(); // a column off the screen builds its cards when it comes near
+  await expect(done.locator(`.card[data-item="${item.id}"]`)).toBeVisible();
 });

@@ -27,7 +27,7 @@ from slate import dates
 from slate.dates import validate_timezone, zone_for
 from slate.ids import new_id
 from slate.models import SYSTEM_HANDLE, Account, AccountKind, Event, Role, Source, Token, utcnow
-from slate.service.core import Actor, apply_change
+from slate.service.core import Actor, apply_change, stamp_used
 from slate.service.errors import Conflict, Forbidden, Gone, Invalid, NotFound
 
 SCOPE_RANK = {"read": 1, "write": 2, "admin": 3}
@@ -316,11 +316,10 @@ def needs_touch(session: Session, token_id: str) -> bool:
 
 
 def touch_token(session: Session, token_id: str) -> None:
-    """Stamp `last_used_at` now (bookkeeping: no event)."""
+    """Stamp `last_used_at` now, or soon if something is writing (`core.stamp_used`)."""
     token = session.get(Token, token_id)
     if token is not None:
-        token.last_used_at = utcnow()
-        session.commit()
+        stamp_used(session, token, utcnow())
 
 
 def _lookup(session: Session, plaintext: str) -> Principal | None:
