@@ -24,13 +24,20 @@ export function savedSet(saved: () => string[], save: (next: string[]) => unknow
       ahead = queued = next;
       if (sending) return;
       sending = true;
-      while (queued) {
-        const sent = save(queued);
-        queued = null;
-        // Refused, or a draft that has changed already: `saved()` is right as it is.
-        if (!(sent && (await sent)) && !queued) ahead = null;
+      try {
+        while (queued) {
+          const sent = save(queued);
+          queued = null;
+          // Refused, or a draft that has changed already: `saved()` is right as it is.
+          if (!(sent && (await sent)) && !queued) ahead = null;
+        }
+      } catch (e) {
+        // `save` broke. Later edits were built on this one, so go back to what is saved.
+        ahead = queued = null;
+        throw e;
+      } finally {
+        sending = false;
       }
-      sending = false;
     },
   };
 }

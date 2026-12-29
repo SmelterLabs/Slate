@@ -66,7 +66,8 @@ maintainer's denylist of SHA-256 hashes.
 - `bench` (30 min): `scripts/load_test.py --ci`, which measures the baseline commit named in
   `bench/budgets.json` and the change side by side, and fails when the change is slower by more than
   the multiples written there; every run's numbers are kept as an artifact for 30 days
-  (`docs/PERFORMANCE.md`).
+  (`docs/PERFORMANCE.md`). Its checkout takes the whole history, which holds the baseline commit, so
+  the job also runs in a private copy of the repository.
 - `web` (45 min): `npm ci`, `npm run check`, `npm run build`, then `npm test` (Playwright, against
   a real Slate server). Chromium is cached per Playwright version; its install is tried up to three
   times with apt retrying each download. Traces are kept for 7 days when the job fails.
@@ -74,7 +75,8 @@ maintainer's denylist of SHA-256 hashes.
 `tests/test_ci.py` reads the workflow files and fails unless: `ci.yml` and `security.yml` exist;
 the CI and security workflows use `contents: read`; the separate `docker.yml` image
 workflow also has `packages: write`. No job widens its workflow permissions; every `uses` is pinned to
-a 40-character commit; every checkout sets `persist-credentials: false`; every job has
+a 40-character commit; every checkout sets `persist-credentials: false`, and the `bench` job's takes
+the whole history; every job has
 `timeout-minutes` above 0 and at most 60; `ci.yml` mentions neither `packages:` nor `docker/`; the
 `PRIVATE_TERMS_SHA256` secret reaches only the `private-terms` job, which checks out the base
 commit as `trusted`, runs no `uv`, `pip`, `npm` or `npx`, runs the copied checker with
