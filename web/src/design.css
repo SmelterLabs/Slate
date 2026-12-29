@@ -386,6 +386,19 @@ kbd {
   }
 }
 
+/* --- nobody is at the board (lib/stillness.ts): the dots that pulse hold still where they are. The
+   moving stripes and light on a card an agent is working on go on. animations.test.ts checks that
+   a new dot joins, by a class of its own: a bare tag would restyle every such tag on the page. --- */
+:root[data-still] .pulse-ring::after,
+:root[data-still] .card-dot.dot-mention::after,
+:root[data-still] .upd-dot.pulsing,
+:root[data-still] .typing-dot,
+:root[data-still] .now .state-working .dot,
+:root[data-still] .chat-working-row .avatar,
+:root[data-still] .chat-working-dot {
+  animation-play-state: paused !important;
+}
+
 /* --- skeletons: the shape of the board while it loads --- */
 @keyframes shimmer {
   to {
