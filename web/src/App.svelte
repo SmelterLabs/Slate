@@ -23,6 +23,7 @@
   import { chatPanelOf, FLASH_MS, flashTitle, windowBadge } from './lib/chatpanel';
   import AiReceipt from './components/AiReceipt.svelte';
   import ChatPanel from './components/chat/ChatPanel.svelte';
+  import { pointerMoved, stepTo } from './lib/itemrow';
   import { board, scopeKey } from './lib/store.svelte';
   import { taskWindow } from './lib/taskwindow.svelte';
   import { checkForNewBuild } from './lib/freshness';
@@ -362,7 +363,8 @@
     return !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable);
   }
 
-  /** j / k: the next or previous task on the page, in screen order; Enter opens it.
+  /** j / k: the next or previous task on the page, in screen order, from the one the mouse is on,
+   * else from the one highlighted last; Enter opens it.
    * When a task window is open, step directly to the next or previous task in the current view. */
   function step(dir: 1 | -1) {
     if (board.openId) {
@@ -378,9 +380,11 @@
       if (nextId && nextId !== board.openId) void board.open(nextId);
       return;
     }
-    const next = neighbour('main [data-item]', (el) => el.dataset.item === board.focusId, dir);
+    const id = focusedItemId();
+    const isPlace = (el: HTMLElement) => (id ? el.dataset.item === id : el.classList.contains('kb-focus'));
+    const next = neighbour('main [data-item]', isPlace, dir);
     if (!next) return;
-    board.focusId = next.dataset.item ?? null;
+    stepTo(next.dataset.item ?? null);
     for (const el of document.querySelectorAll('main .kb-focus')) el.classList.remove('kb-focus');
     next.classList.add('kb-focus');
     next.scrollIntoView({ block: 'nearest' });
@@ -543,7 +547,7 @@
   }
 </script>
 
-<svelte:window onkeydown={onKey} onmousemove={wake} />
+<svelte:window onkeydown={onKey} onmousemove={wake} onpointermove={pointerMoved} />
 
 {#if invitation !== null || !board.token}
   <TokenScreen {invitation} oncancel={() => (invitation = null)} />

@@ -44,7 +44,7 @@ from slate.models import (
     UTCDateTime,
     utcnow,
 )
-from slate.service import access, guests
+from slate.service import access, guests, item_cache
 from slate.service import links as links_svc
 from slate.service import lists as lists_svc
 from slate.service import tags as tags_svc
@@ -192,9 +192,14 @@ def get_item(session: Session, item_id: str) -> Item:
 
 
 def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
-    """Items as plain dicts with status, assignees, tags, subtask and comment counts batched."""
+    """Items as plain dicts with status, assignees, tags, subtask and comment counts batched,
+    `item_cache.CHUNK` items at a time: each query names every item, and SQLite caps how many
+    variables one statement takes."""
     if not items:
         return []
+    if len(items) > item_cache.CHUNK:
+        starts = range(0, len(items), item_cache.CHUNK)
+        return [v for n in starts for v in views(session, items[n : n + item_cache.CHUNK])]
     ids = [i.id for i in items]
     statuses = {
         s.id: s
