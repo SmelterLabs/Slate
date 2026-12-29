@@ -110,7 +110,7 @@ When a person receives entries from an agent's leased run, the card's alerts wai
 until the lease ends. The loudest eligible entry is sent, and a question bypasses the hold.
 A card's `item.stalled` (its agent stopped without finishing twice) is its own release, never
 folded into that last run's alert: the finish records it after `item.work_finished`, so
-`inbox.notification_turn` finds no open turn for it. A stale badge Slate clears is never an
+`inbox.runs_behind` finds no open run for it. A stale badge Slate clears is never an
 alert.
 Quiet hours (`quiet_hours` with `from` and `to` in `HH:MM`) use the workspace timezone. Level 4
 passes through. Lower levels are held for one summary at the end, loudest entries first. The inbox still
@@ -129,6 +129,17 @@ email engine step and the scheduler's `attention.escalate` hook, so releases con
 push and email are off; with the scheduler and both engines off, nothing is released. The walk
 (`cursors.follow`, cursor row `push`) covers events at most a day old and skips a description
 save by the same author on the same item within ten minutes of the last (`cursors.EDIT_QUIET`).
+
+The step runs every five seconds and after every change, so with nothing new and nothing held it
+is four indexed reads: the cursor, the newest event, the held alerts, the month-old ones. What it
+does judge, it judges in batches (`attention._Judge`): who follows the items in a page of events
+(`inbox.follows_among`), what those items wait on (`inbox.waits_among`) and which runs the events
+belong to (`inbox.runs_behind`) are each one read for every account together, and an account's
+access is worked out when it is first about to be told something. Held alerts are judged again on
+every step, because the clock, a preference, a share or a lease can end a hold; nothing about them
+is remembered between steps. A page, and then the releases, are judged completely before anything
+is written, and saved in one commit with the cursor: SQLite's write lock is held only for that
+save, and a crash before it loses and repeats nothing.
 
 The scheduler records a recipient-only `inbox.escalated` event once per original entry.
 An open task question with the card still waiting on its recipient, or an unread

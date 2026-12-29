@@ -45,14 +45,16 @@ account has open updates its unread count live.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import case, exists, func, or_, select
+from sqlalchemy.orm import Session, aliased
 
+from slate.db import one_of
 from slate.ids import event_id_floor
 from slate.models import (
     Account,
@@ -181,6 +183,45 @@ def follows(session: Session, account_id: str) -> Follows:
     )
 
 
+def follows_among(
+    session: Session, account_ids: Iterable[str], events: Sequence[Event]
+) -> dict[str, Follows]:
+    """`follows` for every account at once, narrowed to the items these events are about."""
+    items = {ev.item_id for ev in events if ev.item_id}
+    items |= {p for ev in events if ev.type == "item.created" and (p := _parent_of(ev))}
+    assigned: dict[str, set[str]] = defaultdict(set)
+    watching: dict[str, set[str]] = defaultdict(set)
+    stalls: dict[str, set[str]] = defaultdict(set)
+    for table, found in ((ItemAssignee, assigned), (Watcher, watching)):
+        for account_id, item_id in session.execute(
+            select(table.account_id, table.item_id).where(table.item_id.in_(one_of(items)))
+        ):
+            found[account_id].add(item_id)
+    for item_id in {ev.item_id for ev in events if ev.type == "item.stalled" and ev.item_id}:
+        for account_id in person_recipients(session, item_id):
+            stalls[account_id].add(item_id)
+    due_suppressed: frozenset[str] = frozenset()
+    if due := {ev.item_id for ev in events if ev.type in DUE_TYPES and ev.item_id}:
+        due_suppressed = frozenset(
+            session.scalars(
+                select(Item.id)
+                .join(List, List.id == Item.list_id)
+                .join(Section, Section.id == List.section_id)
+                .where(Item.id.in_(one_of(due)), ~(LIVE_WORK_LIST & Item.parked_until.is_(None)))
+            )
+        )
+    return {
+        a: Follows(
+            assigned=frozenset(assigned[a]),
+            followed=frozenset(assigned[a] | watching[a]),
+            watched=frozenset(watching[a]),
+            due_suppressed=due_suppressed,
+            stalls=frozenset(stalls[a]),
+        )
+        for a in account_ids
+    }
+
+
 def person_recipients(session: Session, item_id: str) -> set[str]:
     """People to notify about a card: enabled assignees and watchers who can see it
     now (a revoked share counts for nothing), else the enabled workspace owners."""
@@ -218,6 +259,11 @@ def _handles(value: Any) -> list[str]:
     if isinstance(value, dict):
         value = value.get("mentions")
     return [str(v) for v in value] if isinstance(value, list) else []
+
+
+def _parent_of(ev: Event) -> str | None:
+    """The item a new subtask was filed under."""
+    return ev.after_json.get("parent_id") if isinstance(ev.after_json, dict) else None
 
 
 def _sees_health(account: Account) -> bool:
@@ -295,8 +341,7 @@ def reason_for(ev: Event, account: Account, f: Follows) -> str | None:
         return "watching" if ev.before_json == account.id else None
     if ev.type == "item.created":
         # A subtask filed under an item the account watches.
-        parent = (ev.after_json or {}).get("parent_id") if isinstance(ev.after_json, dict) else None
-        return "watching" if parent and parent in f.watched else None
+        return "watching" if _parent_of(ev) in f.watched else None
     if ev.item_id not in f.followed:
         return None
     if ev.type == "item.commented":
@@ -362,16 +407,32 @@ def made_wait(account_id: str) -> Any:
     )
 
 
-def waits(
-    session: Session, account_id: str, item_ids: Iterable[str] | None = None
-) -> list[tuple[str | None, str | None, Any]]:
+def waits(session: Session, account_id: str) -> list[tuple[str | None, str | None, Any]]:
     """(actor, item, at) of recent changes that made an item wait on the account."""
     q = select(Event.actor_id, Event.item_id, Event.at).where(
         Event.at >= utcnow() - WINDOW, made_wait(account_id)
     )
-    if item_ids is not None:
-        q = q.where(Event.item_id.in_(list(item_ids)))
     return [tuple(r) for r in session.execute(q)]
+
+
+def waits_among(session: Session, events: Sequence[Event]) -> dict[str, list[tuple]]:
+    """`waits` for every account at once, for `waiting_covers` to judge these events by."""
+    when = [ev.at for ev in events]
+    waits_on = case(
+        (Event.field == "waiting_on_account_id", func.json_extract(Event.after_json, "$")),
+        else_=func.json_extract(Event.after_json, "$.waiting_on"),
+    )
+    out: dict[str, list[tuple]] = defaultdict(list)
+    for account_id, *wait in session.execute(
+        select(waits_on, Event.actor_id, Event.item_id, Event.at).where(
+            Event.item_id.in_(one_of({ev.item_id for ev in events if ev.item_id})),
+            Event.at.between(min(when) - SAME_CHANGE, max(when) + SAME_CHANGE),
+            or_(Event.field == "waiting_on_account_id", Event.type == "item.reported"),
+        )
+    ):
+        if account_id:
+            out[account_id].append(tuple(wait))
+    return out
 
 
 def waiting_covers(ev: Event, why: str | None, waited: Sequence[tuple]) -> bool:
@@ -384,51 +445,45 @@ def waiting_covers(ev: Event, why: str | None, waited: Sequence[tuple]) -> bool:
     )
 
 
-def notification_turn(
-    session: Session, ev: Event, reason: str, now: datetime
-) -> tuple[str | None, bool]:
-    """The work-start event grouping a card notification, and whether its lease is still live."""
-    if not ev.item_id or reason == "waiting":
-        return None, False
-    boundary = session.scalar(
-        select(Event)
+def runs_behind(
+    session: Session, event_ids: Iterable[str], now: datetime
+) -> dict[str, tuple[str, bool]]:
+    """Of these events, the ones an agent wrote during a run of the card: `{event id: (the
+    run's work-start event, whether its lease is still live)}`."""
+    start, begun, finish = aliased(Event), aliased(Event), aliased(Event)
+    newest_start = (
+        select(func.max(start.id))
         .where(
-            Event.item_id == ev.item_id,
-            Event.id <= ev.id,
-            Event.type.in_(("item.work_started", "item.work_finished")),
+            start.item_id == Event.item_id,
+            start.type == "item.work_started",
+            start.id <= Event.id,
         )
-        .order_by(Event.id.desc())
-        .limit(1)
+        .scalar_subquery()
     )
-    if ev.type == "item.reported" and (ev.after_json or {}).get("state") == "working":
-        # A take records its working badge just before the work-start marker.
-        start = session.scalar(
-            select(Event)
-            .where(
-                Event.item_id == ev.item_id,
-                Event.actor_id == ev.actor_id,
-                Event.type == "item.work_started",
-                Event.id > ev.id,
-                Event.at <= ev.at + SAME_CHANGE,
-            )
-            .order_by(Event.id)
-            .limit(1)
-        )
-        if start is not None:
-            boundary = start
-    if boundary is None or boundary.type != "item.work_started" or boundary.actor_id != ev.actor_id:
-        return None, False
-    actor = session.get(Account, ev.actor_id) if ev.actor_id else None
-    if actor is None or actor.kind != "agent":
-        return None, False
-    lease = session.get(WorkLease, ev.item_id)
     live = (
-        lease is not None
-        and lease.account_id == ev.actor_id
-        and lease.claimed_at <= ev.at
-        and lease.until >= now
+        (WorkLease.account_id == Event.actor_id)
+        & (WorkLease.claimed_at <= Event.at)
+        & (WorkLease.until >= now)
     )
-    return boundary.id, live
+    rows = session.execute(
+        select(Event.id, begun.id, live)
+        .select_from(Event)
+        .join(begun, begun.id == newest_start)
+        .join(Account, Account.id == Event.actor_id)
+        .outerjoin(WorkLease, WorkLease.item_id == Event.item_id)
+        .where(
+            Event.id.in_(one_of(event_ids)),
+            Account.kind == AccountKind.agent,
+            begun.actor_id == Event.actor_id,
+            ~exists().where(
+                finish.item_id == Event.item_id,
+                finish.type == "item.work_finished",
+                finish.id > begun.id,
+                finish.id <= Event.id,
+            ),
+        )
+    )
+    return {event_id: (run, bool(is_live)) for event_id, run, is_live in rows}
 
 
 def _state(session: Session, account_id: str) -> InboxState | None:

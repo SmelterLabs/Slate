@@ -384,7 +384,7 @@ def replay_quarantined(
         from slate.service import attention
 
         def handle_attention(ev: Event) -> list[Any]:
-            return attention.collect_event(session, ev, now=utcnow())
+            return attention.collect_event(session, ev)
 
         return cursors.replay_quarantined(session, engine_name, handle_attention, event_id=event_id)
     raise errors.Invalid(f"unknown engine {engine_name!r}; expected automations, push, or email")
