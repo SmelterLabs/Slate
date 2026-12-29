@@ -52,7 +52,7 @@ from slate.models import (
 from slate.service import access
 from slate.service import items as items_svc
 from slate.service import today as today_svc
-from slate.service.core import Actor, apply_change, jsonable
+from slate.service.core import Actor, apply_change, jsonable, one_change
 from slate.service.errors import Forbidden, Invalid, NotFound
 from slate.service.lists import WORK_LIST, on_work_list
 
@@ -128,6 +128,7 @@ def upcoming(session: Session, account_id: str, *, limit: int = 50) -> list[dict
 # --- Writes --------------------------------------------------------------------------------
 
 
+@one_change
 def add_reminder(
     session: Session,
     actor: Actor,

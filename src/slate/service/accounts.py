@@ -27,7 +27,7 @@ from slate import dates
 from slate.dates import validate_timezone, zone_for
 from slate.ids import new_id
 from slate.models import SYSTEM_HANDLE, Account, AccountKind, Event, Role, Source, Token, utcnow
-from slate.service.core import Actor, apply_change, stamp_used
+from slate.service.core import Actor, apply_change, one_change, stamp_used
 from slate.service.errors import Conflict, Forbidden, Gone, Invalid, NotFound
 
 SCOPE_RANK = {"read": 1, "write": 2, "admin": 3}
@@ -384,6 +384,7 @@ def _wake(value: str) -> str:
     return value
 
 
+@one_change
 def create_account(
     session: Session,
     actor: Actor,
@@ -498,6 +499,7 @@ def _normalize_agent_scope(session: Session, scope: dict[str, Any] | None) -> di
 MAX_PERSONAL_AGENTS = 20
 
 
+@one_change
 def create_personal_agent(
     session: Session,
     actor: Actor,
@@ -1278,6 +1280,7 @@ def _validate_prefs(prefs: dict[str, Any]) -> None:
         raise Invalid(f"prefs are limited to {PREFS_MAX_BYTES} bytes")
 
 
+@one_change
 def set_prefs(session: Session, actor: Actor, changes: dict[str, Any]) -> dict[str, Any]:
     """Merge `changes` into the actor's own board prefs; a key set to None is removed.
 

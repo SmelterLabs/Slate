@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from slate.models import Doc, Favorite, FavoriteKind, Item, List, Section, View
-from slate.service.core import Actor, apply_change
+from slate.service.core import Actor, apply_change, one_change
 from slate.service.errors import Invalid, NotFound
 
 MAX_FAVORITES = 50
@@ -82,6 +82,7 @@ def favorite_out(session: Session, fav: Favorite) -> dict[str, Any]:
     return out
 
 
+@one_change
 def add_favorite(
     session: Session, actor: Actor, *, kind: str, target_id: str, position: int | None = None
 ) -> Favorite:
@@ -111,12 +112,14 @@ def add_favorite(
     return fav
 
 
+@one_change
 def remove_favorite(session: Session, actor: Actor, favorite_id: str) -> None:
     fav = get_favorite(session, actor.account_id, favorite_id)
     with apply_change(session, actor) as cx:
         cx.delete(fav, "favorite.removed")
 
 
+@one_change
 def reorder_favorites(session: Session, actor: Actor, ids: list[str]) -> list[Favorite]:
     """Put the actor's favorites in this order. `ids` must name every favorite exactly once."""
     mine = list_favorites(session, actor.account_id)

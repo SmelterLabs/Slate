@@ -106,7 +106,9 @@ def main(argv: list[str] | None = None) -> int:
             host=args.host,
             port=args.port,
             http=wire.Protocol,
+            loop="slate.wire:new_loop" if sys.platform == "win32" else "auto",
             limit_concurrency=wire.MAX_CONNECTIONS,
+            timeout_graceful_shutdown=wire.STOP_SECONDS,
         )
         return 0
     if args.cmd == "migrate":

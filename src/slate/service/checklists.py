@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from slate.models import Checklist, ChecklistItem, utcnow
 from slate.service import access
-from slate.service.core import Actor, apply_change
+from slate.service.core import Actor, apply_change, one_change
 from slate.service.errors import Invalid, NotFound
 from slate.service.items import get_item, resolve_account
 
@@ -104,6 +104,7 @@ def _room(
         raise Invalid(f"a task holds at most {most} {what}; this one has {have}")
 
 
+@one_change
 def create_checklist(
     session: Session,
     actor: Actor,
@@ -168,6 +169,7 @@ def delete_checklist(session: Session, actor: Actor, checklist_id: str) -> None:
         session.delete(cl)  # its entries go by ON DELETE CASCADE
 
 
+@one_change
 def add_entry(
     session: Session,
     actor: Actor,

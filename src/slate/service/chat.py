@@ -70,7 +70,7 @@ from slate.models import (
 from slate.service import access, attachments, chat_files, guests
 from slate.service import items as items_svc
 from slate.service.comments import clean_emoji, mentions_in
-from slate.service.core import Actor, apply_change, snapshot
+from slate.service.core import Actor, apply_change, one_change, snapshot
 from slate.service.errors import Forbidden, Invalid, NotFound
 
 GENERAL = "general"
@@ -738,6 +738,7 @@ def post(
     return msg
 
 
+@one_change
 def edit(session: Session, actor: Actor, message_id: str, *, body_md: str) -> Message:
     """Only the author edits a message. `after.mentions` carries only newly added handles."""
     msg = get_message(session, message_id)
@@ -778,6 +779,7 @@ def edit(session: Session, actor: Actor, message_id: str, *, body_md: str) -> Me
     return msg
 
 
+@one_change
 def delete(session: Session, actor: Actor, message_id: str) -> Message:
     """The author, or an owner or admin (as for card comments), deletes a message: the body and
     its files go, the row stays so its thread holds. `message.deleted` keeps what it said."""
@@ -806,6 +808,7 @@ def delete(session: Session, actor: Actor, message_id: str) -> Message:
     return msg
 
 
+@one_change
 def react(session: Session, actor: Actor, message_id: str, *, emoji: str) -> Message:
     """Add the caller's emoji. Twice is the same as once (nothing recorded)."""
     msg = get_message(session, message_id)
@@ -826,6 +829,7 @@ def react(session: Session, actor: Actor, message_id: str, *, emoji: str) -> Mes
     return msg
 
 
+@one_change
 def unreact(session: Session, actor: Actor, message_id: str, *, emoji: str) -> Message:
     """Take back the caller's emoji. Absent is fine (nothing recorded)."""
     msg = get_message(session, message_id)
@@ -856,6 +860,7 @@ def default_title(body_md: str) -> str:
     return "Task from chat"
 
 
+@one_change
 def make_task(
     session: Session,
     actor: Actor,
