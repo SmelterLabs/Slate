@@ -86,7 +86,7 @@ CI's `bench` job runs `scripts/load_test.py --ci`: 5,000 tasks, 20 lists, 5 agen
 - **Speed** is a multiple of the baseline's own time (`times_baseline`): twice for a median, three times for a p95, per call and for the way to an open board. A slow or crowded machine slows both alike. When a measure is over its multiple the pair is run again, up to three times; the job fails only when the same measure is over in every round.
 - **Missed events, failed calls and peak memory** have fixed limits and fail at once: a slow machine does not cause them. A call that gets no answer for two minutes counts as failed.
 
-Every round's numbers are uploaded as the `bench-result` artifact. The baseline commit comes with the job's checkout (a shallow clone fetches it), and runs its own copy of the script, so a call the baseline does not measure is reported and not compared.
+Every round's numbers are uploaded as the `bench-result` artifact. The baseline commit comes with the job's checkout (a shallow clone fetches it), and runs its own copy of the script, so a call the baseline does not measure is reported and not compared. It is checked out as a temporary Git worktree, which goes when the run ends. A run that is killed outright leaves its worktree behind: the next run is not affected, and `git worktree remove --force` clears it.
 
 When a change makes Slate faster or legitimately slower, or changes what the load does, point `baseline` at a commit on `main` that has the change, and say why in the pull request. A pull request that is itself slower raises the multiple for the measure it slows until then.
 

@@ -5,7 +5,13 @@ from __future__ import annotations
 import copy
 import importlib.util
 import json
+import shutil
+import socket
+import subprocess
+import threading
 from itertools import chain, repeat
+
+import pytest
 
 from conftest import ROOT
 
@@ -61,3 +67,77 @@ def test_a_wrong_result_fails_at_once():
     del unmeasured["calls"][BATCH]
     assert _check(lost) == (1, ["events_missed 1 > 0"])
     assert _check(unmeasured) == (1, [f"{BATCH}: not measured"])
+
+
+def _git(folder, *args) -> str:
+    who = ["-c", "user.name=ci", "-c", "user.email=ci@example.com", "-c", "commit.gpgsign=false"]
+    done = subprocess.run(
+        ["git", "-C", str(folder), *who, *args], check=True, capture_output=True, text=True
+    )
+    return done.stdout.strip()
+
+
+@pytest.fixture
+def shallow(tmp_path, monkeypatch):
+    """A clone that holds only the newest commit, as CI's checkouts do, and the older one's id."""
+    origin, clone = tmp_path / "origin", tmp_path / "clone"
+    origin.mkdir()
+    _git(origin, "init", "-q")
+    for text in ("before", "after"):
+        (origin / "speed.txt").write_text(text)
+        _git(origin, "add", ".")
+        _git(origin, "commit", "-q", "-m", text)
+    baseline = _git(origin, "rev-parse", "HEAD~1")
+    _git(tmp_path, "clone", "-q", "--depth", "1", origin.as_uri(), str(clone))
+    monkeypatch.setattr(load_test, "ROOT", clone)
+    return clone, baseline
+
+
+def _worktrees(clone) -> int:
+    return _git(clone, "worktree", "list", "--porcelain").count("worktree ")
+
+
+@pytest.mark.parametrize("ends", [None, RuntimeError, KeyboardInterrupt, SystemExit])
+def test_the_baseline_is_fetched_and_its_folder_goes_however_the_run_ends(shallow, ends):
+    clone, baseline = shallow
+    assert _git(clone, "rev-list", "--count", "HEAD") == "1"
+
+    def run():
+        with load_test.checked_out(baseline) as folder:
+            folders.append(folder)
+            assert (folder / "speed.txt").read_text() == "before"
+            (folder / "made-by-the-run").write_text("x")
+            if ends:
+                raise ends
+
+    folders = []
+    if ends:
+        with pytest.raises(ends):
+            run()
+    else:
+        run()
+    assert not folders[0].parent.exists()
+    assert _worktrees(clone) == 1
+    assert (clone / "speed.txt").read_text() == "after"
+
+
+@pytest.mark.parametrize("folder_left", [True, False])
+def test_what_a_killed_run_left_does_not_stop_the_next(shallow, tmp_path, folder_left):
+    clone, baseline = shallow
+    killed = tmp_path / "killed" / "baseline"
+    _git(clone, "fetch", "-q", "--depth", "1", "origin", baseline)
+    _git(clone, "worktree", "add", "-q", "--detach", str(killed), baseline)
+    if not folder_left:
+        shutil.rmtree(killed)
+    with load_test.checked_out(baseline) as folder:
+        assert (folder / "speed.txt").read_text() == "before"
+    assert _worktrees(clone) == 2  # the leftover is not this run's to delete
+
+
+def test_a_port_a_killed_run_still_holds_is_waited_for():
+    with socket.create_server(("127.0.0.1", 0)) as held:
+        port = held.getsockname()[1]
+        with pytest.raises(SystemExit, match=f"port {port} is in use"):
+            load_test.wait_for_port(port, patience=0)
+        threading.Timer(0.2, held.close).start()
+        load_test.wait_for_port(port)

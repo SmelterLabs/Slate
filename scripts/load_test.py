@@ -27,21 +27,23 @@ machine, and fails when this one is slower by more than the multiples written th
 from __future__ import annotations
 
 import argparse
-import io
 import json
 import os
 import platform
 import random
 import shutil
+import signal
+import socket
 import statistics
 import subprocess
 import sys
-import tarfile
 import tempfile
 import threading
 import time
 from collections import defaultdict
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -551,16 +553,36 @@ def measure(root: Path, config: dict, port: int) -> dict:
         return json.loads(out.read_text())
 
 
-def check_out(commit: str, root: Path) -> None:
-    """Put the files of `commit` in `root`, fetching it if this clone is too shallow to hold it."""
+@contextmanager
+def checked_out(commit: str) -> Iterator[Path]:
+    """A folder with the files of `commit`, fetched if this clone is too shallow to hold it. It is a
+    Git worktree on no branch and in a new place each time, so one that a killed run left behind
+    is in nobody's way."""
     git = ["git", "-C", str(ROOT)]
     held = subprocess.run([*git, "cat-file", "-e", f"{commit}^{{commit}}"], capture_output=True)
     if held.returncode:
         subprocess.run([*git, "fetch", "--depth", "1", "origin", commit], check=True)
-    packed = subprocess.run([*git, "archive", commit], check=True, stdout=subprocess.PIPE).stdout
-    with tarfile.open(fileobj=io.BytesIO(packed)) as tar:
-        tar.extractall(root, filter="data")
-    subprocess.run(["uv", "sync", "--frozen"], cwd=root, check=True)  # now, not during a round
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        root = Path(tmp) / "baseline"
+        try:
+            subprocess.run([*git, "worktree", "add", "--detach", str(root), commit], check=True)
+            yield root
+        finally:
+            # Git forgets the worktree even when it cannot delete every file; `tmp` takes the rest.
+            subprocess.run([*git, "worktree", "remove", "--force", str(root)])
+
+
+def wait_for_port(port: int, patience: float = PATIENCE) -> None:
+    """Return once nothing listens on `port`. The load of a killed run ends by itself, and its
+    server with it."""
+    deadline = time.monotonic() + patience
+    while True:
+        with socket.socket() as probe:
+            if probe.connect_ex(("127.0.0.1", port)):
+                return
+        if time.monotonic() > deadline:
+            raise SystemExit(f"port {port} is in use; stop what listens there and run this again")
+        time.sleep(0.5)
 
 
 def failures(result: dict, budgets: dict) -> list[str]:
@@ -624,15 +646,19 @@ if __name__ == "__main__":
     broken: list[str] = []
     if a.ci:
         budgets = json.loads(BUDGETS.read_text())
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-            check_out(budgets["baseline"], Path(tmp))
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that `checked_out` cleans up
+        # The baseline's copy of this script may only know the default port.
+        ports = {"baseline": 8767, "current": 8768}
+        for port in ports.values():
+            wait_for_port(port)
+        with checked_out(budgets["baseline"]) as before:
+            subprocess.run(["uv", "sync", "--frozen"], cwd=before, check=True)  # not during a round
 
             def run_round() -> dict:
                 """Both at once: whatever else the machine does slows the two alike."""
                 with ThreadPoolExecutor(2) as pool:
-                    # The baseline's copy of this script may only know the default port.
-                    then = pool.submit(measure, Path(tmp), budgets["config"], 8767)
-                    now = pool.submit(measure, ROOT, budgets["config"], 8768)
+                    then = pool.submit(measure, before, budgets["config"], ports["baseline"])
+                    now = pool.submit(measure, ROOT, budgets["config"], ports["current"])
                     return {"baseline": then.result(), "current": now.result()}
 
             res, broken = regression_check(budgets, run_round)
