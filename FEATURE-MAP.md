@@ -105,7 +105,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 - Open the card menu to reschedule, change priority, move, select, copy, put away or trash.
 - The copy-ID chip copies without opening or dragging the card.
 - Column ⋯: collapse, select all, add task; folds are per view on the account; Later starts folded.
-- Columns show 25 cards then "Show more"; empty columns fold to strips (lists excepted).
+- Columns show 25 cards then "Show more", and build only the cards near the screen; empty columns fold to strips (lists excepted).
 
 ### Drag and drop
 

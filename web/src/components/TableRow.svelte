@@ -5,6 +5,7 @@
   import { blockedTitle, dueLabel, isOpen, isOverdue, openBlockers } from '../lib/format';
   import { hoverRow, leaveRow } from '../lib/itemrow';
   import { priorityLabel } from '../lib/priority';
+  import { neighbour } from '../lib/near.svelte';
   import { pointer } from '../lib/pointer.svelte';
   import { board } from '../lib/store.svelte';
   import type { Item, Priority } from '../lib/types';
@@ -60,11 +61,8 @@
       void board.open(item.id);
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      const rows = [...document.querySelectorAll<HTMLElement>('.grid-table tr.t-row')].filter((el) => el.offsetParent);
-      const at = rows.indexOf(e.currentTarget as HTMLElement);
-      if (at < 0) return;
-      const next = rows[Math.min(rows.length - 1, Math.max(0, at + (e.key === 'ArrowDown' ? 1 : -1)))];
-      next?.focus();
+      const row = e.currentTarget;
+      neighbour('.grid-table tr.t-row', (el) => el === row, e.key === 'ArrowDown' ? 1 : -1)?.focus();
     }
   }
 </script>

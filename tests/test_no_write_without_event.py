@@ -355,7 +355,7 @@ READS = {
         "held_by",
     },
     "slate.service.brief": {"brief", "closing_line", "default_ask", "files_note", "quoted"},
-    "slate.service.checkin": {"checkin", "queue", "why"},
+    "slate.service.checkin": {"checkin", "queue", "why", "may_concern"},
     "slate.service.activity": {"activity"},
     "slate.service.favorites": {"list_favorites", "get_favorite", "favorite_out"},
     "slate.service.attention": {

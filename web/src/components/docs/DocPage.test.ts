@@ -14,6 +14,12 @@ vi.mock('../../lib/api', async (importOriginal) => {
   };
 });
 
+vi.mock('../../lib/docmd', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/docmd')>();
+  return { ...actual, renderDoc: vi.fn(actual.renderDoc) };
+});
+
+import { renderDoc } from '../../lib/docmd';
 import { ICON_CHOICES, type Doc } from '../../lib/docs';
 import { docs } from '../../lib/docs.svelte';
 import { board } from '../../lib/store.svelte';
@@ -200,6 +206,54 @@ describe('DocPage', () => {
       unmount(app);
       target.remove();
       docs.turns = {};
+    }
+  });
+
+  it('typing draws nothing again: only a change from outside, or leaving the text, does', async () => {
+    vi.useFakeTimers();
+    document.execCommand ??= () => true;
+    docs.start(); // takes the account; then the page is opened by hand
+    docs.current = sampleDoc;
+    docs.draft = { title: sampleDoc.title, icon: sampleDoc.icon, body_md: sampleDoc.body_md };
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(DocPage, { target, props: { doc: sampleDoc, onmove: vi.fn() } });
+    try {
+      flushSync();
+      const text = target.querySelector<HTMLElement>('[aria-label="Page text"]')!;
+      text.focus();
+      flushSync();
+      vi.mocked(renderDoc).mockClear();
+      const line = text.querySelector('p')!;
+      for (const typed of ['Hello world,', 'Hello world, a', 'Hello world, ag']) {
+        line.textContent = typed;
+        text.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: typed.at(-1) }));
+        flushSync();
+        expect(docs.draft?.body_md).toBe(typed);
+      }
+      expect(renderDoc).not.toHaveBeenCalled();
+      expect(text.contains(line)).toBe(true); // the same paragraph, caret and all
+
+      docs.draft = { ...docs.draft!, body_md: 'Someone **else**' };
+      flushSync();
+      expect(text.querySelector('strong')?.textContent).toBe('else');
+
+      vi.mocked(renderDoc).mockClear();
+      text.querySelector('p')!.textContent = 'Not **bold** until I leave';
+      text.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: 'e' }));
+      flushSync();
+      expect(renderDoc).not.toHaveBeenCalled();
+      const shown = docs.draft!.body_md;
+      text.blur();
+      await vi.advanceTimersByTimeAsync(200);
+      flushSync();
+      expect(renderDoc).toHaveBeenCalled();
+      expect(vi.mocked(renderDoc).mock.lastCall![0]).toBe(shown);
+    } finally {
+      unmount(app);
+      target.remove();
+      docs.stop();
+      vi.useRealTimers();
     }
   });
 });

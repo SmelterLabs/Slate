@@ -55,6 +55,7 @@
   import EmptyState from './components/EmptyState.svelte';
   import Icon from './components/Icon.svelte';
   import PageLoad from './components/PageLoad.svelte';
+  import { neighbour } from './lib/near.svelte';
   import { pages, prefetchPages } from './lib/lazy.svelte';
 
   let navOpen = $state(false);
@@ -379,13 +380,13 @@
       if (nextId && nextId !== board.openId) void board.open(nextId);
       return;
     }
-    const rows = [...document.querySelectorAll<HTMLElement>('main [data-item]')].filter((el) => el.offsetParent);
-    if (!rows.length) return;
-    let at = rows.findIndex((el) => el.dataset.item === board.focusId);
-    if (at < 0) at = rows.findIndex((el) => el.classList.contains('kb-focus'));
-    const next = rows[at < 0 ? (dir > 0 ? 0 : rows.length - 1) : Math.min(rows.length - 1, Math.max(0, at + dir))];
+    const id = focusedItemId();
+    const isPlace = (el: HTMLElement) => (id ? el.dataset.item === id : el.classList.contains('kb-focus'));
+    const next = neighbour('main [data-item]', isPlace, dir);
+    if (!next) return;
     stepTo(next.dataset.item ?? null);
-    for (const el of rows) el.classList.toggle('kb-focus', el === next);
+    for (const el of document.querySelectorAll('main .kb-focus')) el.classList.remove('kb-focus');
+    next.classList.add('kb-focus');
     next.scrollIntoView({ block: 'nearest' });
   }
 

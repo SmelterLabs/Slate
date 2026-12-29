@@ -197,33 +197,33 @@ for (const layout of ['board', 'table'] as const) {
     await signedIn(page, `/#/list/${listId}`, { ready: true });
     if (layout === 'table') await page.getByRole('button', { name: 'Table', exact: true }).click();
     const rows = page.locator('main [data-item]');
-    await expect(rows).toHaveCount(24);
-    const order = await rows.evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.item));
     const focused = page.locator('main [data-item].kb-focus');
     const press = async (key: string) => {
       await page.keyboard.press(key);
       // Longer than Chromium takes to tell the page what a scroll moved under the mouse.
       await page.waitForTimeout(120);
       await expect(focused).toHaveCount(1);
-      return order.indexOf((await focused.getAttribute('data-item')) ?? '');
+      return focused.getAttribute('data-item');
     };
 
     // From a mouse resting on a card, j goes on from that card, and scrolling does not move it.
     const start = 4;
     await rows.nth(start).hover();
-    const seen: number[] = [];
+    const seen: (string | null)[] = [];
     for (let n = 0; n < 16; n++) seen.push(await press('j'));
     for (let n = 0; n < 16; n++) seen.push(await press('k'));
-    expect(seen).toEqual([
+    // Read now: only the cards near the screen are built, and the walk built the rest it needed.
+    const order = await rows.evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.item));
+    expect(seen.map((id) => order.indexOf(id ?? ''))).toEqual([
       ...Array.from({ length: 16 }, (_, n) => start + 1 + n),
       ...Array.from({ length: 16 }, (_, n) => start + 15 - n),
     ]);
 
     // A mouse that moves takes over again; one that moves off the cards leaves the place alone.
     await rows.nth(7).hover();
-    expect(await press('j')).toBe(8);
+    expect(await press('j')).toBe(order[8]);
     await page.mouse.move(1, 1);
-    expect(await press('j')).toBe(9);
+    expect(await press('j')).toBe(order[9]);
   });
 }
 
