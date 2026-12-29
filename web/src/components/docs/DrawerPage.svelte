@@ -85,8 +85,19 @@
   $effect(() => {
     void docs.open(docId);
   });
+  // The Files table is off screen while a document is open: it catches up on the way back.
+  let behind = false;
+  $effect(() => {
+    if (docId || !behind) return;
+    behind = false;
+    void load();
+  });
   const off = board.onEvent((ev) => {
     if (ev.type.startsWith('doc.') || ev.type.startsWith('list.')) {
+      if (docId) {
+        behind = true;
+        return;
+      }
       clearTimeout(timer);
       timer = setTimeout(() => void load(), 250);
     }

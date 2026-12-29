@@ -3,10 +3,12 @@ import { authHeaders } from './api';
 // palette and the favorites bar; one open page at a time (GET /docs/{id}); saves with the
 // revision they were made against, so another writer's newer text is never overwritten (409).
 // Live: doc.* events reload the index and, when the open page changed somewhere else, either
-// take the new text (nothing unsaved here) or flag it so the editor can offer a choice.
+// take the new text (nothing unsaved here) or flag it so the editor can offer a choice. The
+// event of a save made here reloads nothing: the save's answer already held the whole page.
 // Pure helpers are in docs.ts.
 
 import { api, ApiError, get, patch, post } from './api';
+import { cursorOf } from './cursor';
 import { DOC_TURN_EVENTS, TurnLog, applyTurnEvent, dismissTurn as dropTurn, withOpenTurns, type AgentTurn, type TurnChange } from './chat';
 import type { Anchor, Doc, DocComment, DocDiff, DocEvent, DocFile, DocRevision, DocSummary, DocTemplate, DocVersion, Drawer, Place, RevisionCompare, SectionDocuments } from './docs';
 import { PAGE_DRAFT_PREFIX } from './drafts';
@@ -66,6 +68,12 @@ class Docs {
   #saveTimer: ReturnType<typeof setTimeout> | undefined;
   #savedTimer: ReturnType<typeof setTimeout> | undefined;
   #saving: Promise<void> | null = null;
+  /** The last save answered here: its page, and the newest event that answer includes. */
+  #landed: { id: string; cursor: string } | null = null;
+  /** Events that may be the running save's own, kept until its answer says so. */
+  #held: SlateEvent[] = [];
+  /** Counts the index rows replaced here, so an index read before one is known to be old. */
+  #touches = 0;
   #off: (() => void) | null = null;
   #listTimer: ReturnType<typeof setTimeout> | undefined;
   #docTimer: ReturnType<typeof setTimeout> | undefined;
@@ -150,6 +158,8 @@ class Docs {
     this.#openId = null;
     for (const timer of [this.#saveTimer, this.#savedTimer, this.#listTimer, this.#docTimer, this.#activityTimer]) clearTimeout(timer);
     this.#saving = null;
+    this.#landed = null;
+    this.#held = [];
     this.#account = null;
     this.current = null;
     this.draft = null;
@@ -176,10 +186,12 @@ class Docs {
 
   async load() {
     const epoch = this.#epoch;
+    const touches = this.#touches;
     try {
       const list = await get<DocSummary[]>('/docs');
       if (epoch !== this.#epoch) return;
       this.list = list;
+      if (touches !== this.#touches) this.#scheduleLoad();
     } catch (e) {
       if (epoch === this.#epoch) board.loadFailed('load the document list', e);
     }
@@ -331,6 +343,7 @@ class Docs {
         this.current = d;
         this.saveFailed = false;
         this.#saved = sent;
+        this.#landed = { id: d.id, cursor: cursorOf(d) ?? '' };
         this.#touch(d);
         if (this.dirty) {
           this.#remember();
@@ -358,8 +371,33 @@ class Docs {
     try {
       await this.#saving;
     } finally {
-      if (epoch === this.#epoch) this.#saving = null;
+      if (epoch === this.#epoch) {
+        this.#saving = null;
+        for (const ev of this.#held.splice(0)) this.#onEvent(ev);
+      }
     }
+  }
+
+  /** Whether `ev` is this account saving a page's title or text on the board. Only such an event
+   * can be known to be in a save's answer: `base_revision` keeps two of them from crossing,
+   * while someone else's change can commit after the save and still be older than its cursor. */
+  #isMySave(ev: SlateEvent) {
+    return ev.type === 'doc.updated' && (ev.field === 'title' || ev.field === 'body_md')
+      && ev.source === 'ui' && ev.actor_id === this.#account;
+  }
+
+  /** The save's answer replaced the page and its index row; what is left is the side panel. */
+  #absorb(ev: SlateEvent) {
+    if (this.current?.id !== ev.subject_id) return;
+    if (!this.activity.some((e) => e.id === ev.id)) this.activity = [...this.activity, ev];
+    this.comments = this.#dated(this.comments);
+  }
+
+  /** Comments on a page, with those written before its current revision marked outdated. */
+  #dated(comments: DocComment[]) {
+    const revision = this.current?.revision ?? 0;
+    // A file's comments carry no page revision: they go by its uploads, not by its notes.
+    return comments.map((c) => c.outdated || c.anchor_page_revision == null || c.anchor_page_revision >= revision ? c : { ...c, outdated: true });
   }
 
   #onEvent(ev: SlateEvent) {
@@ -368,8 +406,14 @@ class Docs {
       return;
     }
     if (ev.type.startsWith('doc.')) {
-      clearTimeout(this.#listTimer);
-      this.#listTimer = setTimeout(() => void this.load(), 150);
+      if (this.#isMySave(ev)) {
+        if (this.#saving && ev.subject_id === this.current?.id) {
+          this.#held.push(ev);
+          return;
+        }
+        if (ev.subject_id === this.#landed?.id && ev.id <= this.#landed.cursor) return this.#absorb(ev);
+      }
+      this.#scheduleLoad();
       if (this.current && ev.subject_id === this.current.id) {
         this.#follow(ev);
         clearTimeout(this.#activityTimer);
@@ -396,15 +440,23 @@ class Docs {
     this.#scheduleRefresh();
   }
 
+  #scheduleLoad() {
+    clearTimeout(this.#listTimer);
+    this.#listTimer = setTimeout(() => void this.load(), 150);
+  }
+
   #scheduleRefresh() {
     clearTimeout(this.#docTimer);
     this.#docTimer = setTimeout(() => void this.#refresh(), 200);
   }
 
-  async #refresh() {
+  /** Read the open page again. Not during a save: the answers could cross, and the save's own
+   * event brings no second read, so this one waits for the save instead of being dropped. */
+  async #refresh(): Promise<void> {
     const generation = this.#openGeneration;
+    while (this.#saving) await this.#saving;
     const open = this.current;
-    if (!open) return;
+    if (!open || generation !== this.#openGeneration) return;
     let fresh: Doc;
     try {
       fresh = await get<Doc>(`/docs/${encodeURIComponent(open.id)}`);
@@ -412,7 +464,8 @@ class Docs {
       if (generation === this.#openGeneration) board.loadFailed('refresh the document', e);
       return;
     }
-    if (generation !== this.#openGeneration || this.current?.id !== fresh.id || this.#saving) return;
+    if (generation !== this.#openGeneration || this.current?.id !== fresh.id) return;
+    if (this.#saving) return this.#refresh();
     if (fresh.revision > this.current.revision && this.dirty) {
       // Keep the text being typed; the page offers "take theirs" or "keep mine".
       this.remote = fresh;
@@ -689,8 +742,9 @@ class Docs {
     try {
       const out = await get<{ comments: DocComment[]; events: DocEvent[] }>(`/docs/${encodeURIComponent(id)}/activity`);
       if (generation !== this.#openGeneration || this.current?.id !== id) return;
-      this.comments = out.comments;
-      this.activity = out.events;
+      this.comments = this.#dated(out.comments);
+      const newest = out.events.at(-1)?.id ?? '';
+      this.activity = [...out.events, ...this.activity.filter((e) => e.id > newest)]; // a save it missed
     } catch (e) {
       if (generation === this.#openGeneration && this.current?.id === id) board.loadFailed('refresh document activity', e);
     }
@@ -826,6 +880,7 @@ class Docs {
   }
 
   #touch(d: DocSummary) {
+    this.#touches++;
     this.list = this.list.map((x) => (x.id === d.id ? { ...x, ...pick(d) } : x));
   }
 
