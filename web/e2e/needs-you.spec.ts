@@ -1,7 +1,7 @@
 // "Needs you": the bottom-right pill on every page, its pop-up list, the grouped panel on My
 // Work, and the card on its own list still showing the agent's badge.
 import { expect, test } from '@playwright/test';
-import { api, seed, signIn } from './support';
+import { api, scrollToCard, seed, signIn } from './support';
 
 test('needs you: pill on any page, grouped on My Work, cleared by Mark reviewed', async ({ page }) => {
   const { agent, listId } = seed();
@@ -18,6 +18,7 @@ test('needs you: pill on any page, grouped on My Work, cleared by Mark reviewed'
 
   await signIn(page);
   await page.goto(`/#/list/${listId}`);
+  await scrollToCard(page, page.locator('.card', { hasText: 'Needs-you review card' }));
   await expect(page.locator('.card', { hasText: 'Needs-you review card' })).toBeVisible();
 
   // Live: reports arrive over the stream and the pill follows.
@@ -96,6 +97,7 @@ test('waiting on you: the card shows the question at the top, and Answer goes to
   await page.goto(`/#/list/${listId}`);
   // The card on the board says so too, in red, even with the agent's badge gone.
   const onBoard = page.locator('.card', { hasText: 'Waiting-question card' });
+  await scrollToCard(page, onBoard);
   await expect(onBoard).toHaveClass(/needs-me/);
   await expect(onBoard).toHaveAttribute('data-need', 'waiting');
   const label = onBoard.locator('[data-needs-you]');

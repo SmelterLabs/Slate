@@ -22,6 +22,7 @@ function deferred<T>() {
 }
 let docs: typeof import('./docs.svelte').docs;
 let ApiError: typeof import('./api').ApiError;
+let recordResponseHeaders: typeof import('./cursor').recordResponseHeaders;
 beforeEach(async () => {
   vi.resetModules(); vi.clearAllMocks(); vi.useFakeTimers(); localStorage.clear();
   mocks.board.me = { account: { id: 'Alice' } };
@@ -29,6 +30,7 @@ beforeEach(async () => {
   mocks.patch.mockImplementation(async (_: string, body: object) => ({ ...initial(), ...body, revision: 2 }));
   ({ docs } = await import('./docs.svelte'));
   ({ ApiError } = await import('./api'));
+  ({ recordResponseHeaders } = await import('./cursor'));
 });
 afterEach(() => { docs.stop(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
@@ -87,7 +89,7 @@ describe('document identity and asynchronous ownership', () => {
   });
   it('ignores an obsolete failed open and its finally while the next open is pending', async () => {
     const a = deferred<Doc>(); const b = deferred<Doc>();
-    mocks.get.mockImplementation((p: string) => p === '/docs/A' ? a.promise : b.promise);
+    mocks.get.mockImplementation(async (p: string) => p === '/docs/A' ? a.promise : p.endsWith('/activity') ? {comments: [], events: []} : b.promise);
     const first = docs.open('A'); await settle();
     const second = docs.open('B'); await settle();
     a.reject(new ApiError(404, 'Missing')); await first;
@@ -145,6 +147,131 @@ describe('undo and recovery', () => {
   });
 });
 
+describe('a save and its own live event', () => {
+  const row = (d: Doc) => ({ id: d.id, title: d.title, revision: d.revision }) as unknown as Doc;
+  /** A server answer that includes every event up to `cursor`. */
+  function answer(changes: Partial<Doc>, cursor: string): Doc {
+    const d = { ...initial(), ...changes };
+    recordResponseHeaders(d, new Headers({ 'x-slate-cursor': cursor }));
+    return d;
+  }
+  const event = (id: string, changes: Partial<SlateEvent> = {}) => ({
+    id, type: 'doc.updated', subject_id: 'A', item_id: null, actor_id: 'Alice', source: 'ui', field: 'body_md',
+    before: { version_no: 1, chars: 8 }, after: { version_no: 1, chars: 5 }, session_ref: null, at: '2026-11-04T15:00:00Z', ...changes,
+  }) as SlateEvent;
+  const hear = (ev: SlateEvent) => (mocks.board.onEvent.mock.calls as unknown as [(ev: SlateEvent) => void][])[0][0](ev);
+  const reads = () => mocks.get.mock.calls.map(([path]) => path);
+  /** The page on the server, which a read answers with from now on. */
+  function serve(page: Doc, list: Doc[] = [row(page)]) {
+    mocks.get.mockImplementation(async (p: string) => p.endsWith('/activity') ? { comments: [], events: [] } : p === '/docs' ? list : page);
+  }
+  async function start() {
+    serve(initial());
+    docs.start(); await docs.open('A'); await vi.advanceTimersByTimeAsync(1000);
+    mocks.get.mockClear();
+  }
+
+  it.each(['before', 'after'])('reads nothing back when the event arrives %s the answer', async (when) => {
+    await start();
+    docs.comments = [{ id: 'C', anchor_page_revision: 1, outdated: false }, { id: 'NEW', anchor_page_revision: 2, outdated: false }] as typeof docs.comments;
+    const late = deferred<Doc>(); mocks.patch.mockReturnValueOnce(late.promise);
+    docs.edit({ body_md: 'Typed', title: 'Renamed' });
+    const saving = docs.flush();
+    const events = [event('E1', { field: 'title' }), event('E2')];
+    if (when === 'before') { events.forEach(hear); await vi.advanceTimersByTimeAsync(3000); }
+    late.resolve(answer({ title: 'Renamed', body_md: 'Typed', revision: 2 }, 'E2')); await saving;
+    if (when === 'after') events.forEach(hear);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(reads()).toEqual([]);
+    expect(docs.current?.revision).toBe(2); expect(docs.draft?.body_md).toBe('Typed');
+    // What the reads used to bring: the index row, the activity lines and which comments are old.
+    expect(docs.list).toMatchObject([{ id: 'A', title: 'Renamed', revision: 2 }]);
+    expect(docs.activity.map((e) => e.id)).toEqual(['E1', 'E2']);
+    expect(docs.comments.map((c) => c.outdated)).toEqual([true, false]);
+  });
+  it.each([
+    ['another person, even one the answer’s cursor passed', { actor_id: 'Bob' }],
+    ['this account through the API', { source: 'api' }],
+    ['the icon, which no revision guards', { field: 'icon' }],
+    ['a restored version', { type: 'doc.version_restored', field: null }],
+  ] as [string, Partial<SlateEvent>][])('still reads the page after a change by %s', async (_, changes) => {
+    await start();
+    mocks.patch.mockResolvedValueOnce(answer({ body_md: 'Typed', revision: 2 }, 'E5'));
+    docs.edit({ body_md: 'Typed' }); await docs.flush();
+    serve({ ...initial(), body_md: 'Theirs', revision: 3 } as Doc);
+    hear(event('E4', changes)); await vi.advanceTimersByTimeAsync(1000);
+    expect(reads().sort()).toEqual(['/docs', '/docs/A', '/docs/A/activity']);
+    expect(docs.draft?.body_md).toBe('Theirs');
+  });
+  it('still reads the page after a save in another tab of the same person', async () => {
+    await start();
+    mocks.patch.mockResolvedValueOnce(answer({ body_md: 'Typed', revision: 2 }, 'E1'));
+    docs.edit({ body_md: 'Typed' }); await docs.flush();
+    serve({ ...initial(), body_md: 'Other tab', revision: 3 } as Doc);
+    hear(event('E1')); hear(event('E2')); await vi.advanceTimersByTimeAsync(1000);
+    expect(reads().sort()).toEqual(['/docs', '/docs/A', '/docs/A/activity']);
+    expect(docs.draft?.body_md).toBe('Other tab');
+  });
+  it('a save whose answer was lost reads the page and never drops what was typed', async () => {
+    await start();
+    const late = deferred<Doc>(); mocks.patch.mockReturnValueOnce(late.promise);
+    docs.edit({ body_md: 'Typed' }); const saving = docs.flush();
+    serve({ ...initial(), body_md: 'Typed', revision: 2 } as Doc);
+    hear(event('E1')); docs.edit({ body_md: 'Typed more' });
+    late.reject(new ApiError(0, 'Could not reach Slate')); await saving;
+    await vi.advanceTimersByTimeAsync(500);
+    expect(reads()).toContain('/docs/A');
+    expect(docs.draft?.body_md).toBe('Typed more');
+    expect(localStorage.getItem('slate.doc-draft:Alice:A')).toContain('Typed more');
+  });
+  it('a change by someone else during a save is read once the save is over', async () => {
+    await start();
+    const late = deferred<Doc>(); mocks.patch.mockReturnValueOnce(late.promise);
+    docs.edit({ body_md: 'Typed' }); const saving = docs.flush();
+    hear(event('E2', { actor_id: 'Bob', field: 'tags' })); await vi.advanceTimersByTimeAsync(1000);
+    expect(reads()).not.toContain('/docs/A'); // an answer now would be thrown away
+    serve({ ...initial(), body_md: 'Typed', revision: 2, tags: ['new'] } as Doc);
+    late.resolve(answer({ body_md: 'Typed', revision: 2 }, 'E1')); await saving;
+    hear(event('E1')); await vi.advanceTimersByTimeAsync(1000);
+    expect(docs.current?.tags).toEqual(['new']); expect(docs.draft?.body_md).toBe('Typed');
+  });
+  it('a read overtaken by a save is made again, and the save’s text stays', async () => {
+    await start();
+    const read = deferred<Doc>();
+    mocks.get.mockImplementation(async (p: string) => p === '/docs/A' ? read.promise : p === '/docs' ? [] : { comments: [], events: [] });
+    hear(event('E1', { actor_id: 'Bob', field: 'icon' }));
+    await vi.advanceTimersByTimeAsync(300);
+    const late = deferred<Doc>(); mocks.patch.mockReturnValueOnce(late.promise);
+    docs.edit({ body_md: 'Typed' }); const saving = docs.flush();
+    read.resolve({ ...initial(), icon: '📌' } as Doc); await settle();
+    serve({ ...initial(), body_md: 'Typed', revision: 2, icon: '📌' } as Doc);
+    late.resolve(answer({ body_md: 'Typed', revision: 2, icon: '📌' } as Partial<Doc>, 'E2')); await saving;
+    hear(event('E2')); await vi.advanceTimersByTimeAsync(1000);
+    expect(docs.draft).toEqual({ title: 'Title', body_md: 'Typed', icon: '📌' });
+  });
+  it('an index that was on its way when the save landed is read again', async () => {
+    await start();
+    const stale = deferred<Doc[]>(); mocks.get.mockReturnValueOnce(stale.promise);
+    const loading = docs.load();
+    mocks.patch.mockResolvedValueOnce(answer({ title: 'Renamed', revision: 2 }, 'E1'));
+    docs.edit({ title: 'Renamed' }); await docs.flush(); hear(event('E1', { field: 'title' }));
+    serve({ ...initial(), title: 'Renamed', revision: 2 } as Doc);
+    stale.resolve([row(initial())]); await loading; await vi.advanceTimersByTimeAsync(1000);
+    expect(docs.list).toMatchObject([{ id: 'A', title: 'Renamed' }]);
+  });
+  it('an activity answer older than the save keeps the save’s line, once', async () => {
+    await start();
+    const older = deferred<any>(); mocks.get.mockReturnValueOnce(older.promise);
+    const loading = docs.loadActivity('A');
+    mocks.patch.mockResolvedValueOnce(answer({ body_md: 'Typed', revision: 2 }, 'E3'));
+    docs.edit({ body_md: 'Typed' }); await docs.flush(); hear(event('E3'));
+    older.resolve({ comments: [{ id: 'C', anchor_page_revision: 1, outdated: false }], events: [event('E2')] }); await loading;
+    expect(docs.activity.map((e) => e.id)).toEqual(['E2', 'E3']);
+    expect(docs.comments[0].outdated).toBe(true);
+    mocks.get.mockResolvedValueOnce({ comments: [], events: [event('E2'), event('E3')] }); await docs.loadActivity('A');
+    hear(event('E3')); expect(docs.activity.map((e) => e.id)).toEqual(['E2', 'E3']);
+  });
+});
 describe('agent turns on a page', () => {
   const open = payloads['GET /docs/{id} agent_turns'];
   const mention = payloads['doc.mentioned_agent'] as unknown as SlateEvent;

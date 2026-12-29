@@ -3,7 +3,8 @@
   // "Subtasks" is on. Positions come from the DOM (cards scroll inside their own columns and
   // the board scrolls sideways) and are redrawn on the next frame after any scroll, resize or
   // render. Same column: a tree elbow down the subtask's indent. Another column: an S-curve across the
-  // gap. An end scrolled out of its column is pinned to the column's edge and drawn dashed. A
+  // gap. An end scrolled out of its column is pinned to the column's edge and drawn dashed, and a card
+  // not built yet (lib/near.svelte.ts) is taken to be at the place held for it. A
   // parent that is not on the board (filtered out, folded column, past "Show more") gets no
   // line; the card's "Subtask of …" label says whose it is instead.
   import type { Group } from '../lib/views';
@@ -47,6 +48,13 @@
       const id = c.dataset.item!;
       byId.set(id, [...(byId.get(id) ?? []), c]);
     }
+    for (const rest of el.querySelectorAll<HTMLElement>('.cards > [data-rest]')) {
+      const key = rest.closest<HTMLElement>('.column')?.dataset.group;
+      const [from, to] = rest.dataset.rest!.split('-').map(Number);
+      for (const i of groups.find((g) => g.key === key)?.items.slice(from, to) ?? []) {
+        byId.set(i.id, [...(byId.get(i.id) ?? []), rest]);
+      }
+    }
     const box = (c: HTMLElement): Box => {
       const r = c.getBoundingClientRect();
       const view = c.parentElement!.getBoundingClientRect();
@@ -70,6 +78,7 @@
       const parents = byId.get(parentId);
       const kids = byId.get(childId);
       if (!parents || !kids) continue;
+      if (parents.every((p) => 'rest' in p.dataset) && kids.every((k) => 'rest' in k.dataset)) continue;
       const pb = parents.map(box);
       kids.forEach((k, n) => {
         const c = box(k);
