@@ -70,10 +70,18 @@ Measured numbers and the story are in `docs/PERFORMANCE.md`. What a fresh agent 
   whose cursor runs the statement's first step outside the lock, then fetches all rows in 500-row
   chunks under `db.STATEMENT_LOCK` into a buffer. Results are therefore fully buffered; do not rely
   on streaming a huge result row by row. `fastlane.current_cursor()` uses its own plain `sqlite3`
-  connection (outside the lock) so the event loop never waits behind it; `:memory:` databases fall
-  back to the engine.
+  connection per thread (outside the lock) so the event loop never waits behind it, closed when
+  the thread ends; `:memory:` databases fall back to the engine.
 - **No kept statements.** Engine connections open with `cached_statements=0`: sqlite3 would keep the
   last 128 statements of each pooled connection with their bound values, a stored file included.
+- **Frozen heap.** A full garbage collection stops every request and stream while it walks each
+  object it knows, and about 470,000 of the server's own (routes, models, compiled statements) are
+  there for good. `app.lifespan` calls `gc.freeze()` before the first request, and `_freeze_again`
+  collects and freezes what was built since, at the gaps in `FREEZE_AGAIN`, when no request is on a
+  worker thread (it waits at most `QUIET_WITHIN`). Frozen objects are still freed when their last
+  reference goes; only a reference cycle that becomes garbage later stays, so the number of freezes
+  is fixed. A server on an in-memory database (the tests) never freezes: an app is built per test
+  and must be freed.
 - **Item cache** (`service/item_cache.py`, the module-level `cache`). Holds each item's `ItemOut`
   JSON bytes. Restricted list access bypasses shared renders; `_apply_later` recomputes the time-dependent flag for the reader. Link edits invalidate the whole cache. `core.apply_change` calls `cache.invalidate(session, events)` after commit, under the
   write lock, before publishing. Rules: event types in `NO_EFFECT` change nothing an item view
