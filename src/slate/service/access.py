@@ -43,7 +43,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import Table, and_, case, exists, false, func, literal, or_, select, true, union_all
+from sqlalchemy import Table, and_, case, exists, false, func, literal, or_, select, true
 from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import FromStatement, ORMExecuteState, Session, with_loader_criteria
 from sqlalchemy.sql import visitors
@@ -639,7 +639,6 @@ def reading_as(session: Session, who: Account | Access) -> Iterator[Access]:
 # --- Read filter -----------------------------------------------------------------------------
 
 _items = Item.__table__
-_seen_items = _items.alias("seen_items")
 _messages = Message.__table__
 _accounts = Account.__table__
 _comments = Comment.__table__
@@ -648,6 +647,12 @@ _doc_comments = DocComment.__table__
 _events = Event.__table__
 _docs = Doc.__table__
 _views = View.__table__
+# The same tables under the names `_has` looks one row up by.
+_seen_items = _items.alias("seen_items")
+_seen_messages = _messages.alias("seen_messages")
+_seen_comments = _comments.alias("seen_comments")
+_seen_attachments = _attachments.alias("seen_attachments")
+_seen_doc_comments = _doc_comments.alias("seen_doc_comments")
 _BOUND_CRITERIA_KEY = "slate_bound_criteria"
 _RESTRICTED_CRITERIA_KEY = "slate_restricted_criteria"
 # Events about one account's own settings and bookkeeping: only that account and an admin
@@ -802,14 +807,17 @@ def _classify() -> None:
     _FILTERED_TABLES_ORDERED = tuple(sorted(_FILTERED_TABLES, key=lambda t: t.name))
 
 
+def _has(t: Any, row_id: Any, *conditions: Any) -> Any:
+    """SQL: `t` (a `_seen_*` alias) has the row `row_id` (a column of the row being judged) and it
+    meets `conditions`, by one primary-key lookup per row. `IN (SELECT every visible task)` lists
+    the whole board for every read of a few rows, and two of them on a link make SQLite try every
+    pair of visible tasks."""
+    return exists(select(t.c.id).where(t.c.id == row_id, *conditions).correlate_except(t))
+
+
 def _item_seen(item_id: Any, lists: list[str]) -> Any:
-    """SQL: the task `item_id` (a column of the row being judged) is in one of `lists`, by one
-    primary-key lookup per row. `IN (SELECT every visible task)` lists the whole board for every
-    read of a few rows, and two of them on a link make SQLite try every pair of visible tasks."""
-    t = _seen_items
-    return exists(
-        select(t.c.id).where(t.c.id == item_id, t.c.list_id.in_(lists)).correlate_except(t)
-    )
+    """SQL: the task `item_id` is in one of `lists`."""
+    return _has(_seen_items, item_id, _seen_items.c.list_id.in_(lists))
 
 
 def _visible_docs(lists: list[str], sections: list[str], general: bool) -> Any:
@@ -874,6 +882,11 @@ def _chat_visible(
     if members is None:
         return placed
     return and_(placed, or_(members, c.members_only.is_(False)))
+
+
+def _message_seen(message_id: Any, *reach: Any) -> Any:
+    """SQL: the message `message_id` is in a channel the caller reads (`_chat_visible`)."""
+    return _has(_seen_messages, message_id, _chat_visible(_seen_messages.c, *reach))
 
 
 def _referenced_tables(state: ORMExecuteState) -> set[Table] | None:
@@ -1040,23 +1053,19 @@ class _RestrictedCriteriaCache:
             opt = with_loader_criteria(
                 Event,
                 lambda c: or_(
-                    c.item_id.in_(select(_items.c.id).where(_items.c.list_id.in_(lists))),
+                    _item_seen(c.item_id, lists),
                     c.subject_id.in_(lists),
                     c.subject_id.in_(select(Recurrence.id).where(Recurrence.list_id.in_(lists))),
                     c.subject_id.in_(full_sections),
-                    c.subject_id.in_(
-                        select(_messages.c.id).where(
-                            _chat_visible(
-                                _messages.c,
-                                chat_channels,
-                                agent_chats,
-                                lists,
-                                full_sections,
-                                members,
-                                project_chats,
-                                all_project_chats,
-                            )
-                        )
+                    _message_seen(
+                        c.subject_id,
+                        chat_channels,
+                        agent_chats,
+                        lists,
+                        full_sections,
+                        members,
+                        project_chats,
+                        all_project_chats,
                     ),
                     c.subject_id.in_(docs),
                     c.subject_id == me,
@@ -1133,43 +1142,33 @@ class _RestrictedCriteriaCache:
         elif table is CommentReaction.__table__:
             opt = with_loader_criteria(
                 CommentReaction,
-                lambda c: c.comment_id.in_(
-                    select(_comments.c.id).where(
-                        _comments.c.item_id.in_(
-                            select(_items.c.id).where(_items.c.list_id.in_(lists))
-                        )
-                    )
+                lambda c: _has(
+                    _seen_comments, c.comment_id, _item_seen(_seen_comments.c.item_id, lists)
                 ),
                 include_aliases=True,
             )
         elif table is AttachmentBlob.__table__:
             opt = with_loader_criteria(
                 AttachmentBlob,
-                lambda c: c.attachment_id.in_(
-                    select(_attachments.c.id).where(
-                        _attachments.c.item_id.in_(
-                            select(_items.c.id).where(_items.c.list_id.in_(lists))
-                        )
-                    )
+                lambda c: _has(
+                    _seen_attachments,
+                    c.attachment_id,
+                    _item_seen(_seen_attachments.c.item_id, lists),
                 ),
                 include_aliases=True,
             )
         elif table is MessageReaction.__table__:
             opt = with_loader_criteria(
                 MessageReaction,
-                lambda c: c.message_id.in_(
-                    select(_messages.c.id).where(
-                        _chat_visible(
-                            _messages.c,
-                            chat_channels,
-                            agent_chats,
-                            lists,
-                            full_sections,
-                            members,
-                            project_chats,
-                            all_project_chats,
-                        )
-                    )
+                lambda c: _message_seen(
+                    c.message_id,
+                    chat_channels,
+                    agent_chats,
+                    lists,
+                    full_sections,
+                    members,
+                    project_chats,
+                    all_project_chats,
                 ),
                 include_aliases=True,
             )
@@ -1178,19 +1177,15 @@ class _RestrictedCriteriaCache:
                 MessageFile,
                 lambda c: or_(
                     and_(c.message_id.is_(None), c.uploaded_by == me),
-                    c.message_id.in_(
-                        select(_messages.c.id).where(
-                            _chat_visible(
-                                _messages.c,
-                                chat_channels,
-                                agent_chats,
-                                lists,
-                                full_sections,
-                                members,
-                                project_chats,
-                                all_project_chats,
-                            )
-                        )
+                    _message_seen(
+                        c.message_id,
+                        chat_channels,
+                        agent_chats,
+                        lists,
+                        full_sections,
+                        members,
+                        project_chats,
+                        all_project_chats,
                     ),
                 ),
                 include_aliases=True,
@@ -1202,7 +1197,7 @@ class _RestrictedCriteriaCache:
                     cls,
                     lambda c: or_(
                         and_(c.item_id.is_(None), ws),
-                        c.item_id.in_(select(_items.c.id).where(_items.c.list_id.in_(lists))),
+                        _item_seen(c.item_id, lists),
                     ),
                     include_aliases=True,
                 )
@@ -1453,10 +1448,11 @@ def _shown_to_guests(c: Any) -> Any:
     (`EventGate._for_guest`): two lists of it drifted apart."""
     comment_id = func.json_extract(c.after_json, "$.comment_id")
     return and_(
-        c.subject_id.not_in(_hidden_comments()),
-        or_(comment_id.is_(None), comment_id.not_in(_hidden_comments())),
+        c.subject_id.is_not(None),  # nothing says what it is about
+        ~_hidden_comment(c.subject_id),
+        or_(comment_id.is_(None), ~_hidden_comment(comment_id)),
         # A members-only message, on the card made from it too.
-        c.subject_id.not_in(select(_messages.c.id).where(_messages.c.members_only.is_(True))),
+        ~_has(_seen_messages, c.subject_id, _seen_messages.c.members_only.is_(True)),
         # An older version recorded an edited page comment's text without saying which comment.
         ~and_(c.type == "doc.comment_edited", comment_id.is_(None)),
         ~_assigns_only_agents(c),
@@ -1603,26 +1599,27 @@ def _assigns_only_agents(c: Any) -> Any:
     )
 
 
-def _hidden_comments() -> Any:
-    """Card and page comments by or addressed to a workspace agent: hidden from guests, with
-    their events whoever they are by (the comment event comes before its Ask is set; a member
-    answers an agent's question). A deleted card comment stays hidden: its row is gone, so its
-    `comment.deleted` event says."""
-    gone = _events.c.before_json
+def _hidden_comment(comment_id: Any) -> Any:
+    """SQL: `comment_id` is a card or page comment by or addressed to a workspace agent: hidden
+    from guests, with its events whoever they are by (the comment event comes before its Ask is
+    set; a member answers an agent's question). A deleted card comment stays hidden: its row is
+    gone, so its `comment.deleted` event says. Those few are listed once: a lookup by subject
+    would read a card's whole history for each of its events."""
     agents = guests.workspace_agents
-    return union_all(
-        select(_comments.c.id).where(
-            or_(_comments.c.assignee_id.in_(agents()), _comments.c.author_id.in_(agents()))
+    gone = _events.c.before_json
+    return or_(
+        *(
+            _has(t, comment_id, or_(t.c.assignee_id.in_(agents()), t.c.author_id.in_(agents())))
+            for t in (_seen_comments, _seen_doc_comments)
         ),
-        select(_doc_comments.c.id).where(
-            or_(_doc_comments.c.assignee_id.in_(agents()), _doc_comments.c.author_id.in_(agents()))
-        ),
-        select(_events.c.subject_id).where(
-            _events.c.type == "comment.deleted",
-            or_(
-                func.json_extract(gone, "$.author_id").in_(guests.workspace_agents()),
-                func.json_extract(gone, "$.assignee_id").in_(guests.workspace_agents()),
-            ),
+        comment_id.in_(
+            select(_events.c.subject_id).where(
+                _events.c.type == "comment.deleted",
+                or_(
+                    func.json_extract(gone, "$.author_id").in_(agents()),
+                    func.json_extract(gone, "$.assignee_id").in_(agents()),
+                ),
+            )
         ),
     )
 
@@ -2495,7 +2492,7 @@ class EventGate:
             inner = after.get("comment_id") if isinstance(after, dict) else None
             comment_id = inner if type_.startswith("doc.") and isinstance(inner, str) else subject
             with unrestricted(session):
-                if session.scalar(select(literal(comment_id).in_(_hidden_comments()))):
+                if session.scalar(select(_hidden_comment(literal(comment_id)))):
                     return None
         if type_ == "item.reported":
             if isinstance(after, dict) and after.get("by") in self._agents:
@@ -2713,16 +2710,19 @@ def doc_place_of(snapshot: dict[str, Any]) -> tuple[str | None, str | None] | st
 # --- Helpers for callers ------------------------------------------------------------------
 
 
-def participant_ids(session: Session) -> set[str] | None:
-    """Directory identities visible through this caller's actual sections/lists, not telemetry."""
+def participant_ids(session: Session, among: Iterable[str] | None = None) -> set[str] | None:
+    """Directory identities visible through this caller's actual sections/lists, not telemetry.
+    With `among`, only those of these accounts: every visible card is read only when a role or a
+    share does not already settle them all."""
     a = current(session)
     if a is None or a.lists is None:
         return None
     from slate.models import ItemAssignee
 
     ids = {a.account_id}
+    asked = None if among is None else set(among)
     if not a.lists and not a.sections:
-        return ids
+        return ids if asked is None else ids & asked
     with unrestricted(session):
         ids.update(
             session.scalars(
@@ -2741,14 +2741,6 @@ def participant_ids(session: Session) -> set[str] | None:
                 )
             )
         )
-        ids.update(
-            session.scalars(
-                select(ItemAssignee.account_id)
-                .join(Item, Item.id == ItemAssignee.item_id)
-                .where(Item.list_id.in_(list(a.lists)))
-            )
-        )
-        ids.update(session.scalars(select(Item.created_by).where(Item.list_id.in_(list(a.lists)))))
         public = session.scalar(
             select(Section.id)
             .where(Section.id.in_(a.doc_sections()), Section.private.is_(False))
@@ -2756,6 +2748,11 @@ def participant_ids(session: Session) -> set[str] | None:
         )
         if public:
             ids.update(session.scalars(select(Account.id).where(Account.role == Role.member)))
+        if asked is None or not asked <= ids:
+            in_reach = Item.list_id.in_(list(a.lists))
+            assigned = select(ItemAssignee.account_id).join(Item, Item.id == ItemAssignee.item_id)
+            ids.update(session.scalars(assigned.where(in_reach)))
+            ids.update(session.scalars(select(Item.created_by).where(in_reach)))
         # Member-owned personal agents inherit their owner's visibility for non-guest callers.
         ids.update(
             session.scalars(
@@ -2767,7 +2764,7 @@ def participant_ids(session: Session) -> set[str] | None:
         if a.role == Role.guest:
             # A guest knows no workspace agent (service/guests.py), on any roster or plan.
             ids -= set(session.scalars(guests.workspace_agents()))
-    return ids
+    return ids if asked is None else ids & asked
 
 
 def check_scope(session: Session, list_id: str | None, section_id: str | None, what: str) -> None:
