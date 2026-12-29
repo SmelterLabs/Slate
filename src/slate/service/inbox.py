@@ -78,7 +78,8 @@ from slate.service.lists import LIVE_WORK_LIST
 
 WINDOW = timedelta(days=30)
 MAX_ENTRIES = 500
-# Candidates read per query; the inbox pages on until it has its entries or the window ends.
+# The most candidates read per query; the inbox pages on until it has its entries or the window
+# ends.
 PAGE = 500
 
 MENTION_TYPES = (
@@ -407,16 +408,9 @@ def made_wait(account_id: str) -> Any:
     )
 
 
-def waits(session: Session, account_id: str) -> list[tuple[str | None, str | None, Any]]:
-    """(actor, item, at) of recent changes that made an item wait on the account."""
-    q = select(Event.actor_id, Event.item_id, Event.at).where(
-        Event.at >= utcnow() - WINDOW, made_wait(account_id)
-    )
-    return [tuple(r) for r in session.execute(q)]
-
-
 def waits_among(session: Session, events: Sequence[Event]) -> dict[str, list[tuple]]:
-    """`waits` for every account at once, for `waiting_covers` to judge these events by."""
+    """By account, the (actor, item, at) of each change that made one of these events' items wait
+    on it around then: what `waiting_covers` judges the events by."""
     when = [ev.at for ev in events]
     waits_on = case(
         (Event.field == "waiting_on_account_id", func.json_extract(Event.after_json, "$")),
@@ -516,12 +510,12 @@ def entries(
     )
     out: list[dict[str, Any]] = []
     edits: set[tuple[str | None, str]] = set()
-    waited = waits(session, account.id)
     chat_read: Callable[[str | None, str], bool] | None = None
     want = min(limit, MAX_ENTRIES)
-    before: str | None = None
-    while len(out) < want:
-        page = session.scalars(q if before is None else q.where(Event.id < before)).all()
+    # Most candidates are entries, so a first page near the asked size is usually enough.
+    size, older = min(PAGE, 2 * want), q
+    while len(out) < want and (page := session.scalars(older.limit(size)).all()):
+        waited = waits_among(session, page).get(account.id, ())
         for ev in page:
             why = reason_for(ev, account, f)
             if why is None or marks.get(ev.id) is True or waiting_covers(ev, why, waited):
@@ -553,16 +547,13 @@ def entries(
             view = event_payload(ev)
             if display is not ev:
                 view["item_id"] = display.item_id
-            level = attention.event_level(session, ev, why, account)
-            out.append(
-                {"event": view, "reason": why, "read": read, "loudness": level, "_display": display}
-            )
+            out.append({"event": view, "reason": why, "read": read, "_ev": ev, "_display": display})
             if len(out) >= want:
                 break
-        if len(page) < PAGE:
+        if len(page) < size:
             break
-        before = page[-1].id
-    _attach_items(session, out)
+        size, older = PAGE, q.where(Event.id < page[-1].id)
+    _finish(session, account, out)
     return out
 
 
@@ -589,10 +580,10 @@ def entry_view(session: Session, account: Account, ev: Event, reason: str) -> di
         "event": view,
         "reason": reason,
         "read": read,
-        "loudness": attention.event_level(session, ev, reason, account),
+        "_ev": ev,
         "_display": display,
     }
-    _attach_items(session, [out])
+    _finish(session, account, [out])
     return out
 
 
@@ -611,7 +602,7 @@ def _candidates(
     now: datetime,
     include_chat: bool,
 ):
-    """The events `reason_for` could say yes to for this account, newest first, one page.
+    """The events `reason_for` could say yes to for this account, newest first.
 
     Every condition names the account (its handle, its id, an item it follows), so other
     people's traffic never fills the page; `reason_for` stays the judge. The window is also a
@@ -672,15 +663,22 @@ def _candidates(
             or_(*conds),
         )
         .order_by(Event.id.desc())
-        .limit(PAGE)
     )
 
 
-def _attach_items(session: Session, out: list[dict[str, Any]]) -> None:
+def _finish(session: Session, account: Account, out: list[dict[str, Any]]) -> None:
+    """Give each entry its loudness and what it is about, its cards and authors read at once."""
+    if not out:
+        return
     ids = {e["event"]["item_id"] for e in out if e["event"]["item_id"]}
-    rows = {i.id: i for i in session.scalars(select(Item).where(Item.id.in_(ids)))} if ids else {}
+    rows = {i.id: i for i in session.scalars(select(Item).where(Item.id.in_(ids)))}
+    # Held until the end, so that `event_level` finds each card and author in the session.
+    _authors = session.scalars(
+        select(Account).where(Account.id.in_({e["_ev"].actor_id for e in out}))
+    ).all()
     for e in out:
         display = e.pop("_display")
+        e["loudness"] = attention.event_level(session, e.pop("_ev"), e["reason"], account)
         item = rows.get(e["event"]["item_id"] or "")
         e["item_title"] = item.title if item else None
         e["list_id"] = item.list_id if item else None

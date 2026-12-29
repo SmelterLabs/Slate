@@ -16,7 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict, Field
 
 from slate.api.auth import DbSession, ReadAuth, WriteAuth
-from slate.api.lists import list_out
+from slate.api.lists import list_out, lists_out
 from slate.api.schemas import PAGE_BODY_MAX, AgentTurnOut, ChildIn, ItemOut, ListOut, TagNames
 from slate.api.uploads import BASE64_MAX_CHARS, file_response, read_body
 from slate.models import DOC_TITLE_MAX, DocFile
@@ -634,7 +634,8 @@ def section_documents(section_id: str, auth: ReadAuth, session: DbSession) -> di
     outside any drawer, and what needs you (open Asks to you; open review threads by others
     on docs you touched)."""
     out = doc_pages.section_documents(session, section_id, auth.actor.account_id)
-    out["drawers"] = [{**d, "list": list_out(session, d["list"])} for d in out["drawers"]]
+    views = lists_out(session, [d["list"] for d in out["drawers"]])
+    out["drawers"] = [{**d, "list": v} for d, v in zip(out["drawers"], views, strict=True)]
     return out
 
 

@@ -6,12 +6,13 @@ replaces the whole set in one change; items on a removed status move to a named 
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
+from slate.db import one_of
 from slate.ids import new_id, slugify
 from slate.models import (
     SYSTEM_HANDLE,
@@ -97,10 +98,18 @@ def list_lists(
     return list(session.scalars(q.order_by(Section.position, List.position, List.name)))
 
 
+def statuses_by_list(session: Session, list_ids: Iterable[str]) -> dict[str, list[Status]]:
+    """Each list's statuses, in order."""
+    found: dict[str, list[Status]] = {list_id: [] for list_id in list_ids}
+    for st in session.scalars(
+        select(Status).where(Status.list_id.in_(one_of(found))).order_by(Status.position)
+    ):
+        found[st.list_id].append(st)
+    return found
+
+
 def statuses_of(session: Session, list_id: str) -> list[Status]:
-    return list(
-        session.scalars(select(Status).where(Status.list_id == list_id).order_by(Status.position))
-    )
+    return statuses_by_list(session, [list_id])[list_id]
 
 
 def resolve_status(session: Session, list_id: str, ref: str) -> Status:
