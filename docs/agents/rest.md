@@ -40,6 +40,7 @@ A failed `POST /batch` op adds `"failed_op": <index>` to the body.
 | Want | Ask |
 |---|---|
 | Only some fields | `GET /items?fields=id,title,status,due_at` (id is always included; an unknown field is a `422` that lists the real ones) |
+| Whether a task has a description, without the text | `GET /items?fields=id,title,has_body` (`true` or `false`; sent only when you name it, on this read only) |
 | A page | `limit=1..1000&offset=N` (order: position, then created) |
 | Only what changed | `GET /items?changed_since=<event id>` (a previous `X-Slate-Cursor` or `next_since`) |
 | Nothing if nothing changed | send the last `ETag` back as `If-None-Match`; an unchanged answer is `304` with no body |

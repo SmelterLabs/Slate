@@ -50,15 +50,17 @@ ITEM_FIELDS = tuple(ItemOut.model_fields)
 ITEM_ADAPTER = TypeAdapter(ItemOut)
 
 
-def parse_fields(fields: str | None) -> set[str] | None:
-    """`fields=id,title,status` -> the set (id always included); None means every field."""
+def parse_fields(fields: str | None, *extra: str) -> set[str] | None:
+    """`fields=id,title,status` -> the set (id always included); None means every field. `extra`
+    are names this read can add to an item's own."""
     if not fields:
         return None
     wanted = {f.strip() for f in fields.split(",") if f.strip()}
-    unknown = wanted - set(ITEM_FIELDS)
+    known = (*ITEM_FIELDS, *extra)
+    unknown = wanted - set(known)
     if unknown:
         raise HTTPException(
-            422, detail=f"unknown field(s) {sorted(unknown)}; fields: {', '.join(ITEM_FIELDS)}"
+            422, detail=f"unknown field(s) {sorted(unknown)}; fields: {', '.join(known)}"
         )
     return wanted | {"id"}
 
@@ -120,7 +122,10 @@ def query_items(
     ] = None,
     fields: Annotated[
         str | None,
-        Query(description="Comma-separated item fields to return (id always); default all"),
+        Query(
+            description="Comma-separated item fields to return (id always); default all. "
+            "`has_body`, only when named here: whether the item has a description"
+        ),
     ] = None,
     limit: Annotated[int | None, Query(ge=1, le=1000)] = None,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -138,12 +143,13 @@ def query_items(
     `stale` = due date moved 3+ times, or open and untouched for 30+ days; `blocked` = waits
     on an open item (true) or on none (false).
 
-    For agents: `fields=id,title,status,due_at` trims each item to what you need;
+    For agents: `fields=id,title,status,due_at` trims each item to what you need, and
+    `has_body` among them says whether it has a description without sending the text;
     `limit`/`offset` page through; `changed_since=<cursor>` returns only items with a change
     after that event id (pair it with `include_archived=true` to also see archivals). Every
     response carries `X-Slate-Cursor` for the next `changed_since`. `ids=a,b,c`
     fetches several known items in one call (the board's refetch)."""
-    wanted = parse_fields(fields)
+    wanted = parse_fields(fields, "has_body")
     # Items come from the item cache (cut to `fields` after): only the matching ids are read.
     token = item_cache.cache.begin(session)
     found = items.query_items(
