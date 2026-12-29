@@ -150,7 +150,9 @@ visible on the board in ~50 ms. Details, the event and drop tables: `docs/board.
 columns and shows five, so Board, List and Table build only what is near. Every group renders its
 head, count and drop target. The columns that fit the window start with 8 cards, and the first group
 of List and Table with 25 rows; a group further on starts with none. An empty `data-rest` element
-holds the place of the cards not built, at an estimated height, so scrollbars are about right. When
+holds the place of the cards not built, so scrollbars are about right: at an estimated height on the
+board, and in List and Table at the average of the first rows built (`RowGroups.rowHeight`), measured
+once each time the board starts over, because a phone's rows are two or three times a desktop's. When
 it comes within half a screen of view its group builds more, doubling each time, up to the group's
 limit (25 cards or 100 rows, more after **Show more**). A card once built stays until the view,
 grouping or scope changes. What follows from that:
@@ -158,8 +160,12 @@ grouping or scope changes. What follows from that:
 - Code must not take the cards in the DOM for the cards of a group. Read `groups`, or ask first:
   `near.build(key, count)` (**Show on board**, a drag in manual order) or `neighbour()` (`j`, `k`,
   the Table's arrow keys).
-- **Show on board** jumps instead of scrolling smoothly to a row more than two screens away: the
-  groups passed on the way would build and move it.
+- Rows built above the reader are not exactly as tall as their place was. A browser with scroll
+  anchoring (`overflow-anchor`) keeps the page still by itself; for one without (Safari 26 and older),
+  and at the very end of the page where Safari's own anchoring fails, `holdStill()` scrolls by what the
+  first row on screen moved, with anchoring off for that moment so nothing is corrected twice.
+- **Show on board** jumps instead of scrolling smoothly to a row more than two screens away, or with
+  rows not built yet on the way: building them would stop the scroll or move the row.
 - A table column is as wide as its widest cell, so `TableView` puts the widest value of each column
   in a row of no height under the heads (`.t-size`). Without it columns move while you scroll.
 - The browser's find-in-page, printing and a screen reader's list of the page see built cards only.
