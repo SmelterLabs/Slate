@@ -15,6 +15,7 @@ import time
 from sqlalchemy import event
 from sqlalchemy.orm import sessionmaker
 
+from measure import ARRIVES
 from slate.db import Base, make_engine
 from slate.models import Source
 from slate.service import accounts
@@ -38,7 +39,7 @@ async def test_slow_subscriber_cannot_stall_apply_change(db, monkeypatch):
             accounts.create_account(
                 db, actor, handle=f"agent{n}", display_name=f"Agent {n}", kind="agent"
             )
-        assert time.monotonic() - start < 5
+        assert time.monotonic() - start < ARRIVES
         await asyncio.sleep(0)
         assert sub.dropped > 0
     assert bus.subscriber_count == 0

@@ -55,4 +55,40 @@ describe('AssigneePicker', () => {
       document.querySelectorAll('.picker-pop').forEach((el) => el.remove());
     }
   });
+
+  it('a second tick before the first is saved keeps the first, and they are saved in order', async () => {
+    const answers: ((ok: boolean) => void)[] = [];
+    const onchange = vi.fn((_handles: string[]) => new Promise<boolean>((done) => answers.push(done)));
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(AssigneePicker, { target, props: { assignees: [], onchange } });
+    const box = (handle: string) =>
+      [...document.querySelectorAll('.assignee-picker-pop label')]
+        .find((l) => l.textContent?.includes(`@${handle}`))!
+        .querySelector<HTMLInputElement>('input')!;
+
+    try {
+      target.querySelector<HTMLButtonElement>('.assignee-picker button')!.click();
+      flushSync();
+      box('my-agent').click();
+      flushSync();
+      box('alex').click();
+      flushSync();
+      expect(onchange.mock.calls).toEqual([[['my-agent']]]);
+      answers[0](true);
+      await vi.waitFor(() => expect(onchange).toHaveBeenCalledTimes(2));
+      expect(onchange).toHaveBeenLastCalledWith(['my-agent', 'alex']);
+
+      // Refused: nobody is assigned after all, so the next tick starts from what is saved.
+      answers[1](false);
+      await vi.waitFor(() => expect(box('alex').checked).toBe(false));
+      box('alex').click();
+      flushSync();
+      expect(onchange).toHaveBeenLastCalledWith(['alex']);
+    } finally {
+      unmount(app);
+      target.remove();
+      document.querySelectorAll('.picker-pop').forEach((el) => el.remove());
+    }
+  });
 });

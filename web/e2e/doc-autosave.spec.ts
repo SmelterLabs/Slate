@@ -1,8 +1,8 @@
 // Autosave in a page: a typing pause costs one request, and the saved text is the typed text
 // when someone else is editing too, when a save is slow, fails or loses its answer, and when the
 // page is closed while one is on its way.
-import { expect, test, type Page } from '@playwright/test';
-import { api, countRequests, seed, signIn, streamLive } from './support';
+import { expect, test, type Page, type Request } from '@playwright/test';
+import { api, seed, signIn, streamLive } from './support';
 
 interface Doc { id: string; title: string; body_md: string; revision: number }
 
@@ -28,48 +28,93 @@ async function toEnd(page: Page) {
   await page.keyboard.press('Control+End');
 }
 
-/** The API calls this page makes from now on, without the stream. */
-function calls(page: Page): string[] {
-  const seen: string[] = [];
-  page.on('request', (r) => {
-    const { pathname } = new URL(r.url());
-    if (pathname.startsWith('/api/v1/') && !pathname.endsWith('/events/stream')) seen.push(`${r.method()} ${pathname.slice(7)}`);
-  });
-  return seen;
+/** Type `words` as one run, with no pause in it long enough to save: the page's clock stands still
+ *  meanwhile, however slow the machine. */
+async function type(page: Page, words: string) {
+  await stopClock(page);
+  await page.keyboard.type(words);
+  await page.clock.resume();
 }
 
-test.beforeEach(async ({ page }) => signIn(page));
+/** Stop the page's clock a moment from now. Its timers run again with `runFor` or `resume`. */
+async function stopClock(page: Page) {
+  await expect(async () => {
+    const now = await page.evaluate(() => Date.now());
+    await page.clock.pauseAt(now + 1000); // refused when that is past already
+  }).toPass();
+}
+
+/** The API calls this page makes from now on, without the stream, and a wait for it to go quiet:
+ *  with its clock stopped, its timers are run until they and the answers bring no new call. */
+function calls(page: Page) {
+  const seen: string[] = [];
+  const open = new Set<Request>();
+  page.on('request', (r) => {
+    const { pathname } = new URL(r.url());
+    if (!pathname.startsWith('/api/v1/') || pathname.endsWith('/events/stream')) return;
+    seen.push(`${r.method()} ${pathname.slice(7)}`);
+    open.add(r);
+  });
+  page.on('requestfinished', (r) => void open.delete(r));
+  page.on('requestfailed', (r) => void open.delete(r));
+  const quiet = async () => {
+    let before;
+    do {
+      before = seen.length;
+      await page.clock.runFor(2000); // longer than every timer a live event starts
+      await expect.poll(() => open.size).toBe(0);
+    } while (seen.length > before);
+  };
+  return { seen, quiet };
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.clock.install();
+  await signIn(page);
+});
 
 test('a typing pause sends one request, and the page around the text still follows', async ({ page }) => {
   const doc = await newPage();
   await api('POST', `/docs/${doc.id}/comments`, { body_md: 'Before the edit' });
+  const { seen, quiet } = calls(page);
   await open(page, doc.id);
   await page.getByRole('button', { name: 'Discussion', exact: true }).click();
   const panel = page.getByRole('complementary', { name: 'Discussion' });
   await expect(panel.getByText('Before the edit')).toBeVisible();
   await expect(panel.locator('.dd-rev.stale')).toHaveCount(0);
   await toEnd(page);
-  await page.waitForTimeout(1000); // what opening the page asks for has been asked
-  const seen = calls(page);
+  await stopClock(page);
+  await quiet(); // what opening the page asks for has been asked
+  seen.length = 0;
+  // Each save's own live event has come once it shows in the discussion's history. The page's
+  // timers apply it, so they run while this waits.
+  const history = async (line: string) => {
+    await expect(async () => {
+      await page.clock.runFor(500);
+      await expect(panel).toContainText(line, { timeout: 250 });
+    }).toPass();
+    await quiet();
+  };
   let text = 'First line';
-  for (const more of [' and more', ', then the rest']) {
+  for (const [more, line] of [[' and more', 'Alex edited the text'], [', then the rest', '2 changes']]) {
     const saved = page.waitForResponse(isSave(doc.id));
     await page.keyboard.type(more);
     text += more;
+    await page.clock.runFor(1000);
     await saved;
-    await page.waitForTimeout(1000); // longer than every timer a live event starts
+    await history(line);
   }
   expect(seen).toEqual([`PATCH /docs/${doc.id}`, `PATCH /docs/${doc.id}`]);
   expect(await storedText(doc.id)()).toBe(text);
-  await expect(panel.getByText('Alex edited the text').first()).toBeVisible();
   await expect(panel.locator('.dd-rev.stale')).toHaveCount(1);
 
   const title = page.getByLabel('Page title');
   const renamed = `Renamed ${Date.now()}`;
   const saved = page.waitForResponse(isSave(doc.id));
   await title.fill(renamed);
+  await page.clock.runFor(1000);
   await saved;
-  await page.waitForTimeout(1000);
+  await history('Alex renamed this');
   expect(seen).toHaveLength(3);
   await expect(page.locator(`a[href="#/docs/${doc.id}"]`).first()).toContainText(renamed);
 });
@@ -92,7 +137,7 @@ test('typing through slow saves loses and reorders nothing', async ({ page }) =>
     text += word;
     await page.waitForTimeout(n % 2 ? 950 : 200); // some pauses save, some do not
   }
-  await expect.poll(storedText(doc.id), { timeout: 15_000 }).toBe(text);
+  await expect.poll(storedText(doc.id)).toBe(text);
   await expect(editor(page)).toHaveText(text);
   await expect(page.locator('.doc-conflict')).toHaveCount(0);
 });
@@ -115,7 +160,7 @@ test('two people on one page: the other text arrives, and a crossing asks', asyn
   await open(page, doc.id);
   await toEnd(page);
   let saved = page.waitForResponse(isSave(doc.id));
-  await page.keyboard.type(' mine');
+  await type(page, ' mine');
   await saved;
   // Right behind the save, someone else adds a line: it shows here without a reload.
   await api('PATCH', `/docs/${doc.id}`, { append_md: 'Their line', base_revision: 2 }, seed().agent);
@@ -124,13 +169,17 @@ test('two people on one page: the other text arrives, and a crossing asks', asyn
 
   // They save while this page holds unsaved words: neither text is lost, and the person picks.
   await page.keyboard.press('Control+End');
+  await stopClock(page); // their save comes before this page's own
   await page.keyboard.type(' unsaved');
   await api('PATCH', `/docs/${doc.id}`, { append_md: 'Another line', base_revision: 3 }, seed().agent);
+  await page.clock.resume();
   const conflict = page.locator('.doc-conflict');
   await expect(conflict).toContainText('Agent changed this page');
   await expect(editor(page)).toContainText('unsaved');
   await page.keyboard.type(' words');
-  await page.waitForTimeout(1200);
+  await stopClock(page);
+  await page.clock.runFor(1200);
+  await page.clock.resume();
   expect((await storedText(doc.id)()).trim()).toBe('First line mine\n\nTheir line\n\nAnother line');
   const mine = await editor(page).innerText();
   saved = page.waitForResponse(isSave(doc.id));
@@ -146,6 +195,7 @@ test('two people on one page: the other text arrives, and a crossing asks', asyn
 test('two tabs of one person: a save in one shows in the other', async ({ page, context }) => {
   const doc = await newPage();
   const other = await context.newPage();
+  await other.clock.install();
   await signIn(other);
   await open(page, doc.id);
   await open(other, doc.id);
@@ -153,7 +203,7 @@ test('two tabs of one person: a save in one shows in the other', async ({ page, 
   for (const [tab, watching, more] of [[page, other, ' one'], [other, page, ' two'], [page, other, ' three']] as const) {
     await tab.bringToFront();
     await toEnd(tab);
-    await tab.keyboard.type(more);
+    await type(tab, more);
     text += more;
     await expect(editor(watching)).toHaveText(text);
   }
@@ -168,7 +218,7 @@ test('a save that fails keeps the text and sends it on retry', async ({ page }) 
   await toEnd(page);
   await page.route(`**/api/v1/docs/${doc.id}`, (route) =>
     route.request().method() === 'PATCH' ? route.fulfill({ status: 503, json: { detail: 'Busy' } }) : route.continue());
-  await page.keyboard.type(' kept');
+  await type(page, ' kept');
   const failed = page.locator('.doc-conflict');
   await expect(failed).toContainText('Your draft is still here');
   await page.unroute(`**/api/v1/docs/${doc.id}`);
@@ -192,7 +242,7 @@ test('a connection lost before the answer leaves both texts, and the person pick
     await new Promise((r) => setTimeout(r, 500));
     await route.abort('connectionreset'); // and nobody here heard
   });
-  await page.keyboard.type(' sent');
+  await type(page, ' sent');
   await expect.poll(storedText(doc.id)).toBe('First line sent');
   await page.keyboard.type(' and typed on');
   await expect(editor(page)).toHaveText('First line sent and typed on');
@@ -240,11 +290,12 @@ test('leaving a page while it saves loses nothing', async ({ page, context }) =>
       else await route.abort('connectionreset');
       closing();
     });
-    await tab.keyboard.type(more);
+    await type(tab, more);
     text += more;
     await under;
     await tab.close();
     tab = await context.newPage();
+    await tab.clock.install();
     await signIn(tab);
     await open(tab, doc.id);
     await expect(editor(tab)).toHaveText(text);
@@ -257,17 +308,26 @@ test('leaving a page while it saves loses nothing', async ({ page, context }) =>
 test('a page open in a drawer saves without reading the drawer, which catches up on the way back', async ({ page }) => {
   const drawer = await api<{ id: string }>('POST', '/lists', { section_id: seed().sectionId, name: `Autosave ${Date.now()}`, kind: 'drawer' });
   const doc = await newPage('Drawer page', { list_id: drawer.id });
+  const { seen, quiet } = calls(page);
   await page.goto(`/#/list/${drawer.id}?doc=${doc.id}`);
   await expect(editor(page)).toBeVisible();
   await streamLive(page);
-  await page.waitForTimeout(1000);
-  const reads = countRequests(page, 'GET', `/lists/${drawer.id}/drawer`);
+  await stopClock(page);
+  await quiet();
+  seen.length = 0;
   const renamed = `Renamed in drawer ${Date.now()}`;
   const saved = page.waitForResponse(isSave(doc.id));
   await page.getByLabel('Page title').fill(renamed);
+  await page.clock.runFor(1000);
   await saved;
-  await page.waitForTimeout(1000);
-  expect(reads()).toBe(0);
+  // A change made after the save has come through the stream, so the save's own event has too.
+  await api('POST', `/docs/${doc.id}/comments`, { body_md: 'After the rename' }, seed().agent);
+  await expect(async () => {
+    await quiet();
+    expect(seen).toContain(`GET /docs/${doc.id}/activity`);
+  }).toPass();
+  expect(seen).not.toContain(`GET /lists/${drawer.id}/drawer`);
+  await page.clock.resume();
   await page.getByRole('button', { name: 'All files' }).click();
   await expect(page.getByTestId('drawer-table')).toContainText(renamed);
 });

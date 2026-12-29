@@ -9,6 +9,7 @@ import time
 
 from conftest import API
 from conftest import item_events as _events
+from measure import ARRIVES, HELD
 from test_clients import _assign, _runner
 
 # Reads the control file: marks each message seen, and ends with its own result on Stop.
@@ -98,7 +99,7 @@ def test_a_message_then_stop_reach_the_command_and_show_on_the_card(
 
     assert client.post(f"{API}/items/{item['id']}/stop", headers=alex).status_code == 202
     _control(runner, item["id"], "item.stop_requested")
-    thread.join(20)
+    thread.join(ARRIVES)
     assert done[0] == 1
     saved = runner._records[item["id"]]["result"]
     assert saved["outcome"] == "answered"
@@ -176,7 +177,7 @@ def test_delayed_watch_control_409_heartbeat_does_not_kill_followup_run(
     def intercept_call(method, path, body=None):
         if path == f"/work/{item['id']}/heartbeat" and (body or {}).get("run_id") == run_id_1:
             stale_entered.set()
-            assert release_stale.wait(10)
+            assert release_stale.wait(HELD)
             try:
                 # Hit the real server without cancel so _holding() returns a real 409 Conflict.
                 with runner._call_options(cancel=None):
@@ -194,13 +195,13 @@ def test_delayed_watch_control_409_heartbeat_does_not_kill_followup_run(
     worker1, _, errors1 = _thread(lambda: outcomes1.append(runner.run(task1)))
     worker2 = None
     try:
-        assert child1.waiting.wait(5)
+        assert child1.waiting.wait(ARRIVES)
         _control(runner, item["id"], "comment.assigned")
-        assert stale_entered.wait(5), "watch_control heartbeat did not start"
+        assert stale_entered.wait(ARRIVES), "watch_control heartbeat did not start"
 
         # Finish run 1 while its watch_control heartbeat is still stalled in flight.
         child1.finish(0)
-        worker1.join(5)
+        worker1.join(ARRIVES)
         assert not worker1.is_alive() and not errors1
         assert outcomes1 == ["answered"]
 
@@ -218,7 +219,7 @@ def test_delayed_watch_control_409_heartbeat_does_not_kill_followup_run(
 
         outcomes2: list[str] = []
         worker2, _, errors2 = _thread(lambda: outcomes2.append(runner.run(task2)))
-        assert child2.waiting.wait(5)
+        assert child2.waiting.wait(ARRIVES)
 
         # A stale control payload carrying run_id_1 must not write into run 2's control file.
         runner._tell(
@@ -235,7 +236,7 @@ def test_delayed_watch_control_409_heartbeat_does_not_kill_followup_run(
 
         # Now release run 1's stalled watch_control heartbeat -> server returns 409 Conflict.
         release_stale.set()
-        assert stale_done.wait(5)
+        assert stale_done.wait(ARRIVES)
         assert stale_status == [409]
 
         # Wait briefly for heartbeat()'s except block to finish _lost_execution() check.
@@ -252,7 +253,7 @@ def test_delayed_watch_control_409_heartbeat_does_not_kill_followup_run(
 
         # Run 2 finishes normally and delivers its result.
         child2.finish(0)
-        worker2.join(5)
+        worker2.join(ARRIVES)
         assert not worker2.is_alive() and not errors2
         assert outcomes2 == ["done"]
         assert runner._records[item["id"]]["run_id"] == run_id_2
@@ -261,9 +262,9 @@ def test_delayed_watch_control_409_heartbeat_does_not_kill_followup_run(
         release_stale.set()
         child1.finish(0)
         child2.finish(0)
-        worker1.join(5)
+        worker1.join(ARRIVES)
         if worker2 is not None:
-            worker2.join(5)
+            worker2.join(ARRIVES)
 
 
 def test_watch_control_wakes_immediately_and_exits_before_run_returns(
@@ -275,7 +276,7 @@ def test_watch_control_wakes_immediately_and_exits_before_run_returns(
 
     from test_runner_lifecycle import Child
 
-    monkeypatch.setattr("slate_runner.CONTROL_POLL", 10.0)
+    monkeypatch.setattr("slate_runner.CONTROL_POLL", HELD)
     _, h = make_account("agent")
     item = _assign(client, alex, todo, title="Quick exit", who=("agent", "alex"))
     runner = _runner(client, h, tmp_path)
@@ -304,7 +305,7 @@ def test_watch_control_wakes_immediately_and_exits_before_run_returns(
 
     assert len(watchers) == 1
     assert not watchers[0].is_alive(), "watch_control thread must exit before run() returns"
-    assert elapsed < 3.0, (
+    assert elapsed < ARRIVES, (
         f"watch_control waited for CONTROL_POLL instead of waking ({elapsed:.2f}s)"
     )
 

@@ -3,6 +3,7 @@
 // fires its own long-press menu and synthesizes clicks exactly as it would under a finger.
 import { expect, type Page } from '@playwright/test';
 import { workspaceDay } from '../src/lib/quickadd';
+import { HOLD_MS } from '../src/lib/touchdrag';
 import { addDays } from '../src/lib/when';
 import { today } from './seed';
 import { api, calendarTest as test, countRequests, screenshots, seed, shotsDir, signedIn } from './support';
@@ -55,13 +56,15 @@ const frame = (page: Page) => page.evaluate(() => new Promise((r) => requestAnim
 
 /** A finger: down, held until the card lifts (`lift`; otherwise it slides at once), then
  * through `path` (each point in eight moves, one per frame), and up. Each move resolves once the
- * page has handled it, so the drag has already seen where the finger is. */
+ * page has handled it, so the drag has already seen where the finger is. A slide that a slow machine
+ * starts so late that the finger has rested for a hold is taken back and made again. */
 type Step = Pt | (() => Promise<Pt>) | { until: () => Promise<boolean> } | { run: () => Promise<void> };
 
 async function finger(page: Page, from: Pt, path: Step[], lift = true) {
   const cdp = await page.context().newCDPSession(page);
-  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', p?: Pt) =>
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel', p?: Pt) =>
     cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p ? [{ x: p.x, y: p.y }] : [] });
+  const down = Date.now();
   await touch('touchStart', from);
   if (lift) await expect(page.locator('.touch-lifted')).toHaveCount(1); // the long press took
   let at = from;
@@ -72,13 +75,19 @@ async function finger(page: Page, from: Pt, path: Step[], lift = true) {
     }
     if ('until' in step) {
       // Rest in place until it holds (auto-scroll at an edge keeps going while the finger is still).
-      await expect.poll(step.until, { timeout: 5000 }).toBe(true);
+      await expect.poll(step.until).toBe(true);
       continue;
     }
     const to = typeof step === 'function' ? await step() : step;
     for (let i = 1; i <= 8; i++) {
       await touch('touchMove', { x: at.x + ((to.x - at.x) * i) / 8, y: at.y + ((to.y - at.y) * i) / 8 });
       await frame(page);
+    }
+    if (!lift && Date.now() - down > HOLD_MS && (await page.locator('.touch-lifted').count())) {
+      await touch('touchCancel');
+      await cdp.detach();
+      await expect(page.locator('.touch-lifted')).toHaveCount(0);
+      return finger(page, from, path, lift);
     }
     at = to;
   }
@@ -166,11 +175,14 @@ test.describe('iPhone', () => {
     // Back to the start, and tap once the board is at rest there. Chromium still swallows a tap
     // that comes soon after a fling (it reads it as the touch that stops the fling), and nothing
     // in the page says when that window closes: tap until the task opens.
-    await kanban.evaluate((el) => (el.scrollLeft = 0));
-    await expect.poll(scrolled).toBe(0);
-    await expect.poll(resting).toBe(true);
+    // A fling still running moves the board on after it is put back, so put it back until it stays.
     await expect(async () => {
-      if (!(await page.locator('.tw').count())) await page.locator('.card', { hasText: 'Swipe past me' }).tap();
+      await kanban.evaluate((el) => (el.scrollLeft = 0));
+      expect(await resting()).toBe(true);
+      expect(await scrolled()).toBe(0);
+    }).toPass();
+    await expect(async () => {
+      if (!(await page.locator('.tw').count())) await page.locator('.card', { hasText: 'Swipe past me' }).tap({ timeout: 1000 });
       await expect(page.locator('.tw')).toBeVisible({ timeout: 300 });
     }).toPass({ intervals: [100, 200, 400] });
   });

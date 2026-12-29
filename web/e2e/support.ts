@@ -98,15 +98,39 @@ export async function streamLive(page: Page): Promise<void> {
 
 /**
  * Scroll through the board, list or table until it has built `target`, a card or row that may be
- * far down a column other specs have filled: only the cards near the screen are built.
+ * far down a column other specs have filled: only the cards near the screen are built, and a long
+ * column holds the rest behind "Show more".
  */
 export async function scrollToCard(page: Page, target: Locator): Promise<void> {
   const unbuilt = page.locator('main [data-rest]').first();
+  const more = page.getByRole('button', { name: /^Show \d+ more of/ }).first();
   await expect(async () => {
-    if (!(await target.count())) await unbuilt.evaluate((el) => el.scrollIntoView(), undefined, { timeout: 250 });
+    if (!(await target.count())) {
+      if (await unbuilt.count()) await unbuilt.evaluate((el) => el.scrollIntoView(), undefined, { timeout: 250 });
+      else if (await more.count()) await more.click({ timeout: 1000 });
+    }
     await expect(target).toBeAttached({ timeout: 250 });
-  }).toPass({ timeout: 10_000 });
+  }).toPass();
   await target.scrollIntoViewIfNeeded();
+}
+
+/**
+ * Watch `within` from now on, and return a wait for it to show `text`, or for `selector` to match in
+ * it. For what goes away by itself ("Saved", "Copied", a highlight): the page notes it as it
+ * appears, so it counts however late the test looks.
+ */
+export async function watchFor(within: Locator, look: { text: string } | { selector: string }): Promise<() => Promise<void>> {
+  const watch = await within.evaluateHandle((el, look) => {
+    const shown = new Promise<void>((done) => {
+      const check = () => {
+        if ('text' in look ? el.textContent?.includes(look.text) : el.querySelector(look.selector)) done();
+      };
+      new MutationObserver(check).observe(el, { subtree: true, childList: true, characterData: true, attributeFilter: ['class'] });
+      check();
+    });
+    return { shown };
+  }, look);
+  return () => watch.evaluate((w) => w.shown);
 }
 
 /**

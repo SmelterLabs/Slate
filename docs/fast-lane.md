@@ -99,7 +99,8 @@ Measured numbers and the story are in `docs/PERFORMANCE.md`. What a fresh agent 
 - **Check-in queue** ranks and limits in SQL from the agent's assignments and
   `waiting_on_account_id` (indexed). Keep it that way; a Python sort over every assigned item was
   the 1.8 s check-in.
-- **Regression check:** CI's `bench` job runs `scripts/load_test.py --ci` against
-  `bench/budgets.json` and fails when a budget is broken. `--browser` (after `npm run build`) also
-  runs `web/scripts/board-perf.mjs`. `web/src/lib/views.perf.test.ts` budgets the board's view
+- **Regression check:** CI's `bench` job runs `scripts/load_test.py --ci`, which
+  compares the change with the baseline commit in `bench/budgets.json`, both measured on the same
+  machine (`docs/PERFORMANCE.md`). `--browser` (after `npm run build`) also
+  runs `web/scripts/board-perf.mjs`. `web/src/lib/views.perf.test.ts` checks the board's view
   engine at 20,000 items.

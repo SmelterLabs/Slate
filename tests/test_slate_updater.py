@@ -12,6 +12,8 @@ from pathlib import Path
 
 import pytest
 
+from measure import ARRIVES
+
 
 def _load_updater():
     root = Path(__file__).resolve().parents[1]
@@ -56,7 +58,7 @@ def test_updater_http_auth_and_status(tmp_path: Path, monkeypatch: pytest.Monkey
     try:
         # Missing auth -> 401
         with pytest.raises(urllib.error.HTTPError) as exc_info:
-            urllib.request.urlopen(f"http://127.0.0.1:{port}/status", timeout=5)
+            urllib.request.urlopen(f"http://127.0.0.1:{port}/status", timeout=ARRIVES)
         assert exc_info.value.code == 401
 
         # Valid auth -> 200 idle
@@ -64,7 +66,7 @@ def test_updater_http_auth_and_status(tmp_path: Path, monkeypatch: pytest.Monkey
             f"http://127.0.0.1:{port}/status",
             headers={"Authorization": "Bearer test-secret-token"},
         )
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with urllib.request.urlopen(req, timeout=ARRIVES) as resp:
             assert resp.status == 200
             data = json.loads(resp.read().decode("utf-8"))
             assert data["state"] == "idle"
@@ -80,7 +82,7 @@ def test_updater_http_auth_and_status(tmp_path: Path, monkeypatch: pytest.Monkey
             method="POST",
         )
         with pytest.raises(urllib.error.HTTPError) as bad_exc:
-            urllib.request.urlopen(bad, timeout=5)
+            urllib.request.urlopen(bad, timeout=ARRIVES)
         assert bad_exc.value.code == 422
     finally:
         server.shutdown()

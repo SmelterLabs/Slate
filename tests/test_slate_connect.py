@@ -12,6 +12,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from measure import ARRIVES, HELD
+
 MODULE = Path(__file__).resolve().parents[1] / "clients/python/slate_connect.py"
 
 
@@ -298,7 +300,7 @@ def test_signal_does_not_wait_for_own_active_run(connect, tmp_path, monkeypatch)
 
         def forever(self):
             signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
-            assert stopped.wait(2)
+            assert stopped.wait(ARRIVES)
 
         def stop(self):
             assert threading.get_ident() != main_thread
@@ -322,7 +324,7 @@ def test_heartbeat_failure_stops_resident_without_secret_logs(connect, tmp_path,
             pass
 
         def forever(self):
-            assert stopped.wait(2)
+            assert stopped.wait(ARRIVES)
 
         def stop(self):
             stopped.set()
@@ -410,7 +412,7 @@ def test_heartbeat_retries_transient_errors_and_recovers(
             pass
 
         def forever(self):
-            assert recovered.wait(2)
+            assert recovered.wait(ARRIVES)
             assert not stopped.is_set()
 
         def stop(self):
@@ -470,7 +472,7 @@ def test_heartbeat_backoff_doubles_caps_and_resets(connect, tmp_path, monkeypatc
             pass
 
         def forever(self):
-            assert done.wait(2)
+            assert done.wait(ARRIVES)
 
         def stop(self):
             pass
@@ -512,7 +514,7 @@ def test_heartbeat_non_transient_stops_immediately_after_transient_errors(
             pass
 
         def forever(self):
-            assert stopped.wait(2)
+            assert stopped.wait(ARRIVES)
 
         def stop(self):
             stopped.set()
@@ -572,6 +574,7 @@ def test_monitor_exits_promptly_during_backoff(connect, tmp_path, monkeypatch, m
                 if self._waits == 1:
                     return self._event.is_set()
                 in_backoff.set()
+                timeout = HELD  # only `set` ends it in time
             return self._event.wait(timeout)
 
     class DummyRunner:
@@ -579,13 +582,13 @@ def test_monitor_exits_promptly_during_backoff(connect, tmp_path, monkeypatch, m
             pass
 
         def once(self, item=None):
-            assert in_backoff.wait(2)
+            assert in_backoff.wait(ARRIVES)
             return 0
 
         def forever(self):
-            assert in_backoff.wait(2)
+            assert in_backoff.wait(ARRIVES)
             signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
-            assert stopped.wait(2)
+            assert stopped.wait(ARRIVES)
 
         def stop(self):
             stopped.set()
@@ -610,7 +613,7 @@ def test_monitor_exits_promptly_during_backoff(connect, tmp_path, monkeypatch, m
             == 0
         )
         elapsed = time.monotonic() - started
-    assert elapsed < 3.0
+    assert elapsed < ARRIVES
     assert len(beats) == 2
 
 

@@ -162,7 +162,6 @@ def test_claude_code_adapter_full_conformance(tmp_path: Path):
         noisy_tx = harness.run_turn(
             sample_task_payload(),
             env={**env, "FAKE_NOISY_BYTES": str(1_500_000)},
-            timeout=20.0,
         )
         assert noisy_tx.returncode == 0
         assert noisy_tx.result is not None
@@ -173,7 +172,6 @@ def test_claude_code_adapter_full_conformance(tmp_path: Path):
         noisy_tx = harness.run_turn(
             sample_task_payload(),
             env={**env, "FAKE_NOISY_BYTES": str(1_500_000)},
-            timeout=20.0,
         )
         assert noisy_tx.returncode == 0
         assert noisy_tx.result is not None
@@ -252,7 +250,6 @@ def test_codex_adapter_full_conformance(tmp_path: Path):
         noisy_tx = harness.run_turn(
             sample_task_payload(),
             env={**env, "FAKE_NOISY_BYTES": str(1_500_000)},
-            timeout=20.0,
         )
         assert noisy_tx.returncode == 0
         assert noisy_tx.result is not None

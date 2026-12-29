@@ -1,3 +1,11 @@
+from sqlalchemy import insert, select
+
+from conftest import raw_write
+from measure import steps
+from slate.ids import new_id
+from slate.models import Account, Event, Source, utcnow
+
+
 def test_healthz_reports_ok(client):
     r = client.get("/healthz")
     assert r.status_code == 200
@@ -8,7 +16,6 @@ def test_healthz_reports_ok(client):
 
 
 def test_healthz_reports_deploy_fields(client):
-
     body = client.get("/healthz").json()
     # Scheduler is disabled in tests, so there is no tick age to report.
     assert body["scheduler_last_tick_age_s"] is None
@@ -32,13 +39,18 @@ def test_healthz_tick_age_when_scheduler_enabled(client, monkeypatch):
     assert 41 <= age < 60
 
 
-def test_healthz_is_unauthenticated_and_fast(client):
-    import time
-
-    start = time.perf_counter()
-    r = client.get("/healthz")
+def test_healthz_is_unauthenticated_and_reads_no_table(client, alex, db):
+    """Every deploy, container check and open board asks it, whatever the workspace holds."""
+    old = {
+        "actor_id": db.scalar(select(Account.id)),
+        "source": Source.api,
+        "type": "item.updated",
+        "at": utcnow(),
+    }
+    raw_write(insert(Event).values([{**old, "id": new_id()} for _ in range(1000)]))
+    r, cost = steps(db, lambda: client.get("/healthz"))
     assert r.status_code == 200
-    assert time.perf_counter() - start < 0.5
+    assert cost < 100  # SQLite steps
 
 
 def test_healthz_names_the_board_bundle(client, monkeypatch, tmp_path):

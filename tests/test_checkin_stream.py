@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from measure import ARRIVES
 from slate.service import due, work
 from slate.service.bus import bus
 from test_agent_stream import _agent, _item, _setup
@@ -30,7 +31,7 @@ class Reader:
             await self.queue.put(msg)
 
     async def drain(
-        self, quiet: float = 0.5, expect: int = 0, patience: float = 10.0, until=None
+        self, quiet: float = 0.5, expect: int = 0, patience: float = ARRIVES, until=None
     ) -> list:
         """Every event message until the stream is quiet for `quiet` seconds.
 
@@ -58,6 +59,19 @@ class Reader:
                 return got
 
 
+def _ready(runner) -> asyncio.Event:
+    """Set once the runner's stream is open: what happens from then on reaches it."""
+    loop, ready, on_message = asyncio.get_running_loop(), asyncio.Event(), runner.on_message
+
+    def observe(message) -> None:
+        on_message(message)
+        if message["event"] == "ready":
+            loop.call_soon_threadsafe(ready.set)
+
+    runner.on_message = observe
+    return ready
+
+
 async def _reader(client, stack, tok: str) -> Reader:
     stream = await _open(client, stack, f"{API}/checkin/stream", headers=_bearer(tok))
     await stream.ready()
@@ -83,7 +97,7 @@ async def test_due_and_run_requested_are_work_hints(live):  # noqa: F811
         late = await _item(
             client, live.admin_token, todo["id"], "Late", assignees=["agent"], due_at=past
         )
-        assert [i for i, _ in _hints(await stream.drain(expect=1))] == [late["id"]]
+        assert [i for i, _ in _hints(await stream.drain(until=_hints))] == [late["id"]]
 
         # The scheduler reaches its due time: the run stage and item.due both hint.
         with live.Session() as s:
@@ -126,7 +140,7 @@ async def test_due_soon_is_news_and_run_now_hints_the_pressed_task(live):  # noq
 
         r = await client.post(f"{API}/items/{later['id']}/run", headers=_bearer(live.admin_token))
         assert r.status_code == 202, r.text
-        assert _hints(await stream.drain(expect=1)) == [(later["id"], "item.run_requested")]
+        assert _hints(await stream.drain(until=_hints)) == [(later["id"], "item.run_requested")]
 
 
 async def test_another_agents_run_wakes_nobody_else(live):  # noqa: F811
@@ -187,7 +201,7 @@ async def test_runner_on_the_live_stream_runs_the_pressed_task(live, tmp_path): 
                 f"{API}/items/{item['id']}/run", headers=_bearer(live.admin_token)
             )
             assert r.status_code == 202
-            for _ in range(100):
+            for _ in range(10 * ARRIVES):
                 view = (
                     await client.get(f"{API}/items/{item['id']}", headers=_bearer(live.admin_token))
                 ).json()
@@ -204,7 +218,7 @@ async def test_runner_on_the_live_stream_runs_the_pressed_task(live, tmp_path): 
                 json={"body_md": "bye"},
                 headers=_bearer(live.admin_token),
             )
-            await asyncio.to_thread(thread.join, 5)
+            await asyncio.to_thread(thread.join, ARRIVES)
             assert not thread.is_alive()
 
 
@@ -270,16 +284,7 @@ async def test_four_due_tasks_drain_automatically_after_a_busy_agent(
             state_path=tmp_path / "state.json",
             log=lambda msg: None,
         )
-        loop = asyncio.get_running_loop()
-        ready = asyncio.Event()
-        on_message = runner.on_message
-
-        def observe_message(message):
-            on_message(message)
-            if message["event"] == "ready":
-                loop.call_soon_threadsafe(ready.set)
-
-        monkeypatch.setattr(runner, "on_message", observe_message)
+        ready = _ready(runner)
         thread = threading.Thread(target=runner.forever, daemon=True)
         thread.start()
         try:
@@ -335,7 +340,12 @@ async def test_an_ask_wakes_the_asked_agent(live):  # noqa: F811
         stream = await _reader(client, stack, tok)
 
         item = await _item(client, live.admin_token, todo["id"], "Not Agent's task")
-        assert await stream.drain() == []
+        # A task of its own, filed next, arrives first: the stream is past the other one. An event
+        # is judged by how the task stands when it is read, so an ask sent before that would hint
+        # twice.
+        mine = await _item(client, live.admin_token, todo["id"], "Mine", assignees=["agent"])
+        msgs = await stream.drain(expect=2)
+        assert {m.data["item_id"] for m in msgs} == {mine["id"]}
         r = await client.post(
             f"{API}/items/{item['id']}/comments",
             json={"body_md": "Can you check this?", "assignee": "agent"},
@@ -399,7 +409,7 @@ async def test_one_runner_process_serves_every_agent_in_its_config(live, tmp_pat
                 )
                 assert r.status_code == 202
             for who, item in items.items():
-                for _ in range(100):
+                for _ in range(10 * ARRIVES):
                     view = (
                         await client.get(
                             f"{API}/items/{item['id']}", headers=_bearer(live.admin_token)
@@ -501,10 +511,11 @@ async def test_closed_event_reaches_stream_and_runner_on_close_hook(live, tmp_pa
         )
         # Keep runner focused on stream events without taking work.
         runner.dispatch = lambda _key: None
+        ready = _ready(runner)
         thread = threading.Thread(target=runner.forever, daemon=True)
         thread.start()
         try:
-            await asyncio.sleep(0.5)
+            await asyncio.wait_for(ready.wait(), 30)
             # Person closes item1 -> emits closed.
             r1 = await client.patch(
                 f"{API}/items/{item1['id']}",
@@ -527,7 +538,7 @@ async def test_closed_event_reaches_stream_and_runner_on_close_hook(live, tmp_pa
             assert r3.status_code == 200
 
             records = []
-            for _ in range(100):
+            for _ in range(10 * ARRIVES):
                 if marker.exists():
                     lines = [ln for ln in marker.read_text(encoding="utf-8").splitlines() if ln]
                     records = [json.loads(ln) for ln in lines]
@@ -541,4 +552,4 @@ async def test_closed_event_reaches_stream_and_runner_on_close_hook(live, tmp_pa
             assert by_item[item2["id"]]["thread"]["ref"] == "sess-2"
         finally:
             runner.stopping.set()
-            await asyncio.to_thread(thread.join, 10)
+            await asyncio.to_thread(thread.join, ARRIVES)
