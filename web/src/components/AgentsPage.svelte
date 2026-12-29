@@ -7,12 +7,11 @@
   // and tokens (agents/AgentManage).
   import { onDestroy, onMount } from 'svelte';
   import { agents, isOnline, STATE_LABEL } from '../lib/agents.svelte';
-  import { get } from '../lib/api';
-  import { changesWorkLists } from '../lib/board/events';
   import { shownProgress } from '../lib/conversation';
   import { ago, fullStamp } from '../lib/format';
   import { verb } from '../lib/history';
-  import { leaseLine, movesPlan, planWhen, REASON_LABEL, type AgentPlan, type PlanOut } from '../lib/plan';
+  import { NextUp } from '../lib/nextup.svelte';
+  import { leaseLine, planWhen, REASON_LABEL } from '../lib/plan';
   import { board } from '../lib/store.svelte';
   import { waitingOn } from '../lib/words';
   import type { AgentEntry, SlateEvent } from '../lib/types';
@@ -34,38 +33,18 @@
   const canAddAgent = $derived(admin || canConnectPersonalAgent(board.me));
   const privatePresence = $derived(!!board.me?.access && !board.me.access.all);
 
+  // "Next up": what each agent is about to run.
+  const nextUp = new NextUp((e) => board.loadFailed('load the agent plan', e), board.me?.account.role === 'guest');
+  const offPlan = board.onEvent((ev) => nextUp.onEvent(ev));
   onMount(() => {
     void agents.load();
-    void loadPlan();
-  });
-
-  // "Next up": what each agent is about to run (GET /agents/plan), re-read after any event
-  // that can move a task's gate or an Ask, debounced like the audit log's live refresh.
-  let plan = $state<AgentPlan[] | null>(null);
-  let planGeneration = 0;
-  async function loadPlan() {
-    const generation = ++planGeneration;
-    try {
-      const out = await get<PlanOut>('/agents/plan');
-      if (generation === planGeneration) plan = out.agents;
-    } catch (e) {
-      if (generation === planGeneration) {
-        plan = plan ?? [];
-        board.loadFailed('load the agent plan', e);
-      }
-    }
-  }
-  let planTimer: ReturnType<typeof setTimeout> | undefined;
-  const offPlan = board.onEvent((ev) => {
-    if (!movesPlan(ev.type) && !changesWorkLists(ev)) return;
-    clearTimeout(planTimer);
-    planTimer = setTimeout(() => void loadPlan(), 400);
+    void nextUp.load();
   });
   onDestroy(() => {
     offPlan();
-    clearTimeout(planTimer);
+    nextUp.stop();
   });
-  const upcoming = $derived((plan ?? []).filter((a) => a.next.length || a.leases.length));
+  const upcoming = $derived((nextUp.plan ?? []).filter((a) => a.next.length || a.leases.length));
 
   const busy = $derived(agents.agents.flatMap((a) => a.working));
   const online = $derived(privatePresence ? [] : agents.agents.filter((a) => isOnline(a, board.now)));
@@ -257,7 +236,7 @@
       <div class="side">
       <section class="next-up" aria-label="Next up" data-next-up>
         <h2>Next up <span class="muted">· the next 24 h</span></h2>
-        {#if plan === null}
+        {#if nextUp.plan === null}
           <p class="muted">Loading…</p>
         {:else if !upcoming.length}
           <p class="muted">Nothing is due to run for any agent in the next day.</p>
@@ -267,7 +246,7 @@
               <b>{a.display_name}</b>
               <ul>
                 {#each a.leases as l (l.item_id)}
-                  {@const line = leaseLine(l)}
+                  {@const line = leaseLine(l, board.now)}
                   <li class="holding" data-lease-state={l.state}>
                     <span class="when">{line.when}</span>
                     <button class="link item" onclick={() => board.open(l.item_id)}>{l.title ?? l.item_id}</button>
