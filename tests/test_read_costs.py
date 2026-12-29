@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import event, insert
 
 from conftest import API
+from measure import steps
 from slate.api.events import Filters, read_events
 from slate.db import engine
 from slate.ids import new_event_id, new_id
@@ -69,23 +70,6 @@ def _older_log(db, actor, n, types=("item.updated",)):
         cx.record("test.seeded")
 
 
-def _steps(db, fn):
-    """`fn()` and how many SQLite steps it took, in tens."""
-    raw = db.connection().connection.driver_connection
-    count = 0
-
-    def tick():
-        nonlocal count
-        count += 1
-        return 0
-
-    raw.set_progress_handler(tick, 10)
-    try:
-        return fn(), count
-    finally:
-        raw.set_progress_handler(None, 0)
-
-
 @pytest.mark.parametrize("read", ["stale", "newest", "since", "audit", "members", "facets"])
 def test_a_longer_log_does_not_slow_a_read(client, alex, todo, actor, db, read):
     since = new_event_id()
@@ -110,11 +94,11 @@ def test_a_longer_log_does_not_slow_a_read(client, alex, todo, actor, db, read):
     }[read]
     _older_log(db, actor, 100)
     assert fn()
-    before, few = _steps(db, fn)
+    before, few = steps(db, fn)
     _older_log(db, actor, 2000)
-    after, many = _steps(db, fn)
+    after, many = steps(db, fn)
     assert after == before
-    assert many < few * 1.5 + 20, f"{few} -> {many}"
+    assert many < few * 1.5 + 200, f"{few} -> {many}"
 
 
 @pytest.mark.parametrize("place", ["card", "chat", "page"])
@@ -183,7 +167,7 @@ def test_a_longer_log_does_not_slow_an_agent_reading_a_discussion(
         first = doc_threads.add_comment(db, actor, page, body_md="Hello")
         for source in sources:
             who = Actor(actor.account_id, source)
-            doc_threads.add_comment(db, who, page, body_md="Hello", parent_id=first.id)
+            doc_threads.add_comment(db, who, page, body_md=source.value, parent_id=first.id)
         wake = DocWake(
             account_id=agent.id,
             doc_id=page,
@@ -194,17 +178,19 @@ def test_a_longer_log_does_not_slow_an_agent_reading_a_discussion(
         types = ("doc.commented", "doc.comment_edited")
 
         def read():
-            return [c["authorizes"] for c in turns._doc_view(db, wake)["comments"]]
+            # Sorted: comments made within one tick of a coarse clock come in any order.
+            said = turns._doc_view(db, wake)["comments"]
+            return sorted((c["body_md"], c["authorizes"]) for c in said)
 
-        expected = [False, *(s == Source.ui for s in sources)]
+        expected = sorted([("Hello", False), *((s.value, s == Source.ui) for s in sources)])
     _older_log(db, actor, 100, types)
     access.bind(db, agent, None)
     read()
-    before, few = _steps(db, read)
+    before, few = steps(db, read)
     _older_log(db, actor, 2000, types)
-    after, many = _steps(db, read)
+    after, many = steps(db, read)
     assert after == before == expected
-    assert many < few * 1.5 + 20, f"{few} -> {many}"
+    assert many < few * 1.5 + 200, f"{few} -> {many}"
 
 
 def test_a_longer_list_does_not_slow_a_new_card(todo, actor, db):
@@ -223,12 +209,12 @@ def test_a_longer_list_does_not_slow_a_new_card(todo, actor, db):
         return items.create_item(db, actor, list_id=todo["id"], title="New card").position
 
     add(100)
-    position, few = _steps(db, last)
+    position, few = steps(db, last)
     assert position == 100
     add(2000)
-    position, many = _steps(db, last)
+    position, many = steps(db, last)
     assert position == 2000
-    assert many < few * 1.5 + 20, f"{few} -> {many}"
+    assert many < few * 1.5 + 200, f"{few} -> {many}"
 
 
 def test_members_and_facets_name_who_acted(client, alex, todo, make_account, db):

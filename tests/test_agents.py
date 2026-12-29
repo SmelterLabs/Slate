@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import insert
 
 from conftest import API, raw_write
+from measure import steps
 from slate.db import SessionLocal
 from slate.ids import event_id_floor
 from slate.models import Account, Event, utcnow
@@ -323,24 +324,12 @@ def test_the_roster_costs_the_same_whatever_the_history(client, alex, todo, make
     item = _item(client, alex, todo["id"])
     now = utcnow()
 
-    def steps(account_id: str | None) -> int:
+    def cost_for(account_id: str | None) -> int:
         with SessionLocal() as session:
             if account_id is not None:
                 access.attach(session, access.compute(session, session.get(Account, account_id)))
             agents.roster(session, now=now)  # the caller's own access is read once
-            raw = session.connection().connection.driver_connection
-            count = 0
-
-            def tick() -> int:
-                nonlocal count
-                count += 1
-                return 0
-
-            raw.set_progress_handler(tick, 1)
-            try:
-                rows = agents.roster(session, now=now)
-            finally:
-                raw.set_progress_handler(None, 0)
+            rows, count = steps(session, lambda: agents.roster(session, now=now))
             assert [r["account"]["handle"] for r in rows] == ["my-agent"]
             assert rows[0]["last_event_at"] is not None
             return count
@@ -352,9 +341,9 @@ def test_the_roster_costs_the_same_whatever_the_history(client, alex, todo, make
         _write_events([(agent["id"], t, t, item["id"]) for t in times])
 
     history(0, 200)
-    before = {who: steps(who) for who in (None, member["id"])}
+    before = {who: cost_for(who) for who in (None, member["id"])}
     history(200, 2000)
-    after = {who: steps(who) for who in (None, member["id"])}
+    after = {who: cost_for(who) for who in (None, member["id"])}
     for who, cost in before.items():
         assert after[who] <= cost * 1.1, (who, before, after)
 

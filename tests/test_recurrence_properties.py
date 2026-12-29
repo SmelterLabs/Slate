@@ -11,7 +11,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from dateutil.rrule import rrulestr
-from hypothesis import example, given, settings
+from hypothesis import HealthCheck, example, given, settings
 from hypothesis import strategies as st
 from sqlalchemy import select
 from sqlalchemy.orm import sessionmaker
@@ -62,7 +62,8 @@ def _expected(rule_text: str, start: date, until: datetime) -> list[datetime]:
     return out
 
 
-@settings(max_examples=100, deadline=None)
+# No time limits: how fast an example runs says more about the machine.
+@settings(max_examples=100, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 @given(
     rule_text=rrules(),
     start=st.dates(date(2026, 1, 1), date(2027, 12, 31)),

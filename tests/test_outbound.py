@@ -18,6 +18,7 @@ import time
 import httpx
 import pytest
 
+from measure import ARRIVES
 from slate import outbound, webpush
 from slate.service import accounts, automations, push
 from slate.service.core import Actor
@@ -196,7 +197,7 @@ def test_a_receiver_that_drips_its_headers_is_cut_off_at_the_deadline(net, liste
     started = time.monotonic()
     ok, detail = automations.send(url, {"automation": {"id": "a"}}, "s")
     assert ok is False and "Timeout" in detail
-    assert time.monotonic() - started < 3
+    assert time.monotonic() - started < ARRIVES  # the headers take over 40 s
 
 
 # --- signatures carry a timestamp ------------------------------------------------------------
@@ -302,7 +303,7 @@ def test_a_compressed_answer_is_counted_as_sent_never_inflated(net):
         "https://hooks.example.com/x",
         b"{}",
         {"Content-Type": "application/json"},
-        timeout=5,
+        timeout=ARRIVES,
         transport=httpx.MockTransport(answer),
     )
     assert reply.status == 200
@@ -313,12 +314,14 @@ def test_a_compressed_answer_is_counted_as_sent_never_inflated(net):
 def test_pinned_client_validates_pins_dns_and_disables_redirects_and_env(net, listener):
     rx = listener()
     with pytest.raises(Invalid, match="private address"):
-        outbound.pinned_client(f"http://127.0.0.1:{rx.port}/v1/models", timeout=5)
+        outbound.pinned_client(f"http://127.0.0.1:{rx.port}/v1/models", timeout=ARRIVES)
     with pytest.raises(Invalid, match="plain http"):
-        outbound.pinned_client("http://public.example.com/v1/models", timeout=5)
+        outbound.pinned_client("http://public.example.com/v1/models", timeout=ARRIVES)
 
     net.answers["rebind.example.com"] = [PUBLIC, "127.0.0.1"]
-    with outbound.pinned_client(f"https://rebind.example.com:{rx.port}/v1/models", timeout=5) as c:
+    with outbound.pinned_client(
+        f"https://rebind.example.com:{rx.port}/v1/models", timeout=ARRIVES
+    ) as c:
         assert c.follow_redirects is False
         assert c._trust_env is False
         with pytest.raises(httpx.HTTPError):

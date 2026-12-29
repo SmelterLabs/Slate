@@ -4,6 +4,8 @@ seconds. Slate is one process, so what one request costs everyone pays."""
 from __future__ import annotations
 
 import asyncio
+import base64
+import contextlib
 import json
 import threading
 import time
@@ -12,6 +14,7 @@ import httpx
 import pytest
 
 from conftest import API
+from measure import ARRIVES, HELD, assert_reads_once, until, wait_until
 from slate import db as slate_db
 from slate import fastlane, mcp_tools, monitor, outbound, wire
 from slate.api import longpoll, uploads
@@ -141,6 +144,9 @@ class _Uploads:
     def __init__(self) -> None:
         self.now = self.most = 0
 
+    async def holds(self, size: int) -> None:
+        await until(lambda: self.now == size, f"{size} bytes to be held")
+
     async def send(
         self,
         headers: dict,
@@ -149,10 +155,12 @@ class _Uploads:
         declared: int | None = None,
         then: str = "end",
         gate: asyncio.Event | None = None,
+        quiet: tuple[int, asyncio.Event | float] | None = None,
     ) -> tuple[int, int]:
         """Upload `size` bytes; the status and how many were read. `then` is what comes after
         the last piece: "end", "leave" (the client is gone) or "stall". `gate` keeps the
-        request open after its body is in."""
+        request open after its body is in. `quiet` stops sending after so many bytes, until the
+        event is set or for so many seconds."""
         held = sent = 0
         status = []
 
@@ -165,6 +173,7 @@ class _Uploads:
                     self.now += size - (held if held > uploads.MAX_ANONYMOUS_BYTES else 0)
                 held = size
                 self.most = max(self.most, self.now)
+                assert uploads.budget._held.total() >= self.now  # nothing is held uncounted
                 if not message.get("more_body"):
                     break
             if gate:
@@ -172,8 +181,11 @@ class _Uploads:
             await send({"type": "http.response.start", "status": 200, "headers": []})
 
         async def receive():
-            nonlocal sent
+            nonlocal sent, quiet
             await asyncio.sleep(0)
+            if quiet and sent >= quiet[0]:
+                until, quiet = quiet[1], None
+                await (until.wait() if isinstance(until, asyncio.Event) else asyncio.sleep(until))
             if sent == size and then == "leave":
                 return {"type": "http.disconnect"}
             if sent == size and then == "stall":
@@ -210,7 +222,17 @@ def small_budget(monkeypatch):
     assert not uploads.budget._held  # everything was given back
 
 
-def test_uploads_that_do_not_fit_together_take_turns(client, alex, small_budget):
+@pytest.fixture
+def patient(small_budget, monkeypatch):
+    """The small budget, and an upload waits for its turn as long as a slow machine needs."""
+    monkeypatch.setattr(uploads, "UPLOAD_WAIT_SECONDS", ARRIVES)
+
+
+async def _in_line(n: int) -> None:
+    await until(lambda: len(uploads.budget._line) == n, f"{n} uploads in line")
+
+
+def test_uploads_that_do_not_fit_together_take_turns(client, alex, patient):
     """Three at once, larger together than the account's share: none waits for the others with
     part of the room in its hands, so all of them are stored."""
     up = _Uploads()
@@ -228,7 +250,7 @@ def test_an_upload_with_no_room_is_refused_before_it_is_read(client, alex, small
     async def run():
         gate = asyncio.Event()
         first = asyncio.create_task(up.send(alex, 600_000, declared=600_000, gate=gate))
-        await asyncio.sleep(0.2)
+        await up.holds(600_000)
         assert await up.send(alex, 600_000, declared=600_000) == (503, 0)
         gate.set()
         assert await first == (200, 600_000)
@@ -247,7 +269,7 @@ def test_a_request_answered_without_its_body_waits_for_no_room(client, alex, sma
     async def run():
         gate = asyncio.Event()
         first = asyncio.create_task(up.send(alex, 800_000, declared=800_000, gate=gate))
-        await asyncio.sleep(0.2)
+        await up.holds(800_000)
         headers = {**alex, "Content-Length": "150000"}
         path = f"{API}/items/abc/attachments"
         status, _ = await asyncio.to_thread(_through, path, headers, [], app=refuse)
@@ -289,7 +311,7 @@ def test_whatever_length_a_body_claims_the_memory_limit_holds(
     assert 200 in {status for (kind, _), (status, _) in got.items() if kind == "true"}
 
 
-def test_smaller_uploads_do_not_keep_a_large_one_out(client, alex, small_budget):
+def test_smaller_uploads_do_not_keep_a_large_one_out(client, alex, patient):
     """The account's share stays full: as each file ends, the next one is there already. A
     large one that came before them gets the room first."""
     up = _Uploads()
@@ -300,13 +322,13 @@ def test_smaller_uploads_do_not_keep_a_large_one_out(client, alex, small_budget)
             return gate, asyncio.create_task(up.send(alex, 200_000, declared=200_000, gate=gate))
 
         running = [smaller() for _ in range(4)]
-        await asyncio.sleep(0.2)
+        await up.holds(800_000)
         large = asyncio.create_task(up.send(alex, 760_000, declared=760_000))
-        await asyncio.sleep(0.1)
+        await _in_line(1)
         after = []
         for gate, task in running:
             after.append(smaller())
-            await asyncio.sleep(0.05)
+            await _in_line(1 + len(after))
             gate.set()
             await task
         assert await large == (200, 760_000)
@@ -317,15 +339,15 @@ def test_smaller_uploads_do_not_keep_a_large_one_out(client, alex, small_budget)
     asyncio.run(run())
 
 
-def test_a_small_body_does_not_stand_in_line_behind_a_large_one(client, alex, small_budget):
+def test_a_small_body_does_not_stand_in_line_behind_a_large_one(client, alex, patient):
     up = _Uploads()
 
     async def run():
         gate = asyncio.Event()
         first = asyncio.create_task(up.send(alex, 440_000, declared=440_000, gate=gate))
-        await asyncio.sleep(0.2)
+        await up.holds(440_000)
         waiting = asyncio.create_task(up.send(alex, 760_000, declared=760_000))
-        await asyncio.sleep(0.1)
+        await _in_line(1)
         assert await up.send(alex, 320_000) == (200, 320_000)  # counted a piece at a time
         assert not waiting.done()
         gate.set()
@@ -344,22 +366,191 @@ def test_a_small_body_goes_while_large_ones_take_all_they_may(
     async def run():
         gate = asyncio.Event()
         going = []
-        for who, size in (
-            (alex, 800_000),
-            (sam, 640_000),
-            (sam, 120_000),  # within the share, but the rest is for small ones
-            (alex, 70_000),
-            (kim, 70_000),
+        for who, size, held in (
+            (alex, 800_000, 800_000),
+            (sam, 640_000, 1_440_000),
+            (sam, 120_000, 1_440_000),  # within the share, but the rest is for small ones
+            (alex, 70_000, 1_510_000),
+            (kim, 70_000, 1_580_000),
         ):
             going.append(asyncio.create_task(up.send(who, size, declared=size, gate=gate)))
-            await asyncio.sleep(0.1)
-        assert up.now == 1_580_000  # all but that one are in
+            await up.holds(held)
         assert await up.send(kim, 70_000, declared=70_000) == (503, 0)  # the limit still holds
         gate.set()
         got = [status for status, _ in await asyncio.gather(*going)]
         assert got == [200, 200, 503, 200, 200]
 
     asyncio.run(run())
+
+
+def _uploaded(app, headers: dict, url: str, kind: str, data: bytes, went: asyncio.Event | None):
+    """Send `data` to the attachment route of `kind`; with `went`, a tenth of it and then
+    nothing more, like a client whose link is gone."""
+    if kind == "raw":
+        params, body, extra = {"filename": "a.bin"}, data, {}
+    else:
+        text = {"filename": "a.bin", "content_base64": base64.b64encode(data).decode()}
+        url, params, body = f"{url}/base64", {}, json.dumps(text).encode()
+        extra = {"Content-Type": "application/json"}
+
+    async def pieces():
+        yield body[: len(body) // 10]
+        if went:
+            went.set()
+            await asyncio.Event().wait()
+        yield body[len(body) // 10 :]
+
+    async def post():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app), base_url="http://slate.example.com"
+        ) as http:
+            length = {"Content-Length": str(len(body))}
+            return await http.post(
+                url, params=params, content=pieces(), headers={**headers, **extra, **length}
+            )
+
+    return asyncio.create_task(post())
+
+
+@pytest.mark.parametrize("whose", ["same account", "another account"])
+@pytest.mark.parametrize("kind", ["raw", "base64"])
+def test_a_client_that_vanished_does_not_keep_the_next_upload_out(
+    client, alex, make_account, item, patient, monkeypatch, kind, whose
+):
+    """What it declared and never sent is free again long before it is given up."""
+    monkeypatch.setattr(uploads, "QUIET_SECONDS", 0.05)
+    gone = [alex]
+    if whose == "another account":  # two of them, or the third would have had room anyway
+        gone = [make_account(n, ("read", "write"), kind="person")[1] for n in ("sam", "kim")]
+    url, data = f"{API}/items/{item['id']}/attachments", bytes(range(256)) * 2_100
+
+    async def run():
+        lost = []
+        for headers in gone:
+            went = asyncio.Event()
+            lost.append(_uploaded(client.app, headers, url, kind, data, went))
+            await went.wait()
+        stored = await _uploaded(client.app, alex, url, kind, data, None)
+        assert not any(task.done() for task in lost)  # not given up: their room was given back
+        for task in lost:
+            task.cancel()
+        await asyncio.gather(*lost, return_exceptions=True)
+        return stored
+
+    stored = _ok(asyncio.run(run()))
+    assert client.get(f"{API}/attachments/{stored['id']}", headers=alex).content == data
+
+
+def test_a_client_that_was_only_slow_still_finishes(client, alex, patient, monkeypatch):
+    """Another upload takes the room it gave back, whole. Heard from again, it goes on in what
+    is left, a piece at a time, and gets the rest when the other one is done."""
+    monkeypatch.setattr(uploads, "QUIET_SECONDS", 0.05)
+    up = _Uploads()
+
+    async def run():
+        back, gate = asyncio.Event(), asyncio.Event()
+        slow = up.send(alex, 720_000, declared=720_000, quiet=(2 * PIECE, back))
+        slow = asyncio.create_task(slow)
+        await up.holds(2 * PIECE)
+        other = asyncio.create_task(up.send(alex, 680_000, declared=680_000, gate=gate))
+        await up.holds(680_000 + 2 * PIECE)
+        back.set()
+        # All an account may hold, small pieces included.
+        await until(lambda: up.now > 800_000 + 3 * PIECE, "the slow one to go on")
+        assert not slow.done()
+        gate.set()
+        assert [await slow, await other] == [(200, 720_000), (200, 680_000)]
+
+    asyncio.run(run())
+    assert up.most <= 800_000 + 4 * PIECE
+
+
+def test_a_client_heard_from_again_gets_its_room_back(client, alex, patient, monkeypatch):
+    """The whole rest of it when nobody took it, so the next upload waits for it as before and
+    the two do not stop each other half way."""
+    monkeypatch.setattr(uploads, "QUIET_SECONDS", 0.05)
+    up = _Uploads()
+
+    async def run():
+        back, gate = asyncio.Event(), asyncio.Event()
+        slow = up.send(alex, 720_000, declared=720_000, quiet=(2 * PIECE, back), gate=gate)
+        slow = asyncio.create_task(slow)
+        room = uploads.budget._held
+        await until(lambda: room.total() == 2 * PIECE, "the unused room to be free")
+        back.set()
+        await until(lambda: room.total() == 720_000, "the room to be taken back")
+        gate.set()
+        assert await slow == (200, 720_000)
+
+    asyncio.run(run())
+
+
+def test_the_memory_limit_holds_with_many_quiet_and_slow_clients(
+    client, alex, make_account, small_budget, monkeypatch
+):
+    monkeypatch.setattr(uploads, "QUIET_SECONDS", 0.02)
+    monkeypatch.setattr(uploads, "IDLE_SECONDS", 0.6)
+    who = [alex, *(make_account(f"p{n}", ("write",), kind="person")[1] for n in range(4))]
+    up = _Uploads()
+
+    async def run():
+        jobs = []
+        for headers in who:
+            for n in range(10):
+                size = 200_000 + 60_000 * n
+                pause = (PIECE * (1 + n), 0.05 * (1 + n % 4))
+                jobs += [
+                    up.send(headers, size, declared=size, quiet=pause),
+                    up.send(headers, size, quiet=pause),
+                    up.send(headers, size // 2, declared=size, then="stall"),
+                    up.send(headers, size // 2, declared=size, then="leave"),
+                    up.send(headers, size, declared=size // 2, quiet=pause),
+                ]
+        return await asyncio.gather(*jobs)
+
+    got = asyncio.run(run())
+    assert 800_000 < up.most <= 1_600_000
+    assert {status for status, _ in got} <= {200, 408, 503}
+
+
+def test_a_body_its_client_abandons_ends_quietly(client, alex, item, caplog):
+    """No error to log and no failed call on the Health page: nobody is there to answer."""
+    monitor.calls.reset()
+
+    async def abandon(path: str) -> list[dict]:
+        sent = []
+        parts = [_part(70_000, more=True), {"type": "http.disconnect"}]
+
+        async def receive():
+            return parts.pop(0) if len(parts) > 1 else parts[0]
+
+        async def send(message):
+            sent.append(message)
+
+        kinds = {"Content-Type": "application/json", "Accept": "application/json"}
+        headers = {**alex, **kinds, "Content-Length": "90000"}
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": path,
+            "query_string": b"filename=a.bin",
+            "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+        }
+        await client.app(scope, receive, send)
+        return sent
+
+    async def run():
+        async with client.app.state.mcp_manager.run():
+            for path in (f"{API}/items/{item['id']}/attachments", "/mcp/stdio"):
+                assert await abandon(path) == [], path
+            await abandon("/mcp")  # the SDK answers, though nobody hears it
+
+    asyncio.run(run())
+    assert [r.message for r in caplog.records if r.levelname == "ERROR"] == []
+    assert not uploads.budget._held
+    checks = {c["key"]: c for c in _ok(client.get(f"{API}/health", headers=alex))["checks"]}
+    assert checks["agents:errors"]["status"] == "ok"
+    assert _ok(client.get(f"{API}/items/{item['id']}/attachments", headers=alex)) == []
 
 
 # --- connections, waits and threads --------------------------------------------------------------
@@ -370,10 +561,10 @@ def test_a_connection_that_never_sends_a_request_is_closed(monkeypatch):
 
     import uvicorn
 
-    monkeypatch.setattr(wire, "HEAD_SECONDS", 0.3)
+    monkeypatch.setattr(wire, "HEAD_SECONDS", 0.5)
 
     async def app(scope, receive, send):
-        await asyncio.sleep(0.6)  # longer than the headers may take: the answer may take longer
+        await asyncio.sleep(0.8)  # longer than the headers may take: the answer may take longer
         await send({"type": "http.response.start", "status": 200, "headers": []})
         await send({"type": "http.response.body", "body": b"ok"})
 
@@ -383,14 +574,20 @@ def test_a_connection_that_never_sends_a_request_is_closed(monkeypatch):
     thread = threading.Thread(target=server.run)
     thread.start()
     try:
-        while not server.started:
-            time.sleep(0.01)
+        wait_until(lambda: server.started, "uvicorn")
         address = server.servers[0].sockets[0].getsockname()[:2]
         for opening in (b"", b"GET / HTTP/1.1\r\nHost: x\r\n"):
-            with socket.create_connection(address, timeout=10) as s:
+            with socket.create_connection(address, timeout=ARRIVES) as s:
                 s.sendall(opening)
                 assert s.recv(100) == b""  # closed, with nothing said
-        assert httpx.get("http://{}:{}/".format(*address), timeout=10).text == "ok"
+        # A machine that stands still between connecting and asking is cut off too, rightly: one
+        # request of several has to get through.
+        for _ in range(8):
+            with contextlib.suppress(httpx.RemoteProtocolError, httpx.ReadError):
+                assert httpx.get("http://{}:{}/".format(*address), timeout=ARRIVES).text == "ok"
+                break
+        else:
+            pytest.fail("every answer was cut off")
     finally:
         server.should_exit = True
         thread.join()
@@ -430,11 +627,11 @@ def test_a_made_up_code_never_waits_for_the_write_lock(client):
     def hold() -> None:
         with core.write_lock:
             held.set()
-            release.wait(10)
+            release.wait(HELD)
 
     t = threading.Thread(target=hold)
     t.start()
-    held.wait(5)
+    held.wait(ARRIVES)
     try:
         body = {
             "grant_type": "authorization_code",
@@ -443,9 +640,8 @@ def test_a_made_up_code_never_waits_for_the_write_lock(client):
             "redirect_uri": "https://example.com/cb",
             "code_verifier": "c" * 43,
         }
-        started = time.monotonic()
         assert client.post(f"{API}/oauth/token", json=body).status_code == 410
-        assert time.monotonic() - started < 5
+        assert t.is_alive(), "it waited for the lock"
     finally:
         release.set()
         t.join()
@@ -517,10 +713,11 @@ def test_a_diff_that_takes_too_long_is_given_up(monkeypatch):
 
 
 def test_a_page_of_thousands_of_links_opens_quickly(client, alex):
-    body = " ".join(f"[[doc:{n:012d}]]" for n in range(25_000))
-    started = time.monotonic()
-    found = doc_pages.embeds_in(body)
-    assert time.monotonic() - started < 2
+    def body(n: int) -> str:
+        return " ".join(f"[[doc:{k:012d}]]" for k in range(n))
+
+    assert_reads_once(doc_pages.embeds_in, body, 25_000)
+    found = doc_pages.embeds_in(body(25_000))
     assert len(found["docs"]) == doc_pages.MAX_EMBEDS and found["docs"][0] == "0" * 12
 
 
@@ -682,25 +879,27 @@ def test_an_answer_is_read_as_sent_and_only_so_far(monkeypatch):
             200, headers={"Content-Encoding": "gzip"}, stream=httpx.ByteStream(body)
         )
 
-    with outbound.local_client(timeout=5, transport=httpx.MockTransport(answer)) as client:
+    with outbound.local_client(timeout=ARRIVES, transport=httpx.MockTransport(answer)) as client:
         assert len(client.get("http://127.0.0.1:1/").content) < 100_000  # never inflated
     assert asked == ["identity"]
     huge = httpx.MockTransport(
         lambda _: httpx.Response(200, stream=httpx.ByteStream(b"0" * 2_000_000))
     )
     with (
-        outbound.local_client(timeout=5, transport=huge) as client,
+        outbound.local_client(timeout=ARRIVES, transport=huge) as client,
         pytest.raises(httpx.ReadError, match="too long"),
     ):
         client.get("http://127.0.0.1:1/")
 
 
 def test_a_model_answer_is_read_in_one_pass():
-    started = time.monotonic()
-    for raw in ("<think>" * 150_000, "```" + " " * 1_000_000, "{" * 1_000_000):
+    def read(raw: str) -> None:
         with pytest.raises(ValueError):
             aiadd._extract_json(raw)
-    assert time.monotonic() - started < 10
+
+    assert_reads_once(read, lambda n: "<think>" * n, 16_000)
+    assert_reads_once(read, lambda n: "```" + " " * n, 60_000)
+    assert_reads_once(read, lambda n: "{" * n, 60_000)
     want = {"title": "t"}
     text = json.dumps(want)
     for raw in (

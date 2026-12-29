@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from conftest import API
+from measure import ARRIVES, HELD
 from slate import outbound
 from slate.service import aiadd
 from slate.settings import settings
@@ -360,7 +361,7 @@ def test_parses_wait_for_one_worker_and_never_hold_request_threads(monkeypatch):
 
     def slow(system, text):
         started.append(text)
-        release.wait(10)
+        release.wait(HELD)
         return {"title": f"Model {text}", "body_md": ""}
 
     monkeypatch.setattr(aiadd, "call_model", slow)
@@ -374,7 +375,7 @@ def test_parses_wait_for_one_worker_and_never_hold_request_threads(monkeypatch):
         async with anyio.create_task_group() as tg:
             for n in range(5):
                 tg.start_soon(run_one, n)
-            with anyio.fail_after(5):
+            with anyio.fail_after(ARRIVES):
                 while not started:
                     await anyio.sleep(0.01)
             await anyio.sleep(0.1)

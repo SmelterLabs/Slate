@@ -22,6 +22,9 @@ export default defineConfig({
     include: ['src/**/*.test.ts'],
     environment: 'node',
     setupFiles: ['src/test-setup.ts'],
+    // These end a test that hangs; they do not check speed (src/test-speed.ts does).
+    testTimeout: 60_000,
+    hookTimeout: 60_000,
     // The build the board ships: mammoth's Node build does not read an ArrayBuffer.
     alias: { mammoth: 'mammoth/mammoth.browser.js' },
   },

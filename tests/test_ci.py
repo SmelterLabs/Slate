@@ -59,6 +59,12 @@ def test_checkouts_do_not_keep_the_token(path):
             assert step.get("with", {}).get("persist-credentials") is False, job
 
 
+def test_bench_checks_out_the_baseline_commit():
+    """No later step has a token, so in a private copy the load test could not fetch it."""
+    checkout = _load(ROOT / ".github" / "workflows" / "ci.yml")["jobs"]["bench"]["steps"][0]
+    assert checkout["with"]["fetch-depth"] == 0
+
+
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
 def test_every_job_has_a_time_limit(path):
     for name, job in _load(path)["jobs"].items():

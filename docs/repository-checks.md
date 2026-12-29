@@ -1,7 +1,7 @@
 # Repository checks
 
 The private-terms check and its Git hooks, the CI workflows and the rules a test holds them to,
-the security scans, how rule 5 is tested, and the Office test fixtures.
+how a check measures speed, the security scans, how rule 5 is tested, and the Office test fixtures.
 
 ## Repository checks
 
@@ -63,8 +63,11 @@ maintainer's denylist of SHA-256 hashes.
   loadfile`, which also works locally; more would crowd the tests that check timing), `pytest
   integrations` when the folder exists, and `pytest clients/python/tests`.
 - `private-terms` (10 min): above.
-- `bench` (30 min): `scripts/load_test.py --ci`, which fails when a budget in `bench/budgets.json`
-  is broken; the result is kept as an artifact for 30 days (`docs/PERFORMANCE.md`).
+- `bench` (30 min): `scripts/load_test.py --ci`, which measures the baseline commit named in
+  `bench/budgets.json` and the change side by side, and fails when the change is slower by more than
+  the multiples written there; every run's numbers are kept as an artifact for 30 days
+  (`docs/PERFORMANCE.md`). Its checkout takes the whole history, which holds the baseline commit, so
+  the job also runs in a private copy of the repository.
 - `web` (45 min): `npm ci`, `npm run check`, `npm run build`, then `npm test` (Playwright, against
   a real Slate server). Chromium is cached per Playwright version; its install is tried up to three
   times with apt retrying each download. Traces are kept for 7 days when the job fails.
@@ -72,7 +75,8 @@ maintainer's denylist of SHA-256 hashes.
 `tests/test_ci.py` reads the workflow files and fails unless: `ci.yml` and `security.yml` exist;
 the CI and security workflows use `contents: read`; the separate `docker.yml` image
 workflow also has `packages: write`. No job widens its workflow permissions; every `uses` is pinned to
-a 40-character commit; every checkout sets `persist-credentials: false`; every job has
+a 40-character commit; every checkout sets `persist-credentials: false`, and the `bench` job's takes
+the whole history; every job has
 `timeout-minutes` above 0 and at most 60; `ci.yml` mentions neither `packages:` nor `docker/`; the
 `PRIVATE_TERMS_SHA256` secret reaches only the `private-terms` job, which checks out the base
 commit as `trusted`, runs no `uv`, `pip`, `npm` or `npx`, runs the copied checker with
@@ -81,6 +85,44 @@ SHA-256 and semgrep runs from its image pinned by digest; the `web` job caches `
 `--with-deps` and retries the install; `.github/dependabot.yml` covers exactly `github-actions`,
 `uv` and `docker` at `/` and `npm` at `/web`. That config asks for updates weekly, each release
 at least 7 days old; the test does not check the schedule.
+
+## Speed checks
+
+CI's machines are shared: one can stand still for seconds, or run at half its usual speed. A check
+must not fail for that, and must still fail when Slate itself gets slower. So a test never compares
+one measurement with a number of seconds. In order of preference:
+
+1. **Count the work.** SQLite's steps, statements, bytes, passes: nothing else on the machine moves
+   them. `steps` in `tests/measure.py` counts SQLite's steps; compare a small workspace with a
+   large one.
+2. **Compare how the time grows.** `assert_reads_once` (Python) and `growsWithLength`
+   (`web/src/test-speed.ts`) time a text by turns with eight runs of an eighth of it. Reading it
+   once costs about as much, rereading it for every character 8 times as much; the limit is 3.
+   Compare things that take about as long: a crowded machine interrupts a long run every time and a
+   short one never.
+3. **Compare with a baseline measured beside it.** `costsAtMost` (web) takes any other piece of
+   work; `scripts/load_test.py --ci` takes an earlier commit.
+4. **A wall-clock limit only where the promise is one**, such as a change reaching an open board
+   within a second. Any one of several tries may meet it (`quickest`): a pause spoils some tries, a
+   slow Slate spoils them all.
+
+Every comparison is measured again before it fails: a pause spoils one try, a slow Slate all of
+them.
+
+**Waiting is not measuring.** A test that waits for something that must come waits up to `ARRIVES`
+(`tests/measure.py`), several times the longest pause seen in CI; the wait ends when the thing comes,
+so a long limit costs nothing. A test that starts a new process waits up to `STARTS`. The web tests have the same limit in `web/playwright.config.ts` and
+`web/src/test-setup.ts`. In the same way:
+
+- Wait for the state a step needs (`until`, `wait_until`), not for a number of milliseconds.
+- To show that one thing does not wait for another, hold the other for `HELD`, which is longer than
+  `ARRIVES`, and check that it is still held when the answer comes.
+- To show that something did not happen, send something after it that must arrive, and look at the
+  order.
+- A test makes the state it needs and does not count on what an earlier test left: scroll to the
+  card, do not expect it to be on screen.
+
+A new speed check is proven by planting the slowdown it is for and seeing it fail.
 
 ## Image publication
 

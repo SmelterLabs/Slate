@@ -56,7 +56,7 @@ if not payload.get("item") and payload.get("chat") is not None:
     raise SystemExit(0)
 
 item_id = (payload.get("item") or {}).get("id")
-with httpx.Client(trust_env=False, timeout=10) as _c:
+with httpx.Client(trust_env=False, timeout=60) as _c:
     r = _c.get(
         f"{os.environ['SLATE_URL']}/api/v1/items/{item_id}/brief",
         headers={"Authorization": f"Bearer {os.environ['SLATE_TOKEN']}"},
@@ -68,7 +68,7 @@ if r.status_code != 200:
 print(json.dumps({"note": "Working on task"}), flush=True)
 ctrl = os.environ.get("SLATE_CONTROL")
 if os.environ.get("MOCK_WAIT_FOR_STOP") == "1" and ctrl:
-    deadline = time.monotonic() + 10.0
+    deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         text = Path(ctrl).read_text(encoding="utf-8") if Path(ctrl).exists() else ""
         if '"stop"' in text:

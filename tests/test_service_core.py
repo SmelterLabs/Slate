@@ -7,6 +7,7 @@ import asyncio
 import pytest
 from sqlalchemy import insert, select, text, update
 
+from measure import ARRIVES
 from slate.models import Account, Event, Section, Source, Tag, Token
 from slate.service import accounts
 from slate.service.bus import bus
@@ -231,7 +232,7 @@ async def test_committed_events_are_published_to_the_bus(db, alex):
     async with bus.subscribe() as sub:
         with apply_change(db, alex) as cx:
             cx.create(Section(name="A", slug="a", audience="ai"), "section.created")
-        msg = await asyncio.wait_for(anext(sub), 1)
+        msg = await asyncio.wait_for(anext(sub), ARRIVES)
     assert msg["type"] == "section.created"
     assert msg["actor_id"] == alex.account_id
     assert msg["source"] == "api"

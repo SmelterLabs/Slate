@@ -114,7 +114,7 @@ test('an agent mention lands in the inbox live; opening it marks it read', async
   await expect(page.getByRole('heading', { name: 'Inbox' })).toBeVisible();
   await api('POST', `/items/${item.id}/comments`, { body_md: 'Quote is in, @alex' }, seed().agent);
   const row = page.locator(`.inbox-row[data-item="${item.id}"]`);
-  await expect(row).toBeVisible({ timeout: 3000 });
+  await expect(row).toBeVisible();
   await expect(row).toHaveClass(/unread/);
   await expect(row).toContainText('commented');
   await expect(page.getByRole('link', { name: /^Inbox \d+ unread/ })).toBeVisible();

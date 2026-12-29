@@ -18,6 +18,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
+from measure import ARRIVES, STARTS
+
 ADAPTER_CONTRACT_VERSION = 1
 VALID_WORK_KINDS = frozenset({"task", "chat", "doc"})
 VALID_RESUME_MODES = frozenset({"session", "fresh-process", "agent-conversation"})
@@ -239,7 +241,7 @@ class StubSlateServer:
     def __exit__(self, *args) -> None:
         self._server.shutdown()
         self._server.server_close()
-        self._thread.join(timeout=5)
+        self._thread.join(ARRIVES)
 
 
 class AdapterHarness:
@@ -264,7 +266,7 @@ class AdapterHarness:
             env.update(extra)
         return env
 
-    def probe_capabilities(self, *, timeout: float = 15.0) -> dict[str, Any]:
+    def probe_capabilities(self, *, timeout: float = STARTS) -> dict[str, Any]:
         proc = subprocess.run(
             [*self.argv, "--capabilities"],
             capture_output=True,
@@ -286,7 +288,7 @@ class AdapterHarness:
         nonce: str | None = None,
         *,
         env: dict[str, str] | None = None,
-        timeout: float = 30.0,
+        timeout: float = STARTS,
     ) -> dict[str, Any]:
         token = nonce or secrets.token_hex(16)
         proc = subprocess.run(
@@ -314,7 +316,7 @@ class AdapterHarness:
         payload: dict[str, Any],
         *,
         env: dict[str, str],
-        timeout: float = 30.0,
+        timeout: float = STARTS,
     ) -> TurnTranscript:
         proc = subprocess.run(
             self.argv,
@@ -342,7 +344,7 @@ class AdapterHarness:
         *,
         env: dict[str, str],
         stop_after: float = 0.4,
-        timeout: float = 20.0,
+        timeout: float = STARTS,
     ) -> TurnTranscript:
         """Start a turn, write a Stop control event to SLATE_CONTROL, and wait for clean exit."""
         with tempfile.TemporaryDirectory() as tmp:

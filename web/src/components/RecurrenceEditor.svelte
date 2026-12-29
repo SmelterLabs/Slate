@@ -519,7 +519,7 @@
 
     <div class="field" role="group" aria-label="Each new one is assigned to">
       <span class="muted small">Each new one is assigned to</span>
-      <AssigneePicker assignees={whoAccounts} onchange={(handles) => (who = handles)} />
+      <AssigneePicker assignees={whoAccounts} onchange={(handles) => { who = handles; }} />
       <span class="muted small">Changing who has this one does not change the next ones; set it here.</span>
     </div>
 
