@@ -128,11 +128,15 @@ def run_migrations_online() -> None:
                 context.run_migrations()
                 migrated = migrations.get_current_heads() != before
                 models.ensure_fts_sync(connection, compare_text=migrated)
-            broken = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
-            if broken:
-                raise RuntimeError(
-                    f"migration left {len(broken)} broken foreign key(s): {broken[:5]}"
-                )
+            # The check reads every row of every table, which takes minutes on a slow disk while
+            # nothing is served. Every other connection has foreign keys on, so only a migration,
+            # which runs with them off, needs it.
+            if migrated:
+                broken = connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
+                if broken:
+                    raise RuntimeError(
+                        f"migration left {len(broken)} broken foreign key(s): {broken[:5]}"
+                    )
             if dbapi_conn.in_transaction:
                 connection.exec_driver_sql("COMMIT")
         except BaseException:
