@@ -155,6 +155,11 @@ a few seconds and about five times the memory) when the server cannot answer: it
 over 3 s before its first answer (loading starts after one), has no such door (404 or 405, an older server), refuses the
 token, or a proxy is configured. The full bridge lists its tools without a server. A `tools/call`
 that fails on the way is answered with the error and never sent again, because it may have run.
+Only the JSON-RPC answer to the request that was sent (same `id`) is printed. Any other reply
+below 400 comes from something in Slate's place, such as a network's sign-in page: a call then
+fails with `not_from_slate`, and any other request goes to the full bridge. A 204 is Slate's reply
+only to a line that is not a request. `RestBackend` likewise takes only JSON with a 2xx, or a 204,
+for success.
 Changing what the door takes or answers must keep an older `slate-mcp` working against it.
 
 **Resources.** `slate://today` and the template `slate://item/{id}`, `text/markdown`, rendered from
