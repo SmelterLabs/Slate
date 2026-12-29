@@ -556,6 +556,7 @@ INFRASTRUCTURE = {
     "slate.service.core": {
         "check_session_ref",
         "apply_change",
+        "one_change",
         "jsonable",
         "snapshot",
         "event_payload",

@@ -131,35 +131,37 @@ def set_schedule(
 ) -> dict[str, Any]:
     """Update workspace timezone, default due time, and/or agent start time (admin person only)."""
     _require_admin_person(session, actor)
-    row = session.get(WorkspaceSetting, KEY)
-    before = dict(row.value_json) if row is not None and isinstance(row.value_json, dict) else {}
-    after = dict(before)
-
-    if timezone is not _UNSET:
-        cleaned_tz = dates.validate_timezone(timezone)
-        if cleaned_tz is None:
-            after.pop("timezone", None)
-        else:
-            after["timezone"] = cleaned_tz
-
-    if default_due_time is not _UNSET:
-        if default_due_time is None:
-            after.pop("default_due_time", None)
-        else:
-            after["default_due_time"] = dates.format_hhmm(
-                dates.validate_hhmm(default_due_time, "default_due_time")
-            )
-
-    if agent_start_time is not _UNSET:
-        if agent_start_time is None:
-            after.pop("agent_start_time", None)
-        else:
-            after["agent_start_time"] = dates.format_hhmm(
-                dates.validate_hhmm(agent_start_time, "agent_start_time")
-            )
-
-    was, resolved = _resolved(before), _resolved(after)
     with apply_change(session, actor) as cx:
+        row = session.get(WorkspaceSetting, KEY, populate_existing=True)
+        before = (
+            dict(row.value_json) if row is not None and isinstance(row.value_json, dict) else {}
+        )
+        after = dict(before)
+
+        if timezone is not _UNSET:
+            cleaned_tz = dates.validate_timezone(timezone)
+            if cleaned_tz is None:
+                after.pop("timezone", None)
+            else:
+                after["timezone"] = cleaned_tz
+
+        if default_due_time is not _UNSET:
+            if default_due_time is None:
+                after.pop("default_due_time", None)
+            else:
+                after["default_due_time"] = dates.format_hhmm(
+                    dates.validate_hhmm(default_due_time, "default_due_time")
+                )
+
+        if agent_start_time is not _UNSET:
+            if agent_start_time is None:
+                after.pop("agent_start_time", None)
+            else:
+                after["agent_start_time"] = dates.format_hhmm(
+                    dates.validate_hhmm(agent_start_time, "agent_start_time")
+                )
+
+        was, resolved = _resolved(before), _resolved(after)
         if row is None:
             row = WorkspaceSetting(key=KEY, value_json=after)
             session.add(row)

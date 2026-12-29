@@ -38,7 +38,7 @@ from slate.models import (
     utcnow,
 )
 from slate.service import accounts
-from slate.service.core import Actor, Change, apply_change
+from slate.service.core import Actor, Change, apply_change, one_change
 from slate.service.errors import Busy, Conflict, Forbidden, Gone, Invalid, NotFound, Unavailable
 from slate.settings import settings
 
@@ -206,6 +206,7 @@ def close_other_ways_in(cx: Change, account: Account, *, keep_token_id: str | No
         cx.set(invitation, "revoked_at", now, "invitation.revoked")
 
 
+@one_change
 def set_email(
     session: Session,
     actor: Actor,

@@ -32,7 +32,7 @@ from slate.models import (
 )
 from slate.service import guests, sections
 from slate.service.colors import clean_color
-from slate.service.core import Actor, Change, apply_change
+from slate.service.core import Actor, Change, apply_change, one_change
 from slate.service.errors import Forbidden, Invalid, NotFound
 
 DEFAULT_STATUSES: tuple[dict[str, str], ...] = (
@@ -333,6 +333,7 @@ def _refuse_followed_chat(session: Session, lst: List) -> None:
         )
 
 
+@one_change
 def create_list(
     session: Session,
     actor: Actor,
@@ -400,6 +401,7 @@ def create_list(
     return lst
 
 
+@one_change
 def update_list(
     session: Session,
     actor: Actor,
@@ -468,6 +470,7 @@ def update_list(
     return lst
 
 
+@one_change
 def set_statuses(
     session: Session,
     actor: Actor,

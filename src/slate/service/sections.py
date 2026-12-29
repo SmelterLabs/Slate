@@ -27,7 +27,7 @@ from slate.models import (
 )
 from slate.service import today as today_svc
 from slate.service.colors import clean_color
-from slate.service.core import Actor, apply_change
+from slate.service.core import Actor, apply_change, one_change
 from slate.service.errors import Conflict, Invalid, NotFound
 
 
@@ -230,6 +230,7 @@ def list_projects(
 # --- Writes --------------------------------------------------------------------------------
 
 
+@one_change
 def create_section(
     session: Session,
     actor: Actor,

@@ -153,18 +153,21 @@ def subscribe(
         outbound.check_target(endpoint)
     _check_keys(p256dh, auth)
     label = (label or "").strip()[:100] or None
-    existing = session.scalar(select(PushSubscription).where(PushSubscription.endpoint == endpoint))
-    if existing is None:
-        count = session.scalar(
-            select(func.count())
-            .select_from(PushSubscription)
-            .where(PushSubscription.account_id == actor.account_id)
-        )
-        if count >= MAX_PER_ACCOUNT:
-            raise Invalid(f"an account keeps at most {MAX_PER_ACCOUNT} devices for notifications")
     token_id = session.info.get("slate_authenticated_token_id")
     with apply_change(session, actor) as cx:
+        existing = session.scalar(
+            select(PushSubscription).where(PushSubscription.endpoint == endpoint)
+        )
         if existing is None:
+            count = session.scalar(
+                select(func.count())
+                .select_from(PushSubscription)
+                .where(PushSubscription.account_id == actor.account_id)
+            )
+            if count >= MAX_PER_ACCOUNT:
+                raise Invalid(
+                    f"an account keeps at most {MAX_PER_ACCOUNT} devices for notifications"
+                )
             sub = PushSubscription(
                 id=new_id(),
                 account_id=actor.account_id,

@@ -31,7 +31,7 @@ from slate.models import (
 )
 from slate.service import access
 from slate.service.accounts import Principal, get_account
-from slate.service.core import Actor, apply_change
+from slate.service.core import Actor, apply_change, one_change
 from slate.service.errors import Forbidden, Invalid, NotFound
 
 SCOPE_KINDS = ("section", "list")
@@ -74,6 +74,7 @@ def _scope(session: Session, scope_kind: str, scope_id: str) -> Section | List:
 # --- Roles ---------------------------------------------------------------------------------
 
 
+@one_change
 def set_role(
     session: Session, actor: Actor, *, by: Principal, account_id: str, role: str
 ) -> Account:
@@ -131,6 +132,7 @@ def list_shares(
     return list(session.scalars(q.order_by(Share.created_at, Share.id)))
 
 
+@one_change
 def share(
     session: Session,
     actor: Actor,
@@ -261,6 +263,7 @@ def _one_project_for_guest_role(session: Session, account: Account) -> None:
     )
 
 
+@one_change
 def revoke_share(session: Session, actor: Actor, *, by: Principal, share_id: str) -> None:
     _require_manager(by)
     row = session.get(Share, share_id)
