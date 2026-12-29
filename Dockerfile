@@ -40,6 +40,8 @@ RUN useradd --system --uid 10001 --user-group --no-create-home --home-dir /nonex
 COPY --from=app /app /app
 WORKDIR /app
 USER 10001:10001
+# glibc gives each thread its own heap and keeps what is freed in it; two heaps serve them all.
+ENV MALLOC_ARENA_MAX=2
 ENV PATH="/app/.venv/bin:$PATH" \
     SLATE_DATABASE_PATH=/data/slate.db \
     SLATE_STATIC_DIR=/app/src/slate/static
