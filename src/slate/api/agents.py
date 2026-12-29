@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import BaseModel, Field
 
 from slate.api.auth import DbSession, ReadAuth
+from slate.api.items import parse_ids
 from slate.api.schemas import AssigneeOut
 from slate.ratelimit import limiter
 from slate.service import agents
@@ -89,14 +90,34 @@ class PlanOut(BaseModel):
 
 
 @router.get("/agents/plan", response_model=PlanOut)
-def agents_plan(_: ReadAuth, session: DbSession) -> dict:
+def agents_plan(
+    _: ReadAuth,
+    session: DbSession,
+    agent_ids: Annotated[
+        str | None,
+        Query(alias="agents", description="Comma-separated agent ids (at most 1000): only these"),
+    ] = None,
+    item_ids: Annotated[
+        str | None,
+        Query(
+            alias="items",
+            description="Comma-separated item ids (at most 1000): only the agents on one of them "
+            "(assigned, waited on, asked or holding it)",
+        ),
+    ] = None,
+) -> dict:
     """What each agent is about to run in the next 24 hours, read with the work loop's own
     rule (`POST /work/next`): tasks whose run time comes (the due gate), tasks someone pressed
     Run now on, open Asks addressed to it, and the tasks it holds now with their age. Agents
-    with the soonest work first. A restricted token sees only the agents and lists it reaches."""
+    with the soonest work first. A restricted token sees only the agents and lists it reaches.
+    To keep a copy current, ask for some agents only: `items` (comma-separated task ids) for
+    those on a task that changed, `agents` (agent ids) for those your copy shows it under; given
+    both, an agent that fits either is in the answer."""
     return {
         "horizon_hours": int(agents.PLAN_HORIZON.total_seconds() // 3600),
-        "agents": agents.plan(session),
+        "agents": agents.plan(
+            session, agent_ids=parse_ids(agent_ids), item_ids=parse_ids(item_ids)
+        ),
     }
 
 

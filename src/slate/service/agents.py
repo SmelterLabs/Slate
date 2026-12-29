@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from slate import dates
@@ -21,6 +21,7 @@ from slate.models import (
     Account,
     AccountKind,
     AgentState,
+    Comment,
     Event,
     Item,
     ItemAssignee,
@@ -29,6 +30,7 @@ from slate.models import (
     Status,
     StatusKind,
     Token,
+    WorkLease,
     utcnow,
 )
 from slate.presence import presence
@@ -201,8 +203,28 @@ PLAN_HORIZON = timedelta(hours=24)
 REASONS = ("due", "run_requested", "ask")
 
 
+def _on_items(item_ids: list[str]) -> Any:
+    """SQL condition: the account can have one of these tasks on its plan. `work.eligible` hands
+    out a task its account is assigned to, waited on or asked on, and a lease outlasts all three.
+    A new way in there goes here too (`tests/test_agent_plan.py`)."""
+    ties = (
+        select(ItemAssignee.account_id).where(ItemAssignee.item_id.in_(item_ids)),
+        select(Item.waiting_on_account_id).where(Item.id.in_(item_ids)),
+        select(Comment.assignee_id).where(
+            Comment.item_id.in_(item_ids), Comment.resolved_at.is_(None)
+        ),
+        select(WorkLease.account_id).where(WorkLease.item_id.in_(item_ids)),
+    )
+    return or_(*(Account.id.in_(tie) for tie in ties))
+
+
 def plan(
-    session: Session, *, now: datetime | None = None, until: datetime | None = None
+    session: Session,
+    *,
+    now: datetime | None = None,
+    until: datetime | None = None,
+    agent_ids: list[str] | None = None,
+    item_ids: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """What each agent will run between `now` and `until` (default a day ahead), soonest first.
 
@@ -213,7 +235,8 @@ def plan(
     takeable now), `run_requested` (someone pressed Run now; `at` = when) or `ask` (an open Ask
     the loop has not handed over yet; `at` = when it was asked); and `leases`, the tasks it
     holds now with their age. Agents with nothing coming last. A restricted caller sees only
-    the agents and the lists it reaches (the read filter and `work.eligible`'s scope rule)."""
+    the agents and the lists it reaches (the read filter and `work.eligible`'s scope rule).
+    `agent_ids` and `item_ids` narrow it to those agents and the agents on those tasks."""
     from slate.service import work
 
     now = now or utcnow()
@@ -226,6 +249,8 @@ def plan(
     visible = access.participant_ids(session)
     if visible is not None:
         q = q.where(Account.id.in_(visible))
+    if agent_ids is not None or item_ids is not None:
+        q = q.where(or_(Account.id.in_(agent_ids or []), _on_items(item_ids or [])))
     out = []
     for agent in session.scalars(q.order_by(Account.handle)):
         asked: dict[str, datetime] = {}
