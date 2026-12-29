@@ -292,8 +292,8 @@ class Recent:
             ).all()
             # `gap`: more came than is kept, so what was there no longer joins up with it.
             notes = fresh if gap else [*kept.notes, *fresh]
-            chars = sum(len(n.text) for n in fresh) + (0 if gap else kept.chars)
             floor, drop = kept.floor, 1 if gap else 0
+            chars = sum(len(n.text) for n in fresh[drop:]) + (0 if gap else kept.chars)
             while len(notes) - drop > KEEP or (chars > PAGE_CHARS and drop < len(notes)):
                 chars -= len(notes[drop].text)
                 drop += 1

@@ -617,6 +617,28 @@ def test_what_is_kept_is_bounded_by_its_text_too(client, alex, todo, make_accoun
     assert not kept.notes and kept.floor == p["id"]
 
 
+def test_an_event_left_out_at_a_gap_does_not_count_as_kept_text(client, alex, todo, monkeypatch):
+    """A start with a longer log than is kept: the oldest event read is only where the list begins.
+    Counted, one larger than the limit would keep the list empty from then on."""
+    me = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
+    task = _item(client, alex, todo["id"], "Task", assignees=["alex"])
+    for reads in (fanout, slate_db):  # what is kept, and what one page holds
+        monkeypatch.setattr(reads, "PAGE_CHARS", 5_000)
+
+    def edit(size: int) -> str:
+        event = {"type": "item.updated", "item_id": task["id"], "after": "x" * size}
+        (payload,) = _record(me, event)
+        recent.catch_up()
+        kept = recent._kept
+        assert kept.chars == sum(len(n.text) for n in kept.notes)
+        return payload["id"]
+
+    recent.clear()
+    large = edit(9_000)  # alone fills a page, with older events left behind it
+    assert not recent._kept.notes and recent._kept.floor == large
+    assert [edit(100), edit(100)] == [n.id for n in recent._kept.notes]
+
+
 def test_a_change_that_was_rolled_back_is_never_kept(file_database, client, alex, todo):
     me = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
     task = _item(client, alex, todo["id"], "Task", assignees=["alex"])
