@@ -2,7 +2,7 @@
 // panel, tags, rules and favorites, refetching single items, and the open
 // task's detail (the drawer) with its comment dots.
 
-import { ApiError, OFFLINE_DETAIL, get, post } from '../api';
+import { ApiError, OFFLINE_DETAIL, SILENCE_MS, get, noAnswer, post } from '../api';
 import { cursorOf } from '../cursor';
 import { agents } from '../agents.svelte';
 import { applyEvent } from '../reducer';
@@ -20,9 +20,10 @@ import type {
   Section,
   Tag,
 } from '../types';
+import { LOAD_SILENCE_MS } from './events';
 import { BoardViews } from './views.svelte';
 
-const REFETCH_RETRY_MS = 2000;
+export const REFETCH_RETRY_MS = 2000;
 export const REFETCH_CHUNK = 200; // ids in one `GET /items?ids=`
 
 /** What the first load asks of each task: all but its description, most of what a task weighs.
@@ -136,7 +137,7 @@ export class BoardLoad extends BoardViews {
     if (existingAccountsGen === undefined && this.me?.scopes.includes('admin')) {
       void this.loadAdminAccounts(accountsGen);
     }
-    const sectionsPromise = get<Section[]>('/sections').then((sections) => {
+    const sectionsPromise = get<Section[]>('/sections', { giveUpAfter: LOAD_SILENCE_MS }).then((sections) => {
       if (gen === this.#loadGen && accountsGen === this.#accountsGen) {
         void this.loadProjectParticipants(sections, accountsGen);
       }
@@ -146,10 +147,10 @@ export class BoardLoad extends BoardViews {
     const roster = agents.refreshRoster((what, e) => this.loadFailed(what, e));
     const [sections, lists, items, views, favorites] = await Promise.all([
       sectionsPromise,
-      get<List[]>('/lists'),
-      get<Item[]>(whole ? '/items' : FIRST_ITEMS),
-      get<SavedView[]>('/views'),
-      get<Favorite[]>('/favorites'),
+      get<List[]>('/lists', { giveUpAfter: LOAD_SILENCE_MS }),
+      get<Item[]>(whole ? '/items' : FIRST_ITEMS, { giveUpAfter: LOAD_SILENCE_MS }),
+      get<SavedView[]>('/views', { giveUpAfter: LOAD_SILENCE_MS }),
+      get<Favorite[]>('/favorites', { giveUpAfter: LOAD_SILENCE_MS }),
     ]);
     if (gen !== this.#loadGen) return; // a newer load is answering instead
     this.views = Object.fromEntries(views.map((v) => [v.id, v]));
@@ -222,7 +223,7 @@ export class BoardLoad extends BoardViews {
     const gen = ++this.#restGen;
     const sentAtSeq = this.appliedEventSeq;
     try {
-      const items = await get<Item[] | null>('/items');
+      const items = await get<Item[] | null>('/items', { giveUpAfter: LOAD_SILENCE_MS });
       if (gen !== this.#restGen) return;
       if (!items) throw new ApiError(0, OFFLINE_DETAIL()); // cut off mid-way
       this.#takeItems(items, sentAtSeq, true);
@@ -323,8 +324,8 @@ export class BoardLoad extends BoardViews {
     const token = this.token;
     const sentAtSeq = this.appliedEventSeq;
     const [sections, lists] = await Promise.all([
-      get<Section[]>('/sections'),
-      get<List[]>('/lists'),
+      get<Section[]>('/sections', { giveUpAfter: SILENCE_MS }),
+      get<List[]>('/lists', { giveUpAfter: SILENCE_MS }),
     ]);
     if (gen !== this.#structureGen || token !== this.token) return;
     const listsCursor = cursorOf(lists);
@@ -365,7 +366,7 @@ export class BoardLoad extends BoardViews {
       const q = new URLSearchParams({ ids: chunk.join(','), include_archived: 'true' });
       const sentAtSeq = this.appliedEventSeq;
       try {
-        const got = await get<Item[]>(`/items?${q}`);
+        const got = await get<Item[]>(`/items?${q}`, { giveUpAfter: SILENCE_MS });
         const cursor = cursorOf(got);
         const seen = new Set(got.map((it) => it.id));
         for (const it of got) this.storeItem(it, { cursor, sentAtSeq });
@@ -458,7 +459,7 @@ export class BoardLoad extends BoardViews {
 
   async loadRule(id: string): Promise<Recurrence | null> {
     try {
-      const r = await get<Recurrence>(`/recurrences/${id}`);
+      const r = await get<Recurrence>(`/recurrences/${id}`, { giveUpAfter: SILENCE_MS });
       this.recurrences[id] = r;
       return r;
     } catch (e) {
@@ -518,12 +519,19 @@ export class BoardLoad extends BoardViews {
     this.detail = null;
   }
 
-  async refreshDetail() {
+  #detailAsked = 0;
+  #detailShown = 0; // the read whose answer is on screen: an older one that arrives after it is dropped
+  #detailRetry: ReturnType<typeof setTimeout> | undefined;
+
+  async refreshDetail(retryIn = REFETCH_RETRY_MS) {
+    clearTimeout(this.#detailRetry);
     const id = this.openId;
     if (!id) return;
+    const asked = ++this.#detailAsked;
     try {
-      const d = await get<ItemDetail>(`/items/${id}`);
-      if (this.openId !== id) return;
+      const d = await get<ItemDetail>(`/items/${id}`, { giveUpAfter: SILENCE_MS });
+      if (this.openId !== id || asked < this.#detailShown) return;
+      this.#detailShown = asked;
       // The detail's `events` are only the last 20; the History tab loads the full log.
       this.detail = d;
       if (d.recurrence_id && !this.recurrences[d.recurrence_id]) {
@@ -533,6 +541,10 @@ export class BoardLoad extends BoardViews {
       if (this.openId !== id) return; // the request belonged to a task that was closed
       if (e instanceof ApiError && e.status === 404) this.close();
       else this.loadFailed('load task details', e);
+      // The event that called for this read is gone, so nothing else would ask again.
+      if (noAnswer(e) && asked === this.#detailAsked) {
+        this.#detailRetry = setTimeout(() => void this.refreshDetail(Math.min(retryIn * 2, 30_000)), retryIn);
+      }
     }
   }
 }

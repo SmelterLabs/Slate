@@ -6,9 +6,10 @@ it imports the standard library only, because a client starts one per session an
 `tests/test_mcp_stdio.py` fails when it loads more.
 
 When the server cannot answer that way (it is down, older than this command, refuses the token,
-or sits behind a proxy), `Bridge.hand_over` loads the full bridge (`mcp_server.serve_stdio`),
-which lists its tools without a server and makes the REST calls itself. A tool call is never
-sent twice: one that failed on the way is answered with the error instead.
+or sits behind a proxy), or a sign-in page answers in its place, `Bridge.hand_over` loads the full
+bridge (`mcp_server.serve_stdio`), which lists its tools without a server and makes the REST calls
+itself. A tool call is never sent twice: one that failed on the way is answered with the error
+instead. Only the JSON-RPC answer to the request that was sent is printed.
 """
 
 from __future__ import annotations
@@ -207,16 +208,18 @@ class Bridge:
         except (OSError, HTTPException, ValueError, zlib.error) as exc:
             status, body = 0, f"could not reach Slate at {self.url}: {exc}".encode()
         late.cancel()
-        if status == 200:
+        if status == 200 and _is_answer(body, message["id"]):
             if opening:
                 self.hello = line
             self.met = True
             self.answer(message, body.decode())
-        elif status == 204:  # not a valid request: no answer, as for a line that is not JSON
+        elif status == 204 and not _is_request(message):  # no answer, as for a line not JSON
             self._settle(message["id"])
         elif not call or status in (404, 405):  # 404, 405: the server has no such door
             self.hand_over(text, message)
         else:
+            if 0 < status < 400:
+                status, body = 0, not_from_slate(self.url, status).encode()
             self.answer(message, json.dumps(_failed(message, status, body)))
 
     def answer(self, message: dict[str, Any], text: str) -> None:
@@ -306,6 +309,40 @@ def _print(line: str) -> None:
 def _object(value: Any) -> dict[str, Any]:
     """A client's `params` or `_meta`, which may be missing or not an object."""
     return value if isinstance(value, dict) else {}
+
+
+def _is_request(message: dict[str, Any]) -> bool:
+    """Whether the server takes this for a request, and so owes it an answer."""
+    return (
+        message.get("jsonrpc") == "2.0"
+        and type(message["id"]) in (int, str)
+        and isinstance(message["method"], str)
+        and isinstance(message.get("params"), dict | None)
+    )
+
+
+def _is_answer(body: bytes, ident: Any) -> bool:
+    """Whether a 200 is Slate's answer to request `ident`: a sign-in page is a 200 as well, and
+    only JSON-RPC may reach stdout."""
+    try:
+        answer = _object(json.loads(body.decode()))
+    except (ValueError, RecursionError):
+        return False
+    return (
+        answer.get("jsonrpc") == "2.0"
+        and answer.get("id") == ident
+        and ("result" in answer or "error" in answer)
+    )
+
+
+def not_from_slate(url: str, status: int) -> str:
+    """What a call says when something on the way answered it in Slate's place."""
+    return (
+        f"the reply from {url} (HTTP {status}) did not come from Slate: a proxy or a network's "
+        "sign-in page probably answered instead. Open that address in a browser on this "
+        "computer to see what answers. The call may have gone through, so check before "
+        "sending it again."
+    )
 
 
 def _failed(message: dict[str, Any], status: int, body: bytes) -> dict[str, Any]:
