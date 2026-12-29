@@ -40,7 +40,7 @@ from mcp.shared.memory import create_client_server_memory_streams
 from mcp.shared.message import SessionMessage
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.orm import Session
-from starlette.requests import Request
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
@@ -48,6 +48,7 @@ from starlette.types import Receive, Scope, Send
 from slate import __version__, db, monitor
 from slate.api import uploads
 from slate.batch import BatchIn
+from slate.mcp_stdio import not_from_slate
 from slate.mcp_tools import (
     CORE,
     PROFILES,
@@ -247,9 +248,14 @@ class RestBackend:
             raise ToolError(f"could not reach Slate at {self.client.base_url}: {exc}") from exc
         if resp.status_code >= 400:
             raise ToolError(_error_detail(resp))
-        if resp.status_code == 204 or not resp.content:
+        if resp.status_code == 204:
             return call.empty
-        return resp.json()
+        try:
+            if resp.is_success:
+                return resp.json()
+        except ValueError:
+            pass
+        raise ToolError(not_from_slate(str(self.client.base_url), resp.status_code))
 
 
 # --- the server ------------------------------------------------------------------------------
@@ -664,6 +670,12 @@ class BearerGate:
                 await response(scope, receive, send)
                 return
         await self.handle(scope, receive, send)
+
+
+# The SDK logs a client that left before its body was in as an error, with a traceback each.
+logging.getLogger("mcp.server.streamable_http").addFilter(
+    lambda record: not (record.exc_info and isinstance(record.exc_info[1], ClientDisconnect))
+)
 
 
 def install(app: FastAPI) -> None:
