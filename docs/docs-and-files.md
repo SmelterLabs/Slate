@@ -332,8 +332,10 @@ list. The same tree also holds **file docs**.
   events, not only `updated_by`. Pinning and unpinning the in-use revision
   (`doc.revision_pinned|unpinned`) appear in document activity.
 - Page drafts persist per account/document in localStorage with in-memory fallback. Restore requires
-  a choice, Download my draft provides recovery, and Keep mine uses the displayed remote revision as
-  `base_revision` (never force-writes). A navigation generation guard prevents late open responses
+  a choice, Download my draft provides recovery, and Keep mine uses the newer page's revision as
+  `base_revision` (never force-writes). When the read of that page after the 409 was lost, Keep mine
+  and Take theirs read it themselves (`#theirs`); if that fails too the board says so, the text stays
+  and the button works again. A navigation generation guard prevents late open responses
   from selecting an old page. Pressing Sign out deletes every page draft in the browser, after a
   confirm when the account has one; a session that ends by itself keeps them for its next sign-in.
 - Document cache ownership is independent of `board.me`: the payload-free `board.onSignOut` hook

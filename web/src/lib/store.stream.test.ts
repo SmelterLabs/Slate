@@ -79,6 +79,31 @@ describe('resume', () => {
     expect(FakeEventSource.last.url).toContain('since=');
   });
 
+  it('an old answer the browser kept is not taken for a restored server', async () => {
+    // Offline, Firefox answers a read from its own cache unless the read says `no-store`.
+    const answer = window.fetch;
+    const seen: (string | undefined)[] = [];
+    vi.stubGlobal('fetch', (url: string, init: RequestInit = {}) => {
+      if (board.online) return answer(url, init);
+      if (url === '/api/v1/me') seen.push(init.cache);
+      return init.cache === 'no-store' ? Promise.reject(new TypeError('NetworkError')) : answer(url, init);
+    });
+    routes.set('/me', () => withCursor('00000000001', ME));
+    await emit(ev({ field: 'title', after: 'Fixed' }));
+    const cursor = board.lastEventId;
+    window.dispatchEvent(new Event('offline'));
+    await vi.advanceTimersByTimeAsync(10_000);
+    await settle();
+    expect(seen.length).toBeGreaterThan(1); // it did ask whether Slate is there
+    expect(board.ready).toBe(true);
+    expect(board.lastEventId).toBe(cursor);
+    expect(board.items.I1.title).toBe('Fixed');
+    routes.set('/me', () => withCursor(cursor, ME));
+    window.dispatchEvent(new Event('online'));
+    await settle();
+    expect(FakeEventSource.last.url).toContain(`since=${cursor}`); // resumed, not loaded again
+  });
+
   it('coming online while a reconnect is checking the token opens one stream, not two', async () => {
     await emit(ev({ field: 'priority', after: 'high' })); // a cursor: the reconnect resumes
     const me = deferred<unknown>();
