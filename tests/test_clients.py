@@ -10,6 +10,7 @@ import pytest
 
 from conftest import API
 from conftest import item_events as _events
+from measure import ARRIVES
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "clients" / "python"))
 
@@ -588,7 +589,7 @@ def test_runner_answers_a_thread_mention_in_the_thread_from_its_hint(
     hint = {"channel": key, "thread_id": root["id"], "message_id": ask["id"], "queued": False}
     runner.on_message({"event": "work", "id": "0001Ab2Cd3Ef", "data": hint})
     with runner._state_lock:
-        runner._state_lock.wait_for(lambda: runner._workers == 0, timeout=20)
+        runner._state_lock.wait_for(lambda: runner._workers == 0, timeout=ARRIVES)
     thread = client.get(f"{API}/messages/{root['id']}/thread", headers=alex).json()
     assert thread[-1]["body_md"] == "Runner here: @agent anything due?"
     assert thread[-1]["parent_id"] == root["id"]
@@ -666,7 +667,7 @@ def test_runner_answers_a_doc_thread_mention_from_its_hint(
     hint = {"doc_id": page["id"], "thread_id": root["id"], "comment_id": root["id"]}
     runner.on_message({"event": "work", "id": "0001Ab2Cd3Ef", "data": hint})
     with runner._state_lock:
-        runner._state_lock.wait_for(lambda: runner._workers == 0, timeout=20)
+        runner._state_lock.wait_for(lambda: runner._workers == 0, timeout=ARRIVES)
     comments = client.get(f"{API}/docs/{page['id']}/comments", headers=alex).json()
     assert comments[-1]["parent_id"] == root["id"]
     assert comments[-1]["body_md"] == "On Spec: @agent right?"

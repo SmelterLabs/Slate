@@ -12,6 +12,7 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.orm import sessionmaker
 
+from measure import ARRIVES
 from slate import cli, db
 from slate.models import (
     AutomationActionReceipt,
@@ -113,11 +114,11 @@ def test_update_item_resolves_status_against_current_list_after_concurrent_move(
         with write_lock:
             t = threading.Thread(target=worker_id)
             t.start()
-            entered.wait(timeout=5)
+            entered.wait(ARRIVES)
             # Move item to l2 while worker_id is waiting for write_lock.
             with Factory() as s1:
                 items.bulk_update(s1, actor, [item_id], {"list_id": l2_id})
-        t.join(timeout=5)
+        t.join(ARRIVES)
 
         assert len(errors) == 1 and isinstance(errors[0], Invalid)
         with Factory() as check:
@@ -148,7 +149,7 @@ def test_concurrent_bulk_add_tags_preserves_both_deltas(tmp_path):
             with Factory() as sx:
                 # Force a pre-lock read transaction on both sessions.
                 assert sx.get(Item, item_id) is not None
-                barrier.wait(timeout=5)
+                barrier.wait(ARRIVES)
                 try:
                     items.bulk_update(sx, actor, [item_id], {"add_tags": [tag_name]})
                 except Exception as exc:  # noqa: BLE001
@@ -158,8 +159,8 @@ def test_concurrent_bulk_add_tags_preserves_both_deltas(tmp_path):
         t2 = threading.Thread(target=add_one, args=("beta",))
         t1.start()
         t2.start()
-        t1.join(timeout=10)
-        t2.join(timeout=10)
+        t1.join(ARRIVES)
+        t2.join(ARRIVES)
 
         assert not errs
         with Factory() as check:
@@ -405,7 +406,7 @@ def test_concurrent_uploads_enforce_storage_quota_under_write_lock(tmp_path, mon
 
         def upload_doc(name: str):
             with Factory() as sx:
-                barrier.wait(timeout=5)
+                barrier.wait(ARRIVES)
                 try:
                     doc_files.add_file(sx, member_actor, doc_id, filename=name, data=b"x" * 1000)
                     results.append("ok")
@@ -416,8 +417,8 @@ def test_concurrent_uploads_enforce_storage_quota_under_write_lock(tmp_path, mon
         t2 = threading.Thread(target=upload_doc, args=("b.txt",))
         t1.start()
         t2.start()
-        t1.join(timeout=10)
-        t2.join(timeout=10)
+        t1.join(ARRIVES)
+        t2.join(ARRIVES)
 
         assert sorted(results) == ["ok", "quota"]
 

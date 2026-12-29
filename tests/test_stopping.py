@@ -10,13 +10,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from measure import ARRIVES, until
 from slate.api import longpoll
 from slate.service import access
 from slate.service.bus import EventBus, bus
 from test_api_events import API, _bearer, live  # noqa: F401 (live is a fixture)
 
 REST_WAIT, MCP_WAIT = 60, 25  # the longest each door allows
-STOPPED_WITHIN = 20  # less than either, and generous: a busy machine is not a failure
 
 
 def _mcp(name: str, params: dict) -> dict:
@@ -25,17 +25,13 @@ def _mcp(name: str, params: dict) -> dict:
 
 
 async def _parked(n: int) -> None:
-    for _ in range(1000):
-        if longpoll.waits._held.total() == n:
-            return
-        await asyncio.sleep(0.01)
-    raise AssertionError(f"{longpoll.waits._held.total()} of {n} requests are waiting")
+    await until(lambda: longpoll.waits._held.total() == n, f"{n} requests to wait")
 
 
 async def _stop(live) -> None:  # noqa: F811
     live.server.config.timeout_graceful_shutdown = None  # as `slate serve`: no limit
     live.server.should_exit = True
-    await asyncio.to_thread(live.thread.join, STOPPED_WITHIN)
+    await asyncio.to_thread(live.thread.join, ARRIVES)
     assert not live.thread.is_alive(), "the server is still waiting for a parked request"
 
 
@@ -78,11 +74,11 @@ async def test_a_stop_takes_no_work_and_starts_no_wait(db):
     waiting = asyncio.create_task(longpoll.wait_async(lambda: looks.append(1), 60, db))
     await _parked(1)
     bus.stop()
-    assert await asyncio.wait_for(waiting, STOPPED_WITHIN) is None
+    assert await asyncio.wait_for(waiting, ARRIVES) is None
     assert looks == [1]  # not one more: a task taken now would have no server to report to
     # A request that was still on its way in is answered from its first look.
     late = longpoll.wait_async(lambda: looks.append(2), 60, db)
-    assert await asyncio.wait_for(late, STOPPED_WITHIN) is None
+    assert await asyncio.wait_for(late, ARRIVES) is None
     assert looks == [1, 2]
 
 
@@ -93,7 +89,7 @@ async def test_a_wait_in_a_thread_ends_too(db):
     )
     await _parked(1)
     bus.stop()
-    assert await asyncio.wait_for(waiting, STOPPED_WITHIN) is None
+    assert await asyncio.wait_for(waiting, ARRIVES) is None
     assert looks == [1]
 
 
@@ -106,7 +102,7 @@ async def test_a_stop_still_refuses_a_revoked_caller(db, monkeypatch):
     monkeypatch.setattr(access, "refresh", gone)
     bus.stop()
     with pytest.raises(access.Forbidden):
-        await asyncio.wait_for(waiting, STOPPED_WITHIN)
+        await asyncio.wait_for(waiting, ARRIVES)
 
 
 async def test_a_stop_while_an_event_is_judged_still_checks_the_caller(db, monkeypatch):
@@ -124,7 +120,7 @@ async def test_a_stop_while_an_event_is_judged_still_checks_the_caller(db, monke
     await _parked(1)
     bus.publish({"type": "item.updated"})
     with pytest.raises(access.Forbidden):
-        await asyncio.wait_for(waiting, STOPPED_WITHIN)
+        await asyncio.wait_for(waiting, ARRIVES)
 
 
 def test_stopping_wakes_waiters_once():
@@ -134,7 +130,7 @@ def test_stopping_wakes_waiters_once():
     thread = threading.Thread(target=lambda: woken.append(own.wait_sync(seq, 60)))
     thread.start()
     own.stop()
-    thread.join(STOPPED_WITHIN)
+    thread.join(ARRIVES)
     assert woken == [True] and own.stopping
     own.stop()  # uvicorn tells every open connection
     assert own.seq == seq + 1

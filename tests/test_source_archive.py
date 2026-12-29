@@ -19,7 +19,7 @@ GIT_AWARE = ["test_private_terms.py", "test_build.py", "test_portable_package.py
 def test_git_aware_tests_skip_outside_a_checkout(tmp_path):
     tree = tmp_path / "archive"
     (tree / "tests").mkdir(parents=True)
-    for name in ["conftest.py", *GIT_AWARE]:
+    for name in ["conftest.py", "measure.py", *GIT_AWARE]:
         shutil.copyfile(ROOT / "tests" / name, tree / "tests" / name)
     shutil.copytree(ROOT / "scripts", tree / "scripts")
     (tree / "src" / "slate").mkdir(parents=True)

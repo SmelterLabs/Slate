@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from pydantic import ValidationError
 
+from measure import STARTS
 from slate import dates
 from slate.service import recurrences
 from slate.settings import Settings, settings
@@ -37,7 +38,7 @@ def test_invalid_zone_fails_process_startup():
         env={**os.environ, "SLATE_TIMEZONE": "Not/A_Zone"},
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=STARTS,
     )
     assert result.returncode != 0
     assert "valid IANA timezone" in result.stderr

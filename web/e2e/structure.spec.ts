@@ -61,8 +61,8 @@ test('add a section and a list from the nav; a second board sees both live', asy
 
   // The other board got both through the stream, no reload.
   const otherNav = other.locator('.nav-section[data-section="Example Project"]');
-  await expect(otherNav).toBeVisible({ timeout: 2000 });
-  await expect(otherNav.getByRole('link', { name: /Groceries/ })).toBeVisible({ timeout: 2000 });
+  await expect(otherNav).toBeVisible();
+  await expect(otherNav.getByRole('link', { name: /Groceries/ })).toBeVisible();
 
   const lists = await api<ListOut[]>('GET', '/lists');
   const made = lists.find((l) => l.name === 'Groceries')!;

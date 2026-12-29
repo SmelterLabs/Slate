@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from measure import ARRIVES, HELD
 from test_clients import _assign, _runner
 from test_runner_lifecycle import Child, _thread
 
@@ -245,19 +246,19 @@ def test_hint_arriving_during_empty_take_is_not_lost(
         if first:
             first = False
             checking.set()
-            assert release.wait(3)
+            assert release.wait(HELD)
             return None
         return original(key)
 
     monkeypatch.setattr(runner, "take", delayed_take)
     monkeypatch.setattr(runner, "run", lambda task: launched.set())
     runner.dispatch(None)
-    assert checking.wait(2)
+    assert checking.wait(ARRIVES)
     runner.dispatch(None if generic else item["id"])
     release.set()
-    assert launched.wait(3), "a hint dropped while an empty take was in flight"
+    assert launched.wait(ARRIVES), "a hint dropped while an empty take was in flight"
     with runner._state_lock:
-        assert runner._state_lock.wait_for(lambda: runner._workers == 0, timeout=3)
+        assert runner._state_lock.wait_for(lambda: runner._workers == 0, timeout=ARRIVES)
 
 
 def test_stream_ready_refills_all_slots(client, make_account, tmp_path, monkeypatch):
@@ -381,19 +382,19 @@ def test_drain_closes_admission_but_never_kills_existing_work(
     monkeypatch.setattr(slate_runner.subprocess, "Popen", lambda *a, **kw: child)
     worker, _, errors = _thread(lambda: runner.run(task))
     try:
-        assert child.waiting.wait(2)
+        assert child.waiting.wait(ARRIVES)
         runner.drain_path.write_text("upgrade")
         assert runner.take() is None
         assert not runner.drain_status()["drained"]
         assert child.poll() is None
         child.finish()
-        worker.join(3)
+        worker.join(ARRIVES)
         assert not errors
         assert runner.drain_status() == {"admission_closed": True, "drained": True}
         assert runner.take() is None
     finally:
         child.finish()
-        worker.join(5)
+        worker.join(ARRIVES)
 
 
 def _later_run(client, alex, todo, make_account, tmp_path, monkeypatch, due_at=None, moved_to=None):

@@ -370,7 +370,7 @@ async def test_approval_retry_resyncs_live_state_and_publishes_original_decision
         assert retry.status_code == 202, retry.text
         assert retry.json()["id"] == first_ev["id"]
 
-        msg = await board.event(timeout=1)
+        msg = await board.event()
         assert msg.event == "item.activity" and msg.id is None
         decided = msg.data["after"]["approval"]["decided"]
         assert decided["choice"] == "once"

@@ -93,7 +93,7 @@ test('the TypeScript client runs the loop against a real server', async () => {
     title: 'Agent loop from TypeScript',
     assignees: ['agent'],
   });
-  await expect.poll(() => seen.length, { timeout: 2000 }).toBe(1);
+  await expect.poll(() => seen.length).toBe(1);
   expect(seen[0].item_id).toBe(item.id);
   abort.abort();
   await following;
@@ -154,7 +154,7 @@ test('the TypeScript client runs the work loop: next, heartbeat, finish, agent s
     tags: [scope.tag],
     priority: 'urgent',
   });
-  await expect.poll(() => hints.includes(first.id), { timeout: 2000 }).toBe(true);
+  await expect.poll(() => hints.includes(first.id)).toBe(true);
   abort.abort();
   await following;
 

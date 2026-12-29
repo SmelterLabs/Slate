@@ -8,6 +8,7 @@ from __future__ import annotations
 import pytest
 
 from conftest import API
+from measure import ARRIVES, HELD
 from slate.service import attachments as attachments_svc
 from slate.service import doc_files as docs_svc
 
@@ -103,12 +104,12 @@ def test_an_upload_waiting_for_the_write_lock_does_not_stop_other_requests(clien
     def hold() -> None:
         with core.write_lock:  # stands in for a slow change (a big batch, an import)
             held.set()
-            released.wait(5)
+            released.wait(HELD)
 
     with client:  # one event loop for every request, as under uvicorn
         holder = threading.Thread(target=hold)
         holder.start()
-        held.wait(2)
+        held.wait(ARRIVES)
         got: list[int] = []
         upload = threading.Thread(
             target=lambda: got.append(
@@ -121,11 +122,10 @@ def test_an_upload_waiting_for_the_write_lock_does_not_stop_other_requests(clien
         )
         upload.start()
         time.sleep(0.3)  # the upload is now waiting for the lock
-        started = time.perf_counter()
         assert client.get("/healthz").status_code == 200
-        elapsed = time.perf_counter() - started
+        still_held = holder.is_alive()
         released.set()
         holder.join()
         upload.join()
-    assert elapsed < 1.0, f"/healthz waited {elapsed:.1f} s behind an upload"
+    assert still_held, "/healthz waited behind the upload"
     assert got == [201]

@@ -15,6 +15,7 @@ import time
 import httpx
 import pytest
 
+from measure import ARRIVES
 from slate import db as slate_db
 from slate.api import uploads
 from test_db_pool import _item, server  # noqa: F401 (a fixture)
@@ -90,7 +91,7 @@ def test_slow_readers_hold_no_connection_and_no_snapshot(server, small_pieces, t
         try:
             readers = [b.iter_raw(PIECE) for b in bodies]
             got = [next(r) for r in readers]
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + ARRIVES
             before = -1
             while engine.pool.checkedout() or before != len(small_pieces):
                 assert time.monotonic() < deadline, engine.pool.status()
@@ -100,7 +101,7 @@ def test_slow_readers_hold_no_connection_and_no_snapshot(server, small_pieces, t
             assert sum(small_pieces) < 10 * whole / 2, "read ahead of the clients"
             # Others write, and the log can be folded back in: no reader pins an old snapshot.
             _attach(base, h, item_id, b"x")
-            with sqlite3.connect(tmp_path / "pool.db", timeout=5) as conn:
+            with sqlite3.connect(tmp_path / "pool.db", timeout=ARRIVES) as conn:
                 busy = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
             conn.close()
             assert busy == 0

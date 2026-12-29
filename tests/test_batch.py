@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from conftest import API
+from measure import ARRIVES
 from slate.models import Event, Source
 from slate.service.core import Actor
 
@@ -237,12 +238,12 @@ def test_a_wait_inside_a_batch_is_refused_before_anything_runs(client, alex, tod
     since = _since(client, reader)
     for atomic in (True, False):
         for op in (
-            {"tool": "checkin", "params": {"since": since, "wait": 2}},
-            {"tool": "work", "action": "next", "params": {"wait": 2}},
+            {"tool": "checkin", "params": {"since": since, "wait": 25}},
+            {"tool": "work", "action": "next", "params": {"wait": 25}},
         ):
             started = time.monotonic()
             r = _batch(client, alex, [op], atomic=atomic)
-            assert time.monotonic() - started < 1.5, "the op waited"
+            assert time.monotonic() - started < ARRIVES, "the op waited"
             assert r.status_code == 422 if atomic else r.status_code == 200, r.text
             detail = r.json()["detail"] if atomic else r.json()["results"][0]["error"]
             assert "wait" in detail and "batch" in detail
@@ -251,7 +252,7 @@ def test_a_wait_inside_a_batch_is_refused_before_anything_runs(client, alex, tod
     op = {
         "tool": "work",
         "action": "finish",
-        "params": {"item_id": item.json()["id"], "outcome": "done", "next": {"wait": 2}},
+        "params": {"item_id": item.json()["id"], "outcome": "done", "next": {"wait": 25}},
     }
     r = _batch(client, alex, [op])
     assert r.status_code == 422 and "next" in r.json()["detail"]
