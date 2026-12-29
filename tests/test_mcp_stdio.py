@@ -387,6 +387,72 @@ def test_a_call_that_fails_on_the_way_is_reported_and_never_sent_again(between):
     assert len(calls) == 4
 
 
+SIGN_IN = b"<html>\n<body>Please sign in</body>\n</html>"
+
+
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (200, SIGN_IN),
+        (200, "<html>Zażółć".encode("utf-16")),
+        (200, b""),
+        (200, b"[]"),
+        (200, b'{"error": "sign in first"}'),
+        (200, HELLO),  # an answer, to another request
+        (200, b'{"jsonrpc":"2.0","id":1}'),
+        (202, b""),
+        (204, b""),
+        (302, b""),
+    ],
+)
+def test_a_reply_that_is_not_slate_s_fails_the_call_and_not_the_session(between, status, body):
+    """A proxy or a network's sign-in page answers in Slate's place, then lets requests through."""
+    url, handler = between
+    asked = []
+
+    def answers(_path: str, sent: bytes) -> tuple[int, bytes]:
+        message = json.loads(sent.split(b"\n")[-1])
+        asked.append(message["method"])
+        if message["method"] == "tools/call":
+            return status, body
+        return 200, json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": {}}).encode()
+
+    handler.answers = staticmethod(answers)
+    with Stdio(url, "t", code=PATIENT_BRIDGE) as bridge:
+        bridge.initialize()
+        answer = bridge.call("slate_list", "list")
+        assert answer["id"] == 1
+        assert failure(answer) == mcp_stdio.not_from_slate(url, status)
+        assert bridge.ask("ping", ident=2) == {"jsonrpc": "2.0", "id": 2, "result": {}}
+        assert not bridge.loaded() & HEAVY
+        assert bridge.lines.empty()
+    # The call went once, and the client's notification stayed here.
+    assert asked == ["initialize", "tools/call", "ping"]
+
+
+@pytest.mark.parametrize(("status", "body"), [(200, SIGN_IN), (202, b""), (204, b""), (302, b"")])
+def test_a_sign_in_page_at_the_start_leaves_the_tools_listed(between, status, body):
+    url, handler = between
+    handler.answers = staticmethod(lambda _path, _body: (status, body))
+    with Stdio(url, "t") as bridge:
+        assert bridge.initialize()["result"]["serverInfo"]["name"] == "slate"
+        names = [tool["name"] for tool in bridge.ask("tools/list")["result"]["tools"]]
+        assert names == list(mcp_tools.CORE)
+        if status != 204:  # over REST that is an answer Slate gives
+            why = mcp_stdio.not_from_slate(url, status)
+            assert failure(bridge.call("slate_list", "list")) == why
+
+
+def test_a_sign_in_page_after_the_start_leaves_the_tools_listed(between):
+    url, handler = between
+    handler.answers = staticmethod(lambda _path, _body: (200, HELLO))
+    with Stdio(url, "t") as bridge:
+        bridge.initialize()
+        handler.answers = staticmethod(lambda _path, _body: (200, SIGN_IN))
+        listed = bridge.ask("tools/list", ident=7)
+        assert listed["id"] == 7 and len(listed["result"]["tools"]) == len(mcp_tools.CORE)
+
+
 def test_malformed_params_are_answered_and_do_not_end_the_session(between):
     url, handler = between
     handler.answers = staticmethod(
