@@ -276,7 +276,8 @@
   {#if stranded}
     <label class="field stranded">
       <span
-        >{stranded} item{stranded === 1 ? ' is' : 's are'} on a status you removed. Move {stranded === 1
+        >{board.partial ? 'Some items are' : stranded === 1 ? '1 item is' : `${stranded} items are`} on a status you removed. Move {stranded === 1 &&
+        !board.partial
           ? 'it'
           : 'them'} to:</span
       >

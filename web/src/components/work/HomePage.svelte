@@ -80,7 +80,7 @@
     { label: 'Due today', n: work.buckets.today.length, hot: false, href: null, action: () => void jumpTo('[data-bucket="today"]', 'today') },
     { label: 'Open', n: work.openCount, hot: false, href: null, action: () => void jumpTo('.work-main') },
     { label: 'Unread', n: inbox.unread, hot: inbox.unread > 0, href: '#/inbox', action: null },
-    { label: 'Done this week', n: work.doneRecently.length, hot: false, href: null, action: () => void jumpTo('[data-card="done-recently"]') },
+    { label: 'Done this week', n: board.partial ? '…' : work.doneRecently.length, hot: false, href: null, action: () => void jumpTo('[data-card="done-recently"]') },
   ]);
 </script>
 
@@ -167,9 +167,14 @@
         </div>
       {/if}
 
-      {#if work.doneRecently.length}
+      {#if work.doneRecently.length || board.partial}
         <div class="work-card" data-card="done-recently">
           <h2>Done this week</h2>
+          {#if board.partial}
+            <p class="muted small" role="status">
+              {board.restLate ? 'Finished tasks have not loaded yet. Trying again…' : 'Still loading finished tasks…'}
+            </p>
+          {/if}
           <div role="list">{#each work.doneRecently as item (item.id)}<WorkRow {item} />{/each}</div>
         </div>
       {/if}

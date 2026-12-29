@@ -225,6 +225,50 @@ describe('a link that keeps dropping', () => {
   });
 });
 
+describe('a board still waiting for its finished tasks', () => {
+  /** Open tasks up, the whole list asked for and not answered; then the link drops and returns. */
+  async function halfLoaded() {
+    tearDown(board);
+    board = await freshBoard();
+    const rest = [deferred<unknown>(), deferred<unknown>()];
+    let n = 0;
+    const open = () => withCursor('E10', [item(), item({ id: 'I2', title: 'Paint fence' })]);
+    routes.set('/items', (_body, query) => {
+      if (query.has('closed')) return open();
+      if (query.has('ids')) return withCursor('E90', []); // I2 was deleted meanwhile
+      return rest[n++].promise;
+    });
+    await startLive(board);
+    expect(board.partial).toBe(true);
+    await reconnect();
+    changed(['I2']);
+    await settle();
+    return rest;
+  }
+  const whole = () => urls.filter((u) => u.endsWith('/items')).length;
+
+  it('never lets an answer from before the drop bring a deleted card back', async () => {
+    const rest = await halfLoaded();
+    ready('E90');
+    await settle();
+    rest[0].resolve(withCursor('E10', [item(), item({ id: 'I2', title: 'Paint fence' })]));
+    await settle();
+    expect(Object.keys(board.items)).toEqual(['I1']);
+    rest[1].resolve(withCursor('E91', [item(), item({ id: 'I3', title: 'Finished' })]));
+    await settle();
+    expect(Object.keys(board.items)).toEqual(['I1', 'I3']);
+    expect(board.partial).toBe(false);
+  });
+
+  it('asks for them again once, when the named cards are in', async () => {
+    await halfLoaded();
+    const before = whole();
+    ready('E90');
+    await settle();
+    expect(whole()).toBe(before + 1);
+  });
+});
+
 describe('live changes on a slow link', () => {
   it('changes to the open card share the next fetch instead of each starting one', async () => {
     const detail = { ...item(), subtasks: [], comments: [], events: [], checklists: [], attachments: [], watchers: [] };

@@ -581,12 +581,12 @@ describe('parallel startup and progressive accounts', () => {
 });
 
 describe('the first load keeps one copy of the tasks', () => {
-  it('copies them once for $state, with or without an edit in flight', async () => {
+  it('copies each answer once for $state, with or without an edit in flight', async () => {
     routes.set('/items', () => Array.from({ length: 50 }, (_, i) => item({ id: `I${i}`, tags: ['a'] })));
     const copies = vi.spyOn(globalThis, 'structuredClone');
     await startLive();
     expect(board.plainItems).toHaveLength(50);
-    expect(copies).toHaveBeenCalledTimes(1);
+    expect(copies).toHaveBeenCalledTimes(2); // the open tasks, then all of them
 
     // The mirror and the live map never share an object.
     board.items.I1.tags.push('b');

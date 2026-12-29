@@ -180,7 +180,7 @@ export class BoardStream extends BoardLoad {
   /** Part of an answer came down. After a failed start only the tasks count: a server that answers
    * `/me` and refuses the rest on every retry is not reached. */
   #arrived(path: string) {
-    if (this.ready || !this.token || (this.#startFailed && path !== '/items')) return;
+    if (this.ready || !this.token || (this.#startFailed && path.split('?')[0] !== '/items')) return;
     this.#waitForData();
   }
 
@@ -190,7 +190,8 @@ export class BoardStream extends BoardLoad {
     this.#startFailed = false;
   }
 
-  /** Stream first (buffering), then load, then apply the buffer: no gap, no reload loop.
+  /** Stream first (buffering), then load, then apply the buffer: no gap, no reload loop. A board
+   * with nothing up yet loads its open tasks first and the rest once they show.
    * The REST reads wait for the stream to be open, so an event committed between them and the
    * subscription cannot fall between the two. A failed start (any error but a 401, or the
    * stream dropping before the board is ready) retries with the reconnect backoff. */
@@ -227,6 +228,7 @@ export class BoardStream extends BoardLoad {
       this.#buffer = null;
       for (const ev of buffered) this.#apply(ev);
       this.ready = true;
+      if (this.partial) void this.loadRest();
       this.#endWait();
       this.#backoff = 1000;
       this.#clock = setInterval(() => {
@@ -442,7 +444,7 @@ export class BoardStream extends BoardLoad {
           void agents.refreshRoster((what, e) => this.loadFailed(what, e));
           if (this.openId) void liveActivity.load(this.openId);
           this.#refreshOpen();
-          this.#settleDue = this.#unsettled !== null;
+          this.#settleDue = this.#unsettled !== null || this.partial;
           this.#settle();
         }
         finish(true);
@@ -602,6 +604,7 @@ export class BoardStream extends BoardLoad {
     else {
       this.#scheduleReload(false);
       this.#scheduleDots();
+      if (this.partial) void this.loadRest();
     }
     void agents.caughtUp((what, e) => this.loadFailed(what, e));
     for (const fn of this.#listeners) fn({ type: 'items.changed' } as SlateEvent);
@@ -620,6 +623,9 @@ export class BoardStream extends BoardLoad {
     for (const id of cut) this.#refetchQueue.add(id);
     this.#refetching = null;
     this.#detailFlight = null;
+    // The finished tasks a first load still waits for: that answer is from before the drop, and no
+    // replayed event would correct it. #settle asks again.
+    this.cancelRest();
     void this.#flushRefetch();
   }
 
@@ -806,6 +812,7 @@ export class BoardStream extends BoardLoad {
   }
 
   #scheduleAccessReload() {
+    this.#unsettled = 'all';
     clearTimeout(this.#accessTimer);
     this.#accessTimer = setTimeout(() => void this.#reloadAccess(), 100);
   }

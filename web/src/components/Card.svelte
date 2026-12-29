@@ -63,7 +63,8 @@
   // whatever the card's field settings.
   const need = $derived(board.needFor(item));
   const blockers = $derived(item.blocked && !closed ? openBlockers(item, board.items) : []);
-  const hasBody = $derived(!!item.body_md.trim());
+  // Until the description arrives its mark is an empty space, so cards do not grow when it does.
+  const hasBody = $derived(item.body_md === undefined || !!item.body_md.trim());
   const dot = $derived(board.commentDots[item.id]);
   const standing = $derived.by(() => {
     const { ask, standing } = item;
@@ -173,8 +174,10 @@
 
   {#if counts}
     <span class="card-counts">
-      {#if show.has('description') && hasBody}<span class="count-ic" title="Has a description"
-          ><Icon name="lines" /></span
+      {#if show.has('description') && hasBody}<span
+          class="count-ic"
+          style:visibility={item.body_md === undefined ? 'hidden' : undefined}
+          title="Has a description"><Icon name="lines" /></span
         >{/if}
       {#if show.has('subtasks') && item.subtask_count > 0}<span class="count-ic" title="Subtasks"
           ><Icon name="subtasks" />{item.subtask_count}</span

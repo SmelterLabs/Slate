@@ -21,14 +21,13 @@ export const LIST: List = {
   ],
 };
 
-export function item(over: Partial<Item> = {}): Item {
+export function item(over: Partial<Item> = {}): Item & { body_md: string } {
   return {
     id: 'I1',
     list_id: 'L1',
     parent_id: null,
     kind: 'task',
     title: 'Fix gutter',
-    body_md: '',
     status: LIST.statuses[0],
     priority: null,
     start_at: null,
@@ -49,6 +48,7 @@ export function item(over: Partial<Item> = {}): Item {
     subtask_count: 0,
     comment_count: 0,
     ...over,
+    body_md: over.body_md ?? '',
   };
 }
 

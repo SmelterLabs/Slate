@@ -251,7 +251,8 @@ export interface Item {
   parent_id: string | null;
   kind: 'task';
   title: string;
-  body_md: string;
+  /** Absent while only the open tasks have loaded (`board.partial`): not the same as empty. */
+  body_md?: string;
   source?: TaskSource | null;
   source_chat?: ChatSource | null;
   status: Status | null;
@@ -488,6 +489,7 @@ export interface SlateEvent {
 }
 
 export interface ItemDetail extends Item {
+  body_md: string;
   subtasks: Item[];
   comments: Comment[];
   checklists?: Checklist[];
