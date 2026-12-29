@@ -10,7 +10,7 @@ import time
 from conftest import API
 from conftest import item_events as _events
 from measure import ARRIVES, HELD
-from test_clients import _assign, _runner
+from test_clients import _assign, _finishes, _runner
 
 # Reads the control file: marks each message seen, and ends with its own result on Stop.
 COOPERATIVE = """
@@ -85,6 +85,7 @@ def test_a_message_then_stop_reach_the_command_and_show_on_the_card(
     _, h = make_account("agent")
     item = _assign(client, alex, todo, title="Draft the notice", who=("agent", "alex"))
     runner, thread, done, beats = _start(client, h, tmp_path, item["id"], COOPERATIVE)
+    sent = _finishes(runner)
 
     new = client.post(
         f"{API}/items/{item['id']}/comments",
@@ -101,7 +102,7 @@ def test_a_message_then_stop_reach_the_command_and_show_on_the_card(
     _control(runner, item["id"], "item.stop_requested")
     thread.join(ARRIVES)
     assert done[0] == 1
-    saved = runner._records[item["id"]]["result"]
+    [saved] = sent
     assert saved["outcome"] == "answered"
     assert saved["reply"] == "Stopped after reading 1 message(s)"
     assert "waiting_on" not in saved
