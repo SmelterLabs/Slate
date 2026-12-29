@@ -52,11 +52,11 @@ from sse_starlette import EventSourceResponse, ServerSentEvent
 from slate import db
 from slate.api.auth import DbSession, ReadAuth, WriteAuth, unauthorized
 from slate.api.schemas import ItemOut
-from slate.db import page_within
+from slate.db import one_of, page_within
 from slate.models import Account, AccountKind, Event, Token, utcnow
 from slate.presence import presence
 from slate.ratelimit import Slots
-from slate.service import access, accounts, catchup, items, revert
+from slate.service import access, accounts, catchup, fanout, items, revert
 from slate.service.bus import bus
 from slate.service.core import EVENT_SIZE, event_payload
 
@@ -89,6 +89,7 @@ class Filters:
     actor_kind: str | None = None  # person | agent (polling only)
     # Replay after `items.changed`: nothing that message stands for, nor anything past it.
     beside_cards_until: str | None = None
+    ids: frozenset[str] | None = None  # only these events (replay for a `fanout.Listener`)
 
     @classmethod
     def parse(cls, type: str | None, item_id: str | None, actor_id: str | None = None) -> Filters:
@@ -136,6 +137,8 @@ def read_events(
         q = q.where(Event.actor_id == filters.actor_id)
     if filters.beside_cards_until is not None:
         q = q.where(Event.id <= filters.beside_cards_until, ~catchup.changes_card())
+    if filters.ids is not None:
+        q = q.where(Event.id.in_(one_of(filters.ids)))
     found, more = page_within(session, q, Event.id, EVENT_SIZE, limit, newest=tail)
     rows = [event_payload(ev) for ev in found]
     return (rows[::-1] if tail else rows), more
@@ -325,6 +328,10 @@ def _lapsed(session: Session, gate: access.EventGate) -> bool:
     )
 
 
+def _expired(gate: access.EventGate) -> bool:
+    return gate.expires_at is not None and gate.expires_at <= utcnow()
+
+
 def _bind(session: Session, gate: access.EventGate) -> bool:
     """Read as the stream's caller, reach recomputed; False when they are cut off."""
     mark = _reach_mark()
@@ -405,21 +412,27 @@ def _db_state(
 
 
 def _read_live_batch(
-    since: str, gate: access.EventGate | None = None
+    since: str, gate: access.EventGate | None = None, listener: fanout.Listener | None = None
 ) -> tuple[list[dict[str, Any]], str, bool, bool]:
-    """Read durable events with `id > since` from SQLite after a bus wake or heartbeat tick.
+    """Read durable events with `id > since` from SQLite after a bus wake or heartbeat tick, for a
+    `listener` (which has a gate) only those that may concern it.
 
     Returns `(projected_payloads, next_cursor, has_more, cut_off)`.
     """
+    heard = fanout.recent.missed(since, listener) if listener is not None else None
     with db.SessionLocal() as session:
         newer = select(Event).where(Event.id > since)
+        if heard is not None:
+            newer = newer.where(Event.id.in_(one_of(heard.ids)))
         rows, has_more = page_within(session, newer, Event.id, EVENT_SIZE, REPLAY_PAGE)
-        if not rows:
+        if not rows and heard is None:
             return [], since, False, False
+        next_cursor = rows[-1].id if heard is None or has_more else heard.upto
         raw_payloads = [event_payload(ev) for ev in rows]
-        next_cursor = rows[-1].id
         if gate is None:
             return raw_payloads, next_cursor, has_more, False
+        if listener is not None:
+            gate.forget_places()
         out: list[dict[str, Any]] = []
         for raw in raw_payloads:
             projected = _project_with_session(session, gate, raw)
@@ -432,7 +445,9 @@ def _read_live_batch(
         if _lapsed(session, gate):
             gate.denied = True
             return [], next_cursor, False, True
-        return out, next_cursor, has_more, False
+    if listener is not None and heard is None:
+        out = fanout.recent.sift(out, listener)
+    return out, next_cursor, has_more, False
 
 
 def _newest_id() -> str:
@@ -447,6 +462,30 @@ def _sse(payload: dict[str, Any]) -> ServerSentEvent:
         event=payload["type"],
         id=payload.get("id"),
     )
+
+
+async def _replay_heard(
+    since: str, gate: access.EventGate, listener: fanout.Listener
+) -> AsyncIterator[dict[str, Any] | str]:
+    """The replay for one listener: the missed events that may concern it, and after each page the
+    id it reaches to."""
+    while True:
+        heard = await stream_read(fanout.recent.missed, since, listener)
+        page, more = [], False
+        if heard is None or heard.ids:
+            only = Filters(ids=frozenset(heard.ids) if heard else None)
+            page, more = await stream_read(_read_page, since, only, gate)
+        if heard is not None and not more:
+            since = heard.upto
+        elif page:
+            since = page[-1]["id"]
+        if heard is None:
+            page = await stream_read(fanout.recent.sift, page, listener)
+        for payload in page:
+            yield payload
+        yield since
+        if gate.denied or not more:
+            return
 
 
 async def _replay(
@@ -512,6 +551,7 @@ async def payloads(
     live: bool = False,
     expected_generation: str | None = None,
     coalesce: bool = False,
+    listener: fanout.Listener | None = None,
 ) -> AsyncIterator[StreamItem]:
     """Every event after `since` that the caller may see, in id order: the replay from the
     SQLite `events` table, then `Ready`, then durable live rows woken by the bus (or caught on
@@ -519,7 +559,9 @@ async def payloads(
     the id-less transient messages (`item.activity`, `updates.available`): they pass the same
     gate and filters, and never move the cursor. `coalesce` (a caller with no filters) replaces
     the replayed card events with one id-less `items.changed` naming the cards to fetch again
-    (`catchup.missed`), sent first: a link that drops after it has moved no cursor past it."""
+    (`catchup.missed`), sent first: a link that drops after it has moved no cursor past it.
+    `listener` (a caller with a gate and no filters) leaves out the events that cannot concern that
+    account (`fanout.recent`)."""
     async with bus.subscribe(live=live) as sub:
         if since is None:
             cursor, generation, _, lapsed = await stream_read(_db_state, None, gate)
@@ -545,18 +587,34 @@ async def payloads(
                         yield {"type": "items.changed", "ids": missed.ids}
                     newest = missed.until
                     replay = replace(filters, beside_cards_until=newest)
-                async for payload in _replay(cursor, replay, gate):
+                pages = (
+                    _replay(cursor, replay, gate)
+                    if listener is None
+                    else _replay_heard(cursor, gate, listener)
+                )
+                checked = time.monotonic()
+                async for payload in pages:
                     if gate is not None and gate.denied:
                         return
+                    if isinstance(payload, str):  # as far as a page that may have had nothing
+                        cursor = payload
+                        if time.monotonic() - checked >= PING_SECONDS:
+                            checked = time.monotonic()
+                            yield Heartbeat(cursor=cursor, generation=generation)
+                        continue
                     cursor = payload["id"]
                     yield payload
+                if gate is not None and gate.denied:  # cut off between two pages: not caught up
+                    return
                 if newest > cursor:
                     cursor = newest
                 yield Ready(cursor=cursor, generation=generation, reset=False)
 
+        checked = time.monotonic()  # events a listener passes over do not put off the heartbeat
         while True:
+            wait = checked + PING_SECONDS - time.monotonic()
             try:
-                first = await asyncio.wait_for(sub.get(), timeout=PING_SECONDS)
+                first = await asyncio.wait_for(sub.get(), timeout=wait)
             except TimeoutError:
                 first = None
 
@@ -575,7 +633,7 @@ async def payloads(
                     generation = current_gen
                 while newest > cursor:
                     batch, cursor, has_more, cut_off = await stream_read(
-                        _read_live_batch, cursor, gate
+                        _read_live_batch, cursor, gate, listener
                     )
                     if cut_off:
                         return
@@ -585,6 +643,7 @@ async def payloads(
                     if not has_more:
                         break
                 yield Heartbeat(cursor=cursor, generation=generation)
+                checked = time.monotonic()
                 continue
 
             woken = [first, *sub.take_ready()]
@@ -597,11 +656,23 @@ async def payloads(
                 elif live and m.get("type"):
                     transient.append(m)
 
+            if (
+                listener is not None
+                and not _expired(gate)
+                and all(m.get("id") for m in woken)
+                and await fanout.recent.reach(max(m["id"] for m in woken))
+                and (passed := fanout.recent.quiet(cursor, listener)) is not None
+            ):
+                # What cannot concern this account costs it no query, session or thread. It says
+                # nothing about the token either, so `checked` stays: the heartbeat looks.
+                cursor = passed
+                continue
+
             if check_durable:
                 saw_any = False
                 while True:
                     batch, next_cursor, has_more, cut_off = await stream_read(
-                        _read_live_batch, cursor, gate
+                        _read_live_batch, cursor, gate, listener
                     )
                     if cut_off:
                         return
@@ -639,6 +710,7 @@ async def payloads(
                     m = projected
                 if filters.matches(m):
                     yield m
+            checked = time.monotonic()
 
 
 def _control_sse(

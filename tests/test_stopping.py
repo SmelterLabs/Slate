@@ -109,7 +109,7 @@ async def test_a_stop_while_an_event_is_judged_still_checks_the_caller(db, monke
     def gone(session):
         raise access.Forbidden("this token no longer works")
 
-    def not_theirs(*_):
+    async def not_theirs(*_):
         bus.stop()
         return False
 

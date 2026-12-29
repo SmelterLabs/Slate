@@ -20,22 +20,18 @@ at most `TAIL_SCAN` events back) and `next_since` is the newest event id: a cold
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator, Sequence
 from typing import Any
 
-from sqlalchemy import and_, bindparam, case, exists, func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from slate.models import (
     Account,
-    AgentThread,
-    Comment,
     Event,
     Item,
     ItemAssignee,
     List,
-    Role,
     Section,
     Status,
     StatusKind,
@@ -153,142 +149,6 @@ def _held(session: Session, account_id: str, item_ids: set[str]) -> tuple[set[st
         )
     )
     return set(assigned), set(watched)
-
-
-# --- Whom an event may concern ---------------------------------------------------------------
-#
-# Working out what an event means to an agent (`why`, `work.is_takeable`) is far too much work to
-# repeat for every connected agent on every change. An event of these types concerns only the
-# accounts its payload names and those tied to its task (`_TIED`), so everyone else can skip it.
-# Any other type, a new one included, is always looked at in full: add one here only after
-# deciding that this holds for it (`tests/test_agent_fanout.py` asks).
-SKIPPABLE_TYPES = frozenset(
-    [
-        "channel.read",
-        "checklist.created",
-        "checklist.deleted",
-        "checklist.entry_added",
-        "checklist.entry_checked",
-        "checklist.entry_removed",
-        "checklist.entry_unchecked",
-        "checklist.entry_updated",
-        "checklist.updated",
-        "comment.answered",
-        "comment.assigned",
-        "comment.deleted",
-        "comment.edited",
-        "comment.reacted",
-        "comment.resolved",
-        "comment.seen",
-        "comment.unreacted",
-        "doc.agent_turn",
-        "doc.comment_assigned",
-        "doc.comment_edited",
-        "doc.comment_resolved",
-        "doc.commented",
-        "doc.mentioned",
-        "doc.mentioned_agent",
-        "doc.updated",
-        "inbox.cleared",
-        "inbox.read",
-        "item.approval_decided",
-        "item.archived",
-        "item.assigned",
-        "item.attachment_added",
-        "item.attachment_removed",
-        "item.blocked",
-        "item.commented",
-        "item.created",
-        "item.deleted",
-        "item.due",
-        "item.due_realigned",
-        "item.due_soon",
-        "item.late_result_retained",
-        "item.linked",
-        "item.mentioned",
-        "item.moved",
-        "item.overdue",
-        "item.purged",
-        "item.read",
-        "item.reminder",
-        "item.reminder_removed",
-        "item.reminder_set",
-        "item.reported",
-        "item.restored",
-        "item.retries_paused",
-        "item.retries_resumed",
-        "item.run_failed",
-        "item.run_requested",
-        "item.split",
-        "item.stalled",
-        "item.status_changed",
-        "item.stop_requested",
-        "item.trashed",
-        "item.unarchived",
-        "item.unblocked",
-        "item.unlinked",
-        "item.unparked",
-        "item.unwatched",
-        "item.updated",
-        "item.watched",
-        "item.work_finished",
-        "item.work_started",
-        "message.agent_turn",
-        "message.deleted",
-        "message.edited",
-        "message.mentioned_agent",
-        "message.posted",
-        "message.reacted",
-        "message.task_created",
-        "message.unreacted",
-    ]
-)
-
-
-def _tied() -> Any:
-    """Is account `me` tied to task `item`? Everyone `why`, `work.eligible` and the agent
-    stream's `closed` hint could answer for: its assignees, its watchers, who it waits on, who
-    has an open Ask on it, who keeps a thread on it and, with `pool`, anyone while nobody is
-    assigned. A guest, or its own agent, is not shown a workspace agent's assignment
-    (`access._guest_criteria`), so with `pool` any task may look free to it. A new way in there
-    goes here too."""
-    me, item = bindparam("me"), bindparam("item")
-    assignees = exists().where(ItemAssignee.item_id == item)
-    guests = select(Account.id).where(Account.role == Role.guest)
-    reads_as_guest = exists().where(
-        Account.id == me, or_(Account.id.in_(guests), Account.owner_account_id.in_(guests))
-    )
-    return select(
-        or_(
-            assignees.where(ItemAssignee.account_id == me),
-            exists().where(Watcher.item_id == item, Watcher.account_id == me),
-            exists().where(Item.id == item, Item.waiting_on_account_id == me),
-            exists().where(
-                Comment.item_id == item, Comment.assignee_id == me, Comment.resolved_at.is_(None)
-            ),
-            exists().where(AgentThread.item_id == item, AgentThread.account_id == me),
-            and_(bindparam("pool"), or_(~assignees, reads_as_guest)),
-        )
-    )
-
-
-_TIED = _tied()
-
-
-def may_concern(session: Session, account: Account, payload: dict[str, Any], *, pool: bool) -> bool:
-    """False only when the event cannot be news, work, a control or a closed hint for the
-    account; True when it can, or when that is not clear. `payload` is `core.event_payload`'s;
-    `pool`: the account also takes tasks nobody is assigned to. Call it on a session with no
-    caller bound: a tie the caller may not read is still a tie."""
-    if payload.get("type") not in SKIPPABLE_TYPES:
-        return True
-    text = json.dumps(payload, ensure_ascii=False)
-    if account.id in text or account.handle in text:
-        return True
-    item_id = payload.get("item_id")
-    if item_id is None:  # chat, pages and read marks have none; a task's event always does
-        return payload["type"].startswith(("item.", "comment.", "checklist."))
-    return bool(session.scalar(_TIED, {"me": account.id, "item": item_id, "pool": pool}))
 
 
 def checkin(

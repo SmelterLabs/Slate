@@ -122,8 +122,8 @@ def today(
     keys_only: bool = False,
     scope: TodayScope = "mine",
 ) -> dict[str, Any]:
-    """`keys_only`: each group holds `(id, priority, due_at, start_at)` rows instead of items, so
-    the caller can take the views from the item cache.
+    """`keys_only`: each group holds rows of the few columns used here instead of items, so the
+    caller can take the views from the item cache.
 
     `scope="mine"` (default) limits `overdue` and `today` to tasks assigned to `account_id` or
     unassigned tasks created by `account_id` (while always keeping tasks `waiting_on` the caller).
@@ -146,7 +146,7 @@ def today(
     )
     lead_days = lead_days_for(acct)
     cols = (
-        (Item.id, Item.priority, Item.due_at, Item.start_at, Item.due_date_only)
+        (Item.id, Item.priority, Item.due_at, Item.start_at, Item.due_date_only, Item.created_at)
         if keys_only
         else (Item,)
     )
@@ -196,7 +196,8 @@ def today(
     from slate.service.items import priority_sort_key
 
     for group in groups.values():
-        group.sort(key=priority_sort_key)
+        # Equals oldest first, not in the order SQLite happened to find them.
+        group.sort(key=lambda item: (*priority_sort_key(item), item.created_at, item.id))
     first_ask = (
         select(Comment.item_id, func.min(Comment.created_at).label("asked_at"))
         .where(Comment.assignee_id == account_id, Comment.resolved_at.is_(None))

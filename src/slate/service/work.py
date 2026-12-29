@@ -16,7 +16,7 @@ Which task: `eligible()` in SQL, best first.
 
 - Scope: open tasks assigned to the account or waiting on it; with `pool`, also tasks with no
   assignee in lists the caller may edit. Narrowed by `list_id`, `section_id`, `tag`. A new way
-  into scope also goes into `checkin._tied`, or the accounts it adds are not woken.
+  into scope also goes into `fanout._ties`, or the accounts it adds are not woken.
 - Skipped: done/cancelled, archived (or in an archived list or section), blocked by an open
   task (`links.blocked_item_ids()`, the same rule as the item view's `blocked`), not started yet
   (`start_at` in the future), due-gated (below), waiting on someone else, flagged `review`
