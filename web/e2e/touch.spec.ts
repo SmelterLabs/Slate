@@ -283,6 +283,27 @@ test.describe('iPad', () => {
     await expect(page.locator('.column[data-status="To do"] .card .title, .column[data-status="To do"] .card')).not.toHaveCount(0);
   });
 
+  test('a card held by a part that someone else’s change takes away still follows and drops', async ({ page }) => {
+    const { listId, ids } = await makeList('Touch redrawn', ['Held']);
+    await api('PATCH', `/items/${ids.Held}`, { body_md: 'Some words' });
+    await signedIn(page, `/#/list/${listId}`, { live: true });
+    const mark = '.card:has-text("Held") [title="Has a description"]';
+    const start = await center(page, mark);
+    const doing = (await page.locator('.column[data-status="Doing"]').boundingBox())!;
+    await finger(page, start, [
+      { x: start.x + 20, y: start.y + 20 },
+      {
+        run: async () => {
+          await api('PATCH', `/items/${ids.Held}`, { body_md: '' }, seed().agent);
+          await expect(page.locator(`.column ${mark}`)).toHaveCount(0);
+        },
+      },
+      { x: doing.x + doing.width / 2, y: start.y },
+    ]);
+    await expect(page.locator('.touch-ghost')).toHaveCount(0);
+    await expect.poll(() => statusOf(ids.Held)).toBe('Doing');
+  });
+
   test('reorder checklist entries by finger', async ({ page }) => {
     const { listId, ids } = await makeList('Touch checklist', ['Has a checklist']);
     await api('POST', `/items/${ids['Has a checklist']}/checklists`, { name: 'Steps', items: ['One', 'Two', 'Three'] });
