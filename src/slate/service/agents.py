@@ -92,21 +92,23 @@ def roster(
     last_event_at = dict(
         session.execute(select(Account.id, newest_at).where(Account.id.in_(ids))).all()
     )
+    # Not joined to the assignments: that would read each assigned task's row, text included.
+    open_items = (
+        select(Item.id)
+        .join(List, List.id == Item.list_id)
+        .join(Section, Section.id == List.section_id)
+        .outerjoin(Status, Status.id == Item.status_id)
+        .where(
+            LIVE_WORK_LIST,
+            Item.archived_at.is_(None),
+            Item.completed_at.is_(None),
+            (Status.kind.is_(None)) | Status.kind.not_in([StatusKind.done, StatusKind.cancelled]),
+        )
+    )
     open_assigned = dict(
         session.execute(
             select(ItemAssignee.account_id, func.count())
-            .join(Item, Item.id == ItemAssignee.item_id)
-            .join(List, List.id == Item.list_id)
-            .join(Section, Section.id == List.section_id)
-            .outerjoin(Status, Status.id == Item.status_id)
-            .where(
-                ItemAssignee.account_id.in_(ids),
-                LIVE_WORK_LIST,
-                Item.archived_at.is_(None),
-                Item.completed_at.is_(None),
-                (Status.kind.is_(None))
-                | Status.kind.not_in([StatusKind.done, StatusKind.cancelled]),
-            )
+            .where(ItemAssignee.account_id.in_(ids), ItemAssignee.item_id.in_(open_items))
             .group_by(ItemAssignee.account_id)
         ).all()
     )
