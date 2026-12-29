@@ -105,7 +105,7 @@
               </button>
             </div>
             <p class="muted small">
-              Run this on your Slate host to update. To enable one-click updates from the board,
+              To update, run this in the folder with Slate’s compose.yaml, on the computer that runs Slate. To enable one-click updates from the board,
               set <code>SLATE_UPDATER_URL</code> and <code>SLATE_UPDATER_TOKEN</code> in your server
               <code>.env</code> and run <code>deploy/server/deploy.sh</code>.
             </p>
