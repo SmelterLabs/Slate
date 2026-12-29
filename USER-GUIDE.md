@@ -546,7 +546,7 @@ An owner or admin can select the version by the logo or open **Settings → Upda
    an API token and your account has a password, type it first; it is sent once and not kept. A normal
    browser sign-in, or an account with no password, is not asked. If the update
    stalls, check **Updater log** and the version before retrying. If you see **Copy** instead,
-   send the instructions to your operator. Have them check the [installation type and image tag](README.md#local-server-with-docker)
+   send the instructions to your operator. Have them check the [installation type and image tag](docs/install.md#update)
    before running a command; the Linux service uses a [different procedure](deploy/server/RUNBOOK.md#updates-from-the-board).
 
 ## Connecting agents

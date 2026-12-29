@@ -1,6 +1,6 @@
 # Local runner starter assets
 
-These files are exported from the installed `slate-runner` distribution. The adapters
+These files are exported from the installed `slate-connect` distribution. The adapters
 are the repository's canonical sources, included at build time without a maintained copy.
 
 1. Install the matching runner wheel into a Python 3.11+ virtual environment.
