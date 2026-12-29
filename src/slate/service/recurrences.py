@@ -44,7 +44,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from dateutil.rrule import DAILY, MONTHLY, WEEKLY, YEARLY, rrule, rrulestr
-from sqlalchemy import func, or_, select
+from sqlalchemy import Row, and_, exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from slate import dates
@@ -986,7 +986,7 @@ def _previous_instance(session: Session, rule: Recurrence, before: datetime) -> 
     )
 
 
-def _filer(rule: Recurrence) -> Actor:
+def _filer(rule: Recurrence | Row) -> Actor:
     """A rule files its cards as whoever wrote it, whoever made the next one due (the scheduler,
     a person closing the last one, Run now): the words are the rule's, and what a guest wrote
     must not become a member's (service/guests.py)."""
@@ -1001,13 +1001,25 @@ def _may_file(session: Session, rule: Recurrence) -> bool:
 def _reaches(session: Session, rule: Recurrence, list_id: str, level: int) -> bool:
     """Whether the rule's creator has `level` on `list_id` now. A card of the rule may have been
     moved where they have none: the rule neither reads nor changes it there."""
-    creator = session.get(Account, rule.created_by)
+    reach = _reach(session, rule.created_by)
+    return reach is not None and reach.list_level(list_id) >= level
+
+
+def _reach(session: Session, creator_id: str) -> access.Access | None:
+    """What a rule's creator may reach now; None when they are disabled or gone."""
+    creator = session.get(Account, creator_id)
+    if creator is None or creator.disabled_at is not None:
+        return None
     with access.unrestricted(session):
-        return (
-            creator is not None
-            and creator.disabled_at is None
-            and access.compute(session, creator).list_level(list_id) >= level
-        )
+        return access.compute(session, creator)
+
+
+def _horizon(rule: Recurrence | Row, now: datetime) -> datetime:
+    """An occurrence up to here is due to be filed at `now`: `lead_days` ahead in local days, not
+    24-hour blocks. On the night clocks fall back a 48 h window ended an hour before the second
+    midnight and that day's instance waited a day."""
+    local = now.astimezone(ZoneInfo(rule.timezone))
+    return (local + timedelta(days=rule.lead_days)).astimezone(UTC)
 
 
 def _spawn(cx: Change, rule: Recurrence, occ: Occurrence, source: Item | None = None) -> Item:
@@ -1080,10 +1092,7 @@ def _materialize_rule(session: Session, actor: Actor, rule_id: str, now: datetim
         if not _may_file(session, rule):
             cx.set(rule, "paused_at", now, "recurrence.paused")
             return spawned
-        # Local days, not 24-hour blocks: on the night clocks fall back a 48 h window ended an
-        # hour before the second midnight and that day's instance waited a day.
-        tz = ZoneInfo(rule.timezone)
-        horizon = (now.astimezone(tz) + timedelta(days=rule.lead_days)).astimezone(UTC)
+        horizon = _horizon(rule, now)
         cursor: datetime | None = None
         recorded = len(cx.events)
         if rule.trigger == RecurTrigger.on_done:
@@ -1150,13 +1159,25 @@ class MaterializeResult(list[Item]):
 def materialize(session: Session, now: datetime | None = None) -> MaterializeResult:
     """Spawn every active rule's due instances up to `now + lead_days`. Safe to run any time.
 
-    Each rule is its own short transaction, acted by the rule's creator with source `system`
-    and `session_ref` `recurrence:<id>`. A rule that fails is logged, recorded in `.errors`
-    for Health monitoring, and skipped so other rules still run; it is retried on the next tick.
+    The rules are read once, without the write lock, and one that is waiting for its day is passed
+    over. Each of the others is its own short transaction, acted by the rule's creator with source
+    `system` and `session_ref` `recurrence:<id>`. A rule that fails is logged, recorded in
+    `.errors` for Health monitoring, and skipped so other rules still run; it is retried on the
+    next tick.
     """
     now = now or utcnow()
-    rows = session.execute(
-        select(Recurrence.id, Recurrence.created_by)
+    started = exists(Item.id).where(Item.recurrence_id == Recurrence.id)
+    rules = session.execute(
+        select(
+            Recurrence.id,
+            Recurrence.created_by,
+            Recurrence.list_id,
+            Recurrence.timezone,
+            Recurrence.lead_days,
+            Recurrence.next_run_at,
+            # Its first task was the only one to come from the schedule: the cursor goes.
+            and_(Recurrence.trigger == RecurTrigger.on_done, started).label("off_schedule"),
+        )
         .where(
             Recurrence.paused_at.is_(None),
             Recurrence.ended_at.is_(None),
@@ -1164,16 +1185,23 @@ def materialize(session: Session, now: datetime | None = None) -> MaterializeRes
         )
         .order_by(Recurrence.next_run_at)
     ).all()
-    session.rollback()  # end the read; each rule is re-read under the write lock
+    reach: dict[str, access.Access | None] = {}
     spawned: list[Item] = []
     errors: list[str] = []
-    for rule_id, creator in rows:
-        actor = Actor(creator, Source.system, session_ref=f"recurrence:{rule_id}")  # as `_filer`
+    for rule in rules:
         try:
-            spawned += _materialize_rule(session, actor, rule_id, now)
+            if rule.created_by not in reach:
+                reach[rule.created_by] = _reach(session, rule.created_by)
+            creator = reach[rule.created_by]
+            may_file = creator is not None and creator.list_level(rule.list_id) >= access.EDIT
+            if may_file and not rule.off_schedule and rule.next_run_at > _horizon(rule, now):
+                continue
+            session.rollback()  # end the read; the rule is re-read under the write lock
+            spawned += _materialize_rule(session, _filer(rule), rule.id, now)
         except Exception as exc:
-            log.exception("recurrence %s failed to materialize; retrying next tick", rule_id)
-            errors.append(f"recurrence {rule_id}: {type(exc).__name__}: {exc}")
+            log.exception("recurrence %s failed to materialize; retrying next tick", rule.id)
+            errors.append(f"recurrence {rule.id}: {type(exc).__name__}: {exc}")
+    session.rollback()  # leave no read open
     return MaterializeResult(spawned, errors)
 
 

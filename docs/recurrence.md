@@ -40,11 +40,17 @@ create, resume and re-shape (PATCH of `rrule`/`dtstart`/`timezone`) to the first
 on or after today in the rule's zone, on or after `dtstart`, and after the latest instance already
 spawned. So a rule never back-fills the past, and a pause skips what fell inside it.
 
-**`materialize(session, now)`**, per active rule (not paused, not ended, cursor set), in its own
-`apply_change()` block, re-read under the write lock: walk occurrences from the cursor while `at <=
-now + lead_days`. First the rule's creator must still be enabled and able to edit its list (a
-removed share, a disabled account); otherwise the rule is paused (`recurrence.paused`) until a
-person resumes it, and nothing is spawned. Then:
+**`materialize(session, now)`** reads the active rules (not paused, not ended, cursor set) once,
+without the write lock, and passes over each one that is only waiting for its day: its cursor is
+later than `now + lead_days` (local days in the rule's zone, `_horizon`) and its creator may still
+file there. So an idle tick costs one read of the rules and one of each creator's rights, however
+many rules there are. A rule edited after that read is judged again on the next tick. Tests:
+`tests/test_recurrence_ticks.py`.
+
+Every other rule gets its own `apply_change()` block, re-read under the write lock: walk
+occurrences from the cursor while `at <= now + lead_days`. First the rule's creator must still be
+enabled and able to edit its list (a removed share, a disabled account); otherwise the rule is
+paused (`recurrence.paused`) until a person resumes it, and nothing is spawned. Then:
 
 1. If an item with `(recurrence_id, occurrence_at)` already exists, step over it.
 2. `spawn_always`: spawn. Otherwise look for the open instance (latest by `occurrence_at`; not

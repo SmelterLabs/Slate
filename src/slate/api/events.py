@@ -45,7 +45,7 @@ from fastapi import (
     status,
 )
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, bindparam, exists, func, or_, select
 from sqlalchemy.orm import Session
 from sse_starlette import EventSourceResponse, ServerSentEvent
 
@@ -315,17 +315,39 @@ def _fresh(gate: access.EventGate, mark: str) -> None:
     _gate_loaded[gate] = (time.monotonic(), mark)
 
 
+# The account is disabled or gone, or the token (if the stream has one) is revoked, expired or
+# gone. The parameters are `_caller(gate)`.
+_LAPSED = or_(
+    ~exists(Account.id).where(Account.id == bindparam("account"), Account.disabled_at.is_(None)),
+    and_(
+        bindparam("token", type_=Token.id.type).is_not(None),
+        ~exists(Token.id).where(
+            Token.id == bindparam("token"),
+            Token.revoked_at.is_(None),
+            or_(Token.expires_at.is_(None), Token.expires_at > bindparam("now")),
+        ),
+    ),
+)
+# What `_db_state` reads. Subqueries: SQLite seeks to one end of an index for a lone min or max,
+# but reads the whole index when one SELECT asks for both.
+_STATE = select(
+    select(func.max(Event.id)).scalar_subquery(),
+    select(func.min(Event.id)).scalar_subquery(),
+    exists(Event.id).where(Event.id == bindparam("cursor")),
+    _LAPSED,
+)
+
+
+def _caller(gate: access.EventGate | None) -> dict[str, Any]:
+    return {
+        "account": gate.account_id if gate else None,
+        "token": gate.token_id or None if gate else None,
+        "now": utcnow(),
+    }
+
+
 def _lapsed(session: Session, gate: access.EventGate) -> bool:
-    """The account is disabled or gone, or the token is revoked, expired or gone."""
-    account = session.get(Account, gate.account_id)
-    if account is None or account.disabled_at:
-        return True
-    if not gate.token_id:
-        return False
-    token = session.get(Token, gate.token_id)
-    return bool(
-        token is None or token.revoked_at or (token.expires_at and token.expires_at <= utcnow())
-    )
+    return session.scalar(select(_LAPSED), _caller(gate))
 
 
 def _expired(gate: access.EventGate) -> bool:
@@ -391,24 +413,14 @@ def _gate_check(gate: access.EventGate, payload: dict[str, Any]) -> dict[str, An
 def _db_state(
     check_cursor: str | None = None, gate: access.EventGate | None = None
 ) -> tuple[str, str, bool, bool]:
-    """Read `(newest_id, generation, cursor_valid, lapsed)` from the durable SQLite event log."""
+    """Read `(newest_id, generation, cursor_valid, lapsed)` from the durable SQLite event log, in
+    one statement: every open stream asks this every `PING_SECONDS`."""
     with db.SessionLocal() as session:
-        lapsed = _lapsed(session, gate) if gate is not None else False
-        # Two subqueries: SQLite seeks to one end of an index for a lone min or max, but reads
-        # the whole index when one SELECT asks for both.
-        first_id, newest_id = session.execute(
-            select(
-                select(func.min(Event.id)).scalar_subquery(),
-                select(func.max(Event.id)).scalar_subquery(),
-            )
+        newest, first, found, lapsed = session.execute(
+            _STATE, {"cursor": check_cursor, **_caller(gate)}
         ).one()
-        generation = first_id or ""
-        newest = newest_id or ""
-        if check_cursor in (None, "", "0"):
-            valid = True
-        else:
-            valid = session.scalar(select(Event.id).where(Event.id == check_cursor)) is not None
-        return newest, generation, valid, lapsed
+    valid = check_cursor in (None, "", "0") or found
+    return newest or "", first or "", valid, gate is not None and lapsed
 
 
 def _read_live_batch(

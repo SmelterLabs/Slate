@@ -23,7 +23,8 @@ Module: `src/slate/api/events.py`, mounted from `app.py` by `events.install(app)
   `generation`, those frames are sent as `: ready` and `: heartbeat` SSE comments so older
   event-only clients never receive control payloads as events. Every heartbeat tick checks the
   SQLite `events` table for out-of-band commits or database restores, at a cost that does not grow
-  with the log (`_db_state` seeks its oldest id, its newest id and the cursor). When a supplied `since`
+  with the log (`_db_state` seeks its oldest id, its newest id and the cursor, and checks the token
+  and the account, all in one statement). When a supplied `since`
   cursor is missing from `events` or `generation` does not match, `ready` carries `reset: true` at
   the current database cursor instead of replaying from a stale timeline. The replay and live reads
   enforce the caller's own access, bound for every caller (unrestricted ones too), so they show
