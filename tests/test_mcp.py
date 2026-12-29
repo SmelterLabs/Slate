@@ -1252,6 +1252,30 @@ async def test_stdio_mode_calls_rest_with_the_token():
     assert first.headers["x-slate-session-ref"] == "laptop"
 
 
+@pytest.mark.parametrize(
+    ("status", "body"), [(200, b"<html>Sign in"), (200, b""), (202, b""), (302, b"")]
+)
+async def test_stdio_mode_takes_only_slate_s_reply_for_success(status, body):
+    """A sign-in page or a redirect in front of Slate must not read as a finished write."""
+    backend = mcp_server.RestBackend(
+        httpx.AsyncClient(
+            transport=httpx.MockTransport(lambda _request: httpx.Response(status, content=body)),
+            base_url="http://slate.example.com",
+        ),
+        token="t",
+    )
+    async with Client(
+        mcp_server.build_server(lambda _ctx: backend, list(mcp_tools.TOOLS))
+    ) as client:
+        for action, params in (
+            ("create", {"list_id": "L1", "title": "x"}),
+            ("delete", {"id": "a"}),
+        ):
+            assert err(
+                await call(client, "slate_item", action, **params)
+            ) == mcp_stdio.not_from_slate("http://slate.example.com", status)
+
+
 async def test_stdio_mode_end_to_end_against_the_rest_api(client, alex, todo):
     """The REST client's paths and bodies are right: route MockTransport into the real app."""
 
