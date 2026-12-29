@@ -60,8 +60,8 @@ def usage_counts(session: Session) -> dict[str, int]:
     counts = dict(
         session.execute(
             select(ItemTag.tag_id, func.count())
-            .join(Item, Item.id == ItemTag.item_id)
-            .where(Item.archived_at.is_(None))
+            # Not a join: that would read each tagged task's row, text included.
+            .where(ItemTag.item_id.in_(select(Item.id).where(Item.archived_at.is_(None))))
             .group_by(ItemTag.tag_id)
         ).all()
     )
