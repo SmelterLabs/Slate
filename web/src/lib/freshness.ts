@@ -6,6 +6,7 @@
 // worker answers `/` from its cache but never touches /healthz. Unsaved view changes are on the
 // account already (prefs `view_drafts`).
 
+import { SILENCE_MS } from './api';
 import { build } from './build.svelte';
 
 const ENTRY = /\/assets\/index-[^"'\s]+\.js/;
@@ -58,7 +59,7 @@ let checking = false;
 /** The server's /healthz body, which also carries the build's rev; null when unreachable. */
 async function health(): Promise<Record<string, unknown> | null> {
   try {
-    const res = await fetch('/healthz', { cache: 'no-store' });
+    const res = await fetch('/healthz', { cache: 'no-store', signal: AbortSignal.timeout(SILENCE_MS) });
     if (!res.ok) return null;
     const body = (await res.json()) as Record<string, unknown>;
     build.take(body);
