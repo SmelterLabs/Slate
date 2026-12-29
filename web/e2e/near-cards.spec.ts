@@ -29,7 +29,10 @@ test.beforeAll(async () => {
   ).id;
   const plan = Array.from({ length: OTHERS + 1 }, (_, g) => Array.from({ length: g ? EACH : LONG }, () => tag(g))).flat();
   for (const [i, t] of plan.entries()) {
-    items.push({ id: (await api<{ id: string }>('POST', '/items', { list_id: listId, title: `Near ${i}`, tags: [t] })).id, tag: t });
+    // On a phone a long title takes more lines: every second group is taller, and the first is mixed.
+    const long = t === tag(0) ? i % 5 > 2 : Number(t.slice(-2)) % 2 === 0;
+    const title = `Near ${i}${long ? ' with a title that takes more than one line on a phone' : ''}`;
+    items.push({ id: (await api<{ id: string }>('POST', '/items', { list_id: listId, title, tags: [t] })).id, tag: t });
   }
   // Only the very last task has the long status.
   await api('PATCH', `/items/${items.at(-1)!.id}`, { status: 'Waiting for the supplier' });
@@ -49,6 +52,21 @@ async function open(page: Page, layout = 'Board') {
   await expect(group(page, LAST).locator('.count')).toHaveText(String(EACH));
   await expect(built(page, tag(0)).first()).toBeVisible();
 }
+
+/** A browser without scroll anchoring (Safari 26 and older): it neither holds the page nor says it can. */
+const withoutAnchoring = (page: Page) =>
+  page.addInitScript(() => {
+    const supports = CSS.supports.bind(CSS) as (...a: string[]) => boolean;
+    CSS.supports = (...a: string[]) => a[0] !== 'overflow-anchor' && supports(...a);
+    addEventListener('DOMContentLoaded', () => {
+      document.head.append(Object.assign(document.createElement('style'), { textContent: '* { overflow-anchor: none !important; }' }));
+    });
+  });
+const toTheEnd = (page: Page) =>
+  expect(async () => {
+    await page.locator('main').evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(built(page, LAST)).toHaveCount(EACH, { timeout: 250 });
+  }).toPass();
 
 test('the board builds the columns near the screen, and a column seen once stays', async ({ page }) => {
   await open(page);
@@ -134,6 +152,23 @@ for (const layout of ['Board', 'List', 'Table']) {
   });
 }
 
+test('"Show on board" reaches a card a screen or two up, past rows not built yet, without scroll anchoring', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 720 });
+  const target = items.find((i) => i.tag === tag(OTHERS - 2))!; // the first of its group: the rest are in between
+  await api('POST', `/items/${target.id}/comments`, { body_md: 'Which size?', assignee: 'alex' }, seed().agent);
+  await withoutAnchoring(page);
+  await open(page, 'List');
+  // Taller than the place held for them, so building them on the way moves the page.
+  await page.addStyleTag({ content: `[data-group="${target.tag}"] .row { min-height: 60px; }` });
+  await toTheEnd(page);
+  const card = page.locator(`main .row[data-item="${target.id}"]`);
+  await expect(card).toHaveCount(0);
+  await page.locator('.nb-pill').click();
+  await page.locator(`.nb-pop [data-item="${target.id}"] [data-show-on-board]`).click();
+  await expect(card).toBeFocused();
+  await expect(card).toBeInViewport({ ratio: 0.5 });
+});
+
 const middle = async (page: Page, id: string) => {
   const box = (await page.locator(`.card[data-item="${id}"]`).boundingBox())!;
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -159,6 +194,40 @@ test('by mouse: a card dropped on a column the board had not built', async ({ pa
 
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  for (const layout of ['List', 'Table']) {
+    for (const anchoring of [true, false]) {
+      test(`the ${layout} holds still while reading up, ${anchoring ? 'with' : 'without'} the browser's scroll anchoring`, async ({ page }) => {
+        if (!anchoring) await withoutAnchoring(page);
+        await open(page, layout);
+        await streamLive(page);
+        const main = page.locator('main');
+        const before = await main.evaluate((el) => el.scrollHeight);
+        await toTheEnd(page);
+
+        // Up a third of a screen at a time, following a row that stays in view, while others work.
+        const moved: number[] = [];
+        for (let i = 0; (await main.evaluate((el) => el.scrollTop)) > 0; i++) {
+          if (i % 4 === 0) await api('PATCH', `/items/${items[(i * 7) % items.length].id}`, { priority: (i / 4) % 2 ? 'high' : 'low' });
+          moved.push(
+            await main.evaluate(async (el) => {
+              const row = [...el.querySelectorAll('[data-item]')].find((r) => r.getBoundingClientRect().top > innerHeight * 0.25)!;
+              const step = Math.min(el.scrollTop, Math.round(innerHeight / 3));
+              const top = row.getBoundingClientRect().top;
+              el.scrollTop -= step;
+              for (let frame = 0; frame < 6; frame++) await new Promise(requestAnimationFrame);
+              return Math.round(row.getBoundingClientRect().top - top - step);
+            }),
+          );
+        }
+        expect(moved.length).toBeGreaterThan(20);
+        expect(moved.filter((px) => Math.abs(px) > 2)).toEqual([]);
+        // The place held was about right from the start, so the scrollbar was too.
+        const after = await main.evaluate((el) => el.scrollHeight);
+        expect(Math.abs(after - before) / after).toBeLessThan(0.15);
+      });
+    }
+  }
 
   test('one screen of cards at first; a finger drags a card along to columns built on the way', async ({ page }) => {
     await open(page);

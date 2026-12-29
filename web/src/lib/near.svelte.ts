@@ -12,13 +12,39 @@ import { board } from './store.svelte';
 
 const rests = new WeakMap<Element, { grow: () => void; fill: () => void }>();
 
+/** Whether the browser keeps what is on screen in place when something above it changes height. */
+const anchorsScroll = () => CSS.supports('overflow-anchor', 'auto');
+
+/** Run `build`, which builds cards at the place `rest` holds for them. They are seldom exactly as tall
+ *  as that place, so on a page scrolled past it what is being read would move. Browsers with scroll
+ *  anchoring see to that, save that Safari loses its place when the page gets shorter right at its end.
+ *  There, and in Safari 26 and older, scroll by as much as the first row on screen moved. */
+function holdStill(rest: Element, build: () => void) {
+  const page = rest.closest('main');
+  if (!page?.scrollTop) return build();
+  const below = page.scrollHeight - page.scrollTop - page.clientHeight;
+  if (anchorsScroll() && below > rest.getBoundingClientRect().height) return build();
+  const top = page.getBoundingClientRect().top;
+  const row = [...page.querySelectorAll('[data-item]')].find((el) => el.getBoundingClientRect().top >= top);
+  if (!row) return build();
+  const was = row.getBoundingClientRect().top;
+  page.style.setProperty('overflow-anchor', 'none'); // or the browser would correct it as well
+  flushSync(build);
+  const moved = row.getBoundingClientRect().top - was;
+  if (moved) page.scrollTop += moved;
+  page.style.removeProperty('overflow-anchor');
+}
+
 let observer: IntersectionObserver | undefined;
 /** One observer for the page. `scrollMargin` is the same half screen inside a column or board that
  *  scrolls on its own; a browser without it builds the cards as their place scrolls into view. */
 const nearScreen = () =>
   (observer ??= new IntersectionObserver(
     (seen) => {
-      for (const e of seen) if (e.isIntersecting) rests.get(e.target)?.grow();
+      for (const { target, isIntersecting } of seen) {
+        const rest = isIntersecting && rests.get(target);
+        if (rest) holdStill(target, rest.grow);
+      }
     },
     { rootMargin: '50%', scrollMargin: '50%' } as IntersectionObserverInit,
   ));
@@ -26,8 +52,8 @@ const nearScreen = () =>
 export class Near {
   // Another view, grouping or scope is another board: it starts over. The key is its own derived
   // string, so a view saved again as it was (every prefs echo) does not.
-  #board = $derived(`${board.active.key} ${board.active.config.group_by} ${board.everythingScope}`);
-  #built = $derived.by(() => (void this.#board, new SvelteMap<string, number>()));
+  readonly start = $derived(`${board.active.key} ${board.active.config.group_by} ${board.everythingScope}`);
+  #built = $derived.by(() => (void this.start, new SvelteMap<string, number>()));
 
   /** `first`: how many cards a group starts with. `atOnce`: how many groups start with them before
    *  anything is measured, so a page never paints empty first. */
@@ -64,6 +90,7 @@ export function neighbour(rows: string, isCurrent: (el: HTMLElement) => boolean,
     const next = at < 0 ? all.at(dir > 0 ? 0 : -1) : all[Math.min(all.length - 1, Math.max(0, at + dir))];
     const rest = next && rests.get(next);
     if (!rest) return next;
-    flushSync(rest.fill);
+    holdStill(next, rest.fill);
+    flushSync();
   }
 }
