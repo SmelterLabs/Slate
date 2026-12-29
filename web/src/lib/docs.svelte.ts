@@ -7,7 +7,7 @@ import { authHeaders } from './api';
 // event of a save made here reloads nothing: the save's answer already held the whole page.
 // Pure helpers are in docs.ts.
 
-import { api, ApiError, get, patch, post } from './api';
+import { api, ApiError, get, patch, post, SILENCE_MS } from './api';
 import { cursorOf } from './cursor';
 import { DOC_TURN_EVENTS, TurnLog, applyTurnEvent, dismissTurn as dropTurn, withOpenTurns, type AgentTurn, type TurnChange } from './chat';
 import type { Anchor, Doc, DocComment, DocDiff, DocEvent, DocFile, DocRevision, DocSummary, DocTemplate, DocVersion, Drawer, Place, RevisionCompare, SectionDocuments } from './docs';
@@ -263,26 +263,46 @@ class Docs {
     }
   }
 
+  /** The newer page a conflict is about, for the choice just made. The read that should have brought
+   * it may have been lost, so without one it is read now. Null when that fails too (the board says
+   * so, and the choice can be made again) or when the conflict ended meanwhile. */
+  async #theirs(): Promise<Doc | null> {
+    const generation = this.#openGeneration;
+    const over = () => generation !== this.#openGeneration || this.phase !== 'conflict';
+    while (this.#saving) await this.#saving; // the refused save is still reading it
+    if (over() || !this.current) return null;
+    if (this.remote) return this.remote;
+    try {
+      const theirs = await this.#readNewer(this.current.id);
+      return over() ? null : theirs;
+    } catch (e) {
+      if (!over()) board.fail(e);
+      return null;
+    }
+  }
+
+  /** A choice waits behind this read, so it is given up when it goes silent. */
+  #readNewer(id: string) {
+    return get<Doc>(`/docs/${encodeURIComponent(id)}`, { giveUpAfter: SILENCE_MS });
+  }
+
   /** Take the server's page as it is now, dropping unsaved edits (after a conflict). */
   async reload() {
-    const generation = this.#openGeneration;
-    const id = this.current?.id;
-    if (!id) return;
-    clearTimeout(this.#saveTimer);
-    const d = this.remote ?? (await get<Doc>(`/docs/${encodeURIComponent(id)}`));
-    if (generation !== this.#openGeneration) return;
-    this.#show(d, true);
+    const theirs = await this.#theirs();
+    if (!theirs) return;
+    this.#show(theirs, true);
     this.saveFailed = false;
     this.remote = null;
-    this.#forget(id);
+    this.#forget(theirs.id);
     this.phase = 'idle';
   }
 
   /** Keep the edits here and save them over the newer text (after a conflict). */
   async keepMine() {
-    if (!this.remote || !this.current) return;
-    // Keep mine is a guarded overwrite of the revision the user was shown, not a force write.
-    this.current = this.remote;
+    const theirs = await this.#theirs();
+    if (!theirs) return;
+    // Keep mine is a guarded overwrite of the revision it read, not a force write.
+    this.current = theirs;
     this.remote = null;
     this.phase = 'pending';
     await this.flush();
@@ -359,7 +379,7 @@ class Docs {
         if (epoch !== this.#epoch || this.current?.id !== doc.id) return;
         if (e instanceof ApiError && e.status === 409) {
           this.phase = 'conflict';
-          const remote = await get<Doc>(`/docs/${encodeURIComponent(doc.id)}`).catch(() => null);
+          const remote = await this.#readNewer(doc.id).catch(() => null);
           if (epoch === this.#epoch && this.current?.id === doc.id) this.remote = remote;
         } else {
           this.phase = 'error';
