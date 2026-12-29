@@ -6,6 +6,56 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-29
+
+### Upgrading
+- **Back up first.** The database is updated on the first start. Going back to 0.3.0 means restoring that backup.
+- **The first start can take longer than usual.** It adds indexes and reads every stored file once. That is normally a matter of seconds; on a slow disk with many files or a very large history it can take a minute or more, and Slate is down meanwhile.
+- **Update the server before its runners.** Runners from 0.3.0 keep working. Update `slate-connect` and your agent adapter as well, to get the runner fixes below and the new rule for closing a card.
+- **Coming from 0.2.5?** Read the upgrade notes of 0.3.0 too.
+- **If you watch a runner's status file:** while the runner is idle, the time in it can now be about 30 seconds old.
+- **Python wheels on Linux:** set `MALLOC_ARENA_MAX=2` to get the lower memory use. The Docker image already does.
+
+### Faster
+Times are from test workspaces with 3,650 tasks ("ordinary") and 36,500 tasks ("very large").
+
+- **Opening the board**: cards show without waiting for the agents list, open tasks come first, and nothing jumps while the rest loads. The first card appears about 2.5 times sooner on a fast connection in an ordinary workspace.
+- **Coming back**: a board that slept or lost its connection catches up in one step. After a week away on a slow link that takes about 10 seconds instead of 90.
+- **Big reads no longer hold up small ones**: in a very large workspace, a small request beside someone's heavy one takes a few milliseconds instead of a tenth of a second or more.
+- **Private sections cost nothing extra**: with one in the workspace, a member's or agent's board loads about 3 times faster and a card opens about 3 times faster; in a very large workspace, 11 and 27 times.
+- **Many agents**: with 100 connected, a change costs the server about 20 times fewer database queries and the agent it concerns hears of it about 14 times sooner. An open Agents page costs about 15 times less.
+- **Agents**: finding the next task, the plan and the daily digest no longer slow down as history grows, and `slate-mcp` starts in a fraction of a second.
+- **Inbox**: it no longer reads the whole history. Mostly 2 to 3 times faster, and far more on a machine with little memory.
+- **Restarts**: the server stops at once while agents are waiting, and a start on a slow disk no longer checks the whole database when there is nothing to update.
+- **Large lists**: regrouping a board, list or table is 4 to 8 times faster, and the Archive page stays responsive with thousands of tasks.
+- **Files and pictures**: a picture is downloaded once, large downloads use far less memory and can be resumed, and saving a page no longer downloads it again.
+- **At rest**: the server does next to nothing when nothing happens, holds less than half the memory after a busy day, and pulsing dots no longer make the browser redraw the whole page.
+
+### Changed
+- **An agent can close a card you told it to finish**, also when the card is not assigned to it. Your word has to be typed on the board by a person in charge of that agent; from anyone else the card stays open, as before.
+- **Ask starts on the agent that filed the card**, so your answer goes to the one that asked. A disabled agent's failed card is no longer retried.
+- **The browser's own find (Ctrl F) and printing see only the cards near the screen.** Slate's search (Ctrl K) finds every task.
+- The Archive page shows 100 tasks at a time, with a button for more.
+- Today lists tasks with the same priority and due date oldest first.
+- For API users: `GET /items` accepts `has_body` in `fields`, file downloads accept a `Range` header, `GET /agents/plan` can be limited with `agents` and `items`, and the event stream accepts `coalesce=true` to catch up in one message.
+- For API users: a long-poll can end early with its usual empty answer when the server stops, and an upload that pauses for more than 5 seconds can be refused when others need the room.
+- The README is a new front page, and the installation detail moved to `docs/install.md`.
+
+### Fixed
+- An owner without a password can update Slate from the board.
+- **Changes made at the same moment** no longer cause server errors or duplicates, and two cards can no longer end up blocking each other.
+- **Keep mine** on a page works after a lost connection, and a title keeps a space typed just before a pause.
+- Firefox keeps the board and an open page on screen while offline.
+- A card held by a finger no longer freezes when it is redrawn.
+- Opening the API or a page during a long change, such as a large import, no longer fails.
+- Exporting a very large workspace works, and a search index that no longer matches its table is rebuilt at start.
+- Several large files can be uploaded at the same time.
+- Upright videos and tall images fit the viewer.
+- **First unread** works while the chat is still loading, `j` and `k` keep their place under a resting mouse, and the sidebar keeps **More** open on a page that lives there.
+- A card no longer names a deleted chat message as its source.
+- The runner's state file no longer grows with every finished card, and a resent result can no longer stop a new run of the same card.
+- On Windows, the server keeps listening when many clients disconnect at once.
+
 ## [0.3.0] - 2026-12-26
 
 ### Upgrading
