@@ -28,7 +28,7 @@ describe('resume', () => {
     await emit(ev({ field: 'title', after: 'Fixed' }));
     const cursor = board.lastEventId;
     const loads = () => calls.filter((p) => p === '/items').length;
-    expect(loads()).toBe(1);
+    const first = loads();
 
     FakeEventSource.last.fail();
     expect(board.conn).toBe('reconnecting');
@@ -49,7 +49,7 @@ describe('resume', () => {
     expect(FakeEventSource.all).toHaveLength(3);
     FakeEventSource.last.open();
     expect(board.conn).toBe('live');
-    expect(loads()).toBe(1); // resumed, not reloaded
+    expect(loads()).toBe(first); // resumed, not reloaded
   });
 
   it('events replayed after a resume that the board already applied are dropped by id', async () => {

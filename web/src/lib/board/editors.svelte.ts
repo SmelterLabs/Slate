@@ -8,6 +8,7 @@ import type {
   Favorite,
   FavoriteKind,
   Item,
+  ItemDetail,
   List,
   Recurrence,
   RecurTrigger,
@@ -157,11 +158,11 @@ export class BoardEditors extends BoardRun {
 
   /** Make the item recurring: a rule from its fields; the item stays the current occurrence. */
   async createRule(item: Item, fields: Record<string, unknown>): Promise<Recurrence | null> {
-    const rule = await this.attempt(() =>
+    const rule = await this.attempt(async () =>
       post<Recurrence>('/recurrences', {
         list_id: item.list_id,
         title_template: item.title,
-        body_template_md: item.body_md || null,
+        body_template_md: (item.body_md ?? (await get<ItemDetail>(`/items/${item.id}`)).body_md) || null,
         priority: item.priority,
         tags: item.tags,
         assignees: item.assignees.map((a) => a.handle),

@@ -152,7 +152,7 @@
                 {#if g.color}<span class="dot" style:background={g.color}></span>{/if}
                 <span>{g.title}</span>
                 {#if g.hint && g.hint !== g.title}<span class="muted small">{g.hint}</span>{/if}
-                <span class="count">{g.items.length}</span>
+                <span class="count">{g.pending ? '…' : g.items.length}</span>
               </button>
             </th>
           </tr>
@@ -172,12 +172,12 @@
             <tr>
               <td colspan={columns.length + 1}>
                 <button class="link small more" onclick={() => groupRows.more(g.key)}
-                  >Show {Math.min(MORE, g.items.length - limit)} more of {g.items.length - limit}</button
+                  >Show {Math.min(MORE, g.items.length - limit)} more{g.pending ? '' : ` of ${g.items.length - limit}`}</button
                 >
               </td>
             </tr>
           {/if}
-          {#if g.items.length}
+          {#if g.items.length && !g.pending}
             <tr class="t-total">
               <td class="muted small" colspan={columns.length + 1}>{g.items.length} item{g.items.length === 1 ? '' : 's'}</td>
             </tr>
@@ -185,7 +185,7 @@
         {/if}
       </tbody>
     {:else}
-      <tbody><tr><td class="muted pad" colspan={columns.length + 1}>Nothing matches this view.</td></tr></tbody>
+      {#if !board.partial}<tbody><tr><td class="muted pad" colspan={columns.length + 1}>Nothing matches this view.</td></tr></tbody>{/if}
     {/each}
   </table>
 </div>

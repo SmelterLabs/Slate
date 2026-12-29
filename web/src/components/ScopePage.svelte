@@ -117,6 +117,7 @@
     if (!id || !showsTasks || !layout) return;
     const item = board.items[id];
     const group = groups.find((g) => g.items.some((i) => i.id === id));
+    if (!group && board.partial) return; // finished, perhaps: it is still to come
     // Not here, and not its own list: the page is on its way there.
     if (item && !group && !(scope.kind === 'list' && scope.id === item.list_id)) return;
     untrack(() => {
@@ -164,7 +165,7 @@
         {title}
         {#if kiosk}<span class="muted view-name">· {active.name}</span>{/if}
       </h2>
-      {#if !inChat && !inDocs && !naming}<span class="list-count" title="Tasks currently visible in this view">{shown}</span>{/if}
+      {#if !inChat && !inDocs && !naming}<span class="list-count" title="Tasks currently visible in this view">{board.partial ? '…' : shown}</span>{/if}
       {#if scope.kind === 'everything' && !kiosk}
         <div class="seg" role="group" aria-label="Everything scope" data-everything-scope>
           <button
@@ -214,7 +215,7 @@
       <a class="project-tab" class:on={!inChat && !inDocs} aria-current={!inChat && !inDocs ? 'page' : undefined} href="#/section/{scope.id}">
         <Icon name="board" size={14} />
         <span>Tasks</span>
-        {#if shown && !naming}<span class="count">{shown}</span>{/if}
+        {#if shown && !naming}<span class="count">{board.partial ? '…' : shown}</span>{/if}
       </a>
       <a class="project-tab" class:on={inDocs} aria-current={inDocs ? 'page' : undefined} href="#/section/{scope.id}/docs">
         <Icon name="page" size={14} />
@@ -277,7 +278,16 @@
   {#if naming}
     <Skeleton />
   {:else}
-  {#if !shown && !kiosk && (board.q.trim() || config.filter.rules.length)}
+  {#if board.partial}
+    <!-- Finished tasks and descriptions are still to come, so nothing here is "no results" yet. -->
+    {#if !kiosk && (board.restLate || !shown || groups.every((g) => g.pending))}
+      <p class="muted pad" role="status" data-partial>
+        {board.restLate
+          ? 'Finished tasks and descriptions have not loaded yet. Trying again…'
+          : 'Still loading finished tasks and descriptions…'}
+      </p>
+    {/if}
+  {:else if !shown && !kiosk && (board.q.trim() || config.filter.rules.length)}
     <EmptyState
       icon="search"
       title="No tasks match"

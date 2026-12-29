@@ -94,8 +94,8 @@ export function withCursor(cursor: string, body: unknown, extraHeaders: Record<s
 }
 
 /** Answers per `/api/v1` path, or per `METHOD path` (which wins); anything else is an empty
- * list. The handler gets the request's JSON body. */
-export const routes = new Map<string, (body: unknown) => Answer>();
+ * list. The handler gets the request's JSON body and its query. */
+export const routes = new Map<string, (body: unknown, query: URLSearchParams) => Answer>();
 /** Every path asked for, in order. */
 export const calls: string[] = [];
 /** Every URL asked for with its query, in order. */
@@ -104,14 +104,14 @@ export const urls: string[] = [];
 export const requests: { method: string; path: string; body: unknown }[] = [];
 
 async function fetchStub(url: string, init: RequestInit = {}): Promise<Response> {
-  const path = url.replace(/^\/api\/v1/, '').split('?')[0];
+  const [path, query] = url.replace(/^\/api\/v1/, '').split('?');
   const method = init.method ?? 'GET';
   const body = typeof init.body === 'string' ? JSON.parse(init.body) : init.body;
   calls.push(path);
   urls.push(url);
   requests.push({ method, path, body });
   const route = routes.get(`${method} ${path}`) ?? routes.get(path);
-  const answer = await (route?.(body) ?? []);
+  const answer = await (route?.(body, new URLSearchParams(query)) ?? []);
   if (answer instanceof Response) return answer; // a body that arrives in pieces
   const status = isHeaderAnswer(answer) ? (answer.status ?? 200) : failed(answer) ? answer.status : 200;
   const data = isHeaderAnswer(answer) ? answer.body : failed(answer) ? answer.body : answer;
@@ -166,11 +166,13 @@ export function tearDown(board: Board) {
   localStorage.clear();
 }
 
-/** start(), with the stream opening at once, as the server does. */
+/** start(), with the stream opening at once, as the server does, and the finished tasks and
+ * descriptions that come behind the open ones. */
 export async function startLive(board: Board) {
   const started = board.start();
   FakeEventSource.last.open();
   await started;
+  await settle();
 }
 
 /** Requests other than reads: what a write sent. */

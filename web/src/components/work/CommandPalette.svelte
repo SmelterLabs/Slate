@@ -738,7 +738,8 @@
       </div>
     {/if}
     {#if !total && remote.status !== 'loading' && remote.status !== 'error'}
-      <p class="muted small pad-row">No matches.</p>
+      <!-- The server's search reads every task; the board's own copy may not hold them all yet. -->
+      <p class="muted small pad-row">{board.partial && remote.status !== 'ready' ? 'Still loading finished tasks…' : 'No matches.'}</p>
     {/if}
   </div>
   <div class="palette-foot muted small">
