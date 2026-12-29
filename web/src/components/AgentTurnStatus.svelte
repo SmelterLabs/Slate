@@ -83,7 +83,7 @@
             <span
               >{who.display_name} {t.state === 'working' ? 'is working' : 'will answer'}<span
                 class="chat-working-dots"
-                aria-hidden="true"><span>.</span><span>.</span><span>.</span></span
+                aria-hidden="true"><span class="chat-working-dot">.</span><span class="chat-working-dot">.</span><span class="chat-working-dot">.</span></span
               ></span
             >
           {/if}
