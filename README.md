@@ -88,6 +88,8 @@ activity, mid-run steering and approvals depend on the runner and adapter.
 
 **Own it and build on it**
 
+- **Fast on day one, fast years later.** A long history, a hundred agents or a slow disk no longer drag
+  the board down, and a laptop that slept catches up in one step.
 - **Your data stays yours.** Verified backups, CSV and JSON export, trash with restore, a Health page
   that says when something is wrong, and updates you start yourself.
 - **Built to be automated.** A REST API and MCP server, a live event stream, Python and TypeScript
@@ -97,15 +99,17 @@ The [feature map](FEATURE-MAP.md) lists everything Slate does.
 
 ## What's new
 
-**Slate 0.3.0** is the biggest release so far, and it closes many security gaps:
+**Slate 0.4.0** is the speed release:
 
-- **Real sign-in** for people, with invitations, and personal agents for members.
-- **Claude Code and Codex adapters** that are ready to run, and assistants that connect over OAuth.
-- **Cards that need you stand out,** and cards an agent is working on show moving light.
-- **Full-text search, a Table you can edit in place,** templates, CSV import and a calendar feed.
-- **Undo a whole agent run** from the audit log, after a preview of what can be reversed.
+- **The board opens sooner and holds still.** Open tasks show first, and nothing jumps while the rest loads.
+- **Back from sleep in one step.** After a week away on a slow link, a board is right in about 10 seconds
+  instead of 90.
+- **Room to grow.** With 100 agents connected, the one a change concerns hears of it about 14 times sooner,
+  and someone else's large request no longer holds up yours.
+- **Lighter to run.** Less than half the memory after a busy day, and quick restarts even on a slow disk.
+- **Agents finish the job.** Tell an agent on the card to finish it, and it can close the card itself.
 
-Read the [0.3.0 release notes](https://github.com/SmelterLabs/Slate/releases/tag/v0.3.0) before you
+Read the [0.4.0 release notes](https://github.com/SmelterLabs/Slate/releases/tag/v0.4.0) before you
 upgrade, and back up first. Older releases are in the [changelog](CHANGELOG.md).
 
 ## Install and first steps

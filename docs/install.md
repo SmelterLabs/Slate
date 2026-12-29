@@ -28,7 +28,7 @@ container. Never commit or share `.env`.
 
 - **`SLATE_PORT`**: the port on this computer (default 8000).
 - **`SLATE_IMAGE_TAG`**: which published image to run: `latest` (the newest stable release, the
-  default), a release tag such as `v0.3.0`, or `main`. The images are Linux amd64.
+  default), a release tag such as `v0.4.0`, or `main`. The images are Linux amd64.
 - **`SLATE_TIMEZONE`**: an IANA name such as `America/New_York`. Leave it out and the zone you choose in
   first-run setup becomes the workspace timezone; set it and the server's value is kept. Either way it
   can be changed later in Settings → General. Each person can choose their own zone; everyone else,

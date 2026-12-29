@@ -14,7 +14,7 @@ pipx install "git+https://github.com/SmelterLabs/Slate#subdirectory=clients/pyth
 ```
 
 Install it from this repository only. It is not on PyPI, so a package of that name there is not ours.
-To pin the release your server runs, put its tag before the `#`: `.../Slate@v0.3.0#subdirectory=...`.
+To pin the release your server runs, put its tag before the `#`: `.../Slate@v0.4.0#subdirectory=...`.
 
 ## Quick start
 

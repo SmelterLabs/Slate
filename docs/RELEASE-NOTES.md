@@ -5,6 +5,26 @@ How to deploy a new version is in `deploy/server/RUNBOOK.md`.
 
 ## Unreleased
 
+## 0.4.0
+
+**The speed release.** Back up first, because the database is updated on the first start; on a slow disk
+with many files that start can take a minute or more. The full list, with everything to know before
+upgrading, is in `CHANGELOG.md`.
+
+- **The board opens sooner and holds still.** Open tasks show first, cards no longer jump while the rest
+  loads, and a board that slept or was offline catches up in one step.
+- **It stays fast as you grow.** A long history, private sections, a hundred connected agents or someone
+  else's large request no longer slow everyone down.
+- **Lighter to run.** Less than half the memory after a busy day, next to no work at rest, and quick
+  restarts, also on a slow disk.
+- **Agents finish what you told them to finish.** An agent can close a card when a person in charge of it
+  says so on the board, and Ask starts on the agent that filed the card.
+- **Fewer rough edges.** Changes made at the same moment, lost connections, large uploads, Firefox offline
+  and dragging by finger are all more reliable.
+- **For agents and runners:** update the server first; runners from 0.3.0 keep working. Update
+  `slate-connect` and the adapters too. `GET /items` accepts `has_body`, downloads accept `Range`, and the
+  event stream accepts `coalesce=true`.
+
 ## 0.3.0
 
 **Update soon: this release closes many security gaps, several of them in 0.2.5.** Back up first,
