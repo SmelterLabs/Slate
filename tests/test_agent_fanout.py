@@ -15,13 +15,14 @@ from sqlalchemy import JSON, Boolean, Integer, insert, update
 from sqlalchemy import event as sa_event
 
 from conftest import API, raw_write
+from measure import ARRIVES, HELD, until
 from slate import db as slate_db
 from slate import docgen
 from slate.api import checkin as checkin_api
 from slate.api import events as events_api
 from slate.api import longpoll
 from slate.db import Base
-from slate.models import Account, UTCDateTime, utcnow
+from slate.models import Account, Item, UTCDateTime, utcnow
 from slate.service import access, checkin, work
 from slate.service.bus import bus
 from slate.service.core import apply_change
@@ -521,9 +522,9 @@ class Poll:
         access.attach(self.session, access.compute(self.session, account))
         before = bus.subscriber_count
         self.task = asyncio.create_task(
-            longpoll.wait_async(self.look, 10, self.session, pool=self.pool)
+            longpoll.wait_async(self.look, HELD, self.session, pool=self.pool)
         )
-        async with asyncio.timeout(5):
+        async with asyncio.timeout(ARRIVES):
             while bus.subscriber_count == before or not self.looks:
                 await asyncio.sleep(0.01)
         return self
@@ -540,7 +541,13 @@ async def _quiet(poll: Poll) -> None:
     assert not poll.task.done()
 
 
-async def test_a_waiting_agent_looks_again_only_for_what_concerns_it(live):  # noqa: F811
+@pytest.fixture
+def no_late_look(monkeypatch):
+    """Put off the look owed for a skipped event, so each look here is one an event brought."""
+    monkeypatch.setattr(longpoll, "SKIPPED_LOOK", HELD)
+
+
+async def test_a_waiting_agent_looks_again_only_for_what_concerns_it(live, no_late_look):  # noqa: F811
     admin = _bearer(live.admin_token)
     async with live.client() as client:
         todo = await _setup(client, live.admin_token)
@@ -557,12 +564,12 @@ async def test_a_waiting_agent_looks_again_only_for_what_concerns_it(live):  # n
             await client.patch(
                 f"{API}/items/{task['id']}", json={"assignees": ["agent"]}, headers=admin
             )
-            assert await asyncio.wait_for(poll.task, 2) == "mine"
+            assert await asyncio.wait_for(poll.task, ARRIVES) == "mine"
             assert poll.looks == 2
 
 
 @pytest.mark.parametrize("cause", ["access", "unknown", "wake", "burst", "pool"])
-async def test_a_waiting_agent_looks_again_when_it_cannot_tell(live, cause):  # noqa: F811
+async def test_a_waiting_agent_looks_again_when_it_cannot_tell(live, no_late_look, cause):  # noqa: F811
     admin = _bearer(live.admin_token)
     async with live.client() as client:
         todo = await _setup(client, live.admin_token)
@@ -583,7 +590,7 @@ async def test_a_waiting_agent_looks_again_when_it_cannot_tell(live, cause):  # 
                         cx.record("item.updated", item_id=task["id"], after={})
             else:
                 await client.patch(f"{API}/items/{task['id']}", json={"title": "C"}, headers=admin)
-            assert await asyncio.wait_for(poll.task, 2) == "looked"
+            assert await asyncio.wait_for(poll.task, ARRIVES) == "looked"
 
 
 async def test_steady_traffic_does_not_put_off_the_look(live, monkeypatch):  # noqa: F811
@@ -599,7 +606,7 @@ async def test_steady_traffic_does_not_put_off_the_look(live, monkeypatch):  # n
             poll.answer = "looked"
             quiet = _payload("item.updated", task["id"], "someone")
             start = asyncio.get_running_loop().time()
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(ARRIVES):
                 while not poll.task.done():
                     bus.publish(quiet)
                     await asyncio.sleep(0.02)
@@ -621,15 +628,18 @@ async def test_a_skipped_event_still_brings_a_look_soon(live, monkeypatch):  # n
             todo["id"],
             "A",
             assignees=["agent"],
-            start_at=(utcnow() + timedelta(seconds=1)).isoformat(),
+            start_at=(utcnow() + timedelta(days=1)).isoformat(),
         )
         waiting = asyncio.create_task(
-            client.post(f"{API}/work/next", json={"wait": 20}, headers=_bearer(token))
+            client.post(f"{API}/work/next", json={"wait": HELD}, headers=_bearer(token))
         )
-        await asyncio.sleep(0.7)
+        await until(lambda: longpoll.waits._held.total(), "the agent to wait")
+        with live.Session.kw["bind"].begin() as conn:  # the day comes, and no event says so
+            passed = utcnow() - timedelta(minutes=1)
+            conn.execute(update(Item).where(Item.id == task["id"]).values(start_at=passed))
         assert not waiting.done()
         await client.patch(
             f"{API}/items/{other['id']}", json={"title": "C"}, headers=_bearer(live.admin_token)
         )
-        r = await asyncio.wait_for(waiting, 5)
+        r = await asyncio.wait_for(waiting, ARRIVES)
         assert r.json()["item"]["id"] == task["id"]

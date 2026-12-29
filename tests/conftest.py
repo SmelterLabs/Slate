@@ -25,14 +25,16 @@ import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
+from measure import STARTS  # noqa: E402
 from slate import dates, models  # noqa: E402, F401
 from slate import db as slate_db  # noqa: E402
 from slate.app import create_app  # noqa: E402
 from slate.db import Base, SessionLocal, engine, make_engine  # noqa: E402
-from slate.service import item_cache, updates  # noqa: E402
+from slate.service import doc_files, item_cache, updates  # noqa: E402
 from slate.service.bus import bus  # noqa: E402
 
 item_cache.VERIFY = True  # every cached GET /items is checked against a fresh build
+doc_files.READ_SECONDS = STARTS  # a file's reader is a new process; its own test sets a limit
 
 
 @pytest.fixture(autouse=True)

@@ -7,6 +7,7 @@ from datetime import timedelta
 import pytest
 
 from conftest import API, raw_write
+from measure import ARRIVES
 from slate.models import utcnow
 from slate.service import item_cache, items, sections
 
@@ -397,7 +398,7 @@ def test_snapshot_cursor_stays_pinned_to_wal_read_transaction_across_concurrent_
 
                 t = threading.Thread(target=concurrent_writer)
                 t.start()
-                t.join(timeout=5)
+                t.join(ARRIVES)
             return ids
 
         monkeypatch.setattr(items_svc, "query_items", racing_query)

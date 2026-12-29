@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { costsAtMost, plainly } from '../test-speed';
 import { LIST, item } from './fixtures';
 import { workspaceInstant } from './timezone';
 import type { Account, Item, List, Section } from './types';
@@ -600,7 +601,7 @@ describe('configs and statuses', () => {
 });
 
 describe('speed', () => {
-  it('groups 3,000 items by due in well under a frame budget', () => {
+  it('groups 3,000 items by due for a few times the least it could cost', () => {
     const kinds = [LIST.statuses[0], LIST.statuses[1], LIST.statuses[2]];
     const many = Array.from({ length: 3000 }, (_, n) =>
       item({
@@ -615,11 +616,10 @@ describe('speed', () => {
       }),
     );
     const c = defaultConfig(EVERYTHING);
-    runView(many, EVERYTHING, c, ctx()); // warm up
-    const t0 = performance.now();
-    for (let i = 0; i < 10; i++) runView(many, EVERYTHING, c, ctx());
-    const each = (performance.now() - t0) / 10;
-    expect(each).toBeLessThan(40);
+    const tenTimes = (fn: () => unknown) => () => {
+      for (let i = 0; i < 10; i++) fn();
+    };
+    costsAtMost(5, tenTimes(() => runView(many, EVERYTHING, c, ctx())), tenTimes(() => plainly(many)), 'group by due');
   });
 });
 

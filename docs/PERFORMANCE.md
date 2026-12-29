@@ -72,6 +72,13 @@ What changed:
 
 ## The regression check
 
-CI's `bench` job runs `scripts/load_test.py --ci`: 5,000 tasks, 20 lists, 5 agents, 2 boards, 15 s. `bench/budgets.json` holds upper bounds (p50/p95 per call, fan-out, zero missed events and errors, peak memory) set at several times what this container measures, so a slow runner passes and a real regression (a lost index, a convoy, a per-item query) fails. The numbers are uploaded as the `bench-result` artifact. The board's engine has its own budget in `web/src/lib/views.perf.test.ts` (each grouping of 20,000 tasks under 250 ms), which runs with the unit tests.
+CI's `bench` job runs `scripts/load_test.py --ci`: 5,000 tasks, 20 lists, 5 agents, 2 boards, 15 s. It runs the load on the baseline commit that `bench/budgets.json` names and on the change, both at the same time on the same machine, and compares them:
 
-When a change makes Slate legitimately slower, raise the budget in the same PR and say why.
+- **Speed** is a multiple of the baseline's own time (`times_baseline`): twice for a median, three times for a p95, per call and for the way to an open board. A slow or crowded machine slows both alike. When a measure is over its multiple the pair is run again, up to three times; the job fails only when the same measure is over in every round.
+- **Missed events, failed calls and peak memory** have fixed limits and fail at once: a slow machine does not cause them. A call that gets no answer for two minutes counts as failed.
+
+Every round's numbers are uploaded as the `bench-result` artifact. The job fetches the baseline commit and runs that commit's own copy of the script, so a call the baseline does not measure is reported and not compared.
+
+When a change makes Slate faster or legitimately slower, or changes what the load does, point `baseline` at a commit on `main` that has the change, and say why in the pull request. A pull request that is itself slower raises the multiple for the measure it slows until then.
+
+The board's engine is checked in `web/src/lib/views.perf.test.ts`, which runs with the unit tests: each grouping of 20,000 tasks is compared with one plain pass over the same tasks and with an eighth of them. The rules every speed check follows are in `docs/repository-checks.md` ("Speed checks").

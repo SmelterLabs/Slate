@@ -93,8 +93,9 @@ jobs:
           python3 -I pr/.trusted/check_private_terms.py --message "$RUNNER_TEMP/commits.txt"
 
   # Slate under load (scripts/load_test.py --ci): a 5,000-item board, five agents checking in
-  # and writing in batches, two boards on the live stream. Fails when a number in
-  # bench/budgets.json is broken; the numbers are kept as an artifact. docs/PERFORMANCE.md.
+  # and writing in batches, two boards on the live stream. The baseline commit that
+  # bench/budgets.json names runs on the same machine, and the job fails when this one is slower by
+  # more than the multiples written there; the numbers are kept as an artifact. docs/PERFORMANCE.md.
   bench:
     runs-on: ubuntu-latest
     timeout-minutes: 30

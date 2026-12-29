@@ -269,7 +269,7 @@ Each feature's internals live in one file under `docs/`. Paths are relative to t
 | Health and observability | [`docs/health.md`](docs/health.md) |
 | The board's module map, views, store and reducer, live stream catch-up, writes, comment dots, quick-add grammar and test recipe | [`docs/board.md`](docs/board.md) |
 | State machines: every set of states (agent badge, work lease, chat and doc turns, the delivery queues, connections, a task's place, due stages), the one rule that reads each, and what moves it | [`docs/state-machines.md`](docs/state-machines.md) |
-| Repository checks: the private-terms check, the hooks, CI rules, how rule 5 is tested | [`docs/repository-checks.md`](docs/repository-checks.md) |
+| Repository checks: the private-terms check, the hooks, CI rules, how a check measures speed, how rule 5 is tested | [`docs/repository-checks.md`](docs/repository-checks.md) |
 | Measured performance story | [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) |
 | Release notes | [`docs/RELEASE-NOTES.md`](docs/RELEASE-NOTES.md) |
 | Connect your own agent (user flow) | [`docs/connect-your-agent.md`](docs/connect-your-agent.md) |

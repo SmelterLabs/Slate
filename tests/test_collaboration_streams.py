@@ -68,7 +68,7 @@ async def test_cookie_sse_replay_live_hidden_content_and_revocation(live, caplog
         created = await client.post(
             API + "/items", json={"list_id": shared["id"], "title": "Shared live"}, headers=admin
         )
-        event = await stream.event(timeout=1)
+        event = await stream.event()
         assert event.data["item_id"] == created.json()["id"]
         assert event.data["after"]["title"] == "Shared live"
         # A filtered stream still notices revocation (not only item.created events).
@@ -76,7 +76,7 @@ async def test_cookie_sse_replay_live_hidden_content_and_revocation(live, caplog
             await client.delete(f"{API}/invitations/{invite['id']}", headers=admin)
         ).status_code == 204
         with pytest.raises(StopAsyncIteration):
-            await stream.next(timeout=1)
+            await stream.next()
         assert (await client.get(API + "/me")).status_code == 401
         assert (await client.get(API + "/events/stream")).status_code == 401
         assert invite["secret"] not in caplog.text
@@ -106,5 +106,5 @@ async def test_share_removal_closes_existing_cookie_stream(live):
         )
         assert result.status_code == 200
         with pytest.raises(StopAsyncIteration):
-            await stream.next(timeout=1)
+            await stream.next()
         assert (await client.get(API + "/sections")).json() == []

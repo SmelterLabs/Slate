@@ -43,7 +43,7 @@
     if (t && t !== item.title) void board.update(item.id, { title: t });
   }
 
-  const save = (changes: Record<string, unknown>) => void board.update(item.id, changes);
+  const save = (changes: Record<string, unknown>) => board.update(item.id, changes);
 
   const INTERACTIVE = 'button, input, select, textarea, a, [role="button"], .picker-pop, .dd-panel, .menu-pop';
 

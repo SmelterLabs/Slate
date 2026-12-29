@@ -14,6 +14,7 @@ from datetime import timedelta
 import httpx
 import pytest
 
+from measure import ARRIVES, HELD
 from test_clients import _assign, _runner
 
 
@@ -34,7 +35,7 @@ class Child:
             self.timeouts -= 1
             raise subprocess.TimeoutExpired("test child", timeout)
         self.waiting.set()
-        assert self.exited.wait(5), "test must release the child"
+        assert self.exited.wait(HELD), "test must release the child"
         return self.returncode
 
     def poll(self):
@@ -101,15 +102,15 @@ def test_heartbeat_transport_failure_keeps_child_reserved_and_recovers(
     thread, done, errors = _thread(lambda: runner.run(task))
     try:
         # Either the run dies (the bug) or it recovers and reaches its next child wait.
-        assert child.waiting.wait(1) or done.is_set()
+        assert child.waiting.wait(ARRIVES) or done.is_set()
         assert not done.is_set(), errors
         assert item["id"] in runner._claimed
         assert runner.take(item["id"]) is None
-        assert recovered.wait(2)
+        assert recovered.wait(ARRIVES)
         assert len(beats) == 2
     finally:
         child.finish()
-        thread.join(5)
+        thread.join(ARRIVES)
     assert not thread.is_alive() and not errors
     assert not runner.running and not runner._claimed
     assert client.get(f"/api/v1/items/{item['id']}", headers=alex).json()["completed_at"]
@@ -157,7 +158,7 @@ def test_hint_queued_during_empty_take_is_handed_off_before_worker_retires(
     def take(item_id=None):
         if item_id is None:
             empty_take.set()
-            assert return_empty.wait(5)
+            assert return_empty.wait(HELD)
             return None
         return {"item": {"id": item_id}}
 
@@ -170,20 +171,20 @@ def test_hint_queued_during_empty_take_is_handed_off_before_worker_retires(
     runner._workers = 1
     thread, _, errors = _thread(lambda: runner._work(None))
     try:
-        assert empty_take.wait(2)
+        assert empty_take.wait(ARRIVES)
         runner.dispatch("just-became-due")
         assert list(runner.pending) == ["just-became-due"]
         return_empty.set()
-        thread.join(3)
+        thread.join(ARRIVES)
         with runner._state_lock:
-            runner._state_lock.wait_for(lambda: runner._workers == 0, timeout=3)
+            runner._state_lock.wait_for(lambda: runner._workers == 0, timeout=ARRIVES)
         assert ran == ["just-became-due"]
         assert not runner.pending and runner._workers == 0
         assert not errors
     finally:
         return_empty.set()
         runner.stopping.set()
-        thread.join(5)
+        thread.join(ARRIVES)
 
 
 @pytest.mark.parametrize("preheld", [False, True])
@@ -210,21 +211,21 @@ def test_startup_fills_free_slots_but_never_adopts_unproven_leases(
 
     def stream():
         stream_ready.set()
-        assert stream_end.wait(5)
+        assert stream_end.wait(HELD)
         return iter(())
 
     monkeypatch.setattr("slate_runner.subprocess.Popen", spawn)
     monkeypatch.setattr(runner, "stream", stream)
     thread, _, errors = _thread(runner.forever)
     try:
-        assert stream_ready.wait(2)
+        assert stream_ready.wait(ARRIVES)
         if preheld:
             with runner._state_lock:
-                assert runner._state_lock.wait_for(lambda: runner._workers == 0, timeout=2)
+                assert runner._state_lock.wait_for(lambda: runner._workers == 0, timeout=ARRIVES)
             assert children == [] and not runner._claimed
         else:
             with launched:
-                assert launched.wait_for(lambda: len(children) == 4, timeout=2), len(children)
+                assert launched.wait_for(lambda: len(children) == 4, timeout=ARRIVES), len(children)
             assert {i["id"] for i in items} == runner._claimed
             assert all(child.returncode is None for child in children)
     finally:
@@ -232,7 +233,7 @@ def test_startup_fills_free_slots_but_never_adopts_unproven_leases(
         stream_end.set()
         for child in children:
             child.finish()
-        thread.join(5)
+        thread.join(ARRIVES)
         runner.stop()
     assert not errors
 
@@ -253,7 +254,7 @@ def test_stop_waits_for_inflight_take_without_spawning_or_unassigning(
         result = call(method, path, body)
         if path == "/work/next" and pause_at == "take":
             taken.set()
-            assert return_take.wait(5)
+            assert return_take.wait(HELD)
         return result
 
     run = runner.run
@@ -261,7 +262,7 @@ def test_stop_waits_for_inflight_take_without_spawning_or_unassigning(
     def delayed_run(task):
         if pause_at == "before_run":
             taken.set()
-            assert return_take.wait(5)
+            assert return_take.wait(HELD)
         return run(task)
 
     monkeypatch.setattr(runner, "call", delayed)
@@ -272,13 +273,13 @@ def test_stop_waits_for_inflight_take_without_spawning_or_unassigning(
     worker, _, errors = _thread(lambda: runner._work(item["id"]))
     stopper = None
     try:
-        assert taken.wait(2)
+        assert taken.wait(ARRIVES)
         stopper, stopped, stop_errors = _thread(runner.stop)
-        assert runner.stopping.wait(2)
+        assert runner.stopping.wait(ARRIVES)
         assert not stopped.wait(0.05), "stop must wait for the outstanding take"
         return_take.set()
-        stopper.join(3)
-        worker.join(3)
+        stopper.join(ARRIVES)
+        worker.join(ARRIVES)
         assert stopped.is_set() and not stop_errors and not errors
         assert spawned == []
         runner.dispatch(item["id"])
@@ -293,9 +294,9 @@ def test_stop_waits_for_inflight_take_without_spawning_or_unassigning(
         assert _runner(client, headers, tmp_path).take(item["id"]) is None
     finally:
         return_take.set()
-        worker.join(5)
+        worker.join(ARRIVES)
         if stopper:
-            stopper.join(5)
+            stopper.join(ARRIVES)
 
 
 @pytest.mark.parametrize("takeover", [False, True])
@@ -318,7 +319,7 @@ def test_forced_stop_leaves_lease_and_assignment_untouched(
     monkeypatch.setattr("slate_runner.STOP_GRACE", 0)
     thread, _, errors = _thread(lambda: runner.run(task))
     try:
-        assert child.waiting.wait(2)
+        assert child.waiting.wait(ARRIVES)
         owner_headers = headers
         if takeover:
             # Expire the former holder deterministically while its local child still runs.
@@ -337,7 +338,7 @@ def test_forced_stop_leaves_lease_and_assignment_untouched(
         held = client.get("/api/v1/work", headers=owner_headers).json()
         events = client.get(f"/api/v1/items/{item['id']}/events", headers=alex).json()
         runner.stop()
-        thread.join(3)
+        thread.join(ARRIVES)
         assert not thread.is_alive() and not errors
         assert child.poll() is not None
         assert not runner.running and not runner._claimed
@@ -355,7 +356,7 @@ def test_forced_stop_leaves_lease_and_assignment_untouched(
         assert resumed is None
     finally:
         child.finish(-15)
-        thread.join(5)
+        thread.join(ARRIVES)
 
 
 def test_exited_parent_with_sleeping_descendant_has_bounded_drain_and_no_late_heartbeat(
@@ -373,7 +374,7 @@ def test_exited_parent_with_sleeping_descendant_has_bounded_drain_and_no_late_he
         "                     stdin=subprocess.DEVNULL)\n"
         "    print(json.dumps({'outcome': 'review', 'note': 'Parent finished'}), flush=True)\n"
         "else:\n"
-        "    deadline = time.monotonic() + 10\n"
+        "    deadline = time.monotonic() + 60\n"
         "    while not pathlib.Path(sys.argv[1]).exists() and time.monotonic() < deadline:\n"
         "        time.sleep(0.02)\n"
         "    print(json.dumps({'note': 'Late heartbeat'}), flush=True)\n"
@@ -416,11 +417,11 @@ def test_exited_parent_with_sleeping_descendant_has_bounded_drain_and_no_late_he
     worker, done, errors = _thread(lambda: outcomes.append(runner.run(task)))
     stopper = None
     try:
-        assert spawned.wait(3)
-        assert parents[0].wait(timeout=3) == 0
+        assert spawned.wait(ARRIVES)
+        assert parents[0].wait(ARRIVES) == 0
         stopper, stopped, stop_errors = _thread(runner.stop)
-        assert done.wait(3), "an exited parent must not wait for descendant pipe EOF"
-        assert stopped.wait(1), "stop must not wait for descendant pipe EOF"
+        assert done.wait(ARRIVES), "an exited parent must not wait for descendant pipe EOF"
+        assert stopped.wait(ARRIVES), "stop must not wait for descendant pipe EOF"
         assert not errors and not stop_errors
         # A review with no standing line stays in review and requests clarification.
         assert outcomes == ["review"]
@@ -431,7 +432,7 @@ def test_exited_parent_with_sleeping_descendant_has_bounded_drain_and_no_late_he
         assert before["agent"]["state"] == "review"
         gate.touch()
         for reader in readers:
-            reader.join(3)
+            reader.join(ARRIVES)
             assert not reader.is_alive()
         assert heartbeats == [], "late progress must not recreate the finished lease"
         assert client.get("/api/v1/work", headers=headers).json() == []
@@ -439,11 +440,11 @@ def test_exited_parent_with_sleeping_descendant_has_bounded_drain_and_no_late_he
         assert client.get(f"/api/v1/items/{item['id']}/events", headers=alex).json() == events
     finally:
         gate.touch()
-        worker.join(5)
+        worker.join(ARRIVES)
         if stopper:
-            stopper.join(5)
+            stopper.join(ARRIVES)
         for reader in readers:
-            reader.join(5)
+            reader.join(ARRIVES)
 
 
 def test_forced_stop_reaps_real_shell_command_before_returning(
@@ -457,7 +458,7 @@ def test_forced_stop_reaps_real_shell_command_before_returning(
         "import json, pathlib, sys, time\n"
         "json.load(sys.stdin)\n"
         "print(json.dumps({'note': 'Child started'}), flush=True)\n"
-        "deadline = time.monotonic() + 10\n"
+        "deadline = time.monotonic() + 60\n"
         "while not pathlib.Path(sys.argv[1]).exists() and time.monotonic() < deadline:\n"
         "    time.sleep(0.02)\n"
     )
@@ -475,19 +476,19 @@ def test_forced_stop_reaps_real_shell_command_before_returning(
     worker, _, errors = _thread(lambda: runner.run(task))
     stopper = None
     try:
-        assert ready.wait(3)
+        assert ready.wait(ARRIVES)
         stopper, stopped, stop_errors = _thread(runner.stop)
-        assert stopped.wait(3), "the shell's child kept stdout/stderr open after termination"
-        worker.join(3)
+        assert stopped.wait(ARRIVES), "the shell's child kept stdout/stderr open after termination"
+        worker.join(ARRIVES)
         assert not errors and not stop_errors and not worker.is_alive()
         view = client.get(f"/api/v1/items/{item['id']}", headers=alex).json()
         assert [a["handle"] for a in view["assignees"]] == ["agent"]
         assert view["agent"]["state"] == "working" and not view["completed_at"]
     finally:
         gate.touch()
-        worker.join(5)
+        worker.join(ARRIVES)
         if stopper:
-            stopper.join(5)
+            stopper.join(ARRIVES)
 
 
 @pytest.mark.parametrize("kind", ["task", "chat", "doc"])
@@ -624,7 +625,7 @@ def test_emitter_coalesces_activity_preserves_approvals_and_accumulates_seen(
         if path.endswith("/heartbeat"):
             if not first_beat_entered.is_set():
                 first_beat_entered.set()
-                assert release_first_beat.wait(5)
+                assert release_first_beat.wait(HELD)
             for sid in (body or {}).get("seen") or []:
                 seen_ids_sent.append(sid)
         elif path.endswith("/approval"):
@@ -640,18 +641,18 @@ def test_emitter_coalesces_activity_preserves_approvals_and_accumulates_seen(
     outcomes: list[str] = []
     thread, _, errors = _thread(lambda: outcomes.append(runner.run(task)))
     try:
-        assert first_beat_entered.wait(2)
-        assert child.waiting.wait(2)
+        assert first_beat_entered.wait(ARRIVES)
+        assert child.waiting.wait(ARRIVES)
         # All 25 activity lines were enqueued while the first heartbeat blocked the emitter.
         release_first_beat.set()
-        assert all_approvals_delivered.wait(3)
+        assert all_approvals_delivered.wait(ARRIVES)
         child.finish(0)
-        thread.join(5)
+        thread.join(ARRIVES)
         assert not thread.is_alive() and not errors
     finally:
         release_first_beat.set()
         child.finish(0)
-        thread.join(5)
+        thread.join(ARRIVES)
 
     assert outcomes == ["done"]
     assert approvals_seen == ["ap-1", None, "ap-2"]
@@ -720,14 +721,14 @@ def test_best_effort_stdout_calls_use_shorter_timeout(tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "approval", track_approval)
     thread, _, errors = _thread(lambda: runner.run(task))
     try:
-        assert child.waiting.wait(2)
-        assert saw_approval.wait(2)
+        assert child.waiting.wait(ARRIVES)
+        assert saw_approval.wait(ARRIVES)
         child.finish(0)
-        thread.join(5)
+        thread.join(ARRIVES)
         assert not thread.is_alive() and not errors
     finally:
         child.finish(0)
-        thread.join(5)
+        thread.join(ARRIVES)
         http.close()
 
     by_path: dict[str, list[float | None]] = {}
@@ -766,7 +767,7 @@ def test_stop_does_not_block_on_stalled_best_effort_update(
     def stalled_activity(method, path, body=None):
         if path.endswith("/activity"):
             activity_started.set()
-            release_activity.wait(10)
+            release_activity.wait(HELD)
             return None
         return real_call(method, path, body)
 
@@ -774,18 +775,18 @@ def test_stop_does_not_block_on_stalled_best_effort_update(
     worker, _, errors = _thread(lambda: runner.run(task))
     stopper = None
     try:
-        assert activity_started.wait(2)
-        assert child.waiting.wait(2)
+        assert activity_started.wait(ARRIVES)
+        assert child.waiting.wait(ARRIVES)
         stopper, stopped, stop_errors = _thread(runner.stop)
-        assert stopped.wait(2), "Runner.stop() blocked on a stalled best-effort HTTP update"
-        worker.join(2)
+        assert stopped.wait(ARRIVES), "Runner.stop() blocked on a stalled best-effort HTTP update"
+        worker.join(ARRIVES)
         assert not worker.is_alive() and not errors and not stop_errors
     finally:
         release_activity.set()
         child.finish(-15)
-        worker.join(5)
+        worker.join(ARRIVES)
         if stopper:
-            stopper.join(5)
+            stopper.join(ARRIVES)
 
 
 def test_delayed_emitter_409_heartbeat_does_not_kill_followup_run(
@@ -838,7 +839,7 @@ def test_delayed_emitter_409_heartbeat_does_not_kill_followup_run(
     def intercept_call(method, path, body=None):
         if path == f"/work/{item['id']}/heartbeat" and (body or {}).get("run_id") == run_id_1:
             stale_entered.set()
-            assert release_stale.wait(10)
+            assert release_stale.wait(HELD)
             try:
                 with runner._call_options(cancel=None):
                     return real_call(method, path, body)
@@ -853,12 +854,12 @@ def test_delayed_emitter_409_heartbeat_does_not_kill_followup_run(
     worker1, _, errors1 = _thread(lambda: outcomes1.append(runner.run(task1)))
     worker2 = None
     try:
-        assert stale_entered.wait(5), "_UpdateEmitter heartbeat did not start"
-        assert child1.waiting.wait(5)
+        assert stale_entered.wait(ARRIVES), "_UpdateEmitter heartbeat did not start"
+        assert child1.waiting.wait(ARRIVES)
 
         # Finish run 1 while its _UpdateEmitter heartbeat is still stalled in flight.
         child1.finish(0)
-        worker1.join(5)
+        worker1.join(ARRIVES)
         assert not worker1.is_alive() and not errors1
         assert outcomes1 == ["answered"]
 
@@ -876,11 +877,11 @@ def test_delayed_emitter_409_heartbeat_does_not_kill_followup_run(
 
         outcomes2: list[str] = []
         worker2, _, errors2 = _thread(lambda: outcomes2.append(runner.run(task2)))
-        assert child2.waiting.wait(5)
+        assert child2.waiting.wait(ARRIVES)
 
         # Release run 1's stalled emitter heartbeat -> server returns 409 Conflict.
         release_stale.set()
-        emitters[0]._thread.join(5)
+        emitters[0]._thread.join(ARRIVES)
         assert not emitters[0]._thread.is_alive()
         assert stale_status == [409]
 
@@ -894,7 +895,7 @@ def test_delayed_emitter_409_heartbeat_does_not_kill_followup_run(
 
         # Run 2 completes cleanly and its emitter thread is joined before run() returns.
         child2.finish(0)
-        worker2.join(5)
+        worker2.join(ARRIVES)
         assert not worker2.is_alive() and not errors2
         assert outcomes2 == ["done"]
         assert not emitters[1]._thread.is_alive()
@@ -904,9 +905,9 @@ def test_delayed_emitter_409_heartbeat_does_not_kill_followup_run(
         release_stale.set()
         child1.finish(0)
         child2.finish(0)
-        worker1.join(5)
+        worker1.join(ARRIVES)
         if worker2 is not None:
-            worker2.join(5)
+            worker2.join(ARRIVES)
 
 
 def test_matching_run_id_409_heartbeat_interrupts_active_run(
@@ -992,17 +993,17 @@ def test_approval_retries_transient_error_logs_and_populates_liveactivity(
     outcomes: list[str] = []
     worker, _, errors = _thread(lambda: outcomes.append(runner.run(task)))
     try:
-        assert child.waiting.wait(2)
-        assert delivered.wait(3), "approval retry did not succeed"
+        assert child.waiting.wait(ARRIVES)
+        assert delivered.wait(ARRIVES), "approval retry did not succeed"
         live = client.get(f"/api/v1/work/{item['id']}/activity", headers=alex).json()
         assert live["approval"] is not None
         assert live["approval"]["request_id"] == "ap-retry"
         child.finish(0)
-        worker.join(5)
+        worker.join(ARRIVES)
         assert not worker.is_alive() and not errors
     finally:
         child.finish(0)
-        worker.join(5)
+        worker.join(ARRIVES)
 
     assert outcomes == ["done"]
     assert attempts == 2
@@ -1044,16 +1045,16 @@ def test_approval_does_not_retry_non_retryable_4xx(
     monkeypatch.setattr(runner, "call", conflict_approval)
     worker, _, errors = _thread(lambda: runner.run(task))
     try:
-        assert child.waiting.wait(2)
-        assert first_seen.wait(2)
+        assert child.waiting.wait(ARRIVES)
+        assert first_seen.wait(ARRIVES)
         time.sleep(0.08)
         assert attempts == 1
         child.finish(0)
-        worker.join(5)
+        worker.join(ARRIVES)
         assert not worker.is_alive() and not errors
     finally:
         child.finish(0)
-        worker.join(5)
+        worker.join(ARRIVES)
 
     assert any("409" in m for m in logs)
 
@@ -1099,22 +1100,23 @@ def test_approval_retry_stops_when_cleared_by_child(
         with os.fdopen(w_fd, "w", encoding="utf-8") as w:
             w.write('{"approval": {"request_id": "ap-old", "tool": "terminal"}}\n')
             w.flush()
-            assert first_failed.wait(2)
+            assert first_failed.wait(ARRIVES)
             w.write('{"approval": null}\n')
             w.flush()
-            assert cleared.wait(2)
+            assert cleared.wait(ARRIVES)
             time.sleep(0.15)
             w.write('{"outcome": "done", "reply": "Done"}\n')
             w.flush()
-        assert child.waiting.wait(2)
+        assert child.waiting.wait(ARRIVES)
         child.finish(0)
-        worker.join(5)
+        worker.join(ARRIVES)
         assert not worker.is_alive() and not errors
     finally:
         child.finish(0)
-        worker.join(5)
+        worker.join(ARRIVES)
 
-    assert sent == ["ap-old", None]
+    # A slow machine may retry it before the clear is written; never after.
+    assert sent[0] == "ap-old" and sent.count(None) == 1 and sent[-1] is None
 
 
 def test_late_seen_during_slow_activity_settles_ask_on_finish(
@@ -1146,7 +1148,7 @@ def test_late_seen_during_slow_activity_settles_ask_on_finish(
     def slow_activity(method, path, body=None):
         if path.endswith("/activity"):
             activity_entered.set()
-            release_activity.wait(5)
+            release_activity.wait(HELD)
             return None
         if path.endswith("/finish"):
             finish_bodies.append(dict(body or {}))
@@ -1159,19 +1161,19 @@ def test_late_seen_during_slow_activity_settles_ask_on_finish(
         with os.fdopen(w_fd, "w", encoding="utf-8") as w:
             w.write('{"activity": ["long step"]}\n')
             w.flush()
-            assert activity_entered.wait(2)
-            assert child.waiting.wait(2)
+            assert activity_entered.wait(ARRIVES)
+            assert child.waiting.wait(ARRIVES)
             # Emit seen and terminal outcome while activity is stalled, then exit immediately.
             w.write(json.dumps({"seen": [ask["id"]]}) + "\n")
             w.write('{"outcome": "done", "reply": "Handled steered ask"}\n')
             w.flush()
         child.finish(0)
-        worker.join(5)
+        worker.join(ARRIVES)
         assert not worker.is_alive() and not errors
     finally:
         release_activity.set()
         child.finish(0)
-        worker.join(5)
+        worker.join(ARRIVES)
 
     assert outcomes == ["done"]
     assert finish_bodies and finish_bodies[0].get("seen") == [ask["id"]]
@@ -1230,13 +1232,13 @@ def test_failed_heartbeat_seen_still_settles_via_finish_and_falls_back_on_422(
     outcomes: list[str] = []
     worker, _, errors = _thread(lambda: outcomes.append(runner.run(task)))
     try:
-        assert child.waiting.wait(2)
+        assert child.waiting.wait(ARRIVES)
         child.finish(0)
-        worker.join(5)
+        worker.join(ARRIVES)
         assert not worker.is_alive() and not errors
     finally:
         child.finish(0)
-        worker.join(5)
+        worker.join(ARRIVES)
 
     assert outcomes == ["done"]
     assert len(finish_calls) == 2

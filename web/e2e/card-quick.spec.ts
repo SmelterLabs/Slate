@@ -4,7 +4,7 @@ import { expect, type Page } from '@playwright/test';
 import { workspaceDay } from '../src/lib/quickadd';
 import { addDays } from '../src/lib/when';
 import { today } from './seed';
-import { api, calendarTest as test, screenshots, signIn } from './support';
+import { api, calendarTest as test, screenshots, signIn, watchFor } from './support';
 
 // SLATE_SCREENSHOTS=1 writes screenshots into docs/img/.
 const capture = screenshots();
@@ -113,12 +113,13 @@ test('the copy-ID chip copies the ID and says so, without opening the card', asy
   expect(cb.x + cb.width - (bb.x + bb.width)).toBeLessThan(12);
   expect(cb.y + cb.height - (bb.y + bb.height)).toBeLessThan(12);
 
+  const said = await watchFor(c, { text: 'Copied' });
   await chip.click();
-  await expect(c.locator('.card-copy-tip')).toHaveText('Copied');
-  await shot(page, 'card-copy-id', await around(c, c.locator('.card-copy-tip')));
+  await said();
+  if (process.env.SLATE_SCREENSHOTS) await shot(page, 'card-copy-id', await around(c, c.locator('.card-copy-tip')));
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(ids['Copy my id']);
   await expect(page.locator('.tw')).toHaveCount(0);
-  await expect(c.locator('.card-copy-tip')).toHaveCount(0, { timeout: 3000 });
+  await expect(c.locator('.card-copy-tip')).toHaveCount(0);
 });
 
 test('dragging from the copy-ID chip does not move the card', async ({ page }) => {

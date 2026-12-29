@@ -1,7 +1,7 @@
 // "Needs you": the bottom-right pill on every page, its pop-up list, the grouped panel on My
 // Work, and the card on its own list still showing the agent's badge.
 import { expect, test } from '@playwright/test';
-import { api, scrollToCard, seed, signIn } from './support';
+import { api, scrollToCard, seed, signIn, watchFor } from './support';
 
 test('needs you: pill on any page, grouped on My Work, cleared by Mark reviewed', async ({ page }) => {
   const { agent, listId } = seed();
@@ -111,8 +111,10 @@ test('waiting on you: the card shows the question at the top, and Answer goes to
   await expect(banner).toContainText('Agent asks');
   await expect(banner.locator('[data-waiting-question]')).toHaveText('Should I leave those details unopened?');
 
+  const lit = await watchFor(page.locator('body'), { selector: 'article.comment.lit' });
   await banner.locator('[data-answer]').click();
-  await expect(page.locator('article.comment.lit')).toContainText('should I leave those details unopened?');
+  await lit();
+  await expect(page.locator('article.comment')).toContainText('should I leave those details unopened?');
   await expect(page.locator('textarea[aria-label="Add comment"]')).toBeFocused();
 
   // Answering (a comment by Alex) clears the wait, and the banner with it.

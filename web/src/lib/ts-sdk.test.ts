@@ -118,7 +118,7 @@ describe('TypeScript SDK Slate client workForever and attempts', () => {
     const seenBodies: string[] = [];
     await slate.workForever(
       async (liveTask) => {
-        await new Promise((resolve) => setTimeout(resolve, 25));
+        await new Promise((stopped) => liveTask.signal.addEventListener('abort', stopped));
         expect(liveTask.stop?.by).toBe('alex');
         expect(liveTask.signal.aborted).toBe(true);
         return 'Stopped cleanly after reading steering';

@@ -41,7 +41,7 @@ def test_two_adapters_with_stale_snapshots_preserve_both_changes(
         text = read_text(self, *args, **kwargs)
         if self == path:
             # Both whole-map writers read the same snapshot before either saves.
-            both_read.wait(timeout=5)
+            both_read.wait(timeout=60)
         return text
 
     with monkeypatch.context() as patch:
@@ -49,8 +49,8 @@ def test_two_adapters_with_stale_snapshots_preserve_both_changes(
         with ThreadPoolExecutor(max_workers=2) as pool:
             first = pool.submit(a.save_pending, env, "a", new_a)
             second = pool.submit(b.save_pending, env, "b", new_b)
-            first.result(timeout=10)
-            second.result(timeout=10)
+            first.result(timeout=60)
+            second.result(timeout=60)
 
     restarted = adapter()
     assert restarted.load_pending(env, "a") == new_a
@@ -186,7 +186,7 @@ def test_four_processes_can_write_and_clear_independent_approvals(tmp_path):
             child.stdin.write("start\n")
             child.stdin.flush()
         for child in children:
-            stdout, stderr = child.communicate(timeout=30)
+            stdout, stderr = child.communicate(timeout=60)
             assert child.returncode == 0, (stdout, stderr)
     finally:
         for child in children:

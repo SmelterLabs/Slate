@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import pytest
 
+from measure import ARRIVES
+
 API = "/api/v1"
 
 
@@ -718,4 +720,4 @@ def test_ai_endpoints_never_hit_loopback_sink_when_private_targets_off(client, a
     finally:
         stop.set()
         sock.close()
-        t.join(timeout=2)
+        t.join(ARRIVES)

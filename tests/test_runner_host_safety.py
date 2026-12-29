@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from measure import ARRIVES, HELD
+
 CLIENTS = Path(__file__).parent.parent / "clients" / "python"
 sys.path.insert(0, str(CLIENTS))
 
@@ -69,7 +71,7 @@ def test_a_bulk_close_runs_one_hook_at_a_time(tmp_path):
         with lock:
             running[0] += 1
             most[0] = max(most[0], running[0])
-        go.wait(5)
+        go.wait(HELD)
         with lock:
             running[0] -= 1
             seen.append(item_id)
@@ -81,7 +83,7 @@ def test_a_bulk_close_runs_one_hook_at_a_time(tmp_path):
         r.on_message({"event": "closed", "data": event})
         r.on_message({"event": "closed", "data": event})  # said twice, told once
     go.set()
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + ARRIVES
     while r._closing and time.monotonic() < deadline:
         time.sleep(0.01)
     assert most[0] == 1 and len(seen) == len(set(seen)) == runner_mod.CLOSED_MAX + 1

@@ -6,11 +6,15 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import sys
 from pathlib import Path
 
 import pytest
 
 from slate.service import brief
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
+from measure import assert_reads_once  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 
@@ -229,13 +233,15 @@ def test_every_adapter_reads_the_line_as_slate_does(adapter, text):
     assert mine == server
 
 
-def test_a_long_closing_line_is_read_once():
-    import time
+LONG_LINES = [
+    lambda n: "SLATE: done: a" + " " * n + "b",
+    lambda n: "SLATE: review" + " " * n + "x",
+    lambda n: "SLATE: review:" + " " * n + "x",
+    lambda n: "SLATE: ask alex: " + "[" * (n // 2) + "?" + " " * (n // 2),
+]
 
-    for adapter in ADAPTERS:
-        t0 = time.perf_counter()
-        adapter.closing("SLATE: done: a" + " " * 60000 + "b")
-        adapter.closing("SLATE: review" + " " * 60000 + "x")
-        adapter.closing("SLATE: review:" + " " * 60000 + "x")
-        adapter.closing("SLATE: ask alex: " + "[" * 30000 + "?" + " " * 30000)
-        assert time.perf_counter() - t0 < 1.0
+
+@pytest.mark.parametrize("line", LONG_LINES)
+@pytest.mark.parametrize("adapter", ADAPTERS)
+def test_a_long_closing_line_is_read_once(adapter, line):
+    assert_reads_once(adapter.closing, line, 30_000)
