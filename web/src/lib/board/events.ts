@@ -6,6 +6,9 @@ export const STREAM_READY_TIMEOUT_MS = 15_000;
 export const STREAM_STALL_MS = 45_000;
 /** How long the first load may bring nothing before the board says it can't reach Slate. */
 export const LOAD_STALL_MS = 8_000;
+/** How long a read of the whole board may bring nothing before it is given up: on a large workspace a
+ * server that has just started takes a while to its first byte. */
+export const LOAD_SILENCE_MS = 60_000;
 
 /** A whole list's cards became current work or stopped being it: it was archived, restored, or
  * made a reference list or not, or its section was archived or restored. */

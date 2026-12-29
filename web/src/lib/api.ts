@@ -53,6 +53,9 @@ const CUT_OFF_DETAIL = (method: string) =>
     ? OFFLINE_DETAIL()
     : 'Slate took that change, but its answer was cut off (weak connection?). Check it before trying again.';
 
+/** Did this call get no answer: no signal, a connection cut off, a read given up? */
+export const noAnswer = (e: unknown) => e instanceof ApiError && e.status === 0;
+
 function detailOf(body: unknown, fallback: string): string {
   const d = (body as { detail?: unknown } | null)?.detail;
   if (typeof d === 'string') return d;
@@ -64,11 +67,54 @@ function detailOf(body: unknown, fallback: string): string {
   return fallback;
 }
 
-/** The same answer, telling `onArrival` about each piece of its body on the way through. */
-function noteArrival(res: Response, path: string): Response {
-  if (!config.onArrival || !res.body) return res;
+/** How long a read made with `giveUpAfter` may usually bring nothing, not one byte. It says nothing about
+ * how long the whole answer may take: over a slow link a large one keeps coming for minutes. */
+export const SILENCE_MS = 20_000;
+const MAX_SILENCE_MS = 120_000;
+/** How long the next such read of a path may be silent, where the last one was given up: twice as long
+ * each time until one is answered, so a server that needs longer is heard in the end. */
+const patience = new Map<string, number>();
+
+/** Gives a read up once it goes silent (docs/board.md "A read that goes silent"). Aborting it means
+ * no late answer can land on newer data, and the browser gets its connection back. */
+class Silence {
+  #stop = new AbortController();
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  #path: string;
+  #after: number;
+  signal = this.#stop.signal;
+
+  constructor(path: string, after: number) {
+    this.#path = path.split('?')[0];
+    this.#after = after;
+    this.heard();
+  }
+
+  /** Something arrived: the wait starts again. */
+  heard() {
+    clearTimeout(this.#timer);
+    const wait = Math.max(this.#after, patience.get(this.#path) ?? 0);
+    this.#timer = setTimeout(() => {
+      patience.set(this.#path, Math.min(wait * 2, MAX_SILENCE_MS));
+      this.#stop.abort();
+    }, wait);
+  }
+
+  answered() {
+    patience.delete(this.#path);
+  }
+
+  end() {
+    clearTimeout(this.#timer);
+  }
+}
+
+/** The same answer, telling `silence` and `onArrival` about each piece of its body on the way through. */
+function noteArrival(res: Response, path: string, silence?: Silence): Response {
+  if (!res.body || !(silence || config.onArrival)) return res;
   const pass = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
     transform(piece, out) {
+      silence?.heard();
       config.onArrival?.(path);
       out.enqueue(piece);
     },
@@ -81,6 +127,7 @@ export async function apiMeta<T>(
   path: string,
   body?: unknown,
   token: string | null = config.token(),
+  silence?: Silence,
 ): Promise<{ data: T; headers: Headers }> {
   // `..` in a path means an id was not an id: the browser would resolve it to another endpoint.
   if (/(^|[\\/])(\.|%2e){1,2}([\\/?#]|$)/i.test(path.split('?')[0])) throw new ApiError(400, 'That link is not valid');
@@ -92,11 +139,13 @@ export async function apiMeta<T>(
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal: silence?.signal,
     });
   } catch {
-    // No answer at all: no signal, a dropped tunnel, the server restarting.
+    // No answer at all: no signal, a dropped tunnel, the server restarting, a read given up.
     throw new ApiError(0, OFFLINE_DETAIL(method));
   }
+  silence?.heard();
   if (res.status === 401) {
     config.onUnauthorized();
     throw new ApiError(401, 'Signed out: the token was refused');
@@ -107,11 +156,12 @@ export async function apiMeta<T>(
     const problem = await res.json().catch(() => null);
     throw new ApiError(res.status, detailOf(problem, `${res.status} ${res.statusText}`));
   }
-  const data = await noteArrival(res, path)
+  const data = await noteArrival(res, path, silence)
     .json()
     .catch(() => {
       throw new ApiError(0, CUT_OFF_DETAIL(method));
     });
+  silence?.answered();
   recordResponseHeaders(data, resHeaders);
   return { data: data as T, headers: resHeaders };
 }
@@ -125,7 +175,17 @@ export async function api<T>(
   return (await apiMeta<T>(method, path, body, token)).data;
 }
 
-export const get = <T>(path: string) => api<T>('GET', path);
+/** `giveUpAfter`: for a read that something waits behind. Silent for so many milliseconds, it is given up
+ * as a call that got no answer, and the caller asks again. Never for a write, which may have been made. */
+export async function get<T>(path: string, { giveUpAfter = 0 } = {}): Promise<T> {
+  if (!giveUpAfter) return api<T>('GET', path);
+  const silence = new Silence(path, giveUpAfter);
+  try {
+    return (await apiMeta<T>('GET', path, undefined, config.token(), silence)).data;
+  } finally {
+    silence.end();
+  }
+}
 export const post = <T>(path: string, body?: unknown) => api<T>('POST', path, body ?? {});
 export const patch = <T>(path: string, body: unknown) => api<T>('PATCH', path, body);
 export const put = <T>(path: string, body: unknown) => api<T>('PUT', path, body);
