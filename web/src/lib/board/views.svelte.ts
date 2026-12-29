@@ -63,6 +63,7 @@ export class BoardViews extends BoardPrefs {
       me: this.me?.account ?? null,
       recurrences: this.recurrences,
       q: this.q,
+      partial: this.partial,
       alsoShow: this.selection.kind === 'list' ? this.alsoShowFor(this.selection.id) : undefined,
       personalScope: this.selection.kind === 'everything' && this.everythingScope === 'mine',
     }) as Ctx;

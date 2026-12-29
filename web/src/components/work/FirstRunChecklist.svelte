@@ -19,7 +19,7 @@
   const hasTeammate = $derived(accountList.filter((a) => a.kind === 'person').length > 1);
   const hasAgent = $derived(accountList.some((a) => a.kind === 'agent'));
   const allDone = $derived(hasRealTask && hasTeammate && hasAgent);
-  const visible = $derived(!dismissed && !allDone && board.me?.account.role !== 'guest' && totalItems <= 12);
+  const visible = $derived(!board.partial && !dismissed && !allDone && board.me?.account.role !== 'guest' && totalItems <= 12);
 
   function dismiss() {
     dismissed = true;

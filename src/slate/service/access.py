@@ -1464,6 +1464,19 @@ def _shown_to_guests(c: Any) -> Any:
     )
 
 
+def shown_to_guest(session: Session, event_ids: Iterable[str]) -> set[str]:
+    """Those of `event_ids` a guest's open stream passes on, for events about a card in a list
+    the guest sees (`EventGate._for_guest`, asked for many at once)."""
+    c = _events.c
+    by_agent = func.coalesce(c.actor_id, "").in_(guests.workspace_agents())
+    edits = or_(*(c.type.startswith(p) for p in EventGate._AGENT_EDITS))
+    shown = select(c.id).where(
+        c.id.in_(list(event_ids)), or_(~by_agent, edits), _shown_to_guests(c)
+    )
+    with unrestricted(session):
+        return set(session.scalars(shown))
+
+
 def _hidden_agent_transition(c: Any) -> Any:
     """Guest-invisible agent activity recorded with someone else as the event actor."""
     hidden = guests.workspace_agents()
@@ -2593,8 +2606,9 @@ class EventGate:
                 return bool(
                     a.list_level(payload.get("before")) or a.list_level(payload.get("after"))
                 )
-            list_id = after.get("list_id") if type_ == "item.created" else None
-            list_id = list_id or self._list_of(session, item_id)
+            snap = {"item.created": after, "item.deleted": before, "item.purged": before}
+            # A deleted card has no row left to look up: its event says where it was.
+            list_id = snap.get(type_, {}).get("list_id") or self._list_of(session, item_id)
             return a.list_level(list_id) > 0
         if type_.startswith("message.") or type_.startswith("channel."):
             channel = after.get("channel") or before.get("channel")

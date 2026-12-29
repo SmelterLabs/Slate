@@ -127,6 +127,8 @@ export interface Ctx {
   alsoShow?: AlsoShowSetting;
   /** When true in `everything` scope, limits items to the viewer's own work (assigned, unassigned created by me, or waiting on me). */
   personalScope?: boolean;
+  /** `all` holds only the open tasks so far, without descriptions (`board.partial`). */
+  partial?: boolean;
 }
 
 /** What dropping a card on a group does. `null` means the group is not a drop target. */
@@ -155,6 +157,8 @@ export interface Group {
   drop: Drop;
   /** Why a card cannot be dropped here (shown when someone tries), for groups with no drop. */
   refuse?: string;
+  /** Tasks that belong here may not have loaded yet: its count is not one to show. */
+  pending?: boolean;
 }
 
 /** Every card field, in the order a card shows them. */
@@ -513,7 +517,7 @@ export function matchRule(item: Item, rule: FilterRule, ctx: Ctx, today: string)
     }
     case 'text': {
       const q = String(rule.value ?? '').trim().toLowerCase();
-      return !q || item.title.toLowerCase().includes(q) || item.body_md.toLowerCase().includes(q);
+      return !q || item.title.toLowerCase().includes(q) || !!item.body_md?.toLowerCase().includes(q);
     }
     case 'recurring':
       return repeats(item, ctx.recurrences) === asBool(rule.value);
@@ -845,6 +849,16 @@ function dynamicGroup(key: string, config: ViewConfig, ctx: Ctx): Group {
 }
 
 
+/** Does this filter read descriptions? */
+const readsText = (node: FilterRule | FilterGroup): boolean =>
+  isGroup(node) ? node.rules.some(readsText) : node.field === 'text' && isActiveRule(node);
+
+/** Where finished tasks go: the Done column, or a done or cancelled status. */
+function holdsClosed({ drop }: Group): boolean {
+  const kind = drop?.kind === 'status' ? drop.status.kind : drop?.kind === 'status_kind' ? drop.value : drop?.kind;
+  return kind === 'done' || kind === 'cancelled';
+}
+
 /** What to say when a card is dropped on a group that cannot take it. */
 export function refusal(g: Group): string {
   return g.refuse ?? `${g.title} can't take cards in this grouping.`;
@@ -887,7 +901,7 @@ export function runView(all: Iterable<Item>, scope: Scope, config: ViewConfig, c
     if (
       q &&
       !item.title.toLowerCase().includes(q) &&
-      !item.body_md.toLowerCase().includes(q) &&
+      !item.body_md?.toLowerCase().includes(q) &&
       (!qId || !item.id.toLowerCase().includes(qId))
     ) continue;
     if (!matchFilter(item, config.filter, ctx, today)) continue;
@@ -949,9 +963,14 @@ export function runView(all: Iterable<Item>, scope: Scope, config: ViewConfig, c
     });
   }
 
+  if (ctx.partial) {
+    const searching = !!q || readsText(config.filter);
+    for (const g of out) g.pending = searching || holdsClosed(g);
+  }
+
   // Housekeeping groups only show when something is in them.
   const optional = new Set(['nostatus']);
-  return out.filter((g) => g.items.length || (!config.hide_empty_groups && !optional.has(g.key)));
+  return out.filter((g) => g.items.length || ((g.pending || !config.hide_empty_groups) && !optional.has(g.key)));
 }
 
 /** Days late for the overdue chip: 0 when not overdue. Counted in workspace calendar days. */

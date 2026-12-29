@@ -85,6 +85,11 @@ export class BoardState {
   /** True once the SSE stream is open and GET /me has resolved for the active session. */
   authenticated = $state(false);
   ready = $state(false);
+  /** Only the open tasks are here yet, without descriptions: no count, search or empty page that
+   * reads the rest is final (docs/board.md "Open tasks first"). */
+  partial = $state(false);
+  /** The last try for the rest failed; another follows. */
+  restLate = $state(false);
   /** The first load is not done and nothing has arrived for a while: "Can't reach Slate". */
   stalled = $state(false);
   sections = $state<Section[]>([]);
@@ -240,6 +245,8 @@ export class BoardState {
     this.openId = null;
     this.detail = null;
     this.items = {};
+    this.partial = false;
+    this.restLate = false;
     this.syncAll([]);
     this.lists = {};
     this.sections = [];

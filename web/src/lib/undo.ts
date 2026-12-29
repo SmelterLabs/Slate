@@ -9,13 +9,16 @@ const PLAIN = ['title', 'body_md', 'priority', 'due_at', 'start_at', 'acceptance
 
 /**
  * The PATCH body that reverses `changes` on `before` (the item as it was), or null when a field
- * cannot be put back from here. `list_id` comes back separately: it moves through /items/bulk.
+ * cannot be put back from here (a description that had not loaded). `list_id` comes back
+ * separately: it moves through /items/bulk.
  */
 export function revertPatch(before: Item, changes: Record<string, unknown>): Record<string, unknown> | null {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(changes)) {
     if (key === 'due_at' && before.due_at && before.due_date_only) {
       out.due_at = whenDay(before.due_at, true); // a bare date keeps it date-only
+    } else if (key === 'body_md' && before.body_md === undefined) {
+      return null;
     } else if ((PLAIN as readonly string[]).includes(key)) {
       out[key] = (before as unknown as Record<string, unknown>)[key] ?? null;
     } else if (key === 'status' || key === 'status_kind') {

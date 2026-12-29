@@ -1,6 +1,6 @@
 // The notifications inbox on the board: entries from GET /inbox, the unread count for the nav
 // badge, and read/clear. Live: any event from someone else may be news, so the inbox refetches
-// (debounced) when one arrives; this account's own inbox.read / inbox.cleared (from another
+// (debounced) when one arrives, or when the board catches up after being away; this account's own inbox.read / inbox.cleared (from another
 // device too) refetch at once, so phone and PC always agree.
 
 import { get, post } from './api';
@@ -193,6 +193,7 @@ class Inbox {
   #heard(ev: SlateEvent) {
     const me = board.me?.account.id;
     if (!me) return;
+    const caughtUp = ev.type === 'items.changed';
     const mine = ev.type.startsWith('inbox.') || ev.type === 'channel.read' || ev.type === 'item.read';
     if (mine && ev.subject_id !== me) return;
     // Reminders and digests are the system's events about this account.
@@ -200,7 +201,7 @@ class Inbox {
       ((ev.type === 'account.digest' || ev.type === 'session.expiring') && ev.subject_id === me) ||
       (ev.type === 'item.reminder' && (ev.after as { account_id?: string } | null)?.account_id === me);
     const chat = ev.type === 'message.posted' || ev.type === 'message.edited' || ev.type === 'doc.mentioned';
-    if (!mine && !forMe && !changesWorkLists(ev) && (ev.actor_id === me || (!ev.item_id && !chat))) return;
+    if (!caughtUp && !mine && !forMe && !changesWorkLists(ev) && (ev.actor_id === me || (!ev.item_id && !chat))) return;
     clearTimeout(this.#timer);
     this.#timer = setTimeout(() => void this.refresh(), mine ? 50 : 600);
   }

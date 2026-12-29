@@ -10,6 +10,7 @@ whose body trickles in), and check that an ordinary request still answers at onc
 from __future__ import annotations
 
 import contextlib
+import sqlite3
 import threading
 import time
 from collections.abc import Iterator
@@ -59,6 +60,26 @@ def test_file_pool_never_makes_a_caller_wait(tmp_path):
         assert len(held) == WAITERS  # a bounded pool would have timed out here
         for conn in held:
             conn.close()
+    finally:
+        engine.dispose()
+
+
+def test_an_idle_connection_keeps_no_statement(tmp_path):
+    """sqlite3 would keep a connection's last 128 statements with the values bound to them, so
+    an idle connection held the last file it stored. SQLite asks the authorizer when it compiles
+    a statement: asked again for the same text, it kept nothing."""
+    engine = make_engine(f"sqlite+pysqlite:///{(tmp_path / 's.db').as_posix()}")
+    compiled = []
+    try:
+        conn = engine.raw_connection()
+        conn.driver_connection.set_authorizer(lambda *a: compiled.append(a) or sqlite3.SQLITE_OK)
+        for _ in range(2):
+            cursor = conn.cursor()
+            cursor.execute("SELECT length(?)", (b"a stored file",))
+            assert cursor.fetchall() == [(13,)]
+            cursor.close()
+        assert sum(a[0] == sqlite3.SQLITE_SELECT for a in compiled) == 2
+        conn.close()
     finally:
         engine.dispose()
 

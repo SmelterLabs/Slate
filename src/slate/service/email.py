@@ -172,6 +172,9 @@ def process(session: Session, send: Sender | None, now: datetime | None = None) 
     attention.release(session, now)
     for aid, account in _recipients(session).items():
         reasons = reasons_for(account)
+        queued = set(
+            session.scalars(select(EmailDelivery.event_id).where(EmailDelivery.account_id == aid))
+        )
         for alert in attention.released(
             session, account, since=now - DELIVERY_WINDOW, render=False
         ):
@@ -181,7 +184,7 @@ def process(session: Session, send: Sender | None, now: datetime | None = None) 
                 alert["loudness"] < 3
                 or alert["reason"] not in reasons
                 or expires <= now
-                or session.get(EmailDelivery, (aid, event_id)) is not None
+                or event_id in queued
             ):
                 continue
             session.add(

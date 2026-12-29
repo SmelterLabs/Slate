@@ -68,6 +68,7 @@
 
   /** Whether an event can add, remove, reorder or reword a row of the open tab. */
   function changesRows(ev: SlateEvent): boolean {
+    if (ev.type === 'items.changed') return true; // back from being away: any card may differ
     if (tab === 'lists') return ev.type.startsWith('list.') || ev.type.startsWith('section.');
     if (ev.type === 'item.updated') return (FIELDS as readonly (string | null)[]).includes(ev.field);
     if (ev.type === 'item.created' || ev.type === 'item.status_changed') return tab === 'done';

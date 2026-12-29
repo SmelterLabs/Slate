@@ -200,7 +200,7 @@
       {#if folded}
         <button class="column-strip" title="Show {g.title}" onclick={() => setCollapsed(g.key, false)}>
           <span class="strip-title">{g.title}</span>
-          <span class="count">{g.items.length}</span>
+          <span class="count">{g.pending ? '…' : g.items.length}</span>
         </button>
       {:else}
         <div class="column-head" class:hot={g.hot && g.items.length > 0} title={g.hint && g.hint !== g.title ? g.hint : undefined}>
@@ -211,7 +211,7 @@
             {#if g.hint && g.hint !== g.title && (g.key === 'future' || config.group_by !== 'due')}<span
                 class="muted small col-hint">{g.hint}</span
               >{/if}
-            <span class="count">{g.items.length}</span>
+            <span class="count">{g.pending ? '…' : g.items.length}</span>
           </span>
           {#if !kiosk}
             <span class="col-tools" class:on={menuFor === g.key}>
@@ -230,7 +230,7 @@
                       setCollapsed(g.key, true);
                     }}><Icon name="collapse" /> Collapse column</button
                   >
-                  {#if g.items.length}
+                  {#if g.items.length && !g.pending}
                     <button
                       onclick={() => {
                         menuFor = null;
@@ -270,7 +270,7 @@
             ></div>
           {:else if g.items.length > limit}
             <button class="link small more" onclick={() => (limits[g.key] = limit + 200)}
-              >Show {Math.min(200, g.items.length - limit)} more of {g.items.length - limit}</button
+              >Show {Math.min(200, g.items.length - limit)} more{g.pending ? '' : ` of ${g.items.length - limit}`}</button
             >
           {/if}
           {#if canAdd(g)}
@@ -287,6 +287,6 @@
       {/if}
     </div>
   {:else}
-    <p class="muted pad">Nothing matches this view.</p>
+    {#if !board.partial}<p class="muted pad">Nothing matches this view.</p>{/if}
   {/each}
 </div>

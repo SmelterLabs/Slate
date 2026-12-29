@@ -99,6 +99,8 @@ project** on that row to stop tracking the section as a project.
 - small counts: ≡ for a description, subtasks, comments, checklist progress and attachments;
 - pills: the due date ("Today, 4:00 pm", "Sun", "Nov 1"; red once overdue, and past a week "Aug 2 · 82d late"), the priority flag, tags, status, assignees (🤖 and the agent's name for agents), its list (in Everything and sections), who it is waiting on, and **Recurring**.
 
+**While it opens.** Open tasks show first; finished tasks and descriptions follow a moment later. Until they are in, "…" stands where a count would be (on **Done**, for one), and a search says it is still loading instead of "No tasks match". If that part fails, the page says so and tries again by itself; you can work on the open tasks meanwhile.
+
 **Comment dots.** A dot in a card's bottom-right corner means someone commented since you last opened it: **gray** when only agents did, **blue** when a person did, **pulsing blue** when someone mentioned you or asked you a question. Your own comments and field changes never light it. Opening the card or reading/clearing its Inbox notification clears the dot on every device.
 
 **Card tools.** Hover a card: the box at its top left selects it; the circle at the top right completes it (the note at the bottom offers **Undo**); ⋯ (or right-click, or a long press on a phone) has Open, Complete, **Run now** for eligible agent cards, due Today / Tomorrow / a date / clear, priority, select, copy title or ID, **Move to…**, put away and move to trash. The small copy icon in the bottom-right corner copies the task ID. Click the date pill to reschedule and the priority pill to change priority.
@@ -541,8 +543,8 @@ An owner or admin can select the version by the logo or open **Settings → Upda
    Wait for the refresh. Check the current and proposed versions and the **Active work** count.
    It counts task runs, not every conversation. The server will restart.
 4. On a managed installation, confirm with **Update now** or choose **Cancel**. If you signed in with
-   an API token, type your password first; it is sent once and not kept. An account with no password
-   sets one in **Settings → Account**. A normal browser sign-in is not asked. If the update
+   an API token and your account has a password, type it first; it is sent once and not kept. A normal
+   browser sign-in, or an account with no password, is not asked. If the update
    stalls, check **Updater log** and the version before retrying. If you see **Copy** instead,
    send the instructions to your operator. Have them check the [installation type and image tag](README.md#local-server-with-docker)
    before running a command; the Linux service uses a [different procedure](deploy/server/RUNBOOK.md#updates-from-the-board).

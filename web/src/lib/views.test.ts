@@ -456,6 +456,41 @@ describe('filters', () => {
   });
 });
 
+describe('while only the open tasks have loaded', () => {
+  const loaded = [item({ body_md: undefined }), item({ id: 'I2', title: 'Paint fence', status: active })];
+  const pending = (config: Partial<ViewConfig>, over: Partial<Ctx> = {}, scope: Scope = EVERYTHING) =>
+    Object.fromEntries(
+      runView(loaded, scope, cfg(config, scope), ctx(FRI, { partial: true, ...over })).map((g) => [g.key, !!g.pending]),
+    );
+
+  it('only the groups that hold finished tasks have no count yet', () => {
+    expect(pending({ group_by: 'priority' })).toMatchObject({ high: false, none: false, done: true });
+    expect(pending({ group_by: 'status_kind' })).toEqual({ open: false, active: false, done: true, cancelled: true });
+    expect(pending({ group_by: 'status' }, {}, { kind: 'list', id: LIST.id })).toEqual({
+      st_open: false, st_ready: false, st_done: true,
+    });
+  });
+
+  it('a Done column still to come shows even where empty groups are hidden', () => {
+    expect(pending({ group_by: 'priority', hide_empty_groups: true })).toEqual({ none: false, done: true });
+    expect(pending({ group_by: 'priority', hide_empty_groups: true }, { partial: false })).toEqual({ none: false });
+  });
+
+  it('a search or a text filter may still find a description anywhere', () => {
+    const all = (r: Record<string, boolean>) => Object.values(r).every(Boolean);
+    expect(all(pending({ group_by: 'priority' }, { q: 'ladder' }))).toBe(true);
+    expect(all(pending({ group_by: 'priority', filter: f([f([{ field: 'text', cmp: 'contains', value: 'ladder' }])]) }))).toBe(true);
+    // A rule not filled in yet filters nothing.
+    expect(all(pending({ group_by: 'priority', filter: f([{ field: 'text', cmp: 'contains', value: '' }]) }))).toBe(false);
+  });
+
+  it('searches what is there without a description', () => {
+    const { body_md: _, ...bare } = item({ title: 'Paint fence' });
+    expect(titles(runView([bare], EVERYTHING, cfg(), ctx(FRI, { q: 'fence' })))).not.toEqual({});
+    expect(runView([bare], EVERYTHING, cfg(), ctx(FRI, { q: 'ladder' })).flatMap((g) => g.items)).toEqual([]);
+  });
+});
+
 describe('stored views the board cannot read', () => {
   const titled = (rule: unknown) => {
     const raw = { filter: { op: 'and', rules: [rule] } } as unknown as Partial<ViewConfig>;

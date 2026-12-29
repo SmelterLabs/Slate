@@ -370,6 +370,9 @@ EVENT_DOCS: dict[str, str] = {
     "settings.changed": "A workspace setting changed. `field` is its key (`agents.denied`, "
     "`agents.allow_member_byo`, `agents.hold_done`, `inbox_list_id`, `ai.config`, "
     "`updates.channel`, or `workspace.schedule`), and `before`/`after` are its values.",
+    "items.changed": "Not a stored event: sent first to a stream that catches up with "
+    "`coalesce=true`, in place of the missed events that change a card. `ids` are the cards to "
+    "read again, or null to load everything again; no `id`.",
     "updates.available": "Not a stored event: the server's update check saw a change in "
     "available builds on the workspace's channel (`after` = the `/settings/updates` payload). "
     "It has no `id`, reaches only admins on `/events/stream`, and is never replayed or polled.",

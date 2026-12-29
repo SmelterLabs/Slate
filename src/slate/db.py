@@ -14,11 +14,12 @@ big read never holds up a small one for more than a chunk.
 from __future__ import annotations
 
 import contextlib
+import json
 import re
 import sqlite3
 import threading
 import weakref
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -196,7 +197,14 @@ POOL_SIZE = 20
 
 def make_engine(url: str | None = None) -> Engine:
     url = url or settings.database_url
-    kwargs: dict = {"connect_args": {"check_same_thread": False, "factory": SerialConnection}}
+    # No prepared statements kept between uses: sqlite3 keeps 128 per connection with the values
+    # last bound to them, so an idle connection would hold the last file it stored.
+    connect_args = {
+        "check_same_thread": False,
+        "factory": SerialConnection,
+        "cached_statements": 0,
+    }
+    kwargs: dict = {"connect_args": connect_args}
     if url.endswith(":memory:"):
         kwargs["poolclass"] = StaticPool
         kwargs["connect_args"]["factory"] = SharedConnection
@@ -289,6 +297,12 @@ def page_within(
     edge = sizes[taken - 1][0]
     rows = session.scalars(q.where(key >= edge if newest else key <= edge).order_by(order))
     return list(rows), len(sizes) > taken
+
+
+def one_of(ids: Iterable[str]) -> Select:
+    """`column.in_(one_of(ids))`: any number of ids as one parameter, where a list is limited to
+    the parameters SQLite takes in one statement."""
+    return select(func.json_each(json.dumps(sorted(ids))).table_valued("value").c.value)
 
 
 def like_pattern(q: str) -> str:

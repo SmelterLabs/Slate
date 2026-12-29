@@ -2602,7 +2602,7 @@ Scope: `read`
 
 Live events as SSE (`id` = event id, `event` = type, `data` = payload JSON).
 
-- Query: `since`, `generation`, `controls`, `type`, `item_id`, `actor`, `token`
+- Query: `since`, `generation`, `controls`, `coalesce`, `type`, `item_id`, `actor`, `token`
 - Returns: `200`
 
 ## recurrences

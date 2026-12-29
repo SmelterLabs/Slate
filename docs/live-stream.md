@@ -13,7 +13,8 @@ Module: `src/slate/api/events.py`, mounted from `app.py` by `events.install(app)
   `event` = event type, `data` = `core.event_payload()` as JSON. Query: `since` (event id; `0` =
   everything), `controls` (`true` opts into client-visible `ready` and `heartbeat` control events),
   `generation` (expected genesis event id from a previous `ready` or `heartbeat` frame; also
-  enables `controls`), `type` (comma list, exact match), `item_id`, `actor` (handle or ID). The
+  enables `controls`), `coalesce` (`true`: catch up by card, "Catching a board up" below), `type`
+  (comma list, exact match), `item_id`, `actor` (handle or ID). The
   `Last-Event-ID` header, sent by EventSource on reconnect, beats `since` (the reconnect URL still
   carries the old `since`). With `controls=true` (or `generation`), once subscribed and after any
   replay the server sends a client-visible `event: ready` frame (`retry: 2000`, no `id`, `data` =
@@ -53,6 +54,45 @@ change committed before the replay query is in the table; one published after `s
 live SQLite read and is skipped if `id <= cursor`.
 `test_catch_up_has_no_gap_or_duplicate_across_the_subscribe_replay_seam` injects writes on both
 sides of the query.
+
+## Catching a board up
+
+A board that slept does not need every step it missed, only the cards as they are now. With
+`coalesce=true` the replay (`service/catchup.py`, `missed()`) is, in this order:
+
+1. one id-less `items.changed` message, `{"type": "items.changed", "ids": [...]}`, naming each card
+   whose view may differ, once. It is left out when no card changed. The reader fetches them with
+   `GET /items?ids=…&include_archived=true`; an id that does not come back is gone for this reader.
+2. every missed event that does not change a card (chat, lists, tags, documents, reminders, …) as an
+   ordinary replay, up to the newest event the message covers;
+3. `ready`, whose `cursor` is that newest event. The board adopts it: the card events it stands for
+   were never sent. What is committed meanwhile follows as live events.
+
+The message comes first and moves no cursor, so a link that drops before `ready` brings it again.
+
+- **Which cards.** Those a missed event is about (`changes_card()`, the same families that drop a
+  cached view in `service/item_cache.py`), and those whose view names one of them: the parent (its
+  subtask count), the cards it is linked to (their links and blocked state), and the cards that carry
+  a renamed tag. The log is read once, by id from the cursor; the number of statements does not grow
+  with what was missed beyond one per 500 cards.
+- **`ids: null`: load the board again.** Sent when the reader's own reach changed meanwhile (its
+  role, its shares, its account's scope, a list or section made private or moved): ids would tell
+  it what lies on the other side. A guest gets it too when a workspace agent edited a list or section
+  it sees, because the replay leaves that edit out.
+- **What a reader is told** is what its open stream would have told it (`access.EventGate`): a card in
+  a list it sees now, or one moved or deleted out of such a list, and for a guest never because of
+  something a workspace agent did out of its sight (`access.shown_to_guest`).
+- **It is opt-in.** Without the parameter, and with a `type`, `item_id` or `actor` filter, the replay is
+  every event as before. A server that does not know the parameter replays every event, which the board
+  still applies. `/checkin/stream` has no such mode.
+- **One known limit.** When a card is deleted for good, a card it only had a `relates` link with is not
+  named: the link went with the row. A board that stayed connected keeps the old line too.
+
+`tests/test_stream_catchup.py` holds a simulated board that sleeps and must end up holding what a
+fresh load holds, for the owner, a member and a guest. `web/src/lib/store.catchup.test.ts` covers the
+board's side and `web/e2e/catch-up.spec.ts` a link that keeps dropping.
+
+## Around the stream
 
 **Messages that are not events.** `bus.publish_live(message)` hands an id-less message to the
 subscribers that asked for them (`bus.subscribe(live=True)`, which only `/events/stream` does).

@@ -935,6 +935,57 @@ def test_updates_ref_validation_and_step_up_auth(
     assert r_stepup.status_code == 200, r_stepup.text
 
 
+def test_an_owner_without_a_password_updates_with_their_own_token(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """There is no password to ask for, and that token could choose one and go on. A credential
+    that could not choose one is still refused."""
+    boot = client.post(f"{API}/bootstrap", json={"handle": "alex", "display_name": "Alex"}).json()
+    owner = _bearer(boot["token"])
+    assert client.get(f"{API}/me", headers=owner).json()["has_password"] is False
+    monkeypatch.setattr(settings, "updater_url", "http://127.0.0.1:9999")
+    monkeypatch.setattr(settings, "updater_token", "updater-secret")
+    started: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        started.append(request.url.path)
+        return httpx.Response(202, json={"state": "running", "stage": "backing_up"})
+
+    orig_client = httpx.Client
+    monkeypatch.setattr(
+        updates.httpx,
+        "Client",
+        lambda *a, **kw: orig_client(*a, **{**kw, "transport": httpx.MockTransport(handler)}),
+    )
+    apply, body = f"{API}/settings/updates/apply", {"ref": "v0.2.5"}
+
+    section = client.post(
+        f"{API}/sections", json={"name": "Home", "audience": "personal"}, headers=owner
+    ).json()
+    issued = client.post(
+        f"{API}/accounts/{boot['account']['id']}/tokens",
+        json={"scopes": ["admin"], "limit": {"section_ids": [section["id"]]}},
+        headers=owner,
+    )
+    assert issued.status_code == 201, issued.text
+    limited = client.post(apply, json=body, headers=_bearer(issued.json()["token"]))
+    assert limited.status_code == 403, limited.text
+    assert started == []
+
+    r = client.post(apply, json=body, headers=owner)
+    assert r.status_code == 200, r.text
+    assert len(started) == 1
+
+    # Once there is a password, a token alone is not enough.
+    chosen = client.put(
+        f"{API}/auth/password", json={"new_password": "correct-horse-battery"}, headers=owner
+    )
+    assert chosen.status_code == 204, chosen.text
+    refused = client.post(apply, json=body, headers=owner)
+    assert refused.status_code == 403 and "confirm_password" in refused.json()["detail"]
+    assert len(started) == 1
+
+
 def test_https_forwarded_origin_passes_browser_write_and_compose_trusts_bridge() -> None:
     from pathlib import Path
 

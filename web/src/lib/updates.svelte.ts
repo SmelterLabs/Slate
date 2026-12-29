@@ -192,9 +192,10 @@ class UpdatesStore {
   }
 
   /** Whether the server asks for the person's password before an update: it does unless this is a
-   * browser session, whose cookie no script can read. A token could have been copied. */
+   * browser session, whose cookie no script can read, or an account that has none. A token could
+   * have been copied. */
   get needsPassword(): boolean {
-    return board.token !== null && board.token !== COOKIE_SESSION;
+    return board.token !== null && board.token !== COOKIE_SESSION && board.me?.has_password !== false;
   }
 
   /** Start the update. `password` goes out in this one request and is kept nowhere. Returns why

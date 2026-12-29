@@ -2,7 +2,7 @@
 // panel, tags, rules and favorites, refetching single items, and the open
 // task's detail (the drawer) with its comment dots.
 
-import { ApiError, get, post } from '../api';
+import { ApiError, OFFLINE_DETAIL, get, post } from '../api';
 import { cursorOf } from '../cursor';
 import { agents } from '../agents.svelte';
 import { applyEvent } from '../reducer';
@@ -23,6 +23,60 @@ import type {
 import { BoardViews } from './views.svelte';
 
 const REFETCH_RETRY_MS = 2000;
+export const REFETCH_CHUNK = 200; // ids in one `GET /items?ids=`
+
+/** What the first load asks of each task: all but its description, most of what a task weighs.
+ * A field of `Item` left out here does not compile (docs/board.md "Open tasks first"). */
+const FIRST_FIELDS: Record<Exclude<keyof Item, 'body_md' | 'source'>, true> = {
+  id: true,
+  list_id: true,
+  parent_id: true,
+  kind: true,
+  title: true,
+  source_chat: true,
+  status: true,
+  priority: true,
+  start_at: true,
+  due_at: true,
+  due_date_only: true,
+  completed_at: true,
+  waiting_on_account_id: true,
+  acceptance_md: true,
+  recurrence_id: true,
+  occurrence_at: true,
+  external_ref: true,
+  position: true,
+  created_by: true,
+  created_at: true,
+  updated_at: true,
+  archived_at: true,
+  assignees: true,
+  tags: true,
+  subtask_count: true,
+  comment_count: true,
+  open_asks: true,
+  checklist_done: true,
+  checklist_total: true,
+  attachment_count: true,
+  blocked_by: true,
+  blocking: true,
+  related: true,
+  duplicate_of: true,
+  duplicated_by: true,
+  blocked: true,
+  agent: true,
+  ask: true,
+  standing: true,
+  stalled: true,
+  agent_threads: true,
+  run_requested_at: true,
+  trashed_at: true,
+  purge_at: true,
+  later: true,
+  parked_until: true,
+  parked_note: true,
+};
+const FIRST_ITEMS = `/items?closed=false&fields=${Object.keys(FIRST_FIELDS)}`;
 
 export class BoardLoad extends BoardViews {
   override async setPrefs(changes: Partial<Record<keyof Prefs, unknown>>) {
@@ -61,6 +115,7 @@ export class BoardLoad extends BoardViews {
     this.#loadGen++;
     this.#structureGen++;
     this.#accountsGen++;
+    this.cancelRest();
     this.#adminAccounts = [];
     this.#projectParticipants.clear();
   }
@@ -77,6 +132,7 @@ export class BoardLoad extends BoardViews {
     const structureGen = ++this.#structureGen;
     const accountsGen = existingAccountsGen ?? this.beginAccountsLoad();
     const sentAtSeq = this.appliedEventSeq;
+    const whole = this.ready; // nothing is up yet: the open tasks first, loadRest() behind them
     if (existingAccountsGen === undefined && this.me?.scopes.includes('admin')) {
       void this.loadAdminAccounts(accountsGen);
     }
@@ -91,7 +147,7 @@ export class BoardLoad extends BoardViews {
     const [sections, lists, items, views, favorites] = await Promise.all([
       sectionsPromise,
       get<List[]>('/lists'),
-      get<Item[]>('/items'),
+      get<Item[]>(whole ? '/items' : FIRST_ITEMS),
       get<SavedView[]>('/views'),
       get<Favorite[]>('/favorites'),
     ]);
@@ -107,33 +163,33 @@ export class BoardLoad extends BoardViews {
       this.sections = sections.sort((a, b) => a.position - b.position);
       this.lists = nextLists;
     }
+    this.#takeItems(items, sentAtSeq, whole);
+    void this.loadTags(); // tag colours on chips
+    void this.loadCommentDots(); // the dot in a card's corner
+    void this.loadRules(); // repeat labels on cards
+    void roster.then(() => {
+      if (gen === this.#loadGen) this.seedAccounts();
+    });
+  }
 
+  /** Put a loaded answer on the board, keeping what is newer here. `whole`: every task with its
+   * description, not only the open ones without. */
+  #takeItems(items: Item[], sentAtSeq: number, whole: boolean) {
     const itemsCursor = cursorOf(items);
-    const baseMap: Record<string, Item> = {};
-    for (const it of items) {
-      const heldCursor = this.itemCursors.get(it.id);
-      if (itemsCursor && heldCursor && heldCursor > itemsCursor) {
-        const newer = this.committedItem(it.id);
-        if (newer) {
-          baseMap[it.id] = newer;
-          continue;
-        }
-      }
-      baseMap[it.id] = it;
-    }
-    if (itemsCursor) {
-      for (const [id, cur] of this.itemCursors) {
-        if (cur > itemsCursor && !baseMap[id]) {
-          const newer = this.committedItem(id);
-          if (newer) baseMap[id] = newer;
-        }
-      }
-    }
+    const baseMap: Record<string, Item> = Object.fromEntries(items.map((it) => [it.id, it]));
     const postSnapshotEvents = this.eventsAfter(itemsCursor, sentAtSeq);
     const replayedRefetches = new Set<string>();
     for (const ev of postSnapshotEvents) {
       const fx = applyEvent({ items: baseMap, lists: this.lists }, ev);
       for (const rid of fx.refetch) replayedRefetches.add(rid);
+    }
+    // A copy read since the answer was made has all of that in it already. It goes on last: put on
+    // before the replay, a new subtask would look counted and its parent stay one short.
+    if (itemsCursor) {
+      for (const [id, cur] of this.itemCursors) {
+        const newer = cur > itemsCursor && this.committedItem(id);
+        if (newer) baseMap[id] = newer;
+      }
     }
     if (itemsCursor) {
       const newestApplied = postSnapshotEvents.at(-1)?.id ?? itemsCursor;
@@ -144,14 +200,38 @@ export class BoardLoad extends BoardViews {
       }
     }
     this.installLoadedItems(Object.values(baseMap));
+    this.partial = !whole;
+    this.restLate = false;
+    if (whole) this.cancelRest(); // a full reload that lands first is the rest
     if (replayedRefetches.size) void this.refetchItems([...replayedRefetches]);
-    void this.loadTags(); // tag colours on chips
-    void this.loadCommentDots(); // the dot in a card's corner
-    void this.loadRules(); // repeat labels on cards
     this.seedAccounts();
-    void roster.then(() => {
-      if (gen === this.#loadGen) this.seedAccounts();
-    });
+  }
+
+  #restGen = 0;
+  #restTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** An answer still on its way is dropped; `partial` stays, so whoever cancels asks again. */
+  protected cancelRest() {
+    this.#restGen++;
+    clearTimeout(this.#restTimer);
+  }
+
+  /** Behind a first load of open tasks: every task, with its description. The board stays up
+   * without them, so a failure is said once and tried again, waiting twice as long up to 30 s. */
+  protected async loadRest(retryIn = REFETCH_RETRY_MS) {
+    const gen = ++this.#restGen;
+    const sentAtSeq = this.appliedEventSeq;
+    try {
+      const items = await get<Item[] | null>('/items');
+      if (gen !== this.#restGen) return;
+      if (!items) throw new ApiError(0, OFFLINE_DETAIL()); // cut off mid-way
+      this.#takeItems(items, sentAtSeq, true);
+    } catch (e) {
+      if (gen !== this.#restGen) return;
+      if (!this.restLate) this.loadFailed('load finished tasks and descriptions', e);
+      this.restLate = true;
+      this.#restTimer = setTimeout(() => void this.loadRest(Math.min(retryIn * 2, 30_000)), retryIn);
+    }
   }
 
   /** Name everyone the loaded data names: before `ready` turns true, and again with the roster. */
@@ -277,11 +357,11 @@ export class BoardLoad extends BoardViews {
     this.archivedLists = lists.filter((l) => l.archived_at && !gone.has(l.section_id));
   }
 
-  /** Several items in one `GET /items?ids=` per 200 (the item cache answers it); an id that
+  /** Several items in one `GET /items?ids=` per REFETCH_CHUNK (the item cache answers it); an id that
    * comes back missing was deleted or trashed, as a fresh load would leave it out. */
   async refetchItems(ids: string[], retrying = false) {
-    for (let i = 0; i < ids.length; i += 200) {
-      const chunk = ids.slice(i, i + 200);
+    for (let i = 0; i < ids.length; i += REFETCH_CHUNK) {
+      const chunk = ids.slice(i, i + REFETCH_CHUNK);
       const q = new URLSearchParams({ ids: chunk.join(','), include_archived: 'true' });
       const sentAtSeq = this.appliedEventSeq;
       try {
@@ -325,6 +405,13 @@ export class BoardLoad extends BoardViews {
       void this.refetchItems(again, true);
     }, this.#refetchRetryDelay);
     this.#refetchRetryDelay = Math.min(this.#refetchRetryDelay * 2, 30_000);
+  }
+
+  /** The link is back: the cards waiting to be asked about again need not wait any longer. */
+  protected takeRefetchRetry(): string[] {
+    const ids = [...this.#refetchRetry];
+    this.cancelRefetchRetry();
+    return ids;
   }
 
   /** The stream stopped (sign-out, a restart): a full load follows, or nothing is shown. */

@@ -329,7 +329,7 @@
             >
               {#if pressed}<span class="cz-tick" aria-hidden="true">✓</span>{:else}<span class="cz-dot" aria-hidden="true"></span>{/if}
               <span>{section.name}</span>
-              <span class="muted">{count}</span>
+              <span class="muted">{count ?? '…'}</span>
             </button>
           {/each}
         </div>

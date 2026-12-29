@@ -72,6 +72,8 @@ Measured numbers and the story are in `docs/PERFORMANCE.md`. What a fresh agent 
   on streaming a huge result row by row. `fastlane.current_cursor()` uses its own plain `sqlite3`
   connection (outside the lock) so the event loop never waits behind it; `:memory:` databases fall
   back to the engine.
+- **No kept statements.** Engine connections open with `cached_statements=0`: sqlite3 would keep the
+  last 128 statements of each pooled connection with their bound values, a stored file included.
 - **Item cache** (`service/item_cache.py`, the module-level `cache`). Holds each item's `ItemOut`
   JSON bytes. Restricted list access bypasses shared renders; `_apply_later` recomputes the time-dependent flag for the reader. Link edits invalidate the whole cache. `core.apply_change` calls `cache.invalidate(session, events)` after commit, under the
   write lock, before publishing. Rules: event types in `NO_EFFECT` change nothing an item view

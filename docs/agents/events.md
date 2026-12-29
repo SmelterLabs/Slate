@@ -71,6 +71,11 @@ Accept: text/event-stream
 - Filters: `type` (comma-separated), `item_id`, `actor` (handle or id); optional `generation`
   detects restored or replaced databases (`reset: true`).
 - Reconnect with the last event `id` you saw and you lose nothing.
+- `coalesce=true` is for a client that shows cards rather than follows their history: the replay
+  starts with one `items.changed` message (no `id`) naming the cards to read again with
+  `GET /items?ids=` (at most 1000 at a time; one that does not come back is gone for you), or
+  `"ids": null` to load everything again. The other missed events follow, then `ready`; take its
+  `cursor` as your new `since`. Leave it out to receive every event.
 - Auth by header, or `?token=` for browsers (redacted from the access log).
 - An open stream counts as *online* on the Agents page.
 

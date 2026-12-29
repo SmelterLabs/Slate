@@ -237,8 +237,8 @@ test('mobile topbar Update icon opens a visible Update Slate dialog at 390x844 a
   hasPassword = false;
   await page.reload();
   await trigger.click();
-  await expect(dialog).toContainText('this account has none');
-  await expect(dialog.getByRole('button', { name: 'Update now' })).toHaveCount(0);
+  await expect(password).toHaveCount(0); // no password on the account: nothing to ask for
+  await expect(dialog.getByRole('button', { name: 'Update now' })).toBeEnabled();
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
 
