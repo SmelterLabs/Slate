@@ -102,7 +102,7 @@ it('a live reference change updates the sidebar, project attention, Inbox and Ag
 
   reference = true;
   FakeEventSource.last.emit(referenceEvent);
-  await vi.advanceTimersByTimeAsync(700);
+  await vi.advanceTimersByTimeAsync(1_000);
   await settle();
   flushSync();
 

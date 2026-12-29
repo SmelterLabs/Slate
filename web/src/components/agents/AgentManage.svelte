@@ -5,6 +5,7 @@
   // disable. Data: GET /accounts/{id}/usage.
   import { onMount } from 'svelte';
   import { api, get, patch } from '../../lib/api';
+  import { connections } from '../../lib/connection-data.svelte';
   import { bars, shortDay, scopeText, limitText, sourceShare, type Usage } from '../../lib/agentkit';
   import { ago } from '../../lib/format';
   import { eventTypeLabel } from '../../lib/history';
@@ -41,6 +42,7 @@
     try {
       await api('DELETE', `/tokens/${id}`);
       board.flash('Token revoked');
+      void connections.load(account.id); // a connection's own token: it is disconnected now
     } catch (e) {
       board.fail(e);
     }
