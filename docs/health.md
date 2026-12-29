@@ -50,15 +50,17 @@ first tick), `board` and `min_runner_protocol`. The report has no table of its o
   failing and records `health.alert` with check `engine:<name>` (then `health.recovered`), like a
   poller. One event or one delivery that cannot be handled is skipped or marked failed inside the
   step and logged, so it never stops the engine.
-- **From the database:** failed/partial `automation_runs` in the last day (any is a warning),
-  push and email deliveries pending (`push_pending`, `email_pending`; 200 or more is a warning),
-  engine lag (events after each `engine_cursors` row, counted up to 10,000; 1,000 or more is a
-  warning), database + WAL size, blob bytes (attachments, doc files, chat files), event and item
-  counts, free disk (warn under 1 GB, fail under 200 MB). The `push` cursor is the shared
-  attention walk (`attention.release`, `docs/notifications.md`), so its lag is how far alert
-  collection is behind for every channel; the `email` cursor is moved to the newest event on
-  each step and stays near 0. The page's tiles show engine lag; pending counts appear only in
-  the Queues check's detail once they warn.
+- **From the database:** failed/partial `automation_runs` in the last day (any is a warning), push
+  and email deliveries pending (`push_pending`, `email_pending`; 200 or more is a warning), engine
+  lag (events after each `engine_cursors` row, counted up to 10,000; 1,000 or more is a warning),
+  database + WAL size, blob bytes (attachments, doc files, chat files), event and item counts
+  (`access.count_events`, also `/stats`: what the reader may see, so events about other people's
+  unshared views and templates are left out; an admin's number comes from an index and opens only
+  the events about views and templates), free disk (warn under 1 GB, fail under 200 MB). The `push`
+  cursor is the shared attention walk (`attention.release`, `docs/notifications.md`), so its lag is
+  how far alert collection is behind for every channel; the `email` cursor is moved to the newest
+  event on each step and stays near 0. The page's tiles show engine lag; pending counts appear only
+  in the Queues check's detail once they warn.
 - **Agent errors and latency checks:** 5xx answers in the last hour to more than one account fail
   `agents:errors`, and to one account warn (one caller can send something that breaks; the public
   verdict does not turn on it). A 503 is not counted: a feature that is off, or busy. A token
@@ -87,6 +89,6 @@ verdict, not the unauthenticated `/health` one). Push failure counts use the ter
 receipt timestamp. Device removals use `push.expired` events, and question counts include
 only currently open questions the viewer can read.
 
-Tests: `tests/test_health.py`, `tests/test_healthz.py`, `tests/test_engines.py`,
-`tests/test_scheduler.py`, `tests/test_backup_status.py`; the page is `web/e2e/health.spec.ts`
-and `web/src/components/health/HealthPage.test.ts`.
+Tests: `tests/test_health.py`, `tests/test_event_counts.py`, `tests/test_healthz.py`,
+`tests/test_engines.py`, `tests/test_scheduler.py`, `tests/test_backup_status.py`; the page is
+`web/e2e/health.spec.ts` and `web/src/components/health/HealthPage.test.ts`.
