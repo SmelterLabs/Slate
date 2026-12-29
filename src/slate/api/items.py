@@ -63,6 +63,16 @@ def parse_fields(fields: str | None) -> set[str] | None:
     return wanted | {"id"}
 
 
+def parse_ids(ids: str | None) -> list[str] | None:
+    """`ids=a,b,c` -> the ids; None when the parameter was not given."""
+    if ids is None:
+        return None
+    out = [i.strip() for i in ids.split(",") if i.strip()]
+    if len(out) > 1000:
+        raise HTTPException(422, detail="at most 1000 ids")
+    return out
+
+
 @router.get("/items", response_model=list[ItemOut])
 def query_items(
     _: ReadAuth,
@@ -134,11 +144,6 @@ def query_items(
     response carries `X-Slate-Cursor` for the next `changed_since`. `ids=a,b,c`
     fetches several known items in one call (the board's refetch)."""
     wanted = parse_fields(fields)
-    id_list = None
-    if ids is not None:
-        id_list = [i.strip() for i in ids.split(",") if i.strip()]
-        if len(id_list) > 1000:
-            raise HTTPException(422, detail="at most 1000 ids")
     # Items come from the item cache (cut to `fields` after): only the matching ids are read.
     token = item_cache.cache.begin(session)
     found = items.query_items(
@@ -164,7 +169,7 @@ def query_items(
         changed_since=changed_since,
         limit=limit,
         offset=offset,
-        ids=id_list,
+        ids=parse_ids(ids),
         only_ids=True,
     )
     parts = item_cache.render(session, found, items.views, ITEM_ADAPTER, token, wanted=wanted)

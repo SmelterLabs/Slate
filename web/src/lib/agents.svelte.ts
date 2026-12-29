@@ -5,6 +5,7 @@
 import { get } from './api';
 import { changesWorkLists } from './board/events';
 import { connections } from './connection-data.svelte';
+import { Paced } from './paced';
 import type { AgentEntry, AgentState, SlateEvent } from './types';
 
 export const FEED_MAX = 200;
@@ -66,7 +67,8 @@ class Agents {
   #scopeGeneration = 0;
   #watchRoster = false;
   error = $state<string | null>(null);
-  #reload: ReturnType<typeof setTimeout> | undefined;
+  #report: (what: string, e: unknown) => void = () => {};
+  #rereads = new Paced(() => this.refreshRoster(this.#report), 300);
   #last: SlateEvent | undefined; // the previous stream event, for isReportEcho
 
   async load() {
@@ -98,6 +100,7 @@ class Agents {
     this.roster = roster;
     this.rosterAt = Date.now();
     this.rosterPending = false;
+    connections.recheck();
   }
 
   get agents(): AgentEntry[] {
@@ -138,11 +141,11 @@ class Agents {
         this.feed = [ev, ...this.feed].slice(0, FEED_MAX);
       }
     }
-    // Reports move "working on"; new accounts join the roster. Re-read, coalesced. Before the
-    // first roster everyone is unknown, which says nothing.
+    // Reports move "working on"; new accounts join the roster. Before the first roster everyone
+    // is unknown, which says nothing.
     if (changesWorkLists(ev) || ev.type === 'item.reported' || ev.type === 'item.run_requested' || ev.type.startsWith('account.') || (!who && !this.rosterPending)) {
-      clearTimeout(this.#reload);
-      this.#reload = setTimeout(() => void this.refreshRoster(report), 300);
+      this.#report = report;
+      this.#rereads.ask();
     }
   }
 
@@ -151,7 +154,7 @@ class Agents {
     this.#rosterShown = ++this.#rosterGeneration;
     this.#scopeGeneration++;
     this.#watchRoster = false;
-    clearTimeout(this.#reload);
+    this.#rereads.stop();
     this.roster = [];
     this.rosterAt = null;
     this.rosterPending = true;

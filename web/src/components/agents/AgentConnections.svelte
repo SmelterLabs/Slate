@@ -3,7 +3,7 @@
   import { untrack, type Snippet } from 'svelte';
   import type { AgentReadiness, CapabilityStatus } from '../../lib/agent-readiness';
   import { connections } from '../../lib/connection-data.svelte';
-  import { connectionStatus } from '../../lib/connections';
+  import { canManageConnections, connectionStatus } from '../../lib/connections';
   import { board } from '../../lib/store.svelte';
   import type { AgentEntry } from '../../lib/types';
 
@@ -25,8 +25,12 @@
   let confirm = $state<string | null>(null);
   let busy = $state(false);
   let error = $state<string | null>(null);
-  const allowed = $derived(canManage || board.me?.account.id === entry.account.id);
-  const data = $derived(connections.byAccount[entry.account.id]);
+  // Each roster read brings a new `entry`; what follows only the id does not run again for it.
+  const agentId = $derived(entry.account.id);
+  const itself = $derived(board.me?.account.id === agentId);
+  const allowed = $derived(canManage || itself);
+  const heard = $derived(itself || canManageConnections(board.me));
+  const data = $derived(connections.byAccount[agentId]);
   const rows = $derived(data?.rows ?? []);
 
   const CAP_ITEMS: { key: 'tasks' | 'chat' | 'docs'; label: string }[] = [
@@ -47,8 +51,8 @@
   );
 
   $effect(() => {
-    const id = entry.account.id;
-    if (allowed) return untrack(() => connections.watch(id));
+    const [id, hears] = [agentId, heard];
+    if (allowed) return untrack(() => connections.watch(id, hears));
   });
   async function revoke(id: string) {
     if (!canManage) return;
