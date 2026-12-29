@@ -3,13 +3,15 @@ may have changed, and one token cannot hold an unbounded number of streams."""
 
 from __future__ import annotations
 
+from datetime import UTC, timedelta
+
 import pytest
 from sqlalchemy import event, select
 
 from conftest import raw_write
 from slate import db as slate_db
 from slate.api import events as events_api
-from slate.models import Event, Source, Token
+from slate.models import ISO_FORMAT, Event, Source, Token, utcnow
 from slate.service import access
 from slate.service.bus import bus
 from slate.service.core import Actor, apply_change
@@ -104,6 +106,7 @@ def test_a_heartbeat_seeks_both_ends_of_the_log_and_never_scans_it(client, alex)
         ids = list(s.scalars(select(Event.id).order_by(Event.id)))
     state, ran = _statements(lambda: events_api._db_state(ids[3], gate))
     assert state == (ids[-1], ids[0], True, False)
+    assert len(ran) == 1  # the log, the cursor, the account and the token together
 
     with slate_db.engine.connect() as conn:
         plan = [
@@ -168,3 +171,69 @@ def test_a_lapse_while_a_burst_is_read_sends_none_of_it(
     monkeypatch.setattr(gate, "project", project)
     assert events_api._read_live_batch(since, gate) == ([], ids[-1], False, True)
     assert gate.denied and len(seen) >= at
+
+
+REVOKED = "UPDATE tokens SET revoked_at = '2020-01-01T00:00:00.000000Z' WHERE id = :token"
+EXPIRES = "UPDATE tokens SET expires_at = :at WHERE id = :token"
+DISABLED = "UPDATE accounts SET disabled_at = '2020-01-01T00:00:00.000000Z' WHERE id = :account"
+
+
+def _write(gate, sql, **params):
+    """Behind the service layer, so that no event says so."""
+    known = {"token": gate.token_id, "account": gate.account_id, **params}
+    raw_write(sql, {k: v for k, v in known.items() if f":{k}" in sql})
+
+
+def _stored(at):
+    return at.astimezone(UTC).strftime(ISO_FORMAT)
+
+
+@pytest.mark.parametrize("cursor", [None, "", "0", "newest", "zzzzzzzzzzzz"])
+def test_a_heartbeat_tells_who_is_cut_off_whatever_the_cursor(client, alex, make_account, cursor):
+    now = utcnow()
+    changes = {
+        "nothing": (None, False),
+        "expires later": ((EXPIRES, _stored(now + timedelta(minutes=5))), False),
+        "revoked": ((REVOKED, None), True),
+        "expired": ((EXPIRES, _stored(now - timedelta(seconds=1))), True),
+        "disabled": ((DISABLED, None), True),
+    }
+    gates = {}
+    for n, (name, (change, _)) in enumerate(changes.items()):
+        _, headers = make_account(f"reader-{n}", ("read",))
+        gates[name], _ = _gate(client, headers)
+        if change:
+            _write(gates[name], change[0], at=change[1])
+    account = gates["nothing"].account_id
+    gates["no token"] = access.EventGate(account)
+    gates["unknown token"] = access.EventGate(account, "zzzzzzzzzzzz")
+    gates["unknown account"] = access.EventGate("zzzzzzzzzzzz")
+    gates["disabled, no token"] = access.EventGate(gates["disabled"].account_id)
+    newest = events_api._newest_id()
+    valid = cursor != "zzzzzzzzzzzz"
+    said = {
+        name: events_api._db_state(newest if cursor == "newest" else cursor, gate)
+        for name, gate in gates.items()
+    }
+    assert {state[2] for state in said.values()} == {valid}
+    assert {name for name, state in said.items() if not state[3]} == {
+        "nothing",
+        "expires later",
+        "no token",
+    }
+
+
+@pytest.mark.parametrize("lapse", [REVOKED, EXPIRES, DISABLED])
+async def test_a_quiet_stream_ends_at_the_first_heartbeat_after_a_lapse(
+    client, make_account, monkeypatch, lapse
+):
+    """No event wakes the stream, so only the heartbeat can notice."""
+    monkeypatch.setattr(events_api, "PING_SECONDS", 0.01)
+    _, member = make_account("member", ("read",), kind="person")
+    gate, _ = _gate(client, member)
+    frames = events_api.payloads(None, events_api.Filters(), gate)
+    assert isinstance(await anext(frames), events_api.Ready)
+    for _ in range(3):
+        assert isinstance(await anext(frames), events_api.Heartbeat)
+    _write(gate, lapse, at=_stored(utcnow()))
+    assert await anext(frames, None) is None
