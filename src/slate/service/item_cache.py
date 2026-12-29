@@ -265,7 +265,8 @@ def render(
 ) -> list[bytes]:
     """The `ItemOut` JSON of each id, in order: cached ones as they are, the rest built with
     `views` (one batch per `CHUNK`) and stored under `token` (from `cache.begin()`, taken
-    before `ids` was read). `wanted` projects each item to that field set (None keeps it whole)."""
+    before `ids` was read). `wanted` projects each item to that field set (None keeps it whole);
+    `has_body` in it adds whether the item's description has any text."""
     if _restricted(session) or _uncommitted(session):
         # The cache is shared by every caller, but a restricted caller's view is not the
         # same view (links to items it cannot see are absent): neither serve nor store it.
@@ -387,7 +388,10 @@ def _finalize(
         proj = entry.projections.get(key)
         if proj is None:
             source = entry.raw_later if later else entry.raw
-            view = {k: v for k, v in json.loads(source).items() if k in wanted}
+            whole = json.loads(source)
+            view = {k: v for k, v in whole.items() if k in wanted}
+            if "has_body" in wanted:
+                view["has_body"] = bool(whole["body_md"].strip())
             proj = json.dumps(view, ensure_ascii=False, separators=(",", ":")).encode()
             if cacheable:
                 cache.remember_projection(entry, key, proj)

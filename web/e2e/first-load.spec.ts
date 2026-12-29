@@ -1,6 +1,8 @@
 // The first visit loads the open tasks, then the finished ones and every description. While the
 // second answer is out, and when it fails, nothing on the page may read as final that is not.
 import { expect, test, type Page } from '@playwright/test';
+import { addDays } from '../src/lib/when';
+import { today } from './seed';
 import { api, countRequests, seed, signIn } from './support';
 
 type Made = { id: string };
@@ -72,22 +74,92 @@ test('open tasks show first, and what is still to come is not counted, searched 
   await api('PATCH', `/lists/${list.id}`, { archived: true });
 });
 
-test('cards keep their size when the descriptions arrive', async ({ page }) => {
-  const { list, ladder } = await workspace('Steady cards');
-  const release = await hold(page);
-  await signIn(page);
-  await page.goto(`/#/list/${list.id}`);
-  const card = page.locator(`main .card[data-item="${ladder.id}"]`);
-  await expect(card).toBeVisible();
-  await expect(card.getByTitle('Has a description')).toBeHidden();
-  // The laid-out height: a card still easing in is drawn scaled.
-  const height = () => card.evaluate((el: HTMLElement) => el.offsetHeight);
-  const before = await height();
-  release();
-  await expect(card.getByTitle('Has a description')).toBeVisible();
-  expect(await height()).toBe(before);
-  await api('PATCH', `/lists/${list.id}`, { archived: true });
-});
+/** From the first card on, note every card on screen whose laid-out place or height changes. */
+async function watchCards(page: Page) {
+  await page.addInitScript(() => {
+    const seen = new Map<string, string>();
+    const moves: string[] = [];
+    // Laid-out, not drawn: a card still easing in is drawn scaled.
+    const place = (card: HTMLElement) => {
+      let [x, y] = [0, 0];
+      for (let el = card as HTMLElement | null; el; el = el.offsetParent as HTMLElement | null) [x, y] = [x + el.offsetLeft, y + el.offsetTop];
+      return `${x},${y} ${card.offsetWidth}x${card.offsetHeight}`;
+    };
+    const look = () => {
+      for (const card of document.querySelectorAll<HTMLElement>('main .card[data-item]')) {
+        const [id, at] = [card.dataset.item!, place(card)];
+        if (seen.has(id) && seen.get(id) !== at) moves.push(`${card.innerText.replace(/\s+/g, ' ')}: ${seen.get(id)} -> ${at}`);
+        seen.set(id, at);
+      }
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+    Object.assign(window, { cardsSeen: seen, cardMoves: moves });
+  });
+  return () => page.evaluate(() => (window as unknown as { cardMoves: string[] }).cardMoves);
+}
+
+/** A list with every kind of card that something loaded later could change. */
+async function mixedCards() {
+  const { sectionId } = seed();
+  const list = await api<Made>('POST', '/lists', {
+    section_id: sectionId,
+    name: `Steady cards ${Date.now()}`,
+    statuses: [{ name: 'To do', kind: 'open' }, { name: 'Doing', kind: 'active' }, { name: 'Done', kind: 'done' }],
+  });
+  const make = (title: string, more: object = {}) => api<Made>('POST', '/items', { list_id: list.id, title, ...more });
+  const yesterday = addDays(today(), -1);
+  const bare = await make('Bare card');
+  const noted = await make('Noted card', { body_md: 'Bring the long ladder' });
+  const blank = await make('Blank card', { body_md: ' \n ' });
+  await make('Agent card', { assignees: ['agent'], due_at: yesterday });
+  for (const [title, rrule] of [['Repeating card', 'FREQ=DAILY;INTERVAL=14'], ['Ended card', 'FREQ=WEEKLY']]) {
+    const item = await make(title, { due_at: today(), priority: 'high', tags: ['steady', 'cards'] });
+    const rule = await api<Made>('POST', '/recurrences', { list_id: list.id, title_template: title, rrule, trigger: 'on_done', adopt_item_id: item.id });
+    if (title === 'Ended card') await api('PATCH', `/recurrences/${rule.id}`, { ended: true });
+  }
+  const parent = await make('Finished parent', { body_md: 'With the wide broom' });
+  await make('Child of a finished card', { parent_id: parent.id });
+  await api('PATCH', `/items/${parent.id}`, { status: 'Done' });
+  const talked = await make('Talked about card', { assignees: ['agent', 'alex'] });
+  await api('POST', `/items/${talked.id}/comments`, { body_md: '@alex have a look' }, seed().agent);
+  await make('Last card');
+  await make('Card under way', { status: 'Doing' });
+  await api('POST', '/views', { scope_kind: 'list', scope_id: list.id, name: 'Board', config: { group_by: 'status', show_subtasks: true } });
+  return { list, bare, noted, blank };
+}
+
+for (const [name, viewport] of [['wide', { width: 1600, height: 1400 }], ['phone', { width: 390, height: 844 }]] as const) {
+  test(`no card moves while the rest of the board arrives on a slow link (${name})`, async ({ page }) => {
+    const { list, bare, noted, blank } = await mixedCards();
+    await page.setViewportSize(viewport);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 150, downloadThroughput: 200_000, uploadThroughput: 90_000 });
+    const release = await hold(page);
+    const moves = await watchCards(page);
+    // What the board reads beside its first answer, and a card shows: rules, dots, agents, colours.
+    const beside = ['recurrences', 'me/comment-dots', 'agents', 'tags'].map((path) =>
+      page.waitForResponse((r) => new URL(r.url()).pathname === `/api/v1/${path}`).then((r) => r.finished()),
+    );
+    await signIn(page);
+    await page.goto(`/#/list/${list.id}`);
+    const mark = (id: string) => page.locator(`main .card[data-item="${id}"]`).getByTitle('Has a description');
+    // Right from the first answer, not when the text arrives.
+    await expect(mark(noted.id)).toBeVisible();
+    for (const id of [bare.id, blank.id]) await expect(mark(id)).toHaveCount(0);
+    await Promise.all(beside);
+    await expect(page.locator('main [data-repeat]')).toHaveText('Every 14 days · when done');
+    await expect(page.locator('main [data-dot]')).toBeVisible();
+    await expect(page.locator('main [data-run-state]')).toBeVisible();
+    const early = await moves();
+    await expect(page.locator('main .list-count')).toHaveText('…');
+    release();
+    await expect(page.locator('main .list-count')).not.toHaveText('…');
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    expect({ early, all: await moves() }).toEqual({ early: [], all: [] });
+    await api('PATCH', `/lists/${list.id}`, { archived: true });
+  });
+}
 
 test('a task opened and edited before its description arrived keeps it, and undo puts it back', async ({ page }) => {
   const { list, ladder } = await workspace('Edit before the rest');
