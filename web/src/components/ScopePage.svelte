@@ -158,6 +158,14 @@
   let csvImportOpen = $state(false);
 </script>
 
+{#snippet toCome()}
+  <p class="muted pad to-come" role="status" data-partial>
+    {board.restLate
+      ? 'Finished tasks and descriptions have not loaded yet. Trying again…'
+      : 'Still loading finished tasks and descriptions…'}
+  </p>
+{/snippet}
+
 <section
   class="list-page"
   class:kiosk-page={kiosk}
@@ -288,13 +296,7 @@
   {:else}
   {#if board.partial}
     <!-- Finished tasks and descriptions are still to come, so nothing here is "no results" yet. -->
-    {#if !kiosk && (board.restLate || !shown || groups.every((g) => g.pending))}
-      <p class="muted pad" role="status" data-partial>
-        {board.restLate
-          ? 'Finished tasks and descriptions have not loaded yet. Trying again…'
-          : 'Still loading finished tasks and descriptions…'}
-      </p>
-    {/if}
+    {#if !kiosk && !shown}{@render toCome()}{/if}
   {:else if !shown && !kiosk && (board.q.trim() || config.filter.rules.length)}
     <EmptyState
       icon="search"
@@ -325,6 +327,8 @@
   {:else}
     <ListLayout bind:this={layout} {groups} {config} {wide} />
   {/if}
+  <!-- Under the tasks on screen, which must not move when this comes and goes. -->
+  {#if board.partial && !kiosk && shown && (board.restLate || groups.every((g) => g.pending))}{@render toCome()}{/if}
   {/if}
   {/if}
 </section>

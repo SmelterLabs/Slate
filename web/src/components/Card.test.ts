@@ -49,6 +49,28 @@ beforeEach(() => {
   board.selection = { kind: 'everything' };
 });
 
+describe('the description mark', () => {
+  const config = defaultConfig({ kind: 'list', id: 'L1' });
+  const marks = (more: object) => {
+    const { body_md: _, ...bare } = item();
+    const host = document.body.appendChild(document.createElement('div'));
+    const card = mount(Card, { target: host, props: { item: { ...bare, ...more }, config } });
+    const mark = host.querySelector<HTMLElement>('[title="Has a description"]');
+    const shown = !mark ? 'none' : mark.style.visibility === 'hidden' ? 'space' : 'mark';
+    void unmount(card);
+    host.remove();
+    return shown;
+  };
+
+  it('goes by what the server says before the text, by the text after, and holds a space when it says nothing', () => {
+    expect(marks({ has_body: true })).toBe('mark');
+    expect(marks({ has_body: false })).toBe('none');
+    expect(marks({})).toBe('space');
+    expect(marks({ has_body: false, body_md: 'Written since' })).toBe('mark');
+    expect(marks({ has_body: true, body_md: ' ' })).toBe('none');
+  });
+});
+
 describe('which pages mix sections', () => {
   it('Everything does; a section page does not', () => {
     expect(board.sectionMix).not.toBeNull();

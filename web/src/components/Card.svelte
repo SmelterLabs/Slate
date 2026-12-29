@@ -50,6 +50,7 @@
   let menuOpen = $state(false);
   const closed = $derived(isClosed(item));
   const pickup = $derived(board.pickup(item));
+  const pickupToCome = $derived(board.pickupToCome(item));
   const working = $derived(isWorking(item.agent, item, board.now));
   const show = $derived(new Set(config.card_fields));
   const selected = $derived(board.selected.has(item.id));
@@ -165,8 +166,8 @@
 
   {#if item.agent}<span class="card-agent"><AgentBadge flag={item.agent} {item} /></span>{/if}
   {#if item.stalled}<span class="card-agent"><StalledBadge {item} /></span>{/if}
-  {#if (pickup || item.id in board.runRequested) && item.agent?.state !== 'working' && item.agent?.state !== 'failed' && !item.stalled}<span class="card-agent"
-      ><RunNow {item} /></span
+  {#if (pickup || pickupToCome || item.id in board.runRequested) && item.agent?.state !== 'working' && item.agent?.state !== 'failed' && !item.stalled}<span class="card-agent"
+      ><RunNow {item} toCome={pickupToCome} /></span
     >{/if}
 
   {#if itemHasDraft(item.id)}<span class="card-draft" title="You started typing on this card and didn't send it"

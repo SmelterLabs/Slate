@@ -58,6 +58,11 @@ def test_has_body_says_which_tasks_have_a_description_and_follows_edits(client, 
     client.patch(f"{API}/items/{full}", json={"body_md": ""}, headers=alex)
     client.patch(f"{API}/items/{empty}", json={"body_md": "Two coats"}, headers=alex)
     assert _marks(client, alex, closed="false") == {full: False, empty: True, blank: False}
+    # A reader held to some lists has its cards built apart from the shared cache.
+    me = client.get(f"{API}/me", headers=alex).json()["account"]["id"]
+    limit = {"scopes": ["read"], "label": "one list", "limit": {"list_ids": [todo["id"]]}}
+    token = client.post(f"{API}/accounts/{me}/tokens", json=limit, headers=alex).json()["token"]
+    assert _marks(client, {"Authorization": f"Bearer {token}"}) == _marks(client, alex)
 
 
 def test_has_body_reads_nothing_more_than_the_other_fields(client, alex, todo, monkeypatch):

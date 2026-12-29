@@ -161,6 +161,33 @@ for (const [name, viewport] of [['wide', { width: 1600, height: 1400 }], ['phone
   });
 }
 
+test('no card moves when the agents list comes after the first card', async ({ page }) => {
+  const { list } = await mixedCards();
+  await page.setViewportSize({ width: 1600, height: 1400 });
+  let answer!: () => void;
+  const held = new Promise<void>((r) => (answer = r));
+  await page.route((url) => url.pathname === '/api/v1/agents', async (route) => {
+    await held;
+    await route.continue();
+  });
+  // Who a runner wakes is in the accounts, which the first card does not wait for either.
+  await page.route((url) => url.pathname === '/api/v1/items', async (route) => {
+    await named;
+    await route.continue();
+  });
+  const named = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/v1/accounts').then((r) => r.finished());
+  const moves = await watchCards(page);
+  await signIn(page);
+  await page.goto(`/#/list/${list.id}`);
+  await expect(page.locator('main .list-count')).not.toHaveText('…');
+  await expect(page.locator('main [data-run-state]')).toHaveCount(0);
+  await expect(page.getByText('Check agent status')).toBeHidden();
+  answer();
+  await expect(page.locator('main [data-run-state="no-runner"]')).toBeVisible();
+  expect(await moves()).toEqual([]);
+  await api('PATCH', `/lists/${list.id}`, { archived: true });
+});
+
 test('a task opened and edited before its description arrived keeps it, and undo puts it back', async ({ page }) => {
   const { list, ladder } = await workspace('Edit before the rest');
   const release = await hold(page);
@@ -231,16 +258,19 @@ test('when the rest fails the open tasks stay, the page says so, and it is asked
     down ? route.fulfill({ status: 503, json: { detail: 'Tasks temporarily unavailable' } }) : route.continue(),
   );
   const asked = countRequests(page, 'GET', '/items');
+  const moves = await watchCards(page);
   await signIn(page);
   await page.goto(`/#/list/${list.id}`);
   await expect(page.locator('main .card')).toHaveCount(2);
   await expect(page.getByRole('alert')).toContainText('Could not load finished tasks and descriptions');
   await expect(late(page)).toContainText('have not loaded yet. Trying again');
+  await expect(late(page)).toBeInViewport();
   await expect(column(page, 'done').locator('.count')).toHaveText('…');
   down = false;
   await expect(page.locator('main .list-count')).toHaveText('3', { timeout: 15_000 });
   await expect(late(page)).toHaveCount(0);
   expect(asked()).toBeLessThanOrEqual(6); // it backs off, it does not hammer
+  expect(await moves()).toEqual([]);
   await api('PATCH', `/lists/${list.id}`, { archived: true });
 });
 

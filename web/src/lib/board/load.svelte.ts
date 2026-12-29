@@ -163,6 +163,7 @@ export class BoardLoad extends BoardViews {
       whole ? get<Item[]>('/items', { giveUpAfter: LOAD_SILENCE_MS }) : openItems(),
       get<SavedView[]>('/views', { giveUpAfter: LOAD_SILENCE_MS }),
       get<Favorite[]>('/favorites', { giveUpAfter: LOAD_SILENCE_MS }),
+      this.loadRules(), // a card's repeat label, which can take a line of it; failing holds nothing up
     ]);
     if (gen !== this.#loadGen) return; // a newer load is answering instead
     this.views = Object.fromEntries(views.map((v) => [v.id, v]));
@@ -179,7 +180,6 @@ export class BoardLoad extends BoardViews {
     this.#takeItems(items, sentAtSeq, whole);
     void this.loadTags(); // tag colours on chips
     void this.loadCommentDots(); // the dot in a card's corner
-    void this.loadRules(); // repeat labels on cards
     void roster.then(() => {
       if (gen === this.#loadGen) this.seedAccounts();
     });
@@ -462,7 +462,7 @@ export class BoardLoad extends BoardViews {
   async loadRules() {
     try {
       // Ended rules too: the Repeating page lists them, and their cards no longer say they repeat.
-      const rules = await get<Recurrence[]>('/recurrences?include_ended=true');
+      const rules = await get<Recurrence[]>('/recurrences?include_ended=true', { giveUpAfter: SILENCE_MS });
       this.recurrences = Object.fromEntries(rules.map((r) => [r.id, r]));
     } catch (e) {
       this.loadFailed('load repeat rules', e);

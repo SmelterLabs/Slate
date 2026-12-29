@@ -304,7 +304,7 @@ at the next local midnight. Explicitly timed work uses its actual instant. See [
 | `ids` | comma-separated item ids, at most 1000: only these items |
 | `open_comment_for` | handle or id: only items with an open Ask addressed to that account |
 | `order` | `position` (default), or newest first by `completed`, `archived`, `trashed`, `updated`, `created` |
-| `fields` | comma-separated item fields to return (`id` always); default all |
+| `fields` | comma-separated item fields to return (`id` always); default all. `has_body` (whether the description has any text) is returned only when named here, and only by this read |
 | `limit`, `offset` | a page of the ordered result; `limit` 1 to 1000 when supplied; omitted means no page cap |
 
 Unknown handles, tags or status names match nothing (empty list), not an error. Order: `position`,

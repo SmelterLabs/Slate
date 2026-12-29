@@ -12,6 +12,14 @@
 .pad {
   padding: 16px;
 }
+/* What is still loading, said under the tasks on screen: in sight at the foot of a long list. */
+.to-come {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin: 0;
+  background: var(--bg);
+}
 .error {
   color: var(--danger-ink);
 }
@@ -240,6 +248,8 @@ button.ghost:hover {
   justify-content: center;
   align-items: center;
   gap: 12px;
+  /* As tall as with the Agents button, which comes with the chats: the page below stays put. */
+  min-height: 44px;
   padding: 6px 16px 0;
 }
 .page-search-row > .universal-search {
