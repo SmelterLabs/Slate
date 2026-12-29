@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from measure import ARRIVES, HELD
-from test_clients import _assign, _runner
+from test_clients import _assign, _finishes, _runner
 from test_runner_lifecycle import Child, _thread
 
 
@@ -417,8 +417,9 @@ def _later_run(client, alex, todo, make_account, tmp_path, monkeypatch, due_at=N
     child.stdout = io.StringIO('{"outcome":"later","reply":"Posting at the due time."}\n')
     child.finish()
     monkeypatch.setattr(slate_runner.subprocess, "Popen", lambda *a, **k: child)
+    sent = _finishes(runner)
     outcome = runner.run(task)
-    saved = runner._records[item["id"]]["result"]
+    [saved] = sent
     view = client.get(f"/api/v1/items/{item['id']}", headers=alex).json()
     return outcome, view, saved
 
