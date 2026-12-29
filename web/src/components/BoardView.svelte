@@ -2,10 +2,13 @@
   // Board layout, ClickUp-style: one column per group, each scrolling on its own, with a count,
   // a ⋯ menu, and "+ Add Task" at the foot that files straight into that column. Empty columns
   // fold to a thin strip (still a drop target); the viewer can fold or open any column and the
-  // board remembers it per view. Columns render 25 cards and grow on demand, so a 2,000-card
-  // "No due date" column stays instant. With the manual sort, a card dropped between two others
+  // board remembers it per view. A column renders up to 25 cards and grows on demand, and only
+  // those near the screen (lib/near.svelte.ts), so a hundred columns or a 2,000-card "No due date"
+  // stay instant. With the manual sort, a card dropped between two others
   // stays there (lib/slots.ts); a line shows where it will land.
+  import { flushSync } from 'svelte';
   import { isCollapsed } from '../lib/cards';
+  import { Near } from '../lib/near.svelte';
   import { beforeAt, slotFor } from '../lib/slots';
   import { board } from '../lib/store.svelte';
   import { isManual, refusal, type Group, type Scope, type ViewConfig } from '../lib/views';
@@ -35,6 +38,11 @@
 
   const PAGE = 25;
   let limits = $state<Record<string, number>>({});
+  const limitOf = (key: string) => limits[key] ?? PAGE;
+  // Eight cards fill about a screen's height, and a column is 248px wide.
+  const near = new Near(8, Math.ceil(window.innerWidth / 248));
+  /** About how tall a card and its gap are, for the place held for cards not built yet. */
+  const CARD_HEIGHT = 160;
   let dragOver = $state<string | null>(null);
   const manual = $derived(board.collapsedFor(viewKey));
   let adding = $state<string | null>(null);
@@ -45,11 +53,13 @@
   let revealed = $state<string | null>(null);
   export function reveal(key: string, count: number) {
     revealed = `${viewKey} ${key}`;
-    limits[key] = Math.max(limits[key] ?? PAGE, count);
+    limits[key] = Math.max(limitOf(key), count);
+    near.build(key, count);
   }
 
   function setCollapsed(key: string, value: boolean) {
     revealed = null;
+    near.build(key, near.first);
     board.setCollapsed(viewKey, { ...manual, [key]: value });
   }
 
@@ -70,6 +80,9 @@
     e.preventDefault();
     dragOver = g.key;
     if (!manualOrder || !dragId || (pageListId && board.items[dragId]?.list_id !== pageListId)) return;
+    // The card can land after any card the column shows, near the screen or not.
+    near.build(g.key, limitOf(g.key));
+    flushSync();
     const cards = [...col.querySelectorAll<HTMLElement>('.cards > .card[data-item]')]
       .filter((c) => c.dataset.item !== dragId)
       .filter((c) => !pageListId || board.items[c.dataset.item!]?.list_id === pageListId)
@@ -163,8 +176,9 @@
   }}
 >
   {#if config.show_subtasks}<SubtaskLinks {groups} host={boardEl} hidden={!!dragId} />{/if}
-  {#each groups as g (g.key)}
-    {@const limit = limits[g.key] ?? PAGE}
+  {#each groups as g, index (g.key)}
+    {@const limit = limitOf(g.key)}
+    {@const count = near.count(g.key, index, limit)}
     {@const folded = isCollapsed(g.key, g.items.length, manual, config.collapse_empty) && adding !== g.key && revealed !== `${viewKey} ${g.key}`}
     <div
       class="column {tone(g)}"
@@ -243,11 +257,18 @@
           {/if}
         </div>
         <div class="cards">
-          {#each g.items.slice(0, limit) as item (item.id)}
+          {#each g.items.slice(0, count) as item (item.id)}
             <Card {item} {config} showList={wide} {tagMap} slotBefore={slot?.group === g.key && slot.before === item.id} />
           {/each}
           {#if slot?.group === g.key && slot.before === null}<div class="slot-end" aria-hidden="true"></div>{/if}
-          {#if g.items.length > limit}
+          {#if count < limit}
+            <div
+              data-rest="{count}-{limit}"
+              aria-hidden="true"
+              style:height="{Math.max(0, Math.min(limit, g.items.length) - count) * CARD_HEIGHT}px"
+              {@attach near.rest(g.key, count, g.items.length, limit)}
+            ></div>
+          {:else if g.items.length > limit}
             <button class="link small more" onclick={() => (limits[g.key] = limit + 200)}
               >Show {Math.min(200, g.items.length - limit)} more of {g.items.length - limit}</button
             >

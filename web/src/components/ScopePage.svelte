@@ -132,7 +132,9 @@
     await tick();
     const el = find();
     if (!el) return;
-    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // Groups passed on the way build their rows and would move the card meanwhile: go far at once.
+    const far = config.layout !== 'board' && Math.abs(el.getBoundingClientRect().top) > 2 * window.innerHeight;
+    const still = far || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     el.focus({ preventScroll: true });
     el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: still ? 'auto' : 'smooth' });
     el.classList.add('located');
