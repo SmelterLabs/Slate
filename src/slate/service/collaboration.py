@@ -39,7 +39,7 @@ from slate.service import (
     permissions,
     sections,
 )
-from slate.service.core import Actor, apply_change, snapshot
+from slate.service.core import Actor, apply_change, one_change, snapshot
 from slate.service.errors import Conflict, Forbidden, Gone, Invalid, NotFound
 from slate.settings import settings
 
@@ -97,6 +97,7 @@ def _require_may_issue(session: Session, actor: Actor, by: accounts.Principal) -
     agent_rules.check(session, actor, "token.created")
 
 
+@one_change
 def issue(
     session: Session,
     actor: Actor,

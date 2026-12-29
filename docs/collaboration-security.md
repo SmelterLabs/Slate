@@ -170,6 +170,7 @@ limits (`ratelimit.Limiter`) count requests; these bound what a single one may d
 | Webhook sending time for one author's rules | 60 s in 10 minutes | `service/automations.py` |
 | Passwords being checked at once, everyone together | 4 | `service/human_auth.py` |
 | Opening a connection to the end of the request's headers | 15 s | `wire.py` |
+| Requests still open when the server stops, slow downloads included | 10 s | `wire.py` |
 
 A limit refuses with a 422 that says what to do instead, a 429 when the same request works in
 a moment. A batch that only reads takes no lock, and each of its ops is charged. Streams and

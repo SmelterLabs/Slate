@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from slate.models import Role, ScopeKind, View, utcnow
 from slate.service import access
-from slate.service.core import Actor, apply_change
+from slate.service.core import Actor, apply_change, one_change
 from slate.service.errors import Forbidden, Invalid, NotFound
 
 MAX_FILTER_DEPTH = 3
@@ -407,6 +407,7 @@ def _may_share(session: Session, kind: ScopeKind, scope_id: str | None) -> bool:
     return True
 
 
+@one_change
 def create_view(
     session: Session,
     actor: Actor,

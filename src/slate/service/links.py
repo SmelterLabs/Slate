@@ -32,7 +32,7 @@ from sqlalchemy import Select, and_, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from slate.models import Item, ItemLink, LinkKind, Status, StatusKind, utcnow
-from slate.service.core import Actor, Change, apply_change
+from slate.service.core import Actor, Change, apply_change, one_change
 from slate.service.errors import Invalid
 
 KINDS = ("blocks", "blocked_by", "relates", "duplicate_of", "duplicated_by")
@@ -313,6 +313,7 @@ def settle(cx: Change) -> None:
 # --- Writes --------------------------------------------------------------------------------
 
 
+@one_change
 def add_link(session: Session, actor: Actor, item_id: str, *, kind: str, other_id: str) -> Item:
     """Link `item_id` to `other_id`; `kind` is from `item_id`'s side: blocks, blocked_by, relates.
 
@@ -344,6 +345,7 @@ def add_link(session: Session, actor: Actor, item_id: str, *, kind: str, other_i
     return item
 
 
+@one_change
 def remove_link(session: Session, actor: Actor, item_id: str, *, kind: str, other_id: str) -> Item:
     """Remove one link (described from `item_id`'s side). Removing a missing link is a no-op."""
     item = _get(session, item_id)

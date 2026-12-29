@@ -43,7 +43,7 @@ from slate.models import (
 )
 from slate.service import access, accounts, attention, cursors
 from slate.service.accounts import hash_token
-from slate.service.core import Actor, apply_change
+from slate.service.core import Actor, apply_change, one_change
 from slate.service.errors import Forbidden, Gone
 from slate.settings import settings
 
@@ -101,6 +101,7 @@ def confirmation(account: Account, send: Sender) -> str | None:
     return send(to, "Confirm your email address for Slate", text, f"<p>{html.escape(text)}</p>")
 
 
+@one_change
 def confirm(session: Session, actor: Actor, code: str) -> dict[str, Any]:
     """Take back the mailed code; from now on the account's mail goes to that address."""
     account = accounts.get_account(session, actor.account_id)

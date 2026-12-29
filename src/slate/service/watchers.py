@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from slate.models import SYSTEM_HANDLE, Account, AccountKind, Watcher
 from slate.service import access
 from slate.service.accounts import AUTO_WATCH as AUTO_WATCH
-from slate.service.core import Actor, Change, apply_change
+from slate.service.core import Actor, Change, apply_change, one_change
 from slate.service.items import get_item, resolve_account
 
 
@@ -79,6 +79,7 @@ def _someone(session: Session, actor: Actor, item_list: str | None, account: str
     return acct_id
 
 
+@one_change
 def watch(
     session: Session, actor: Actor, item_id: str, account: str | None = None
 ) -> list[Account]:
@@ -94,6 +95,7 @@ def watch(
     return watchers_of(session, item.id)
 
 
+@one_change
 def unwatch(
     session: Session, actor: Actor, item_id: str, account: str | None = None
 ) -> list[Account]:

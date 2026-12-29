@@ -36,7 +36,7 @@ from slate.service import attachments as attachments_svc
 from slate.service import lists as lists_svc
 from slate.service import tags as tags_svc
 from slate.service.comments import mentions_in
-from slate.service.core import Actor, Change, apply_change
+from slate.service.core import Actor, Change, apply_change, one_change
 from slate.service.errors import Conflict, Forbidden, Invalid, NotFound
 from slate.service.lists import get_list
 from slate.service.sections import get_section
@@ -540,6 +540,7 @@ def _insert(
     return doc
 
 
+@one_change
 def create_doc(
     session: Session,
     actor: Actor,
@@ -1244,6 +1245,7 @@ def unarchive_doc(session: Session, actor: Actor, doc_id: str) -> Doc:
     return doc
 
 
+@one_change
 def delete_doc(session: Session, actor: Actor, doc_id: str) -> list[str]:
     """Delete an archived page and its subpages for good (their versions and files go too;
     the events stay). Returns the deleted ids, subpages first."""
