@@ -1481,9 +1481,13 @@ def fts_ddl(table: str, fts_table: str, cols: tuple[str, ...]) -> list[str]:
     ]
 
 
-def ensure_fts_sync(connection: Any) -> list[str]:
+def ensure_fts_sync(connection: Any, *, compare_text: bool = True) -> list[str]:
     """Repair FTS5 sync triggers and rebuild any index left out of sync by a SQLite batch table
     rebuild (`render_as_batch` drops a table's triggers and reassigns implicit `rowid`s).
+
+    An index must hold exactly its table's rowids and be sound in itself. `compare_text` also
+    compares every row's text with the index, which takes about three times as long: for after a
+    migration, the only thing in Slate that can change text while a trigger is missing.
 
     Only touches FTS tables that already exist, so downgrading past the FTS migration is a no-op.
     Returns the names of FTS tables that were rebuilt.
@@ -1521,9 +1525,21 @@ def ensure_fts_sync(connection: Any) -> list[str]:
                 connection.exec_driver_sql(trig_sql)
                 needs_rebuild = True
         if not needs_rebuild:
-            try:
+            # Same number of rows and none missing: the same rowids. Both sides are read from
+            # small b-trees, never the text.
+            needs_rebuild = bool(
                 connection.exec_driver_sql(
-                    f"INSERT INTO {fts_table}({fts_table}) VALUES('integrity-check')"
+                    f"SELECT (SELECT count(*) FROM {table}) <> "
+                    f"(SELECT count(*) FROM {fts_table}_docsize) OR EXISTS (SELECT 1 FROM {table} "
+                    f"WHERE rowid NOT IN (SELECT id FROM {fts_table}_docsize))"
+                ).scalar()
+            )
+        if not needs_rebuild:
+            try:
+                # Only `rank` 1 makes SQLite compare the index with the table's text.
+                connection.exec_driver_sql(
+                    f"INSERT INTO {fts_table}({fts_table}, rank) "
+                    f"VALUES('integrity-check', {int(compare_text)})"
                 )
             except (sqlite3.DatabaseError, SADatabaseError):
                 needs_rebuild = True
