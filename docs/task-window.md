@@ -189,7 +189,7 @@ Board side:
   every event, in words (`history.verb`).
 - `AutoText.svelte` is the autosaving markdown box (description, "Done means"): local draft; save
   1.2 s after the last keystroke, on blur, and on destroy (closing or switching tasks never loses
-  typing); remote changes replace the draft only while it is not being edited. Every save is one
+  typing), and a text already on its way is not sent again; remote changes replace the draft only while it is not being edited. Every save is one
   `PATCH`, so one body version; the activity column folds a run of same-field edits by one actor
   within 10 minutes into one line (`lib/activity.ts` `timeline`).
 - `lib/task.svelte.ts` holds the window's own state and writes (activity feed, reactions,

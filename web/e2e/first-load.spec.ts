@@ -101,7 +101,9 @@ test('a task opened and edited before its description arrived keeps it, and undo
   await page.keyboard.press('Control+End');
   await page.keyboard.type(' and gloves');
   await page.keyboard.press('Control+Enter');
-  await expect.poll(body).toBe('Bring the long ladder and gloves');
+  // The board has the answer, not only the server: before that there is nothing to undo yet.
+  await expect(page.locator('section.desc').getByText('✓ Saved')).toBeVisible();
+  expect(await body()).toBe('Bring the long ladder and gloves');
   await page.keyboard.press('Escape');
   await expect(page.locator('.modal, [role="dialog"]')).toHaveCount(0);
   await page.locator('main .list-head h2').click();
@@ -111,6 +113,42 @@ test('a task opened and edited before its description arrived keeps it, and undo
   release();
   await expect(page.locator('main .list-count')).toHaveText('3');
   expect(await body()).toBe('Bring the long ladder');
+  await api('PATCH', `/lists/${list.id}`, { archived: true });
+});
+
+test('a task closed while its description is being saved saves it once, and undo puts the old one back', async ({ page }) => {
+  const { list, ladder } = await workspace('Close while saving');
+  let answer!: () => void;
+  const held = new Promise<void>((r) => (answer = r));
+  const saves: unknown[] = [];
+  await page.route(`**/api/v1/items/${ladder.id}`, async (route, req) => {
+    if (req.method() !== 'PATCH') return route.continue();
+    saves.push(req.postDataJSON());
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  });
+  await signIn(page);
+  await page.goto(`/#/list/${list.id}?task=${ladder.id}`);
+  const body = async () => (await api<{ body_md: string }>('GET', `/items/${ladder.id}`)).body_md;
+  await page.getByText('Bring the long ladder').click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type(' and gloves');
+  await page.keyboard.press('Control+Enter');
+  await expect.poll(body).toBe('Bring the long ladder and gloves');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.modal, [role="dialog"]')).toHaveCount(0);
+
+  const answered = page.waitForResponse((r) => r.request().method() === 'PATCH' && r.url().endsWith(ladder.id));
+  answer();
+  await (await answered).finished();
+  await page.locator('main .list-head h2').click();
+  // The answer has reached the browser; the board takes it in a moment later.
+  await expect(async () => {
+    await page.keyboard.press('Control+z');
+    expect(await body()).toBe('Bring the long ladder');
+  }).toPass();
+  expect(saves).toEqual([{ body_md: 'Bring the long ladder and gloves' }]);
   await api('PATCH', `/lists/${list.id}`, { archived: true });
 });
 

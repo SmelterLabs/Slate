@@ -46,9 +46,10 @@ function writtenFieldsFor(changes: Record<string, unknown>): string[] {
 
 export class BoardItems extends BoardStream {
   async update(id: string, changes: Record<string, unknown>): Promise<boolean> {
-    const pre = this.committedItem(id);
-    // The open task has its description before the board does: undo needs the old one.
-    if (pre && this.detail?.id === id) pre.body_md ??= this.detail.body_md;
+    // The open task is here before the board has it, or has its description: undo needs both.
+    const open = this.detail?.id === id ? ($state.snapshot(this.detail) as Item) : null;
+    const pre = this.committedItem(id) ?? open;
+    if (pre && open) pre.body_md ??= open.body_md;
     const sentAtSeq = this.appliedEventSeq;
     const writeSeq = ++this.nextWriteSeq;
     try {

@@ -134,6 +134,26 @@ describe('the first visit', () => {
     });
   });
 
+  it('a task opened by link and changed before the board has any task can be undone', async () => {
+    const first = deferred<Answer>();
+    routes.set('/items', (_, q) => (q.has('fields') ? first.promise : rest.promise));
+    routes.set('/items/I1', () => ({ ...WHOLE[0], subtasks: [], comments: [], events: [], checklists: [] }));
+    routes.set('PATCH /items/I1', (b) => withCursor('E02', { ...WHOLE[0], ...(b as object) }));
+    const started = board.start();
+    FakeEventSource.last.open();
+    await settle();
+    await board.open('I1');
+    expect(board.items.I1).toBeUndefined();
+    await board.update('I1', { body_md: 'Bring gloves' });
+    first.resolve(withCursor('E01', open(WHOLE)));
+    await started;
+    await board.undoLast();
+    expect(writes().find((w) => w.path === '/items/bulk')?.body).toEqual({
+      ids: ['I1'],
+      changes: { body_md: 'Bring the long ladder' },
+    });
+  });
+
   it('offers no undo of a description it never had, rather than blanking it', async () => {
     await start();
     routes.set('PATCH /items/I1', (b) => withCursor('E02', { ...WHOLE[0], ...(b as object) }));

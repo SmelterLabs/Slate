@@ -28,6 +28,7 @@
   let draft = $state(untrack(() => value));
   let editing = $state(false);
   let saved = $state(untrack(() => value)); // what the server last accepted from us
+  let sending: string | null = null; // the text on its way: sent once, or Undo takes back a repeat of it
   let phase = $state<'idle' | 'pending' | 'saving' | 'saved' | 'error'>('idle');
   let area = $state<HTMLTextAreaElement>();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -63,9 +64,12 @@
       if (phase === 'pending') phase = 'idle';
       return;
     }
+    if (draft === sending) return;
     const text = draft;
     phase = 'saving';
+    sending = text;
     const ok = await onsave(text);
+    if (sending === text) sending = null;
     if (ok) {
       saved = text;
       phase = draft === text ? 'saved' : 'pending';
@@ -158,7 +162,7 @@
 
   // Closing the task or switching to another one must not lose the last keystrokes.
   onDestroy(() => {
-    if (draft !== saved) void onsave(draft);
+    if (draft !== saved && draft !== sending) void onsave(draft);
     clearTimeout(timer);
     clearTimeout(savedTimer);
   });
