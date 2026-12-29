@@ -2,6 +2,7 @@
   // List layout: collapsible groups of table-like rows. Click a column header to sort by it
   // (click again to flip); rows can be dragged onto a group header, and with the manual sort
   // between two rows to put them in order (lib/slots.ts).
+  import { flushSync } from 'svelte';
   import { MORE, RowGroups } from '../lib/rowgroups.svelte';
   import { beforeAt, slotFor } from '../lib/slots';
   import { board } from '../lib/store.svelte';
@@ -13,6 +14,8 @@
 
   const groupRows = new RowGroups();
   export const reveal = groupRows.reveal;
+  /** About how tall a row and its gap are, for the place held for rows not built yet. */
+  const ROW_HEIGHT = 40;
   let dragOver = $state<string | null>(null);
 
   // Grouped by status, the Status column would repeat every group's name: it goes.
@@ -55,6 +58,9 @@
     if ((e.target as Element).closest('.group-head')) return; // the header means the group
     if (!manualOrder || !dragId || !ownRow(dragId) || (!g.drop && !g.items.some((i) => i.id === dragId))) return;
     e.preventDefault();
+    // The row can land after any row the group shows, near the screen or not.
+    groupRows.near.build(g.key, groupRows.limit(g.key));
+    flushSync();
     const rows = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLElement>('.row[data-item]')]
       .filter((r) => r.dataset.item !== dragId && ownRow(r.dataset.item!))
       .map((r) => {
@@ -104,8 +110,9 @@
       </span>
     {/each}
   </div>
-  {#each groups as g (g.key)}
+  {#each groups as g, index (g.key)}
     {@const limit = groupRows.limit(g.key)}
+    {@const count = groupRows.near.count(g.key, index, limit)}
     <div
       class="list-group"
       data-group={g.key}
@@ -139,11 +146,18 @@
         </button>
       {/if}
       {#if !groupRows.isFolded(g.key)}
-        {#each g.items.slice(0, limit) as item (item.id)}
+        {#each g.items.slice(0, count) as item (item.id)}
           <ItemRow {item} {config} showList={wide} {noStatus} slotBefore={slot?.group === g.key && slot.before === item.id} />
         {/each}
         {#if slot?.group === g.key && slot.before === null}<div class="slot-end" aria-hidden="true"></div>{/if}
-        {#if g.items.length > limit}
+        {#if count < limit}
+          <div
+            data-rest
+            aria-hidden="true"
+            style:height="{Math.max(0, Math.min(limit, g.items.length) - count) * ROW_HEIGHT}px"
+            {@attach groupRows.near.rest(g.key, count, g.items.length, limit)}
+          ></div>
+        {:else if g.items.length > limit}
           <button class="link small more" onclick={() => groupRows.more(g.key)}
             >Show {Math.min(MORE, g.items.length - limit)} more of {g.items.length - limit}</button
           >
