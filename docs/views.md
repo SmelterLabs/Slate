@@ -46,8 +46,10 @@ Details in `docs/board.md`.
   rename/add inputs, inline archive confirm, an Archived panel with Restore. Section and list writes
   are `POST /sections` or `POST /lists` and `PATCH` (name, position, `archived`, and for lists `section_id`);
   reorder renumbers positions 0..n-1 with one PATCH per moved row (`lib/structure.ts
-  reorder()`/`place()`). Lists drag in the nav (drop on a list = before it, on a section heading =
-  last) and have "Move to <section>" in their ⋯ menu; right-click opens a row's ⋯ menu. New lists
+  place()`/`placeSection()`). Lists reorder by dragging in the nav (drop on a list = before it, on
+  a section heading = last) and have an expandable **Move to** submenu in their ⋯ menu showing
+  other sections the caller can edit (omitted when the caller cannot move the list out or has no
+  editable destination); right-click opens a row's ⋯ menu. New lists
   get the API default statuses, To do (open) / In progress (active) / Done (done).
   Section create and PATCH accept `color` as a hex colour or a plain colour name (up to 16
   characters). On PATCH, omit it to keep the current colour, or send null or an empty string for
