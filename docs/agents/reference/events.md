@@ -161,6 +161,7 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 | `item.blocked` | An item now waits on an open item (a dependency was added, or a task it waits on was reopened); `after.blocked_by` = the open blockers. Derived, never set by hand. |
 | `item.commented` | A comment was posted (`after` = the comment, mentions, reply_to). reply_to contains earlier discussion participants' account ids, excluding the author and an Ask's target (who gets comment.assigned instead). A reply never resolves an Ask. |
 | `item.created` | An item was filed (`after` = the item). Never creates children. |
+| `item.custom_field_updated` | One list-scoped custom field value on an item changed (`field` = custom field id, `before`/`after` = stored value or null when cleared). |
 | `item.deleted` | An item was deleted for good (`before` = its last state). |
 | `item.due` | Scheduler: the item's due time has arrived. A `work` hint for its agents. |
 | `item.due_realigned` | The workspace timezone or default due time changed, so a date-only due date was moved to the same calendar day at the new time (`field` = due_at). Not an edit of the due date: the day is unchanged. |
@@ -208,6 +209,10 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 |---|---|
 | `list.archived` | A list was archived. |
 | `list.created` | A list was created (with its statuses). |
+| `list.custom_field_created` | A list-scoped custom field was created (`subject_id` = list id, `after` = field view). |
+| `list.custom_field_deleted` | A list-scoped custom field and its stored item values were deleted (`subject_id` = list id, `before` = field view). |
+| `list.custom_field_reordered` | A list's custom fields were reordered (`subject_id` = list id, `before`/`after` = ordered field ids). |
+| `list.custom_field_updated` | A list-scoped custom field's name, position or dropdown options changed (`subject_id` = list id, `before`/`after` = field view). |
 | `list.statuses_changed` | A list's statuses (its columns) were replaced. |
 | `list.unarchived` | A list was restored. |
 | `list.updated` | A list changed (`field` = name, slug, position, section_id, default_status_id, note_md, default_assignee_id, default_tags, reference, etc.). |

@@ -115,6 +115,7 @@ def _query(session: Session, f: AuditFilter) -> Any:
 VERBS = {
     "item.created": "created",
     "item.updated": "changed {field} on",
+    "item.custom_field_updated": "changed a custom field on",
     "item.status_changed": "changed the status of",
     "item.assigned": "changed who is on",
     "item.commented": "commented on",
@@ -148,6 +149,10 @@ VERBS = {
     "token.revoked": "revoked a token",
     "list.created": "created the list {scope}",
     "list.updated": "changed {field} of the list {scope}",
+    "list.custom_field_created": "added a custom field to {scope}",
+    "list.custom_field_updated": "updated a custom field on {scope}",
+    "list.custom_field_reordered": "reordered custom fields on {scope}",
+    "list.custom_field_deleted": "deleted a custom field from {scope}",
     "list.archived": "archived the list {scope}",
     "section.created": "created the section {scope}",
     "section.updated": "changed {field} of the section {scope}",

@@ -41,6 +41,7 @@ Position = Annotated[int, Field(ge=-(2**31), le=2**31)]
 
 Audience = Literal["personal", "ai", "work", "family"]
 StatusKind = Literal["open", "active", "done", "cancelled"]
+CustomFieldType = Literal["text", "dropdown", "number", "checkbox"]
 ItemKind = Literal["task"]
 Priority = Literal["urgent", "high", "normal", "low"]
 
@@ -113,6 +114,17 @@ class StatusOut(_Out):
     kind: StatusKind
     color: str | None
     position: int | None = None
+
+
+class CustomFieldOut(_Out):
+    id: str
+    list_id: str
+    name: str
+    field_type: CustomFieldType
+    options: list[str] | None = None
+    position: int
+    created_at: datetime
+    updated_at: datetime
 
 
 class _ListFields(BaseModel):
@@ -190,6 +202,7 @@ class ListOut(_Out):
     default_tags: list[str] = Field(default_factory=list)
     reference: bool = False
     statuses: list[StatusOut]
+    custom_fields: list[CustomFieldOut] = Field(default_factory=list)
 
 
 # --- Tags ----------------------------------------------------------------------------------
@@ -599,6 +612,10 @@ class ItemOut(BaseModel):
     )
     assignees: list[AssigneeOut]
     tags: list[str]
+    custom_fields: dict[str, Any] = Field(
+        default_factory=dict,
+        description="List-scoped custom field values keyed by field id",
+    )
     subtask_count: int
     blocked_by: list[str] = Field(default_factory=list, description="Items this one waits on")
     blocking: list[str] = Field(default_factory=list, description="Items waiting on this one")

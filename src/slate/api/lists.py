@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from slate.api.auth import DbSession, ReadAuth, WriteAuth
 from slate.api.schemas import (
+    CustomFieldOut,
     ListIn,
     ListOut,
     ListPatch,
@@ -16,7 +17,7 @@ from slate.api.schemas import (
     StatusOut,
 )
 from slate.models import List
-from slate.service import guests, items, lists, permissions, tags
+from slate.service import custom_fields, guests, items, lists, permissions, tags
 from slate.service.errors import Invalid
 
 router = APIRouter(tags=["lists"])
@@ -47,15 +48,25 @@ def list_out(session: Session, lst: List) -> ListOut:
 
 
 def lists_out(session: Session, found: Sequence[List]) -> list[ListOut]:
-    statuses = lists.statuses_by_list(session, [lst.id for lst in found])
+    list_ids = [lst.id for lst in found]
+    statuses = lists.statuses_by_list(session, list_ids)
+    fields_by_list = custom_fields.fields_by_list(session, list_ids)
     hidden = guests.workspace_agent_ids(session) if guests.viewer_is_guest(session) else ()
     out = []
     for lst in found:
-        fields = {name: getattr(lst, name) for name in ListOut.model_fields if name != "statuses"}
+        fields = {
+            name: getattr(lst, name)
+            for name in ListOut.model_fields
+            if name not in ("statuses", "custom_fields")
+        }
         if fields["default_assignee_id"] in hidden:
             fields["default_assignee_id"] = None
         columns = [StatusOut.model_validate(s) for s in statuses[lst.id]]
-        out.append(ListOut(**fields, statuses=columns))
+        defs = [
+            CustomFieldOut.model_validate(custom_fields.field_view(f))
+            for f in fields_by_list[lst.id]
+        ]
+        out.append(ListOut(**fields, statuses=columns, custom_fields=defs))
     return out
 
 

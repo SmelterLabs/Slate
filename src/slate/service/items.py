@@ -323,8 +323,11 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
                 stall_actors.setdefault(item_id, actor_id)
     from slate.models import WorkLease
     from slate.service import accounts as accounts_svc
+    from slate.service import custom_fields as custom_fields_svc
     from slate.service import today as today_svc
     from slate.service import work as work_svc
+
+    custom_field_values = custom_fields_svc.values_for_items(session, ids)
 
     quarantined_ids: set[str] = set()
     blocked_ids = [
@@ -391,6 +394,7 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
                     for a in assignees[item.id]
                 ],
                 "tags": tag_names[item.id],
+                "custom_fields": custom_field_values.get(item.id, {}),
                 "subtask_count": subtasks.get(item.id, 0),
                 "blocked_by": links[item.id]["blocked_by"],
                 "blocking": links[item.id]["blocking"],
@@ -1391,6 +1395,10 @@ def _apply_changes(cx: Change, item: Item, prepared: Mapping[str, Any]) -> None:
         ):
             # Target list has no statuses/default: clear old list's status to keep DB invariant.
             cx.set(item, "completed_at", None, "item.updated")
+    if moving_list:
+        from slate.service import custom_fields as custom_fields_svc
+
+        custom_fields_svc.cleanup_item_values(cx, item, changes["list_id"])
     if "assignees" in changes and (bulk or changes["assignees"] is not None):
         _set_assignees(cx, item, changes["assignees"])
     if "tags" in changes and (bulk or prepared["tags"] is not None):

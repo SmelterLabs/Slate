@@ -75,9 +75,11 @@ from slate.models import (
     InboxState,
     Item,
     ItemAssignee,
+    ItemCustomFieldValue,
     ItemLink,
     LinkKind,
     List,
+    ListCustomField,
     Message,
     MessageFile,
     MessageReaction,
@@ -1844,6 +1846,17 @@ def check_object(
         if comment is None or access.list_level(_item_list(session, comment.item_id)) < need:
             raise _deny(need, "react in this list")
         return
+    if isinstance(obj, ItemCustomFieldValue):
+        if access.list_level(_item_list(session, obj.item_id)) < need:
+            raise _deny(need, "change this task")
+        with session.no_autoflush:
+            field = session.get(ListCustomField, obj.field_id) or next(
+                (o for o in session.new if isinstance(o, ListCustomField) and o.id == obj.field_id),
+                None,
+            )
+        if field is None or access.list_level(field.list_id) < need:
+            raise _deny(need, "change this list")
+        return
     if isinstance(obj, Doc | DocVersion | DocFile | DocComment | DocWake | DocLink | DocTag):
         if access.doc_level(doc_place(session, obj if isinstance(obj, Doc) else obj.doc_id)) < need:
             raise _deny(need, "change this doc")
@@ -2462,6 +2475,7 @@ class EventGate:
     _AGENT_EDITS = (
         "item.created",
         "item.updated",
+        "item.custom_field_updated",
         "item.status_changed",
         "item.assigned",
         "item.moved",

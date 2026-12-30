@@ -113,11 +113,30 @@ EVENT_DOCS: dict[str, str] = {
     "list.updated": "A list changed (`field` = name, slug, position, section_id, "
     "default_status_id, note_md, default_assignee_id, default_tags, reference, etc.).",
     "list.statuses_changed": "A list's statuses (its columns) were replaced.",
+    "list.custom_field_created": (
+        "A list-scoped custom field was created (`subject_id` = list id, `after` = field view)."
+    ),
+    "list.custom_field_updated": (
+        "A list-scoped custom field's name, position or dropdown options changed "
+        "(`subject_id` = list id, `before`/`after` = field view)."
+    ),
+    "list.custom_field_reordered": (
+        "A list's custom fields were reordered (`subject_id` = list id, `before`/`after` = "
+        "ordered field ids)."
+    ),
+    "list.custom_field_deleted": (
+        "A list-scoped custom field and its stored item values were deleted "
+        "(`subject_id` = list id, `before` = field view)."
+    ),
     "list.archived": "A list was archived.",
     "list.unarchived": "A list was restored.",
     "item.created": "An item was filed (`after` = the item). Never creates children.",
     "item.updated": "One item field changed (`field` = title, priority, due_at, tags, "
     "waiting_on, body...; `before`/`after`).",
+    "item.custom_field_updated": (
+        "One list-scoped custom field value on an item changed (`field` = custom field id, "
+        "`before`/`after` = stored value or null when cleared)."
+    ),
     "item.status_changed": "An item moved to another status (`before`/`after` = status ids).",
     "item.assigned": "Assignees changed (`before`/`after` = sorted handles). Check-in news "
     "`assigned`/`unassigned`.",

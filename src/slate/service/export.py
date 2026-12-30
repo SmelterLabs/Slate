@@ -52,6 +52,7 @@ from slate.models import (
     utcnow,
 )
 from slate.service import access, agent_rules, doc_files, doc_pages
+from slate.service import custom_fields as custom_fields_svc
 from slate.service import items as items_svc
 from slate.service import lists as lists_svc
 from slate.service import sections as sections_svc
@@ -193,6 +194,7 @@ def export_json(
         }
         for d in docs_in_scope
     ]
+    custom_fields_by_list = custom_fields_svc.fields_by_list(session, [lst.id for lst in lists])
     # A guest's copy names no workspace agent (raw snapshots carry account ids).
     body = jsonable(
         {
@@ -217,6 +219,9 @@ def export_json(
                 {
                     **snapshot(lst),
                     "statuses": [snapshot(s) for s in lists_svc.statuses_of(session, lst.id)],
+                    "custom_fields": [
+                        custom_fields_svc.field_view(f) for f in custom_fields_by_list[lst.id]
+                    ],
                 }
                 for lst in lists
             ],

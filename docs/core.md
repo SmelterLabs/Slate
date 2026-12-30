@@ -367,6 +367,15 @@ removed. If items sit on a removed status, `fallback` (name or id in the new set
 `(list_id, name)` unique constraint; do it in two calls. A new list gets `lists.DEFAULT_STATUSES`
 (To do, In progress, Done) unless it is created with its own.
 
+**List-scoped custom fields (`service/custom_fields.py`):** each task list may define lightweight
+custom fields (`list_custom_fields`: `text`, `dropdown`, `number`, `checkbox`, ordered by
+`position`, unique by `(list_id, name)`). Stored values (`item_custom_field_values`, unique per
+`(item_id, field_id)`) are strictly validated against the field's type and options; `null` clears a
+value by deleting the row. Removing a dropdown option clears values that selected it, deleting a
+field cascades its values, and moving an item to another list cleans up any stored values whose
+fields do not belong to the destination list (`cleanup_item_values`). List payloads embed
+`custom_fields` definitions and item payloads embed `custom_fields` keyed by `field_id`.
+
 **How to add an endpoint:** (1) write the service function in `service/<area>.py` (`(session, actor,
 ...)`, validate first, write only through `cx.*` inside `apply_change()`, `@one_change` when it looks
 before it writes); (2) classify it in

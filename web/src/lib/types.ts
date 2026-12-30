@@ -38,6 +38,20 @@ export interface Status {
   position?: number | null;
 }
 
+export type CustomFieldType = 'text' | 'dropdown' | 'number' | 'checkbox';
+export type CustomFieldValue = string | number | boolean | null;
+
+export interface CustomField {
+  id: string;
+  list_id: string;
+  name: string;
+  field_type: CustomFieldType;
+  options: string[] | null;
+  position: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface List {
   id: string;
   section_id: string;
@@ -59,6 +73,7 @@ export interface List {
   /** Holds material, not work: its open cards count nowhere as open or overdue work. */
   reference?: boolean;
   statuses: Status[];
+  custom_fields?: CustomField[];
 }
 
 export interface Assignee {
@@ -277,6 +292,7 @@ export interface Item {
   archived_at: string | null;
   assignees: Assignee[];
   tags: string[];
+  custom_fields?: Record<string, CustomFieldValue>;
   subtask_count: number;
   comment_count: number;
   /** Account ids of the open Asks (assigned comments) on it: the card's "?" badge. */

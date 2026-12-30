@@ -53,6 +53,7 @@ const FIRST_FIELDS: Record<Exclude<keyof Item, 'body_md' | 'has_body' | 'source'
   archived_at: true,
   assignees: true,
   tags: true,
+  custom_fields: true,
   subtask_count: true,
   comment_count: true,
   open_asks: true,
