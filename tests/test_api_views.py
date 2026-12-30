@@ -519,4 +519,3 @@ def test_view_config_validates_toggleable_columns(client, alex, todo):
         headers=alex,
     )
     assert bad.status_code == 422
-

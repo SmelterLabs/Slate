@@ -260,9 +260,7 @@ def validate_config(config: Any, *, scope_kind: str) -> dict[str, Any]:
             or (c not in BUILTIN_COLUMNS and not (c.startswith("cf:") and 3 < len(c) <= 64))
             for c in columns_raw
         ):
-            raise Invalid(
-                f"columns must be drawn from {sorted(BUILTIN_COLUMNS)} or cf:<field_id>"
-            )
+            raise Invalid(f"columns must be drawn from {sorted(BUILTIN_COLUMNS)} or cf:<field_id>")
         columns = list(dict.fromkeys(columns_raw))
     title_lines = config.get("title_lines", 2)
     if type(title_lines) is not int or not 0 <= title_lines <= 3:
