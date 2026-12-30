@@ -106,4 +106,27 @@ describe('ListLayout toggleable columns', () => {
       unmount(app);
     }
   });
+
+  it('hides the redundant Status column when grouped by status', () => {
+    const groups: Group[] = [{ key: 'st_open', title: 'To do', items: [item({ id: 'I1', list_id: 'L1' })], drop: null }];
+    const config = {
+      ...defaultConfig({ kind: 'list', id: 'L1' }),
+      layout: 'list' as const,
+      group_by: 'status' as const,
+      columns: ['status', 'due', 'priority'],
+    };
+
+    const app = mount(ListLayout, {
+      target,
+      props: { groups, config, wide: false, scope: { kind: 'list', id: 'L1' } },
+    });
+    try {
+      const headCols = [...target.querySelectorAll('.row.head [data-col]')].map((el) => el.getAttribute('data-col'));
+      const rowCols = [...target.querySelectorAll('[data-item="I1"] [data-col]')].map((el) => el.getAttribute('data-col'));
+      expect(headCols).toEqual(['due', 'priority']);
+      expect(rowCols).toEqual(['due', 'priority']);
+    } finally {
+      unmount(app);
+    }
+  });
 });

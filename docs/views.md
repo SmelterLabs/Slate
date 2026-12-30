@@ -201,11 +201,12 @@ Details across the layouts; all board-side, nothing on the server.
   `opacity: 0` until hover, focus-within or focus.
 - **List**: dynamic columns resolved from `config.columns` (`resolveColumns()` in `lib/views.ts`)
   driving aligned CSS grid tracks (`--list-cols`, `--list-min-w`) across `.row.head` and every
-  `ItemRow`. Clicking sortable headers (**Title**, **Due date**, **Start date**, **Priority**) puts
-  that key first in the view's sort (a second click flips it), which is a view draft like any
-  toolbar change. A group header folds its rows (kept only until the page is left) and is the drop
-  target for its group; rows between take a manual-order drop. A row swipes (phone): right
-  completes or reopens, left snoozes to tomorrow (open rows only).
+  `ItemRow`. When grouped by `status`, the redundant **Status** column is hidden. Clicking sortable
+  headers (**Title**, **Due date**, **Start date**, **Priority**) puts that key first in the
+  view's sort (a second click flips it), which is a view draft like any toolbar change. A group
+  header folds its rows (kept only until the page is left) and is the drop target for its group;
+  rows between take a manual-order drop. A row swipes (phone): right completes or reopens, left
+  snoozes to tomorrow (open rows only).
 - **Table**: first-class spreadsheet layout with toggleable columns resolved from `config.columns`,
   click-to-open rows (and Shift-click / selection parity), inline renaming via the pencil, inline
   cell editing (status, dates, priority, assignees, tags, click-to-edit **Description**, read-only

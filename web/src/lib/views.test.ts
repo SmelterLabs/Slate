@@ -813,4 +813,26 @@ describe('Table and List column config', () => {
       'latest_comment',
     ]);
   });
+
+  it('preserves legacy saved Table view column choices from card_fields when columns is absent', () => {
+    const multiScope: Scope = { kind: 'everything' };
+    const listScope: Scope = { kind: 'list', id: 'L1' };
+
+    const legacyMulti = normalizeConfig(
+      { layout: 'table', card_fields: ['description', 'start', 'due', 'priority'] },
+      multiScope,
+    );
+    expect(legacyMulti.columns).toEqual(['status', 'due', 'start', 'priority']);
+    expect(legacyMulti.columns).not.toContain('list');
+    expect(legacyMulti.columns).not.toContain('assignees');
+    expect(legacyMulti.columns).not.toContain('tags');
+    expect(legacyMulti.columns).not.toContain('description');
+    expect(legacyMulti.columns).not.toContain('latest_comment');
+
+    const legacyList = normalizeConfig(
+      { layout: 'table', card_fields: ['list', 'start', 'tags'] },
+      listScope,
+    );
+    expect(legacyList.columns).toEqual(['status', 'start', 'tags']);
+  });
 });

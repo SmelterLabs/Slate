@@ -158,6 +158,7 @@ test('creates list-scoped custom fields, edits on card and inline in Table, pers
   await modalCf.getByLabel('Budget').fill('12500');
   await modalCf.getByLabel('Budget').press('Enter');
   await modalCf.getByLabel('Approved').check();
+  await expect(modalCf.locator('[data-cf-type="checkbox"]')).toContainText('Yes');
 
   // Close modal, reload, and verify all 4 values persisted on the card.
   await page.locator('.tw button[aria-label="Close"]').click();

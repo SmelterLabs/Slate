@@ -87,7 +87,10 @@
     { label: 'Counts and marks', fields: ['description', 'subtasks', 'comments', 'checklist', 'attachments', 'blocked'] },
   ];
   const isColumnLayout = $derived(config.layout === 'table' || config.layout === 'list');
-  const builtinColumns = $derived(availableBuiltinColumns(scope));
+  const hideListStatus = $derived(config.layout === 'list' && config.group_by === 'status');
+  const builtinColumns = $derived(
+    availableBuiltinColumns(scope).filter((c) => !(hideListStatus && c === 'status')),
+  );
   const listCustomFields = $derived(
     scope.kind === 'list'
       ? [...(board.lists[scope.id]?.custom_fields ?? [])].sort((a, b) => a.position - b.position)
@@ -98,8 +101,10 @@
     const set = new Set(enabledColumns);
     if (on) set.add(key);
     else set.delete(key);
+    // Preserve hidden columns (e.g. `status` while a List view is grouped by status) so
+    // toggling another column does not drop `status` when switching back to Table or another group.
     const ordered: string[] = [
-      ...builtinColumns.filter((c) => set.has(c)),
+      ...availableBuiltinColumns(scope).filter((c) => set.has(c)),
       ...listCustomFields.map((f) => customFieldColumnKey(f.id)).filter((k) => set.has(k)),
     ];
     board.setConfig({ columns: ordered });

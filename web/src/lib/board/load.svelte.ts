@@ -279,12 +279,15 @@ export class BoardLoad extends BoardViews {
       this.#colFetchInFlight.add(k);
       tokens.push(k);
     }
+    const sentLatestGen = new Map<string, number>();
     for (const id of latestIds) {
       const k = `c:${id}`;
       this.#colFetchInFlight.add(k);
       tokens.push(k);
+      sentLatestGen.set(id, this.latestCommentGen.get(id) ?? 0);
     }
     const gen = this.#loadGen;
+    const retryLatest: string[] = [];
     try {
       for (let i = 0; i < union.length; i += REFETCH_CHUNK) {
         const chunk = union.slice(i, i + REFETCH_CHUNK);
@@ -306,16 +309,33 @@ export class BoardLoad extends BoardViews {
             changed = true;
           }
           if ('latest_comment' in row && row.latest_comment !== undefined) {
-            cur.latest_comment = row.latest_comment;
-            changed = true;
+            const before = sentLatestGen.get(row.id);
+            const now = this.latestCommentGen.get(row.id) ?? 0;
+            if (before !== undefined && now !== before) {
+              // A comment arrived/changed while this chunk was in flight: discard the stale
+              // snippet and re-fetch once this request releases its in-flight guard.
+              if (!retryLatest.includes(row.id)) retryLatest.push(row.id);
+            } else {
+              cur.latest_comment = row.latest_comment;
+              changed = true;
+            }
           }
           if (changed) this.sync(row.id);
+        }
+      }
+      // Also re-fetch any requested id that was invalidated during the fetch even if absent from rows.
+      for (const [id, before] of sentLatestGen) {
+        if ((this.latestCommentGen.get(id) ?? 0) !== before && !retryLatest.includes(id)) {
+          retryLatest.push(id);
         }
       }
     } catch (e) {
       if (gen === this.#loadGen) this.loadFailed('load column details', e);
     } finally {
       for (const k of tokens) this.#colFetchInFlight.delete(k);
+    }
+    if (retryLatest.length && gen === this.#loadGen) {
+      void this.ensureColumnData(retryLatest, { latestComment: true });
     }
   }
 

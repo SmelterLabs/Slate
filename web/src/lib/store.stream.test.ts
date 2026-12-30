@@ -763,4 +763,63 @@ describe('watchdog, jitter, DB generation resets and snapshot cursor replay', ()
     await emit(ev({ type: 'comment.edited', item_id: 'I1', subject_id: 'C1' }));
     expect(board.items.I1.latest_comment).toBeUndefined();
   });
+
+  it('discards a stale latest_comment response and refetches when a comment arrives mid-flight', async () => {
+    board.items.I1 = { ...board.items.I1, comment_count: 1, latest_comment: undefined };
+
+    const first = deferred<unknown>();
+    const second = deferred<unknown>();
+    let latestCalls = 0;
+    routes.set('/items', (_body, params) => {
+      if (params.get('fields')?.includes('latest_comment')) {
+        latestCalls += 1;
+        return latestCalls === 1 ? first.promise : second.promise;
+      }
+      return [item({ id: 'I1', comment_count: 2 })];
+    });
+
+    const p1 = board.ensureColumnData(['I1'], { latestComment: true });
+    expect(latestCalls).toBe(1);
+
+    // While the first column fetch is still in flight, a new comment lands over SSE.
+    await emit(ev({ type: 'item.commented', item_id: 'I1', after: { id: 'C2', body_md: 'Newer comment' } }));
+
+    // The older in-flight response arrives with the stale comment: it must be discarded and trigger a retry.
+    first.resolve([
+      {
+        id: 'I1',
+        latest_comment: {
+          id: 'C1',
+          author_id: 'me',
+          author_handle: 'alex',
+          author_kind: 'person',
+          snippet: 'Stale pre-event comment',
+          created_at: '2026-10-20T00:00:00Z',
+          edited_at: null,
+        },
+      },
+    ]);
+    await p1;
+    await settle();
+    expect(latestCalls).toBe(2);
+    expect(board.items.I1.latest_comment).toBeUndefined();
+
+    // The retry resolves with the newest comment.
+    second.resolve([
+      {
+        id: 'I1',
+        latest_comment: {
+          id: 'C2',
+          author_id: 'me',
+          author_handle: 'alex',
+          author_kind: 'person',
+          snippet: 'Newer comment',
+          created_at: '2026-10-20T00:01:00Z',
+          edited_at: null,
+        },
+      },
+    ]);
+    await settle();
+    expect(board.items.I1.latest_comment?.snippet).toBe('Newer comment');
+  });
 });

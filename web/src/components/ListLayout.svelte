@@ -35,7 +35,11 @@
   const effectiveScope: Scope = $derived(
     scope ?? (wide ? { kind: 'everything' } : board.selection.kind === 'list' ? board.selection : { kind: 'everything' }),
   );
-  const columns: ViewColumn[] = $derived(resolveColumns(config, effectiveScope, board.lists));
+  // Grouped by status, the Status column would repeat every group's name: hide it.
+  const noStatus = $derived(config.group_by === 'status');
+  const columns: ViewColumn[] = $derived(
+    resolveColumns(config, effectiveScope, board.lists).filter((c) => !(noStatus && c.kind === 'status')),
+  );
   const wantsDescription = $derived(columns.some((c) => c.kind === 'description'));
   const wantsLatestComment = $derived(columns.some((c) => c.kind === 'latest_comment'));
 

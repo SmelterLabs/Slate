@@ -134,13 +134,30 @@ export function availableBuiltinColumns(scope: Scope): BuiltinColumn[] {
     : [...BUILTIN_COLUMNS];
 }
 
+/** Legacy Table column fallback for saved Table views predating `ViewConfig.columns`. */
+function legacyTableColumns(cardFields: readonly string[], scope: Scope): string[] {
+  const show = new Set<string>(cardFields);
+  const cols: string[] = [];
+  if (scope.kind !== 'list' && show.has('list')) cols.push('list');
+  cols.push('status');
+  for (const col of ['assignees', 'due', 'start', 'priority', 'tags'] as const) {
+    if (show.has(col)) cols.push(col);
+  }
+  return cols;
+}
+
 /** Enabled columns for Table and List views, strictly scoping custom fields to a single list view. */
 export function resolveColumns(
   config: ViewConfig,
   scope: Scope,
   lists: Record<string, List>,
 ): ViewColumn[] {
-  const enabled = new Set<string>(config.columns ?? defaultColumns(scope));
+  const rawCols =
+    config.columns ??
+    (config.layout === 'table' && Array.isArray(config.card_fields)
+      ? legacyTableColumns(config.card_fields, scope)
+      : defaultColumns(scope));
+  const enabled = new Set<string>(rawCols);
   const cols: ViewColumn[] = [];
   const sortOf: Partial<Record<BuiltinColumn, SortField>> = {
     due: 'due',
@@ -411,6 +428,8 @@ export function normalizeConfig(raw: Partial<ViewConfig> | null | undefined, sco
   if (!Array.isArray(c.card_fields)) c.card_fields = [...DEFAULT_CARD_FIELDS];
   if (Array.isArray(raw?.columns)) {
     c.columns = [...new Set(raw.columns.filter((col): col is string => typeof col === 'string'))];
+  } else if (c.layout === 'table' && Array.isArray(raw?.card_fields)) {
+    c.columns = legacyTableColumns(raw.card_fields, scope);
   } else {
     c.columns = defaultColumns(scope);
   }

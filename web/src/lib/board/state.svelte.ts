@@ -145,6 +145,7 @@ export class BoardState {
   protected itemCursors = new Map<string, string>();
   protected nextWriteSeq = 0;
   protected fieldWriteSeq = new Map<string, Map<string, number>>();
+  protected latestCommentGen = new Map<string, number>();
   #pending = new Map<string, Map<string, { token: symbol; value: unknown }>>();
   #committed = new Map<string, Map<string, { value: unknown; updated: boolean }>>();
 
@@ -687,6 +688,7 @@ export class BoardState {
     this.#committed.clear();
     this.itemCursors.clear();
     this.fieldWriteSeq.clear();
+    this.latestCommentGen.clear();
     this.appliedEvents = [];
   }
 

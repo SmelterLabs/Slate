@@ -747,6 +747,12 @@ export class BoardStream extends BoardLoad {
     if (ev.item_id && ev.type === 'item.reported') {
       this.supersedePendingField(ev.item_id, 'agent');
     }
+    if (
+      ev.item_id &&
+      (ev.type === 'item.commented' || ev.type === 'comment.edited' || ev.type === 'comment.deleted')
+    ) {
+      this.latestCommentGen.set(ev.item_id, (this.latestCommentGen.get(ev.item_id) ?? 0) + 1);
+    }
     const before = ev.item_id ? (this.committedItem(ev.item_id) ?? this.items[ev.item_id]) : undefined;
     const parentBefore = before?.parent_id;
     const listBefore = before?.list_id;
