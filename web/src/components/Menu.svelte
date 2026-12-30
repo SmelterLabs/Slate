@@ -107,10 +107,6 @@
                   e.preventDefault();
                   e.stopPropagation();
                   expanded = null;
-                } else if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  toggleSubmenu(entry);
                 }
               }}
               ><span>{entry.label}</span><span class="menu-caret" class:open={isExpanded} aria-hidden="true"

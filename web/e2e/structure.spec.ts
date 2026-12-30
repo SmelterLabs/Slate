@@ -127,12 +127,17 @@ test('move a list to another section by right-click menu and by dragging', async
   const from = page.locator('.nav-section[data-section="Porch section"]');
   const to = page.locator('.nav-section[data-section="Garden section"]');
 
-  // Right-click the row: no flat "Move to <Section>" entries; expand "Move to" and pick Garden section.
+  // Right-click the row: no flat "Move to <Section>" entries; keyboard Space/Enter/arrows and click toggle "Move to".
   await from.locator('.nav-list', { hasText: 'Porch' }).click({ button: 'right' });
   await expect(page.getByRole('menuitem', { name: 'Move to Garden section' })).toHaveCount(0);
   const moveTo = page.getByRole('menuitem', { name: 'Move to', exact: true });
   await expect(moveTo).toHaveAttribute('aria-expanded', 'false');
-  await moveTo.click();
+  await moveTo.focus();
+  await page.keyboard.press('Space');
+  await expect(moveTo).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Space');
+  await expect(moveTo).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Enter');
   await expect(moveTo).toHaveAttribute('aria-expanded', 'true');
   const submenu = page.getByRole('group', { name: 'Move to' });
   await expect(submenu.getByRole('menuitem', { name: 'Porch section', exact: true })).toHaveCount(0);

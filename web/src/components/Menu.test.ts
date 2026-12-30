@@ -149,12 +149,10 @@ it('expands and collapses children submenus by click and keyboard, runs child ha
     expect(pop.querySelector('.menu-sub')).toBeNull();
     expect(document.activeElement).toBe(moveParent);
 
-    // Enter and Space toggle the submenu; ArrowLeft on the parent collapses it.
-    key('Enter');
-    expect(moveParent.getAttribute('aria-expanded')).toBe('true');
-    key(' ');
-    expect(moveParent.getAttribute('aria-expanded')).toBe('false');
-    key(' ');
+    // ArrowRight on the parent expands, ArrowLeft on the parent collapses, and native <button type="button"> handles Enter/Space via click.
+    expect(moveParent.tagName).toBe('BUTTON');
+    expect(moveParent.type).toBe('button');
+    key('ArrowRight');
     expect(moveParent.getAttribute('aria-expanded')).toBe('true');
     key('ArrowLeft');
     expect(moveParent.getAttribute('aria-expanded')).toBe('false');
