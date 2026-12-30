@@ -179,6 +179,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 - Create, reorder and tick checklist entries, independently of subtasks.
 - Relate cards, mark duplicates and add blocking dependencies; completion can unblock other work.
 - Write, edit and delete task comments; mention accounts to bring them into the conversation.
+- Copy fenced code or text blocks in one click from task descriptions, comments, chat and document discussions.
 - Reply to the author or add and remove a reaction on a task comment.
 - Attach or drop files; inspect earlier edits, agent activity and outcomes.
 - Follow a task without taking ownership; change who watches it.

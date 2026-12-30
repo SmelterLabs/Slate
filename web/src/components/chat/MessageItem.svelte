@@ -8,6 +8,7 @@
   import { QUICK_REACTIONS, fileSize, stamp } from '../../lib/activity';
   import { chatHref, renderBody, type ChatMessage, type LinkedItem } from '../../lib/chat';
   import { chat } from '../../lib/chat.svelte';
+  import { codeCopy } from '../../lib/codecopy';
   import { exposure } from '../../lib/exposure';
   import { draftKey, readDraft } from '../../lib/drafts';
   import { saveDraft } from '../../lib/drafts.svelte';
@@ -205,7 +206,7 @@
       </div>
     {:else}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-      <div class="chat-body md" onclick={bodyClick}>
+      <div class="chat-body md" onclick={bodyClick} use:codeCopy={html}>
         {@html html}{#if m.edited_at}<span class="muted small chat-edited"> (edited)</span>{/if}{#if m.members_only}<span class="muted small chat-edited" title="Guests on this project do not see this message"> · hidden from guests</span>{/if}
       </div>
     {/if}

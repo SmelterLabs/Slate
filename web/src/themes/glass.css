@@ -347,6 +347,18 @@
   background: var(--glass-wash);
   border-radius: var(--g-card-radius);
 }
+:root[data-style='glass'] .md .md-code {
+  border-color: var(--glass-hairline);
+  border-radius: var(--g-row-radius);
+  background: var(--glass-wash);
+}
+:root[data-style='glass'] .md .md-code-bar {
+  background: var(--glass-wash);
+  border-bottom-color: var(--glass-hairline);
+}
+:root[data-style='glass'] .md .md-code-copy:hover {
+  background: var(--glass-wash-hover);
+}
 :root[data-style='glass'] .tw .refs-toggle:hover {
   background: var(--glass-wash-hover);
 }

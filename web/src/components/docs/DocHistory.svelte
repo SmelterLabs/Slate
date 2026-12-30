@@ -4,6 +4,7 @@
   // brings it back as a new version, so nothing is ever lost. "Name this version" closes the
   // current sitting with a label, a checkpoint to come back to.
   import { onMount } from 'svelte';
+  import { codeCopy } from '../../lib/codecopy';
   import { renderDoc } from '../../lib/docmd';
   import { diffLines, sideBySide, type DocDiff, type DocVersion } from '../../lib/docs';
   import { docs } from '../../lib/docs.svelte';
@@ -151,7 +152,7 @@
           {/if}
         {:else}
           <h3>{body?.title}</h3>
-          <div class="md dh-preview">
+          <div class="md dh-preview" use:codeCopy={body?.body_md}>
             {#each preview as b, k (k)}
               {#if b.kind === 'html'}{@html b.html}{:else}<p class="task-chip">Task card</p>{/if}
             {/each}

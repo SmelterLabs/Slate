@@ -4,6 +4,7 @@
   // it, it shows the rendered markdown; `- [ ]` boxes there tick straight away.
   import { onDestroy, untrack } from 'svelte';
   import { highlightMentions, toggleTaskLine } from '../../lib/activity';
+  import { codeCopy } from '../../lib/codecopy';
   import { renderMarkdown } from '../../lib/markdown';
   import { board } from '../../lib/store.svelte';
 
@@ -89,7 +90,7 @@
 
   function start(e?: MouseEvent) {
     const t = e?.target as HTMLElement | undefined;
-    if (t?.closest('a')) return; // links open
+    if (t?.closest('a, .md-code-bar')) return; // links open; code-block copy bar copies without editing
     if (t instanceof HTMLInputElement && t.dataset.line !== undefined) {
       // A task box in the rendered view: tick it and save at once.
       draft = toggleTaskLine(draft, Number(t.dataset.line));
@@ -201,6 +202,7 @@
       aria-multiline="true"
       onclick={start}
       onfocus={() => start()}
+      use:codeCopy={html}
     >
       {@html html}
     </div>

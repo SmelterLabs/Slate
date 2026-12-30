@@ -292,7 +292,7 @@
   overflow-wrap: anywhere;
   line-height: 1.5;
 }
-.chat-body :is(p, ul, ol, pre) {
+.chat-body :is(p, ul, ol, pre, .md-code) {
   margin: 0 0 4px;
 }
 .chat-body > :last-child {
