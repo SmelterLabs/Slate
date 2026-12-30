@@ -197,6 +197,13 @@ Board side:
   typing), and a text already on its way is not sent again; remote changes replace the draft only while it is not being edited. Every save is one
   `PATCH`, so one body version; the activity column folds a run of same-field edits by one actor
   within 10 minutes into one line (`lib/activity.ts` `timeline`).
+- **Copy button on fenced Markdown blocks** (`web/src/lib/codecopy.ts`): `renderMarkdown()` keeps
+  emitting semantic `<pre><code>` markup, and the CSP-safe `codeCopy` Svelte action wraps each
+  `<pre>` in `.md-code` with a slim `.md-code-bar` header (optional language label + **Copy** button
+  backed by `lib/clipboard.ts` `copyText`, confirming **Copied** for 1.8 s) across task comments
+  (`ActivityPanel`), descriptions (`AutoText`, guarded so clicks on `.md-code-bar` never open edit
+  mode), chat messages (`MessageItem`), document discussions (`DocDiscussion`) and version previews
+  (`DocHistory`). E2E: `web/e2e/code-copy.spec.ts`; unit: `web/src/lib/codecopy.test.ts`.
 - `lib/task.svelte.ts` holds the window's own state and writes (activity feed, reactions,
   checklists, uploads, image thumbnails (`task.pictures`), watchers, `link()`).
   Writes call `board.refreshDetail()`; the activity reloads whenever the detail's last event

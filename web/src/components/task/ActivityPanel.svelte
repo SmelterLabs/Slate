@@ -25,6 +25,7 @@
   import { fullStamp } from '../../lib/format';
   import { verb } from '../../lib/history';
   import { isSendKey } from '../../lib/mentions.svelte';
+  import { codeCopy } from '../../lib/codecopy';
   import { liveActivity, type LiveLine } from '../../lib/liveactivity.svelte';
   import { renderMarkdown } from '../../lib/markdown';
   import { canStopRun } from '../../lib/permissions';
@@ -439,7 +440,10 @@
               </div>
             {:else}
               {@const sent = parts(c)}
-              {#if sent.text}<div class="md text">{@html body(c)}</div>{/if}
+              {#if sent.text}
+                {@const rendered = body(c)}
+                <div class="md text" use:codeCopy={rendered}>{@html rendered}</div>
+              {/if}
               {#if sent.files.length}
                 <ul class="chat-files" aria-label="Files">
                   {#each sent.files as a (a.id)}

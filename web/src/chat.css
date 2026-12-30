@@ -292,10 +292,14 @@
   overflow-wrap: anywhere;
   line-height: 1.5;
 }
-.chat-body :is(p, ul, ol, pre) {
+.chat-body :is(p, ul, ol, pre, .md-code) {
   margin: 0 0 4px;
 }
-.chat-body > :last-child {
+.chat-html > :first-child {
+  margin-top: 0;
+}
+.chat-body > :last-child,
+.chat-html > :last-child {
   margin-bottom: 0;
 }
 .chat-body .mention {
@@ -456,6 +460,10 @@
 .chat-msg.menu-open .chat-tools {
   opacity: 1;
   pointer-events: auto;
+}
+/* When a continuation message starts with a fenced code block, lift the hover toolbar above its Copy button. */
+.chat-msg:not(.head):has(.chat-html > .md-code:first-child) .chat-tools {
+  top: -32px;
 }
 .chat-tool {
   display: inline-grid;

@@ -11,6 +11,7 @@
   import { tick } from 'svelte';
   import { highlightMentions, stamp } from '../../lib/activity';
   import { turnsIn } from '../../lib/chat';
+  import { codeCopy } from '../../lib/codecopy';
   import { anchorLabel, docEventLine, feedRows, threadsOf, type Anchor, type DocComment, type Thread } from '../../lib/docs';
   import { docs } from '../../lib/docs.svelte';
   import { DRAFT_MAX_CHARS, draftKey, readDraft } from '../../lib/drafts';
@@ -322,7 +323,8 @@
       <textarea class="dd-edit-box" bind:value={editText} rows="3" aria-label="Edit comment" onkeydown={(e) => { if (isSendKey(e)) { e.preventDefault(); void saveEdit(c); } if (e.key === 'Escape') editing = null; }}></textarea>
       <div class="dd-compose-row"><button class="secondary" onclick={() => (editing = null)}>Cancel</button><button class="primary" onclick={() => void saveEdit(c)}>Save</button></div>
     {:else}
-      <div class="md dd-body">{@html html(c)}</div>
+      {@const rendered = html(c)}
+      <div class="md dd-body" use:codeCopy={rendered}>{@html rendered}</div>
     {/if}
     {#if c.suggestion_md}
       <div class="dd-suggestion" class:accepted={!!c.accepted_at}>
