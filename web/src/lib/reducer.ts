@@ -2,7 +2,7 @@
 // (which behaves the same on a plain object and on a Svelte $state proxy). Returns what the
 // payload could not supply: items to refetch, and whether the nav or everything needs reloading.
 
-import type { CustomFieldValue, Item, ItemAsk, List, SlateEvent } from './types';
+import type { CustomField, CustomFieldValue, Item, ItemAsk, List, SlateEvent } from './types';
 
 export interface BoardData {
   items: Record<string, Item>;
@@ -80,6 +80,7 @@ function fromSnapshot(data: BoardData, snap: Record<string, unknown>): Item | nu
     later: typeof snap.later === 'boolean' ? snap.later : undefined,
     parked_until: (snap.parked_until as string | null) ?? null,
     parked_note: (snap.parked_note as string | null) ?? null,
+    custom_fields: {},
   };
 }
 
@@ -127,6 +128,37 @@ export function applyEvent(data: BoardData, ev: SlateEvent): Effects {
         for (const item of Object.values(data.items)) {
           if (item.list_id === ev.subject_id && (item.start_at || item.due_at)) fx.refetch.push(item.id);
         }
+      }
+    }
+    if (
+      (ev.type === 'list.custom_field_created' || ev.type === 'list.custom_field_updated') &&
+      ev.subject_id &&
+      ev.after &&
+      typeof ev.after === 'object'
+    ) {
+      const field = ev.after as CustomField;
+      const l = data.lists[ev.subject_id];
+      if (l && field.id) {
+        const next = [...(l.custom_fields ?? []).filter((f) => f.id !== field.id), field].sort(
+          (a, b) => a.position - b.position,
+        );
+        l.custom_fields = next;
+      }
+    }
+    if (ev.type === 'list.custom_field_reordered' && ev.subject_id && Array.isArray(ev.after)) {
+      const l = data.lists[ev.subject_id];
+      if (l?.custom_fields) {
+        const byId = new Map(l.custom_fields.map((f) => [f.id, f]));
+        const ordered: CustomField[] = [];
+        for (const id of ev.after as string[]) {
+          const f = byId.get(id);
+          if (f) {
+            ordered.push({ ...f, position: ordered.length });
+            byId.delete(id);
+          }
+        }
+        for (const rest of byId.values()) ordered.push({ ...rest, position: ordered.length });
+        l.custom_fields = ordered;
       }
     }
     if (ev.type === 'list.custom_field_deleted' && ev.subject_id) {

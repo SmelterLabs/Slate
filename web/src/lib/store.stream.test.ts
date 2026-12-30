@@ -685,4 +685,41 @@ describe('watchdog, jitter, DB generation resets and snapshot cursor replay', ()
     expect(board.items.I1.title).toBe('Newer refetch E15');
     expect(board.plainItems.find((i) => i.id === 'I1')?.title).toBe('Newer refetch E15');
   });
+
+  it('keeps list custom fields and item custom field values synced over SSE', async () => {
+    const cf1 = {
+      id: 'cf1',
+      list_id: 'L1',
+      name: 'Client',
+      field_type: 'text' as const,
+      options: null,
+      position: 0,
+      created_at: '2026-10-20T00:00:00Z',
+      updated_at: '2026-10-20T00:00:00Z',
+    };
+    const cf2 = {
+      id: 'cf2',
+      list_id: 'L1',
+      name: 'Budget',
+      field_type: 'number' as const,
+      options: null,
+      position: 1,
+      created_at: '2026-10-20T00:00:00Z',
+      updated_at: '2026-10-20T00:00:00Z',
+    };
+    await emit(
+      ev({ type: 'list.custom_field_created', item_id: null, subject_id: 'L1', after: cf1 }),
+      ev({ type: 'list.custom_field_created', item_id: null, subject_id: 'L1', after: cf2 }),
+      ev({ type: 'item.custom_field_updated', item_id: 'I1', field: 'cf1', before: null, after: 'Harbor' }),
+      ev({ type: 'item.custom_field_updated', item_id: 'I1', field: 'cf2', before: null, after: 450 }),
+    );
+    expect(board.lists.L1.custom_fields?.map((f) => f.id)).toEqual(['cf1', 'cf2']);
+    expect(board.items.I1.custom_fields).toEqual({ cf1: 'Harbor', cf2: 450 });
+    expect(board.plainItems.find((i) => i.id === 'I1')?.custom_fields).toEqual({ cf1: 'Harbor', cf2: 450 });
+
+    await emit(ev({ type: 'list.custom_field_deleted', item_id: null, subject_id: 'L1', before: cf1, after: null }));
+    expect(board.lists.L1.custom_fields?.map((f) => f.id)).toEqual(['cf2']);
+    expect(board.items.I1.custom_fields).toEqual({ cf2: 450 });
+    expect(board.plainItems.find((i) => i.id === 'I1')?.custom_fields).toEqual({ cf2: 450 });
+  });
 });

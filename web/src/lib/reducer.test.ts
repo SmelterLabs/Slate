@@ -471,4 +471,66 @@ describe('applyEvent', () => {
     expect(d.items.I1.parked_note).toBeNull();
     expect(fx.refetch).toEqual(['I1']);
   });
+
+  it('applies list custom field create, update, reorder and delete events live', () => {
+    const f1 = {
+      id: 'cf1',
+      list_id: 'L1',
+      name: 'Client',
+      field_type: 'text' as const,
+      options: null,
+      position: 0,
+      created_at: '2026-10-20T00:00:00Z',
+      updated_at: '2026-10-20T00:00:00Z',
+    };
+    const f2 = {
+      id: 'cf2',
+      list_id: 'L1',
+      name: 'Stage',
+      field_type: 'dropdown' as const,
+      options: ['Draft', 'Active'],
+      position: 1,
+      created_at: '2026-10-20T00:00:00Z',
+      updated_at: '2026-10-20T00:00:00Z',
+    };
+    const d: BoardData = {
+      items: { I1: item({ id: 'I1', list_id: 'L1', custom_fields: { cf1: 'Harbor' } }) },
+      lists: { L1: { ...LIST, custom_fields: [] } },
+    };
+
+    const fx1 = applyEvent(d, ev({ type: 'list.custom_field_created', item_id: null, subject_id: 'L1', after: f1 }));
+    expect(fx1.structure).toBe(true);
+    expect(d.lists.L1.custom_fields).toEqual([f1]);
+
+    applyEvent(d, ev({ type: 'list.custom_field_created', item_id: null, subject_id: 'L1', after: f2 }));
+    expect(d.lists.L1.custom_fields?.map((f) => f.id)).toEqual(['cf1', 'cf2']);
+
+    applyEvent(d, ev({
+      type: 'list.custom_field_updated',
+      item_id: null,
+      subject_id: 'L1',
+      before: f1,
+      after: { ...f1, name: 'Account' },
+    }));
+    expect(d.lists.L1.custom_fields?.[0].name).toBe('Account');
+
+    applyEvent(d, ev({
+      type: 'list.custom_field_reordered',
+      item_id: null,
+      subject_id: 'L1',
+      before: ['cf1', 'cf2'],
+      after: ['cf2', 'cf1'],
+    }));
+    expect(d.lists.L1.custom_fields?.map((f) => f.id)).toEqual(['cf2', 'cf1']);
+
+    applyEvent(d, ev({ type: 'item.custom_field_updated', item_id: 'I1', field: 'cf2', before: null, after: 'Active' }));
+    expect(d.items.I1.custom_fields).toEqual({ cf1: 'Harbor', cf2: 'Active' });
+
+    applyEvent(d, ev({ type: 'item.custom_field_updated', item_id: 'I1', field: 'cf2', before: 'Active', after: null }));
+    expect(d.items.I1.custom_fields).toEqual({ cf1: 'Harbor' });
+
+    applyEvent(d, ev({ type: 'list.custom_field_deleted', item_id: null, subject_id: 'L1', before: f1, after: null }));
+    expect(d.lists.L1.custom_fields?.map((f) => f.id)).toEqual(['cf2']);
+    expect(d.items.I1.custom_fields).toEqual({});
+  });
 });

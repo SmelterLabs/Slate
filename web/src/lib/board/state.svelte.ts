@@ -506,7 +506,8 @@ export class BoardState {
       this.appliedEvents.splice(0, this.appliedEvents.length - MAX_APPLIED_EVENTS);
     }
     if (ev.item_id) {
-      if (ev.field) this.fieldWriteSeq.get(ev.item_id)?.delete(ev.field);
+      if (ev.type === 'item.custom_field_updated') this.fieldWriteSeq.get(ev.item_id)?.delete('custom_fields');
+      else if (ev.field) this.fieldWriteSeq.get(ev.item_id)?.delete(ev.field);
       else this.fieldWriteSeq.delete(ev.item_id);
     }
   }

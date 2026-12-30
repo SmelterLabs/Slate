@@ -1610,6 +1610,67 @@ a.nav-heading.active {
   border: 1px solid var(--prio-high);
   border-radius: 6px;
 }
+.cf-type-badge {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  background: var(--chip);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+.cf-opts-btn {
+  font-size: var(--fs-xs);
+  color: var(--text);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+.cf-opts-btn:hover,
+.cf-opts-btn[aria-expanded='true'] {
+  background: var(--card-hover);
+}
+.cf-row-note {
+  flex-basis: 100%;
+  margin: 0;
+  padding-left: 22px;
+}
+.cf-subpanel {
+  flex-basis: 100%;
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--chip) 35%, var(--panel));
+}
+.cf-confirm {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  background: color-mix(in srgb, var(--danger) 8%, var(--panel));
+}
+.cf-confirm button.danger {
+  background: var(--danger-fill);
+  color: var(--on-accent-fill);
+  border-color: var(--danger);
+}
+.cf-option-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.cf-option-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cf-option-row input {
+  flex: 1;
+  min-width: 100px;
+}
 
 /* task window editors (date, assignee, tag, recurrence pickers) */
 .datepick-value {

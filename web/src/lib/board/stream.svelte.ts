@@ -758,6 +758,10 @@ export class BoardStream extends BoardLoad {
       // Subtask counts live on the parent.
       const snap = (ev.after ?? ev.before) as { parent_id?: string } | null;
       this.sync(parentBefore ?? this.items[ev.item_id]?.parent_id ?? snap?.parent_id);
+    } else if (ev.type === 'list.custom_field_deleted' && ev.subject_id) {
+      for (const it of Object.values(this.items)) {
+        if (it.list_id === ev.subject_id) this.sync(it.id);
+      }
     }
     for (const id of fx.refetch) this.#refetchQueue.add(id);
     if (fx.refetch.length) {

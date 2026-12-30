@@ -52,6 +52,19 @@ export interface CustomField {
   updated_at: string;
 }
 
+export interface CustomFieldCreate {
+  name: string;
+  field_type: CustomFieldType;
+  options?: string[] | null;
+  position?: number;
+}
+
+export interface CustomFieldUpdate {
+  name?: string;
+  options?: string[] | null;
+  position?: number;
+}
+
 export interface List {
   id: string;
   section_id: string;
