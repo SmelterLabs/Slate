@@ -57,7 +57,7 @@ Use the left menu to organize work:
 
 - **New section** opens the name and audience fields. Press **Add section** to save.
 - Hover a section's name for **+** (add a list) and **⋯** (add list, rename, move up or down, archive). A new list starts with three columns, **To do · In progress · Done**, and opens straight away.
-- Hover a list for its **⋯**, or right-click it: rename, **List settings…**, move up or down, **Move to** another section, archive.
+- Hover a list for its **⋯**, or right-click it: rename, **List settings…**, **Move to** (expand to pick another section you can edit), export, archive.
 - **Drag a section heading** above or below another to reorder sections, or use **⋯ → Move up / Move down**. Guests cannot reorder sections.
 - **Drag a list** onto another list to put it just above, or onto a section's name to put it at the end of that section.
 - **Archive** asks first, then hides the section or list and its items. Nothing is deleted: open **More → Archive → Lists and sections** and choose **Restore**. Its tasks also leave **My Work**, **Needs you**, the counts and the task pickers at once, and return when you restore it.

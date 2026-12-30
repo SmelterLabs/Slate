@@ -8,22 +8,6 @@ export interface Positioned {
   position: number;
 }
 
-/**
- * Move `id` one step up (-1) or down (+1) among `rows` (any order). Returns the PATCHes that
- * make positions 0..n-1 in the new order, skipping rows already in place; [] at an edge.
- */
-export function reorder(rows: Positioned[], id: string, dir: -1 | 1): Positioned[] {
-  const order = [...rows].sort((a, b) => a.position - b.position);
-  const at = order.findIndex((r) => r.id === id);
-  const to = at + dir;
-  if (at < 0 || to < 0 || to >= order.length) return [];
-  [order[at], order[to]] = [order[to], order[at]];
-  return order
-    .map((r, i) => ({ id: r.id, position: i, was: r.position }))
-    .filter((r) => r.position !== r.was)
-    .map(({ id, position }) => ({ id, position }));
-}
-
 /** Move a section around another section, never move any list between sections. */
 export function placeSection(rows: Positioned[], id: string, target: string, after: boolean): Positioned[] {
   if (id === target || !rows.some(r => r.id === id) || !rows.some(r => r.id === target)) return [];

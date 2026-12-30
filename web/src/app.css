@@ -1537,6 +1537,45 @@ a.nav-heading.active {
 .menu-pop button.danger {
   color: var(--danger-ink);
 }
+.menu-pop .menu-group {
+  display: grid;
+}
+.menu-pop button.menu-parent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+.menu-pop button.menu-parent[aria-expanded='true'] {
+  background: var(--card-hover);
+}
+.menu-pop .menu-caret {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  margin-left: auto;
+  transition: rotate var(--dur-1, 120ms) var(--ease, ease);
+}
+.menu-pop .menu-caret.open {
+  rotate: 90deg;
+  color: var(--text);
+}
+.menu-pop .menu-sub {
+  display: grid;
+  margin: 2px 0 4px 10px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+.menu-pop button.menu-sub-item {
+  padding: 5px 10px;
+  font-size: 0.87rem;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+}
 
 /* list settings */
 .settings {
@@ -2604,6 +2643,9 @@ html {
   .menu-pop.floating button {
     min-height: 44px;
     font-size: 1rem;
+  }
+  .menu-pop.floating button.menu-sub-item {
+    max-width: none;
   }
 
   /* Task fields: the value column may shrink, so pickers and editors wrap instead of overflowing. */

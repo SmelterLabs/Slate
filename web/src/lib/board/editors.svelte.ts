@@ -3,7 +3,7 @@
 
 import { api, del, get, patch, post, put } from '../api';
 import { moveBefore } from '../favorites';
-import { place, reorder, type StatusDraft, placeSection } from '../structure';
+import { place, type StatusDraft, placeSection } from '../structure';
 import type {
   CustomField,
   CustomFieldCreate,
@@ -87,15 +87,6 @@ export class BoardEditors extends BoardRun {
     const l = await this.attempt(() => patch<List>(`/lists/${id}`, { kind }));
     if (l) this.lists[id] = l;
     return l;
-  }
-
-  async moveList(id: string, dir: -1 | 1) {
-    const list = this.lists[id];
-    if (!list) return;
-    for (const r of reorder(this.listsOf(list.section_id), id, dir)) {
-      if (!(await this.attempt(() => patch(`/lists/${r.id}`, { position: r.position })))) break;
-    }
-    await this.reloadStructure();
   }
 
   /** Drag or "Move to": put a list in `sectionId` before `beforeId` (or last). */

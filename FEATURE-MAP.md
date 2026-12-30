@@ -66,7 +66,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 [Views](docs/views.md#structure-and-editors-on-the-board) · [Favourites](docs/views.md#favorites-bar) · [Combined boards](web/src/components/AlsoShow.svelte)
 
 - Create, rename, reorder or archive sections and lists; restore them from Archive.
-- Drag a list onto another list (before it) or a section heading (last) to move it; or ⋯ → Move to.
+- Drag a list onto another list (before it) or a section heading (last) to reorder or move it; or ⋯ → Move to and pick a destination section.
 - List settings: statuses (add, rename, recolour, reorder, kind, default) with a fallback when a removed status still holds cards, plus list-scoped custom fields (Short text, Dropdown with option editing, Number, Checkbox; rename, reorder, delete with confirmation).
 - Use Show cards from to bring in other sections, hide local cards or include everyone.
 - Sidebar counts: open per list, Everything's overdue-plus-due-today, a Needs-you mark per list; reference lists and Later cards never count.
