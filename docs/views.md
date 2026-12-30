@@ -46,8 +46,10 @@ Details in `docs/board.md`.
   rename/add inputs, inline archive confirm, an Archived panel with Restore. Section and list writes
   are `POST /sections` or `POST /lists` and `PATCH` (name, position, `archived`, and for lists `section_id`);
   reorder renumbers positions 0..n-1 with one PATCH per moved row (`lib/structure.ts
-  reorder()`/`place()`). Lists drag in the nav (drop on a list = before it, on a section heading =
-  last) and have "Move to <section>" in their ⋯ menu; right-click opens a row's ⋯ menu. New lists
+  place()`/`placeSection()`). Lists reorder by dragging in the nav (drop on a list = before it, on
+  a section heading = last) and have an expandable **Move to** submenu in their ⋯ menu showing
+  other sections the caller can edit (omitted when the caller cannot move the list out or has no
+  editable destination); right-click opens a row's ⋯ menu. New lists
   get the API default statuses, To do (open) / In progress (active) / Done (done).
   Section create and PATCH accept `color` as a hex colour or a plain colour name (up to 16
   characters). On PATCH, omit it to keep the current colour, or send null or an empty string for
@@ -57,7 +59,10 @@ Details in `docs/board.md`.
   Nav, outside the `.nav` element because the phone nav is CSS-transformed and would trap a fixed
   panel): one `PUT /lists/{id}/statuses` with `fallback` when removed statuses still hold items
   (counted client-side by `strandedCount()`), then `PATCH default_status` if it moved. The same
-  panel patches `note_md`, `default_assignee_id`, `default_tags` and `reference` on the list.
+  panel patches `note_md`, `default_assignee_id`, `default_tags` and `reference` on the list, and
+  manages list-scoped **Custom fields** (`POST`/`PATCH`/`DELETE /lists/{id}/custom-fields`,
+  `PUT /lists/{id}/custom-fields/order`: Short text, Dropdown with option add/edit/reorder/remove,
+  Number, and Checkbox, with inline delete confirmation).
 - **Field editors** (in the task window, `docs/task-window.md`): `DatePicker` (quick picks and
   optional time; `lib/when.ts`), `TagEditor` (autocomplete from `GET /tags`), `AssigneePicker`, move
   to list (`POST /items/bulk {list_id}`), one-click complete (`board.toggleComplete`), unarchive,
@@ -196,18 +201,32 @@ Details across the layouts; all board-side, nothing on the server.
   `board.css`, after the shorthand `border`, which would otherwise reset the app.css stripe
   colours) and red when `cardDue` says overdue (`.card.cu.overdue`). The copy-ID square is
   `opacity: 0` until hover, focus-within or focus.
-- **List**: the Due column is 150px (110 clips "Tomorrow 11:00 AM"). Grouped by status the Status
-  column goes (`ListLayout` `noStatus` → `ItemRow` prop and `.row.no-status` grids, incl. `.wide`).
-  Clicking **Title**, **Due** or **Priority** puts that key first in the view's sort (a second
-  click flips it), which is a view draft like any toolbar change. A group header folds its rows
-  (kept only until the page is left) and is the drop target for its group; rows between take a
-  manual-order drop. A row swipes (phone): right completes or reopens, left snoozes to tomorrow
-  (open rows only).
-- **Table**: first-class spreadsheet layout with click-to-open rows (and Shift-click / selection
-  parity), inline renaming via the pencil, inline cell editing (status, dates, priority, assignees,
-  tags) mounted on hover, focus or pointerdown, sortable column headers with `aria-sort`,
-  collapsible groups including **Later** (folded by default) with drag-to-group-header support,
-  Arrow/Enter keyboard navigation, and full Light, Dark and Quiet glass theming.
+- **List**: dynamic columns resolved from `config.columns` (`resolveColumns()` in `lib/views.ts`)
+  driving aligned CSS grid tracks (`--list-cols`, `--list-min-w`) across `.row.head` and every
+  `ItemRow`. When grouped by `status`, the redundant **Status** column is hidden. Clicking sortable
+  headers (**Title**, **Due date**, **Start date**, **Priority**) puts that key first in the
+  view's sort (a second click flips it), which is a view draft like any toolbar change. A group
+  header folds its rows (kept only until the page is left) and is the drop target for its group;
+  rows between take a manual-order drop. A row swipes (phone): right completes or reopens, left
+  snoozes to tomorrow (open rows only).
+- **Table**: first-class spreadsheet layout with toggleable columns resolved from `config.columns`,
+  click-to-open rows (and Shift-click / selection parity), inline renaming via the pencil, inline
+  cell editing (status, dates, priority, assignees, tags, click-to-edit **Description**, read-only
+  **Latest comment** snippet that opens the card on click, and list-scoped custom field editors for
+  Short text, Dropdown, Number and Checkbox) mounted on hover, focus or pointerdown (checkboxes
+  mounted directly), sortable column headers with `aria-sort`, collapsible groups including
+  **Later** (folded by default) with drag-to-group-header support, Arrow/Enter keyboard navigation,
+  and full Light, Dark and Quiet glass theming.
+- **Toggleable Table/List columns & on-demand loading**: `ViewConfig.columns` stores enabled
+  built-in column keys (`list` on multi-list scopes, `status`, `assignees`, `due`, `start`,
+  `priority`, `tags`, `description`, `latest_comment`) and list-scoped custom field keys
+  (`cf:<field_id>`), validated by `service/views.validate_config`. `description` and
+  `latest_comment` default off; when enabled on a view, `TableView` and `ListLayout` call
+  `board.ensureColumnData()` to batch-load only missing `body_md` and `latest_comment` via
+  `GET /items?ids=...&fields=id,...` without changing the fast initial board load. Comment SSE
+  events (`item.commented`, `comment.edited`, `comment.deleted`) invalidate `latest_comment` so
+  enabled views stay live. Custom field columns resolve strictly against the active list's
+  `custom_fields` and never appear on other lists or multi-list views.
 
 ## ClickUp-style board
 
@@ -305,7 +324,8 @@ block after the shell in `app.css`; phone rows are 40 px tall and the bar hides 
 ## ClickUp parity: dependencies, tags, Table
 
 **Schema**: `item_links` (from blocks to, or relates; unique, not self).
-Custom fields and status templates are not part of Slate.
+Status templates are not part of Slate; lightweight list-scoped custom fields live in
+`service/custom_fields.py` (`docs/core.md`).
 
 Item output carries `blocked_by`, `blocking`, `related` and `blocked` (waits on
 an open item).

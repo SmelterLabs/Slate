@@ -36,7 +36,7 @@
   import { task } from '../../lib/task.svelte';
   import { taskWindow } from '../../lib/taskwindow.svelte';
   import { clampActivity, DOCK_LABELS, DOCKS, STACK_BELOW, windowWidth, type Dock } from '../../lib/taskwindow';
-  import type { Item, LinkKind, Priority } from '../../lib/types';
+  import type { CustomFieldValue, Item, LinkKind, Priority } from '../../lib/types';
   import AgentBadge from '../AgentBadge.svelte';
   import StalledBadge from '../StalledBadge.svelte';
   import StandingLine from '../StandingLine.svelte';
@@ -56,6 +56,7 @@
   import Attachments from './Attachments.svelte';
   import AutoText from './AutoText.svelte';
   import Checklists from './Checklists.svelte';
+  import CustomFields from './CustomFields.svelte';
   import Icon from '../Icon.svelte';
   import { dateInput, fullStamp, isOpen, openBlockers, whenDate } from '../../lib/format';
   import { scheduleTimezone, workspaceDate } from '../../lib/timezone';
@@ -75,6 +76,12 @@
   );
   const waitsOn = $derived(d ? openBlockers(board.items[d.id] ?? d, board.items) : []);
   const list = $derived(d ? board.lists[d.list_id] : undefined);
+  const customFields = $derived(
+    [...(list?.custom_fields ?? [])].sort((a, b) => a.position - b.position),
+  );
+  const customValues = $derived<Record<string, CustomFieldValue>>(
+    d ? ((d.id in board.items ? board.items[d.id].custom_fields : undefined) ?? d.custom_fields ?? {}) : {},
+  );
   const section = $derived(list ? board.sections.find((s) => s.id === list.section_id) : undefined);
   // "Move to…" in the header; subtasks live in their parent's list, so they have none.
   let moveOpen = $state(false);
@@ -716,6 +723,16 @@
             <span class="caret" class:open={refsOpen}><Icon name="chevronRight" size={13} /></span>
           </button>
         </div>
+
+        {#if customFields.length}
+          <CustomFields
+            itemId={d.id}
+            fields={customFields}
+            values={customValues}
+            readonly={board.levelOn(d.list_id) !== 'edit'}
+            onsave={(patch) => save({ custom_fields: patch })}
+          />
+        {/if}
 
         <section class="desc" aria-label="Description">
           <h2 class="sec-label">Description</h2>

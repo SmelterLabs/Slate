@@ -100,6 +100,11 @@ test('admin invitation UI, guest project, cookie reload, docs, discussion, logou
   await expect(guest.getByRole('menuitem', { name: 'Move up', exact: true })).toBeDisabled();
   await page.keyboard.press('Escape');
   await guest.keyboard.press('Escape');
+  // A guest in a single project has no other section to move lists to, so "Move to" is omitted.
+  await guest.locator('.nav-list', { hasText: 'Ideas' }).click({ button: 'right' });
+  await expect(guest.getByRole('menuitem', { name: 'Move to' })).toHaveCount(0);
+  await expect(guest.getByRole('menuitem', { name: 'Move up' })).toHaveCount(0);
+  await guest.keyboard.press('Escape');
   await guest.locator('.nav-doc').getByRole('link', { name: 'Customer plan' }).click(); // the sidebar's own page link
   await expect(guest).toHaveURL(/#\/docs\//);
   await expect(guest.getByText('Our shared plan', { exact: true })).toBeVisible();

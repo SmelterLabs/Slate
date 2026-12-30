@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Response, status
 from sqlalchemy.orm import Session
 
 from slate.api.auth import DbSession, ReadAuth, WriteAuth
 from slate.api.schemas import (
+    CustomFieldIn,
+    CustomFieldOrderIn,
+    CustomFieldOut,
+    CustomFieldPatch,
     ListIn,
     ListOut,
     ListPatch,
@@ -16,8 +20,8 @@ from slate.api.schemas import (
     StatusOut,
 )
 from slate.models import List
-from slate.service import guests, items, lists, permissions, tags
-from slate.service.errors import Invalid
+from slate.service import custom_fields, guests, items, lists, permissions, tags
+from slate.service.errors import Invalid, NotFound
 
 router = APIRouter(tags=["lists"])
 
@@ -47,15 +51,25 @@ def list_out(session: Session, lst: List) -> ListOut:
 
 
 def lists_out(session: Session, found: Sequence[List]) -> list[ListOut]:
-    statuses = lists.statuses_by_list(session, [lst.id for lst in found])
+    list_ids = [lst.id for lst in found]
+    statuses = lists.statuses_by_list(session, list_ids)
+    fields_by_list = custom_fields.fields_by_list(session, list_ids)
     hidden = guests.workspace_agent_ids(session) if guests.viewer_is_guest(session) else ()
     out = []
     for lst in found:
-        fields = {name: getattr(lst, name) for name in ListOut.model_fields if name != "statuses"}
+        fields = {
+            name: getattr(lst, name)
+            for name in ListOut.model_fields
+            if name not in ("statuses", "custom_fields")
+        }
         if fields["default_assignee_id"] in hidden:
             fields["default_assignee_id"] = None
         columns = [StatusOut.model_validate(s) for s in statuses[lst.id]]
-        out.append(ListOut(**fields, statuses=columns))
+        defs = [
+            CustomFieldOut.model_validate(custom_fields.field_view(f))
+            for f in fields_by_list[lst.id]
+        ]
+        out.append(ListOut(**fields, statuses=columns, custom_fields=defs))
     return out
 
 
@@ -132,3 +146,83 @@ def set_statuses(list_id: str, body: StatusesPut, auth: WriteAuth, session: DbSe
         fallback=body.fallback,
     )
     return list_out(session, lists.get_list(session, list_id))
+
+
+def _field_out(row: object) -> CustomFieldOut:
+    return CustomFieldOut.model_validate(custom_fields.field_view(row))  # type: ignore[arg-type]
+
+
+@router.get("/lists/{list_id}/custom-fields", response_model=list[CustomFieldOut])
+def list_custom_fields(list_id: str, _: ReadAuth, session: DbSession) -> list[CustomFieldOut]:
+    """The list's custom field definitions, in display order."""
+    return [_field_out(f) for f in custom_fields.list_fields(session, list_id)]
+
+
+@router.post(
+    "/lists/{list_id}/custom-fields",
+    status_code=status.HTTP_201_CREATED,
+    response_model=CustomFieldOut,
+)
+def create_custom_field(
+    list_id: str, body: CustomFieldIn, auth: WriteAuth, session: DbSession
+) -> CustomFieldOut:
+    """Add a list-scoped custom field (`text`, `dropdown`, `number`, or `checkbox`)."""
+    row = custom_fields.create_field(
+        session,
+        auth.actor,
+        list_id,
+        name=body.name,
+        field_type=body.field_type,
+        options=body.options,
+        position=body.position,
+    )
+    return _field_out(row)
+
+
+@router.put("/lists/{list_id}/custom-fields/order", response_model=list[CustomFieldOut])
+def reorder_custom_fields(
+    list_id: str, body: CustomFieldOrderIn, auth: WriteAuth, session: DbSession
+) -> list[CustomFieldOut]:
+    """Reorder every custom field of the list."""
+    rows = custom_fields.reorder_fields(session, auth.actor, list_id, body.field_ids)
+    return [_field_out(f) for f in rows]
+
+
+@router.patch("/lists/{list_id}/custom-fields/{field_id}", response_model=CustomFieldOut)
+def update_custom_field(
+    list_id: str,
+    field_id: str,
+    body: CustomFieldPatch,
+    auth: WriteAuth,
+    session: DbSession,
+) -> CustomFieldOut:
+    """Rename, reposition, or replace dropdown choices for a list custom field."""
+    existing = custom_fields.get_field(session, field_id)
+    if existing.list_id != list_id:
+        raise NotFound(f"custom field {field_id} not found")
+    sent = body.model_dump(exclude_unset=True)
+    if "name" in sent and sent["name"] is None:
+        raise Invalid("field name is required")
+    if "position" in sent and sent["position"] is None:
+        raise Invalid("position cannot be null")
+    kwargs: dict = {}
+    if "name" in sent:
+        kwargs["name"] = sent["name"]
+    if "options" in sent:
+        kwargs["options"] = sent["options"]
+    if "position" in sent:
+        kwargs["position"] = sent["position"]
+    row = custom_fields.update_field(session, auth.actor, field_id, **kwargs)
+    return _field_out(row)
+
+
+@router.delete("/lists/{list_id}/custom-fields/{field_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_custom_field(
+    list_id: str, field_id: str, auth: WriteAuth, session: DbSession
+) -> Response:
+    """Delete a list custom field and its stored item values."""
+    existing = custom_fields.get_field(session, field_id)
+    if existing.list_id != list_id:
+        raise NotFound(f"custom field {field_id} not found")
+    custom_fields.delete_field(session, auth.actor, field_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

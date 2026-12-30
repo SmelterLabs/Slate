@@ -936,3 +936,112 @@ it('a refused title goes back to the one the task still has', async () => {
     target.remove();
   }
 });
+
+describe('custom fields in TaskModal', () => {
+  it('renders no custom fields section when the list defines none', async () => {
+    const detail = makeDetail({ waiting_on_account_id: null, agent: null });
+    board.lists = { L1: { ...LIST, custom_fields: [] } };
+    board.items = { I1: detail };
+    board.detail = detail;
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(TaskModal, { target });
+    try {
+      flushSync();
+      expect(target.querySelector('[data-custom-fields]')).toBeNull();
+    } finally {
+      await unmount(app);
+      target.remove();
+    }
+  });
+
+  it('renders all four custom field types, saves via board.update, and stays live over SSE', async () => {
+    const fields = [
+      { id: 'cf_text', list_id: 'L1', name: 'Client', field_type: 'text' as const, options: null, position: 0, created_at: '2026-10-20T00:00:00Z', updated_at: '2026-10-20T00:00:00Z' },
+      { id: 'cf_drop', list_id: 'L1', name: 'Stage', field_type: 'dropdown' as const, options: ['Draft', 'Active'], position: 1, created_at: '2026-10-20T00:00:00Z', updated_at: '2026-10-20T00:00:00Z' },
+      { id: 'cf_num', list_id: 'L1', name: 'Budget', field_type: 'number' as const, options: null, position: 2, created_at: '2026-10-20T00:00:00Z', updated_at: '2026-10-20T00:00:00Z' },
+      { id: 'cf_chk', list_id: 'L1', name: 'Approved', field_type: 'checkbox' as const, options: null, position: 3, created_at: '2026-10-20T00:00:00Z', updated_at: '2026-10-20T00:00:00Z' },
+    ];
+    board.lists = { L1: { ...LIST, custom_fields: fields } };
+    const detail = makeDetail({
+      waiting_on_account_id: null,
+      agent: null,
+      custom_fields: { cf_text: 'Harbor', cf_drop: 'Draft', cf_num: 1200, cf_chk: false },
+    });
+    board.items = { I1: { ...detail } };
+    board.detail = detail;
+
+    const update = vi.spyOn(board, 'update').mockImplementation(async (_id, changes) => {
+      const cf = (changes as { custom_fields?: Record<string, string | number | boolean | null> }).custom_fields;
+      if (cf) {
+        const next = { ...(board.items.I1.custom_fields ?? {}) };
+        for (const [k, v] of Object.entries(cf)) {
+          if (v === null) delete next[k];
+          else next[k] = v;
+        }
+        board.items.I1 = { ...board.items.I1, custom_fields: next };
+        board.detail = { ...board.detail!, custom_fields: next };
+      }
+      return true;
+    });
+
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(TaskModal, { target });
+    try {
+      flushSync();
+      expect(target.querySelector('[data-custom-fields]')).not.toBeNull();
+
+      const textInput = target.querySelector<HTMLInputElement>('[aria-label="Client"]')!;
+      const dropSelect = target.querySelector<HTMLSelectElement>('[aria-label="Stage"]')!;
+      const numInput = target.querySelector<HTMLInputElement>('[aria-label="Budget"]')!;
+      const chkInput = target.querySelector<HTMLInputElement>('[aria-label="Approved"]')!;
+
+      expect(textInput.value).toBe('Harbor');
+      expect(dropSelect.value).toBe('Draft');
+      expect(numInput.value).toBe('1200');
+      expect(chkInput.checked).toBe(false);
+
+      // Edit Short text
+      textInput.focus();
+      textInput.value = 'Northstar';
+      textInput.dispatchEvent(new Event('input', { bubbles: true }));
+      textInput.blur();
+      await vi.waitFor(() => expect(update).toHaveBeenCalledWith('I1', { custom_fields: { cf_text: 'Northstar' } }));
+
+      // Change Dropdown
+      dropSelect.value = 'Active';
+      dropSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      await vi.waitFor(() => expect(update).toHaveBeenCalledWith('I1', { custom_fields: { cf_drop: 'Active' } }));
+
+      // Edit Number, then clear to null
+      numInput.focus();
+      numInput.value = '2500.5';
+      numInput.dispatchEvent(new Event('input', { bubbles: true }));
+      numInput.blur();
+      await vi.waitFor(() => expect(update).toHaveBeenCalledWith('I1', { custom_fields: { cf_num: 2500.5 } }));
+
+      numInput.focus();
+      numInput.value = '';
+      numInput.dispatchEvent(new Event('input', { bubbles: true }));
+      numInput.blur();
+      await vi.waitFor(() => expect(update).toHaveBeenCalledWith('I1', { custom_fields: { cf_num: null } }));
+
+      // Toggle Checkbox
+      chkInput.click();
+      await vi.waitFor(() => expect(update).toHaveBeenCalledWith('I1', { custom_fields: { cf_chk: true } }));
+
+      // Live SSE update on board.items updates the modal immediately
+      board.items.I1 = {
+        ...board.items.I1,
+        custom_fields: { ...(board.items.I1.custom_fields ?? {}), cf_text: 'Beacon' },
+      };
+      flushSync();
+      expect(textInput.value).toBe('Beacon');
+    } finally {
+      update.mockRestore();
+      await unmount(app);
+      target.remove();
+    }
+  });
+});

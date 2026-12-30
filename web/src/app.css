@@ -1038,8 +1038,8 @@ a.nav-heading.active {
 }
 .row {
   display: grid;
-  /* title, status, due (wide enough for "Tomorrow 11:00 AM"), priority, who, tags */
-  grid-template-columns: minmax(220px, 3fr) 110px 150px 70px 70px minmax(80px, 1fr);
+  /* Dynamic columns from ListLayout (`--list-cols`), with the classic fallback for standalone rows. */
+  grid-template-columns: var(--list-cols, minmax(220px, 3fr) 110px 150px 70px 70px minmax(80px, 1fr));
   gap: 8px;
   align-items: center;
   padding: 6px 10px;
@@ -1049,13 +1049,13 @@ a.nav-heading.active {
   box-shadow: var(--need-ring);
 }
 .row.wide {
-  grid-template-columns: minmax(220px, 3fr) 120px 110px 150px 70px 70px minmax(80px, 1fr);
+  grid-template-columns: var(--list-cols, minmax(220px, 3fr) 120px 110px 150px 70px 70px minmax(80px, 1fr));
 }
 .row.no-status {
-  grid-template-columns: minmax(220px, 3fr) 150px 70px 70px minmax(80px, 1fr);
+  grid-template-columns: var(--list-cols, minmax(220px, 3fr) 150px 70px 70px minmax(80px, 1fr));
 }
 .row.wide.no-status {
-  grid-template-columns: minmax(220px, 3fr) 120px 150px 70px 70px minmax(80px, 1fr);
+  grid-template-columns: var(--list-cols, minmax(220px, 3fr) 120px 150px 70px 70px minmax(80px, 1fr));
 }
 .row.compact {
   padding: 2px 10px;
@@ -1105,6 +1105,32 @@ a.nav-heading.active {
 }
 .c-who .avatars {
   margin-left: 0;
+}
+.c-description,
+.c-latest_comment,
+.c-custom {
+  font-size: var(--fs-sub);
+}
+.c-desc-text,
+.c-comment-snippet,
+.c-cf-val {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.c-comment-author {
+  font-weight: 500;
+  color: var(--text);
+}
+.table {
+  --list-cols: minmax(220px, 3fr) 110px 150px 70px 70px minmax(80px, 1fr);
+  --list-min-w: 0px;
+  overflow-x: auto;
+}
+.table > .row.head,
+.table > .list-group {
+  min-width: var(--list-min-w);
 }
 .list-group {
   display: flex;
@@ -1576,6 +1602,45 @@ a.nav-heading.active {
 .menu-pop button.danger {
   color: var(--danger-ink);
 }
+.menu-pop .menu-group {
+  display: grid;
+}
+.menu-pop button.menu-parent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+}
+.menu-pop button.menu-parent[aria-expanded='true'] {
+  background: var(--card-hover);
+}
+.menu-pop .menu-caret {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  margin-left: auto;
+  transition: rotate var(--dur-1, 120ms) var(--ease, ease);
+}
+.menu-pop .menu-caret.open {
+  rotate: 90deg;
+  color: var(--text);
+}
+.menu-pop .menu-sub {
+  display: grid;
+  margin: 2px 0 4px 10px;
+  padding-left: 8px;
+  border-left: 1px solid var(--line);
+}
+.menu-pop button.menu-sub-item {
+  padding: 5px 10px;
+  font-size: 0.87rem;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 240px;
+}
 
 /* list settings */
 .settings {
@@ -1674,6 +1739,67 @@ a.nav-heading.active {
   padding: 8px;
   border: 1px solid var(--prio-high);
   border-radius: 6px;
+}
+.cf-type-badge {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  background: var(--chip);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+.cf-opts-btn {
+  font-size: var(--fs-xs);
+  color: var(--text);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+.cf-opts-btn:hover,
+.cf-opts-btn[aria-expanded='true'] {
+  background: var(--card-hover);
+}
+.cf-row-note {
+  flex-basis: 100%;
+  margin: 0;
+  padding-left: 22px;
+}
+.cf-subpanel {
+  flex-basis: 100%;
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--chip) 35%, var(--panel));
+}
+.cf-confirm {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+  background: color-mix(in srgb, var(--danger) 8%, var(--panel));
+}
+.cf-confirm button.danger {
+  background: var(--danger-fill);
+  color: var(--on-accent-fill);
+  border-color: var(--danger);
+}
+.cf-option-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.cf-option-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.cf-option-row input {
+  flex: 1;
+  min-width: 100px;
 }
 
 /* task window editors (date, assignee, tag, recurrence pickers) */
@@ -2105,6 +2231,69 @@ a.nav-heading.active {
 .grid-table td.t-tags {
   min-width: 190px;
 }
+.grid-table td.t-description,
+.grid-table td.t-latest_comment {
+  min-width: 180px;
+  max-width: 280px;
+}
+.grid-table td.t-custom {
+  min-width: 110px;
+  max-width: 220px;
+}
+.grid-table .t-desc-btn,
+.grid-table .t-comment-btn {
+  display: block;
+  width: 100%;
+  max-width: 260px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sub);
+  color: var(--text);
+}
+.grid-table .t-desc-btn:hover,
+.grid-table .t-comment-btn:hover {
+  color: var(--accent-ink);
+}
+.grid-table .t-desc-text {
+  display: block;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sub);
+}
+.grid-table .t-desc-edit,
+.grid-table .t-cf-input {
+  width: 100%;
+  min-width: 90px;
+  min-height: 26px;
+  padding: 2px 6px;
+  font-size: var(--fs-sub);
+  box-sizing: border-box;
+}
+.grid-table .t-comment-author {
+  font-weight: 500;
+  color: var(--text);
+}
+.grid-table .t-comment-body {
+  color: var(--muted);
+}
+.grid-table .t-cf-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.grid-table .t-cf-val {
+  display: block;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sub);
+}
 .grid-table td + td,
 .grid-table th + th {
   border-left: 1px solid var(--line);
@@ -2519,6 +2708,9 @@ html {
   .menu-pop.floating button {
     min-height: 44px;
     font-size: 1rem;
+  }
+  .menu-pop.floating button.menu-sub-item {
+    max-width: none;
   }
 
   /* Task fields: the value column may shrink, so pickers and editors wrap instead of overflowing. */

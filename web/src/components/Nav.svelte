@@ -14,7 +14,7 @@
   import type { List, Section } from '../lib/types';
   import { atLeast, canCreateSections, sectionLevel } from '../lib/permissions';
   import ListSettings from './ListSettings.svelte';
-  import Menu from './Menu.svelte';
+  import Menu, { type MenuEntry } from './Menu.svelte';
   import SectionColour from './SectionColour.svelte';
   import { safeColor } from '../lib/mdcore';
   import { trapFocus } from '../lib/focustrap';
@@ -215,25 +215,24 @@
     ];
   }
 
-  function listMenu(list: List, index: number, count: number) {
+  function listMenu(list: List): MenuEntry[] {
+    const canEditList = atLeast(board.levelOn(list.id), 'edit');
+    const moveTargets =
+      canEditList && canEditSection(list.section_id)
+        ? board.sections
+            .filter((sec) => sec.id !== list.section_id && canEditSection(sec.id))
+            .map((sec) => ({
+              label: sec.name,
+              onselect: () => void board.placeList(list.id, sec.id, null),
+            }))
+        : [];
     return [
       ...shareEntry('list', list.id),
       { label: 'Rename', onselect: () => start(`list:${list.id}`, list.name) },
       { label: 'List settings…', onselect: () => board.openListSettings(list.id) },
-      { label: 'New doc in this list', disabled: !atLeast(board.levelOn(list.id), 'edit'), onselect: () => newDoc(`l:${list.id}`) },
+      { label: 'New doc in this list', disabled: !canEditList, onselect: () => newDoc(`l:${list.id}`) },
       favEntry('list', list.id),
-      { label: 'Move up', disabled: index === 0, onselect: () => void board.moveList(list.id, -1) },
-      {
-        label: 'Move down',
-        disabled: index === count - 1,
-        onselect: () => void board.moveList(list.id, 1),
-      },
-      ...board.sections
-        .filter((sec) => sec.id !== list.section_id)
-        .map((sec) => ({
-          label: `Move to ${sec.name}`,
-          onselect: () => void board.placeList(list.id, sec.id, null),
-        })),
+      ...(moveTargets.length ? [{ label: 'Move to', children: moveTargets }] : []),
       { label: 'Export as JSON', onselect: () => save('json', { list_id: list.id }) },
       { label: 'Export as CSV', onselect: () => save('csv', { list_id: list.id }) },
       { label: 'Archive…', danger: true, onselect: () => (confirming = `list:${list.id}`) },
@@ -512,7 +511,7 @@
           >
         {/if}
       {/if}
-      {#each lists as list, li (list.id)}
+      {#each lists as list (list.id)}
         {#if editing === `list:${list.id}`}
           <input
             class="nav-input"
@@ -564,7 +563,7 @@
               {@render star('list', list.id, list.name)}
               <Menu
                 label="{list.name} options"
-                entries={listMenu(list, li, lists.length)}
+                entries={listMenu(list)}
                 bind:open={
                   () => menuFor === `list:${list.id}`,
                   (v) => (menuFor = v ? `list:${list.id}` : null)

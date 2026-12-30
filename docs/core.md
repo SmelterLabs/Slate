@@ -316,7 +316,7 @@ at the next local midnight. Explicitly timed work uses its actual instant. See [
 | `ids` | comma-separated item ids, at most 1000: only these items |
 | `open_comment_for` | handle or id: only items with an open Ask addressed to that account |
 | `order` | `position` (default), or newest first by `completed`, `archived`, `trashed`, `updated`, `created` |
-| `fields` | comma-separated item fields to return (`id` always); default all. `has_body` (whether the description has any text) is returned only when named here, and only by this read |
+| `fields` | comma-separated item fields to return (`id` always); default all. `has_body` (whether the description has any text) and `latest_comment` (newest visible comment snippet) are returned only when named here, and only by this read |
 | `limit`, `offset` | a page of the ordered result; `limit` 1 to 1000 when supplied; omitted means no page cap |
 
 Unknown handles, tags or status names match nothing (empty list), not an error. Order: `position`,
@@ -366,6 +366,15 @@ removed. If items sit on a removed status, `fallback` (name or id in the new set
 422 and nothing changes. Renaming two statuses into each other's names in one call hits the
 `(list_id, name)` unique constraint; do it in two calls. A new list gets `lists.DEFAULT_STATUSES`
 (To do, In progress, Done) unless it is created with its own.
+
+**List-scoped custom fields (`service/custom_fields.py`):** each task list may define lightweight
+custom fields (`list_custom_fields`: `text`, `dropdown`, `number`, `checkbox`, ordered by
+`position`, unique by `(list_id, name)`). Stored values (`item_custom_field_values`, unique per
+`(item_id, field_id)`) are strictly validated against the field's type and options; `null` clears a
+value by deleting the row. Removing a dropdown option clears values that selected it, deleting a
+field cascades its values, and moving an item to another list cleans up any stored values whose
+fields do not belong to the destination list (`cleanup_item_values`). List payloads embed
+`custom_fields` definitions and item payloads embed `custom_fields` keyed by `field_id`.
 
 **How to add an endpoint:** (1) write the service function in `service/<area>.py` (`(session, actor,
 ...)`, validate first, write only through `cx.*` inside `apply_change()`, `@one_change` when it looks

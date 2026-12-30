@@ -28,7 +28,10 @@ export const REFETCH_CHUNK = 200; // ids in one `GET /items?ids=`
 
 /** What the first load asks of each task: all but its description, most of what a task weighs.
  * A field of `Item` left out here does not compile (docs/board.md "Open tasks first"). */
-const FIRST_FIELDS: Record<Exclude<keyof Item, 'body_md' | 'has_body' | 'source'>, true> = {
+const FIRST_FIELDS: Record<
+  Exclude<keyof Item, 'body_md' | 'has_body' | 'latest_comment' | 'source'>,
+  true
+> = {
   id: true,
   list_id: true,
   parent_id: true,
@@ -53,6 +56,7 @@ const FIRST_FIELDS: Record<Exclude<keyof Item, 'body_md' | 'has_body' | 'source'
   archived_at: true,
   assignees: true,
   tags: true,
+  custom_fields: true,
   subtask_count: true,
   comment_count: true,
   open_asks: true,
@@ -222,11 +226,117 @@ export class BoardLoad extends BoardViews {
 
   #restGen = 0;
   #restTimer: ReturnType<typeof setTimeout> | undefined;
+  #colFetchInFlight = new Set<string>();
 
   /** An answer still on its way is dropped; `partial` stays, so whoever cancels asks again. */
   protected cancelRest() {
     this.#restGen++;
     clearTimeout(this.#restTimer);
+    this.#colFetchInFlight.clear();
+  }
+
+  /** On-demand column fetch for opt-in Table/List columns (`body_md`, `latest_comment`) without
+   * slowing down the default initial board load. Skips items that already hold the data or have
+   * no description / no comments to load. */
+  async ensureColumnData(
+    ids: string[],
+    opts: { description?: boolean; latestComment?: boolean },
+  ): Promise<void> {
+    if (!this.token || !ids.length) return;
+    const wantDesc = !!opts.description;
+    const wantLatest = !!opts.latestComment;
+    if (!wantDesc && !wantLatest) return;
+
+    const descIds: string[] = [];
+    const latestIds: string[] = [];
+    const seen = new Set<string>();
+    for (const id of ids) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const it = this.items[id];
+      if (!it) continue;
+      if (wantDesc && it.body_md === undefined && it.has_body !== false && !this.#colFetchInFlight.has(`d:${id}`)) {
+        descIds.push(id);
+      }
+      if (
+        wantLatest &&
+        it.latest_comment === undefined &&
+        it.comment_count > 0 &&
+        !this.#colFetchInFlight.has(`c:${id}`)
+      ) {
+        latestIds.push(id);
+      }
+    }
+    const union = [...new Set([...descIds, ...latestIds])];
+    if (!union.length) return;
+
+    const fields = ['id'];
+    if (descIds.length) fields.push('body_md');
+    if (latestIds.length) fields.push('latest_comment');
+    const tokens: string[] = [];
+    for (const id of descIds) {
+      const k = `d:${id}`;
+      this.#colFetchInFlight.add(k);
+      tokens.push(k);
+    }
+    const sentLatestGen = new Map<string, number>();
+    for (const id of latestIds) {
+      const k = `c:${id}`;
+      this.#colFetchInFlight.add(k);
+      tokens.push(k);
+      sentLatestGen.set(id, this.latestCommentGen.get(id) ?? 0);
+    }
+    const gen = this.#loadGen;
+    const retryLatest: string[] = [];
+    try {
+      for (let i = 0; i < union.length; i += REFETCH_CHUNK) {
+        const chunk = union.slice(i, i + REFETCH_CHUNK);
+        const q = new URLSearchParams({
+          ids: chunk.join(','),
+          include_archived: 'true',
+          fields: fields.join(','),
+        });
+        const rows = await get<Pick<Item, 'id' | 'body_md' | 'latest_comment'>[]>(`/items?${q}`, {
+          giveUpAfter: SILENCE_MS,
+        });
+        if (gen !== this.#loadGen) return;
+        for (const row of rows) {
+          const cur = this.items[row.id];
+          if (!cur) continue;
+          let changed = false;
+          if ('body_md' in row && row.body_md !== undefined && cur.body_md === undefined) {
+            cur.body_md = row.body_md;
+            changed = true;
+          }
+          if ('latest_comment' in row && row.latest_comment !== undefined) {
+            const before = sentLatestGen.get(row.id);
+            const now = this.latestCommentGen.get(row.id) ?? 0;
+            if (before !== undefined && now !== before) {
+              // A comment arrived/changed while this chunk was in flight: discard the stale
+              // snippet and re-fetch once this request releases its in-flight guard.
+              if (!retryLatest.includes(row.id)) retryLatest.push(row.id);
+            } else {
+              cur.latest_comment = row.latest_comment;
+              changed = true;
+            }
+          }
+          if (changed) this.sync(row.id);
+        }
+      }
+      // Also re-fetch any requested id that was invalidated during the fetch even if absent from rows.
+      for (const [id, before] of sentLatestGen) {
+        if ((this.latestCommentGen.get(id) ?? 0) !== before && !retryLatest.includes(id)) {
+          retryLatest.push(id);
+        }
+      }
+    } catch (e) {
+      if (gen === this.#loadGen) this.loadFailed('load column details', e);
+    } finally {
+      for (const k of tokens) this.#colFetchInFlight.delete(k);
+    }
+    if (retryLatest.length && gen === this.#loadGen) {
+      void this.ensureColumnData(retryLatest, { latestComment: true });
+    }
   }
 
   /** Behind a first load of open tasks: every task, with its description. The board stays up

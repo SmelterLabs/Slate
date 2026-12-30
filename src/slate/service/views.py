@@ -103,6 +103,17 @@ CARD_FIELDS = {
     "recurrence",
     "blocked",
 }
+BUILTIN_COLUMNS = {
+    "list",
+    "status",
+    "assignees",
+    "due",
+    "start",
+    "priority",
+    "tags",
+    "description",
+    "latest_comment",
+}
 
 DEFAULT_CARD_FIELDS = [
     "description",
@@ -195,6 +206,7 @@ def validate_config(config: Any, *, scope_kind: str) -> dict[str, Any]:
         "hide_empty_groups",
         "density",
         "card_fields",
+        "columns",
         *REMOVED_CONFIG_KEYS,
         "title_lines",
         "collapse_empty",
@@ -240,11 +252,21 @@ def validate_config(config: Any, *, scope_kind: str) -> dict[str, Any]:
     card_fields = config.get("card_fields", DEFAULT_CARD_FIELDS)
     if not isinstance(card_fields, list) or any(f not in CARD_FIELDS for f in card_fields):
         raise Invalid(f"card_fields must be drawn from {sorted(CARD_FIELDS)}")
+    columns_raw = config.get("columns")
+    columns: list[str] | None = None
+    if columns_raw is not None:
+        if not isinstance(columns_raw, list) or any(
+            not isinstance(c, str)
+            or (c not in BUILTIN_COLUMNS and not (c.startswith("cf:") and 3 < len(c) <= 64))
+            for c in columns_raw
+        ):
+            raise Invalid(f"columns must be drawn from {sorted(BUILTIN_COLUMNS)} or cf:<field_id>")
+        columns = list(dict.fromkeys(columns_raw))
     title_lines = config.get("title_lines", 2)
     if type(title_lines) is not int or not 0 <= title_lines <= 3:
         raise Invalid("title_lines must be 0 (whole title) or 1 to 3")
 
-    return {
+    out = {
         "layout": layout,
         "group_by": group_by,
         "due_window_days": window,
@@ -258,6 +280,9 @@ def validate_config(config: Any, *, scope_kind: str) -> dict[str, Any]:
         "title_lines": title_lines,
         "collapse_empty": config.get("collapse_empty", True),
     }
+    if columns is not None:
+        out["columns"] = columns
+    return out
 
 
 def _check_value(value: Any) -> None:

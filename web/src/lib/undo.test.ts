@@ -38,6 +38,14 @@ describe('revertPatch', () => {
     expect(revertPatch(before, { status_kind: 'done' })).toEqual({ status: 'st1' });
     expect(changeLabel({ status_kind: 'done' }, 3)).toBe('Moved 3 tasks');
   });
+
+  it('reverts custom_fields to their previous values or null when unset', () => {
+    const withCf = { ...before, custom_fields: { cf1: 'Harbor' } };
+    expect(revertPatch(withCf, { custom_fields: { cf1: 'Beacon', cf2: 42 } })).toEqual({
+      custom_fields: { cf1: 'Harbor', cf2: null },
+    });
+    expect(changeLabel({ custom_fields: { cf1: 'Beacon' } })).toBe('Updated custom fields on task');
+  });
 });
 
 describe('groupReverts', () => {

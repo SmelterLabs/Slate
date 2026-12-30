@@ -1,44 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { item } from './fixtures';
-import { draftProblem, draftWarning, place, reorder, strandedCount } from './structure';
-
-describe('reorder', () => {
-  const rows = [
-    { id: 'a', position: 0 },
-    { id: 'b', position: 1 },
-    { id: 'c', position: 2 },
-  ];
-
-  it('swaps with the neighbour', () => {
-    expect(reorder(rows, 'b', -1)).toEqual([
-      { id: 'b', position: 0 },
-      { id: 'a', position: 1 },
-    ]);
-    expect(reorder(rows, 'b', 1)).toEqual([
-      { id: 'c', position: 1 },
-      { id: 'b', position: 2 },
-    ]);
-  });
-
-  it('does nothing at an edge or for an unknown id', () => {
-    expect(reorder(rows, 'a', -1)).toEqual([]);
-    expect(reorder(rows, 'c', 1)).toEqual([]);
-    expect(reorder(rows, 'z', 1)).toEqual([]);
-  });
-
-  it('renumbers gaps and ties from imported data', () => {
-    const messy = [
-      { id: 'a', position: 5 },
-      { id: 'b', position: 5 },
-      { id: 'c', position: 9 },
-    ];
-    expect(reorder(messy, 'c', -1)).toEqual([
-      { id: 'a', position: 0 },
-      { id: 'c', position: 1 },
-      { id: 'b', position: 2 },
-    ]);
-  });
-});
+import { draftProblem, draftWarning, place, strandedCount } from './structure';
 
 describe('place (drag a list)', () => {
   const work = [

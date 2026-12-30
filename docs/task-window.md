@@ -22,6 +22,11 @@ it:
   (handles). A mention is `@handle` of a real account (`comments.MENTION_RE`). `item.commented`'s
   `after` carries `mentions`; an edit that adds a mention records `item.mentioned {comment_id,
   mentions}` for the new ones only.
+- **Custom fields** (`web/src/components/task/CustomFields.svelte`): mounted directly below the
+  property strip only when the task's list defines custom fields. Renders Short text, Dropdown,
+  Number and Checkbox controls in field position order, saving via `PATCH /items/{id}`
+  (`custom_fields`), reverting on refused writes, and reflecting live `item.custom_field_updated`
+  and `list.custom_field_*` SSE events.
 - **Checklists**: tables `checklists` and `checklist_items` (entries carry `item_id` too, so counts
   need no join). `POST /items/{id}/checklists {name, items[]}`, `PATCH|DELETE /checklists/{id}`,
   `POST /checklists/{id}/items`, `PATCH|DELETE /checklist-items/{id}` (`done`, `title`, `assignee`,

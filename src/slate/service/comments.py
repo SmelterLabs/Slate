@@ -82,6 +82,60 @@ from slate.service.items import get_item, resolve_account
 
 MENTION_RE = re.compile(r"(?<![\w@])@([a-z][a-z0-9_-]{1,31})", re.IGNORECASE)
 MAX_EMOJI = 32
+COMMENT_SNIPPET_MAX = 200
+
+
+def comment_snippet(body_md: str, *, limit: int = COMMENT_SNIPPET_MAX) -> str:
+    """Single-line trimmed preview of a comment's text, bounded to `limit` characters."""
+    flat = " ".join((body_md or "").split())
+    if len(flat) <= limit:
+        return flat
+    return flat[: limit - 1].rstrip() + "…"
+
+
+def latest_comments_of(
+    session: Session, item_ids: Sequence[str]
+) -> dict[str, dict[str, Any] | None]:
+    """The newest visible comment snippet for each id in `item_ids` (or None when none exist).
+
+    Queries the ORM `Comment` table so `access.read_criteria` and `_guest_criteria` filter out
+    unseen items and workspace-agent comments before selecting the latest row per item.
+    """
+    ids = list(dict.fromkeys(item_ids))
+    out: dict[str, dict[str, Any] | None] = {item_id: None for item_id in ids}
+    if not ids:
+        return out
+    from slate.db import one_of
+
+    rn = (
+        func.row_number()
+        .over(
+            partition_by=Comment.item_id,
+            order_by=(Comment.created_at.desc(), Comment.id.desc()),
+        )
+        .label("rn")
+    )
+    ranked = select(Comment.id.label("id"), rn).where(Comment.item_id.in_(one_of(ids))).subquery()
+    latest_rows = list(
+        session.scalars(
+            select(Comment).join(ranked, ranked.c.id == Comment.id).where(ranked.c.rn == 1)
+        )
+    )
+    if not latest_rows:
+        return out
+    authors = authors_of(session, [c.author_id for c in latest_rows])
+    for c in latest_rows:
+        handle, kind = authors.get(c.author_id, (None, None))
+        out[c.item_id] = {
+            "id": c.id,
+            "author_id": c.author_id,
+            "author_handle": handle,
+            "author_kind": kind,
+            "snippet": comment_snippet(c.body_md),
+            "created_at": c.created_at,
+            "edited_at": c.edited_at,
+        }
+    return access.scrub(session, out)
 
 
 def _body(value: str) -> str:

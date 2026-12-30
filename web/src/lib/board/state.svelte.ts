@@ -145,6 +145,7 @@ export class BoardState {
   protected itemCursors = new Map<string, string>();
   protected nextWriteSeq = 0;
   protected fieldWriteSeq = new Map<string, Map<string, number>>();
+  protected latestCommentGen = new Map<string, number>();
   #pending = new Map<string, Map<string, { token: symbol; value: unknown }>>();
   #committed = new Map<string, Map<string, { value: unknown; updated: boolean }>>();
 
@@ -432,6 +433,10 @@ export class BoardState {
     }
 
     let next = cloneVal(item);
+    const existing = this.committedItem(item.id);
+    if (next.latest_comment === undefined && existing?.latest_comment !== undefined) {
+      next.latest_comment = cloneVal(existing.latest_comment);
+    }
     if (!cursor && opts.writeSeq !== undefined) {
       let fMap = this.fieldWriteSeq.get(item.id);
       if (!fMap) {
@@ -506,7 +511,8 @@ export class BoardState {
       this.appliedEvents.splice(0, this.appliedEvents.length - MAX_APPLIED_EVENTS);
     }
     if (ev.item_id) {
-      if (ev.field) this.fieldWriteSeq.get(ev.item_id)?.delete(ev.field);
+      if (ev.type === 'item.custom_field_updated') this.fieldWriteSeq.get(ev.item_id)?.delete('custom_fields');
+      else if (ev.field) this.fieldWriteSeq.get(ev.item_id)?.delete(ev.field);
       else this.fieldWriteSeq.delete(ev.item_id);
     }
   }
@@ -682,6 +688,7 @@ export class BoardState {
     this.#committed.clear();
     this.itemCursors.clear();
     this.fieldWriteSeq.clear();
+    this.latestCommentGen.clear();
     this.appliedEvents = [];
   }
 

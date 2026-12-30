@@ -119,6 +119,13 @@ class StatusKind(enum.StrEnum):
     cancelled = "cancelled"
 
 
+class CustomFieldType(enum.StrEnum):
+    text = "text"
+    dropdown = "dropdown"
+    number = "number"
+    checkbox = "checkbox"
+
+
 class AgentState(enum.StrEnum):
     """What an agent says it is doing on an item: a flag, not a status (AGENTS.md rule 4)."""
 
@@ -420,6 +427,38 @@ class Status(Base):
     kind: Mapped[StatusKind] = mapped_column(_enum(StatusKind, "status_kind"))
     color: Mapped[str | None] = mapped_column(String(16))
     position: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class ListCustomField(Base):
+    """A lightweight custom field scoped to one task list (Short text, Dropdown, Number,
+    Checkbox)."""
+
+    __tablename__ = "list_custom_fields"
+    __table_args__ = (UniqueConstraint("list_id", "name"),)
+
+    id: Mapped[str] = _pk()
+    list_id: Mapped[str] = mapped_column(ForeignKey("lists.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    field_type: Mapped[CustomFieldType] = mapped_column(_enum(CustomFieldType, "custom_field_type"))
+    options_json: Mapped[list[str] | None] = mapped_column(JSON, default=None)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class ItemCustomFieldValue(Base):
+    """One item's stored value for one of its list's custom fields. Cleared values are deleted."""
+
+    __tablename__ = "item_custom_field_values"
+
+    item_id: Mapped[str] = mapped_column(
+        ForeignKey("items.id", ondelete="CASCADE"), primary_key=True
+    )
+    field_id: Mapped[str] = mapped_column(
+        ForeignKey("list_custom_fields.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    value_json: Mapped[Any] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
 
 
 ITEM_TITLE_MAX = 500

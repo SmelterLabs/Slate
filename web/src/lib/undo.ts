@@ -30,6 +30,15 @@ export function revertPatch(before: Item, changes: Record<string, unknown>): Rec
       out.tags = [...before.tags];
     } else if (key === 'list_id') {
       out.list_id = before.list_id;
+    } else if (key === 'custom_fields') {
+      const cfPatch = changes.custom_fields;
+      if (!cfPatch || typeof cfPatch !== 'object' || Array.isArray(cfPatch)) return null;
+      const prev = before.custom_fields ?? {};
+      const back: Record<string, unknown> = {};
+      for (const fid of Object.keys(cfPatch as Record<string, unknown>)) {
+        back[fid] = fid in prev ? prev[fid] : null;
+      }
+      out.custom_fields = back;
     } else {
       return null;
     }
@@ -70,6 +79,8 @@ export function changeLabel(changes: Record<string, unknown>, count = 1): string
         return `Moved ${what} to another list`;
       case 'title':
         return `Renamed ${what}`;
+      case 'custom_fields':
+        return `Updated custom fields on ${what}`;
       case 'archive':
         return changes.archive ? `Put away ${what}` : `Brought back ${what}`;
     }

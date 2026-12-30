@@ -38,6 +38,33 @@ export interface Status {
   position?: number | null;
 }
 
+export type CustomFieldType = 'text' | 'dropdown' | 'number' | 'checkbox';
+export type CustomFieldValue = string | number | boolean | null;
+
+export interface CustomField {
+  id: string;
+  list_id: string;
+  name: string;
+  field_type: CustomFieldType;
+  options: string[] | null;
+  position: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CustomFieldCreate {
+  name: string;
+  field_type: CustomFieldType;
+  options?: string[] | null;
+  position?: number;
+}
+
+export interface CustomFieldUpdate {
+  name?: string;
+  options?: string[] | null;
+  position?: number;
+}
+
 export interface List {
   id: string;
   section_id: string;
@@ -59,6 +86,7 @@ export interface List {
   /** Holds material, not work: its open cards count nowhere as open or overdue work. */
   reference?: boolean;
   statuses: Status[];
+  custom_fields?: CustomField[];
 }
 
 export interface Assignee {
@@ -245,6 +273,16 @@ export interface TaskSource {
   message_id?: string | null;
 }
 
+export interface LatestComment {
+  id: string;
+  author_id: string | null;
+  author_handle: string | null;
+  author_kind: 'person' | 'agent' | 'guest' | null;
+  snippet: string;
+  created_at: string;
+  edited_at: string | null;
+}
+
 export interface Item {
   id: string;
   list_id: string;
@@ -255,6 +293,8 @@ export interface Item {
   body_md?: string;
   /** Whether it has a description, while `body_md` is absent; an older server does not say. */
   has_body?: boolean;
+  /** Newest visible comment snippet, loaded on demand via `GET /items?fields=...,latest_comment`. */
+  latest_comment?: LatestComment | null;
   source?: TaskSource | null;
   source_chat?: ChatSource | null;
   status: Status | null;
@@ -277,6 +317,7 @@ export interface Item {
   archived_at: string | null;
   assignees: Assignee[];
   tags: string[];
+  custom_fields?: Record<string, CustomFieldValue>;
   subtask_count: number;
   comment_count: number;
   /** Account ids of the open Asks (assigned comments) on it: the card's "?" badge. */

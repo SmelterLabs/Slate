@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
@@ -32,6 +33,7 @@ from slate.service import (
     access,
     activity,
     aiadd,
+    comments,
     item_cache,
     items,
     reports,
@@ -40,7 +42,7 @@ from slate.service import (
     work,
 )
 from slate.service import brief as brief_svc
-from slate.service.core import Actor, event_payload, snapshot
+from slate.service.core import Actor, event_payload, jsonable, snapshot
 
 router = APIRouter(tags=["items"])
 JSON = "application/json"
@@ -124,7 +126,8 @@ def query_items(
         str | None,
         Query(
             description="Comma-separated item fields to return (id always); default all. "
-            "`has_body`, only when named here: whether the item has a description"
+            "`has_body` and `latest_comment`, only when named here: whether the item has a "
+            "description, and its newest visible comment snippet"
         ),
     ] = None,
     limit: Annotated[int | None, Query(ge=1, le=1000)] = None,
@@ -149,7 +152,9 @@ def query_items(
     after that event id (pair it with `include_archived=true` to also see archivals). Every
     response carries `X-Slate-Cursor` for the next `changed_since`. `ids=a,b,c`
     fetches several known items in one call (the board's refetch)."""
-    wanted = parse_fields(fields, "has_body")
+    wanted = parse_fields(fields, "has_body", "latest_comment")
+    want_latest = wanted is not None and "latest_comment" in wanted
+    cache_wanted = (wanted - {"latest_comment"}) if want_latest else wanted
     # Items come from the item cache (cut to `fields` after): only the matching ids are read.
     token = item_cache.cache.begin(session)
     found = items.query_items(
@@ -178,7 +183,18 @@ def query_items(
         ids=parse_ids(ids),
         only_ids=True,
     )
-    parts = item_cache.render(session, found, items.views, ITEM_ADAPTER, token, wanted=wanted)
+    parts = item_cache.render(session, found, items.views, ITEM_ADAPTER, token, wanted=cache_wanted)
+    if want_latest and parts:
+        decoded = [json.loads(p) for p in parts]
+        latest = comments.latest_comments_of(session, [row["id"] for row in decoded])
+        parts = [
+            json.dumps(
+                {**row, "latest_comment": jsonable(latest.get(row["id"]))},
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode()
+            for row in decoded
+        ]
     return Response(b"[" + b",".join(parts) + b"]", media_type=JSON)
 
 

@@ -685,4 +685,141 @@ describe('watchdog, jitter, DB generation resets and snapshot cursor replay', ()
     expect(board.items.I1.title).toBe('Newer refetch E15');
     expect(board.plainItems.find((i) => i.id === 'I1')?.title).toBe('Newer refetch E15');
   });
+
+  it('keeps list custom fields and item custom field values synced over SSE', async () => {
+    const cf1 = {
+      id: 'cf1',
+      list_id: 'L1',
+      name: 'Client',
+      field_type: 'text' as const,
+      options: null,
+      position: 0,
+      created_at: '2026-10-20T00:00:00Z',
+      updated_at: '2026-10-20T00:00:00Z',
+    };
+    const cf2 = {
+      id: 'cf2',
+      list_id: 'L1',
+      name: 'Budget',
+      field_type: 'number' as const,
+      options: null,
+      position: 1,
+      created_at: '2026-10-20T00:00:00Z',
+      updated_at: '2026-10-20T00:00:00Z',
+    };
+    await emit(
+      ev({ type: 'list.custom_field_created', item_id: null, subject_id: 'L1', after: cf1 }),
+      ev({ type: 'list.custom_field_created', item_id: null, subject_id: 'L1', after: cf2 }),
+      ev({ type: 'item.custom_field_updated', item_id: 'I1', field: 'cf1', before: null, after: 'Harbor' }),
+      ev({ type: 'item.custom_field_updated', item_id: 'I1', field: 'cf2', before: null, after: 450 }),
+    );
+    expect(board.lists.L1.custom_fields?.map((f) => f.id)).toEqual(['cf1', 'cf2']);
+    expect(board.items.I1.custom_fields).toEqual({ cf1: 'Harbor', cf2: 450 });
+    expect(board.plainItems.find((i) => i.id === 'I1')?.custom_fields).toEqual({ cf1: 'Harbor', cf2: 450 });
+
+    await emit(ev({ type: 'list.custom_field_deleted', item_id: null, subject_id: 'L1', before: cf1, after: null }));
+    expect(board.lists.L1.custom_fields?.map((f) => f.id)).toEqual(['cf2']);
+    expect(board.items.I1.custom_fields).toEqual({ cf2: 450 });
+    expect(board.plainItems.find((i) => i.id === 'I1')?.custom_fields).toEqual({ cf2: 450 });
+  });
+
+  it('loads opt-in Description and Latest comment on demand and invalidates latest_comment on comment SSE events', async () => {
+    board.items.I1 = { ...board.items.I1, body_md: undefined, has_body: true, comment_count: 1, latest_comment: undefined };
+    board.items.I2 = { ...board.items.I2, body_md: '', has_body: false, comment_count: 0, latest_comment: undefined };
+
+    const seenQueries: string[] = [];
+    routes.set('/items', (_body, params) => {
+      seenQueries.push(params.toString());
+      return [
+        {
+          id: 'I1',
+          body_md: 'Loaded on demand',
+          latest_comment: {
+            id: 'C1',
+            author_id: 'me',
+            author_handle: 'alex',
+            author_kind: 'person',
+            snippet: 'First comment',
+            created_at: '2026-10-20T00:00:00Z',
+            edited_at: null,
+          },
+        },
+      ];
+    });
+
+    await board.ensureColumnData(['I1', 'I2'], { description: true, latestComment: true });
+    // I2 had body_md already loaded and comment_count === 0, so only I1 is requested.
+    expect(seenQueries).toHaveLength(1);
+    expect(seenQueries[0]).toContain('ids=I1');
+    expect(seenQueries[0]).toContain('fields=id%2Cbody_md%2Clatest_comment');
+    expect(board.items.I1.body_md).toBe('Loaded on demand');
+    expect(board.items.I1.latest_comment?.snippet).toBe('First comment');
+
+    // A second call when data is already present makes no redundant network request.
+    await board.ensureColumnData(['I1', 'I2'], { description: true, latestComment: true });
+    expect(seenQueries).toHaveLength(1);
+
+    // An SSE comment edit invalidates latest_comment so the next ensureColumnData refreshes it.
+    await emit(ev({ type: 'comment.edited', item_id: 'I1', subject_id: 'C1' }));
+    expect(board.items.I1.latest_comment).toBeUndefined();
+  });
+
+  it('discards a stale latest_comment response and refetches when a comment arrives mid-flight', async () => {
+    board.items.I1 = { ...board.items.I1, comment_count: 1, latest_comment: undefined };
+
+    const first = deferred<unknown>();
+    const second = deferred<unknown>();
+    let latestCalls = 0;
+    routes.set('/items', (_body, params) => {
+      if (params.get('fields')?.includes('latest_comment')) {
+        latestCalls += 1;
+        return latestCalls === 1 ? first.promise : second.promise;
+      }
+      return [item({ id: 'I1', comment_count: 2 })];
+    });
+
+    const p1 = board.ensureColumnData(['I1'], { latestComment: true });
+    expect(latestCalls).toBe(1);
+
+    // While the first column fetch is still in flight, a new comment lands over SSE.
+    await emit(ev({ type: 'item.commented', item_id: 'I1', after: { id: 'C2', body_md: 'Newer comment' } }));
+
+    // The older in-flight response arrives with the stale comment: it must be discarded and trigger a retry.
+    first.resolve([
+      {
+        id: 'I1',
+        latest_comment: {
+          id: 'C1',
+          author_id: 'me',
+          author_handle: 'alex',
+          author_kind: 'person',
+          snippet: 'Stale pre-event comment',
+          created_at: '2026-10-20T00:00:00Z',
+          edited_at: null,
+        },
+      },
+    ]);
+    await p1;
+    await settle();
+    expect(latestCalls).toBe(2);
+    expect(board.items.I1.latest_comment).toBeUndefined();
+
+    // The retry resolves with the newest comment.
+    second.resolve([
+      {
+        id: 'I1',
+        latest_comment: {
+          id: 'C2',
+          author_id: 'me',
+          author_handle: 'alex',
+          author_kind: 'person',
+          snippet: 'Newer comment',
+          created_at: '2026-10-20T00:01:00Z',
+          edited_at: null,
+        },
+      },
+    ]);
+    await settle();
+    expect(board.items.I1.latest_comment?.snippet).toBe('Newer comment');
+  });
 });

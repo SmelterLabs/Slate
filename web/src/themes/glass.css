@@ -526,6 +526,12 @@
 :root[data-style='glass'] :is(.menu-pop, .dd-panel, .suggest, .picker-pop, .prio-list, .slash-menu) :is(button, [role='menuitem'], [role='option']):hover:not(:disabled) {
   background: var(--glass-wash-hover);
 }
+:root[data-style='glass'] .menu-pop button.menu-parent[aria-expanded='true'] {
+  background: var(--glass-wash-active);
+}
+:root[data-style='glass'] .menu-pop .menu-sub {
+  border-left-color: var(--glass-hairline-strong);
+}
 :root[data-style='glass'] .toast.soft {
   background: var(--glass-float);
   -webkit-backdrop-filter: var(--g-blur);

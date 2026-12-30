@@ -57,7 +57,7 @@ Use the left menu to organize work:
 
 - **New section** opens the name and audience fields. Press **Add section** to save.
 - Hover a section's name for **+** (add a list) and **⋯** (add list, rename, move up or down, archive). A new list starts with three columns, **To do · In progress · Done**, and opens straight away.
-- Hover a list for its **⋯**, or right-click it: rename, **List settings…**, move up or down, **Move to** another section, archive.
+- Hover a list for its **⋯**, or right-click it: rename, **List settings…**, **Move to** (expand to pick another section you can edit), export, archive.
 - **Drag a section heading** above or below another to reorder sections, or use **⋯ → Move up / Move down**. Guests cannot reorder sections.
 - **Drag a list** onto another list to put it just above, or onto a section's name to put it at the end of that section.
 - **Archive** asks first, then hides the section or list and its items. Nothing is deleted: open **More → Archive → Lists and sections** and choose **Restore**. Its tasks also leave **My Work**, **Needs you**, the counts and the task pickers at once, and return when you restore it.
@@ -68,7 +68,10 @@ and every card from a coloured section carries a soft wash of it on every page. 
 brings sections together (**Everything**, or a list page with **Show cards from** switched on), the card
 also has a small pill naming the section.
 
-**List settings** edits a list's name and its columns (statuses): rename, add, reorder with ▲▼, pick a colour from the dot, choose the **default** (where new items start) and the **kind**, which tells Slate what the column means: *Open* (not started), *Active* (in progress), *Done* (what **Complete** uses) or *Cancelled*. Removing a column that still has items asks where to move them. **Kind** at the top turns an empty list into a drawer (see *Docs & Files*).
+**List settings** edits a list's name, its columns (statuses), and its **Custom fields**:
+
+- **Statuses**: rename, add, reorder with ▲▼, pick a colour from the dot, choose the **default** (where new items start) and the **kind**, which tells Slate what the column means: *Open* (not started), *Active* (in progress), *Done* (what **Complete** uses) or *Cancelled*. Removing a column that still has items asks where to move them. **Kind** at the top turns an empty list into a drawer (see *Docs & Files*).
+- **Custom fields**: add list-scoped fields of four types — **Short text**, **Dropdown** (with add, edit, reorder and remove for choices), **Number**, and **Checkbox**. Rename inline, reorder with ▲▼, or delete with confirmation (deleting a field removes its stored values from cards in that list). Custom fields belong strictly to their list and never appear on other lists; moving a card to a different list clears values from fields that do not belong to the destination list.
 
 Choose a status or tag colour from the palette. If you enter a colour by name or through a connected tool, use a plain name like `red` or a hex value like `#3b82f6`, not a colour formula.
 
@@ -159,6 +162,7 @@ Click a card to open it in a large window (full screen on a phone): the task on 
 - **Status**: the coloured button at the top. Click it for the list's statuses, each a pill in its own colour (the current one ticked); **›** moves to the next column; the **✓** square completes it. Completing or closing an open task (**✓**, **OK, close**, picking a Done or Cancelled status, or pressing `e`) closes its window off the screen too; open a finished task and click **✓** to reopen it.
 - **Title**: click and type; Enter or clicking away saves.
 - **Assignees, Priority, Dates, Tags, Waiting on, List, Repeats.** Dates have quick picks (**Today**, **Tomorrow**, **Next Mon**, **+1 week**, **Clear**) and an inline time picker (available both in the task window and on the card's due chip) where you can click a quick time (**6 AM**, **9 AM**, **12 PM**, **3 PM**, **5 PM**, **8 PM**), pick from the scrollable list, or type a time such as `930a`, `2:30pm` or `14:30`; date-only cards stay due today until midnight. **+ assign** opens a searchable list of people and agents; each tick saves at once and the list stays open for more. Tags: type to see matching tags, Enter adds what you typed, Backspace on an empty box removes the last one.
+- **Custom fields**: when the task's list defines custom fields, they appear directly under the field bar in the list's field order (Short text, Dropdown, Number and Checkbox) and save in place. Lists without custom fields show no extra section.
 - **Description**: click and type; it saves a second after you stop ("Saving…", then "✓ Saved"). Markdown works: Ctrl+B, Ctrl+I, Ctrl+K for a link, Enter continues a list, `- [ ]` makes a tick box you can tick in place. Headings, nested lists, tables, quotes, dividers, struck text and code render here, in comments and in chat. Each fenced code or text block has a **Copy** button in its header bar to copy its exact text without opening edit mode. A pasted web address becomes a link by itself.
 - **Done means** (optional): what has to be true for the task to be finished. An agent reads it as part of its brief.
 - **Subtasks** show as rows with a completion circle, status, assignees, due date and priority, and a progress bar. The subtask box understands quick-add syntax (`#tag`, `@handle`, `!high`, due dates) and creates one subtask per line when you paste a multi-line list. Click a subtask to open it; its window links back to the parent. Subtasks always live in their parent's list.
@@ -176,8 +180,8 @@ Click a card to open it in a large window (full screen on a phone): the task on 
 
 **Layouts.** A view shows its items as a **Board** (columns), a **List** (rows in collapsible groups) or a **Table**; `b` switches between Board and List.
 
-- In the **List**, click **Title**, **Due** or **Priority** to sort (again to flip). Each row's left edge is its priority colour, red when overdue.
-- The **Table** is a first-class spreadsheet layout: click any row (or press Enter) to open the task window, click or hover a row to edit status, dates, priority, assignees and tags in place, use the pencil to rename inline, click headers to sort, and collapse or drag between groups (including **Later**). Arrow keys move between rows, and Table follows Light, Dark and Quiet glass themes. Each group ends with an item count.
+- In the **List**, click sortable headers (**Title**, **Due date**, **Start date**, **Priority**) to sort (again to flip). Visible columns follow the view's **Customize** toggles, including built-in fields (**Description**, **Latest comment**, **Start date**, etc.) and that list's custom fields. Each row's left edge is its priority colour, red when overdue.
+- The **Table** is a first-class spreadsheet layout: click any row (or press Enter) to open the task window, click or hover a row to edit status, dates, priority, assignees, tags, **Description** (click to edit inline) and list custom fields (Short text, Dropdown, Number, Checkbox) in place. When **Latest comment** is enabled, it shows a compact read-only snippet of the newest comment — click it to open the card. Use the pencil to rename inline, click headers to sort, and collapse or drag between groups (including **Later**). Arrow keys move between rows, and Table follows Light, Dark and Quiet glass themes. Each group ends with an item count.
 - A view saved with a layout Slate no longer has opens as a List, filters and grouping kept.
 
 **Toolbar.**
@@ -186,7 +190,7 @@ Click a card to open it in a large window (full screen on a phone): the task on 
 - **Sort**: one or more keys, each up or down; items with no value go last.
 - **Filter** (`f`): rules such as "Tag has any of #home", "Due date is in the next 7 days", "Assignee is me", combined with all/any and nested ("high priority **and** (tagged home **or** assigned to me)"). Only complete rules count; an unfinished one says **Incomplete — choose a value** and changes nothing. **Me (current viewer)** follows whoever opens the view; a named person always means that account. **Clear filters** removes them all.
 - **Subtasks** shows subtasks as their own small cards, "Subtask of …" above the title and a thin line to the parent card; hover either to light the line up. **Closed** brings back items finished on earlier days. **Me** shows only what is assigned to you.
-- **Customize**: what this view's cards show (each detail is a chip you switch on or off), title lines, compact cards, fold or hide empty columns and how many days the due board names. The theme and the style are yours, not the view's: they are in Settings.
+- **Customize**: on **Board**, pick which card details show (each detail is a chip), title lines, spacing, fold or hide empty columns and named due days. On **Table** and **List**, toggle any built-in column on or off (**Status**, **Assignees**, **Due date**, **Start date**, **Priority**, **Tags**, **Description**, **Latest comment**, plus **List** on multi-list views) — **Description** and **Latest comment** start off by default so you opt in per view — and on a list view toggle any of that list's **Custom fields** as columns. Column choices save with the view. The theme and the style are yours, not the view's: they are in Settings.
 - **Search** (`/`) narrows the view; it is not saved with it.
 
 **Moving a task to another list.** Pick **Move to…** in a card's ⋯, press **Move** in the task window, or click its **List** field. Type part of a list or section name, use the arrow keys and press Enter. The task lands in the new list's column of the same kind, its subtasks move with it, and **Undo** puts it back.
