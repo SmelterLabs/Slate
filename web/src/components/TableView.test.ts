@@ -119,4 +119,149 @@ describe('TableView', () => {
       unmount(app);
     }
   });
+
+  it('keeps Description and Latest comment off by default and does not request on-demand column data', () => {
+    const ensureSpy = vi.spyOn(board, 'ensureColumnData').mockResolvedValue();
+    const it1 = makeItem('I1', 'Draft roadmap', { body_md: undefined, has_body: true, comment_count: 2 });
+    const groups: Group[] = [{ key: 'all', title: 'All', items: [it1], drop: null }];
+    const config = { ...defaultConfig({ kind: 'list', id: 'L1' }), layout: 'table' as const, group_by: 'none' as const };
+
+    const app = mount(TableView, { target, props: { groups, config, scope: { kind: 'list', id: 'L1' } } });
+    try {
+      const cols = [...target.querySelectorAll('thead th[data-col]')].map((el) => el.getAttribute('data-col'));
+      expect(cols).toEqual(['status', 'assignees', 'due', 'priority', 'tags']);
+      expect(cols).not.toContain('description');
+      expect(cols).not.toContain('latest_comment');
+      expect(ensureSpy).not.toHaveBeenCalled();
+    } finally {
+      unmount(app);
+    }
+  });
+
+  it('renders toggled built-in columns (Description inline edit, Latest comment snippet) and triggers on-demand loading', async () => {
+    const ensureSpy = vi.spyOn(board, 'ensureColumnData').mockResolvedValue();
+    const updateSpy = vi.spyOn(board, 'update').mockResolvedValue(true);
+    const openSpy = vi.spyOn(board, 'open').mockResolvedValue();
+    board.accounts = {
+      u1: { id: 'u1', handle: 'alex', display_name: 'Alex', kind: 'person' },
+    };
+    const it1 = makeItem('I1', 'Ship onboarding', {
+      body_md: 'Initial **plan** for rollout',
+      comment_count: 1,
+      latest_comment: {
+        id: 'C1',
+        author_id: 'u1',
+        author_handle: 'alex',
+        author_kind: 'person',
+        snippet: 'Looks good to ship tomorrow',
+        created_at: '2026-11-01T12:00:00Z',
+        edited_at: null,
+      },
+    });
+    const groups: Group[] = [{ key: 'all', title: 'All', items: [it1], drop: null }];
+    const config = {
+      ...defaultConfig({ kind: 'everything' }),
+      layout: 'table' as const,
+      group_by: 'none' as const,
+      columns: ['list', 'start', 'description', 'latest_comment'],
+    };
+
+    const app = mount(TableView, { target, props: { groups, config, scope: { kind: 'everything' } } });
+    try {
+      flushSync();
+      const cols = [...target.querySelectorAll('thead th[data-col]')].map((el) => el.getAttribute('data-col'));
+      expect(cols).toEqual(['list', 'start', 'description', 'latest_comment']);
+      expect(ensureSpy).toHaveBeenCalledWith(['I1'], { description: true, latestComment: true });
+
+      // Description preview & click-to-edit inline save
+      const descBtn = target.querySelector<HTMLButtonElement>('td[data-col="description"] .t-desc-btn')!;
+      expect(descBtn.textContent?.trim()).toBe('Initial plan for rollout');
+      descBtn.click();
+      flushSync();
+      const descInput = target.querySelector<HTMLInputElement>('td[data-col="description"] input.t-desc-edit')!;
+      descInput.value = 'Updated rollout notes';
+      descInput.dispatchEvent(new Event('input', { bubbles: true }));
+      descInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      flushSync();
+      expect(updateSpy).toHaveBeenCalledWith('I1', { body_md: 'Updated rollout notes' });
+
+      // Latest comment read-only snippet opens the card on click
+      const commentBtn = target.querySelector<HTMLButtonElement>('td[data-col="latest_comment"] .t-comment-btn')!;
+      expect(commentBtn.textContent).toContain('Alex:');
+      expect(commentBtn.textContent).toContain('Looks good to ship tomorrow');
+      commentBtn.click();
+      expect(openSpy).toHaveBeenCalledWith('I1');
+    } finally {
+      unmount(app);
+    }
+  });
+
+  it('renders and inline-edits list-scoped custom fields in TableView and hides them on other lists', async () => {
+    const fields = [
+      { id: 'cf_text', list_id: 'L1', name: 'Client', field_type: 'text' as const, options: null, position: 0, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z' },
+      { id: 'cf_drop', list_id: 'L1', name: 'Stage', field_type: 'dropdown' as const, options: ['Draft', 'Active'], position: 1, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z' },
+      { id: 'cf_num', list_id: 'L1', name: 'Budget', field_type: 'number' as const, options: null, position: 2, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z' },
+      { id: 'cf_chk', list_id: 'L1', name: 'Approved', field_type: 'checkbox' as const, options: null, position: 3, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z' },
+    ];
+    board.lists = {
+      L1: { ...list, custom_fields: fields },
+      L2: { ...list, id: 'L2', name: 'Other', custom_fields: [] },
+    };
+    const updateSpy = vi.spyOn(board, 'update').mockResolvedValue(true);
+    const it1 = makeItem('I1', 'Launch Q2', {
+      custom_fields: { cf_text: 'Harbor', cf_drop: 'Draft', cf_num: 1200, cf_chk: false },
+    });
+    const groups: Group[] = [{ key: 'all', title: 'All', items: [it1], drop: null }];
+    const config = {
+      ...defaultConfig({ kind: 'list', id: 'L1' }),
+      layout: 'table' as const,
+      group_by: 'none' as const,
+      columns: ['status', 'cf:cf_text', 'cf:cf_drop', 'cf:cf_num', 'cf:cf_chk'],
+    };
+
+    const app = mount(TableView, { target, props: { groups, config, scope: { kind: 'list', id: 'L1' } } });
+    try {
+      const cols = [...target.querySelectorAll('thead th[data-col]')].map((el) => el.getAttribute('data-col'));
+      expect(cols).toEqual(['status', 'cf:cf_text', 'cf:cf_drop', 'cf:cf_num', 'cf:cf_chk']);
+
+      // Hover/arm the row to mount text/dropdown/number inline inputs.
+      const row = target.querySelector<HTMLTableRowElement>('tr[data-item="I1"]')!;
+      row.dispatchEvent(new Event('mouseenter', { bubbles: true }));
+      flushSync();
+
+      const textInput = row.querySelector<HTMLInputElement>('td[data-col="cf:cf_text"] input')!;
+      textInput.focus();
+      textInput.value = 'Northstar';
+      textInput.dispatchEvent(new Event('input', { bubbles: true }));
+      textInput.blur();
+      await vi.waitFor(() => expect(updateSpy).toHaveBeenCalledWith('I1', { custom_fields: { cf_text: 'Northstar' } }));
+
+      const dropSelect = row.querySelector<HTMLSelectElement>('td[data-col="cf:cf_drop"] select')!;
+      dropSelect.value = 'Active';
+      dropSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      await vi.waitFor(() => expect(updateSpy).toHaveBeenCalledWith('I1', { custom_fields: { cf_drop: 'Active' } }));
+
+      const numInput = row.querySelector<HTMLInputElement>('td[data-col="cf:cf_num"] input')!;
+      numInput.focus();
+      numInput.value = '2500';
+      numInput.dispatchEvent(new Event('input', { bubbles: true }));
+      numInput.blur();
+      await vi.waitFor(() => expect(updateSpy).toHaveBeenCalledWith('I1', { custom_fields: { cf_num: 2500 } }));
+
+      const chkInput = row.querySelector<HTMLInputElement>('td[data-col="cf:cf_chk"] input[type="checkbox"]')!;
+      chkInput.click();
+      await vi.waitFor(() => expect(updateSpy).toHaveBeenCalledWith('I1', { custom_fields: { cf_chk: true } }));
+    } finally {
+      unmount(app);
+    }
+
+    // Same columns config on L2 (or multi-list scope) never shows L1's custom fields.
+    const appOther = mount(TableView, { target, props: { groups, config, scope: { kind: 'list', id: 'L2' } } });
+    try {
+      const cols = [...target.querySelectorAll('thead th[data-col]')].map((el) => el.getAttribute('data-col'));
+      expect(cols).toEqual(['status']);
+    } finally {
+      unmount(appOther);
+    }
+  });
 });

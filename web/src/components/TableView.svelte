@@ -1,30 +1,24 @@
 <script lang="ts" module>
-  export type ColumnKind =
-    | 'list'
-    | 'status'
-    | 'assignees'
-    | 'due'
-    | 'start'
-    | 'priority'
-    | 'tags';
+  import type { SortField, ViewColumn, ViewColumnKind } from '../lib/views';
 
-  export interface Column {
-    key: string;
-    kind: ColumnKind;
-    label: string;
-    sort: SortField | null;
-  }
-
-  import type { SortField } from '../lib/views';
+  export type ColumnKind = ViewColumnKind;
+  export type Column = ViewColumn;
 </script>
 
 <script lang="ts">
-  // Table layout (ClickUp's Table view): a spreadsheet of the view's items, every cell editable
-  // in place, grouped like the List layout, with an item count per group.
-  // The columns follow the view's card fields ("Show").
+  // Table layout: a spreadsheet of the view's items, every cell editable in place, grouped like
+  // the List layout, with an item count per group. Columns follow the view's Customize toggles.
   import { MORE, RowGroups } from '../lib/rowgroups.svelte';
   import { board } from '../lib/store.svelte';
-  import { GROUP_TYPE, markSourceGroup, refusal, type Group, type Scope, type ViewConfig } from '../lib/views';
+  import {
+    GROUP_TYPE,
+    markSourceGroup,
+    refusal,
+    resolveColumns,
+    type Group,
+    type Scope,
+    type ViewConfig,
+  } from '../lib/views';
   import TableRow from './TableRow.svelte';
   import Icon from './Icon.svelte';
 
@@ -34,17 +28,19 @@
   export const reveal = groupRows.reveal;
   let dragOver = $state<string | null>(null);
 
-  const columns: Column[] = $derived.by(() => {
-    const show = new Set<string>(config.card_fields);
-    const cols: Column[] = [];
-    if (scope.kind !== 'list' && show.has('list')) cols.push({ key: 'list', kind: 'list', label: 'List', sort: null });
-    cols.push({ key: 'status', kind: 'status', label: 'Status', sort: null });
-    if (show.has('assignees')) cols.push({ key: 'assignees', kind: 'assignees', label: 'Assignees', sort: null });
-    if (show.has('due')) cols.push({ key: 'due', kind: 'due', label: 'Due date', sort: 'due' });
-    if (show.has('start')) cols.push({ key: 'start', kind: 'start', label: 'Start date', sort: 'start' });
-    if (show.has('priority')) cols.push({ key: 'priority', kind: 'priority', label: 'Priority', sort: 'priority' });
-    if (show.has('tags')) cols.push({ key: 'tags', kind: 'tags', label: 'Tags', sort: null });
-    return cols;
+  const columns: Column[] = $derived(resolveColumns(config, scope, board.lists));
+  const wantsDescription = $derived(columns.some((c) => c.kind === 'description'));
+  const wantsLatestComment = $derived(columns.some((c) => c.kind === 'latest_comment'));
+
+  $effect(() => {
+    if (!wantsDescription && !wantsLatestComment) return;
+    const ids = groups.flatMap((g) => g.items.map((i) => i.id));
+    if (ids.length) {
+      void board.ensureColumnData(ids, {
+        description: wantsDescription,
+        latestComment: wantsLatestComment,
+      });
+    }
   });
 
   // A column is as wide as its widest cell, and rows are built only as they come near the screen: a

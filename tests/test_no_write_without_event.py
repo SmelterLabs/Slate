@@ -33,6 +33,7 @@ from slate.service import (
     chat_files,
     checklists,
     comments,
+    custom_fields,
     doc_files,
     doc_pages,
     doc_threads,
@@ -206,6 +207,14 @@ READS = {
         "require_tasks",
         "valid_default_assignee",
     },
+    "slate.service.custom_fields": {
+        "field_view",
+        "get_field",
+        "fields_by_list",
+        "list_fields",
+        "values_for_items",
+        "item_values",
+    },
     "slate.service.tags": {"normalize", "list_tags", "get_tag", "usage_counts"},
     # The deny-list check runs inside every change (core.Change); it only reads.
     "slate.service.agent_rules": {
@@ -257,6 +266,8 @@ READS = {
         "typed_in_charge",
         "get_comment",
         "clean_emoji",
+        "comment_snippet",
+        "latest_comments_of",
         "mentions_in",
         "not_about_deleted_comment",
         "reactions_of",
@@ -613,6 +624,7 @@ INFRASTRUCTURE = {
     },
     # Take an open Change (`cx`); they only run inside another mutation's apply_change().
     "slate.service.lists": {"move_item_to_status"},
+    "slate.service.custom_fields": {"cleanup_item_values"},
     # Runs inside the change that marks an instance done (move_item_to_status).
     "slate.service.recurrences": {"on_item_done"},
     # Runs inside bootstrap's change (it takes the `cx`), recording settings.changed.
@@ -665,6 +677,12 @@ def _list(db, actor):
 
 def _item(db, actor, **fields):
     return items.create_item(db, actor, list_id=_list(db, actor).id, title="Thing", **fields)
+
+
+def _custom_field(db, actor, list_id=None, **kw):
+    kw.setdefault("name", "Stage")
+    kw.setdefault("field_type", "text")
+    return custom_fields.create_field(db, actor, list_id or _list(db, actor).id, **kw)
 
 
 def _view(db, actor):
@@ -1112,6 +1130,29 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         "update_list": lambda db, a, p: lists.update_list(db, a, _list(db, a).id, name="Later"),
         "set_statuses": lambda db, a, p: lists.set_statuses(
             db, a, _list(db, a).id, [{"name": "todo"}, {"name": "done", "kind": "done"}]
+        ),
+    },
+    "slate.service.custom_fields": {
+        "create_field": lambda db, a, p: _custom_field(db, a),
+        "update_field": lambda db, a, p: custom_fields.update_field(
+            db, a, _custom_field(db, a).id, name="Phase"
+        ),
+        "reorder_fields": lambda db, a, p: (
+            (lst := _list(db, a)),
+            (f1 := _custom_field(db, a, lst.id, name="First")),
+            (f2 := _custom_field(db, a, lst.id, name="Second")),
+            custom_fields.reorder_fields(db, a, lst.id, [f2.id, f1.id]),
+        ),
+        "delete_field": lambda db, a, p: custom_fields.delete_field(db, a, _custom_field(db, a).id),
+        "set_item_values": lambda db, a, p: (
+            (it := _item(db, a)),
+            (f := _custom_field(db, a, it.list_id, name="Owner note")),
+            custom_fields.set_item_values(db, a, it.id, {f.id: "ready"}),
+        ),
+        "set_item_value": lambda db, a, p: (
+            (it := _item(db, a)),
+            (f := _custom_field(db, a, it.list_id, name="Count", field_type="number")),
+            custom_fields.set_item_value(db, a, it.id, f.id, 3),
         ),
     },
     "slate.service.agent_rules": {

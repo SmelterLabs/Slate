@@ -4,8 +4,11 @@ import { LIST, item } from './fixtures';
 import { workspaceInstant } from './timezone';
 import type { Account, Item, List, Section } from './types';
 import {
+  availableBuiltinColumns,
   comparator,
+  customFieldColumnKey,
   daysLate,
+  defaultColumns,
   defaultConfig,
   dueBucket,
   matchFilter,
@@ -15,6 +18,7 @@ import {
   quickDays,
   refusal,
   reopenStatus,
+  resolveColumns,
   ruleCount,
   runView,
   statusOfKind,
@@ -763,5 +767,72 @@ describe('toggleMeFilter', () => {
       ],
     });
     expect(toggleMeFilter(andWithMe)).toEqual(andRoot);
+  });
+});
+
+describe('Table and List column config', () => {
+  it('defaults Description and Latest comment off and scopes List and custom fields properly', () => {
+    const listScope: Scope = { kind: 'list', id: 'L1' };
+    const multiScope: Scope = { kind: 'everything' };
+
+    expect(defaultColumns(listScope)).not.toContain('description');
+    expect(defaultColumns(listScope)).not.toContain('latest_comment');
+    expect(defaultColumns(listScope)).not.toContain('list');
+    expect(defaultColumns(multiScope)).toContain('list');
+    expect(availableBuiltinColumns(listScope)).not.toContain('list');
+    expect(availableBuiltinColumns(multiScope)).toContain('list');
+
+    const withCf: List = {
+      ...LIST,
+      custom_fields: [
+        { id: 'cf_b', list_id: 'L1', name: 'Budget', field_type: 'number', options: null, position: 1, created_at: '', updated_at: '' },
+        { id: 'cf_a', list_id: 'L1', name: 'Client', field_type: 'text', options: null, position: 0, created_at: '', updated_at: '' },
+      ],
+    };
+    const lists = { L1: withCf, L2: OTHER };
+    const c = normalizeConfig(
+      { columns: ['status', 'description', 'latest_comment', customFieldColumnKey('cf_b'), customFieldColumnKey('cf_a')] },
+      listScope,
+    );
+    expect(resolveColumns(c, listScope, lists).map((col) => col.key)).toEqual([
+      'status',
+      'description',
+      'latest_comment',
+      'cf:cf_a',
+      'cf:cf_b',
+    ]);
+    // Custom fields never leak onto another list or multi-list scope.
+    expect(resolveColumns(c, { kind: 'list', id: 'L2' }, lists).map((col) => col.key)).toEqual([
+      'status',
+      'description',
+      'latest_comment',
+    ]);
+    expect(resolveColumns(c, multiScope, lists).map((col) => col.key)).toEqual([
+      'status',
+      'description',
+      'latest_comment',
+    ]);
+  });
+
+  it('preserves legacy saved Table view column choices from card_fields when columns is absent', () => {
+    const multiScope: Scope = { kind: 'everything' };
+    const listScope: Scope = { kind: 'list', id: 'L1' };
+
+    const legacyMulti = normalizeConfig(
+      { layout: 'table', card_fields: ['description', 'start', 'due', 'priority'] },
+      multiScope,
+    );
+    expect(legacyMulti.columns).toEqual(['status', 'due', 'start', 'priority']);
+    expect(legacyMulti.columns).not.toContain('list');
+    expect(legacyMulti.columns).not.toContain('assignees');
+    expect(legacyMulti.columns).not.toContain('tags');
+    expect(legacyMulti.columns).not.toContain('description');
+    expect(legacyMulti.columns).not.toContain('latest_comment');
+
+    const legacyList = normalizeConfig(
+      { layout: 'table', card_fields: ['list', 'start', 'tags'] },
+      listScope,
+    );
+    expect(legacyList.columns).toEqual(['status', 'start', 'tags']);
   });
 });

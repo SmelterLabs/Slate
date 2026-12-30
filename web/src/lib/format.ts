@@ -34,6 +34,22 @@ export function whenDate(value: string, now: Date = new Date(), dateOnly?: boole
   return shortDate(shownWhen(value, dateOnly).at, now);
 }
 
+/** Compact single-line plain preview of Markdown text (for Table/List Description & Latest comment cells). */
+export function compactPreview(md: string | null | undefined, max = 140): string {
+  if (!md) return '';
+  const plain = md
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^[#>*\-\s]+/gm, '')
+    .replace(/[*_~]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (plain.length <= max) return plain;
+  return `${plain.slice(0, max - 1).trimEnd()}…`;
+}
+
 /** Due label for a card: "Today 5:00 PM" / "Tomorrow" / "Nov 11". */
 export function dueLabel(iso: string, now: Date = new Date(), dateOnly?: boolean): string {
   // The item's `due_date_only` when known; else the default due time reads as no time.

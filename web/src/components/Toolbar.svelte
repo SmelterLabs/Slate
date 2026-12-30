@@ -8,8 +8,12 @@
   import {
     ALL_CARD_FIELDS,
     CARD_FIELD_NAMES,
+    COLUMN_LABELS,
     GROUP_NAMES,
     SORT_NAMES,
+    availableBuiltinColumns,
+    customFieldColumnKey,
+    defaultColumns,
     isActiveFilter,
     isMeRule,
     keyName,
@@ -82,6 +86,29 @@
     { label: 'Labels', fields: ['priority', 'tags', 'status', 'list'] },
     { label: 'Counts and marks', fields: ['description', 'subtasks', 'comments', 'checklist', 'attachments', 'blocked'] },
   ];
+  const isColumnLayout = $derived(config.layout === 'table' || config.layout === 'list');
+  const hideListStatus = $derived(config.layout === 'list' && config.group_by === 'status');
+  const builtinColumns = $derived(
+    availableBuiltinColumns(scope).filter((c) => !(hideListStatus && c === 'status')),
+  );
+  const listCustomFields = $derived(
+    scope.kind === 'list'
+      ? [...(board.lists[scope.id]?.custom_fields ?? [])].sort((a, b) => a.position - b.position)
+      : [],
+  );
+  const enabledColumns = $derived(new Set<string>(config.columns ?? defaultColumns(scope)));
+  function toggleColumn(key: string, on: boolean) {
+    const set = new Set(enabledColumns);
+    if (on) set.add(key);
+    else set.delete(key);
+    // Preserve hidden columns (e.g. `status` while a List view is grouped by status) so
+    // toggling another column does not drop `status` when switching back to Table or another group.
+    const ordered: string[] = [
+      ...availableBuiltinColumns(scope).filter((c) => set.has(c)),
+      ...listCustomFields.map((f) => customFieldColumnKey(f.id)).filter((k) => set.has(k)),
+    ];
+    board.setConfig({ columns: ordered });
+  }
   // "Me": local view lens ("assignee is me"), toggled without dirtying the saved view.
   const meOn = $derived(config.filter.rules.some(isMeRule));
   function toggleMe() {
@@ -228,33 +255,65 @@
   <Dropdown float title="Customize" cls="chip-btn {customizeCount ? 'active' : ''}" align="right">
     {#snippet label()}<Icon name="gear" /> Customize{#if customizeCount}&nbsp;<span class="pill">{customizeCount}</span>{/if}{/snippet}
     <div class="tb-panel customize" aria-label="Customize view">
-      <!-- What a card shows: each detail is a chip that is lit when on, grouped by kind. -->
-      {#each cardGroups as g (g.label)}
-        <div class="cz-head">{g.label}</div>
-        <div class="cz-chips">
-          {#each g.fields as f (f)}
+      {#if isColumnLayout}
+        <div class="cz-head">Visible columns</div>
+        <div class="cz-chips" data-customize-columns>
+          {#each builtinColumns as col (col)}
             <label class="cz-chip"
               ><input
                 type="checkbox"
                 role="switch"
-                checked={config.card_fields.includes(f)}
-                onchange={(e) => toggleField(f, e.currentTarget.checked)}
-              /><span>{cardName(f)}</span></label
+                checked={enabledColumns.has(col)}
+                onchange={(e) => toggleColumn(col, e.currentTarget.checked)}
+              /><span>{COLUMN_LABELS[col]}</span></label
             >
           {/each}
         </div>
-      {/each}
-      <div class="cz-head">Card size</div>
-      <div class="cz-row">
-        <span>Title</span>
-        <div class="seg" role="group" aria-label="Title lines">
-          {#each [1, 2, 3, 0] as n (n)}
-            <button class:on={config.title_lines === n} onclick={() => board.setConfig({ title_lines: n })}
-              >{n ? `${n} line${n > 1 ? 's' : ''}` : 'Full'}</button
-            >
-          {/each}
+        {#if listCustomFields.length}
+          <div class="cz-head">Custom fields</div>
+          <div class="cz-chips" data-customize-custom-fields>
+            {#each listCustomFields as field (field.id)}
+              {@const key = customFieldColumnKey(field.id)}
+              <label class="cz-chip"
+                ><input
+                  type="checkbox"
+                  role="switch"
+                  checked={enabledColumns.has(key)}
+                  onchange={(e) => toggleColumn(key, e.currentTarget.checked)}
+                /><span>{field.name}</span></label
+              >
+            {/each}
+          </div>
+        {/if}
+      {:else}
+        <!-- What a card shows: each detail is a chip that is lit when on, grouped by kind. -->
+        {#each cardGroups as g (g.label)}
+          <div class="cz-head">{g.label}</div>
+          <div class="cz-chips">
+            {#each g.fields as f (f)}
+              <label class="cz-chip"
+                ><input
+                  type="checkbox"
+                  role="switch"
+                  checked={config.card_fields.includes(f)}
+                  onchange={(e) => toggleField(f, e.currentTarget.checked)}
+                /><span>{cardName(f)}</span></label
+              >
+            {/each}
+          </div>
+        {/each}
+        <div class="cz-head">Card size</div>
+        <div class="cz-row">
+          <span>Title</span>
+          <div class="seg" role="group" aria-label="Title lines">
+            {#each [1, 2, 3, 0] as n (n)}
+              <button class:on={config.title_lines === n} onclick={() => board.setConfig({ title_lines: n })}
+                >{n ? `${n} line${n > 1 ? 's' : ''}` : 'Full'}</button
+              >
+            {/each}
+          </div>
         </div>
-      </div>
+      {/if}
       <div class="cz-row">
         <span>Spacing</span>
         <div class="seg" role="group" aria-label="Density">
@@ -266,17 +325,19 @@
           >
         </div>
       </div>
-      <div class="cz-head">Columns</div>
+      <div class="cz-head">{isColumnLayout ? 'Groups & items' : 'Columns'}</div>
+      {#if !isColumnLayout}
+        <label class="switch-row"
+          ><span>Fold empty columns</span><input
+            type="checkbox"
+            role="switch"
+            checked={config.collapse_empty}
+            onchange={(e) => board.setConfig({ collapse_empty: e.currentTarget.checked })}
+          /></label
+        >
+      {/if}
       <label class="switch-row"
-        ><span>Fold empty columns</span><input
-          type="checkbox"
-          role="switch"
-          checked={config.collapse_empty}
-          onchange={(e) => board.setConfig({ collapse_empty: e.currentTarget.checked })}
-        /></label
-      >
-      <label class="switch-row"
-        ><span>Hide empty columns</span><input
+        ><span>{isColumnLayout ? 'Hide empty groups' : 'Hide empty columns'}</span><input
           type="checkbox"
           role="switch"
           checked={config.hide_empty_groups}

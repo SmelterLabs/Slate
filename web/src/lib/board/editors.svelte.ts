@@ -1,10 +1,13 @@
 // Structure and editors: sections, lists and their statuses, recurrence rules, tags,
 // and the favorites bar.
 
-import { api, get, patch, post, put } from '../api';
+import { api, del, get, patch, post, put } from '../api';
 import { moveBefore } from '../favorites';
 import { place, type StatusDraft, placeSection } from '../structure';
 import type {
+  CustomField,
+  CustomFieldCreate,
+  CustomFieldUpdate,
   Favorite,
   FavoriteKind,
   Item,
@@ -128,6 +131,85 @@ export class BoardEditors extends BoardRun {
     }
     this.lists[listId] = saved;
     return true;
+  }
+
+  // --- custom fields ---------------------------------------------------------------------
+
+  async createCustomField(listId: string, input: CustomFieldCreate): Promise<CustomField | null> {
+    const body: Record<string, unknown> = {
+      name: input.name.trim(),
+      field_type: input.field_type,
+    };
+    if (input.field_type === 'dropdown') body.options = input.options ?? [];
+    if (input.position !== undefined) body.position = input.position;
+    const field = await this.attempt(() => post<CustomField>(`/lists/${listId}/custom-fields`, body));
+    if (field) {
+      const list = this.lists[listId];
+      if (list) {
+        const next = [...(list.custom_fields ?? []).filter((f) => f.id !== field.id), field].sort(
+          (a, b) => a.position - b.position,
+        );
+        this.lists[listId] = { ...list, custom_fields: next };
+      }
+    }
+    return field;
+  }
+
+  async updateCustomField(
+    listId: string,
+    fieldId: string,
+    changes: CustomFieldUpdate,
+  ): Promise<CustomField | null> {
+    const body: Record<string, unknown> = {};
+    if (changes.name !== undefined) body.name = changes.name.trim();
+    if (changes.options !== undefined) body.options = changes.options;
+    if (changes.position !== undefined) body.position = changes.position;
+    const field = await this.attempt(() =>
+      patch<CustomField>(`/lists/${listId}/custom-fields/${fieldId}`, body),
+    );
+    if (field) {
+      const list = this.lists[listId];
+      if (list) {
+        const next = [...(list.custom_fields ?? []).filter((f) => f.id !== field.id), field].sort(
+          (a, b) => a.position - b.position,
+        );
+        this.lists[listId] = { ...list, custom_fields: next };
+      }
+    }
+    return field;
+  }
+
+  async reorderCustomFields(listId: string, fieldIds: string[]): Promise<CustomField[] | null> {
+    const fields = await this.attempt(() =>
+      put<CustomField[]>(`/lists/${listId}/custom-fields/order`, { field_ids: fieldIds }),
+    );
+    if (fields) {
+      const list = this.lists[listId];
+      if (list) this.lists[listId] = { ...list, custom_fields: fields };
+    }
+    return fields;
+  }
+
+  async deleteCustomField(listId: string, fieldId: string): Promise<boolean> {
+    const ok = await this.attempt(() => del(`/lists/${listId}/custom-fields/${fieldId}`).then(() => true));
+    if (ok) {
+      const list = this.lists[listId];
+      if (list) {
+        this.lists[listId] = {
+          ...list,
+          custom_fields: (list.custom_fields ?? []).filter((f) => f.id !== fieldId),
+        };
+      }
+      for (const it of Object.values(this.items)) {
+        if (it.list_id === listId && it.custom_fields && fieldId in it.custom_fields) {
+          const next = { ...it.custom_fields };
+          delete next[fieldId];
+          it.custom_fields = next;
+          this.sync(it.id);
+        }
+      }
+    }
+    return !!ok;
   }
 
   // --- recurrence rules ------------------------------------------------------------------

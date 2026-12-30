@@ -2,13 +2,15 @@
   // One spreadsheet row of the Table layout. Cells show plain text until the row is hovered or
   // focused; then the editors mount (status and priority selects, date pickers, pickers for
   // people and tags), so a few hundred rows stay cheap.
-  import { blockedTitle, dueLabel, isOpen, isOverdue, openBlockers } from '../lib/format';
+  import { stamp } from '../lib/activity';
+  import { saveControl } from '../lib/control';
+  import { blockedTitle, compactPreview, dueLabel, isOpen, isOverdue, openBlockers } from '../lib/format';
   import { hoverRow, leaveRow } from '../lib/itemrow';
   import { priorityLabel } from '../lib/priority';
   import { neighbour } from '../lib/near.svelte';
   import { pointer } from '../lib/pointer.svelte';
   import { board } from '../lib/store.svelte';
-  import type { Item, Priority } from '../lib/types';
+  import type { CustomField, CustomFieldValue, Item, Priority } from '../lib/types';
   import { isClosed } from '../lib/views';
   import AgentBadge from './AgentBadge.svelte';
   import AssigneePicker from './AssigneePicker.svelte';
@@ -30,11 +32,16 @@
   const need = $derived(board.needFor(item));
   const overdue = $derived(isOverdue(item, board.now));
   const selected = $derived(board.selected.has(item.id));
+  const canEdit = $derived(board.levelOn(item.list_id) === 'edit');
   let armed = $state(pointer.noHover);
   const isArmed = $derived(armed || pointer.noHover);
   let menuOpen = $state(false);
   let editingTitle = $state(false);
   let titleDraft = $state('');
+  let editingDesc = $state(false);
+  let descDraft = $state('');
+  let focusedCfId = $state<string | null>(null);
+  let cfDrafts = $state<Record<string, string>>({});
 
   function saveTitle() {
     if (!editingTitle) return;
@@ -43,12 +50,69 @@
     if (t && t !== item.title) void board.update(item.id, { title: t });
   }
 
+  function startEditDesc() {
+    if (!canEdit) {
+      void board.open(item.id);
+      return;
+    }
+    descDraft = item.body_md ?? '';
+    editingDesc = true;
+  }
+
+  function saveDesc() {
+    if (!editingDesc) return;
+    editingDesc = false;
+    const prev = item.body_md ?? '';
+    if (descDraft !== prev) void board.update(item.id, { body_md: descDraft });
+  }
+
+  function cfVal(fieldId: string): CustomFieldValue {
+    return item.custom_fields?.[fieldId] ?? null;
+  }
+
+  function cfStr(v: CustomFieldValue): string {
+    return typeof v === 'string' ? v : '';
+  }
+
+  function cfNumStr(v: CustomFieldValue): string {
+    return typeof v === 'number' ? String(v) : '';
+  }
+
+  async function commitCfText(field: CustomField) {
+    if (focusedCfId === field.id) focusedCfId = null;
+    const raw = cfDrafts[field.id] ?? cfStr(cfVal(field.id));
+    delete cfDrafts[field.id];
+    const next = raw.trim() === '' ? null : raw;
+    const cur = cfVal(field.id);
+    const prev = typeof cur === 'string' ? cur : null;
+    if (next === prev) return;
+    await save({ custom_fields: { [field.id]: next } });
+  }
+
+  async function commitCfNumber(field: CustomField) {
+    if (focusedCfId === field.id) focusedCfId = null;
+    const raw = (cfDrafts[field.id] ?? cfNumStr(cfVal(field.id))).trim();
+    delete cfDrafts[field.id];
+    const cur = cfVal(field.id);
+    const prev = typeof cur === 'number' ? cur : null;
+    let next: number | null;
+    if (raw === '') {
+      next = null;
+    } else {
+      const parsed = Number(raw);
+      if (!Number.isFinite(parsed)) return;
+      next = parsed;
+    }
+    if (next === prev) return;
+    await save({ custom_fields: { [field.id]: next } });
+  }
+
   const save = (changes: Record<string, unknown>) => board.update(item.id, changes);
 
   const INTERACTIVE = 'button, input, select, textarea, a, [role="button"], .picker-pop, .dd-panel, .menu-pop';
 
   function onRowClick(e: MouseEvent) {
-    if (editingTitle) return;
+    if (editingTitle || editingDesc) return;
     if ((e.target as HTMLElement | null)?.closest(INTERACTIVE)) return;
     if (e.shiftKey || board.selected.size) board.toggleSelect(item.id, e.shiftKey);
     else void board.open(item.id);
@@ -223,6 +287,171 @@
           <TagEditor tags={item.tags} onchange={(tags) => save({ tags })} />
         {:else}
           {#each item.tags as t (t)}<TagPill name={t} />{/each}
+        {/if}
+      {:else if c.kind === 'description'}
+        {@const preview = compactPreview(item.body_md, 140)}
+        {#if editingDesc}
+          <!-- svelte-ignore a11y_autofocus -->
+          <input
+            type="text"
+            class="t-desc-edit"
+            aria-label="Description"
+            autofocus
+            bind:value={descDraft}
+            onblur={saveDesc}
+            onkeydown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                saveDesc();
+              }
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                editingDesc = false;
+              }
+            }}
+          />
+        {:else if canEdit}
+          <button
+            type="button"
+            class="plain t-desc-btn"
+            aria-label="Edit description"
+            title={preview || 'Add description'}
+            onclick={startEditDesc}
+          >
+            {#if preview}
+              {preview}
+            {:else if item.body_md === undefined && item.has_body}
+              <span class="muted">…</span>
+            {:else}
+              <span class="muted">—</span>
+            {/if}
+          </button>
+        {:else}
+          <span class="t-desc-text" title={preview || undefined}>{preview || '—'}</span>
+        {/if}
+      {:else if c.kind === 'latest_comment'}
+        {@const lc = item.latest_comment}
+        {#if lc}
+          {@const who = (lc.author_id ? board.accountName(lc.author_id) : undefined) ?? lc.author_handle ?? 'Someone'}
+          {@const snippet = compactPreview(lc.snippet, 120)}
+          <button
+            type="button"
+            class="plain t-comment-btn"
+            title="{who} ({stamp(lc.created_at, board.now)}): {snippet}"
+            onclick={() => void board.open(item.id)}
+          >
+            <span class="t-comment-author">{who}:</span>
+            <span class="t-comment-body">{snippet}</span>
+          </button>
+        {:else if item.comment_count > 0 && lc === undefined}
+          <span class="muted">…</span>
+        {:else}
+          <span class="muted">—</span>
+        {/if}
+      {:else if c.kind === 'custom' && c.field}
+        {@const field = c.field}
+        {@const val = cfVal(field.id)}
+        {@const ownList = item.list_id === field.list_id}
+        {#if !ownList}
+          <span class="muted">—</span>
+        {:else if field.field_type === 'checkbox'}
+          <label class="t-cf-check">
+            <input
+              type="checkbox"
+              aria-label={field.name}
+              disabled={!canEdit}
+              checked={val === true}
+              onchange={(e) => {
+                const el = e.currentTarget;
+                const next = el.checked;
+                const saved = () => cfVal(field.id) === true;
+                void saveControl(el, saved, () => save({ custom_fields: { [field.id]: next } }));
+              }}
+            />
+          </label>
+        {:else if field.field_type === 'dropdown'}
+          {#if isArmed && canEdit}
+            <select
+              class="t-cf-input"
+              aria-label={field.name}
+              value={cfStr(val)}
+              onchange={(e) => {
+                const el = e.currentTarget;
+                const next = el.value || null;
+                const saved = () => cfStr(cfVal(field.id));
+                void saveControl(el, saved, () => save({ custom_fields: { [field.id]: next } }));
+              }}
+            >
+              <option value="">—</option>
+              {#each field.options ?? [] as opt (opt)}
+                <option value={opt}>{opt}</option>
+              {/each}
+            </select>
+          {:else}
+            <span class={cfStr(val) ? 't-cf-val' : 'muted'}>{cfStr(val) || '—'}</span>
+          {/if}
+        {:else if field.field_type === 'number'}
+          {#if isArmed && canEdit}
+            <input
+              type="number"
+              step="any"
+              class="t-cf-input"
+              aria-label={field.name}
+              placeholder="—"
+              value={focusedCfId === field.id ? (cfDrafts[field.id] ?? '') : cfNumStr(val)}
+              onfocus={() => {
+                focusedCfId = field.id;
+                cfDrafts[field.id] = cfNumStr(val);
+              }}
+              oninput={(e) => (cfDrafts[field.id] = e.currentTarget.value)}
+              onblur={() => void commitCfNumber(field)}
+              onkeydown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                }
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  focusedCfId = null;
+                  delete cfDrafts[field.id];
+                  e.currentTarget.blur();
+                }
+              }}
+            />
+          {:else}
+            <span class={cfNumStr(val) ? 't-cf-val' : 'muted'}>{cfNumStr(val) || '—'}</span>
+          {/if}
+        {:else if field.field_type === 'text'}
+          {#if isArmed && canEdit}
+            <input
+              type="text"
+              class="t-cf-input"
+              aria-label={field.name}
+              placeholder="—"
+              maxlength="2000"
+              value={focusedCfId === field.id ? (cfDrafts[field.id] ?? '') : cfStr(val)}
+              onfocus={() => {
+                focusedCfId = field.id;
+                cfDrafts[field.id] = cfStr(val);
+              }}
+              oninput={(e) => (cfDrafts[field.id] = e.currentTarget.value)}
+              onblur={() => void commitCfText(field)}
+              onkeydown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                }
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  focusedCfId = null;
+                  delete cfDrafts[field.id];
+                  e.currentTarget.blur();
+                }
+              }}
+            />
+          {:else}
+            <span class={cfStr(val) ? 't-cf-val' : 'muted'} title={cfStr(val) || undefined}>{cfStr(val) || '—'}</span>
+          {/if}
         {/if}
       {/if}
     </td>

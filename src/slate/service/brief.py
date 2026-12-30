@@ -197,6 +197,7 @@ def _other_writers(session: Session, item: Item, owner_id: str | None) -> list[s
         others = and_(Account.kind == AccountKind.person, Account.id != owner_id)
     text = or_(
         Event.type == "item.created",
+        Event.type == "item.custom_field_updated",
         and_(Event.type == "item.updated", Event.field.in_(("title", "body_md", "acceptance_md"))),
         Event.type.like("checklist.%"),
     )
@@ -308,6 +309,29 @@ def brief(session: Session, item_id: str, *, ask: str, account_id: str | None = 
         out += ["", item.body_md.strip()]
     if (item.acceptance_md or "").strip():
         out += ["", "Done means:", item.acceptance_md.strip()]
+    from slate.service import custom_fields as custom_fields_svc
+
+    cf_defs = custom_fields_svc.fields_by_list(session, [item.list_id])[item.list_id]
+    if cf_defs:
+        cf_vals = custom_fields_svc.values_for_items(session, [item.id])[item.id]
+        cf_lines: list[str] = []
+        for f in cf_defs:
+            if f.id not in cf_vals:
+                continue
+            val = cf_vals[f.id]
+            if val is None:
+                continue
+            if isinstance(val, str):
+                if not val.strip():
+                    continue
+                rendered = val.strip()
+            elif isinstance(val, bool):
+                rendered = "true" if val else "false"
+            else:
+                rendered = str(val)
+            cf_lines.append(f"- {f.name}: {rendered}")
+        if cf_lines:
+            out += ["", "Custom fields:", *cf_lines]
     lists = session.scalars(
         select(Checklist).where(Checklist.item_id == item.id).order_by(Checklist.position)
     ).all()

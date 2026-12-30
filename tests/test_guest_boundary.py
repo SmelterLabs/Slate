@@ -13,11 +13,12 @@ import re
 from datetime import timedelta
 
 import pytest
+from sqlalchemy import select
 
 from conftest import API
 from slate.db import SessionLocal
 from slate.models import ChatWake, DocWake, Event, Item, Source, WorkLease, utcnow
-from slate.service import access, attention, due, turns, work
+from slate.service import access, attention, custom_fields, due, turns, work
 from slate.service.core import Actor, apply_change, event_payload
 from test_mcp import call, http_mcp, ok
 
@@ -457,6 +458,7 @@ EXTRA = [
     "/api/v1/inbox?limit=200",
     "/api/v1/inbox/alerts?after=0",
     "/api/v1/items?fields=id,standing,stalled,ask,later,parked_until,parked_note",
+    "/api/v1/items?fields=id,body_md,latest_comment,custom_fields",
     "/api/v1/search?q=card",
     "/api/v1/search?q=agent",
     "/api/v1/checkin?since=0",
@@ -1837,3 +1839,69 @@ def test_guest_scrub_preserves_fields_matching_workspace_agent_handles(client, a
     }
     for hidden in (reactions_agent, status_agent, title_agent):
         assert hidden["id"] not in str(mixed)
+
+
+@pytest.mark.parametrize("who", ["guest", "other-agent"])
+def test_custom_fields_respect_guest_boundary_and_scrub(client, db, world, who):
+    headers = world["guests"][who]
+    (list_id,) = world["ids"]["list_id"]
+    hidden_list_id = world["hidden_ids"][1]
+    card_id = world["ids"]["item_id"][0]
+    agent_id = world["agent"]["id"]
+
+    # Workspace agent creates a custom field on the shared list and sets a value on the shared
+    # card; another field lives on the hidden list.
+    agent_actor = Actor(agent_id, Source.api)
+    shared_field = custom_fields.create_field(
+        db, agent_actor, list_id, name="Phase", field_type="text"
+    )
+    hidden_field = custom_fields.create_field(
+        db, agent_actor, hidden_list_id, name="Internal Secret", field_type="text"
+    )
+    custom_fields.set_item_value(db, agent_actor, card_id, shared_field.id, "alpha")
+    custom_fields.set_item_value(db, agent_actor, world["elsewhere_card"], hidden_field.id, SECRET)
+
+    # Guest sees the shared list's field and value, never the hidden list's field or secret.
+    lst = _ok(client.get(f"{API}/lists/{list_id}", headers=headers))
+    assert [f["id"] for f in lst["custom_fields"]] == [shared_field.id]
+    assert hidden_field.id not in str(lst)
+
+    item = _ok(client.get(f"{API}/items/{card_id}", headers=headers))
+    assert item["custom_fields"] == {shared_field.id: "alpha"}
+
+    # Stored custom field events written by the workspace agent never leak its actor_id or hidden
+    # list events to a guest.
+    evs = _ok(client.get(f"{API}/events?limit=1000", headers=headers))["events"]
+    assert _leaks(str(evs), world["agent"]) == []
+    assert hidden_field.id not in str(evs)
+
+    # Live EventGate projects shared custom field edits anonymously and blocks hidden list events.
+    guest_acct = _ok(client.get(f"{API}/me", headers=headers))["account"]
+    gate = access.EventGate(guest_acct["id"])
+    gate.load(db)
+    shared_ev = db.scalar(
+        select(Event)
+        .where(Event.type == "list.custom_field_created", Event.subject_id == list_id)
+        .order_by(Event.id.desc())
+    )
+    hidden_ev = db.scalar(
+        select(Event)
+        .where(Event.type == "list.custom_field_created", Event.subject_id == hidden_list_id)
+        .order_by(Event.id.desc())
+    )
+    val_ev = db.scalar(
+        select(Event)
+        .where(Event.type == "item.custom_field_updated", Event.item_id == card_id)
+        .order_by(Event.id.desc())
+    )
+    proj_shared = gate.project(db, event_payload(shared_ev))
+    proj_val = gate.project(db, event_payload(val_ev))
+    assert proj_shared is not None and proj_shared["actor_id"] is None
+    assert proj_val is not None and proj_val["actor_id"] is None
+    assert gate.project(db, event_payload(hidden_ev)) is None
+
+    # A text value that happens to carry a workspace agent id is scrubbed for guests.
+    custom_fields.set_item_value(db, agent_actor, card_id, shared_field.id, agent_id)
+    scrubbed_item = _ok(client.get(f"{API}/items/{card_id}", headers=headers))
+    assert scrubbed_item["custom_fields"][shared_field.id] is None
+    assert _leaks(str(scrubbed_item), world["agent"]) == []

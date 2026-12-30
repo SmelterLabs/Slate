@@ -86,6 +86,7 @@ SKIPPABLE_TYPES = frozenset(
         "item.blocked",
         "item.commented",
         "item.created",
+        "item.custom_field_updated",
         "item.deleted",
         "item.due",
         "item.due_realigned",

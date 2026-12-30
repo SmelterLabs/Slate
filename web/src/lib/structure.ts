@@ -1,7 +1,7 @@
 // Pure helpers for managing structure from the board: reordering sections and
 // lists, and the statuses editor's guard. Unit-tested; the store does the writes.
 
-import type { Item, StatusKind } from './types';
+import type { CustomField, CustomFieldType, Item, StatusKind } from './types';
 
 export interface Positioned {
   id: string;
@@ -111,3 +111,43 @@ export const SWATCHES = [
   '#3ecf8e',
   '#ff5c5c',
 ];
+
+export const CUSTOM_FIELD_TYPES: { type: CustomFieldType; label: string }[] = [
+  { type: 'text', label: 'Short text' },
+  { type: 'dropdown', label: 'Dropdown' },
+  { type: 'number', label: 'Number' },
+  { type: 'checkbox', label: 'Checkbox' },
+];
+
+export function customFieldTypeLabel(type: CustomFieldType): string {
+  return CUSTOM_FIELD_TYPES.find((t) => t.type === type)?.label ?? type;
+}
+
+/** Validate a custom field name and (for dropdowns) options against sibling fields on the list. */
+export function customFieldProblem(
+  name: string,
+  fieldType: CustomFieldType,
+  options: string[],
+  siblings: Pick<CustomField, 'id' | 'name'>[],
+  editingId?: string,
+): string | null {
+  const cleanName = name.trim();
+  if (!cleanName) return 'Field name is required.';
+  if (cleanName.length > 100) return 'Field name must be 100 characters or fewer.';
+  if (siblings.some((f) => f.id !== editingId && f.name.trim().toLowerCase() === cleanName.toLowerCase())) {
+    return `"${cleanName}" already exists on this list.`;
+  }
+  if (fieldType === 'dropdown') {
+    if (!options.length) return 'Dropdown fields need at least one option.';
+    const seen = new Set<string>();
+    for (const raw of options) {
+      const opt = raw.trim();
+      if (!opt) return 'Every dropdown option needs a label.';
+      if (opt.length > 100) return 'Dropdown options must be 100 characters or fewer.';
+      const key = opt.toLowerCase();
+      if (seen.has(key)) return `Option "${opt}" appears twice.`;
+      seen.add(key);
+    }
+  }
+  return null;
+}

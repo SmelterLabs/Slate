@@ -192,3 +192,4 @@ export async function get<T>(path: string, { giveUpAfter = 0 } = {}): Promise<T>
 export const post = <T>(path: string, body?: unknown) => api<T>('POST', path, body ?? {});
 export const patch = <T>(path: string, body: unknown) => api<T>('PATCH', path, body);
 export const put = <T>(path: string, body: unknown) => api<T>('PUT', path, body);
+export const del = <T = void>(path: string) => api<T>('DELETE', path);

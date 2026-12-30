@@ -67,7 +67,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 
 - Create, rename, reorder or archive sections and lists; restore them from Archive.
 - Drag a list onto another list (before it) or a section heading (last) to reorder or move it; or ⋯ → Move to and pick a destination section.
-- List settings: statuses (add, rename, recolour, reorder, kind, default), with a fallback when a removed status still holds cards.
+- List settings: statuses (add, rename, recolour, reorder, kind, default) with a fallback when a removed status still holds cards, plus list-scoped custom fields (Short text, Dropdown with option editing, Number, Checkbox; rename, reorder, delete with confirmation).
 - Use Show cards from to bring in other sections, hide local cards or include everyone.
 - Sidebar counts: open per list, Everything's overdue-plus-due-today, a Needs-you mark per list; reference lists and Later cards never count.
 - Star tasks, sections, lists, documents and saved views; reorder up to 50 favourites.
@@ -86,10 +86,11 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 - Toolbar changes are drafts on the account, kept across reload and devices until Save, Save as new or Revert.
 - Return to the last view per scope; rename, duplicate, pin or remove tabs.
 - Restore an archived view through the API without reconstructing its filters.
-- Customize: card details as chips, title lines, density, fold or hide empty columns, named due days.
+- Customize: on Board, card details as chips, title lines, density, fold or hide empty columns, named due days; on Table and List, toggle any built-in column (Status, Assignees, Due date, Start date, Priority, Tags, Description, Latest comment, and List on multi-list views) plus that list's custom fields per view (Description and Latest comment are opt-in and load on demand).
 - A Later group at the end of Board and List (folded) holds cards scheduled for later; the Table shows them in place.
 - Subtasks as their own cards, with a "Subtask of" label and a line to the parent.
-- Table: hover to edit fields, select the title to open the task or the pencil to rename.
+- Table: hover or click to edit built-in fields, click-to-edit Description, read-only Latest comment snippets (click to open the card), inline-editable custom fields, select the title to open the task or the pencil to rename.
+- List: dynamic column headers and rows respecting the view's Customize toggles for built-in and list custom fields.
 - Switch on Me or Closed and combine with a local search without changing the saved view.
 
 ### Cards and columns
@@ -165,12 +166,12 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 
 ### Task window
 
-[Task details](docs/task-window.md#task-window-comments-checklists-files-watchers-activity) · [Task links](src/slate/service/links.py) · [Drafts](docs/task-window.md#drafts-unsent-text)
+[Task details](docs/task-window.md#task-window-comments-checklists-files-watchers-activity) · [Custom fields](src/slate/service/custom_fields.py) · [Task links](src/slate/service/links.py) · [Drafts](docs/task-window.md#drafts-unsent-text)
 
 - Header: crumbs to the list and each ancestor, copy ID, star, copy link, Move, ⋯, dock, close.
 - Copy Markdown, navigate to a parent or manage attachments and checklists from the task menu.
 - Title saves on Enter/blur and on close; Escape reverts it.
-- Set owners, priority, dates, tags, Done means, reminders, waits and repeat rules.
+- Set owners, priority, dates, tags, Done means, reminders, waits, repeat rules and list-scoped custom fields (Short text, Dropdown, Number, Checkbox).
 - Autosave a description; create nested subtasks up to four levels deep.
 - Completing or closing the task closes the window; reopening keeps it open.
 - Agent cards put the conversation first and fold fields into Details.

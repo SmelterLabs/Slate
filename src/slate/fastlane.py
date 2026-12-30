@@ -61,7 +61,7 @@ CURSOR_HEADER = "X-Slate-Cursor"
 CACHEABLE = re.compile(
     r"^/api/v1/(items/[0-9A-Za-z]{12}"
     r"/(events|versions|activity|watchers|comments|checklists|attachments|links)"
-    r"|lists(/[0-9A-Za-z]{12})?"
+    r"|lists(/[0-9A-Za-z]{12}(/custom-fields)?)?"
     r"|tags|views(/[0-9A-Za-z]{12})?|accounts|favorites|me"
     r"|docs(/[0-9A-Za-z]{12}(/versions)?)?)$"
 )

@@ -89,6 +89,9 @@ from slate.api.schemas import (
     ChecklistIn,
     ChecklistPatch,
     CommentIn,
+    CustomFieldIn,
+    CustomFieldOrderIn,
+    CustomFieldPatch,
     ItemOut,
     ItemPatch,
     LinkIn,
@@ -391,6 +394,15 @@ class ChecklistEntryRef(P):
 
 class TagRef(P):
     tag: str = Field(description="Tag name or id")
+
+
+class ListRef(P):
+    id: str = Field(description="List id")
+
+
+class CustomFieldRef(P):
+    id: str = Field(description="List id")
+    field_id: str = Field(description="Custom field id")
 
 
 class AccountRef(P):
@@ -698,7 +710,8 @@ ITEM_ACTIONS = {
     "update": bind(
         items_api.update_item,
         "patch item fields. status selects a list column. assignees and tags replace their "
-        "whole sets. When parking a card, send parked_until and parked_note together",
+        "whole sets. custom_fields maps list custom field id to value (or null to clear). "
+        "When parking a card, send parked_until and parked_note together",
         with_id(ItemPatch, "id", "Item id"),
     ),
     "report": bind(
@@ -846,7 +859,7 @@ ITEM_ACTIONS = {
 # Lists, sections, tags ----------------------------------------------------------------------
 
 LIST_ACTIONS = {
-    "list": bind(lists_api.list_lists, "lists with their statuses"),
+    "list": bind(lists_api.list_lists, "lists with their statuses and custom fields"),
     "create": bind(
         lists_api.create_list, "a list in a section (default statuses open, active, done)"
     ),
@@ -860,6 +873,37 @@ LIST_ACTIONS = {
         "replace the statuses (columns) in order; fallback for stranded items",
         with_id(StatusesPut, "id", "List id"),
         send="all",
+    ),
+    "custom_fields": bind(
+        lists_api.list_custom_fields,
+        "the list's custom field definitions in display order",
+        ListRef,
+    ),
+    "create_custom_field": bind(
+        lists_api.create_custom_field,
+        "add a list-scoped custom field (text, dropdown, number or checkbox)",
+        with_id(CustomFieldIn, "id", "List id"),
+    ),
+    "update_custom_field": bind(
+        lists_api.update_custom_field,
+        "rename, reposition, or replace dropdown choices for a list custom field",
+        with_id(
+            CustomFieldPatch,
+            "id",
+            "List id",
+            field_id=(str, Field(description="Custom field id")),
+        ),
+    ),
+    "reorder_custom_fields": bind(
+        lists_api.reorder_custom_fields,
+        "reorder every custom field of the list",
+        with_id(CustomFieldOrderIn, "id", "List id"),
+    ),
+    "delete_custom_field": bind(
+        lists_api.delete_custom_field,
+        "delete a list custom field and its stored item values",
+        CustomFieldRef,
+        empty=_deleted("deleted", "field_id"),
     ),
 }
 

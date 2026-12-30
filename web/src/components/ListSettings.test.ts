@@ -2,17 +2,19 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { settle } from '../lib/board/testkit';
-import { LIST } from '../lib/fixtures';
-import type { List } from '../lib/types';
+import { LIST, item } from '../lib/fixtures';
+import type { CustomField, List } from '../lib/types';
 
-const { patchMock, putMock } = vi.hoisted(() => ({
-  patchMock: vi.fn<(path: string, body: unknown) => Promise<List>>(),
-  putMock: vi.fn(async () => LIST),
+const { patchMock, putMock, postMock, delMock } = vi.hoisted(() => ({
+  patchMock: vi.fn<(path: string, body: unknown) => Promise<unknown>>(),
+  putMock: vi.fn<(path: string, body: unknown) => Promise<unknown>>(async () => LIST),
+  postMock: vi.fn<(path: string, body: unknown) => Promise<unknown>>(),
+  delMock: vi.fn<(path: string) => Promise<void>>(async () => undefined),
 }));
 
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
-  return { ...actual, get: vi.fn(async () => []), patch: patchMock, put: putMock };
+  return { ...actual, get: vi.fn(async () => []), post: postMock, patch: patchMock, put: putMock, del: delMock };
 });
 
 import { board } from '../lib/store.svelte';
@@ -161,5 +163,154 @@ describe('ListSettings', () => {
     board.lists.L1 = { ...board.lists.L1, kind: 'drawer', reference: true };
     open();
     expect(target.querySelector('[aria-label="Reference list: not counted as work"]')).toBeNull();
+    expect(target.querySelector('[data-custom-fields-editor]')).toBeNull();
+  });
+
+  it('creates text, dropdown, number and checkbox custom fields with dropdown option editing', async () => {
+    let seq = 1;
+    postMock.mockImplementation(async (_path, body) => {
+      const b = body as { name: string; field_type: CustomField['field_type']; options?: string[] };
+      const pos = (board.lists.L1.custom_fields ?? []).length;
+      return {
+        id: `cf_${seq++}`,
+        list_id: 'L1',
+        name: b.name,
+        field_type: b.field_type,
+        options: b.field_type === 'dropdown' ? (b.options ?? []) : null,
+        position: pos,
+        created_at: '2026-10-20T00:00:00Z',
+        updated_at: '2026-10-20T00:00:00Z',
+      } satisfies CustomField;
+    });
+    open();
+
+    // Create a Short text field
+    button('+ Add custom field').click();
+    flushSync();
+    type('[aria-label="New field name"]', 'Client');
+    button('Add field').click();
+    await vi.waitFor(() => expect(board.lists.L1.custom_fields).toHaveLength(1));
+    expect(postMock).toHaveBeenLastCalledWith('/lists/L1/custom-fields', {
+      name: 'Client',
+      field_type: 'text',
+    });
+
+    // Create a Dropdown field: add options, edit, reorder, remove
+    button('+ Add custom field').click();
+    flushSync();
+    type('[aria-label="New field name"]', 'Stage');
+    const typeSelect = target.querySelector<HTMLSelectElement>('[aria-label="New field type"]')!;
+    typeSelect.value = 'dropdown';
+    typeSelect.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+
+    type('[data-cf-options="new"] [aria-label="Option 1"]', 'Review');
+    button('+ Add option').click();
+    flushSync();
+    type('[data-cf-options="new"] [aria-label="Option 2"]', 'Draft');
+    button('+ Add option').click();
+    flushSync();
+    type('[data-cf-options="new"] [aria-label="Option 3"]', 'Unused');
+    // Reorder: move Option 2 ("Draft") up to position 1
+    target.querySelector<HTMLButtonElement>('[data-cf-options="new"] [aria-label="Move option 2 up"]')!.click();
+    flushSync();
+    // Remove Option 3 ("Unused")
+    target.querySelector<HTMLButtonElement>('[data-cf-options="new"] [aria-label="Remove option 3"]')!.click();
+    flushSync();
+
+    button('Add field').click();
+    await vi.waitFor(() => expect(board.lists.L1.custom_fields).toHaveLength(2));
+    expect(postMock).toHaveBeenLastCalledWith('/lists/L1/custom-fields', {
+      name: 'Stage',
+      field_type: 'dropdown',
+      options: ['Draft', 'Review'],
+    });
+  });
+
+  it('renames, edits dropdown options, reorders and deletes custom fields with confirmation', async () => {
+    const f1: CustomField = {
+      id: 'cf1',
+      list_id: 'L1',
+      name: 'Client',
+      field_type: 'text',
+      options: null,
+      position: 0,
+      created_at: '2026-10-20T00:00:00Z',
+      updated_at: '2026-10-20T00:00:00Z',
+    };
+    const f2: CustomField = {
+      id: 'cf2',
+      list_id: 'L1',
+      name: 'Stage',
+      field_type: 'dropdown',
+      options: ['Draft', 'Ready'],
+      position: 1,
+      created_at: '2026-10-20T00:00:00Z',
+      updated_at: '2026-10-20T00:00:00Z',
+    };
+    board.lists.L1 = { ...LIST_WITH, custom_fields: [f1, f2] };
+    board.items = { I1: item({ id: 'I1', list_id: 'L1', custom_fields: { cf1: 'Harbor', cf2: 'Draft' } }) };
+
+    patchMock.mockImplementation(async (path, body) => {
+      if (path.startsWith('/lists/L1/custom-fields/')) {
+        const fid = path.split('/').at(-1)!;
+        const cur = board.lists.L1.custom_fields!.find((f) => f.id === fid)!;
+        return { ...cur, ...(body as object) };
+      }
+      return { ...board.lists.L1, ...(body as object) };
+    });
+    putMock.mockImplementation(async (path, body) => {
+      if (path === '/lists/L1/custom-fields/order') {
+        const ids = (body as { field_ids: string[] }).field_ids;
+        const byId = new Map(board.lists.L1.custom_fields!.map((f) => [f.id, f]));
+        return ids.map((id, position) => ({ ...byId.get(id)!, position }));
+      }
+      return LIST;
+    });
+
+    open();
+
+    // Rename f1 on blur
+    const nameInput = target.querySelector<HTMLInputElement>('[aria-label="Custom field name for Client"]')!;
+    nameInput.focus();
+    type('[aria-label="Custom field name for Client"]', 'Account');
+    nameInput.blur();
+    await vi.waitFor(() => expect(board.lists.L1.custom_fields![0].name).toBe('Account'));
+    expect(patchMock).toHaveBeenLastCalledWith('/lists/L1/custom-fields/cf1', { name: 'Account' });
+
+    // Edit dropdown options on f2
+    target.querySelector<HTMLButtonElement>('[data-cf-options-toggle="cf2"]')!.click();
+    flushSync();
+    button('+ Add option').click();
+    flushSync();
+    type('[data-cf-options="cf2"] [aria-label="Option 3"]', 'Shipped');
+    target.querySelector<HTMLButtonElement>('[data-cf-options="cf2"] [aria-label="Move option 3 up"]')!.click();
+    flushSync();
+    button('Save options').click();
+    await vi.waitFor(() => expect(board.lists.L1.custom_fields![1].options).toEqual(['Draft', 'Shipped', 'Ready']));
+    expect(patchMock).toHaveBeenLastCalledWith('/lists/L1/custom-fields/cf2', {
+      options: ['Draft', 'Shipped', 'Ready'],
+    });
+
+    // Reorder: move f2 up
+    target.querySelector<HTMLButtonElement>('[aria-label="Move Stage up"]')!.click();
+    await vi.waitFor(() => expect(board.lists.L1.custom_fields!.map((f) => f.id)).toEqual(['cf2', 'cf1']));
+    expect(putMock).toHaveBeenLastCalledWith('/lists/L1/custom-fields/order', { field_ids: ['cf2', 'cf1'] });
+
+    // Delete f1 requires confirmation: cancel leaves it alone, confirm deletes it and strips item values
+    target.querySelector<HTMLButtonElement>('[aria-label="Delete Account"]')!.click();
+    flushSync();
+    expect(target.querySelector('[data-cf-confirm="cf1"]')).not.toBeNull();
+    target.querySelector<HTMLButtonElement>('[data-cf-confirm="cf1"] .link')!.click();
+    flushSync();
+    expect(delMock).not.toHaveBeenCalled();
+    expect(board.lists.L1.custom_fields).toHaveLength(2);
+
+    target.querySelector<HTMLButtonElement>('[aria-label="Delete Account"]')!.click();
+    flushSync();
+    target.querySelector<HTMLButtonElement>('[data-cf-confirm="cf1"] .danger')!.click();
+    await vi.waitFor(() => expect(board.lists.L1.custom_fields!.map((f) => f.id)).toEqual(['cf2']));
+    expect(delMock).toHaveBeenCalledWith('/lists/L1/custom-fields/cf1');
+    expect(board.items.I1.custom_fields).toEqual({ cf2: 'Draft' });
   });
 });

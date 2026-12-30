@@ -11,6 +11,7 @@ import { priorityLong } from './priority';
 import { bareInstant, clockTime, parseHHMM, whenDay, workspaceInstant, workspaceTimezone } from './timezone';
 import type {
   Account,
+  CustomField,
   Item,
   List,
   Priority,
@@ -69,6 +70,126 @@ export type CardField =
   | 'recurrence'
   | 'blocked';
 
+/** Built-in Table/List columns in canonical display order. */
+export const BUILTIN_COLUMNS = [
+  'list',
+  'status',
+  'assignees',
+  'due',
+  'start',
+  'priority',
+  'tags',
+  'description',
+  'latest_comment',
+] as const;
+export type BuiltinColumn = (typeof BUILTIN_COLUMNS)[number];
+
+export const COLUMN_LABELS: Record<BuiltinColumn, string> = {
+  list: 'List',
+  status: 'Status',
+  assignees: 'Assignees',
+  due: 'Due date',
+  start: 'Start date',
+  priority: 'Priority',
+  tags: 'Tags',
+  description: 'Description',
+  latest_comment: 'Latest comment',
+};
+
+/** Built-in columns enabled by default in Table and List views (Description & Latest comment are opt-in). */
+export const DEFAULT_COLUMNS: BuiltinColumn[] = [
+  'status',
+  'assignees',
+  'due',
+  'priority',
+  'tags',
+];
+
+export type ViewColumnKind = BuiltinColumn | 'custom';
+
+export interface ViewColumn {
+  key: string;
+  kind: ViewColumnKind;
+  label: string;
+  sort: SortField | null;
+  field?: CustomField;
+}
+
+export function defaultColumns(scope: Scope): string[] {
+  return scope.kind === 'list' ? [...DEFAULT_COLUMNS] : ['list', ...DEFAULT_COLUMNS];
+}
+
+export function customFieldColumnKey(fieldId: string): string {
+  return `cf:${fieldId}`;
+}
+
+export function customFieldIdFromColumn(key: string): string | null {
+  return key.startsWith('cf:') && key.length > 3 ? key.slice(3) : null;
+}
+
+/** Built-in columns that make sense for `scope` (`list` only on multi-list scopes). */
+export function availableBuiltinColumns(scope: Scope): BuiltinColumn[] {
+  return scope.kind === 'list'
+    ? BUILTIN_COLUMNS.filter((c) => c !== 'list')
+    : [...BUILTIN_COLUMNS];
+}
+
+/** Legacy Table column fallback for saved Table views predating `ViewConfig.columns`. */
+function legacyTableColumns(cardFields: readonly string[], scope: Scope): string[] {
+  const show = new Set<string>(cardFields);
+  const cols: string[] = [];
+  if (scope.kind !== 'list' && show.has('list')) cols.push('list');
+  cols.push('status');
+  for (const col of ['assignees', 'due', 'start', 'priority', 'tags'] as const) {
+    if (show.has(col)) cols.push(col);
+  }
+  return cols;
+}
+
+/** Enabled columns for Table and List views, strictly scoping custom fields to a single list view. */
+export function resolveColumns(
+  config: ViewConfig,
+  scope: Scope,
+  lists: Record<string, List>,
+): ViewColumn[] {
+  const rawCols =
+    config.columns ??
+    (config.layout === 'table' && Array.isArray(config.card_fields)
+      ? legacyTableColumns(config.card_fields, scope)
+      : defaultColumns(scope));
+  const enabled = new Set<string>(rawCols);
+  const cols: ViewColumn[] = [];
+  const sortOf: Partial<Record<BuiltinColumn, SortField>> = {
+    due: 'due',
+    start: 'start',
+    priority: 'priority',
+  };
+  for (const col of availableBuiltinColumns(scope)) {
+    if (!enabled.has(col)) continue;
+    cols.push({
+      key: col,
+      kind: col,
+      label: COLUMN_LABELS[col],
+      sort: sortOf[col] ?? null,
+    });
+  }
+  if (scope.kind === 'list') {
+    const fields = [...(lists[scope.id]?.custom_fields ?? [])].sort((a, b) => a.position - b.position);
+    for (const field of fields) {
+      const key = customFieldColumnKey(field.id);
+      if (!enabled.has(key)) continue;
+      cols.push({
+        key,
+        kind: 'custom',
+        label: field.name,
+        sort: null,
+        field,
+      });
+    }
+  }
+  return cols;
+}
+
 export interface SortKey {
   field: SortField;
   dir: 'asc' | 'desc';
@@ -96,6 +217,8 @@ export interface ViewConfig {
   hide_empty_groups: boolean;
   density: 'comfortable' | 'compact';
   card_fields: CardField[];
+  /** Enabled Table/List column keys (built-in column names and `cf:<field_id>` for list custom fields). */
+  columns?: string[];
   /** Lines of title a card shows before "…"; 0 shows it all. */
   title_lines: number;
   /** Empty columns shrink to a thin strip (ClickUp), still a drop target. */
@@ -261,6 +384,7 @@ export function baseConfig(): ViewConfig {
 /** The view a scope shows before anyone saves one there. */
 export function defaultConfig(scope: Scope): ViewConfig {
   const c = baseConfig();
+  c.columns = defaultColumns(scope);
   if (scope.kind === 'list') {
     // A list's own words: its status columns, in its order.
     c.group_by = 'status';
@@ -302,6 +426,13 @@ export function normalizeConfig(raw: Partial<ViewConfig> | null | undefined, sco
   if (!c.filter || !Array.isArray(c.filter.rules)) c.filter = { op: 'and', rules: [] };
   c.filter = { ...c.filter, rules: readableRules(c.filter.rules) };
   if (!Array.isArray(c.card_fields)) c.card_fields = [...DEFAULT_CARD_FIELDS];
+  if (Array.isArray(raw?.columns)) {
+    c.columns = [...new Set(raw.columns.filter((col): col is string => typeof col === 'string'))];
+  } else if (c.layout === 'table' && Array.isArray(raw?.card_fields)) {
+    c.columns = legacyTableColumns(raw.card_fields, scope);
+  } else {
+    c.columns = defaultColumns(scope);
+  }
   if (typeof c.title_lines !== 'number') c.title_lines = 2;
   if (typeof raw?.collapse_empty !== 'boolean') c.collapse_empty = scope.kind !== 'list';
   return c;

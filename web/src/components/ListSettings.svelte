@@ -6,13 +6,16 @@
   import { board } from '../lib/store.svelte';
   import Icon from './Icon.svelte';
   import {
+    CUSTOM_FIELD_TYPES,
     SWATCHES,
+    customFieldProblem,
+    customFieldTypeLabel,
     draftProblem,
     draftWarning,
     strandedCount,
     type StatusDraft,
   } from '../lib/structure';
-  import type { Assignee, List, StatusKind } from '../lib/types';
+  import type { Assignee, CustomField, CustomFieldType, List, StatusKind } from '../lib/types';
   import { trapFocus } from '../lib/focustrap';
   import AssigneePicker from './AssigneePicker.svelte';
   import TagEditor from './TagEditor.svelte';
@@ -141,7 +144,218 @@
   function kindColor(kind: StatusKind) {
     return `var(--kind-${kind})`;
   }
+
+  // --- custom fields ---------------------------------------------------------------------
+  const customFields = $derived(
+    [...(list.custom_fields ?? [])].sort((a, b) => a.position - b.position),
+  );
+  let cfBusy = $state(false);
+  let nameDrafts = $state<Record<string, string>>({});
+  let focusedFieldId = $state<string | null>(null);
+  let rowErrors = $state<Record<string, string>>({});
+  let optionsFor = $state<string | null>(null);
+  let editOptions = $state<string[]>([]);
+  let confirmDeleteId = $state<string | null>(null);
+  let addingField = $state(false);
+  let newName = $state('');
+  let newType = $state<CustomFieldType>('text');
+  let newOptions = $state<string[]>(['']);
+  let newTouched = $state(false);
+
+  $effect(() => {
+    const ids = new Set(customFields.map((f) => f.id));
+    for (const f of customFields) {
+      if (focusedFieldId !== f.id && !(f.id in rowErrors)) {
+        nameDrafts[f.id] = f.name;
+      }
+    }
+    for (const id of Object.keys(nameDrafts)) {
+      if (!ids.has(id)) delete nameDrafts[id];
+    }
+    for (const id of Object.keys(rowErrors)) {
+      if (!ids.has(id)) delete rowErrors[id];
+    }
+    if (optionsFor && !ids.has(optionsFor)) optionsFor = null;
+    if (confirmDeleteId && !ids.has(confirmDeleteId)) confirmDeleteId = null;
+  });
+
+  const newFieldProblem = $derived(
+    customFieldProblem(newName, newType, newOptions, customFields),
+  );
+
+  const activeOptionsField = $derived(
+    optionsFor ? customFields.find((f) => f.id === optionsFor) ?? null : null,
+  );
+  const editOptionsProblem = $derived(
+    activeOptionsField
+      ? customFieldProblem(
+          nameDrafts[activeOptionsField.id] ?? activeOptionsField.name,
+          'dropdown',
+          editOptions,
+          customFields,
+          activeOptionsField.id,
+        )
+      : null,
+  );
+  const editOptionsChanged = $derived(
+    !!activeOptionsField &&
+      JSON.stringify(editOptions.map((o) => o.trim())) !==
+        JSON.stringify(activeOptionsField.options ?? []),
+  );
+  const editOptionsRemoved = $derived.by(() => {
+    if (!activeOptionsField) return false;
+    const next = new Set(editOptions.map((o) => o.trim()));
+    return (activeOptionsField.options ?? []).some((o) => !next.has(o));
+  });
+
+  function openNewField() {
+    addingField = true;
+    newName = '';
+    newType = 'text';
+    newOptions = [''];
+    newTouched = false;
+  }
+
+  function cancelNewField() {
+    addingField = false;
+    newName = '';
+    newType = 'text';
+    newOptions = [''];
+    newTouched = false;
+  }
+
+  function onNewTypeChange(next: CustomFieldType) {
+    newType = next;
+    if (next === 'dropdown' && !newOptions.length) newOptions = [''];
+  }
+
+  function moveOption(arr: string[], i: number, dir: -1 | 1) {
+    const j = i + dir;
+    if (j < 0 || j >= arr.length) return;
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+
+  async function createField() {
+    newTouched = true;
+    if (newFieldProblem || cfBusy) return;
+    cfBusy = true;
+    const created = await board.createCustomField(list.id, {
+      name: newName.trim(),
+      field_type: newType,
+      ...(newType === 'dropdown' ? { options: newOptions.map((o) => o.trim()) } : {}),
+    });
+    cfBusy = false;
+    if (created) cancelNewField();
+  }
+
+  async function commitFieldName(field: CustomField) {
+    if (focusedFieldId === field.id) focusedFieldId = null;
+    const draft = (nameDrafts[field.id] ?? field.name).trim();
+    if (draft === field.name) {
+      delete rowErrors[field.id];
+      nameDrafts[field.id] = field.name;
+      return;
+    }
+    const err = customFieldProblem(
+      draft,
+      field.field_type,
+      field.options ?? [],
+      customFields,
+      field.id,
+    );
+    if (err) {
+      rowErrors[field.id] = err;
+      return;
+    }
+    delete rowErrors[field.id];
+    cfBusy = true;
+    const updated = await board.updateCustomField(list.id, field.id, { name: draft });
+    cfBusy = false;
+    if (!updated) nameDrafts[field.id] = field.name;
+  }
+
+  async function moveField(i: number, dir: -1 | 1) {
+    const j = i + dir;
+    if (j < 0 || j >= customFields.length || cfBusy) return;
+    const ids = customFields.map((f) => f.id);
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    cfBusy = true;
+    await board.reorderCustomFields(list.id, ids);
+    cfBusy = false;
+  }
+
+  function toggleOptions(field: CustomField) {
+    if (optionsFor === field.id) {
+      optionsFor = null;
+      return;
+    }
+    confirmDeleteId = null;
+    optionsFor = field.id;
+    editOptions = [...(field.options ?? [''])];
+  }
+
+  async function saveOptions(field: CustomField) {
+    if (editOptionsProblem || !editOptionsChanged || cfBusy) return;
+    cfBusy = true;
+    const updated = await board.updateCustomField(list.id, field.id, {
+      options: editOptions.map((o) => o.trim()),
+    });
+    cfBusy = false;
+    if (updated) optionsFor = null;
+  }
+
+  async function confirmDelete(fieldId: string) {
+    if (cfBusy) return;
+    cfBusy = true;
+    const ok = await board.deleteCustomField(list.id, fieldId);
+    cfBusy = false;
+    if (ok) {
+      confirmDeleteId = null;
+      if (optionsFor === fieldId) optionsFor = null;
+    }
+  }
 </script>
+
+{#snippet optionEditor(opts: string[], scope: string)}
+  <ol class="cf-option-rows" data-cf-options={scope}>
+    {#each opts as _, j (j)}
+      <li class="cf-option-row">
+        <span class="updown">
+          <button
+            type="button"
+            aria-label="Move option {j + 1} up"
+            disabled={j === 0 || cfBusy}
+            onclick={() => moveOption(opts, j, -1)}>▲</button
+          >
+          <button
+            type="button"
+            aria-label="Move option {j + 1} down"
+            disabled={j === opts.length - 1 || cfBusy}
+            onclick={() => moveOption(opts, j, 1)}>▼</button
+          >
+        </span>
+        <input
+          aria-label="Option {j + 1}"
+          placeholder="Option label"
+          maxlength="100"
+          bind:value={opts[j]}
+        />
+        <button
+          type="button"
+          class="x"
+          aria-label="Remove option {j + 1}"
+          disabled={opts.length <= 1 || cfBusy}
+          onclick={() => opts.splice(j, 1)}>✕</button
+        >
+      </li>
+    {/each}
+  </ol>
+  <div class="inline">
+    <button type="button" class="link plain" disabled={cfBusy} onclick={() => opts.push('')}>
+      + Add option
+    </button>
+  </div>
+{/snippet}
 
 <button class="drawer-scrim" aria-label="Close" tabindex="-1" onclick={() => board.closeListSettings()}
 ></button>
@@ -270,6 +484,173 @@
       Kinds tell Slate what a column means: Open (not started), Active (in progress), Done
       (complete; stamps the completion time) and Cancelled.
     </p>
+  </div>
+
+  <div class="field" data-custom-fields-editor>
+    <span class="muted small">Custom fields: extra fields on cards in this list</span>
+    {#if customFields.length}
+      <ol class="status-rows cf-rows">
+        {#each customFields as cf, i (cf.id)}
+          <li class="status-row cf-row" data-cf-row={cf.id}>
+            <span class="updown">
+              <button
+                type="button"
+                aria-label="Move {cf.name} up"
+                disabled={i === 0 || cfBusy}
+                onclick={() => void moveField(i, -1)}>▲</button
+              >
+              <button
+                type="button"
+                aria-label="Move {cf.name} down"
+                disabled={i === customFields.length - 1 || cfBusy}
+                onclick={() => void moveField(i, 1)}>▼</button
+              >
+            </span>
+            <input
+              class="status-name"
+              aria-label="Custom field name for {cf.name}"
+              maxlength="100"
+              value={nameDrafts[cf.id] ?? cf.name}
+              oninput={(e) => {
+                nameDrafts[cf.id] = e.currentTarget.value;
+                if (cf.id in rowErrors) delete rowErrors[cf.id];
+              }}
+              onfocus={() => (focusedFieldId = cf.id)}
+              onblur={() => void commitFieldName(cf)}
+              onkeydown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                }
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  nameDrafts[cf.id] = cf.name;
+                  delete rowErrors[cf.id];
+                  e.currentTarget.blur();
+                }
+              }}
+            />
+            <span class="cf-type-badge">{customFieldTypeLabel(cf.field_type)}</span>
+            {#if cf.field_type === 'dropdown'}
+              <button
+                type="button"
+                class="cf-opts-btn"
+                aria-expanded={optionsFor === cf.id}
+                data-cf-options-toggle={cf.id}
+                onclick={() => toggleOptions(cf)}
+              >
+                {cf.options?.length ?? 0} {(cf.options?.length ?? 0) === 1 ? 'option' : 'options'}
+              </button>
+            {/if}
+            <button
+              type="button"
+              class="x"
+              aria-label="Delete {cf.name}"
+              disabled={cfBusy}
+              onclick={() => {
+                optionsFor = null;
+                confirmDeleteId = confirmDeleteId === cf.id ? null : cf.id;
+              }}>✕</button
+            >
+            {#if rowErrors[cf.id]}
+              <p class="error small cf-row-note">{rowErrors[cf.id]}</p>
+            {/if}
+            {#if optionsFor === cf.id}
+              <div class="cf-subpanel" data-cf-options-panel={cf.id}>
+                {@render optionEditor(editOptions, cf.id)}
+                {#if editOptionsRemoved}
+                  <p class="muted small">
+                    Removing an option clears that choice from cards that used it.
+                  </p>
+                {/if}
+                {#if editOptionsProblem}
+                  <p class="error small">{editOptionsProblem}</p>
+                {/if}
+                <div class="inline">
+                  <button
+                    type="button"
+                    class="primary"
+                    disabled={!editOptionsChanged || !!editOptionsProblem || cfBusy}
+                    onclick={() => void saveOptions(cf)}>Save options</button
+                  >
+                  <button type="button" class="link" onclick={() => (optionsFor = null)}>Cancel</button>
+                </div>
+              </div>
+            {/if}
+            {#if confirmDeleteId === cf.id}
+              <div class="cf-subpanel cf-confirm" role="alertdialog" aria-label="Confirm delete {cf.name}" data-cf-confirm={cf.id}>
+                <span class="small">Delete “{cf.name}” and its values on all cards in this list?</span>
+                <div class="inline">
+                  <button
+                    type="button"
+                    class="danger"
+                    disabled={cfBusy}
+                    onclick={() => void confirmDelete(cf.id)}>Delete field</button
+                  >
+                  <button type="button" class="link" onclick={() => (confirmDeleteId = null)}>Cancel</button>
+                </div>
+              </div>
+            {/if}
+          </li>
+        {/each}
+      </ol>
+    {:else if !addingField}
+      <p class="muted small">No custom fields yet.</p>
+    {/if}
+
+    {#if addingField}
+      <div class="cf-subpanel cf-create" data-cf-create>
+        <div class="status-row">
+          <input
+            class="status-name"
+            aria-label="New field name"
+            placeholder="Field name"
+            maxlength="100"
+            bind:value={newName}
+            oninput={() => (newTouched = true)}
+            onkeydown={(e) => {
+              if (e.key === 'Enter' && newType !== 'dropdown') {
+                e.preventDefault();
+                void createField();
+              }
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                cancelNewField();
+              }
+            }}
+          />
+          <select
+            aria-label="New field type"
+            value={newType}
+            onchange={(e) => onNewTypeChange(e.currentTarget.value as CustomFieldType)}
+          >
+            {#each CUSTOM_FIELD_TYPES as t (t.type)}
+              <option value={t.type}>{t.label}</option>
+            {/each}
+          </select>
+        </div>
+        {#if newType === 'dropdown'}
+          <span class="muted small">Dropdown options</span>
+          {@render optionEditor(newOptions, 'new')}
+        {/if}
+        {#if newTouched && newFieldProblem}
+          <p class="error small">{newFieldProblem}</p>
+        {/if}
+        <div class="inline">
+          <button
+            type="button"
+            class="primary"
+            disabled={!!newFieldProblem || cfBusy}
+            onclick={() => void createField()}>Add field</button
+          >
+          <button type="button" class="link" onclick={cancelNewField}>Cancel</button>
+        </div>
+      </div>
+    {:else}
+      <div class="inline">
+        <button type="button" class="link plain" onclick={openNewField}>+ Add custom field</button>
+      </div>
+    {/if}
   </div>
   {/if}
 
