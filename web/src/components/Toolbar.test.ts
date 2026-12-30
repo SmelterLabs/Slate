@@ -122,4 +122,70 @@ describe('Toolbar compact chrome and gating', () => {
     await unmount(app);
     target.remove();
   });
+
+  it('shows toggleable built-in and list-scoped custom field columns in Customize for Table and List views', async () => {
+    board.lists.L1 = {
+      ...board.lists.L1,
+      custom_fields: [
+        { id: 'cf1', list_id: 'L1', name: 'Client', field_type: 'text', options: null, position: 0, created_at: '2026-10-20T00:00:00Z', updated_at: '2026-10-20T00:00:00Z' },
+        { id: 'cf2', list_id: 'L1', name: 'Budget', field_type: 'number', options: null, position: 1, created_at: '2026-10-20T00:00:00Z', updated_at: '2026-10-20T00:00:00Z' },
+      ],
+    };
+    board.lists.L2 = { ...board.lists.L2, custom_fields: [] };
+    board.setLens({ layout: 'table' });
+
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(Toolbar, { target, props: { canAdd: true } });
+
+    try {
+      target.querySelector<HTMLButtonElement>('button[title="Customize"]')!.click();
+      flushSync();
+
+      const colChips = [...document.querySelectorAll<HTMLLabelElement>('[data-customize-columns] label')];
+      const labels = colChips.map((l) => l.textContent?.trim());
+      expect(labels).toEqual(['Status', 'Assignees', 'Due date', 'Start date', 'Priority', 'Tags', 'Description', 'Latest comment']);
+      expect(labels).not.toContain('List');
+
+      // Description and Latest comment start off by default.
+      const chipInput = (name: string) =>
+        [...document.querySelectorAll<HTMLLabelElement>('[aria-label="Customize view"] .cz-chip')]
+          .find((l) => l.textContent?.trim() === name)!
+          .querySelector<HTMLInputElement>('input')!;
+      expect(chipInput('Description').checked).toBe(false);
+      expect(chipInput('Latest comment').checked).toBe(false);
+      expect(chipInput('Status').checked).toBe(true);
+
+      // L1 custom fields appear on L1.
+      const cfLabels = [...document.querySelectorAll<HTMLLabelElement>('[data-customize-custom-fields] label')].map((l) => l.textContent?.trim());
+      expect(cfLabels).toEqual(['Client', 'Budget']);
+      expect(chipInput('Client').checked).toBe(false);
+
+      // Toggle Description and Client on, Status off -> saved into view config.columns.
+      chipInput('Description').click();
+      chipInput('Client').click();
+      chipInput('Status').click();
+      flushSync();
+      expect(board.active.config.columns).toContain('description');
+      expect(board.active.config.columns).toContain('cf:cf1');
+      expect(board.active.config.columns).not.toContain('status');
+
+      // Switching to L2 hides L1's custom fields completely.
+      board.selection = { kind: 'list', id: 'L2' };
+      board.setLens({ layout: 'list' });
+      flushSync();
+      expect(document.querySelector('[data-customize-custom-fields]')).toBeNull();
+
+      // Multi-list scope shows the List column and never shows custom fields.
+      board.selection = { kind: 'everything' };
+      board.setLens({ layout: 'table' });
+      flushSync();
+      const multiLabels = [...document.querySelectorAll<HTMLLabelElement>('[data-customize-columns] label')].map((l) => l.textContent?.trim());
+      expect(multiLabels).toContain('List');
+      expect(document.querySelector('[data-customize-custom-fields]')).toBeNull();
+    } finally {
+      await unmount(app);
+      target.remove();
+    }
+  });
 });

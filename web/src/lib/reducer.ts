@@ -192,7 +192,13 @@ export function applyEvent(data: BoardData, ev: SlateEvent): Effects {
     ev.item_id
   ) {
     // Open Asks, comment count, and latest comment snippet live on or beside the item row.
-    if (data.items[ev.item_id]) fx.refetch.push(ev.item_id);
+    const target = data.items[ev.item_id];
+    if (target) {
+      if (ev.type === 'comment.edited' || ev.type === 'comment.deleted') {
+        delete target.latest_comment;
+      }
+      fx.refetch.push(ev.item_id);
+    }
     return fx;
   }
   if (kind === 'checklist' && ev.item_id) {
@@ -292,7 +298,10 @@ export function applyEvent(data: BoardData, ev: SlateEvent): Effects {
     }
     case 'item.commented': // the payload is the comment, not a count: a replay must not add
       fx.today = false;
-      if (it) fx.refetch.push(id);
+      if (it) {
+        delete it.latest_comment;
+        fx.refetch.push(id);
+      }
       break;
     case 'item.mentioned': // a comment edited to add a mention: no new comment
     case 'item.watched':

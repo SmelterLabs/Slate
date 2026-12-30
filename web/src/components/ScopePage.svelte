@@ -325,7 +325,7 @@
   {:else if config.layout === 'table'}
     <TableView bind:this={layout} {groups} {config} {scope} />
   {:else}
-    <ListLayout bind:this={layout} {groups} {config} {wide} />
+    <ListLayout bind:this={layout} {groups} {config} {wide} {scope} />
   {/if}
   <!-- Under the tasks on screen, which must not move when this comes and goes. -->
   {#if board.partial && !kiosk && shown && (board.restLate || groups.every((g) => g.pending))}{@render toCome()}{/if}

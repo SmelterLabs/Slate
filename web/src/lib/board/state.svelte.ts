@@ -432,6 +432,10 @@ export class BoardState {
     }
 
     let next = cloneVal(item);
+    const existing = this.committedItem(item.id);
+    if (next.latest_comment === undefined && existing?.latest_comment !== undefined) {
+      next.latest_comment = cloneVal(existing.latest_comment);
+    }
     if (!cursor && opts.writeSeq !== undefined) {
       let fMap = this.fieldWriteSeq.get(item.id);
       if (!fMap) {

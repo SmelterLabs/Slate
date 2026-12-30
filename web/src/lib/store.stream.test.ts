@@ -722,4 +722,45 @@ describe('watchdog, jitter, DB generation resets and snapshot cursor replay', ()
     expect(board.items.I1.custom_fields).toEqual({ cf2: 450 });
     expect(board.plainItems.find((i) => i.id === 'I1')?.custom_fields).toEqual({ cf2: 450 });
   });
+
+  it('loads opt-in Description and Latest comment on demand and invalidates latest_comment on comment SSE events', async () => {
+    board.items.I1 = { ...board.items.I1, body_md: undefined, has_body: true, comment_count: 1, latest_comment: undefined };
+    board.items.I2 = { ...board.items.I2, body_md: '', has_body: false, comment_count: 0, latest_comment: undefined };
+
+    const seenQueries: string[] = [];
+    routes.set('/items', (_body, params) => {
+      seenQueries.push(params.toString());
+      return [
+        {
+          id: 'I1',
+          body_md: 'Loaded on demand',
+          latest_comment: {
+            id: 'C1',
+            author_id: 'me',
+            author_handle: 'alex',
+            author_kind: 'person',
+            snippet: 'First comment',
+            created_at: '2026-10-20T00:00:00Z',
+            edited_at: null,
+          },
+        },
+      ];
+    });
+
+    await board.ensureColumnData(['I1', 'I2'], { description: true, latestComment: true });
+    // I2 had body_md already loaded and comment_count === 0, so only I1 is requested.
+    expect(seenQueries).toHaveLength(1);
+    expect(seenQueries[0]).toContain('ids=I1');
+    expect(seenQueries[0]).toContain('fields=id%2Cbody_md%2Clatest_comment');
+    expect(board.items.I1.body_md).toBe('Loaded on demand');
+    expect(board.items.I1.latest_comment?.snippet).toBe('First comment');
+
+    // A second call when data is already present makes no redundant network request.
+    await board.ensureColumnData(['I1', 'I2'], { description: true, latestComment: true });
+    expect(seenQueries).toHaveLength(1);
+
+    // An SSE comment edit invalidates latest_comment so the next ensureColumnData refreshes it.
+    await emit(ev({ type: 'comment.edited', item_id: 'I1', subject_id: 'C1' }));
+    expect(board.items.I1.latest_comment).toBeUndefined();
+  });
 });

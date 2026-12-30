@@ -6,27 +6,83 @@
   import { MORE, RowGroups } from '../lib/rowgroups.svelte';
   import { beforeAt, slotFor } from '../lib/slots';
   import { board } from '../lib/store.svelte';
-  import { GROUP_TYPE, isManual, markSourceGroup, refusal, type Group, type SortField, type ViewConfig } from '../lib/views';
+  import {
+    GROUP_TYPE,
+    isManual,
+    markSourceGroup,
+    refusal,
+    resolveColumns,
+    type Group,
+    type Scope,
+    type SortField,
+    type ViewColumn,
+    type ViewConfig,
+  } from '../lib/views';
   import ItemRow from './ItemRow.svelte';
   import Icon from './Icon.svelte';
 
-  let { groups, config, wide }: { groups: Group[]; config: ViewConfig; wide: boolean } = $props();
+  let {
+    groups,
+    config,
+    wide,
+    scope,
+  }: { groups: Group[]; config: ViewConfig; wide: boolean; scope?: Scope } = $props();
 
   const groupRows = new RowGroups();
   export const reveal = groupRows.reveal;
   let dragOver = $state<string | null>(null);
 
-  // Grouped by status, the Status column would repeat every group's name: it goes.
-  const noStatus = $derived(config.group_by === 'status');
-  const columns: { label: string; field: SortField | null; cls: string }[] = $derived([
-    { label: 'Title', field: 'title', cls: 'c-title' },
-    ...(wide ? [{ label: 'List', field: null, cls: 'c-list' }] : []),
-    ...(noStatus ? [] : [{ label: 'Status', field: null, cls: 'c-status' }]),
-    { label: 'Due', field: 'due', cls: 'c-due' },
-    { label: 'Priority', field: 'priority', cls: 'c-prio' },
-    { label: 'Who', field: null, cls: 'c-who' },
-    { label: 'Tags', field: null, cls: 'c-tags' },
-  ]);
+  const effectiveScope: Scope = $derived(
+    scope ?? (wide ? { kind: 'everything' } : board.selection.kind === 'list' ? board.selection : { kind: 'everything' }),
+  );
+  const columns: ViewColumn[] = $derived(resolveColumns(config, effectiveScope, board.lists));
+  const wantsDescription = $derived(columns.some((c) => c.kind === 'description'));
+  const wantsLatestComment = $derived(columns.some((c) => c.kind === 'latest_comment'));
+
+  $effect(() => {
+    if (!wantsDescription && !wantsLatestComment) return;
+    const ids = groups.flatMap((g) => g.items.map((i) => i.id));
+    if (ids.length) {
+      void board.ensureColumnData(ids, {
+        description: wantsDescription,
+        latestComment: wantsLatestComment,
+      });
+    }
+  });
+
+  function trackFor(col: ViewColumn): { track: string; min: number } {
+    switch (col.kind) {
+      case 'list':
+        return { track: '120px', min: 120 };
+      case 'status':
+        return { track: '110px', min: 110 };
+      case 'assignees':
+        return { track: '78px', min: 78 };
+      case 'due':
+        return { track: '145px', min: 145 };
+      case 'start':
+        return { track: '120px', min: 120 };
+      case 'priority':
+        return { track: '76px', min: 76 };
+      case 'tags':
+        return { track: 'minmax(80px, 1fr)', min: 80 };
+      case 'description':
+        return { track: 'minmax(160px, 1.5fr)', min: 160 };
+      case 'latest_comment':
+        return { track: 'minmax(160px, 1.5fr)', min: 160 };
+      case 'custom':
+        if (col.field?.field_type === 'checkbox') return { track: '76px', min: 76 };
+        if (col.field?.field_type === 'number') return { track: '92px', min: 92 };
+        if (col.field?.field_type === 'dropdown') return { track: '116px', min: 116 };
+        return { track: 'minmax(110px, 150px)', min: 110 };
+    }
+  }
+
+  const colSpecs = $derived(columns.map(trackFor));
+  const listCols = $derived(['minmax(220px, 3fr)', ...colSpecs.map((s) => s.track)].join(' '));
+  const listMinW = $derived(
+    `${220 + colSpecs.reduce((sum, s) => sum + s.min, 0) + columns.length * 8 + 24}px`,
+  );
 
   function sortBy(field: SortField) {
     const first = config.sort[0];
@@ -87,6 +143,8 @@
   class="table"
   role="table"
   aria-label="Items"
+  style:--list-cols={listCols}
+  style:--list-min-w={listMinW}
   ondragstart={(e) => {
     dragId = (e.target as HTMLElement).closest<HTMLElement>('[data-item]')?.dataset.item ?? null;
     markSourceGroup(e);
@@ -96,11 +154,16 @@
     slot = null;
   }}
 >
-  <div class="row head" class:wide class:no-status={noStatus} role="row">
-    {#each columns as c (c.label)}
-      <span class="cell {c.cls}" role="columnheader">
-        {#if c.field}
-          {@const field = c.field}
+  <div class="row head" role="row">
+    <span class="cell c-title" role="columnheader">
+      <button class="plain" onclick={() => sortBy('title')}
+        >Title{#if config.sort[0]?.field === 'title'}{config.sort[0].dir === 'asc' ? ' ↑' : ' ↓'}{/if}</button
+      >
+    </span>
+    {#each columns as c (c.key)}
+      <span class="cell c-{c.kind}" data-col={c.key} role="columnheader">
+        {#if c.sort}
+          {@const field = c.sort}
           <button class="plain" onclick={() => sortBy(field)}
             >{c.label}{#if config.sort[0]?.field === field}{config.sort[0].dir === 'asc' ? ' ↑' : ' ↓'}{/if}</button
           >
@@ -145,7 +208,7 @@
       {/if}
       {#if !groupRows.isFolded(g.key)}
         {#each g.items.slice(0, count) as item (item.id)}
-          <ItemRow {item} {config} showList={wide} {noStatus} slotBefore={slot?.group === g.key && slot.before === item.id} />
+          <ItemRow {item} {config} {columns} showList={wide} slotBefore={slot?.group === g.key && slot.before === item.id} />
         {/each}
         {#if slot?.group === g.key && slot.before === null}<div class="slot-end" aria-hidden="true"></div>{/if}
         {#if count < limit}

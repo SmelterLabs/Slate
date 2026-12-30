@@ -484,3 +484,39 @@ def test_today_defaults_to_personal_agenda_and_supports_workspace_scope(
         others_unassigned["id"],
         waiting_on_me["id"],
     }
+
+
+def test_view_config_validates_toggleable_columns(client, alex, todo):
+    good = client.post(
+        f"{API}/views",
+        json={
+            "name": "Table columns",
+            "scope_kind": "list",
+            "scope_id": todo["id"],
+            "config": {
+                "layout": "table",
+                "columns": ["status", "description", "latest_comment", "cf:01abc123", "status"],
+            },
+        },
+        headers=alex,
+    )
+    assert good.status_code == 201, good.text
+    assert good.json()["config"]["columns"] == [
+        "status",
+        "description",
+        "latest_comment",
+        "cf:01abc123",
+    ]
+
+    bad = client.post(
+        f"{API}/views",
+        json={
+            "name": "Bad columns",
+            "scope_kind": "list",
+            "scope_id": todo["id"],
+            "config": {"layout": "table", "columns": ["unknown_col"]},
+        },
+        headers=alex,
+    )
+    assert bad.status_code == 422
+

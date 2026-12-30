@@ -1,12 +1,13 @@
 <script lang="ts">
-  import { dueLabel, isOverdue, whenDate } from '../lib/format';
+  import { stamp } from '../lib/activity';
+  import { compactPreview, dueLabel, isOverdue, whenDate } from '../lib/format';
   import { priorityLabel } from '../lib/priority';
   import { rowHandlers } from '../lib/itemrow';
   import { pointer } from '../lib/pointer.svelte';
   import { board } from '../lib/store.svelte';
   import { swipe } from '../lib/swipe';
   import type { Item } from '../lib/types';
-  import { daysLate, isClosed, type ViewConfig } from '../lib/views';
+  import { daysLate, isClosed, resolveColumns, type ViewColumn, type ViewConfig } from '../lib/views';
   import AgentBadge from './AgentBadge.svelte';
   import Avatars from './Avatars.svelte';
   import CardMenu from './CardMenu.svelte';
@@ -20,10 +21,28 @@
   let {
     item,
     config,
+    columns,
     showList = false,
     noStatus = false,
     slotBefore = false,
-  }: { item: Item; config: ViewConfig; showList?: boolean; noStatus?: boolean; slotBefore?: boolean } = $props();
+  }: {
+    item: Item;
+    config: ViewConfig;
+    columns?: ViewColumn[];
+    showList?: boolean;
+    noStatus?: boolean;
+    slotBefore?: boolean;
+  } = $props();
+
+  const resolvedColumns = $derived.by(() => {
+    if (columns) return columns;
+    const cols = resolveColumns(
+      config,
+      showList ? { kind: 'everything' } : { kind: 'list', id: item.list_id },
+      board.lists,
+    );
+    return noStatus ? cols.filter((c) => c.kind !== 'status') : cols;
+  });
 
   const overdue = $derived(isOverdue(item, board.now));
   const late = $derived(daysLate(item, board.now));
@@ -105,13 +124,65 @@
     </span>
     {#if isArmed}<QuickActions {item} /><CardMenu {item} bind:open={menuOpen} />{/if}
   </span>
-  {#if showList}<span class="cell c-list muted" role="cell">{board.lists[item.list_id]?.name}</span>{/if}
-  {#if !noStatus}<span class="cell c-status" role="cell"><span class="status-pill">{item.status?.name ?? '—'}</span></span>{/if}
-  <span class="cell c-due" role="cell">
-    {#if item.due_at}<span class="due" class:overdue>{dueLabel(item.due_at, board.now, item.due_date_only)}</span>{/if}
-    {#if late > 0}<span class="late">{late}d</span>{/if}
-  </span>
-  <span class="cell c-prio prio-{item.priority ?? 'none'}" role="cell">{item.priority ? priorityLabel(item.priority) : ''}</span>
-  <span class="cell c-who" role="cell"><Avatars people={item.assignees} /></span>
-  <span class="cell c-tags" role="cell">{#each item.tags as t (t)}<TagPill name={t} />{/each}</span>
+  {#each resolvedColumns as c (c.key)}
+    {#if c.kind === 'list'}
+      <span class="cell c-list muted" data-col={c.key} role="cell">{board.lists[item.list_id]?.name ?? ''}</span>
+    {:else if c.kind === 'status'}
+      <span class="cell c-status" data-col={c.key} role="cell"><span class="status-pill">{item.status?.name ?? '—'}</span></span>
+    {:else if c.kind === 'due'}
+      <span class="cell c-due" data-col={c.key} role="cell">
+        {#if item.due_at}<span class="due" class:overdue>{dueLabel(item.due_at, board.now, item.due_date_only)}</span>{/if}
+        {#if late > 0}<span class="late">{late}d</span>{/if}
+      </span>
+    {:else if c.kind === 'start'}
+      <span class="cell c-start muted" data-col={c.key} role="cell">
+        {#if item.start_at}{dueLabel(item.start_at, board.now)}{/if}
+      </span>
+    {:else if c.kind === 'priority'}
+      <span class="cell c-prio prio-{item.priority ?? 'none'}" data-col={c.key} role="cell">{item.priority ? priorityLabel(item.priority) : ''}</span>
+    {:else if c.kind === 'assignees'}
+      <span class="cell c-who" data-col={c.key} role="cell"><Avatars people={item.assignees} /></span>
+    {:else if c.kind === 'tags'}
+      <span class="cell c-tags" data-col={c.key} role="cell">{#each item.tags as t (t)}<TagPill name={t} />{/each}</span>
+    {:else if c.kind === 'description'}
+      {@const preview = compactPreview(item.body_md, 100)}
+      <span class="cell c-description muted" data-col={c.key} role="cell" title={preview || undefined}>
+        <span class="c-desc-text">
+          {#if preview}
+            {preview}
+          {:else if item.body_md === undefined && item.has_body}
+            …
+          {:else}
+            —
+          {/if}
+        </span>
+      </span>
+    {:else if c.kind === 'latest_comment'}
+      {@const lc = item.latest_comment}
+      <span class="cell c-latest_comment muted" data-col={c.key} role="cell">
+        {#if lc}
+          {@const who = (lc.author_id ? board.accountName(lc.author_id) : undefined) ?? lc.author_handle ?? 'Someone'}
+          {@const snippet = compactPreview(lc.snippet, 90)}
+          <span class="c-comment-snippet" title="{who} ({stamp(lc.created_at, board.now)}): {snippet}">
+            <span class="c-comment-author">{who}:</span> {snippet}
+          </span>
+        {:else if item.comment_count > 0 && lc === undefined}
+          …
+        {:else}
+          —
+        {/if}
+      </span>
+    {:else if c.kind === 'custom' && c.field}
+      {@const val = item.list_id === c.field.list_id ? (item.custom_fields?.[c.field.id] ?? null) : null}
+      <span class="cell c-custom" data-col={c.key} role="cell" title={typeof val === 'string' ? val : undefined}>
+        {#if c.field.field_type === 'checkbox'}
+          <span class:muted={val !== true}>{val === true ? '✓' : '—'}</span>
+        {:else if val !== null && val !== undefined && val !== ''}
+          <span class="c-cf-val">{String(val)}</span>
+        {:else}
+          <span class="muted">—</span>
+        {/if}
+      </span>
+    {/if}
+  {/each}
 </div>
