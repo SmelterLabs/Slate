@@ -206,8 +206,8 @@
       </div>
     {:else}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-      <div class="chat-body md" onclick={bodyClick} use:codeCopy={html}>
-        {@html html}{#if m.edited_at}<span class="muted small chat-edited"> (edited)</span>{/if}{#if m.members_only}<span class="muted small chat-edited" title="Guests on this project do not see this message"> · hidden from guests</span>{/if}
+      <div class="chat-body md" onclick={bodyClick}>
+        <div class="chat-html" use:codeCopy={html}>{@html html}</div>{#if m.edited_at}<span class="muted small chat-edited"> (edited)</span>{/if}{#if m.members_only}<span class="muted small chat-edited" title="Guests on this project do not see this message"> · hidden from guests</span>{/if}
       </div>
     {/if}
 

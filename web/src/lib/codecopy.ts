@@ -2,6 +2,10 @@
 // Keeps renderMarkdown() outputting clean semantic <pre><code>...</code></pre> while giving
 // comments, descriptions, chat messages and doc discussions a one-click copy control that never
 // covers line 1 and stays pinned when wide blocks scroll horizontally.
+//
+// Important: attach `use:codeCopy={html}` only to an element whose SOLE child is `{@html ...}`.
+// When `{@html}` has sibling template nodes, Svelte tracks its first/last inserted DOM nodes as
+// siblings; reparenting a top-level `<pre>` into `.md-code` breaks that range removal on update.
 import { copyText } from './clipboard';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';

@@ -203,9 +203,7 @@
       onclick={start}
       onfocus={() => start()}
       use:codeCopy={html}
-    >
-      {@html html}
-    </div>
+    >{@html html}</div>
   {/if}
   <div class="state" aria-live="polite">
     {#if phase === 'saving' || phase === 'pending'}

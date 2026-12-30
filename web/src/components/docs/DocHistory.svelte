@@ -152,9 +152,13 @@
           {/if}
         {:else}
           <h3>{body?.title}</h3>
-          <div class="md dh-preview" use:codeCopy={body?.body_md}>
+          <div class="md dh-preview">
             {#each preview as b, k (k)}
-              {#if b.kind === 'html'}{@html b.html}{:else}<p class="task-chip">Task card</p>{/if}
+              {#if b.kind === 'html'}
+                <div class="dh-block" use:codeCopy={b.html}>{@html b.html}</div>
+              {:else}
+                <p class="task-chip">Task card</p>
+              {/if}
             {/each}
           </div>
         {/if}
