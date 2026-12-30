@@ -266,6 +266,8 @@ READS = {
         "typed_in_charge",
         "get_comment",
         "clean_emoji",
+        "comment_snippet",
+        "latest_comments_of",
         "mentions_in",
         "not_about_deleted_comment",
         "reactions_of",

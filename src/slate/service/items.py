@@ -77,6 +77,7 @@ UPDATABLE = frozenset(
         "external_ref",
         "assignees",
         "tags",
+        "custom_fields",
     }
 )
 
@@ -987,6 +988,10 @@ def _insert(cx: Change, item: Item, fields: Mapping[str, Any], *, by_rule: bool 
         _set_assignees(cx, item, assignees, list_default=default, chosen=by_rule)
     if tags:
         _set_tags(cx, item, tags)
+    if fields.get("custom_fields"):
+        from slate.service import custom_fields as custom_fields_svc
+
+        custom_fields_svc.set_item_values(session, cx.actor, item.id, fields["custom_fields"])
     return item
 
 
@@ -1275,6 +1280,12 @@ def _parse_changes(changes: Mapping[str, Any], *, bulk: bool = False) -> dict[st
         values["position"] = int(changes["position"])
     if "status" in changes and changes.get("status") is None:
         raise Invalid("status cannot be null")
+    if (
+        "custom_fields" in changes
+        and changes["custom_fields"] is not None
+        and not isinstance(changes["custom_fields"], Mapping)
+    ):
+        raise Invalid("custom_fields must be an object mapping field id to value")
     if bulk:
         for key in ("assignees", "tags"):
             if not isinstance(changes.get(key) or [], list):
@@ -1403,6 +1414,10 @@ def _apply_changes(cx: Change, item: Item, prepared: Mapping[str, Any]) -> None:
         _set_assignees(cx, item, changes["assignees"])
     if "tags" in changes and (bulk or prepared["tags"] is not None):
         _set_tags(cx, item, prepared["tags"])
+    if "custom_fields" in changes and changes["custom_fields"] is not None:
+        from slate.service import custom_fields as custom_fields_svc
+
+        custom_fields_svc.set_item_values(session, cx.actor, item.id, changes["custom_fields"])
 
 
 def archive_item(session: Session, actor: Actor, item_id: str) -> Item:

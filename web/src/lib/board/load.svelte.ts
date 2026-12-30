@@ -28,7 +28,10 @@ export const REFETCH_CHUNK = 200; // ids in one `GET /items?ids=`
 
 /** What the first load asks of each task: all but its description, most of what a task weighs.
  * A field of `Item` left out here does not compile (docs/board.md "Open tasks first"). */
-const FIRST_FIELDS: Record<Exclude<keyof Item, 'body_md' | 'has_body' | 'source'>, true> = {
+const FIRST_FIELDS: Record<
+  Exclude<keyof Item, 'body_md' | 'has_body' | 'latest_comment' | 'source'>,
+  true
+> = {
   id: true,
   list_id: true,
   parent_id: true,

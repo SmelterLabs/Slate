@@ -260,6 +260,16 @@ export interface TaskSource {
   message_id?: string | null;
 }
 
+export interface LatestComment {
+  id: string;
+  author_id: string | null;
+  author_handle: string | null;
+  author_kind: 'person' | 'agent' | 'guest' | null;
+  snippet: string;
+  created_at: string;
+  edited_at: string | null;
+}
+
 export interface Item {
   id: string;
   list_id: string;
@@ -270,6 +280,8 @@ export interface Item {
   body_md?: string;
   /** Whether it has a description, while `body_md` is absent; an older server does not say. */
   has_body?: boolean;
+  /** Newest visible comment snippet, loaded on demand via `GET /items?fields=...,latest_comment`. */
+  latest_comment?: LatestComment | null;
   source?: TaskSource | null;
   source_chat?: ChatSource | null;
   status: Status | null;

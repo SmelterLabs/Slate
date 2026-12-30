@@ -2,7 +2,7 @@
 // (which behaves the same on a plain object and on a Svelte $state proxy). Returns what the
 // payload could not supply: items to refetch, and whether the nav or everything needs reloading.
 
-import type { Item, ItemAsk, List, SlateEvent } from './types';
+import type { CustomFieldValue, Item, ItemAsk, List, SlateEvent } from './types';
 
 export interface BoardData {
   items: Record<string, Item>;
@@ -129,6 +129,22 @@ export function applyEvent(data: BoardData, ev: SlateEvent): Effects {
         }
       }
     }
+    if (ev.type === 'list.custom_field_deleted' && ev.subject_id) {
+      const removedId = (ev.before as { id?: string } | null)?.id;
+      if (removedId) {
+        const l = data.lists[ev.subject_id];
+        if (l?.custom_fields) {
+          l.custom_fields = l.custom_fields.filter((f) => f.id !== removedId);
+        }
+        for (const item of Object.values(data.items)) {
+          if (item.list_id === ev.subject_id && item.custom_fields && removedId in item.custom_fields) {
+            const next = { ...item.custom_fields };
+            delete next[removedId];
+            item.custom_fields = next;
+          }
+        }
+      }
+    }
     fx.structure = true;
     // New statuses, or restored lists whose items the default load left out: reload all.
     fx.reload = ev.type === 'list.statuses_changed' || ev.type.endsWith('.unarchived');
@@ -139,10 +155,11 @@ export function applyEvent(data: BoardData, ev: SlateEvent): Effects {
     (ev.type === 'comment.assigned' ||
       ev.type === 'comment.answered' ||
       ev.type === 'comment.resolved' ||
+      ev.type === 'comment.edited' ||
       ev.type === 'comment.deleted') &&
     ev.item_id
   ) {
-    // Open Asks and the comment count live on the item row (open_asks: the card's "?" badge).
+    // Open Asks, comment count, and latest comment snippet live on or beside the item row.
     if (data.items[ev.item_id]) fx.refetch.push(ev.item_id);
     return fx;
   }
@@ -229,6 +246,18 @@ export function applyEvent(data: BoardData, ev: SlateEvent): Effects {
     case 'item.split': // the parent's subtask count
       fx.refetch.push(id);
       break;
+    case 'item.custom_field_updated': {
+      fx.today = false;
+      if (!it || !ev.field) break;
+      const next = { ...(it.custom_fields ?? {}) };
+      if (ev.after === null || ev.after === undefined) {
+        delete next[ev.field];
+      } else {
+        next[ev.field] = ev.after as CustomFieldValue;
+      }
+      it.custom_fields = next;
+      break;
+    }
     case 'item.commented': // the payload is the comment, not a count: a replay must not add
       fx.today = false;
       if (it) fx.refetch.push(id);

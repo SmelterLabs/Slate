@@ -2,7 +2,7 @@
 
 # REST reference
 
-300 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+305 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
@@ -13,7 +13,7 @@
 - [collaboration](#collaboration) (8)
 - [permissions](#permissions) (13)
 - [sections](#sections) (4)
-- [lists](#lists) (5)
+- [lists](#lists) (10)
 - [items](#items) (26)
 - [comments](#comments) (11)
 - [checklists](#checklists) (7)
@@ -637,6 +637,49 @@ Replace the list's statuses, in order, in one change.
 - Body: `StatusesPut`: `statuses`\*, `fallback`
 - Returns: `200` [ListOut](#listout)
 
+### `GET /lists/{list_id}/custom-fields`
+
+Scope: `read` · ETag · MCP: `slate_list custom_fields`
+
+The list's custom field definitions, in display order.
+
+- Returns: `200` [list of CustomFieldOut](#customfieldout)
+
+### `POST /lists/{list_id}/custom-fields`
+
+Scope: `write` · MCP: `slate_list create_custom_field`
+
+Add a list-scoped custom field (`text`, `dropdown`, `number`, or `checkbox`).
+
+- Body: `CustomFieldIn`: `name`\*, `field_type`\*, `options`, `position`
+- Returns: `201` [CustomFieldOut](#customfieldout)
+
+### `PUT /lists/{list_id}/custom-fields/order`
+
+Scope: `write` · MCP: `slate_list reorder_custom_fields`
+
+Reorder every custom field of the list.
+
+- Body: `CustomFieldOrderIn`: `field_ids`\*
+- Returns: `200` [list of CustomFieldOut](#customfieldout)
+
+### `PATCH /lists/{list_id}/custom-fields/{field_id}`
+
+Scope: `write` · MCP: `slate_list update_custom_field`
+
+Rename, reposition, or replace dropdown choices for a list custom field.
+
+- Body: `CustomFieldPatch`: `name`, `options`, `position`
+- Returns: `200` [CustomFieldOut](#customfieldout)
+
+### `DELETE /lists/{list_id}/custom-fields/{field_id}`
+
+Scope: `write` · MCP: `slate_list delete_custom_field`
+
+Delete a list custom field and its stored item values.
+
+- Returns: `204`
+
 ## items
 
 ### `GET /items`
@@ -654,7 +697,7 @@ Scope: `write` · MCP: `slate_item create`
 
 Create exactly one item; never children. `parent_id` makes it a subtask; subtasks nest four deep under a top task. With neither a list nor a parent, the configured inbox list must be an active work list the caller can file in. Use `POST /items/{id}/split` to create several subtasks. An agent may not file a card already waiting on a person (422): it asks instead.
 
-- Body: `ItemIn`: `body_md`, `body_note`, `status`, `priority`, `start_at`, `due_at`, `waiting_on_account_id`, `acceptance_md`, `position`, `kind`, `external_ref`, `assignees`, `tags`, `title`\*, `list_id`, `parent_id`
+- Body: `ItemIn`: `body_md`, `body_note`, `status`, `priority`, `start_at`, `due_at`, `waiting_on_account_id`, `acceptance_md`, `position`, `kind`, `external_ref`, `assignees`, `tags`, `custom_fields`, `title`\*, `list_id`, `parent_id`
 - Returns: `201` [ItemOut](#itemout)
 
 ### `POST /items/ai`
@@ -680,7 +723,7 @@ Scope: `write` · MCP: `slate_item update`
 
 Send only what changes; `null` clears a field. `status` by id or name; `assignees` (handles) and `tags` (names) replace the whole set. An agent may not set `waiting_on_account_id` to a person (422): it asks instead (finish `ask`).
 
-- Body: `ItemPatch`: `body_md`, `body_note`, `status`, `priority`, `start_at`, `due_at`, `waiting_on_account_id`, `acceptance_md`, `position`, `kind`, `external_ref`, `assignees`, `tags`, `title`, `parked_until`, `parked_note`
+- Body: `ItemPatch`: `body_md`, `body_note`, `status`, `priority`, `start_at`, `due_at`, `waiting_on_account_id`, `acceptance_md`, `position`, `kind`, `external_ref`, `assignees`, `tags`, `custom_fields`, `title`, `parked_until`, `parked_note`
 - Returns: `200` [ItemOut](#itemout)
 
 ### `POST /items/bulk`
@@ -2021,7 +2064,7 @@ Scope: `write` · MCP: `slate_doc create_task`
 
 File one task from the page (create task from selection): `replace` names the text that becomes the task's live card; the task links back to the page.
 
-- Body: `DocTaskIn`: `body_md`, `body_note`, `status`, `priority`, `start_at`, `due_at`, `waiting_on_account_id`, `acceptance_md`, `position`, `kind`, `external_ref`, `assignees`, `tags`, `title`\*, `list_id`, `replace`, `occurrence`, `base_revision`
+- Body: `DocTaskIn`: `body_md`, `body_note`, `status`, `priority`, `start_at`, `due_at`, `waiting_on_account_id`, `acceptance_md`, `position`, `kind`, `external_ref`, `assignees`, `tags`, `custom_fields`, `title`\*, `list_id`, `replace`, `occurrence`, `base_revision`
 - Returns: `201` [DocTaskOut](#doctaskout)
 
 ### `POST /docs/{doc_id}/ask-again`
@@ -2797,6 +2840,10 @@ The fields of each response above (see `/openapi.json` for types).
 ### ListOut
 
 `id`: string, `section_id`: string, `name`: string, `slug`: string, `position`: integer, `default_status_id`: string?, `created_at`: date-time, `archived_at`: date-time?, `private`: boolean, `kind`: `tasks` \| `drawer`, `note_md`: string?, `default_assignee_id`: string?, `default_tags`: [string], `reference`: boolean, `statuses`: [StatusOut], `custom_fields`: [CustomFieldOut]
+
+### CustomFieldOut
+
+`id`: string, `list_id`: string, `name`: string, `field_type`: `text` \| `dropdown` \| `number` \| `checkbox`, `options`: [string]?, `position`: integer, `created_at`: date-time, `updated_at`: date-time
 
 ### ItemOut
 

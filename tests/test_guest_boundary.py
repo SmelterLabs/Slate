@@ -458,6 +458,7 @@ EXTRA = [
     "/api/v1/inbox?limit=200",
     "/api/v1/inbox/alerts?after=0",
     "/api/v1/items?fields=id,standing,stalled,ask,later,parked_until,parked_note",
+    "/api/v1/items?fields=id,body_md,latest_comment,custom_fields",
     "/api/v1/search?q=card",
     "/api/v1/search?q=agent",
     "/api/v1/checkin?since=0",
