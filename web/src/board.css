@@ -842,7 +842,7 @@
     right: auto;
     z-index: var(--z-pop);
   }
-  /* "Move to <section>" entries can outnumber the window's height. */
+  /* An expanded submenu (e.g. "Move to") can outnumber the window's height. */
   .menu-pop.floating {
     max-height: calc(100dvh - 16px);
     overflow-y: auto;

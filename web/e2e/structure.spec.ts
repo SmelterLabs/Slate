@@ -82,16 +82,19 @@ test('rename, reorder, archive and restore lists from their menus', async ({ pag
   const section = page.locator('.nav-section[data-section="Alpha section"]');
   await expect(section.locator('.nav-item')).toHaveText([/Alpha/, /Beta/]);
 
-  // Rename.
+  // List menu omits Move up / Move down (lists reorder by dragging); Rename still works.
   await section.getByRole('button', { name: 'Alpha options' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Move up' })).toHaveCount(0);
+  await expect(page.getByRole('menuitem', { name: 'Move down' })).toHaveCount(0);
   await page.getByRole('menuitem', { name: 'Rename' }).click();
   await section.getByLabel('List name').fill('Alpha one');
   await section.getByLabel('List name').press('Enter');
   await expect(section.locator('.nav-item').first()).toContainText('Alpha one');
 
-  // Move down: Beta first now.
-  await section.getByRole('button', { name: 'Alpha one options' }).click();
-  await page.getByRole('menuitem', { name: 'Move down' }).click();
+  // Reorder by dragging Beta above Alpha one.
+  await section
+    .locator('.nav-list', { hasText: 'Beta' })
+    .dragTo(section.locator('.nav-list', { hasText: 'Alpha one' }));
   await expect(section.locator('.nav-item')).toHaveText([/Beta/, /Alpha one/]);
   const positions = (await api<ListOut[]>('GET', `/lists?section_id=${sectionId}`)).map(
     (l) => l.name,
@@ -124,9 +127,21 @@ test('move a list to another section by right-click menu and by dragging', async
   const from = page.locator('.nav-section[data-section="Porch section"]');
   const to = page.locator('.nav-section[data-section="Garden section"]');
 
-  // Right-click the row, pick "Move to Garden section": it lands last there.
+  // Right-click the row: no flat "Move to <Section>" entries; keyboard Space/Enter/arrows and click toggle "Move to".
   await from.locator('.nav-list', { hasText: 'Porch' }).click({ button: 'right' });
-  await page.getByRole('menuitem', { name: 'Move to Garden section' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Move to Garden section' })).toHaveCount(0);
+  const moveTo = page.getByRole('menuitem', { name: 'Move to', exact: true });
+  await expect(moveTo).toHaveAttribute('aria-expanded', 'false');
+  await moveTo.focus();
+  await page.keyboard.press('Space');
+  await expect(moveTo).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Space');
+  await expect(moveTo).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('Enter');
+  await expect(moveTo).toHaveAttribute('aria-expanded', 'true');
+  const submenu = page.getByRole('group', { name: 'Move to' });
+  await expect(submenu.getByRole('menuitem', { name: 'Porch section', exact: true })).toHaveCount(0);
+  await submenu.getByRole('menuitem', { name: 'Garden section', exact: true }).click();
   await expect(to.locator('.nav-item')).toHaveText([/Garden/, /Porch/]);
   await expect(from.locator('.nav-item')).toHaveCount(0);
   expect((await api<ListOut>('GET', `/lists/${list.id}`)).section_id).toBe(home.sectionId);
@@ -136,6 +151,55 @@ test('move a list to another section by right-click menu and by dragging', async
   await expect(from.locator('.nav-item')).toHaveText([/Porch/]);
   await expect(to.locator('.nav-item')).toHaveText([/Garden/]);
   expect((await api<ListOut>('GET', `/lists/${list.id}`)).section_id).not.toBe(home.sectionId);
+});
+
+test('Move to submenu only shows editable destination sections and hides when unavailable', async ({
+  page,
+}) => {
+  const src = await scratch('Patio');
+  const viewOnly = await scratch('Attic');
+  const dest = await scratch('Cellar');
+  const listOnly = await scratch('Loft');
+  const guest = await api<{ id: string }>('POST', '/accounts', {
+    handle: 'move-guest',
+    display_name: 'Move Guest',
+    kind: 'person',
+    role: 'guest',
+  });
+  const { token } = await api<{ token: string }>('POST', `/accounts/${guest.id}/tokens`, {
+    scopes: ['write'],
+  });
+
+  // Guest has edit on Patio section and view-only on Attic section: no editable destination yet.
+  await api('PUT', '/shares', { account_id: guest.id, scope_kind: 'section', scope_id: src.sectionId, level: 'edit' });
+  await api('PUT', '/shares', { account_id: guest.id, scope_kind: 'section', scope_id: viewOnly.sectionId, level: 'view' });
+  // Guest also has edit on Loft list only (not Loft section): cannot move a list out of a section they cannot edit.
+  await api('PUT', '/shares', { account_id: guest.id, scope_kind: 'list', scope_id: listOnly.list.id, level: 'edit' });
+
+  await signedIn(page, '/', { token, ready: true });
+  const srcNav = page.locator('.nav-section[data-section="Patio section"]');
+  await srcNav.locator('.nav-list', { hasText: 'Patio' }).click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Move to' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  // Grant edit on Cellar section: Patio now shows Move to with only Cellar section,
+  // while Loft (list-only edit) still omits Move to because the server forbids moving it out.
+  await api('PUT', '/shares', { account_id: guest.id, scope_kind: 'section', scope_id: dest.sectionId, level: 'edit' });
+  await page.reload();
+  await expect(srcNav).toBeVisible();
+
+  await srcNav.locator('.nav-list', { hasText: 'Patio' }).click({ button: 'right' });
+  const moveTo = page.getByRole('menuitem', { name: 'Move to', exact: true });
+  await expect(moveTo).toBeVisible();
+  await moveTo.click();
+  const submenu = page.getByRole('group', { name: 'Move to' });
+  await expect(submenu.getByRole('menuitem')).toHaveText(['Cellar section']);
+  await page.keyboard.press('Escape');
+
+  const listOnlyNav = page.locator('.nav-section[data-section="Loft section"]');
+  await listOnlyNav.locator('.nav-list', { hasText: 'Loft' }).click({ button: 'right' });
+  await expect(page.getByRole('menuitem', { name: 'Move to' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
 });
 
 test('list settings edit statuses and move items off a removed one', async ({ page }) => {
