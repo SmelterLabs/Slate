@@ -337,3 +337,18 @@ def test_inbox_waiting_excerpt_ignores_already_answered_questions(client, alex, 
     waiting = [e for e in entries if e["reason"] == "waiting"]
     assert len(waiting) == 1
     assert waiting[0]["excerpt"] is None
+
+
+def test_inbox_excerpt_resolves_linked_card_ids_to_titles(client, alex, todo, make_account):
+    """A `#<card id>` in a chat or comment excerpt resolves to `#<card title>`."""
+    _, bot_h = make_account("my-agent", kind="agent")
+    item = _item(client, alex, todo["id"], title="Renew the permit")
+    client.post(
+        f"{API}/channels/general/messages",
+        json={"body_md": f"@alex I took #{item['id']}"},
+        headers=bot_h,
+    ).raise_for_status()
+    entries = client.get(f"{API}/inbox", headers=alex).json()
+    chat_entry = next(e for e in entries if e["event"]["type"] == "message.posted")
+    assert "#Renew the permit" in (chat_entry["excerpt"] or "")
+    assert item["id"] not in (chat_entry["excerpt"] or "")

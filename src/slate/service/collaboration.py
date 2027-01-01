@@ -299,9 +299,7 @@ def issue_device_link(
     if source_token.expires_at is not None and source_token.expires_at <= now:
         raise Gone("your browser session has expired")
     if account.role == Role.guest:
-        has_share = session.scalar(
-            select(Share.id).where(Share.account_id == account.id).limit(1)
-        )
+        has_share = session.scalar(select(Share.id).where(Share.account_id == account.id).limit(1))
         if has_share is None:
             raise Forbidden("You no longer have access to any shared project.")
     session_end = source_token.expires_at

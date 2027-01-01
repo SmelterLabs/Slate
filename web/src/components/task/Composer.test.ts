@@ -127,6 +127,44 @@ describe('Composer focus after clicking Send', () => {
       target.remove();
     }
   });
+
+  it('lets Escape propagate to close the task window when the box is empty, and blurs without propagating while drafting', async () => {
+    mockCoarsePointer(false);
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const escaped = vi.fn();
+    const onWinKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') escaped();
+    };
+    window.addEventListener('keydown', onWinKey);
+    const app = mount(Composer, {
+      target,
+      props: { itemId: 'I4', onattach: () => {} },
+    });
+    try {
+      const area = target.querySelector<HTMLTextAreaElement>('textarea[aria-label="Add comment"]')!;
+      // While drafting, Escape blurs the box and does not propagate to window (where trapFocus listens).
+      area.focus();
+      area.value = 'Draft text';
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+      area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(escaped).not.toHaveBeenCalled();
+      expect(document.activeElement).not.toBe(area);
+
+      // When empty (e.g. right after clicking Send), Escape propagates to window so the window closes.
+      area.value = '';
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+      area.focus();
+      area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      expect(escaped).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener('keydown', onWinKey);
+      await unmount(app);
+      target.remove();
+    }
+  });
 });
 
 describe('Composer person-question answering on agent cards', () => {

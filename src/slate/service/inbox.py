@@ -884,6 +884,37 @@ def _finish(session: Session, account: Account, out: list[dict[str, Any]]) -> No
             if wording:
                 e["item_title"] = f"Still waiting: {wording['title']}"
 
+    # Resolve `#<12-char item id>` links inside excerpts to `#<card title>` using only items
+    # visible on this scoped session (so raw card IDs never show when the card is readable).
+    from slate.service.chat import HASH_REF_RE  # noqa: PLC0415
+
+    ref_ids = {
+        m.group(1)
+        for e in out
+        if isinstance(e.get("excerpt"), str)
+        for m in HASH_REF_RE.finditer(e["excerpt"])
+    }
+    if ref_ids:
+        missing = ref_ids - set(rows)
+        titles = {iid: it.title for iid, it in rows.items()}
+        if missing:
+            for iid, title in session.execute(
+                select(Item.id, Item.title).where(Item.id.in_(one_of(missing)))
+            ):
+                titles[iid] = title
+        if titles:
+            for e in out:
+                excerpt = e.get("excerpt")
+                if isinstance(excerpt, str):
+                    resolved = HASH_REF_RE.sub(
+                        lambda m: f"#{titles[m.group(1)]}" if m.group(1) in titles else m.group(0),
+                        excerpt,
+                    )
+                    if resolved != excerpt:
+                        e["excerpt"] = (
+                            resolved if len(resolved) <= 140 else resolved[:139].rstrip() + "…"
+                        )
+
 
 def unread_count(session: Session, account: Account) -> int:
     return len(entries(session, account, limit=MAX_ENTRIES, unread_only=True))

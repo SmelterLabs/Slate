@@ -127,7 +127,7 @@ describe('Account settings', () => {
       session_expires_at: '2027-01-31T00:00:00Z',
     };
     apiMocks.post.mockResolvedValueOnce({
-      secret: 'invite_AbCdEfGhIjKl_1234567890123456789012345678901234567890123',
+      secret: 'invite_example',
       expires_at: '2027-01-01T03:00:00Z',
       session_expires_at: '2027-01-31T00:00:00Z',
     });
@@ -147,6 +147,6 @@ describe('Account settings', () => {
     expect(apiMocks.post).toHaveBeenCalledWith('/me/device-link');
     const input = target.querySelector<HTMLInputElement>('input[aria-label="Second-device sign-in link"]')!;
     expect(input).not.toBeNull();
-    expect(input.value).toContain('#/invite?secret=invite_AbCdEfGhIjKl_');
+    expect(input.value).toContain('#/invite?secret=invite_example');
   });
 });

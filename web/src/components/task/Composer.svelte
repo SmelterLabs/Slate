@@ -250,7 +250,7 @@
     if (isSendKey(e)) {
       e.preventDefault();
       void send();
-    } else if (e.key === 'Escape') {
+    } else if (e.key === 'Escape' && draft.value) {
       e.stopPropagation();
       area?.blur();
     }

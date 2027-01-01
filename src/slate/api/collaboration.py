@@ -236,9 +236,7 @@ def preview(body: PreviewIn, request: Request, response: Response, session: DbSe
 
 
 @router.post("/me/device-link", status_code=201)
-def device_link(
-    request: Request, response: Response, auth: WriteAuth, session: DbSession
-) -> dict:
+def device_link(request: Request, response: Response, auth: WriteAuth, session: DbSession) -> dict:
     """Create a short-lived single-use link so the signed-in person can add another device
     without asking an owner; same account, same access and end date, never more."""
     check_browser_write(request)

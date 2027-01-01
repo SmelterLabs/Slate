@@ -387,6 +387,7 @@ def brief(session: Session, item_id: str, *, ask: str, account_id: str | None = 
             shown_author = authors.get(scrubbed["author_id"]) if scrubbed["author_id"] else None
             meta = {
                 "comment_id": c.id,
+                "author_id": scrubbed["author_id"],
                 "author_handle": scrubbed["author_handle"],
                 "author_kind": scrubbed["author_kind"],
                 "author_role": shown_author.role.value if shown_author else "unknown",

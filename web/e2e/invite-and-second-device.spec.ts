@@ -20,87 +20,90 @@ test('Share form auto-fills handle and plain-word invite names inviter, project,
   browser,
 }) => {
   const { section } = await privateSection('Kitchen Remodel');
-
-  await page.setViewportSize(LAPTOP);
-  await signedIn(page, `/#/section/${section.id}`, { live: true });
-  await page.getByRole('button', { name: 'Share & invite', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Share Kitchen Remodel' });
-
-  // Concise one-line summary of guest visibility and 30-day session end.
-  const summary = dialog.locator('[data-invite-summary]');
-  await expect(summary).toContainText('Kitchen Remodel');
-  await expect(summary).toContainText('30 days');
-
-  // Auto-fill Guest handle from Guest name, while remaining editable.
-  await dialog.getByLabel('Guest name').fill('Sam Example');
-  await expect(dialog.getByLabel('Guest handle')).toHaveValue('sam-example');
-  await dialog.getByLabel('Guest handle').fill('sam-kitchen');
-  await dialog.getByLabel('Guest name').fill('Sam Kitchen');
-  await expect(dialog.getByLabel('Guest handle')).toHaveValue('sam-kitchen');
-
-  await shot(page, '07-share-invite-form', { selector: '[role="dialog"]' });
-
-  await dialog.getByRole('button', { name: 'Create invitation link' }).click();
-  const inviteLink = await dialog.getByLabel('Invitation link').inputValue();
-  expect(inviteLink).toContain('#/invite?secret=');
-
-  // Guest opens the link on a laptop: sees inviter, project, sign-in name, and why a password matters.
-  const guestCtx = await browser.newContext({ viewport: LAPTOP });
-  const guest = await guestCtx.newPage();
   try {
-    await guest.goto(inviteLink);
-    const card = guest.getByTestId('invite-card');
-    await expect(card.getByRole('heading', { level: 1 })).toHaveText('Alex invited you to Kitchen Remodel');
-    await expect(card).toContainText('Kitchen Remodel');
-    await expect(card).toContainText('@sam-kitchen');
-    await expect(card).toContainText(/phone or another computer/i);
-    await expect(card).toContainText(/new link for each device/i);
-    await expect(card).not.toContainText(/HttpOnly/i);
-    await shot(guest, '08-invite-plain-words', { selector: '[data-testid="invite-card"]' });
+    await page.setViewportSize(LAPTOP);
+    await signedIn(page, `/#/section/${section.id}`, { live: true });
+    await page.getByRole('button', { name: 'Share & invite', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Share Kitchen Remodel' });
 
-    // Check phone size too: fits cleanly with no horizontal overflow, and accepts without a password.
-    await guest.setViewportSize(PHONE);
-    const overflow = await guest.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
-    expect(overflow).toBe(false);
-    await card.getByRole('button', { name: 'Accept invitation & sign in' }).click();
-    await streamLive(guest);
-    await expect(guest.getByLabel('Project home')).toBeVisible();
+    // Concise one-line summary of guest visibility and 30-day session end.
+    const summary = dialog.locator('[data-invite-summary]');
+    await expect(summary).toContainText('Kitchen Remodel');
+    await expect(summary).toContainText('30 days');
+
+    // Auto-fill Guest handle from Guest name, while remaining editable.
+    await dialog.getByLabel('Guest name').fill('Sam Example');
+    await expect(dialog.getByLabel('Guest handle')).toHaveValue('sam-example');
+    await dialog.getByLabel('Guest handle').fill('sam-kitchen');
+    await dialog.getByLabel('Guest name').fill('Sam Kitchen');
+    await expect(dialog.getByLabel('Guest handle')).toHaveValue('sam-kitchen');
+
+    await shot(page, '07-share-invite-form', { selector: '[role="dialog"]' });
+
+    await dialog.getByRole('button', { name: 'Create invitation link' }).click();
+    const inviteLink = await dialog.getByLabel('Invitation link').inputValue();
+    expect(inviteLink).toContain('#/invite?secret=');
+
+    // Guest opens the link on a laptop: sees inviter, project, sign-in name, and why a password matters.
+    const guestCtx = await browser.newContext({ viewport: LAPTOP });
+    const guest = await guestCtx.newPage();
+    try {
+      await guest.goto(inviteLink);
+      const card = guest.getByTestId('invite-card');
+      await expect(card.getByRole('heading', { level: 1 })).toHaveText('Alex invited you to Kitchen Remodel');
+      await expect(card).toContainText('Kitchen Remodel');
+      await expect(card).toContainText('@sam-kitchen');
+      await expect(card).toContainText(/phone or another computer/i);
+      await expect(card).toContainText(/new link for each device/i);
+      await expect(card).not.toContainText(/HttpOnly/i);
+      await shot(guest, '08-invite-plain-words', { selector: '[data-testid="invite-card"]' });
+
+      // Check phone size too: fits cleanly with no horizontal overflow, and accepts without a password.
+      await guest.setViewportSize(PHONE);
+      const overflow = await guest.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+      expect(overflow).toBe(false);
+      await card.getByRole('button', { name: 'Accept invitation & sign in' }).click();
+      await streamLive(guest);
+      await expect(guest.getByLabel('Project home')).toBeVisible();
+    } finally {
+      await guestCtx.close();
+    }
+
+    // Opening the now-used link reveals no names, offers "Already joined? Sign in" first, and opening
+    // a new valid link in the same tab clears the old error.
+    const freshInv = await api<{ secret: string }>('POST', '/invitations', {
+      section_id: section.id,
+      handle: 'sam-second',
+      display_name: 'Sam Second',
+    });
+    const secondCtx = await browser.newContext({ viewport: LAPTOP });
+    const second = await secondCtx.newPage();
+    try {
+      await second.goto(inviteLink);
+      const card = second.getByTestId('invite-card');
+      await expect(card.getByRole('heading', { level: 1 })).toContainText("can't be used");
+      await expect(card).not.toContainText('Alex');
+      await expect(card).not.toContainText('Kitchen Remodel');
+      await expect(card).not.toContainText('sam-kitchen');
+      await expect(card.getByRole('button', { name: 'Already joined? Sign in' })).toBeVisible();
+      await expect(card).toContainText(/Settings.*Account/i);
+      await shot(second, '09-used-link-recovery', { selector: '[data-testid="invite-card"]' });
+
+      // Opening a new valid link in the same tab clears the old error cleanly.
+      await second.goto(`/#/invite?secret=${encodeURIComponent(freshInv.secret)}`);
+      await expect(card.getByRole('heading', { level: 1 })).toHaveText('Alex invited you to Kitchen Remodel');
+      await expect(card).toContainText('@sam-second');
+      await expect(card.getByRole('alert')).toHaveCount(0);
+
+      // Clicking "Already joined? Sign in" on a used link goes directly to the sign-in screen.
+      await second.goto(inviteLink);
+      await card.getByRole('button', { name: 'Already joined? Sign in' }).click();
+      await expect(second.getByTestId('signin-card')).toBeVisible();
+    } finally {
+      await secondCtx.close();
+    }
   } finally {
-    await guestCtx.close();
-  }
-
-  // Opening the now-used link reveals no names, offers "Already joined? Sign in" first, and opening
-  // a new valid link in the same tab clears the old error.
-  const freshInv = await api<{ secret: string }>('POST', '/invitations', {
-    section_id: section.id,
-    handle: 'sam-second',
-    display_name: 'Sam Second',
-  });
-  const secondCtx = await browser.newContext({ viewport: LAPTOP });
-  const second = await secondCtx.newPage();
-  try {
-    await second.goto(inviteLink);
-    const card = second.getByTestId('invite-card');
-    await expect(card.getByRole('heading', { level: 1 })).toContainText("can't be used");
-    await expect(card).not.toContainText('Alex');
-    await expect(card).not.toContainText('Kitchen Remodel');
-    await expect(card).not.toContainText('sam-kitchen');
-    await expect(card.getByRole('button', { name: 'Already joined? Sign in' })).toBeVisible();
-    await expect(card).toContainText(/Settings.*Account/i);
-    await shot(second, '09-used-link-recovery', { selector: '[data-testid="invite-card"]' });
-
-    // Opening a new valid link in the same tab clears the old error cleanly.
-    await second.goto(`/#/invite?secret=${encodeURIComponent(freshInv.secret)}`);
-    await expect(card.getByRole('heading', { level: 1 })).toHaveText('Alex invited you to Kitchen Remodel');
-    await expect(card).toContainText('@sam-second');
-    await expect(card.getByRole('alert')).toHaveCount(0);
-
-    // Clicking "Already joined? Sign in" on a used link goes directly to the sign-in screen.
-    await second.goto(inviteLink);
-    await card.getByRole('button', { name: 'Already joined? Sign in' }).click();
-    await expect(second.getByTestId('signin-card')).toBeVisible();
-  } finally {
-    await secondCtx.close();
+    await api('PATCH', `/sections/${section.id}`, { archived: true }).catch(() => {});
   }
 });
 
@@ -178,5 +181,6 @@ test('signed-in guest creates a second-device link in Settings and removal kills
   } finally {
     await laptopCtx.close();
     await phoneCtx.close();
+    await api('PATCH', `/sections/${section.id}`, { archived: true }).catch(() => {});
   }
 });
