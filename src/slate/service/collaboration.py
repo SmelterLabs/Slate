@@ -171,6 +171,32 @@ def _has_other_section_access(session: Session, account_id: str, section_id: str
         return other_inv is not None
 
 
+def _invited_only_by_partner(session: Session, account_id: str, partner_id: str) -> bool:
+    """Whether `account_id` has never been invited or shared by anyone other than `partner_id`.
+    Prevents a partner from pre-joining or hijacking an owner/admin-invited (or another
+    partner's) guest before they accept."""
+    with access.unrestricted(session), session.no_autoflush:
+        other_share = session.scalar(
+            select(Share.id)
+            .where(
+                Share.account_id == account_id,
+                or_(Share.created_by.is_(None), Share.created_by != partner_id),
+            )
+            .limit(1)
+        )
+        if other_share is not None:
+            return False
+        other_inv = session.scalar(
+            select(Invitation.id)
+            .where(
+                Invitation.account_id == account_id,
+                or_(Invitation.created_by.is_(None), Invitation.created_by != partner_id),
+            )
+            .limit(1)
+        )
+        return other_inv is None
+
+
 def _require_manage_invitation(session: Session, by: accounts.Principal, row: Invitation) -> None:
     """Allow an owner/admin, or a project Partner managing a non-partner guest invitation in
     their own partner section."""
@@ -279,6 +305,8 @@ def issue(
                     "who has already joined"
                 )
             if section is not None and _has_other_section_access(session, account.id, section.id):
+                raise Forbidden("only an owner or admin can issue a sign-in link for this guest")
+            if not _invited_only_by_partner(session, account.id, by.account.id):
                 raise Forbidden("only an owner or admin can issue a sign-in link for this guest")
         else:
             if account.kind != AccountKind.person or account.disabled_at:
@@ -410,6 +438,7 @@ def _validate_invitation(
             or not _partner_holds_section(session, inviter.id, section.id)
             or accounts.has_joined(session, account)
             or _has_other_section_access(session, account.id, section.id)
+            or not _invited_only_by_partner(session, account.id, inviter.id)
         ):
             raise Gone(_INVALID_INVITE)
     return row, account, section, inviter, None
@@ -551,11 +580,13 @@ def accept(
                 if len(shared_sections) == 1:
                     landing_section = shared_sections[0]
         else:
-            if (
-                inviter is not None
+            partner_issued = (
+                is_guest_invite
+                and section is not None
+                and inviter is not None
                 and inviter.role not in (Role.owner, Role.admin)
-                and account.password_hash is not None
-            ):
+            )
+            if partner_issued and account.password_hash is not None:
                 raise Gone(_INVALID_INVITE)
             if pw_hash is not None:
                 cx.set(account, "password_hash", pw_hash, "account.password_changed")
@@ -587,6 +618,28 @@ def accept(
                     permissions._sync_partner_sessions(
                         cx, account, was_partner=False, now_partner=True, now=utcnow()
                     )
+            if not partner_issued and account.role == Role.guest:
+                # When an owner/admin link is accepted, revoke any earlier browser sessions
+                # minted from a partner-issued link (or chained off one via device-link) so a
+                # pre-joined partner session cannot linger alongside the real guest.
+                now_evict = utcnow()
+                for old_tok in accounts.unrevoked_sessions(session, account.id):
+                    if isinstance(old_tok.limit_json, dict) and old_tok.limit_json.get(
+                        "section_ids"
+                    ):
+                        cx.derive(
+                            old_tok,
+                            "token.revoked",
+                            field="revoked_at",
+                            before=None,
+                            after=now_evict,
+                            revoked_at=now_evict,
+                        )
+            session_kwargs: dict = {}
+            if partner_issued and section is not None:
+                # Pin sessions minted from a Partner-issued link to that partner's section so
+                # they can never reach another project even if the owner later shares one.
+                session_kwargs["limit"] = {"section_ids": [section.id], "level": "edit"}
             token, plaintext = accounts.create_browser_session(
                 session,
                 cx.actor,
@@ -594,6 +647,7 @@ def accept(
                 label="Project browser session" if is_guest_invite else "Browser session",
                 days=SESSION_DAYS,
                 user_agent=user_agent,
+                **session_kwargs,
             )
             if section is not None:
                 cx.record("section.participants_changed", subject_id=section.id)
@@ -667,6 +721,14 @@ def extend(
         account = accounts.get_account(session, token.account_id)
         if by.is_admin:
             accounts._require_outranks(by, account, "extend a session of")
+        elif (
+            row.section_id
+            and not access._token_within_sections(token, frozenset({row.section_id}))
+            and _has_other_section_shares(session, account.id, row.section_id)
+        ):
+            raise Forbidden(
+                "only an owner or admin can extend a session shared with another project"
+            )
         if account.disabled_at:
             raise Invalid("account is disabled")
         cx.set(token, "expires_at", utcnow() + timedelta(days=SESSION_DAYS), "session.extended")
@@ -709,6 +771,10 @@ def reissue(
                 raise Forbidden(
                     "only an owner or admin can issue another sign-in link for this guest"
                 )
+            if old.created_by != by.account.id or not _invited_only_by_partner(
+                session, account.id, by.account.id
+            ):
+                raise Forbidden("only an owner or admin can reissue this invitation")
         ident = new_id()
         secret = f"invite_{ident}_{secrets.token_urlsafe(32)}"
         new_level = ShareLevel.edit if (not by.is_admin and old.role == Role.guest) else old.level
@@ -740,13 +806,18 @@ def revoke(session: Session, actor: Actor, *, by: accounts.Principal, invitation
         if row.token_id:
             if by.is_admin:
                 accounts.revoke_token(session, actor, token_id=row.token_id, by=by)
-            elif not (
-                row.section_id
-                and _has_other_section_shares(session, row.account_id, row.section_id)
-            ):
+            else:
                 tok = session.get(Token, row.token_id, populate_existing=True)
                 if tok is not None and tok.revoked_at is None:
-                    cx.set(tok, "revoked_at", now, "token.revoked")
+                    pinned_here = bool(
+                        row.section_id
+                        and access._token_within_sections(tok, frozenset({row.section_id}))
+                    )
+                    if pinned_here or not (
+                        row.section_id
+                        and _has_other_section_shares(session, row.account_id, row.section_id)
+                    ):
+                        cx.set(tok, "revoked_at", now, "token.revoked")
         if row.section_id:
             permissions.retire_links(cx, row.account_id, row.section_id)
 

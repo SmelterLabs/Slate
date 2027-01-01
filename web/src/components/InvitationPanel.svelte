@@ -342,7 +342,7 @@
       </span>
       <span class="invite-actions">
         {#if needsExtend(invitation)}<button type="button" class="chip-btn" disabled={busy} onclick={() => extend(invitation.id)}>Extend 30 days</button>{/if}
-        {#if !invitation.revoked_at && (isAdmin || !invitation.accepted_at)}<button type="button" class="chip-btn" disabled={busy} onclick={() => reissue(invitation)}>{isAdmin ? 'Copy a link for another device' : 'Copy a new link'}</button>{/if}
+        {#if !invitation.revoked_at && (isAdmin || (!invitation.accepted_at && invitation.invited_by_id === board.me?.account.id))}<button type="button" class="chip-btn" disabled={busy} onclick={() => reissue(invitation)}>{isAdmin ? 'Copy a link for another device' : 'Copy a new link'}</button>{/if}
         {#if pending(invitation)}
           {#if confirmingRevokeId === invitation.id}
             <span class="invite-confirm">

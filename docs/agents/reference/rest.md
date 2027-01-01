@@ -403,7 +403,7 @@ Push the accepted invitation's browser session out to thirty days from now (`ses
 
 Scope: `write`
 
-A fresh single-use link for the same person; optionally re-emails when SMTP is set. Allowed to owners/admins, and to project Partners for not-yet-joined guests in their section who have no access elsewhere.
+A fresh single-use link for the same person; optionally re-emails when SMTP is set. Allowed to owners/admins, and to project Partners only for unjoined guests they invited in their section who have no access elsewhere.
 
 - Query: `send_email`
 - Returns: `201`

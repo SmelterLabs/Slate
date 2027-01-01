@@ -217,8 +217,8 @@ def reissue(
     send_email: bool = False,
 ) -> dict:
     """A fresh single-use link for the same person; optionally re-emails when SMTP is set.
-    Allowed to owners/admins, and to project Partners for not-yet-joined guests in their
-    section who have no access elsewhere."""
+    Allowed to owners/admins, and to project Partners only for unjoined guests they invited
+    in their section who have no access elsewhere."""
     row, secret = collaboration.reissue(
         session, auth.actor, by=auth.principal, invitation_id=invitation_id
     )

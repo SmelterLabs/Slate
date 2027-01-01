@@ -2101,7 +2101,9 @@ def check_object(
                 session,
                 access,
                 obj.account_id,
-                require_no_other_shares=(field_name == "revoked_at"),
+                require_no_other_shares=(
+                    not _token_within_sections(obj, access.partner_sections())
+                ),
             )
         ):
             return
@@ -2251,7 +2253,7 @@ def check_object(
             and obj.role == Role.guest
             and obj.level != ShareLevel.partner
             and obj.account_id != access.account_id
-            and _partner_may_write_invitation(session, obj, field_name=field_name)
+            and _partner_may_write_invitation(session, access, obj, field_name=field_name)
         ):
             return
         if (
@@ -2287,6 +2289,17 @@ def check_object(
         raise Forbidden("only an owner or admin can change other accounts")
     if access.role == Role.guest and type(obj).__name__ not in _GUEST_GLOBAL:
         raise Forbidden("guests can only work inside the lists shared with them")
+
+
+def _token_within_sections(token: Token, allowed_sections: frozenset[str]) -> bool:
+    """Whether `token` is structurally pinned via `limit_json.section_ids` strictly within
+    `allowed_sections` (so modifying or revoking it cannot affect any other section)."""
+    if not allowed_sections or not isinstance(token.limit_json, dict):
+        return False
+    sec_ids = token.limit_json.get("section_ids")
+    if not isinstance(sec_ids, list | tuple) or not sec_ids:
+        return False
+    return all(isinstance(sid, str) and sid in allowed_sections for sid in sec_ids)
 
 
 def _partner_has_other_section_shares(
@@ -2423,11 +2436,11 @@ def _partner_guest_in_scope(
 
 
 def _partner_may_write_invitation(
-    session: Session, obj: Invitation, *, field_name: str | None = None
+    session: Session, access: Access, obj: Invitation, *, field_name: str | None = None
 ) -> bool:
     """For a section-scoped non-partner guest invitation in a partner section: allow revoking an
     existing guest's invitation, and allow creating a new invitation only for an unjoined guest
-    with no access outside this section."""
+    with no access outside this section who has never been invited or shared by anyone else."""
     if obj.section_id is None:
         return False
     with session.no_autoflush, unrestricted(session):
@@ -2461,6 +2474,33 @@ def _partner_may_write_invitation(
             return False
         allowed = frozenset({obj.section_id})
         if _partner_has_other_section_shares(session, obj.account_id, allowed):
+            return False
+        if (
+            session.scalar(
+                select(Share.id)
+                .where(
+                    Share.account_id == obj.account_id,
+                    or_(Share.created_by.is_(None), Share.created_by != access.account_id),
+                )
+                .limit(1)
+            )
+            is not None
+        ):
+            return False
+        if (
+            session.scalar(
+                select(Invitation.id)
+                .where(
+                    Invitation.account_id == obj.account_id,
+                    or_(
+                        Invitation.created_by.is_(None),
+                        Invitation.created_by != access.account_id,
+                    ),
+                )
+                .limit(1)
+            )
+            is not None
+        ):
             return False
         if (
             session.scalar(
