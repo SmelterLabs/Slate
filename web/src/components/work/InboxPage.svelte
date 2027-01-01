@@ -1,8 +1,9 @@
 <script lang="ts">
   import { agents } from '../../lib/agents.svelte';
   import type { HistoryContext } from '../../lib/history';
-  import { describeEntry, groupEntries, inbox, isActivityEntry, REASON_LABEL, type InboxEntry, type Reason } from '../../lib/inbox.svelte';
+  import { describeEntry, groupEntries, inbox, isActivityEntry, REASON_LABEL, type InboxEntry, type InboxGroup, type Reason } from '../../lib/inbox.svelte';
   import { ago } from '../../lib/format';
+  import { isClosed } from '../../lib/views';
   import { board } from '../../lib/store.svelte';
   import Icon, { type IconName } from '../Icon.svelte';
   import NeedsPanel from './NeedsPanel.svelte';
@@ -39,7 +40,7 @@
     all: (e) => !isActivityEntry(e),
     unread: (e) => !e.read && !isActivityEntry(e),
     mentions: (e) => e.reason === 'mention' || e.reason === 'reply',
-    assigned: (e) => ['assigned', 'waiting', 'due', 'unblocked', 'nudge', 'reminder', 'digest', 'access'].includes(e.reason),
+    assigned: (e) => ['assigned', 'waiting', 'closed', 'due', 'unblocked', 'nudge', 'reminder', 'digest', 'access'].includes(e.reason),
     agents: isAgent,
     activity: isActivityEntry,
   };
@@ -47,6 +48,20 @@
   const counts = $derived(
     Object.fromEntries(TABS.map((t) => [t.key, inbox.entries.filter(want[t.key]).filter((e) => !e.read).length])),
   );
+
+  /** A card an agent closed on the viewer, closed still: Reopen offers it back. */
+  const closedOnMe = (g: InboxGroup) => {
+    const item = g.itemId ? board.items[g.itemId] : undefined;
+    return !!item && isClosed(item) && g.entries.some((e) => e.reason === 'closed');
+  };
+  /** Back to the column the agent took it from, else the list's first open one. */
+  async function reopen(g: InboxGroup) {
+    const item = board.items[g.itemId!];
+    const before = g.entries.find((e) => e.reason === 'closed')?.event.before;
+    const was = board.lists[item.list_id]?.statuses.find((s) => s.id === before);
+    await (was ? board.moveToStatus(item.id, was) : board.toggleComplete(item.id));
+    void inbox.readItem(item.id);
+  }
 
   const ICON: Record<Reason, IconName> = {
     chat: 'chat',
@@ -56,6 +71,7 @@
     waiting: 'hourglass',
     failed: 'alert',
     stalled: 'clock',
+    closed: 'status',
     due: 'clock',
     unblocked: 'play',
     nudge: 'robot',
@@ -123,6 +139,7 @@
           </button>
           <span class="inbox-side">
             <span class="muted small">{ago(g.latest, board.now)}</span>
+            {#if closedOnMe(g)}<button class="secondary small" data-reopen onclick={() => void reopen(g)}>Reopen</button>{/if}
             <button class="link small" onclick={() => void inbox.clearGroup(g)}>Clear</button>
           </span>
         </div>

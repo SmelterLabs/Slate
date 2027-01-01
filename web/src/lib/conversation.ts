@@ -122,10 +122,11 @@ export function shortAge(iso: string, now: Date): string {
  * viewer asked last somewhere else), else the agent last asked or reporting on the card, else
  * the agent that filed it if a runner wakes it (its question, so its answer), else the agent
  * the viewer asked last anywhere (`remembered`), else the oldest agent with a runner.
- * '' (a plain comment) when there is no agent at all. Returns a handle. */
+ * '' (a plain comment) when there is no agent at all, and on a card a person filed that no agent is
+ * assigned to, was asked on, wrote on or reports on. Returns a handle. */
 export function defaultAsk(
   item: Pick<Item, 'assignees'> & Partial<Pick<Item, 'agent' | 'created_by'>>,
-  comments: Pick<Comment, 'assignee_id' | 'created_at'>[],
+  comments: (Pick<Comment, 'assignee_id' | 'created_at'> & Partial<Pick<Comment, 'author_id'>>)[],
   accounts: Account[],
   remembered: string | null,
   project: string[] = [],
@@ -134,6 +135,9 @@ export function defaultAsk(
   const byId = (id: string | null | undefined) => agents.find((a) => a.id === id)?.handle;
   const assigned = item.assignees.find((a) => byId(a.id));
   if (assigned) return assigned.handle;
+  // A person's card no agent has had any part in: what is written there is a note, not work.
+  const filedByPerson = accounts.some((a) => a.id === item.created_by && a.kind === 'person');
+  if (filedByPerson && !byId(item.agent?.by) && !comments.some((c) => byId(c.assignee_id) || byId(c.author_id))) return '';
   const own = project.find((h) => agents.some((a) => a.handle === h));
   if (own) return own;
   const asked = [...comments]

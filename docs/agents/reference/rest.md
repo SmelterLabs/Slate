@@ -2911,11 +2911,11 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### InboxEntry
 
-`event`: InboxEvent, `reason`: `mention` \| `chat` \| `reply` \| `assigned` \| `waiting` \| `due` \| `unblocked` \| `nudge` \| `reminder` \| `digest` \| `health` \| `access` \| `failed` \| `stalled` \| `comment` \| `status` \| `update` \| `archived` \| `moved` \| `watching`, `read`: boolean, `loudness`: integer, `item_title`: string?, `list_id`: string?, `channel`: string?, `doc_id`: string?
+`event`: InboxEvent, `reason`: `mention` \| `chat` \| `reply` \| `assigned` \| `waiting` \| `due` \| `unblocked` \| `nudge` \| `reminder` \| `digest` \| `health` \| `access` \| `failed` \| `stalled` \| `closed` \| `comment` \| `status` \| `update` \| `archived` \| `moved` \| `watching`, `read`: boolean, `loudness`: integer, `item_title`: string?, `list_id`: string?, `channel`: string?, `doc_id`: string?
 
 ### ReleasedAlert
 
-`cursor`: string, `at`: string, `loudness`: integer, `title`: string, `body`: string, `item_id`: string?, `reason`: `mention` \| `chat` \| `reply` \| `assigned` \| `waiting` \| `due` \| `unblocked` \| `nudge` \| `reminder` \| `digest` \| `health` \| `access` \| `failed` \| `stalled` \| `comment` \| `status` \| `update` \| `archived` \| `moved` \| `watching`, `entry`: InboxEntry?, `question`: string?
+`cursor`: string, `at`: string, `loudness`: integer, `title`: string, `body`: string, `item_id`: string?, `reason`: `mention` \| `chat` \| `reply` \| `assigned` \| `waiting` \| `due` \| `unblocked` \| `nudge` \| `reminder` \| `digest` \| `health` \| `access` \| `failed` \| `stalled` \| `closed` \| `comment` \| `status` \| `update` \| `archived` \| `moved` \| `watching`, `entry`: InboxEntry?, `question`: string?
 
 ### InboxCount
 

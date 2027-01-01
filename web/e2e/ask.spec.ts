@@ -90,3 +90,45 @@ test('@mentioning a person turns the default agent Ask into a plain comment', as
 
   await api('PATCH', `/sections/${section.id}`, { archived: true });
 });
+
+test('a note on a card no agent is part of stays a note', async ({ page }) => {
+  const { agent } = seed();
+  const section = await api<{ id: string }>('POST', '/sections', { name: 'Notes', audience: 'ai' });
+  const list = await api<{ id: string }>('POST', '/lists', { section_id: section.id, name: 'Errands' });
+  const item = await api<{ id: string }>('POST', '/items', { list_id: list.id, title: 'Collect the keys', assignees: ['alex'] });
+
+  await signIn(page);
+  await page.addInitScript(() => localStorage.setItem('slate.lastAsk', 'agent'));
+  await page.goto(`/#/list/${list.id}?task=${item.id}`);
+  const tw = page.locator('.tw');
+  await expect(tw.getByLabel('Ask', { exact: true })).toHaveValue('');
+  await tw.getByLabel('Add comment').fill('The receipt is in the blue folder.');
+  await tw.getByRole('button', { name: /^Comment$/ }).click();
+  await expect(tw.locator('article', { hasText: 'blue folder' })).toHaveCount(1);
+  await expect(tw.locator('[data-ask="open"]')).toHaveCount(0);
+  expect((await api<{ item: unknown }>('POST', '/work/next', { item_id: item.id }, agent)).item).toBeNull();
+
+  await api('PATCH', `/sections/${section.id}`, { archived: true });
+});
+
+test('an agent closing my task is told in the Inbox, and Reopen puts it back', async ({ page }) => {
+  const { agent } = seed();
+  const section = await api<{ id: string }>('POST', '/sections', { name: 'Mine', audience: 'ai' });
+  const list = await api<{ id: string; statuses: { id: string; name: string; kind: string }[] }>('POST', '/lists', {
+    section_id: section.id, name: 'Paperwork',
+    statuses: [{ name: 'Open', kind: 'open' }, { name: 'Doing', kind: 'active' }, { name: 'Done', kind: 'done' }],
+  });
+  const doing = list.statuses.find((s) => s.name === 'Doing')!;
+  const item = await api<{ id: string }>('POST', '/items', { list_id: list.id, title: 'Renew the permit', assignees: ['alex'], status: 'Doing' });
+  await api('PATCH', `/items/${item.id}`, { status: 'Done' }, agent);
+
+  await signIn(page);
+  await page.goto('/#/inbox');
+  const row = page.locator(`.inbox-row[data-item="${item.id}"]`);
+  await expect(row).toContainText('Agent closed your task');
+  await row.locator('[data-reopen]').click();
+  await expect(row.locator('[data-reopen]')).toHaveCount(0);
+  await expect.poll(async () => (await api<{ status: { id: string } }>('GET', `/items/${item.id}`)).status.id).toBe(doing.id);
+
+  await api('PATCH', `/sections/${section.id}`, { archived: true });
+});

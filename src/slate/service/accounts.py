@@ -56,6 +56,7 @@ PUSH_REASONS = (
     "access",
     "failed",
     "stalled",
+    "closed",
     "comment",
     "status",
     "update",

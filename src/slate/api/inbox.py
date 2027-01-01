@@ -27,6 +27,7 @@ Reason = Literal[
     "access",
     "failed",
     "stalled",
+    "closed",
     "comment",
     "status",
     "update",

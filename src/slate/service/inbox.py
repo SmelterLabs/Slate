@@ -17,6 +17,8 @@ Nothing is copied into a notifications table. An entry is an event, chosen for o
 - `stalled`  — a card's agent stopped without finishing twice (it answered, Slate ran it
   again, it answered again: `item.stalled`). Told to the card's enabled person assignees and
   watchers who can see it now, else the workspace owners (`person_recipients`).
+- `closed`   — an agent closed the account's own card: one assigned to it, or one it filed that
+  nobody is assigned to (`Follows.closes`; in place of `status`)
 - `due`      — a due or overdue nudge on an item assigned to the account
 - `unblocked` — an open item assigned to the account no longer waits on anything
 - `nudge`    — a task is due for (or Run now was pressed on) an agent no runner wakes (`wake`
@@ -67,6 +69,7 @@ from slate.models import (
     List,
     Role,
     Section,
+    Status,
     Watcher,
     WorkLease,
     utcnow,
@@ -74,7 +77,7 @@ from slate.models import (
 from slate.service import attention
 from slate.service.core import Actor, apply_change, event_payload
 from slate.service.errors import Invalid
-from slate.service.lists import LIVE_WORK_LIST
+from slate.service.lists import CLOSED_KINDS, LIVE_WORK_LIST
 
 WINDOW = timedelta(days=30)
 MAX_ENTRIES = 500
@@ -140,6 +143,32 @@ class Follows:
     due_suppressed: frozenset[str] = frozenset()
     # Cards whose stall (`item.stalled`, in the window) this account is told about.
     stalls: frozenset[str] = frozenset()
+    # Events (not cards) in which an agent closed a card that is this account's own.
+    closes: frozenset[str] = frozenset()
+
+
+def _agent_closes(session: Session, *where: Any) -> dict[str, set[str]]:
+    """By account, the status changes among `where` in which an agent closed its own card: one
+    assigned to it, or one it filed that nobody is assigned to."""
+    was, now = aliased(Status), aliased(Status)
+    out: dict[str, set[str]] = defaultdict(set)
+    for event_id, filer, assignee in session.execute(
+        select(Event.id, Item.created_by, ItemAssignee.account_id)
+        .join(Item, Item.id == Event.item_id)
+        .join(Account, Account.id == Event.actor_id)
+        .join(now, now.id == func.json_extract(Event.after_json, "$"))
+        .outerjoin(was, was.id == func.json_extract(Event.before_json, "$"))
+        .outerjoin(ItemAssignee, ItemAssignee.item_id == Event.item_id)
+        .where(
+            Event.type == "item.status_changed",
+            Account.kind == AccountKind.agent,
+            now.kind.in_(CLOSED_KINDS),
+            or_(was.id.is_(None), was.kind.not_in(CLOSED_KINDS)),
+            *where,
+        )
+    ):
+        out[assignee or filer].add(event_id)
+    return out
 
 
 def follows(session: Session, account_id: str) -> Follows:
@@ -174,11 +203,22 @@ def follows(session: Session, account_id: str) -> Follows:
         )
         .distinct()
     )
+    closes = _agent_closes(
+        session,
+        Event.at >= utcnow() - WINDOW,
+        or_(
+            Event.item_id.in_(
+                select(ItemAssignee.item_id).where(ItemAssignee.account_id == account_id)
+            ),
+            Item.created_by == account_id,
+        ),
+    )
     return Follows(
         assigned=assigned,
         followed=assigned | watching,
         watched=watching,
         stalls=stalls,
+        closes=frozenset(closes[account_id]),
         due_suppressed=frozenset(item_id for item_id, can_alert in assignments if not can_alert)
         | frozenset(suppressed_fallback),
     )
@@ -201,6 +241,9 @@ def follows_among(
     for item_id in {ev.item_id for ev in events if ev.type == "item.stalled" and ev.item_id}:
         for account_id in person_recipients(session, item_id):
             stalls[account_id].add(item_id)
+    closes: dict[str, set[str]] = defaultdict(set)
+    if moved := [ev.id for ev in events if ev.type == "item.status_changed"]:
+        closes = _agent_closes(session, Event.id.in_(one_of(moved)))
     due_suppressed: frozenset[str] = frozenset()
     if due := {ev.item_id for ev in events if ev.type in DUE_TYPES and ev.item_id}:
         due_suppressed = frozenset(
@@ -218,6 +261,7 @@ def follows_among(
             watched=frozenset(watching[a]),
             due_suppressed=due_suppressed,
             stalls=frozenset(stalls[a]),
+            closes=frozenset(closes[a]),
         )
         for a in account_ids
     }
@@ -343,6 +387,8 @@ def reason_for(ev: Event, account: Account, f: Follows) -> str | None:
     if ev.type == "item.created":
         # A subtask filed under an item the account watches.
         return "watching" if _parent_of(ev) in f.watched else None
+    if ev.id in f.closes:
+        return "closed"
     if ev.item_id not in f.followed:
         return None
     if ev.type == "item.commented":
@@ -393,6 +439,7 @@ REASONS = (
     "access",
     "failed",
     "stalled",
+    "closed",
     *sorted(FOLLOW_REASONS),
 )
 SAME_CHANGE = timedelta(seconds=2)
@@ -639,6 +686,8 @@ def _candidates(
         conds.append(Event.type.in_(HEALTH_TYPES))
     if f.stalls:
         conds.append((Event.type == "item.stalled") & Event.item_id.in_(f.stalls))
+    if f.closes:
+        conds.append(Event.id.in_(f.closes))
     if f.followed:
         conds.append(Event.item_id.in_(f.followed) & Event.type.in_(FOLLOW_TYPES + ASSIGNEE_TYPES))
     if f.watched:

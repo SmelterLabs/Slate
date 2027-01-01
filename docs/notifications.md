@@ -48,6 +48,11 @@ Reminders and before-due alerts, the daily digest, Web Push (VAPID key, the push
 - **Where they land**: inbox reasons `reminder` and `digest` (`inbox.reason_for`, checked before the
   "own events are not news" rule), check-in `why` `reminder`/`digest` (also in the check-in SQL
   prefilter) and push.
+- **An agent closed your card** (inbox reason `closed`, in place of `status`): an agent moved an open
+  card to a done or cancelled status, and the card is assigned to the account or was filed by it with
+  nobody assigned (`inbox._agent_closes`, judged by who is assigned when it is read). The Inbox row
+  offers **Reopen** while the card is closed: back to the status in the event's `before`, else the
+  list's first open one. A close held for a person's OK closes nothing and is not one of these.
 - A card returns from parking at 06:00 workspace time with an `item.unparked` event. The attention
   policy releases it as a reminder. Projects with no next step and the Decide panel are level 0.
 - **Web Push** (`slate/webpush.py`, `service/push.py`) derives its VAPID key from
@@ -92,7 +97,7 @@ Reminders and before-due alerts, the daily digest, Web Push (VAPID key, the push
 | Chat (thread reply) | 3 | 2 |
 | Chat (ambient channel or non-participant agent chat) | 1 | 1 |
 | Reply (task or doc), comment, assigned | 2 | 1 |
-| Due, failed, stalled, unblocked, nudge, access | 2 | 2 |
+| Due, failed, stalled, closed, unblocked, nudge, access | 2 | 2 |
 | Digest, watching, status, update | 1 | 1 |
 | Other reasons | 0 | 0 |
 | No next step and Decide | 0 | 0 |

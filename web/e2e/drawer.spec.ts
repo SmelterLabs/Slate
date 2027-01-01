@@ -58,7 +58,7 @@ test('a drawer from the sidebar: folder, upload, reading state, pin, move', asyn
 
   // Created: a file named with a date is created on that date.
   await api('POST', '/docs', { kind: 'file', title: '2026-10-30 - Venue photos', list_id: listId });
-  await expect(table.locator('tr', { hasText: 'Venue photos' }).locator('[data-created]')).toHaveText('Oct 30');
+  await expect(table.locator('tr', { hasText: 'Venue photos' }).locator('[data-created]')).toHaveText('Oct 30, 2026');
 
   // Reading state: click the file; the rail and discussion open; pin the revision.
   await page.getByTestId('drawer-table').locator('tr[data-kind="folder"] .row-link').click();

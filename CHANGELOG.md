@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - **A review now ends somewhere.** **Mark reviewed** is replaced by **Approve and close**, **Send back** (write to the agent what to change) and **Keep open**. A finished card held for your OK has the same buttons.
 - **Dealing with a review never starts the agent again.** Before, keeping the card open, moving it, or undoing a close could hand the same job back to the agent. Now only a message, Run now, or a start or due time still to come does. This also applies to agents that fetch their own work through the API or MCP.
+- **An agent closing your own task is told to you clearly**: an Inbox entry "<Agent> closed your task" with **Reopen**, and a notification you can switch on or off as "An agent closed my task". If you have already chosen your notifications, tick it there to get it on your devices. Before, it was a quiet status line.
+- **A comment on a task no agent is part of is a plain note.** On a task a person filed, the Ask picker now starts on "No one (comment)" until an agent is assigned, asked or writes there. Before, it started on the agent you asked last, which then went to work on the note.
 
 ### Fixed
 - After you answer an agent or send its work back, the card no longer looks stuck: its badge turns calm, drops the old question and leaves Needs you until the agent picks it up.

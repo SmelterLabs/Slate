@@ -23,6 +23,7 @@ from test_push import Browser
         ("due", (2, 2)),
         ("failed", (2, 2)),
         ("stalled", (2, 2)),
+        ("closed", (2, 2)),
         ("unblocked", (2, 2)),
         ("nudge", (2, 2)),
         ("access", (2, 2)),
