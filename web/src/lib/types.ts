@@ -467,6 +467,9 @@ export interface AgentEntry {
   last_seen_via: string | null;
   online: boolean;
   live_streams: number;
+  /** How many tasks its runner runs at once, and how many it holds now; null when no runner said. */
+  slots?: number | null;
+  running?: number | null;
   working: {
     item_id: string;
     title: string;

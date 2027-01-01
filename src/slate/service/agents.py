@@ -50,7 +50,10 @@ def roster(
 ) -> list[dict[str, Any]]:
     """One entry per account (agents only by default; `kind=None` for everyone), most recently
     active first: presence, current reports, open assignments, last-24h event count. Cards in
-    an archived list or section, or in a reference list, are left out."""
+    an archived list or section, or in a reference list, are left out. `slots` and `running`
+    are how many tasks its runner runs at once and how many it holds now, lost runs not counted."""
+    from slate.service import work
+
     now = now or utcnow()
     q = select(Account).where(Account.disabled_at.is_(None))
     if kind is not None:
@@ -151,6 +154,7 @@ def roster(
         candidates = [t for t in (live.at if live else None, token_seen.get(a.id)) if t]
         last_seen = max(candidates) if candidates else None
         streams = presence.streams(a.id)
+        slots = presence.slots(a.id)
         out.append(
             {
                 "account": {
@@ -168,6 +172,13 @@ def roster(
                 "online": bool(streams)
                 or (last_seen is not None and now - last_seen <= ONLINE_WINDOW),
                 "live_streams": streams,
+                "slots": slots,
+                "running": sum(
+                    not run["reconciliation_required"]
+                    for run in work.attempts_by(session, a.id, now=now)
+                )
+                if slots
+                else None,
                 "working": working[a.id],
                 "open_assigned": open_assigned.get(a.id, 0),
                 "events_24h": events_24h.get(a.id, 0),
@@ -184,6 +195,8 @@ def roster(
                 last_seen_via=None,
                 online=False,
                 live_streams=0,
+                slots=None,
+                running=None,
                 throttled=0,
                 wake="push",
             )

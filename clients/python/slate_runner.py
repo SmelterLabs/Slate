@@ -149,7 +149,7 @@ RUNNER_PROTOCOL = 3
 # for this long is a dead connection that never closed (a sleeping host, a dropped tunnel), so it
 # is abandoned and reconnected instead of waiting forever.
 STREAM_READ_TIMEOUT = 60.0
-__version__ = "0.3.1"  # 0.<RUNNER_PROTOCOL>.<patch>; the package version (pyproject)
+__version__ = "0.3.2"  # 0.<RUNNER_PROTOCOL>.<patch>; the package version (pyproject)
 
 TAIL = 2000
 NOTE_MAX = 4000
@@ -2148,7 +2148,7 @@ class Runner:
 
     def stream(self) -> Any:
         """The agent stream as `{event, id, data}` dicts (SSE, parsed by hand)."""
-        params: dict[str, str] = {"controls": "true"}
+        params: dict[str, str] = {"controls": "true", "slots": str(self.parallel)}
         if c := self.cursor():
             params["since"] = c
         headers = {**self.headers, "Accept": "text/event-stream"}

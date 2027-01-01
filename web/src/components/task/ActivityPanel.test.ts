@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { flushSync, mount, unmount } from 'svelte';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { agents } from '../../lib/agents.svelte';
 import { item } from '../../lib/fixtures';
-import type { Account, Comment, Me } from '../../lib/types';
+import type { Account, AgentEntry, Comment, Me } from '../../lib/types';
 import ActivityPanel from './ActivityPanel.svelte';
 
 const state = vi.hoisted(() => {
@@ -310,5 +311,38 @@ it('shows honest Sent, Working, Stop requested and Connection lost states withou
     expect(lostTarget.querySelector('[data-confirm-stopped]')?.textContent).toContain('Confirm stopped');
   } finally {
     await unmount(lostApp);
+  }
+});
+
+it('an Ask waiting on a full agent says it is in line, and warns again once the agent has room', async () => {
+  const at = new Date(Date.now() - 4 * 60_000).toISOString();
+  const target = document.createElement('div');
+  const entry = (running: number) => ({ account: state.accounts['my-agent'], live_streams: 1, slots: 4, running }) as AgentEntry;
+  agents.roster = [entry(4)];
+  const app = mount(ActivityPanel, {
+    target,
+    props: {
+      item: {
+        ...item(),
+        subtasks: [],
+        comments: [{ id: 'c1', item_id: 'I1', author_id: 'alex', body_md: 'Send the link.', created_at: at, edited_at: null, assignee_id: 'my-agent' }],
+        events: [],
+      },
+      onattach: vi.fn(),
+    },
+  });
+  const line = () => target.querySelector('[data-agent-pending]')!;
+  try {
+    flushSync();
+    expect(line().getAttribute('data-agent-pending')).toBe('full');
+    expect(line().textContent!.replace(/\s+/g, ' ').trim()).toBe(
+      'My Agent is at its limit of 4 tasks at once. This is waiting its turn (asked 4 min ago).',
+    );
+    agents.roster = [entry(3)];
+    flushSync();
+    expect(line().getAttribute('data-agent-pending')).toBe('unpicked');
+  } finally {
+    agents.roster = [];
+    await unmount(app);
   }
 });

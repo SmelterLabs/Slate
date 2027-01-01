@@ -73,13 +73,16 @@ clients, the skill), `docs/chat.md` (chat), `docs/notifications.md` (push).
   (`Actor.agent_id`, `lists._agent_behind`). An agent cannot take a cancelled card to done, nor
   make a status that holds cards a done one (403, each naming what to do instead). States: `docs/state-machines.md`; tests `tests/test_hold_agent_done.py`.
 - **Presence** (`slate/presence.py`): in memory only. `auth.require()` marks `api`, the MCP local
-  backend marks `mcp`, the SSE stream counts open streams per account. After a restart it falls back
+  backend marks `mcp`, the SSE stream counts open streams per account and adds up the `slots` each
+  runner sends on `GET /checkin/stream` (how many tasks it runs at once). After a restart it falls back
   to token `last_used_at`. Never persisted: it is bookkeeping, not a change, so it has no event and
   `/agents` is not in `CACHEABLE`.
 - **Roster** (`service/agents.py`, `GET /agents?kind=agent|person|all`, MCP `slate_agents`): one row
   per account with presence, whose personal agent it is (`account.owner_account_id`), what it is on
   (items whose flag it set), open assignments, events in
-  the last 24 h, the time of its newest event and how often the rate limit refused it. Both event
+  the last 24 h, the time of its newest event and how often the rate limit refused it. `slots` and
+  `running` say how full its runner is (live task, chat and doc leases; a lost run counts for
+  nothing); both are null when no connected runner said, and for a guest. Both event
   reads walk `ix_events_actor_id_id` back from its newest end (an id bound for the day, `LIMIT 1` for
   the newest), so older history is read only for a caller who may see none of the newer events. "What it
   is on" and the open assignments leave out cards in an archived list or section or a reference
@@ -995,7 +998,13 @@ when the page did not see the press, so an explicit Run now still says "Waiting 
 after a reload. New overdue cards receive their grace interval from creation, not the
 already-passed due time.
 
-`PICKUP_WAIT_MS` is two minutes. An Ask to an agent that no run has taken by then shows "<agent>
+An agent is **full** when its connected runner holds as many runs as it has `slots`
+(`pickup.fullText`). An Ask, a Run now or due card, and a chat or page mention waiting on it then
+read "<agent> is at its limit of N tasks at once. This is waiting its turn", from the first moment
+and with no warning colour (`data-agent-pending="full"`, pickup state `full`, turn line `full`).
+Cards the agent is working on say nothing by themselves: only the runner knows its limit.
+
+`PICKUP_WAIT_MS` is two minutes. An Ask to an agent with room that no run has taken by then shows "<agent>
 hasn't picked this up (asked N ago). Check agent status." in place of the typing dots
 (`conversation.unpickedAsk`, `data-agent-pending="unpicked"`). A Run now press reads "Waiting for
 pickup…" and then "Not picked up yet. Check agent status.", or "No live connection seen for

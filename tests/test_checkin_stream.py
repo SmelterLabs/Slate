@@ -301,6 +301,9 @@ async def test_four_due_tasks_drain_automatically_after_a_busy_agent(
                     await asyncio.sleep(0.05)
             assert len(runner.running) == parallel
             assert len(list(runs.iterdir())) == parallel
+            roster = await client.get(f"{API}/agents", headers=_bearer(live.admin_token))
+            full = {r["account"]["handle"]: (r["slots"], r["running"]) for r in roster.json()}
+            assert full["agent"] == (parallel, parallel)
             gate.touch()
             pending = {item["id"] for item in items}
             async with asyncio.timeout(30):

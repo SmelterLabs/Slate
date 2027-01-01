@@ -171,6 +171,7 @@ def test_scoped_roster_hides_unrelated_identity_and_presence(project_world, clie
     for row in response.json():
         assert row["last_seen_at"] is None
         assert row["live_streams"] == 0 and not row["online"]
+        assert row["slots"] is None and row["running"] is None
         assert row["throttled"] == 0
 
 

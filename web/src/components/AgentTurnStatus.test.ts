@@ -45,6 +45,9 @@ it.each([
     const line = () => target.querySelector('[data-agent="A1"]')?.getAttribute('data-agent-turn') ?? null;
     const button = () => target.querySelector<HTMLButtonElement>('[data-clear-turn]');
     expect([line(), button()]).toEqual(['not-connected', null]);
+    agents.roster = [{ ...entry('push'), live_streams: 1, slots: 1, running: 1 }];
+    flushSync();
+    expect([line(), button()]).toEqual(['full', null]);
     agents.roster = [entry('manual')];
     flushSync();
     expect(line()).toBe('unsupported');

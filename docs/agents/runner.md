@@ -108,7 +108,8 @@ card. An agent sharing one conversation (such as `other-agent`, whose service ke
 conversation per agent) stays at one. Do not raise the
 limit for a shared conversation or a shared mutable workspace without accounting for conflicts;
 use task dependencies for work that must happen in order. The parallel-run limit delays pickup, not
-lose the request. Every executing card has its own working report and thread.
+lose the request: the runner tells Slate its limit, and a card that waits because the agent is full
+says so. Every executing card has its own working report and thread.
 
 An agent that must keep working when its chat product's server is down (a repair agent) can
 use a one-shot command instead: each turn starts the product's CLI, sends the brief, and reads
