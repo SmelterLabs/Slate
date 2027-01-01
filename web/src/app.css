@@ -1455,11 +1455,20 @@ a.nav-heading.active {
   position: relative;
   padding-right: 4px;
 }
+.nav-head-main,
+.nav-list-main {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
 .nav-list {
   position: relative;
   border-radius: 6px;
 }
-/* The list's ⋯ sits over its count on hover, so counts stay aligned with the column. */
+/* The list's ⋯ sits over its count on hover, so counts stay aligned with the column and the chat badge never moves. */
 .nav-list .nav-actions {
   position: absolute;
   right: 4px;
@@ -1471,11 +1480,11 @@ a.nav-heading.active {
   min-width: 0;
 }
 
-/* Like list rows: the section's hover actions sit over the row's right end instead of holding
-   90px of the row open while invisible, so the name keeps the width. */
+/* The section's hover actions sit over the trailing edge of the section link, to the left of the
+   always-present chat link, so nothing under the pointer moves on hover. */
 .nav-heading .nav-actions {
   position: absolute;
-  right: 4px;
+  right: 0;
   background: var(--panel);
   border-radius: 4px;
 }
@@ -1513,7 +1522,7 @@ a.nav-heading.active {
 .nav-actions:has([aria-expanded='true']) {
   opacity: 1;
 }
-@media (hover: none) {
+@media (hover: none), (max-width: 760px) {
   .nav-actions {
     opacity: 1;
   }
@@ -1521,6 +1530,13 @@ a.nav-heading.active {
   .nav-heading .nav-actions {
     position: static;
     background: none;
+  }
+  /* Star and Add list are inside the ⋯ menu; keeping only ⋯ inline leaves room for the section
+     name alongside an unread @1 badge on narrow screens. */
+  .nav-heading .nav-actions .nav-star,
+  .nav-heading .nav-actions .nav-add,
+  .nav-list .nav-actions .nav-star {
+    display: none;
   }
 }
 .nav-add,
@@ -3231,17 +3247,17 @@ html.touch-dragging .kanban {
   font-weight: 600;
 }
 a.nav-heading,
-.nav-heading > a {
+.nav-head-main > a {
   display: inline-flex;
   align-items: center;
   gap: 9px;
   min-width: 0;
   flex: 1;
 }
-.nav-heading > a:hover {
+.nav-head-main > a:hover {
   color: var(--text);
 }
-.nav-heading > a.active {
+.nav-head-main > a.active {
   color: var(--accent-ink);
 }
 .space-mark {
@@ -3734,7 +3750,7 @@ a.nav-heading,
 }
 
 /* Desktop minimum 24x24px for nav section links, view tabs, list/table headers, and small buttons. */
-.nav-heading > a {
+.nav-head-main > a {
   min-height: 24px;
   display: inline-flex;
   align-items: center;

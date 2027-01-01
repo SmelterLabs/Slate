@@ -11,7 +11,7 @@
   // On a card an agent is on, the conversation is the action: the reference fields (assignees,
   // dates, tags, list, repeats, dependencies) fold into one Details line once any is
   // set, and on the phone the thread comes straight after the title instead of under them.
-  import { onDestroy, untrack } from 'svelte';
+  import { onDestroy, tick, untrack } from 'svelte';
   import { api, get } from '../../lib/api';
   import { stamp } from '../../lib/activity';
   import { isMyMove } from '../../lib/attention';
@@ -60,7 +60,7 @@
   import Icon from '../Icon.svelte';
   import { dateInput, fullStamp, isOpen, openBlockers, whenDate } from '../../lib/format';
   import { scheduleTimezone, workspaceDate } from '../../lib/timezone';
-  import { addDays } from '../../lib/when';
+  import { addDays, isCompleteDate, MAX_DATE } from '../../lib/when';
   import { DEPENDS_ON, LEAVES, PUT_AWAY, waitingOn } from '../../lib/words';
   import { replied, waitingContext } from '../../lib/conversation';
   import PriorityPicker from '../PriorityPicker.svelte';
@@ -213,7 +213,7 @@
   let parkNote = $state('');
   let parkDate = $state('');
   const minParkDate = $derived(addDays(workspaceDate(board.now, scheduleTimezone()), 1));
-  const canPark = $derived(!!parkNote.trim() && !!parkDate && parkDate >= minParkDate);
+  const canPark = $derived(!!parkNote.trim() && isCompleteDate(parkDate) && parkDate >= minParkDate);
   // Doc pages that embed or link this task, so a task filed from a meeting note leads back to it.
   let inDocs = $state<DocSummary[]>([]);
   const taskSources = $derived(
@@ -261,6 +261,36 @@
   $effect.pre(() => {
     void board.openId;
     untrack(() => task.reset());
+  });
+
+  // Opened from Needs you's Reply / Answer button: once the task has rendered, place the cursor
+  // in the answer box for that question (the first open question input for a multi-question ask,
+  // or the comment composer with the asking comment scrolled into view).
+  $effect(() => {
+    const req = task.pendingAnswer;
+    const current = d;
+    if (!req || !current || req.itemId !== current.id) return;
+    const wq = waitQ;
+    untrack(() => {
+      task.pendingAnswer = null;
+      void tick().then(() => {
+        if (board.detail?.id !== current.id) return;
+        if (wq?.structured && wq.questions.length > 1) {
+          const input = dialog?.querySelector<HTMLInputElement>('[data-banner="waiting"] input.wq-type');
+          if (input) {
+            input.scrollIntoView({ block: 'nearest' });
+            input.focus();
+            return;
+          }
+        }
+        const commentId =
+          req.commentId ??
+          wq?.commentId ??
+          current.comments.filter((c) => c.assignee_id === task.me && !c.resolved_at).at(-1)?.id ??
+          null;
+        task.reveal(commentId);
+      });
+    });
   });
 
   // Take the new task's title and fields; the title also follows a rename made elsewhere.
@@ -846,6 +876,7 @@
                       type="date"
                       aria-label="Waiting until date"
                       min={minParkDate}
+                      max={MAX_DATE}
                       bind:value={parkDate}
                     />
                     <button

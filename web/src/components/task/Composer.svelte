@@ -10,6 +10,7 @@
   import { askFor } from '../../lib/conversation';
   import { draftKey } from '../../lib/drafts';
   import { persisted } from '../../lib/drafts.svelte';
+  import { keepComposerFocus } from '../../lib/focus';
   import { isSendKey, MentionPicker } from '../../lib/mentions.svelte';
   import { board } from '../../lib/store.svelte';
   import { task } from '../../lib/task.svelte';
@@ -26,6 +27,7 @@
   const draft = persisted(() => draftKey.comment(itemId));
   let area = $state<HTMLTextAreaElement>();
   let sending = $state(false);
+  const composerFocus = keepComposerFocus(() => area);
   const picker = new MentionPicker(() => board.pickable);
   /** Ask: the handle this comment is addressed to ('' = a plain comment). */
   let ask = $state('');
@@ -143,23 +145,29 @@
   async function send() {
     const text = draft.value.trim();
     if (!ready || sending) return;
+    const restore = composerFocus.capture();
     const body = [text, ...pending.map((a) => fileLine(a.filename))].filter(Boolean).join('\n');
+    restore();
     sending = true;
-    if (await task.comment(itemId, body, ask || null)) {
-      pending = [];
-      if (ask && board.pickable.some((a) => a.handle === ask && a.kind === 'agent')) {
-        try {
-          localStorage.setItem('slate.lastAsk', ask);
-        } catch {
-          // private mode: the default just falls back
+    try {
+      if (await task.comment(itemId, body, ask || null)) {
+        pending = [];
+        if (ask && board.pickable.some((a) => a.handle === ask && a.kind === 'agent')) {
+          try {
+            localStorage.setItem('slate.lastAsk', ask);
+          } catch {
+            // private mode: the default just falls back
+          }
         }
+        draft.value = '';
+        picked = false;
+        ask = askDefault;
+        queueMicrotask(autosize);
       }
-      draft.value = '';
-      picked = false;
-      ask = askDefault;
-      queueMicrotask(autosize);
+    } finally {
+      sending = false;
+      restore();
     }
-    sending = false;
   }
 
   function keys(e: KeyboardEvent) {
@@ -247,7 +255,7 @@
         <option value={a.handle}>{a.display_name}{a.kind === 'agent' ? ' 🤖' : ''}</option>
       {/each}
     </select>
-    <button class="send" disabled={!ready || sending} onclick={send}
+    <button class="send" disabled={!ready || sending} {...composerFocus.button} onclick={send}
       ><Icon name="send" size={14} /><span class="send-label">{ask ? `Ask ${askName}` : 'Comment'}</span></button
     >
   </div>

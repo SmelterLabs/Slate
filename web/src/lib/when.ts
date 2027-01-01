@@ -9,6 +9,26 @@ import { clockTime, dateFormatter, isBareDate, parseHHMM, shownWhen, uses24Hour,
 /** The default due time: a date with no time means 17:00 workspace. */
 export const DEFAULT_TIME = '17:00';
 
+/** Valid calendar years accepted by Slate's server (`src/slate/dates.py`). */
+export const MIN_DATE_YEAR = 1970;
+export const MAX_DATE_YEAR = 9998;
+export const MIN_DATE = '1970-01-01';
+export const MAX_DATE = '9998-12-31';
+
+/** True for a complete, real YYYY-MM-DD calendar date within Slate's accepted year range.
+ * Native `<input type="date">` emits `change` events for half-typed years (`0002-01-10`,
+ * `0202-01-10`); this rejects them until the full year is entered. */
+export function isCompleteDate(ymd: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd);
+  if (!m) return false;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (y < MIN_DATE_YEAR || y > MAX_DATE_YEAR || mo < 1 || mo > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(Date.UTC(y, mo - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+}
+
 /** 0 = Sunday … 6 = Saturday, for a YYYY-MM-DD calendar date. */
 export function weekday(ymd: string): number {
   return new Date(`${ymd}T12:00:00Z`).getUTCDay();

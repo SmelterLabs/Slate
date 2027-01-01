@@ -15,6 +15,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **A comment on a task no agent is part of is a plain note.** On a task a person filed, the Ask picker now starts on "No one (comment)" until an agent is assigned, asked or writes there. Before, it started on the agent you asked last, which then went to work on the note.
 
 ### Fixed
+- Clicking **Send** in a task comment, chat message, page discussion or reply now returns focus to the text box on both success and failure so typing next never fires board shortcuts; on a phone, a closed on-screen keyboard is not forced back open.
+- In **Needs you** (My Work, Inbox and the floating **N need you** list), **Reply →**, **Answer →**, **Open →** and **Unblock →** are now buttons that open the card, with **Reply →** and **Answer →** placing the cursor in the answer box for that question.
+- Hovering a section's chat icon in the sidebar no longer shifts it out from under the pointer into the options menu; on a phone, tapping a section's `@1` badge opens that chat without hiding the section's name.
+- Typing a year into a task's date picker now saves only a complete date instead of sending half-typed years that fail as out of range.
 - In the Share window, **Who has access** now stays visible above the invitation form on both laptop and phone screens instead of collapsing to zero height, and every invitation row shows the guest's name with its device or date rather than an account ID.
 - After you answer an agent or send its work back, the card no longer looks stuck: its badge turns calm, drops the old question and leaves Needs you until the agent picks it up.
 - Answering some of an agent's questions keeps the rest at the top of the card.

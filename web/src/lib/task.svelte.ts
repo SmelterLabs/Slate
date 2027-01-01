@@ -30,6 +30,8 @@ class TaskWindow {
    * (the "waiting on you" banner's Answer), addressed to `to` (a handle) when set (Send back).
    * `n` makes a repeat click a new request. */
   revealing = $state<{ commentId: string | null; to?: string; n: number } | null>(null);
+  /** Focus the answer box once `itemId` opens (Needs you's Reply / Answer button). */
+  pendingAnswer = $state<{ itemId: string; commentId: string | null; n: number } | null>(null);
   /** Comment IDs whose single-question Ask answer POST is currently in flight -> chosen option. */
   answering = $state<Record<string, string>>({});
   #reading: { id: string; again: boolean } | null = null;
@@ -43,9 +45,16 @@ class TaskWindow {
     this.revealing = { commentId, to, n: (this.revealing?.n ?? 0) + 1 };
   }
 
+  focusAnswer(itemId: string, commentId: string | null = null) {
+    this.pendingAnswer = { itemId, commentId, n: (this.pendingAnswer?.n ?? 0) + 1 };
+  }
+
   reset() {
     this.activity = null;
     this.revealing = null;
+    if (this.pendingAnswer && this.pendingAnswer.itemId !== board.openId) {
+      this.pendingAnswer = null;
+    }
     this.closeViewer();
     this.pictures.clear();
   }

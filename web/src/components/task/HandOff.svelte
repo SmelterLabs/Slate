@@ -6,6 +6,7 @@
   import { ApiError, post } from '../../lib/api';
   import { draftKey } from '../../lib/drafts';
   import { persisted } from '../../lib/drafts.svelte';
+  import { keepComposerFocus } from '../../lib/focus';
   import { board } from '../../lib/store.svelte';
   import type { Item } from '../../lib/types';
   import Icon from '../Icon.svelte';
@@ -14,7 +15,9 @@
 
   let open = $state(false);
   let who = $state('');
+  let area = $state<HTMLTextAreaElement>();
   const draft = persisted(() => draftKey.handoff(item.id));
+  const handoffFocus = keepComposerFocus(() => area);
   // A hand-off typed but not sent comes back open on this card.
   $effect(() => {
     void item.id;
@@ -43,6 +46,8 @@
 
   async function send() {
     if (!who || busy) return;
+    const restore = handoffFocus.capture();
+    restore();
     busy = true;
     const handles = item.assignees.map((a) => a.handle);
     const ops: unknown[] = [];
@@ -61,6 +66,7 @@
       board.fail(e);
     } finally {
       busy = false;
+      restore();
     }
   }
 </script>
@@ -84,6 +90,7 @@
         </select>
       </div>
       <textarea
+        bind:this={area}
         aria-label="What should it do?"
         placeholder="What should it do? (posted as a comment that mentions it)"
         rows="2"
@@ -101,7 +108,7 @@
       ></textarea>
       <div class="ho-row end">
         <button type="button" class="link" onclick={cancel}>Cancel</button>
-        <button type="submit" class="primary" disabled={busy || !who}>Hand off</button>
+        <button type="submit" class="primary" disabled={busy || !who} {...handoffFocus.button}>Hand off</button>
       </div>
     </form>
   {/if}

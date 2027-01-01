@@ -5,7 +5,7 @@
   import { board } from '../lib/store.svelte';
   import type { Item } from '../lib/types';
   import { quickDays } from '../lib/views';
-  import { addDays, joinWhen, splitWhen, weekday } from '../lib/when';
+  import { addDays, isCompleteDate, joinWhen, MAX_DATE, MIN_DATE, splitWhen, weekday } from '../lib/when';
   import Dropdown from './Dropdown.svelte';
   import TimePicker from './TimePicker.svelte';
 
@@ -40,8 +40,13 @@
       >Pick <input
         type="date"
         aria-label="Pick a date"
+        min={MIN_DATE}
+        max={MAX_DATE}
         value={dateInput(item.due_at, item.due_date_only)}
-        onchange={(e) => e.currentTarget.value && pick(e.currentTarget.value)}
+        onchange={(e) => {
+          const v = e.currentTarget.value;
+          if (isCompleteDate(v)) pick(v);
+        }}
       /></label
     >
     <div class="menu-time">

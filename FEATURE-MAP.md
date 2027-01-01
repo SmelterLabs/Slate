@@ -69,7 +69,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 - Drag a list onto another list (before it) or a section heading (last) to reorder or move it; or ⋯ → Move to and pick a destination section.
 - List settings: statuses (add, rename, recolour, reorder, kind, default) with a fallback when a removed status still holds cards, plus list-scoped custom fields (Short text, Dropdown with option editing, Number, Checkbox; rename, reorder, delete with confirmation).
 - Use Show cards from to bring in other sections, hide local cards or include everyone.
-- Sidebar counts: open per list, Everything's overdue-plus-due-today, a Needs-you mark per list; reference lists and Later cards never count.
+- Sidebar counts: open per list, Everything's overdue-plus-due-today, a Needs-you mark per list, and stationary section/list chat links (with phone `@N` badges keeping the section name visible); reference lists and Later cards never count.
 - Star tasks, sections, lists, documents and saved views; reorder up to 50 favourites.
 - Manage tags across tasks, documents and repeat rules; merge or rename without retagging each card.
 
@@ -198,7 +198,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 [Task details](docs/task-window.md#productivity-palette-natural-quick-add-my-work-inbox-undo) · [Task rules](docs/core.md#core-rest-and-the-item-rules)
 
 - Needs you groups waits, blockers, questions, reviews, stalled work and missing project next steps.
-- The desktop pill (bottom right) opens the list; the phone pill goes to My Work; answer one-question asks from the row.
+- The desktop pill (bottom right) opens the list; the phone pill goes to My Work; answer one-question asks from the row, or press **Reply →**, **Answer →**, **Open →** or **Unblock →** to open the card (**Reply →** and **Answer →** focus the answer box for that question).
 - My Work: tiles, Needs you, your work by due bucket (Later and No due date folded), depends-on, handed off, newest notifications, done this week.
 - Decide: your work more than 14 days overdue, above Needs you on your sweep weekday.
 - Inbox: mentions, assignments and changes on followed tasks; opening the task reads them.

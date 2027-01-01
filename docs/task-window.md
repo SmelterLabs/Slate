@@ -156,7 +156,17 @@ Board side:
 
 - `TaskModal.svelte` is the shell (header, left column, `ActivityPanel`). Field editors are the
   board's `DatePicker`, `AssigneePicker`, `TagEditor` and `RecurrenceEditor`, plus `StatusPicker`
-  and `PriorityPicker`. Completing or moving the open task into a `done` or `cancelled` status
+  and `PriorityPicker`. Date inputs (`DatePicker`, `DuePicker`, `QuickActions`, `CardMenu`,
+  `BulkBar`, Park until) guard `onchange` with `isCompleteDate` (`lib/when.ts`, matching the
+  server's `1970..9998` year bounds) so typing a year into a native `<input type="date">` never
+  saves partial years (`0002-01-10`, `0202-01-10`). Composers that disable their send button while
+  sending or clearing (`Composer`, `ChatComposer`, `DocDiscussion`, `TurnBanner`, `HandOff`) use
+  `keepComposerFocus` (`lib/focus.ts`) to return focus to the text box on click or tap (success or
+  failure) without forcing a closed on-screen keyboard open on touch devices. Opening a card via
+  **Reply →** or **Answer →** in `NeedsPanel` calls `task.focusAnswer(itemId, commentId)` (preserved
+  across `task.reset()` for that item); once `board.detail` renders, `TaskModal` focuses the first
+  unanswered `input.wq-type` for multi-question asks or triggers `task.reveal` to scroll to the
+  asking comment and focus `Composer`. Completing or moving the open task into a `done` or `cancelled` status
   (**✓ Approve and close**, **Mark complete**, `StatusPicker`, `e`, bulk status, or a `SLATE: done` comment)
   closes the task window (`BoardItems.update` / `bulk`, `task.comment`); reopening a closed task or
   completing a subtask inside the window leaves the window open. Put away and Move to trash

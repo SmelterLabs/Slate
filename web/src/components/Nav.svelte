@@ -23,7 +23,11 @@
   /** A chat link on a wide screen opens the chat panel on `key` and stays on this page; a
    * narrow one follows the link to the Chat page. The Chat entry with no key toggles the panel. */
   function openChat(e: MouseEvent, key?: string) {
-    if (!chatPanel.fits || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    if (!chatPanel.fits) {
+      onpick();
+      return;
+    }
     e.preventDefault();
     if (key) chatPanel.show(key);
     else chatPanel.toggle();
@@ -451,38 +455,40 @@
           ondragover={(e) => draggingSection ? sectionOver(e, section.id) : over(e, section.id, null)}
           ondrop={(e) => draggingSection ? sectionDropped(e) : dropHere(e)}
         >
-          <a
-            href="#/section/{section.id}"
-            draggable="false"
-            onclick={onpick}
-            class:active={!page && board.selection.kind === 'section' && board.selection.id === section.id}
-            ><span class="space-mark aud-{section.audience}" style:--space={colour || undefined} data-section-color={colour || undefined} aria-hidden="true"
-              >{section.name.trim().charAt(0).toUpperCase()}</span
-            ><span class="space-name">{section.name}</span
-            >{#if section.private}<span class="nav-lock" title="Private: only people it is shared with"
-                ><Icon name="lock" size={11} /></span
-              >{/if}</a
-          >
+          <div class="nav-head-main">
+            <a
+              href="#/section/{section.id}"
+              draggable="false"
+              onclick={onpick}
+              class:active={!page && board.selection.kind === 'section' && board.selection.id === section.id}
+              ><span class="space-mark aud-{section.audience}" style:--space={colour || undefined} data-section-color={colour || undefined} aria-hidden="true"
+                >{section.name.trim().charAt(0).toUpperCase()}</span
+              ><span class="space-name">{section.name}</span
+              >{#if section.private}<span class="nav-lock" title="Private: only people it is shared with"
+                  ><Icon name="lock" size={11} /></span
+                >{/if}</a
+            >
+            <span class="nav-actions">
+              {@render star('section', section.id, section.name)}
+              {#if canEditSection(section.id)}
+                <button
+                  class="nav-add"
+                  aria-label="Add list to {section.name}"
+                  title="Add list"
+                  onclick={() => start(`add:${section.id}`)}><Icon name="plus" size={13} /></button
+                >
+              {/if}
+              <Menu
+                label="{section.name} options"
+                entries={sectionMenu(section, si)}
+                bind:open={
+                  () => menuFor === `section:${section.id}`,
+                  (v) => (menuFor = v ? `section:${section.id}` : null)
+                }
+              />
+            </span>
+          </div>
           {@render sectionChat(section.id, section.name)}
-          <span class="nav-actions">
-            {@render star('section', section.id, section.name)}
-            {#if canEditSection(section.id)}
-              <button
-                class="nav-add"
-                aria-label="Add list to {section.name}"
-                title="Add list"
-                onclick={() => start(`add:${section.id}`)}><Icon name="plus" size={13} /></button
-              >
-            {/if}
-            <Menu
-              label="{section.name} options"
-              entries={sectionMenu(section, si)}
-              bind:open={
-                () => menuFor === `section:${section.id}`,
-                (v) => (menuFor = v ? `section:${section.id}` : null)
-              }
-            />
-          </span>
         </div>
       {/if}
       {#if confirming === `section:${section.id}`}
@@ -546,30 +552,32 @@
               menuFor = `list:${list.id}`;
             }}
           >
-            <a class="nav-item" href="#/list/{list.id}" onclick={onpick} draggable="false">
-              <span class="nav-label"
-                ><Icon name={list.private ? 'lock' : list.kind === 'drawer' ? 'folder' : 'list'} size={14} /><span>{list.name}</span></span
-              >
-              {#if list.kind !== 'drawer' && list.reference}<span class="ref-mark" data-reference>Reference</span>{/if}
-              {@render needsMark(list.id)}
-              {#if list.kind === 'drawer'}
-                <span class="count">{drawerCount(list.id)}</span>
-              {:else if !list.reference}
-                <span class="count">{board.openCount(list.id)}</span>
-              {/if}
-            </a>
+            <div class="nav-list-main">
+              <a class="nav-item" href="#/list/{list.id}" onclick={onpick} draggable="false">
+                <span class="nav-label"
+                  ><Icon name={list.private ? 'lock' : list.kind === 'drawer' ? 'folder' : 'list'} size={14} /><span>{list.name}</span></span
+                >
+                {#if list.kind !== 'drawer' && list.reference}<span class="ref-mark" data-reference>Reference</span>{/if}
+                {@render needsMark(list.id)}
+                {#if list.kind === 'drawer'}
+                  <span class="count">{drawerCount(list.id)}</span>
+                {:else if !list.reference}
+                  <span class="count">{board.openCount(list.id)}</span>
+                {/if}
+              </a>
+              <span class="nav-actions">
+                {@render star('list', list.id, list.name)}
+                <Menu
+                  label="{list.name} options"
+                  entries={listMenu(list)}
+                  bind:open={
+                    () => menuFor === `list:${list.id}`,
+                    (v) => (menuFor = v ? `list:${list.id}` : null)
+                  }
+                />
+              </span>
+            </div>
             {@render chatBadge('list', list.id, list.name)}
-            <span class="nav-actions">
-              {@render star('list', list.id, list.name)}
-              <Menu
-                label="{list.name} options"
-                entries={listMenu(list)}
-                bind:open={
-                  () => menuFor === `list:${list.id}`,
-                  (v) => (menuFor = v ? `list:${list.id}` : null)
-                }
-              />
-            </span>
           </div>
         {/if}
         {#if confirming === `list:${list.id}`}

@@ -27,6 +27,17 @@
     e.stopPropagation();
     void board.runAction(a.item);
   }
+  function openAction(a: Attention) {
+    if (a.need === 'waiting' || a.need === 'asked') {
+      const viewer = board.me?.account.id;
+      const commentId =
+        a.need === 'waiting' && viewer && a.item.waiting_on_account_id === viewer
+          ? (a.item.ask?.comment_id ?? null)
+          : null;
+      task.focusAnswer(a.item.id, commentId);
+    }
+    void board.open(a.item.id);
+  }
   const NO_NEXT = 'Project with no next step';
   const projects = $derived(board.projectNeeds ?? []);
   const total = $derived(list.length + projects.length);
@@ -37,22 +48,22 @@
 
 {#snippet action(a: Attention)}
   {#if a.need === 'finished' || a.need === 'review'}
-    <button class="nd-act" data-approve onclick={(e) => {
+    <button type="button" class="nd-act" data-approve onclick={(e) => {
       e.stopPropagation();
       void board.toggleComplete(a.item.id);
     }}>{APPROVE_CLOSE}</button>
   {:else if a.need === 'asked'}
-    <span class="nd-act ghost">Reply →</span>
+    <button type="button" class="nd-act ghost" data-need-open="reply" onclick={() => openAction(a)}>Reply →</button>
   {:else if a.need === 'waiting'}
-    <span class="nd-act ghost">Answer →</span>
+    <button type="button" class="nd-act ghost" data-need-open="answer" onclick={() => openAction(a)}>Answer →</button>
   {:else if a.need === 'stalled'}
     {#if board.canRun(a.item)}
-      <button class="nd-act" data-stalled-run onclick={(e) => runStalled(e, a)}>{board.runLabel(a.item)}</button>
+      <button type="button" class="nd-act" data-stalled-run onclick={(e) => runStalled(e, a)}>{board.runLabel(a.item)}</button>
     {:else}
-      <span class="nd-act ghost">Open →</span>
+      <button type="button" class="nd-act ghost" data-need-open="open" onclick={() => openAction(a)}>Open →</button>
     {/if}
   {:else}
-    <span class="nd-act ghost">Unblock →</span>
+    <button type="button" class="nd-act ghost" data-need-open="unblock" onclick={() => openAction(a)}>Unblock →</button>
   {/if}
 {/snippet}
 
@@ -418,8 +429,9 @@
     border-color: transparent;
     background: none;
     color: var(--ink);
-    cursor: inherit;
-    pointer-events: none;
+  }
+  .nd-act.ghost:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--tone) 14%, transparent);
   }
   /* groups */
   /* the group's heading already says why */

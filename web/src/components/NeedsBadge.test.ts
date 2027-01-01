@@ -76,4 +76,32 @@ describe('NeedsBadge', () => {
       target.remove();
     }
   });
+
+  it('closes the popover and opens the card when clicking the Answer button', async () => {
+    const [{ default: NeedsBadge }, { flushSync, mount, unmount }] = await Promise.all([
+      import('./NeedsBadge.svelte'),
+      import('svelte'),
+    ]);
+    const openSpy = vi.spyOn(board, 'open').mockResolvedValue();
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(NeedsBadge, { target, props: { mode: 'float' } });
+    flushSync();
+
+    try {
+      target.querySelector<HTMLButtonElement>('.nb-pill')!.click();
+      flushSync();
+      const answerBtn = target.querySelector<HTMLButtonElement>('.nb-pop [data-need-open="answer"]')!;
+      expect(answerBtn).not.toBeNull();
+      expect(answerBtn.tagName).toBe('BUTTON');
+      answerBtn.click();
+      flushSync();
+      expect(openSpy).toHaveBeenCalledWith('I1');
+      expect(target.querySelector('.nb-pop')).toBeNull();
+    } finally {
+      openSpy.mockRestore();
+      unmount(app);
+      target.remove();
+    }
+  });
 });

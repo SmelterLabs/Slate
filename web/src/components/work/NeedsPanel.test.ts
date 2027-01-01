@@ -49,7 +49,7 @@ const { answer, answeringMap, askItem, boardState } = vi.hoisted(() => {
       accountName: (id: string) => (id === 'sc' ? 'My Agent' : undefined),
       open: vi.fn(),
       showOnBoard: vi.fn(),
-      canRun: () => true,
+      canRun: (): boolean => true,
       runLabel: () => 'Run now',
       runAction: vi.fn(),
     },
@@ -60,6 +60,7 @@ vi.mock('../../lib/store.svelte', () => ({ board: boardState }));
 vi.mock('../../lib/task.svelte', () => ({
   task: {
     clearAgentFlag: vi.fn(),
+    focusAnswer: vi.fn(),
     answer,
     get answering(): Record<string, string> {
       return answeringMap.current ? Object.fromEntries(answeringMap.current.entries()) : {};
@@ -67,6 +68,7 @@ vi.mock('../../lib/task.svelte', () => ({
   },
 }));
 
+import { task as mockedTask } from '../../lib/task.svelte';
 import NeedsPanel from './NeedsPanel.svelte';
 
 beforeEach(() => {
@@ -222,6 +224,62 @@ describe('NeedsPanel questions and reviews', () => {
     row.querySelector<HTMLButtonElement>('.nd-main')!.click();
     expect(boardState.open).toHaveBeenCalledWith('I1');
     await unmount(app);
+  });
+
+  it('renders Reply, Answer, Open and Unblock as real buttons that open the card and focus answers when appropriate', async () => {
+    boardState.open.mockClear();
+    vi.mocked(mockedTask.focusAnswer).mockClear();
+    const canRunOrig = boardState.canRun;
+    boardState.canRun = () => false;
+    boardState.needsMe = [
+      {
+        item: { ...askItem, id: 'I_ASKED', waiting_on_account_id: null, ask: null, open_asks: ['me'] },
+        need: 'asked',
+      },
+      {
+        item: {
+          ...askItem,
+          id: 'I_WAIT',
+          ask: { ...askItem.ask!, comment_id: 'C_WAIT', options: [], questions: [{ question: 'Which date?', options: [] }] },
+        },
+        need: 'waiting',
+      },
+      {
+        item: { ...askItem, id: 'I_STALLED', ask: null, agent: null, waiting_on_account_id: null, stalled: true },
+        need: 'stalled',
+      },
+      {
+        item: { ...askItem, id: 'I_BLOCKED', ask: null, waiting_on_account_id: null },
+        need: 'blocked',
+      },
+    ];
+    const target = document.createElement('div');
+    const app = mount(NeedsPanel, { target });
+    try {
+      const cases = [
+        { id: 'I_ASKED', label: 'Reply →', focus: ['I_ASKED', null] },
+        { id: 'I_WAIT', label: 'Answer →', focus: ['I_WAIT', 'C_WAIT'] },
+        { id: 'I_STALLED', label: 'Open →', focus: null },
+        { id: 'I_BLOCKED', label: 'Unblock →', focus: null },
+      ] as const;
+      for (const c of cases) {
+        boardState.open.mockClear();
+        vi.mocked(mockedTask.focusAnswer).mockClear();
+        const act = target.querySelector(`[data-item="${c.id}"] .nd-act`);
+        expect(act?.tagName).toBe('BUTTON');
+        expect(act?.textContent?.trim()).toBe(c.label);
+        (act as HTMLButtonElement).click();
+        expect(boardState.open).toHaveBeenCalledWith(c.id);
+        if (c.focus) {
+          expect(mockedTask.focusAnswer).toHaveBeenCalledWith(c.focus[0], c.focus[1]);
+        } else {
+          expect(mockedTask.focusAnswer).not.toHaveBeenCalled();
+        }
+      }
+    } finally {
+      boardState.canRun = canRunOrig;
+      await unmount(app);
+    }
   });
 
   it('gives a review row what to check, not the first line of the reply', async () => {

@@ -7,6 +7,7 @@
   import { board } from '../lib/store.svelte';
   import type { StatusKind } from '../lib/types';
   import { KINDS, KIND_NAMES, PRIORITIES, quickDays } from '../lib/views';
+  import { isCompleteDate, MAX_DATE, MIN_DATE } from '../lib/when';
   import Dropdown from './Dropdown.svelte';
   import MovePicker from './MovePicker.svelte';
   import Icon from './Icon.svelte';
@@ -120,10 +121,13 @@
                 type="date"
                 tabindex="-1"
                 aria-label="Due on date"
+                min={MIN_DATE}
+                max={MAX_DATE}
                 onchange={(e) => {
                   const v = e.currentTarget.value;
+                  if (!isCompleteDate(v)) return;
                   e.currentTarget.value = '';
-                  if (v) void run({ due_at: v });
+                  void run({ due_at: v });
                 }}
               />
             </span>
