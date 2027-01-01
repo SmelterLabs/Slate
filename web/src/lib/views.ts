@@ -146,7 +146,148 @@ function legacyTableColumns(cardFields: readonly string[], scope: Scope): string
   return cols;
 }
 
-/** Enabled columns for Table and List views, strictly scoping custom fields to a single list view. */
+export const COLUMN_WIDTH_MIN = 60;
+export const COLUMN_WIDTH_MAX = 800;
+
+export const DEFAULT_COLUMN_WIDTHS: Record<BuiltinColumn | 'title', number> = {
+  title: 220,
+  list: 120,
+  status: 110,
+  assignees: 78,
+  due: 145,
+  start: 120,
+  priority: 76,
+  tags: 120,
+  description: 180,
+  latest_comment: 180,
+};
+
+export interface EffectiveColumnWidth {
+  /** Effective pixel width (custom width when set, otherwise the column's default). */
+  width: number;
+  /** True when the width comes from `config.column_widths` rather than the column default. */
+  custom: boolean;
+}
+
+export function isValidColumnKey(key: string, allowTitle = false): boolean {
+  if (allowTitle && key === 'title') return true;
+  return (
+    (BUILTIN_COLUMNS as readonly string[]).includes(key) ||
+    (key.startsWith('cf:') && key.length > 3 && key.length <= 64)
+  );
+}
+
+export function clampColumnWidth(px: number): number {
+  return Math.max(COLUMN_WIDTH_MIN, Math.min(COLUMN_WIDTH_MAX, Math.round(px)));
+}
+
+/** Normalize raw `column_widths`: keep only valid column keys with finite numeric widths
+ *  clamped to `60..800`, sorted by key; return `undefined` when empty. */
+export function normalizeColumnWidths(raw: unknown): Record<string, number> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const entries: [string, number][] = [];
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!isValidColumnKey(k, true)) continue;
+    if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+    entries.push([k, clampColumnWidth(v)]);
+  }
+  if (!entries.length) return undefined;
+  entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return Object.fromEntries(entries);
+}
+
+/** Return an updated `column_widths` map with `key` set to `px` (clamped 60..800), or removed
+ *  when `px` is null/undefined. Returns `undefined` when no custom widths remain. */
+export function setColumnWidth(
+  widths: Record<string, number> | undefined,
+  key: string,
+  px: number | null | undefined,
+): Record<string, number> | undefined {
+  const current = normalizeColumnWidths(widths);
+  if (!isValidColumnKey(key, true)) return current;
+  const next: Record<string, number> = { ...(current ?? {}) };
+  if (px == null || !Number.isFinite(px)) delete next[key];
+  else next[key] = clampColumnWidth(px);
+  return normalizeColumnWidths(next);
+}
+
+export function defaultColumnWidth(col: ViewColumn | 'title'): number {
+  if (col === 'title') return DEFAULT_COLUMN_WIDTHS.title;
+  if (col.kind !== 'custom') return DEFAULT_COLUMN_WIDTHS[col.kind];
+  switch (col.field?.field_type) {
+    case 'checkbox':
+      return 76;
+    case 'number':
+      return 92;
+    case 'dropdown':
+      return 116;
+    default:
+      return 130;
+  }
+}
+
+/** Resolve the effective pixel width for `'title'` or a resolved `ViewColumn`. */
+export function resolveColumnWidth(
+  col: ViewColumn | 'title',
+  widths: Record<string, number> | undefined,
+): EffectiveColumnWidth {
+  const key = col === 'title' ? 'title' : col.key;
+  const raw = widths?.[key];
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return { width: clampColumnWidth(raw), custom: true };
+  }
+  return { width: defaultColumnWidth(col), custom: false };
+}
+
+/** Resolve effective pixel widths for `'title'` and every column in `columns`. */
+export function resolveColumnWidths(
+  columns: readonly ViewColumn[],
+  widths: Record<string, number> | undefined,
+): Record<string, EffectiveColumnWidth> {
+  const out: Record<string, EffectiveColumnWidth> = {
+    title: resolveColumnWidth('title', widths),
+  };
+  for (const col of columns) {
+    out[col.key] = resolveColumnWidth(col, widths);
+  }
+  return out;
+}
+
+/** Toggle a single column key on or off while preserving the existing custom column order:
+ *  enabling appends at the end; disabling removes only that key; `'title'` is never toggled. */
+export function toggleColumnInList(columns: readonly string[], key: string, on: boolean): string[] {
+  const list = [...new Set(columns)].filter((k) => k !== 'title');
+  if (key === 'title') return list;
+  if (on) return list.includes(key) ? list : [...list, key];
+  return list.filter((k) => k !== key);
+}
+
+/** Move `fromKey` before or after `targetKey` in the non-title column list while keeping
+ *  Title/Name pinned first (`'title'` can never be moved, and nothing can be placed before it). */
+export function reorderColumns(
+  columns: readonly string[],
+  fromKey: string,
+  targetKey: string,
+  position: 'before' | 'after' = 'before',
+): string[] {
+  const list = [...new Set(columns)].filter((k) => k !== 'title');
+  if (fromKey === 'title' || fromKey === targetKey) return list;
+  const fromIdx = list.indexOf(fromKey);
+  if (fromIdx === -1) return list;
+  if (targetKey === 'title') {
+    if (position === 'before') return list;
+    return [fromKey, ...list.filter((k) => k !== fromKey)];
+  }
+  if (!list.includes(targetKey)) return list;
+  const without = list.filter((k) => k !== fromKey);
+  const targetIdx = without.indexOf(targetKey);
+  const insertAt = position === 'after' ? targetIdx + 1 : targetIdx;
+  without.splice(insertAt, 0, fromKey);
+  return without;
+}
+
+/** Enabled columns for Table and List views in the order listed in `config.columns`, strictly
+ *  scoping custom fields to a single list view. */
 export function resolveColumns(
   config: ViewConfig,
   scope: Scope,
@@ -157,16 +298,14 @@ export function resolveColumns(
     (config.layout === 'table' && Array.isArray(config.card_fields)
       ? legacyTableColumns(config.card_fields, scope)
       : defaultColumns(scope));
-  const enabled = new Set<string>(rawCols);
-  const cols: ViewColumn[] = [];
   const sortOf: Partial<Record<BuiltinColumn, SortField>> = {
     due: 'due',
     start: 'start',
     priority: 'priority',
   };
+  const available = new Map<string, ViewColumn>();
   for (const col of availableBuiltinColumns(scope)) {
-    if (!enabled.has(col)) continue;
-    cols.push({
+    available.set(col, {
       key: col,
       kind: col,
       label: COLUMN_LABELS[col],
@@ -174,11 +313,9 @@ export function resolveColumns(
     });
   }
   if (scope.kind === 'list') {
-    const fields = [...(lists[scope.id]?.custom_fields ?? [])].sort((a, b) => a.position - b.position);
-    for (const field of fields) {
+    for (const field of lists[scope.id]?.custom_fields ?? []) {
       const key = customFieldColumnKey(field.id);
-      if (!enabled.has(key)) continue;
-      cols.push({
+      available.set(key, {
         key,
         kind: 'custom',
         label: field.name,
@@ -186,6 +323,15 @@ export function resolveColumns(
         field,
       });
     }
+  }
+  const seen = new Set<string>();
+  const cols: ViewColumn[] = [];
+  for (const key of rawCols) {
+    if (seen.has(key)) continue;
+    const col = available.get(key);
+    if (!col) continue;
+    seen.add(key);
+    cols.push(col);
   }
   return cols;
 }
@@ -219,6 +365,8 @@ export interface ViewConfig {
   card_fields: CardField[];
   /** Enabled Table/List column keys (built-in column names and `cf:<field_id>` for list custom fields). */
   columns?: string[];
+  /** Custom pixel widths (60..800) per column key (`'title'`, built-in column, or `cf:<field_id>`). */
+  column_widths?: Record<string, number>;
   /** Lines of title a card shows before "…"; 0 shows it all. */
   title_lines: number;
   /** Empty columns shrink to a thin strip (ClickUp), still a drop target. */
@@ -427,19 +575,36 @@ export function normalizeConfig(raw: Partial<ViewConfig> | null | undefined, sco
   c.filter = { ...c.filter, rules: readableRules(c.filter.rules) };
   if (!Array.isArray(c.card_fields)) c.card_fields = [...DEFAULT_CARD_FIELDS];
   if (Array.isArray(raw?.columns)) {
-    c.columns = [...new Set(raw.columns.filter((col): col is string => typeof col === 'string'))];
+    c.columns = [...new Set(raw.columns.filter((col): col is string => typeof col === 'string' && col !== 'title'))];
   } else if (c.layout === 'table' && Array.isArray(raw?.card_fields)) {
     c.columns = legacyTableColumns(raw.card_fields, scope);
   } else {
     c.columns = defaultColumns(scope);
   }
+  const widths = normalizeColumnWidths(raw?.column_widths);
+  if (widths) c.column_widths = widths;
+  else delete c.column_widths;
   if (typeof c.title_lines !== 'number') c.title_lines = 2;
   if (typeof raw?.collapse_empty !== 'boolean') c.collapse_empty = scope.kind !== 'list';
   return c;
 }
 
+function canonicalForCompare(c: ViewConfig): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(c).sort()) {
+    if (k === 'column_widths') {
+      const w = normalizeColumnWidths(c.column_widths);
+      if (w) out.column_widths = w;
+      continue;
+    }
+    const v = (c as unknown as Record<string, unknown>)[k];
+    if (v !== undefined) out[k] = v;
+  }
+  return out;
+}
+
 export function sameConfig(a: ViewConfig, b: ViewConfig): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  return JSON.stringify(canonicalForCompare(a)) === JSON.stringify(canonicalForCompare(b));
 }
 
 // --- dates in workspace ---------------------------------------------------------------------------

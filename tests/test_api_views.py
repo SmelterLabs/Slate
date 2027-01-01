@@ -519,3 +519,105 @@ def test_view_config_validates_toggleable_columns(client, alex, todo):
         headers=alex,
     )
     assert bad.status_code == 422
+
+    title_in_cols = client.post(
+        f"{API}/views",
+        json={
+            "name": "Title in columns",
+            "scope_kind": "list",
+            "scope_id": todo["id"],
+            "config": {"layout": "table", "columns": ["title", "status"]},
+        },
+        headers=alex,
+    )
+    assert title_in_cols.status_code == 422
+
+
+def test_view_config_validates_column_widths(client, alex, todo):
+    def post(column_widths):
+        return client.post(
+            f"{API}/views",
+            json={
+                "name": "Widths",
+                "scope_kind": "list",
+                "scope_id": todo["id"],
+                "config": {"layout": "table", "column_widths": column_widths},
+            },
+            headers=alex,
+        )
+
+    good = post({"title": 320, "status": 60, "due": 180, "cf:01abc123": 800})
+    assert good.status_code == 201, good.text
+    view = good.json()
+    assert view["config"]["column_widths"] == {
+        "title": 320,
+        "status": 60,
+        "due": 180,
+        "cf:01abc123": 800,
+    }
+
+    fetched = client.get(f"{API}/views/{view['id']}", headers=alex)
+    assert fetched.status_code == 200
+    assert fetched.json()["config"]["column_widths"] == {
+        "title": 320,
+        "status": 60,
+        "due": 180,
+        "cf:01abc123": 800,
+    }
+
+    # Clearing widths via empty dict omits column_widths from stored config.
+    cleared = client.patch(
+        f"{API}/views/{view['id']}",
+        json={"config": {"layout": "table", "column_widths": {}}},
+        headers=alex,
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert "column_widths" not in cleared.json()["config"]
+
+    for bad_widths in (
+        [120],
+        "wide",
+        {"unknown_col": 140},
+        {"cf:": 140},
+        {f"cf:{'x' * 62}": 140},
+        {"due": "180"},
+        {"due": True},
+        {"due": 180.5},
+        {"due": None},
+        {"due": 59},
+        {"due": 801},
+        {"title": -10},
+    ):
+        resp = post(bad_widths)
+        assert resp.status_code == 422, f"expected 422 for {bad_widths!r}, got {resp.status_code}"
+
+
+def test_column_widths_round_trip_in_view_drafts(client, alex, todo):
+    view = client.post(
+        f"{API}/views",
+        json={
+            "name": "Table",
+            "scope_kind": "list",
+            "scope_id": todo["id"],
+            "config": {"layout": "table", "column_widths": {"due": 200}},
+        },
+        headers=alex,
+    ).json()
+
+    drafts = {
+        view["id"]: {
+            "columns": ["priority", "due", "status"],
+            "column_widths": {"title": 340, "due": 160, "cf:01abc123": 140},
+        }
+    }
+    saved = client.patch(f"{API}/me/prefs", json={"view_drafts": drafts}, headers=alex)
+    assert saved.status_code == 200, saved.text
+    me = client.get(f"{API}/me", headers=alex).json()
+    assert me["prefs"]["view_drafts"] == drafts
+
+    # Clearing saved widths in a draft stores an empty object tombstone and round-trips cleanly.
+    clear_drafts = {view["id"]: {"column_widths": {}}}
+    saved_clear = client.patch(f"{API}/me/prefs", json={"view_drafts": clear_drafts}, headers=alex)
+    assert saved_clear.status_code == 200, saved_clear.text
+    me_after = client.get(f"{API}/me", headers=alex).json()
+    assert me_after["prefs"]["view_drafts"] == clear_drafts

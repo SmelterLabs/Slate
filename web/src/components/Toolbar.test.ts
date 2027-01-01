@@ -188,4 +188,54 @@ describe('Toolbar compact chrome and gating', () => {
       target.remove();
     }
   });
+
+  it('preserves custom column order when toggling columns on or off in Customize', async () => {
+    board.lists.L1 = {
+      ...board.lists.L1,
+      custom_fields: [
+        { id: 'cf1', list_id: 'L1', name: 'Client', field_type: 'text', options: null, position: 0, created_at: '2026-10-20T00:00:00Z', updated_at: '2026-10-20T00:00:00Z' },
+      ],
+    };
+    board.setLens({ layout: 'table' });
+    board.setConfig({ columns: ['priority', 'cf:cf1', 'due', 'status'] });
+
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(Toolbar, { target, props: { canAdd: true } });
+
+    try {
+      target.querySelector<HTMLButtonElement>('button[title="Customize"]')!.click();
+      flushSync();
+
+      const chipInput = (name: string) =>
+        [...document.querySelectorAll<HTMLLabelElement>('[aria-label="Customize view"] .cz-chip')]
+          .find((l) => l.textContent?.trim() === name)!
+          .querySelector<HTMLInputElement>('input')!;
+
+      // Enabling a new column appends at the end without re-sorting existing custom order.
+      chipInput('Description').click();
+      flushSync();
+      expect(board.active.config.columns).toEqual(['priority', 'cf:cf1', 'due', 'status', 'description']);
+
+      // Hiding a column removes only that column.
+      chipInput('Due date').click();
+      flushSync();
+      expect(board.active.config.columns).toEqual(['priority', 'cf:cf1', 'status', 'description']);
+
+      // Re-enabling appends at the end.
+      chipInput('Due date').click();
+      flushSync();
+      expect(board.active.config.columns).toEqual(['priority', 'cf:cf1', 'status', 'description', 'due']);
+
+      // In List layout grouped by status, toggling another column keeps hidden `status` in its custom position.
+      board.setLens({ layout: 'list' });
+      flushSync();
+      chipInput('Tags').click();
+      flushSync();
+      expect(board.active.config.columns).toEqual(['priority', 'cf:cf1', 'status', 'description', 'due', 'tags']);
+    } finally {
+      await unmount(app);
+      target.remove();
+    }
+  });
 });
