@@ -105,14 +105,18 @@ describe('marking an escalated card group', () => {
     expect(post.mock.calls).toEqual([['/inbox/read', { item_id: 'b' }]]);
   });
 
-  it('counts only loudness >= 2 on unread badge and classifies level-0 as Activity', () => {
+  it('counts only loudness >= 2 on unread badge and classifies level-0 and low-noise updates as Activity', () => {
     const loud = { ...entry('1', 'a'), loudness: 3 };
     const quiet = { ...entry('2', 'b'), loudness: 1, reason: 'digest' as const };
     const activity = { ...entry('3', 'c'), loudness: 0, reason: 'watching' as const };
+    const statusNoise = { ...entry('4', 'd'), loudness: 1, reason: 'status' as const };
     expect(isLoudEntry(loud)).toBe(true);
     expect(isLoudEntry(quiet)).toBe(false);
     expect(isLoudEntry(activity)).toBe(false);
+    expect(isLoudEntry(statusNoise)).toBe(false);
     expect(isActivityEntry(activity)).toBe(true);
+    expect(isActivityEntry(statusNoise)).toBe(true);
+    expect(isActivityEntry(quiet)).toBe(false);
     expect(isActivityEntry(loud)).toBe(false);
   });
 

@@ -328,6 +328,42 @@
     return newest && !newest.shared_by_id ? newest : null;
   });
 
+  // Open person-to-person questions addressed to the viewer on this card. Replying via a
+  // question's own Reply, or posting a plain comment when it is the only open question to you,
+  // marks it answered by default (with a visible "Keep it open" choice in the composer).
+  const isPersonQuestion = (c: Comment) =>
+    !!c.assignee_id &&
+    !c.ask &&
+    !isAgent(c.assignee_id) &&
+    !!c.author_id &&
+    !isAgent(c.author_id);
+
+  const openPersonQuestionsToMe = $derived(
+    board.me?.account.kind === 'person'
+      ? allComments.filter((c) => c.assignee_id === task.me && !c.resolved_at && isPersonQuestion(c))
+      : [],
+  );
+  let replyTargetId = $state<string | null>(null);
+  let replyItemId = '';
+  $effect(() => {
+    if (item.id !== replyItemId) {
+      replyItemId = item.id;
+      replyTargetId = null;
+    } else if (replyTargetId && !openPersonQuestionsToMe.some((c) => c.id === replyTargetId)) {
+      replyTargetId = null;
+    }
+  });
+  const activeAnswerQuestion = $derived.by((): Comment | null => {
+    if (replyTargetId) {
+      const explicit = openPersonQuestionsToMe.find((c) => c.id === replyTargetId);
+      if (explicit) return explicit;
+    }
+    return openPersonQuestionsToMe.length === 1 ? openPersonQuestionsToMe[0] : null;
+  });
+  const activeAnswerAskerName = $derived(
+    activeAnswerQuestion?.author_id ? (board.accountName(activeAnswerQuestion.author_id) ?? '') : '',
+  );
+
   let sharingId = $state<string | null>(null);
   async function toggleShare(c: Comment, share: boolean) {
     if (!canShareAnswer || sharingId) return;
@@ -449,7 +485,7 @@
                   <!-- For an agent this is its next turn (an ask, or a reply to its question). -->
                   Sent to {board.accountName(c.assignee_id) ?? 'the agent'} · {agentAsk === 'handled' ? 'Handled' : agentAsk === 'working' ? 'Working on it' : 'Not handled yet'}
                 {:else}
-                  Asked {board.accountName(c.assignee_id) ?? 'someone'} · {c.resolved_at ? 'Resolved' : 'Open'}
+                  Asked {board.accountName(c.assignee_id) ?? 'someone'} · {!c.resolved_at ? 'Open' : c.resolved_reason === 'answered' ? 'Answered' : 'Resolved'}
                 {/if}
               </span>
             {/if}
@@ -599,10 +635,29 @@
               {/if}
             </span>
             {#if c.author_id && board.accounts[c.author_id]?.handle}
-              <button class="act" onclick={() => composer?.mentionPerson(board.accounts[c.author_id!]?.handle ?? '')}>Reply</button>
+              <button
+                class="act"
+                data-reply-comment={c.id}
+                onclick={() => {
+                  const handle = board.accounts[c.author_id!]?.handle ?? '';
+                  if (openPersonQuestionsToMe.some((q) => q.id === c.id)) {
+                    replyTargetId = c.id;
+                    composer?.replyToQuestion(handle);
+                  } else {
+                    composer?.mentionPerson(handle);
+                  }
+                }}>Reply</button
+              >
             {/if}
             {#if c.assignee_id && !c.resolved_at && (c.assignee_id === task.me || c.author_id === task.me)}
               <button class="act" onclick={() => task.resolveComment(c.id)}>Resolve</button>
+            {/if}
+            {#if c.assignee_id && c.resolved_at && isPersonQuestion(c) && (c.author_id === task.me || board.canManage)}
+              <button
+                class="act"
+                data-reopen-question={c.id}
+                onclick={() => void task.reopenComment(c.id, c.assignee_id!)}>Reopen</button
+              >
             {/if}
             {#if c.author_id === task.me && editing !== c.id}
               <button class="act" onclick={() => startEdit(c)}>Edit</button>
@@ -726,6 +781,9 @@
       onShareHidden={() => {
         if (hiddenLatest) void toggleShare(hiddenLatest, true);
       }}
+      answerQuestion={activeAnswerQuestion}
+      answerAskerName={activeAnswerAskerName}
+      onClearAnswerTarget={() => (replyTargetId = null)}
     />
   </div>
 </aside>

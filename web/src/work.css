@@ -494,12 +494,14 @@ button.work-tile:hover {
   text-align: left;
   font-weight: 600;
 }
-.work-group-head .caret {
+.work-group-head .caret,
+.waiting-head .caret {
   display: inline-flex;
   transition: rotate var(--dur-1, 120ms) var(--ease, ease);
   color: var(--muted);
 }
-.work-group-head .caret.open {
+.work-group-head .caret.open,
+.waiting-head .caret.open {
   rotate: 90deg;
 }
 .work-group-head .work-late {
@@ -685,6 +687,91 @@ button.work-tile:hover {
   color: var(--muted);
   font-size: 0.85rem;
   align-items: center;
+}
+.inbox-excerpt {
+  display: block;
+  margin-left: 24px;
+  color: var(--text);
+  font-size: 0.82rem;
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.work-note .inbox-excerpt {
+  margin-left: 0;
+}
+.waiting-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.waiting-title {
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+.waiting-head .count {
+  margin-left: auto;
+}
+.waiting-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+.waiting-person-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0 4px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+.waiting-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.waiting-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 2px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.waiting-row:hover {
+  background: var(--card-hover);
+}
+.waiting-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.waiting-row-main .t {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.86rem;
+}
+.waiting-age {
+  flex: none;
+  white-space: nowrap;
 }
 .inbox-icon {
   flex: none;

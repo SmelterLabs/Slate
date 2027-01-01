@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Row } from './activity';
-import { agentAskStatus, badgeLabel, collapsedChat, askFor, defaultAsk, firstLine, isChat, mentionedAgent, pendingAgent, runNow, safeAgentUrl, unpickedAsk, unreadMidRun, shortAge, shownProgress, updatedAgo, waitingContext } from './conversation';
+import { agentAskStatus, badgeLabel, collapsedChat, askFor, defaultAsk, firstLine, isChat, mentionedAgent, offerAskPerson, pendingAgent, runNow, safeAgentUrl, unpickedAsk, unreadMidRun, shortAge, shownProgress, updatedAgo, waitingContext } from './conversation';
 import type { Account, AgentFlag, Comment } from './types';
 
 const AGENTS = new Set(['agent', 'agent2']);
@@ -399,5 +399,25 @@ describe('waitingContext', () => {
 
   it('has no comment to open when nobody has written', () => {
     expect(waitingContext({ waiting_on_account_id: 'alex' }, [], [], 'alex')).toEqual({ by: null, commentId: null });
+  });
+});
+
+describe('offerAskPerson', () => {
+  const people: Account[] = [
+    { id: 'u1', handle: 'sam', display_name: 'Sam', kind: 'person', created_at: '' },
+    { id: 'u2', handle: 'pat', display_name: 'Pat', kind: 'person', created_at: '' },
+    { id: 'a1', handle: 'my-agent', display_name: 'My Agent', kind: 'agent', created_at: '' },
+  ];
+
+  it('offers the one @mentioned person when the draft contains a question mark', () => {
+    expect(offerAskPerson('@sam can you confirm the finish?', people, '')?.handle).toBe('sam');
+  });
+
+  it('does not offer without a question mark, with two people, with an agent, or when Ask is set', () => {
+    expect(offerAskPerson('@sam looks good.', people, '')).toBeNull();
+    expect(offerAskPerson('@sam @pat which one?', people, '')).toBeNull();
+    expect(offerAskPerson('@sam @my-agent which one?', people, '')).toBeNull();
+    expect(offerAskPerson('@sam which one?', people, 'sam')).toBeNull();
+    expect(offerAskPerson('@my-agent which one?', people, '')).toBeNull();
   });
 });

@@ -46,6 +46,8 @@ export interface InboxEntry {
   channel?: string | null;
   /** The doc page, for a mention in a doc (then there is no item). */
   doc_id?: string | null;
+  /** First words of the comment, question, or chat message (scrubbed for guests). */
+  excerpt?: string | null;
 }
 
 /** One row on the page: an item's entries together, newest first. */
@@ -158,9 +160,9 @@ export function isLoudEntry(e: InboxEntry): boolean {
   return (e.loudness ?? 2) >= 2;
 }
 
-/** Level-0 watching/status/update entries: shown in the Inbox's Activity tab rather than the main feed. */
+/** Low-noise watching/status/update entries: shown in the Inbox's Activity tab rather than the main feed. */
 export function isActivityEntry(e: InboxEntry): boolean {
-  return e.loudness === 0 || (e.loudness === undefined && ACTIVITY_REASONS.has(e.reason));
+  return e.loudness === 0 || ((e.loudness ?? 0) <= 1 && ACTIVITY_REASONS.has(e.reason));
 }
 
 class Inbox {

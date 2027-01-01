@@ -758,7 +758,13 @@ class CommentIn(BaseModel):
     )
     keep_open: bool = Field(
         default=False,
-        description="Compatibility field; comments leave Asks open until explicitly resolved",
+        description="Compatibility field; comments leave Asks open unless `answers_comment_id` "
+        "is set",
+    )
+    answers_comment_id: str | None = Field(
+        default=None,
+        description="Optional id of an open person-to-person question addressed to you on this "
+        "card that this comment answers and marks answered in the same change",
     )
 
 
@@ -799,6 +805,11 @@ class CommentOut(_Out):
         default=None, description="When the Ask was answered or resolved (null: open)"
     )
     resolved_by_id: str | None = None
+    resolved_reason: Literal["answered", "resolved"] | None = Field(
+        default=None,
+        description="How the Ask closed: `answered` (a reply answered it) or `resolved` (closed "
+        "without an answer); null while open",
+    )
     seen_at: datetime | None = Field(
         default=None,
         description="When the Ask's agent read it while already working on the card (null: "

@@ -7,7 +7,7 @@
   // and an agent reads as the name of the file meant.
   import { untrack } from 'svelte';
   import { fileLine, fileSize } from '../../lib/activity';
-  import { askFor } from '../../lib/conversation';
+  import { askFor, offerAskPerson } from '../../lib/conversation';
   import { draftKey } from '../../lib/drafts';
   import { persisted } from '../../lib/drafts.svelte';
   import { keepComposerFocus } from '../../lib/focus';
@@ -27,6 +27,9 @@
     canShareHidden = false,
     sharingHidden = false,
     onShareHidden,
+    answerQuestion = null,
+    answerAskerName = '',
+    onClearAnswerTarget,
   }: {
     itemId: string;
     onattach: () => void;
@@ -36,6 +39,9 @@
     canShareHidden?: boolean;
     sharingHidden?: boolean;
     onShareHidden?: () => void;
+    answerQuestion?: Comment | null;
+    answerAskerName?: string;
+    onClearAnswerTarget?: () => void;
   } = $props();
 
   const draft = persisted(() => draftKey.comment(itemId));
@@ -47,11 +53,20 @@
   let ask = $state('');
   /** The viewer picked someone (or "no one") by hand: the default stops following the card. */
   let picked = $state(false);
+  /** The viewer chose "Keep it open" for the open person-to-person question this reply would answer. */
+  let keepOpen = $state(false);
   let shownItem = '';
+  let shownAnswerId = '';
   $effect(() => {
     if (itemId !== shownItem) {
       shownItem = itemId;
       picked = false;
+      keepOpen = false;
+    }
+    const qid = answerQuestion?.id ?? '';
+    if (qid !== shownAnswerId) {
+      shownAnswerId = qid;
+      keepOpen = false;
     }
     // An agent @mentioned in the text is who the question is for ("@my-agent can you…"); a
     // comment that @mentions only people is a plain comment, not an Ask to the default agent.
@@ -60,6 +75,10 @@
   // Asking yourself is never what you mean: the picker lists everyone else.
   const askable = $derived(board.pickable.filter((a) => a.id !== board.me?.account.id));
   const askName = $derived(board.pickable.find((a) => a.handle === ask)?.display_name ?? ask);
+  // Answering a person-to-person question applies when not addressing this comment as a new Ask.
+  const willAnswer = $derived(!!answerQuestion && !ask);
+  // Typing @name of one person with a `?` offers "Ask Name"; never sends a question by itself.
+  const askOffer = $derived(offerAskPerson(draft.value, askable, ask));
 
   // Warn before sending when writing to or asking a guest while the latest workspace-agent
   // answer above is still hidden from them, with the same one-click Share action.
@@ -92,6 +111,18 @@
       area?.setSelectionRange(draft.value.length, draft.value.length);
       autosize();
     });
+  }
+
+  /** Reply to a specific open person-to-person question: mark it answered by default and focus. */
+  export function replyToQuestion(handle: string) {
+    keepOpen = false;
+    ask = '';
+    picked = false;
+    if (handle) {
+      mentionPerson(handle);
+    } else {
+      area?.focus();
+    }
   }
 
   /** Focus the box; with `to` (a handle), what is typed next goes to that account. */
@@ -183,10 +214,11 @@
     if (!ready || sending) return;
     const restore = composerFocus.capture();
     const body = [text, ...pending.map((a) => fileLine(a.filename))].filter(Boolean).join('\n');
+    const answersId = willAnswer && !keepOpen ? answerQuestion!.id : null;
     restore();
     sending = true;
     try {
-      if (await task.comment(itemId, body, ask || null)) {
+      if (await task.comment(itemId, body, ask || null, answersId)) {
         pending = [];
         if (ask && board.pickable.some((a) => a.handle === ask && a.kind === 'agent')) {
           try {
@@ -197,7 +229,9 @@
         }
         draft.value = '';
         picked = false;
+        keepOpen = false;
         ask = askDefault;
+        onClearAnswerTarget?.();
         queueMicrotask(autosize);
       }
     } finally {
@@ -251,6 +285,41 @@
       {/each}
       {#if attaching}<li class="chat-attach-busy muted small" role="status">Uploading…</li>{/if}
     </ul>
+  {/if}
+  {#if willAnswer && answerQuestion}
+    <div class="composer-answer-bar" class:kept={keepOpen} role="status" data-answer-bar={keepOpen ? 'kept' : 'answering'}>
+      {#if !keepOpen}
+        <span>Answers {answerAskerName ? `${answerAskerName}'s` : 'this'} question</span>
+        <button
+          type="button"
+          class="composer-inline-btn"
+          data-keep-question-open
+          onclick={() => (keepOpen = true)}>Keep it open</button
+        >
+      {:else}
+        <span>Keeping {answerAskerName ? `${answerAskerName}'s` : 'this'} question open</span>
+        <button
+          type="button"
+          class="composer-inline-btn"
+          data-mark-question-answered
+          onclick={() => (keepOpen = false)}>Mark answered</button
+        >
+      {/if}
+    </div>
+  {/if}
+  {#if askOffer}
+    <div class="composer-ask-offer" role="status" data-ask-offer>
+      <span>Make this an open question for {askOffer.display_name}?</span>
+      <button
+        type="button"
+        class="composer-inline-btn"
+        data-offer-ask={askOffer.handle}
+        onclick={() => {
+          ask = askOffer.handle;
+          picked = true;
+        }}>Ask {askOffer.display_name}</button
+      >
+    </div>
   {/if}
   {#if addressedGuest && hiddenLatest}
     <div class="composer-guest-warn" role="status" data-composer-hidden-warn>
@@ -345,6 +414,41 @@
     white-space: nowrap;
   }
   .composer-share-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent-ink);
+  }
+  .composer-answer-bar,
+  .composer-ask-offer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 8px;
+    margin-bottom: 4px;
+    border-radius: 6px;
+    background: var(--accent-soft);
+    border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+    font-size: 12px;
+    color: var(--text);
+  }
+  .composer-answer-bar.kept {
+    background: var(--card-hover);
+    border-color: var(--line);
+    color: var(--muted);
+  }
+  .composer-inline-btn {
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .composer-inline-btn:hover:not(:disabled) {
     border-color: var(--accent);
     color: var(--accent-ink);
   }

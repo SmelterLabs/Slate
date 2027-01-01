@@ -48,6 +48,7 @@ def add_comment(item_id: str, body: CommentIn, auth: WriteAuth, session: DbSessi
         body_md=body.body_md,
         assignee=body.assignee,
         keep_open=body.keep_open,
+        answers_comment_id=body.answers_comment_id,
         closing_line=True,
     )
     return _out(session, comment)

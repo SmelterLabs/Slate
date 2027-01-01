@@ -1,0 +1,179 @@
+// Step 6: person-to-person question answering (with Keep it open & Reopen), @name ? Ask offer,
+// My Work "Waiting on others" (owner & guest, oldest first, folded when empty, no badge), and
+// Inbox scrubbed excerpts + sidebar/Unread count agreement at 1440x900 and 412x839.
+import { expect, test } from '@playwright/test';
+import { api, signedIn, streamLive } from './support';
+
+const SHOTS = process.env.STEP6_SHOTS_DIR || '';
+
+async function createGuestProject() {
+  const sec = await api<{ id: string }>('POST', '/sections', {
+    name: 'Studio',
+    audience: 'personal',
+    project: true,
+  });
+  const list = await api<{ id: string }>('POST', '/lists', {
+    section_id: sec.id,
+    name: 'Tasks',
+  });
+  await api('PATCH', `/sections/${sec.id}`, { private: true });
+  const samHandle = `sam-${Date.now().toString(36)}`;
+  const inv = await api<{ secret: string; account_id: string }>('POST', '/invitations', {
+    section_id: sec.id,
+    handle: samHandle,
+    display_name: 'Sam',
+  });
+  return { sec, list, inv, samHandle };
+}
+
+test('reply answers a person question with Keep it open, Reopen, Ask offer, Waiting on others, and Inbox excerpts/counts', async ({
+  browser,
+}) => {
+  const { sec, list, inv, samHandle } = await createGuestProject();
+  const me = await api<{ account: { id: string; handle: string } }>('GET', '/me');
+
+  // Create two cards: card 1 has one question to Sam; card 2 will have two open questions to Sam.
+  const card1 = await api<{ id: string; title: string }>('POST', '/items', {
+    list_id: list.id,
+    title: 'Choose kitchen pendant',
+  });
+  const card2 = await api<{ id: string; title: string }>('POST', '/items', {
+    list_id: list.id,
+    title: 'Confirm paint shades',
+  });
+
+  // 1. Desktop owner (1440x900): empty Waiting on others starts folded, and @sam ? offers "Ask Sam" without sending an Ask on its own.
+  const ownerCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const owner = await ownerCtx.newPage();
+  await signedIn(owner, '/#/home', { live: true });
+  const waitingCard = owner.locator('[data-card="waiting-on-others"]');
+  await expect(waitingCard).toBeVisible();
+  await expect(waitingCard.locator('.waiting-head')).toHaveAttribute('aria-expanded', 'false');
+
+  // Open card 1 as owner; type @sam with a question mark -> offers "Ask Sam", does NOT auto-select Ask.
+  await owner.goto(`/#/list/${list.id}?task=${card1.id}`);
+  const ownerBox = owner.getByLabel('Add comment');
+  await ownerBox.fill(`@${samHandle} brass or matte black?`);
+  await expect(owner.locator('[data-ask-offer]')).toBeVisible();
+  await expect(owner.locator('[data-offer-ask]')).toHaveText('Ask Sam');
+  // Send button still says "Comment" until the user clicks "Ask Sam".
+  await expect(owner.locator('.composer .send')).toContainText('Comment');
+  // Click "Ask Sam" -> switches to Ask Sam and sends an open question.
+  await owner.locator('[data-offer-ask]').click();
+  await expect(owner.locator('.composer .send')).toContainText('Ask Sam');
+  await owner.locator('.composer .send').click();
+  await expect(owner.locator('[data-ask="open"]').filter({ hasText: 'Asked Sam · Open' })).toBeVisible();
+
+  // Also ask two open questions on card 2 to verify multi-question behavior.
+  const q2a = await api<{ id: string }>('POST', `/items/${card2.id}/comments`, {
+    body_md: 'Wall colour: warm white or alabaster?',
+    assignee: samHandle,
+  });
+  await api<{ id: string }>('POST', `/items/${card2.id}/comments`, {
+    body_md: 'Trim sheen: satin or semi-gloss?',
+    assignee: samHandle,
+  });
+
+  // Owner visits My Work -> Waiting on others opens automatically, shows Sam with oldest question first, and adds no nav badge change.
+  await owner.goto('/#/home');
+  await expect(waitingCard.locator('.waiting-head')).toHaveAttribute('aria-expanded', 'true');
+  const samGroup = waitingCard.locator(`[data-waiting-person="${samHandle}"]`);
+  await expect(samGroup).toBeVisible();
+  await expect(samGroup.locator('.waiting-row')).toHaveCount(3);
+  await expect(samGroup.locator('.waiting-row').first()).toContainText('brass or matte black?');
+  if (SHOTS) {
+    await owner.screenshot({ path: `${SHOTS}/17-mywork-waiting-on-others-desktop.png` });
+  }
+
+  // 2. Guest signs in at desktop (1440x900).
+  const guestCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const guest = await guestCtx.newPage();
+  await guest.goto(`/#/invite?secret=${encodeURIComponent(inv.secret)}`);
+  await guest.getByRole('button', { name: 'Accept invitation & sign in' }).click();
+  await streamLive(guest);
+
+  // Guest opens card 1: only 1 open question to Sam -> composer shows "Answers Alex's question" + "Keep it open".
+  await guest.goto(`/#/list/${list.id}?task=${card1.id}`);
+  await expect(guest.locator('[data-answer-bar="answering"]')).toContainText("Answers Alex's question");
+  await expect(guest.locator('[data-keep-question-open]')).toBeVisible();
+  const guestBox = guest.getByLabel('Add comment');
+  await guestBox.fill('Checking with the electrician today.');
+  if (SHOTS) {
+    await guest.locator('.tw').screenshot({ path: `${SHOTS}/16-composer-answer-and-ask-offer.png` });
+  }
+  // Click "Keep it open" and send -> question stays Open!
+  await guest.locator('[data-keep-question-open]').click();
+  await expect(guest.locator('[data-answer-bar="kept"]')).toBeVisible();
+  await guest.locator('.composer .send').click();
+  await expect(guest.getByText('Checking with the electrician today.')).toBeVisible();
+  await expect(guest.locator('[data-ask="open"]').filter({ hasText: 'Asked Sam · Open' })).toBeVisible();
+
+  // Now send the actual answer (default = marks answered) -> pill becomes "Asked Sam · Answered".
+  await expect(guest.locator('[data-answer-bar="answering"]')).toBeVisible();
+  await guestBox.fill('Matte black works best.');
+  await guest.locator('.composer .send').click();
+  await expect(guest.locator('[data-ask="resolved"]').filter({ hasText: 'Asked Sam · Answered' })).toBeVisible();
+
+  // Guest opens card 2 (2 open questions): plain comment answers NONE of them!
+  await guest.goto(`/#/list/${list.id}?task=${card2.id}`);
+  await expect(guest.locator('[data-answer-bar]')).toHaveCount(0);
+  await guest.getByLabel('Add comment').fill('Taking a look at the paint swatches now.');
+  await guest.locator('.composer .send').click();
+  await expect(guest.getByText('Taking a look at the paint swatches now.')).toBeVisible();
+  await expect(guest.locator('[data-ask="open"]')).toHaveCount(2);
+
+  // Clicking Question 1's own Reply targets Question 1 and marks ONLY Question 1 answered.
+  await guest.locator(`[data-reply-comment="${q2a.id}"]`).click();
+  await expect(guest.locator('[data-answer-bar="answering"]')).toBeVisible();
+  await guest.getByLabel('Add comment').fill(`@${me.account.handle} Warm white for the walls.`);
+  await guest.locator('.composer .send').click();
+  await expect(guest.locator('[data-ask="resolved"]').filter({ hasText: 'Asked Sam · Answered' })).toHaveCount(1);
+  await expect(guest.locator('[data-ask="open"]')).toHaveCount(1);
+
+  // 3. Owner sees "Asked Sam · Answered" on card 1 and can Reopen it with one click.
+  await owner.goto(`/#/list/${list.id}?task=${card1.id}`);
+  await expect(owner.locator('[data-ask="resolved"]').filter({ hasText: 'Asked Sam · Answered' })).toBeVisible();
+  const reopenBtn = owner.locator('[data-reopen-question]').first();
+  await expect(reopenBtn).toBeVisible();
+  await reopenBtn.click();
+  await expect(owner.locator('[data-ask="open"]').filter({ hasText: 'Asked Sam · Open' })).toBeVisible();
+
+  // 4. Phone (412x839): Guest checks Inbox excerpts + sidebar/Unread count agreement.
+  // Also post a chat mention and a low-noise status change (loudness 1) to verify count agreement.
+  await api('POST', `/channels/section:${sec.id}/messages`, {
+    body_md: `@${samHandle} Can you bring the tile sample Thursday?`,
+  });
+  await api('PATCH', `/items/${card1.id}`, { priority: 'low' });
+
+  const phoneCtx = await browser.newContext({ viewport: { width: 412, height: 839 } });
+  const phone = await phoneCtx.newPage();
+  await phone.addInitScript(() => {});
+  // Reuse guest cookies on the phone viewport to check mobile layout.
+  const cookies = await guestCtx.cookies();
+  await phoneCtx.addCookies(cookies);
+  await phone.goto('/#/inbox');
+  await streamLive(phone);
+  await expect(phone.locator('.inbox-list')).toBeVisible();
+  await expect(phone.locator('[data-inbox-excerpt]').first()).toBeVisible();
+  await expect(phone.locator('.inbox-list')).toContainText('bring the tile sample Thursday');
+
+  // Verify sidebar Inbox badge and Inbox page Unread tab count agree exactly.
+  const unreadTabCount = await phone
+    .locator('.inbox-tabs [role="tab"]', { hasText: 'Unread' })
+    .locator('.count')
+    .textContent();
+  await phone.getByRole('button', { name: 'Menu', exact: true }).click();
+  const navInboxCount = await phone
+    .locator('.nav > a.nav-item[href="#/inbox"] .count')
+    .textContent();
+  expect(navInboxCount?.trim()).toBe(unreadTabCount?.trim());
+  await phone.keyboard.press('Escape');
+  expect(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  if (SHOTS) {
+    await phone.screenshot({ path: `${SHOTS}/18-inbox-excerpts-and-counts-phone.png` });
+  }
+
+  await phoneCtx.close();
+  await guestCtx.close();
+  await ownerCtx.close();
+});

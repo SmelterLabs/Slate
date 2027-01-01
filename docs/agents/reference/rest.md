@@ -2,7 +2,7 @@
 
 # REST reference
 
-312 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+313 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
@@ -19,7 +19,7 @@
 - [checklists](#checklists) (7)
 - [attachments](#attachments) (5)
 - [tags](#tags) (5)
-- [today](#today) (2)
+- [today](#today) (3)
 - [views](#views) (6)
 - [favorites](#favorites) (4)
 - [inbox](#inbox) (5)
@@ -961,7 +961,7 @@ Scope: `write` · MCP: `slate_comment add`
 
 `@handle` in the body mentions that account in their inbox. `assignee` makes it an Ask: addressed to that account, open until explicitly resolved. Replies notify earlier participants but never resolve Asks; `keep_open` is accepted for compatibility. A last line `SLATE: done`, `SLATE: review`, `SLATE: later`, `SLATE: answered` or up to four trailing `SLATE: ask <handle>: <question> [option | option]` lines for the same person also reports back on the task. An agent's ask stores the questions on its comment and uses the preceding text as its reply. An explicit `assignee` must be valid and reachable. When the closing Ask applies, its recipient is the comment's assignee. A malformed agent ask returns 422 with the validation reason and posts nothing. A person's `done` completes the task.
 
-- Body: `CommentIn`: `body_md`\*, `assignee`, `keep_open`
+- Body: `CommentIn`: `body_md`\*, `assignee`, `keep_open`, `answers_comment_id`
 - Returns: `201` [CommentOut](#commentout)
 
 ### `PATCH /comments/{comment_id}`
@@ -1227,6 +1227,14 @@ Scope: `read`
 The caller's stale cards (open, assigned, not later, not parked, more than 14 days overdue), oldest due date first.
 
 - Returns: `200` [list of ItemOut](#itemout)
+
+### `GET /today/waiting`
+
+Scope: `read`
+
+Open person-to-person questions you asked and open cards waiting on other people, grouped by person, oldest first. Adds no notifications or badges.
+
+- Returns: `200` [list of WaitingPersonOut](#waitingpersonout)
 
 ## views
 
@@ -2940,7 +2948,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### CommentOut
 
-`id`: string, `item_id`: string, `author_id`: string?, `body_md`: string, `created_at`: date-time, `edited_at`: date-time?, `reactions`: [ReactionOut], `mentions`: [string], `assignee_id`: string?, `resolved_at`: date-time?, `resolved_by_id`: string?, `seen_at`: date-time?, `seen_by_id`: string?, `run_steps`: integer?, `ask`: AskOut?, `shared_by_id`: string?, `shared_at`: date-time?, `author_handle`: string?, `author_kind`: `person` \| `agent` \| `guest`?, `authorizes`: boolean
+`id`: string, `item_id`: string, `author_id`: string?, `body_md`: string, `created_at`: date-time, `edited_at`: date-time?, `reactions`: [ReactionOut], `mentions`: [string], `assignee_id`: string?, `resolved_at`: date-time?, `resolved_by_id`: string?, `resolved_reason`: `answered` \| `resolved`?, `seen_at`: date-time?, `seen_by_id`: string?, `run_steps`: integer?, `ask`: AskOut?, `shared_by_id`: string?, `shared_at`: date-time?, `author_handle`: string?, `author_kind`: `person` \| `agent` \| `guest`?, `authorizes`: boolean
 
 ### RunLogOut
 
@@ -2966,6 +2974,10 @@ The fields of each response above (see `/openapi.json` for types).
 
 `now`: date-time, `day_ends_at`: date-time, `overdue`: [ItemOut], `today`: [ItemOut], `waiting`: [ItemOut], `asked`: [ItemOut]
 
+### WaitingPersonOut
+
+`person_id`: string, `person_handle`: string, `person_name`: string, `entries`: [WaitingEntryOut]
+
 ### ViewOut
 
 `id`: string, `name`: string, `scope_kind`: `everything` \| `section` \| `list`, `scope_id`: string?, `config`: object, `position`: integer, `owner_id`: string?, `shared`: boolean, `can_edit`: boolean, `created_at`: date-time, `updated_at`: date-time, `archived_at`: date-time?
@@ -2976,7 +2988,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### InboxEntry
 
-`event`: InboxEvent, `reason`: `mention` \| `chat` \| `reply` \| `assigned` \| `waiting` \| `due` \| `unblocked` \| `nudge` \| `reminder` \| `digest` \| `health` \| `access` \| `failed` \| `stalled` \| `closed` \| `comment` \| `status` \| `update` \| `archived` \| `moved` \| `watching`, `read`: boolean, `loudness`: integer, `item_title`: string?, `list_id`: string?, `channel`: string?, `doc_id`: string?
+`event`: InboxEvent, `reason`: `mention` \| `chat` \| `reply` \| `assigned` \| `waiting` \| `due` \| `unblocked` \| `nudge` \| `reminder` \| `digest` \| `health` \| `access` \| `failed` \| `stalled` \| `closed` \| `comment` \| `status` \| `update` \| `archived` \| `moved` \| `watching`, `read`: boolean, `loudness`: integer, `item_title`: string?, `list_id`: string?, `channel`: string?, `doc_id`: string?, `excerpt`: string?
 
 ### ReleasedAlert
 

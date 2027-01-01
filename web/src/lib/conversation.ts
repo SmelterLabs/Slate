@@ -180,6 +180,25 @@ export function askFor(text: string, accounts: Account[], fallback: string): str
   return fallback;
 }
 
+/** When a draft @mentions exactly one person and contains a question mark (with no agent
+ * mentioned and no Ask recipient already picked), offer that person for a one-click "Ask Name"
+ * toggle. Never picks or sends an Ask on its own. */
+export function offerAskPerson(
+  text: string,
+  askable: Account[],
+  currentAsk: string,
+): Account | null {
+  if (currentAsk || !text || !text.includes('?')) return null;
+  if (mentionedAgent(text, askable)) return null;
+  const people = new Map<string, Account>();
+  for (const m of text.matchAll(/(?<![\w@])@([a-z][a-z0-9_-]{1,31})/gi)) {
+    const handle = m[1].toLowerCase();
+    const hit = askable.find((a) => a.handle.toLowerCase() === handle && a.kind === 'person' && !a.disabled_at);
+    if (hit) people.set(hit.id, hit);
+  }
+  return people.size === 1 ? [...people.values()][0] : null;
+}
+
 /** The agent the card is waiting on to answer, for the "working" dots at the foot of the
  * thread: the agent working on it now, else the agent with an open Ask (sent, not yet
  * picked up). `picked` says whether it has started; `since` is when an unpicked Ask was sent. */

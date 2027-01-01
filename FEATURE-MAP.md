@@ -179,7 +179,8 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 - Recover unsent comment drafts on this device for up to 30 days; see the Draft marker.
 - Create, reorder and tick checklist entries, independently of subtasks.
 - Relate cards, mark duplicates and add blocking dependencies; completion can unblock other work.
-- Write, edit and delete task comments; mention accounts to bring them into the conversation.
+- Write, edit and delete task comments; mention accounts to bring them into the conversation. Typing `@name` of one person with `?` offers a one-click **Ask \<Name\>** toggle without sending a question on its own.
+- Reply to a person-to-person question (via its **Reply** button, or a plain comment when it is the only open question to you on the card) to mark it **Answered** by default with a one-click **Keep it open** toggle; askers see **Answered** with one-click **Reopen**, while **Resolve** closes without an answer. REST and MCP keep comments non-closing unless `answers_comment_id` is passed.
 - Copy fenced code or text blocks in one click from task descriptions, comments, chat and document discussions.
 - Reply to the author or add and remove a reaction on a task comment.
 - Attach or drop files; inspect earlier edits, agent activity and outcomes.
@@ -199,9 +200,9 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 
 - Needs you groups waits, blockers, questions, reviews, stalled work and missing project next steps.
 - The desktop pill (bottom right) opens the list; the phone pill goes to My Work; answer one-question asks from the row, or press **Reply →**, **Answer →**, **Open →** or **Unblock →** to open the card (**Reply →** and **Answer →** focus the answer box for that question).
-- My Work: tiles, Needs you, your work by due bucket (Later and No due date folded), depends-on, handed off, newest notifications, done this week.
+- My Work: tiles, Needs you, your work by due bucket (Later and No due date folded), Waiting on others (`GET /today/waiting`, grouped by person, oldest first, folded when empty, no badge), depends-on, handed off, newest notifications, done this week.
 - Decide: your work more than 14 days overdue, above Needs you on your sweep weekday.
-- Inbox: mentions, assignments and changes on followed tasks; opening the task reads them.
+- Inbox: mentions, questions, chat, assignments and changes on followed tasks with scrubbed first-word excerpts; opening the task reads them, and the sidebar count agrees with the **Unread** tab.
 - Filter recent notifications, mark individual items or all read, and clear entries without removing work.
 - Swipe a My Work or List row right to complete, left to snooze to tomorrow.
 - Park a task with a note and return date, or name a person or agent in Waiting on.

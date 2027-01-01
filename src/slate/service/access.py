@@ -36,6 +36,7 @@ What an *agent* may do at all, whatever its token, is the workspace deny-list in
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -2339,6 +2340,41 @@ def _escalation_source(session: Session, after: Any) -> Event | None:
     return session.scalar(
         select(Event).where(Event.id == source_id, Event.type != "inbox.escalated")
     )
+
+
+_HANDLE_TOKEN_RE = re.compile(r"(?<![\w@])@([a-z][a-z0-9_-]{1,31})(?![\w-])", re.IGNORECASE)
+
+
+def scrub_excerpt(
+    session: Session,
+    text: str | None,
+    *,
+    author_id: str | None = None,
+    shared: bool = False,
+    max_len: int = 140,
+) -> str | None:
+    """First words of a comment, question, or chat message as this session's caller may read it.
+
+    A guest never receives an excerpt written by a hidden workspace agent (unless that answer was
+    explicitly shared with guests), and hidden workspace-agent `@handles` are removed.
+    """
+    if not text or not text.strip():
+        return None
+    hidden_ids, hidden_handles = hidden_agents(session)
+    if hidden_ids and author_id in hidden_ids and not shared:
+        return None
+    cleaned = text
+    if hidden_handles:
+        low_handles = {h.lower() for h in hidden_handles}
+        cleaned = _HANDLE_TOKEN_RE.sub(
+            lambda m: "" if m.group(1).lower() in low_handles else m.group(0), cleaned
+        )
+    flat = " ".join(cleaned.split())
+    if not flat:
+        return None
+    if len(flat) <= max_len:
+        return flat
+    return flat[: max_len - 1].rstrip() + "…"
 
 
 def _scrub_mention(type_: str, after: Any, handles: frozenset[str]) -> Any:

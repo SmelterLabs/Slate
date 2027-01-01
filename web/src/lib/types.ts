@@ -474,6 +474,24 @@ export interface AgentEntry {
   throttled: number;
 }
 
+export interface WaitingEntry {
+  kind: 'question' | 'waiting';
+  item_id: string;
+  item_title: string;
+  list_id: string;
+  list_name: string;
+  comment_id: string | null;
+  text: string | null;
+  since: string;
+}
+
+export interface WaitingPerson {
+  person_id: string;
+  person_handle: string;
+  person_name: string;
+  entries: WaitingEntry[];
+}
+
 export interface Comment {
   id: string;
   item_id: string;
@@ -490,6 +508,7 @@ export interface Comment {
   assignee_id?: string | null;
   resolved_at?: string | null;
   resolved_by_id?: string | null;
+  resolved_reason?: 'answered' | 'resolved' | null;
   /** When the Ask's agent read it while it was already working on the card (else null). */
   seen_at?: string | null;
   seen_by_id?: string | null;

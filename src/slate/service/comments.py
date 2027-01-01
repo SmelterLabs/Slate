@@ -294,17 +294,27 @@ def _events_about(
     return [tuple(found) for type_, *found in rows if type_ in types]
 
 
-def answered_of(session: Session, comments: Sequence[Comment]) -> dict[str, bool]:
-    """`{comment id: was it answered}` for the resolved agent asks among `comments`: False
-    when the ask was closed without an answer (resolved by hand: `reason` is not `answered`)."""
-    ids = [c.id for c in comments if c.ask_json is not None and c.resolved_at is not None]
+def resolved_reasons_of(session: Session, comments: Sequence[Comment]) -> dict[str, str]:
+    """`{comment id: "answered" | "resolved"}` for resolved asks among `comments`."""
+    ids = [c.id for c in comments if c.assignee_id is not None and c.resolved_at is not None]
     if not ids:
         return {}
     rows = _events_about(session, ids, ("comment.resolved",), Event.after_json)
     return {
-        subject: isinstance(after, dict) and after.get("reason") == "answered"
+        subject: (
+            "answered"
+            if isinstance(after, dict) and after.get("reason") == "answered"
+            else "resolved"
+        )
         for subject, after in rows
     }
+
+
+def answered_of(session: Session, comments: Sequence[Comment]) -> dict[str, bool]:
+    """`{comment id: was it answered}` for the resolved agent asks among `comments`: False
+    when the ask was closed without an answer (resolved by hand: `reason` is not `answered`)."""
+    reasons = resolved_reasons_of(session, [c for c in comments if c.ask_json is not None])
+    return {cid: reason == "answered" for cid, reason in reasons.items()}
 
 
 def authorizing(
@@ -381,17 +391,22 @@ def comment_views(session: Session, comments: Sequence[Comment]) -> list[dict[st
     authors = authors_of(session, [c.author_id for c in comments])
     seen = seen_of(session, [c.id for c in comments if c.assignee_id])
     steps = run_steps_of(session, [c.id for c in comments])
-    answered = answered_of(session, comments)
+    reasons = resolved_reasons_of(session, comments)
     mentions = mentions_of(session, [c.body_md for c in comments])
     views = [
         {
             **snapshot(c),
             "created_at": c.created_at,
             "edited_at": c.edited_at,
+            "resolved_reason": reasons.get(c.id) if c.resolved_at is not None else None,
             "seen_at": seen.get(c.id, (None, None))[0],
             "seen_by_id": seen.get(c.id, (None, None))[1],
             "run_steps": steps.get(c.id),
-            "ask": ask_view(c.ask_json, answered.get(c.id)) if c.ask_json is not None else None,
+            "ask": (
+                ask_view(c.ask_json, reasons.get(c.id) == "answered" if c.id in reasons else None)
+                if c.ask_json is not None
+                else None
+            ),
             "reactions": reactions.get(c.id, []),
             "mentions": named,
             "author_handle": authors.get(c.author_id, (None, None))[0],
@@ -572,6 +587,7 @@ def add_comment(
     body_md: str,
     assignee: str | None = None,
     keep_open: bool = False,
+    answers_comment_id: str | None = None,
     closing_line: bool = False,
     ask: dict[str, Any] | None = None,
     _id: str | None = None,
@@ -579,13 +595,33 @@ def add_comment(
     _answering: bool = False,
 ) -> Comment:
     """Post a comment. With `assignee` (a handle or id) it is an Ask for that account.
-    Regardless of `keep_open`, leave every Ask open; callers explicitly resolve completed Asks.
+    Regardless of `keep_open`, leave every Ask open unless `answers_comment_id` explicitly
+    names an open person-to-person question addressed to the caller on this card.
     With `closing_line`, a last line `SLATE: …` also reports back on the task (module doc).
     `ask` (`{questions}`, checked by service/reports.py, with `assignee`) makes it an
     agent's ask."""
     item = get_item(session, item_id)
     body, pasted = split_pasted(_body(body_md))
     check_share(session, Comment, Comment.item_id == item.id, actor.account_id, len(body))
+    answered_question: Comment | None = None
+    if answers_comment_id is not None:
+        q = get_comment(session, answers_comment_id)
+        if q.item_id != item.id:
+            raise Invalid("answered question does not belong to this task")
+        if q.assignee_id is None or q.ask_json is not None:
+            raise Invalid("answers_comment_id applies only to a person-to-person question")
+        q_author = session.get(Account, q.author_id)
+        q_assignee = session.get(Account, q.assignee_id)
+        if (
+            q_author is None
+            or q_assignee is None
+            or q_author.kind != AccountKind.person
+            or q_assignee.kind != AccountKind.person
+        ):
+            raise Invalid("answers_comment_id applies only to a person-to-person question")
+        if q.assignee_id != actor.account_id:
+            raise Forbidden("only the person asked can mark this question answered by replying")
+        answered_question = q
     comment_id = _id or new_id()
     replying = reply_target(session, item, actor.account_id)
     if replying is not None and guests.guest_barred(session, actor.account_id, replying):
@@ -643,6 +679,8 @@ def add_comment(
 
         auto_watch(cx, item.id, [actor.account_id], "commented")
         attach_pasted(cx, item, pasted, comment_id=comment.id)
+        if answered_question is not None and answered_question.resolved_at is None:
+            _resolve(cx, answered_question, actor.account_id, "answered")
         if replying is not None:
             _assign(cx, comment, replying, reply=True)
             _answered(

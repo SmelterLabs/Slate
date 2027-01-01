@@ -277,6 +277,7 @@ READS = {
         "mentions_in",
         "not_about_deleted_comment",
         "reactions_of",
+        "resolved_reasons_of",
         "comment_views",
         "run_steps_of",
         "seen_of",
@@ -405,6 +406,7 @@ READS = {
     "slate.service.today": {
         "today",
         "sweep",
+        "waiting_on_others",
         "lead_days_for",
         "sweep_weekday_for",
         "is_parked",
@@ -596,6 +598,7 @@ INFRASTRUCTURE = {
         "hidden_agents",
         "reading_as",
         "scrub",
+        "scrub_excerpt",
         "shown_to_guest",
         "attach",
         "refresh",

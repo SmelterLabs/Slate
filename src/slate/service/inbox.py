@@ -61,12 +61,15 @@ from slate.ids import event_id_floor
 from slate.models import (
     Account,
     AccountKind,
+    Comment,
+    DocComment,
     Event,
     InboxMark,
     InboxState,
     Item,
     ItemAssignee,
     List,
+    Message,
     Role,
     Section,
     Status,
@@ -74,7 +77,7 @@ from slate.models import (
     WorkLease,
     utcnow,
 )
-from slate.service import attention
+from slate.service import access, attention
 from slate.service.core import Actor, apply_change, event_payload
 from slate.service.errors import Invalid
 from slate.service.lists import CLOSED_KINDS, LIVE_WORK_LIST
@@ -716,7 +719,7 @@ def _candidates(
 
 
 def _finish(session: Session, account: Account, out: list[dict[str, Any]]) -> None:
-    """Give each entry its loudness and what it is about, its cards and authors read at once."""
+    """Give each entry its loudness, excerpt, and what it is about, read in batches."""
     if not out:
         return
     ids = {e["event"]["item_id"] for e in out if e["event"]["item_id"]}
@@ -725,6 +728,78 @@ def _finish(session: Session, account: Account, out: list[dict[str, Any]]) -> No
     _authors = session.scalars(
         select(Account).where(Account.id.in_({e["_ev"].actor_id for e in out}))
     ).all()
+
+    # Batch-load visible comments, doc comments, and chat messages on the scoped session so
+    # guests never see excerpts from hidden workspace-agent rows.
+    comment_ids: set[str] = set()
+    doc_comment_ids: set[str] = set()
+    message_ids: set[str] = set()
+    wait_item_ids: set[str] = set()
+    for e in out:
+        display = e["_display"]
+        after = display.after_json if isinstance(display.after_json, dict) else {}
+        if display.type in (
+            "item.commented",
+            "item.mentioned",
+            "comment.assigned",
+            "comment.edited",
+        ):
+            cid = display.subject_id or after.get("comment_id")
+            if isinstance(cid, str):
+                comment_ids.add(cid)
+        elif display.type in CHAT_TYPES and display.subject_id:
+            message_ids.add(display.subject_id)
+        elif display.type == "doc.mentioned":
+            dcid = after.get("comment_id")
+            if isinstance(dcid, str):
+                doc_comment_ids.add(dcid)
+        elif e["reason"] == "waiting" and display.item_id:
+            wait_item_ids.add(display.item_id)
+
+    comments_by_id = (
+        {
+            c.id: c
+            for c in session.scalars(select(Comment).where(Comment.id.in_(one_of(comment_ids))))
+        }
+        if comment_ids
+        else {}
+    )
+    messages_by_id = (
+        {
+            m.id: m
+            for m in session.scalars(
+                select(Message).where(
+                    Message.id.in_(one_of(message_ids)), Message.deleted_at.is_(None)
+                )
+            )
+        }
+        if message_ids
+        else {}
+    )
+    doc_comments_by_id = (
+        {
+            dc.id: dc
+            for dc in session.scalars(
+                select(DocComment).where(DocComment.id.in_(one_of(doc_comment_ids)))
+            )
+        }
+        if doc_comment_ids
+        else {}
+    )
+    wait_ask_by_item: dict[str, Comment] = {}
+    if wait_item_ids:
+        for c in session.scalars(
+            select(Comment)
+            .where(
+                Comment.item_id.in_(one_of(wait_item_ids)),
+                Comment.assignee_id == account.id,
+            )
+            .order_by(Comment.created_at.desc(), Comment.id.desc())
+        ):
+            wait_ask_by_item.setdefault(c.item_id, c)
+
+    from slate.service.comments import ask_headline  # noqa: PLC0415
+
     for e in out:
         display = e.pop("_display")
         e["loudness"] = attention.event_level(session, e.pop("_ev"), e["reason"], account)
@@ -733,6 +808,52 @@ def _finish(session: Session, account: Account, out: list[dict[str, Any]]) -> No
         e["list_id"] = item.list_id if item else None
         e["channel"] = None
         e["doc_id"] = None
+        e["excerpt"] = None
+        after_raw = display.after_json if isinstance(display.after_json, dict) else {}
+        if display.type in (
+            "item.commented",
+            "item.mentioned",
+            "comment.assigned",
+            "comment.edited",
+        ):
+            cid = display.subject_id or after_raw.get("comment_id")
+            c = comments_by_id.get(cid) if isinstance(cid, str) else None
+            if c is not None:
+                raw_text = (
+                    c.body_md
+                    if (c.body_md or "").strip()
+                    else (ask_headline(c.ask_json) if c.ask_json is not None else "")
+                )
+                e["excerpt"] = access.scrub_excerpt(
+                    session,
+                    raw_text,
+                    author_id=c.author_id,
+                    shared=c.shared_by_id is not None,
+                )
+        elif display.type in CHAT_TYPES and display.subject_id:
+            msg = messages_by_id.get(display.subject_id)
+            if msg is not None:
+                e["excerpt"] = access.scrub_excerpt(session, msg.body_md, author_id=msg.author_id)
+        elif display.type == "doc.mentioned":
+            dcid = after_raw.get("comment_id")
+            dc = doc_comments_by_id.get(dcid) if isinstance(dcid, str) else None
+            if dc is not None:
+                e["excerpt"] = access.scrub_excerpt(session, dc.body_md, author_id=dc.author_id)
+            else:
+                after_view = e["event"]["after"] if isinstance(e["event"]["after"], dict) else {}
+                e["excerpt"] = access.scrub_excerpt(
+                    session, after_view.get("excerpt"), author_id=display.actor_id
+                )
+        elif e["reason"] == "waiting" and display.item_id:
+            c = wait_ask_by_item.get(display.item_id)
+            if c is not None:
+                raw_text = ask_headline(c.ask_json) if c.ask_json is not None else (c.body_md or "")
+                e["excerpt"] = access.scrub_excerpt(
+                    session,
+                    raw_text,
+                    author_id=c.author_id,
+                    shared=c.shared_by_id is not None,
+                )
         if e["event"]["type"] == "item.unparked":
             after = e["event"]["after"] or {}
             note = after.get("note") or ""

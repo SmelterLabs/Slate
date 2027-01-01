@@ -100,9 +100,18 @@ class TaskWindow {
 
   // --- comments -----------------------------------------------------------------------------
 
-  /** Post a comment; with `assignee` (a handle) it is an Ask for that account. */
-  async comment(itemId: string, body: string, assignee: string | null = null): Promise<boolean> {
-    const payload = assignee ? { body_md: body, assignee } : { body_md: body };
+  /** Post a comment; with `assignee` (a handle) it is an Ask for that account. With
+   * `answersCommentId`, marks that open person-to-person question addressed to you as answered
+   * in the same change. */
+  async comment(
+    itemId: string,
+    body: string,
+    assignee: string | null = null,
+    answersCommentId: string | null = null,
+  ): Promise<boolean> {
+    const payload: Record<string, unknown> = { body_md: body };
+    if (assignee) payload.assignee = assignee;
+    if (answersCommentId) payload.answers_comment_id = answersCommentId;
     const wasOpen = board.openId === itemId && board.detail?.id === itemId && !isClosed(board.detail);
     try {
       await post<Comment>(`/items/${itemId}/comments`, payload);
@@ -154,6 +163,11 @@ class TaskWindow {
   /** Close an Ask (its assignee, its author or an admin). */
   async resolveComment(id: string): Promise<boolean> {
     return (await this.#write(() => post<Comment>(`/comments/${id}/resolve`))) !== null;
+  }
+
+  /** Reopen an answered or resolved question (its author or an admin). */
+  async reopenComment(id: string, assigneeId: string): Promise<boolean> {
+    return (await this.#write(() => patch<Comment>(`/comments/${id}`, { assignee: assigneeId }))) !== null;
   }
 
   /** Delete a comment for good: your own, or anyone's as an owner or admin. */
