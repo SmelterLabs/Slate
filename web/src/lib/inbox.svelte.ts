@@ -18,6 +18,7 @@ export type Reason =
   | 'waiting'
   | 'failed'
   | 'stalled'
+  | 'closed'
   | 'due'
   | 'unblocked'
   | 'nudge'
@@ -68,6 +69,7 @@ export const REASON_LABEL: Record<Reason, string> = {
   waiting: 'Waiting on you', // the page says "Waiting on <your first name>" (lib/words.ts)
   failed: 'Could not run',
   stalled: 'Stalled',
+  closed: 'Closed by an agent',
   due: 'Due',
   unblocked: 'Ready to start',
   nudge: 'Start your agent',
@@ -102,6 +104,7 @@ export function linkEscalations(entries: InboxEntry[]): InboxEntry[] {
 }
 
 export function describeEntry(entry: InboxEntry, ctx: HistoryContext): string {
+  if (entry.reason === 'closed') return `${ctx.name(entry.event.actor_id)} closed your task`;
   if (entry.event.type !== 'inbox.escalated') return describe(entry.event, ctx);
   const wording = entry.originalEvent ? describe(entry.originalEvent, ctx) : REASON_LABEL[entry.reason];
   return `Still waiting: ${wording}`;

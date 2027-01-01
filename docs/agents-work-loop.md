@@ -504,7 +504,8 @@ item's assignees and `waiting_on`.
   (`board.projectAgents`, guest-role agents first), the agent last asked on the card, the agent
   whose flag is on it, the agent that filed the card (only one with `wake` `push`), the viewer's
   last Ask on this device (`localStorage slate.lastAsk`), then
-  the oldest push agent; with no agent it starts on a plain comment. Until the viewer picks
+  the oldest push agent; with no agent it starts on a plain comment, and so does a card a person
+  filed that no agent is assigned to, was asked on, wrote on or has a flag on. Until the viewer picks
   someone, the Composer addresses the Ask from the draft (`conversation.askFor`): the first agent
   `@mentioned` (`mentionedAgent`, never `slate`), else no Ask when it `@mentions` only people,
   else the picker's default. The server addresses the Ask to exactly the `assignee` it receives.

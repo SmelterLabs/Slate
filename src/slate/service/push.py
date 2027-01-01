@@ -73,6 +73,7 @@ DEFAULT_REASONS = (
     "access",
     "failed",
     "stalled",
+    "closed",
     "watching",
 )
 
@@ -468,6 +469,8 @@ def notification_for(session: Session, ev: Event, reason: str) -> dict[str, Any]
         body = (after.get("note") or "").strip().splitlines()[0] if after.get("note") else title
     elif reason == "stalled":
         head, body = f"{who} stopped without finishing: {title}", "Run now carries it on"
+    elif reason == "closed":
+        head, body = f"{who} closed your task", title
     elif reason == "unblocked":
         head, body = "Ready to start", f"{title}: nothing it waits on is open any more"
     elif reason == "nudge":

@@ -142,8 +142,19 @@ describe('defaultAsk', () => {
     // Someone asked on this card still comes first.
     expect(defaultAsk(filed('agent3'), [{ assignee_id: 'agent', created_at: at(1) }], accounts, null)).toBe('agent');
     // A person, or an agent nothing wakes, would never answer.
-    expect(defaultAsk(filed('alex'), [], accounts, 'agent')).toBe('agent');
+    expect(defaultAsk(filed('someone-gone'), [], accounts, 'agent')).toBe('agent');
     expect(defaultAsk(filed('agent2'), [], accounts, 'agent')).toBe('agent');
+  });
+
+  it('is a plain comment on a card a person filed, until an agent has a part in it', () => {
+    const card = { assignees: [accounts[0]], created_by: 'alex' };
+    const note = { assignee_id: null, author_id: 'alex', created_at: at(1) };
+    expect(defaultAsk(card, [], accounts, 'agent')).toBe('');
+    expect(defaultAsk(card, [note], accounts, 'agent', ['agent3'])).toBe('');
+    expect(defaultAsk({ ...card, assignees: [accounts[1]] }, [], accounts, 'agent')).toBe('agent3');
+    expect(defaultAsk(card, [{ ...note, assignee_id: 'agent3' }], accounts, 'agent')).toBe('agent3');
+    expect(defaultAsk(card, [{ ...note, author_id: 'agent3' }], accounts, 'agent')).toBe('agent');
+    expect(defaultAsk({ ...card, agent: { state: 'review', by: 'agent3' } as AgentFlag }, [], accounts, 'agent')).toBe('agent3');
   });
 
   it('then the agent you asked last, then the oldest agent with a runner', () => {
