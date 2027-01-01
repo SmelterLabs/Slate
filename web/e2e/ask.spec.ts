@@ -98,7 +98,7 @@ test('a note on a card no agent is part of stays a note', async ({ page }) => {
   const item = await api<{ id: string }>('POST', '/items', { list_id: list.id, title: 'Collect the keys', assignees: ['alex'] });
 
   await signIn(page);
-  await page.evaluate(() => localStorage.setItem('slate.lastAsk', 'agent'));
+  await page.addInitScript(() => localStorage.setItem('slate.lastAsk', 'agent'));
   await page.goto(`/#/list/${list.id}?task=${item.id}`);
   const tw = page.locator('.tw');
   await expect(tw.getByLabel('Ask', { exact: true })).toHaveValue('');
