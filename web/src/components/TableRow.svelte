@@ -25,7 +25,13 @@
   import TagPill from './TagPill.svelte';
   import type { Column } from './TableView.svelte';
 
-  let { item, columns }: { item: Item; columns: Column[] } = $props();
+  let {
+    item,
+    columns,
+    columnWidths,
+  }: { item: Item; columns: Column[]; columnWidths?: Record<string, number> } = $props();
+
+  const titleWidth = $derived(columnWidths?.title);
 
   const list = $derived(board.lists[item.list_id]);
   const closed = $derived(isClosed(item));
@@ -163,7 +169,11 @@
     board.focusId = item.id;
   }}
 >
-  <td class="t-title">
+  <td
+    class="t-title"
+    class:col-resized={titleWidth !== undefined}
+    style:--col-w={titleWidth !== undefined ? `${titleWidth}px` : undefined}
+  >
     <div class="t-title-in">
       <input
         class="select"
@@ -225,7 +235,14 @@
     </div>
   </td>
   {#each columns as c (c.key)}
-    <td class="t-cell t-{c.kind}" data-col={c.key}>
+    {@const colW = columnWidths?.[c.key]}
+    <td
+      class="t-cell t-{c.kind}"
+      class:col-resized={colW !== undefined}
+      style:--col-w={colW !== undefined ? `${colW}px` : undefined}
+      data-col={c.key}
+    >
+      <div class="t-cell-in">
       {#if c.kind === 'list'}
         <span class="muted">{list?.name ?? ''}</span>
       {:else if c.kind === 'status'}
@@ -455,6 +472,7 @@
           {/if}
         {/if}
       {/if}
+      </div>
     </td>
   {/each}
 </tr>

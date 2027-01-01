@@ -1071,6 +1071,25 @@ a.nav-heading.active {
   z-index: 2;
   background: var(--bg);
 }
+.row.head > .cell {
+  position: relative;
+  overflow: visible;
+}
+.row.head > .cell.col-drop-before::before {
+  left: -5px;
+}
+.row.head > .cell.col-drop-after::after {
+  right: -5px;
+}
+.row.head > .cell.col-last .col-resize-handle {
+  right: 0;
+  width: 7px;
+}
+.c-status .status-pill {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .cell {
   min-width: 0;
   overflow: hidden;
@@ -2171,9 +2190,16 @@ a.nav-heading.active {
   background: var(--bg);
 }
 .grid-table {
+  --col-w: auto;
   border-collapse: collapse;
   width: 100%;
   font-size: 0.88rem;
+}
+.grid-table.has-col-widths {
+  width: max-content;
+}
+.grid-table .t-cell-in {
+  display: contents;
 }
 .grid-table th,
 .grid-table td {
@@ -2323,6 +2349,65 @@ a.nav-heading.active {
   font-weight: 500;
   font-size: 0.8rem;
 }
+.grid-table thead th.col-last .col-resize-handle {
+  right: 0;
+  width: 7px;
+}
+.grid-table th.col-resized,
+.grid-table td.col-resized {
+  width: var(--col-w);
+  min-width: var(--col-w);
+  max-width: var(--col-w);
+  box-sizing: border-box;
+}
+.grid-table td.col-resized {
+  overflow: hidden;
+}
+.grid-table thead th.col-resized .col-head-in {
+  width: calc(var(--col-w) - 17px);
+  max-width: calc(var(--col-w) - 17px);
+}
+.grid-table thead th.t-title.col-resized .col-head-in {
+  width: calc(var(--col-w) - 19px);
+  max-width: calc(var(--col-w) - 19px);
+}
+.grid-table td.col-resized > .t-cell-in {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: calc(var(--col-w) - 17px);
+  max-width: calc(var(--col-w) - 17px);
+  min-width: 0;
+  overflow: hidden;
+}
+.grid-table td.col-resized > .t-cell-in .muted,
+.grid-table td.col-resized > .t-cell-in .status-pill,
+.grid-table td.col-resized > .t-cell-in .due,
+.grid-table td.col-resized > .t-cell-in .t-desc-btn,
+.grid-table td.col-resized > .t-cell-in .t-comment-btn,
+.grid-table td.col-resized > .t-cell-in .t-desc-text,
+.grid-table td.col-resized > .t-cell-in .t-cf-val {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.grid-table td.col-resized > .t-cell-in .t-desc-btn,
+.grid-table td.col-resized > .t-cell-in .t-comment-btn,
+.grid-table td.col-resized > .t-cell-in .t-desc-text,
+.grid-table td.col-resized > .t-cell-in .t-cf-val {
+  width: 100%;
+}
+.grid-table td.col-resized > .t-cell-in .t-desc-edit,
+.grid-table td.col-resized > .t-cell-in .t-cf-input,
+.grid-table td.col-resized > .t-cell-in select,
+.grid-table td.col-resized > .t-cell-in .datepick-value,
+.grid-table td.col-resized > .t-cell-in .assignee-picker,
+.grid-table td.col-resized > .t-cell-in .tag-editor {
+  min-width: 0;
+  max-width: 100%;
+}
 .grid-table .t-title {
   position: sticky;
   left: 0;
@@ -2331,6 +2416,107 @@ a.nav-heading.active {
   min-width: 260px;
   max-width: 420px;
   white-space: normal;
+}
+.grid-table .t-title.col-resized {
+  width: var(--col-w);
+  min-width: var(--col-w);
+  max-width: var(--col-w);
+  overflow: hidden;
+}
+.grid-table .t-title.col-resized > .t-title-in {
+  min-width: 0;
+  width: calc(var(--col-w) - 19px);
+  max-width: calc(var(--col-w) - 19px);
+  overflow: hidden;
+}
+.grid-table .t-title.col-resized .t-title-top {
+  overflow: hidden;
+}
+.grid-table .t-title.col-resized .t-title-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.grid-table .t-title.col-resized .t-title-edit {
+  min-width: 0;
+  width: 100%;
+}
+.col-head-in {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+}
+.col-head-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  justify-content: flex-start;
+}
+.col-draggable {
+  cursor: grab;
+  user-select: none;
+}
+.col-dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+.col-drop-before::before,
+.col-drop-after::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  background: var(--accent);
+  border-radius: 1px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent);
+  pointer-events: none;
+  z-index: 6;
+}
+.col-drop-before::before {
+  left: -1px;
+}
+.col-drop-after::after {
+  right: -1px;
+}
+.col-resize-handle {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  width: 9px;
+  cursor: col-resize;
+  z-index: 5;
+  touch-action: none;
+  user-select: none;
+}
+.col-resize-handle::after {
+  content: '';
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  border-radius: 1px;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+.grid-table thead th:hover > .col-resize-handle::after,
+.row.head > .cell:hover > .col-resize-handle::after {
+  background: color-mix(in srgb, var(--muted) 45%, transparent);
+}
+.col-resize-handle:hover::after,
+.col-resize-handle.active::after {
+  background: var(--accent);
+}
+.col-is-resizing,
+.col-is-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 .grid-table thead .t-title {
   z-index: 4;
@@ -2782,14 +2968,17 @@ html {
   }
 
   /* Table: keep the pinned title column compact so scrolling columns remain visible beside it. */
-  .grid-table .t-title {
+  .grid-table .t-title,
+  .grid-table .t-title.col-resized {
     min-width: min(190px, 52vw);
     max-width: 52vw;
     width: 52vw;
     box-shadow: 4px 0 8px -2px rgb(0 0 0 / 0.12);
   }
-  .grid-table .t-title-in {
+  .grid-table .t-title-in,
+  .grid-table .t-title.col-resized > .t-title-in {
     min-width: 0;
+    width: 100%;
     max-width: 100%;
   }
   .grid-table .t-title-text {

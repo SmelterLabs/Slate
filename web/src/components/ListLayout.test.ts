@@ -129,4 +129,130 @@ describe('ListLayout toggleable columns', () => {
       unmount(app);
     }
   });
+
+  it('reorders columns via header drag-and-drop while preserving hidden status and avoiding row drags', () => {
+    const setConfigSpy = vi.spyOn(board, 'setConfig').mockImplementation(() => {});
+    const groups: Group[] = [{ key: 'st_open', title: 'To do', items: [item({ id: 'I1', list_id: 'L1' })], drop: null }];
+    const config = {
+      ...defaultConfig({ kind: 'list', id: 'L1' }),
+      layout: 'list' as const,
+      group_by: 'status' as const,
+      columns: ['status', 'due', 'priority'],
+    };
+
+    const app = mount(ListLayout, {
+      target,
+      props: { groups, config, wide: false, scope: { kind: 'list', id: 'L1' } },
+    });
+    try {
+      const prioHead = target.querySelector<HTMLElement>('.row.head [data-col="priority"]')!;
+      const dueHead = target.querySelector<HTMLElement>('.row.head [data-col="due"]')!;
+      vi.spyOn(dueHead, 'getBoundingClientRect').mockReturnValue({
+        left: 200,
+        right: 345,
+        top: 0,
+        bottom: 28,
+        width: 145,
+        height: 28,
+        x: 200,
+        y: 0,
+        toJSON: () => ({}),
+      });
+
+      const store: Record<string, string> = {};
+      const dt = {
+        types: [] as string[],
+        effectAllowed: '',
+        dropEffect: '',
+        setData(type: string, val: string) {
+          store[type] = val;
+          if (!this.types.includes(type)) this.types.push(type);
+        },
+        getData(type: string) {
+          return store[type] ?? '';
+        },
+      };
+
+      const startEv = new Event('dragstart', { bubbles: true, cancelable: true }) as DragEvent;
+      Object.defineProperty(startEv, 'dataTransfer', { value: dt });
+      prioHead.dispatchEvent(startEv);
+      flushSync();
+
+      const overEv = new MouseEvent('dragover', { bubbles: true, cancelable: true, clientX: 210 }) as DragEvent;
+      Object.defineProperty(overEv, 'dataTransfer', { value: dt });
+      dueHead.dispatchEvent(overEv);
+      flushSync();
+      expect(dueHead.classList.contains('col-drop-before')).toBe(true);
+
+      const dropEv = new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: 210 }) as DragEvent;
+      Object.defineProperty(dropEv, 'dataTransfer', { value: dt });
+      dueHead.dispatchEvent(dropEv);
+      flushSync();
+
+      // Hidden `status` stays preserved while `priority` moves before `due`.
+      expect(setConfigSpy).toHaveBeenCalledWith({ columns: ['status', 'priority', 'due'] });
+    } finally {
+      unmount(app);
+    }
+  });
+
+  it('applies custom and live-resized column widths to --list-cols and --list-min-w and resets on double-click', () => {
+    const setConfigSpy = vi.spyOn(board, 'setConfig').mockImplementation(() => {});
+    const groups: Group[] = [{ key: 'all', title: 'All', items: [item({ id: 'I1', list_id: 'L1' })], drop: null }];
+    const config = {
+      ...defaultConfig({ kind: 'list', id: 'L1' }),
+      layout: 'list' as const,
+      group_by: 'none' as const,
+      columns: ['status', 'due'],
+      column_widths: { title: 300, due: 200 },
+    };
+
+    const app = mount(ListLayout, {
+      target,
+      props: { groups, config, wide: false, scope: { kind: 'list', id: 'L1' } },
+    });
+    try {
+      const table = target.querySelector<HTMLElement>('.table')!;
+      expect(table.style.getPropertyValue('--list-cols')).toBe('300px 110px 200px');
+      expect(table.style.getPropertyValue('--list-min-w')).toBe(`${300 + 110 + 200 + 2 * 8 + 24}px`);
+
+      const statusHead = target.querySelector<HTMLElement>('.row.head [data-col="status"]')!;
+      const statusHandle = target.querySelector<HTMLElement>('[data-col-resize="status"]')!;
+      vi.spyOn(statusHead, 'getBoundingClientRect').mockReturnValue({
+        left: 308,
+        right: 418,
+        top: 0,
+        bottom: 28,
+        width: 110,
+        height: 28,
+        x: 308,
+        y: 0,
+        toJSON: () => ({}),
+      });
+
+      statusHandle.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 2, clientX: 418 }),
+      );
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 2, clientX: 468 }));
+      flushSync();
+
+      // Live width updates --list-cols and --list-min-w immediately without calling setConfig.
+      expect(setConfigSpy).not.toHaveBeenCalled();
+      expect(table.style.getPropertyValue('--list-cols')).toBe('300px 160px 200px');
+      expect(table.style.getPropertyValue('--list-min-w')).toBe(`${300 + 160 + 200 + 2 * 8 + 24}px`);
+
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 2, clientX: 468 }));
+      flushSync();
+      expect(setConfigSpy).toHaveBeenCalledTimes(1);
+      expect(setConfigSpy).toHaveBeenCalledWith({ column_widths: { due: 200, status: 160, title: 300 } });
+
+      // Double-click title resize handle removes only title from column_widths.
+      const titleHandle = target.querySelector<HTMLElement>('[data-col-resize="title"]')!;
+      titleHandle.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+      flushSync();
+      expect(setConfigSpy).toHaveBeenLastCalledWith({ column_widths: { due: 200 } });
+    } finally {
+      unmount(app);
+    }
+  });
 });

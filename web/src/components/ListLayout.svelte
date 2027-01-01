@@ -3,6 +3,7 @@
   // (click again to flip); rows can be dragged onto a group header, and with the manual sort
   // between two rows to put them in order (lib/slots.ts).
   import { flushSync } from 'svelte';
+  import { ColumnController, defaultListTrack } from '../lib/columns.svelte';
   import { MORE, RowGroups } from '../lib/rowgroups.svelte';
   import { beforeAt, slotFor } from '../lib/slots';
   import { board } from '../lib/store.svelte';
@@ -12,12 +13,14 @@
     markSourceGroup,
     refusal,
     resolveColumns,
+    resolveColumnWidth,
     type Group,
     type Scope,
     type SortField,
     type ViewColumn,
     type ViewConfig,
   } from '../lib/views';
+  import ColumnResizeHandle from './ColumnResizeHandle.svelte';
   import ItemRow from './ItemRow.svelte';
   import Icon from './Icon.svelte';
 
@@ -29,19 +32,32 @@
   }: { groups: Group[]; config: ViewConfig; wide: boolean; scope?: Scope } = $props();
 
   const groupRows = new RowGroups();
+  const colCtrl = new ColumnController();
   export const reveal = groupRows.reveal;
   let dragOver = $state<string | null>(null);
+
+  $effect(() => () => colCtrl.destroy());
 
   const effectiveScope: Scope = $derived(
     scope ?? (wide ? { kind: 'everything' } : board.selection.kind === 'list' ? board.selection : { kind: 'everything' }),
   );
   // Grouped by status, the Status column would repeat every group's name: hide it.
   const noStatus = $derived(config.group_by === 'status');
+  const allScopeColumns: ViewColumn[] = $derived(resolveColumns(config, effectiveScope, board.lists));
   const columns: ViewColumn[] = $derived(
-    resolveColumns(config, effectiveScope, board.lists).filter((c) => !(noStatus && c.kind === 'status')),
+    allScopeColumns.filter((c) => !(noStatus && c.kind === 'status')),
   );
+  const liveWidths = $derived(colCtrl.effectiveWidths(config.column_widths));
   const wantsDescription = $derived(columns.some((c) => c.kind === 'description'));
   const wantsLatestComment = $derived(columns.some((c) => c.kind === 'latest_comment'));
+
+  function currentColumnOrder(): string[] {
+    return config.columns ?? allScopeColumns.map((c) => c.key);
+  }
+
+  function commitColumnWidths(next: Record<string, number> | undefined) {
+    board.setConfig({ column_widths: next });
+  }
 
   $effect(() => {
     if (!wantsDescription && !wantsLatestComment) return;
@@ -55,46 +71,32 @@
   });
 
   function trackFor(col: ViewColumn): { track: string; min: number } {
-    switch (col.kind) {
-      case 'list':
-        return { track: '120px', min: 120 };
-      case 'status':
-        return { track: '110px', min: 110 };
-      case 'assignees':
-        return { track: '78px', min: 78 };
-      case 'due':
-        return { track: '145px', min: 145 };
-      case 'start':
-        return { track: '120px', min: 120 };
-      case 'priority':
-        return { track: '76px', min: 76 };
-      case 'tags':
-        return { track: 'minmax(80px, 1fr)', min: 80 };
-      case 'description':
-        return { track: 'minmax(160px, 1.5fr)', min: 160 };
-      case 'latest_comment':
-        return { track: 'minmax(160px, 1.5fr)', min: 160 };
-      case 'custom':
-        if (col.field?.field_type === 'checkbox') return { track: '76px', min: 76 };
-        if (col.field?.field_type === 'number') return { track: '92px', min: 92 };
-        if (col.field?.field_type === 'dropdown') return { track: '116px', min: 116 };
-        return { track: 'minmax(110px, 150px)', min: 110 };
-    }
+    const resolved = resolveColumnWidth(col, liveWidths);
+    if (resolved.custom) return { track: `${resolved.width}px`, min: resolved.width };
+    return defaultListTrack(col);
   }
 
+  const titleSpec = $derived.by(() => {
+    const resolved = resolveColumnWidth('title', liveWidths);
+    return resolved.custom
+      ? { track: `${resolved.width}px`, min: resolved.width }
+      : { track: 'minmax(220px, 3fr)', min: 220 };
+  });
   const colSpecs = $derived(columns.map(trackFor));
-  const listCols = $derived(['minmax(220px, 3fr)', ...colSpecs.map((s) => s.track)].join(' '));
+  const listCols = $derived([titleSpec.track, ...colSpecs.map((s) => s.track)].join(' '));
   const listMinW = $derived(
-    `${220 + colSpecs.reduce((sum, s) => sum + s.min, 0) + columns.length * 8 + 24}px`,
+    `${titleSpec.min + colSpecs.reduce((sum, s) => sum + s.min, 0) + columns.length * 8 + 24}px`,
   );
 
   function sortBy(field: SortField) {
+    if (colCtrl.suppressClick) return;
     const first = config.sort[0];
     const dir = first?.field === field && first.dir === 'asc' ? 'desc' : 'asc';
     board.setConfig({ sort: [{ field, dir }, ...config.sort.filter((k) => k.field !== field)] });
   }
 
   function onDrop(e: DragEvent, g: Group) {
+    if (colCtrl.isColumnDrag(e)) return;
     e.preventDefault();
     dragOver = null;
     const id = e.dataTransfer?.getData('text/plain');
@@ -113,6 +115,7 @@
   const ownRow = (id: string) => !pageListId || board.items[id]?.list_id === pageListId;
 
   function overRows(e: DragEvent, g: Group) {
+    if (colCtrl.isColumnDrag(e)) return;
     if ((e.target as Element).closest('.group-head')) return; // the header means the group
     if (!manualOrder || !dragId || !ownRow(dragId) || (!g.drop && !g.items.some((i) => i.id === dragId))) return;
     e.preventDefault();
@@ -130,6 +133,7 @@
   }
 
   async function dropInRows(e: DragEvent, g: Group) {
+    if (colCtrl.isColumnDrag(e)) return;
     const at = slot?.group === g.key ? slot : null;
     slot = null;
     if (!at || (e.target as Element).closest('.group-head')) return;
@@ -145,12 +149,15 @@
 
 <div
   class="table"
+  class:col-is-resizing={!!colCtrl.resizing}
   role="table"
   aria-label="Items"
   style:--list-cols={listCols}
   style:--list-min-w={listMinW}
   ondragstart={(e) => {
-    dragId = (e.target as HTMLElement).closest<HTMLElement>('[data-item]')?.dataset.item ?? null;
+    const itemId = (e.target as HTMLElement).closest<HTMLElement>('[data-item]')?.dataset.item ?? null;
+    if (!itemId) return;
+    dragId = itemId;
     markSourceGroup(e);
   }}
   ondragend={() => {
@@ -159,19 +166,55 @@
   }}
 >
   <div class="row head" role="row">
-    <span class="cell c-title" role="columnheader">
-      <button class="plain" onclick={() => sortBy('title')}
-        >Title{#if config.sort[0]?.field === 'title'}{config.sort[0].dir === 'asc' ? ' ↑' : ' ↓'}{/if}</button
-      >
+    <span class="cell c-title" data-col-head="title" role="columnheader">
+      <span class="col-head-in">
+        <button class="plain col-head-label" onclick={() => sortBy('title')}
+          >Title{#if config.sort[0]?.field === 'title'}{config.sort[0].dir === 'asc' ? ' ↑' : ' ↓'}{/if}</button
+        >
+      </span>
+      <ColumnResizeHandle
+        ctrl={colCtrl}
+        col="title"
+        label="Title"
+        widths={config.column_widths}
+        oncommit={commitColumnWidths}
+      />
     </span>
-    {#each columns as c (c.key)}
-      <span class="cell c-{c.kind}" data-col={c.key} role="columnheader">
-        {#if c.sort}
-          {@const field = c.sort}
-          <button class="plain" onclick={() => sortBy(field)}
-            >{c.label}{#if config.sort[0]?.field === field}{config.sort[0].dir === 'asc' ? ' ↑' : ' ↓'}{/if}</button
-          >
-        {:else}{c.label}{/if}
+    {#each columns as c, colIndex (c.key)}
+      <span
+        class="cell c-{c.kind} col-draggable"
+        class:col-dragging={colCtrl.draggingKey === c.key}
+        class:col-drop-before={colCtrl.dropTarget?.key === c.key && colCtrl.dropTarget.position === 'before'}
+        class:col-drop-after={colCtrl.dropTarget?.key === c.key && colCtrl.dropTarget.position === 'after'}
+        class:col-last={colIndex === columns.length - 1}
+        data-col={c.key}
+        data-col-head={c.key}
+        role="columnheader"
+        tabindex="-1"
+        draggable={!colCtrl.resizing}
+        ondragstart={(e) => colCtrl.onDragStart(e, c.key)}
+        ondragover={(e) => colCtrl.onDragOver(e, c.key)}
+        ondragleave={(e) => colCtrl.onDragLeave(e, c.key)}
+        ondrop={(e) => colCtrl.onDrop(e, c.key, currentColumnOrder(), (next) => board.setConfig({ columns: next }))}
+        ondragend={() => colCtrl.onDragEnd()}
+      >
+        <span class="col-head-in">
+          {#if c.sort}
+            {@const field = c.sort}
+            <button class="plain col-head-label" onclick={() => sortBy(field)}
+              >{c.label}{#if config.sort[0]?.field === field}{config.sort[0].dir === 'asc' ? ' ↑' : ' ↓'}{/if}</button
+            >
+          {:else}
+            <span class="col-head-label">{c.label}</span>
+          {/if}
+        </span>
+        <ColumnResizeHandle
+          ctrl={colCtrl}
+          col={c}
+          label={c.label}
+          widths={config.column_widths}
+          oncommit={commitColumnWidths}
+        />
       </span>
     {/each}
   </div>
@@ -196,6 +239,7 @@
           aria-expanded={!groupRows.isFolded(g.key)}
           onclick={() => groupRows.toggle(g.key)}
           ondragover={(e) => {
+            if (colCtrl.isColumnDrag(e)) return;
             // A group that can't take it still accepts, so the drop can say why.
             e.preventDefault();
             dragOver = g.key;
