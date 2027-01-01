@@ -11,31 +11,39 @@
     sectionName,
     isPrivate,
     members = [],
+    isAdmin = true,
     refreshKey = 0,
   }: {
     sectionId: string;
     sectionName: string;
     isPrivate: boolean;
     members?: Member[];
+    isAdmin?: boolean;
     refreshKey?: number;
   } = $props();
 
   type Invite = {
     id: string;
     account_id: string;
+    level?: 'edit' | 'partner' | null;
     created_at?: string | null;
     expires_at: string;
     accepted_at: string | null;
     revoked_at: string | null;
     display_name?: string | null;
     handle?: string | null;
-    /** When the browser session it issued ends (null before acceptance). */
+    invited_by_id?: string | null;
+    invited_by_name?: string | null;
+    /** When the browser session it issued ends (null before acceptance or for partners). */
     session_expires_at?: string | null;
+    session_expired?: boolean;
+    session_renews?: boolean;
     session_revoked_at?: string | null;
     session_user_agent?: string | null;
   };
 
   let invitations = $state<Invite[]>([]);
+  let inviteLevel = $state<'edit' | 'partner'>('edit');
   let handle = $state('');
   let handleTouched = $state(false);
   let name = $state('');
@@ -54,9 +62,12 @@
   $effect(() => {
     if (!handleTouched) handle = slugify(name);
   });
+  $effect(() => {
+    if (!isAdmin && inviteLevel !== 'edit') inviteLevel = 'edit';
+  });
   let sendEmail = $state(false);
   let link = $state('');
-  /** Who the shown link is for: the new guest, or an existing row's guest (another device). */
+  /** Who the shown link is for: the new guest/partner, or an existing row's guest (another device). */
   let linkFor = $state('');
   let linkInput = $state<HTMLInputElement | null>(null);
   let busy = $state(false);
@@ -93,6 +104,7 @@
       handle = '';
       handleTouched = false;
       email = '';
+      inviteLevel = 'edit';
     }
   });
   const off = board.onEvent((ev) => {
@@ -100,7 +112,9 @@
       ev.type.startsWith('invitation.') ||
       ev.type === 'session.extended' ||
       ev.type === 'token.revoked' ||
-      ev.type === 'share.revoked'
+      ev.type === 'share.revoked' ||
+      ev.type === 'share.changed' ||
+      (ev.type === 'section.participants_changed' && ev.subject_id === sectionId)
     ) {
       void load();
     }
@@ -123,12 +137,13 @@
     link = '';
     copyHint = '';
     try {
+      const chosenLevel = isAdmin ? inviteLevel : 'edit';
       const payload: Record<string, unknown> = {
         section_id: sectionId,
         handle,
         display_name: name,
         role: 'guest',
-        level: 'edit',
+        level: chosenLevel,
       };
       if (email.trim()) {
         payload.email = email.trim();
@@ -238,26 +253,56 @@
     if (invitation.revoked_at) return 'Cancelled';
     if (invitation.accepted_at) {
       if (invitation.session_revoked_at) return 'Signed out';
+      if (invitation.session_expired) return 'Access ended';
+      if (invitation.session_renews) return 'Active · no end date';
       if (invitation.session_expires_at && new Date(invitation.session_expires_at) < new Date()) return 'Access ended';
       return invitation.session_expires_at ? `Access ends ${shortDate(invitation.session_expires_at)}` : 'Accepted';
     }
     return new Date(invitation.expires_at) < new Date() ? 'Expired' : 'Pending';
   }
 
+  const whoLabel = $derived(isAdmin && inviteLevel === 'partner' ? 'Partner' : 'Guest');
   const live = (invitation: Invite) => !!invitation.accepted_at && !invitation.revoked_at && !invitation.session_revoked_at;
+  const needsExtend = (invitation: Invite) => live(invitation) && (!invitation.session_renews || !!invitation.session_expired);
   const pending = (invitation: Invite) =>
     !invitation.accepted_at && !invitation.revoked_at && new Date(invitation.expires_at) >= new Date();
 </script>
 <section class="invite-panel" aria-label="Guest invitations">
-  <h3>Invite a project guest</h3>
-  <p class="muted small" data-invite-summary>Guests can view and edit <strong>{sectionName}</strong> only; browser access lasts 30 days (warning 3 days before).</p>
+  <h3>{isAdmin ? 'Invite to this project' : 'Invite a project guest'}</h3>
+  {#if isAdmin}
+    <div class="invite-level-row" role="radiogroup" aria-label="Invitation access">
+      <button
+        type="button"
+        role="radio"
+        aria-checked={inviteLevel === 'edit'}
+        class="chip-btn"
+        class:active={inviteLevel === 'edit'}
+        onclick={() => (inviteLevel = 'edit')}>Guest (30 days)</button
+      >
+      <button
+        type="button"
+        role="radio"
+        aria-checked={inviteLevel === 'partner'}
+        class="chip-btn"
+        class:active={inviteLevel === 'partner'}
+        onclick={() => (inviteLevel = 'partner')}>Partner (no end date)</button
+      >
+    </div>
+  {/if}
+  <p class="muted small" data-invite-summary>
+    {#if isAdmin && inviteLevel === 'partner'}
+      Partners can view and edit <strong>{sectionName}</strong> and invite or remove guests here — nothing else in the workspace. Access renews while used (no end date).
+    {:else}
+      Guests can view and edit <strong>{sectionName}</strong> only; browser access lasts 30 days (warning 3 days before).
+    {/if}
+  </p>
   {#if !isPrivate}<p class="small">Turn on Private above before inviting.</p>{/if}
   <form onsubmit={(e) => { e.preventDefault(); void issue(); }}>
-    <label>Guest name<input aria-label="Guest name" bind:value={name} required maxlength="100" placeholder="Sam Example" /></label>
+    <label>{whoLabel} name<input aria-label="{whoLabel} name" bind:value={name} required maxlength="100" placeholder="Sam Example" /></label>
     <label>
-      Guest handle
+      {whoLabel} handle
       <input
-        aria-label="Guest handle"
+        aria-label="{whoLabel} handle"
         aria-describedby="guest-handle-hint"
         value={handle}
         oninput={(e) => {
@@ -273,7 +318,7 @@
       />
       <span id="guest-handle-hint" class="muted small">Sign-in name (auto-filled, editable): lowercase letters, numbers, - or _.</span>
     </label>
-    <label>Guest email (optional)<input type="email" aria-label="Guest email" bind:value={email} maxlength="254" placeholder="guest@example.com" /></label>
+    <label>{whoLabel} email (optional)<input type="email" aria-label="{whoLabel} email" bind:value={email} maxlength="254" placeholder="sam@example.com" /></label>
     {#if board.me?.email && email.trim()}
       <label class="inline-check"><input type="checkbox" bind:checked={sendEmail} /> Email invitation link</label>
     {/if}
@@ -291,10 +336,13 @@
   {/if}
   {#each invitations as invitation (invitation.id)}
     <div class="invite-row" data-testid="invite-row">
-      <span class="small">{guestName(invitation)} · {deviceOrDate(invitation)} · {status(invitation)}</span>
+      <span class="small">
+        {guestName(invitation)}{#if invitation.level === 'partner'}{' '}<span class="invite-badge">Partner</span>{/if}
+        · {deviceOrDate(invitation)} · {status(invitation)}{#if isAdmin && invitation.invited_by_name}{' '}· invited by {invitation.invited_by_name}{/if}
+      </span>
       <span class="invite-actions">
-        {#if live(invitation)}<button type="button" class="chip-btn" disabled={busy} onclick={() => extend(invitation.id)}>Extend 30 days</button>{/if}
-        {#if !invitation.revoked_at}<button type="button" class="chip-btn" disabled={busy} onclick={() => reissue(invitation)}>Copy a link for another device</button>{/if}
+        {#if needsExtend(invitation)}<button type="button" class="chip-btn" disabled={busy} onclick={() => extend(invitation.id)}>Extend 30 days</button>{/if}
+        {#if !invitation.revoked_at && (isAdmin || (!invitation.accepted_at && invitation.invited_by_id === board.me?.account.id))}<button type="button" class="chip-btn" disabled={busy} onclick={() => reissue(invitation)}>{isAdmin ? 'Copy a link for another device' : 'Copy a new link'}</button>{/if}
         {#if pending(invitation)}
           {#if confirmingRevokeId === invitation.id}
             <span class="invite-confirm">
@@ -326,6 +374,22 @@
 </section>
 <style>
   .invite-panel { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 4px; }
+  .invite-level-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px; }
+  .invite-level-row .chip-btn.active {
+    background: var(--accent-fill);
+    color: var(--on-accent-fill);
+    border-color: var(--accent-fill);
+  }
+  .invite-badge {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: var(--accent-ink);
+    vertical-align: middle;
+  }
   form { display: grid; gap: 8px; }
   label { display: grid; gap: 4px; }
   input { width: 100%; box-sizing: border-box; }

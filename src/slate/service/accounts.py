@@ -330,16 +330,14 @@ def _lookup(session: Session, plaintext: str) -> Principal | None:
     if not match:
         return None
     token = session.get(Token, match.group(1))
-    if (
-        token is None
-        or token.revoked_at is not None
-        or (token.expires_at and token.expires_at <= utcnow())
-    ):
+    if token is None or token.revoked_at is not None:
         return None
     if not hmac.compare_digest(token.token_hash, hash_token(plaintext)):
         return None
     account = session.get(Account, token.account_id)
     if account is None or account.disabled_at is not None:
+        return None
+    if access.is_token_expired(session, token, account):
         return None
     if account.owner_account_id is not None:
         owner = session.get(Account, account.owner_account_id)
@@ -708,10 +706,13 @@ def create_browser_session(
 
 def has_joined(session: Session, account: Account) -> bool:
     """Whether the person has, or ever had, a way in of their own."""
-    return bool(
-        account.password_hash
-        or session.scalar(select(Token.id).where(Token.account_id == account.id).limit(1))
-    )
+    from slate.service import access
+
+    with access.unrestricted(session), session.no_autoflush:
+        return bool(
+            account.password_hash
+            or session.scalar(select(Token.id).where(Token.account_id == account.id).limit(1))
+        )
 
 
 def unrevoked_sessions(session: Session, account_id: str) -> list[Token]:
@@ -733,11 +734,14 @@ def unrevoked_sessions(session: Session, account_id: str) -> list[Token]:
 
 def list_sessions(session: Session, account_id: str) -> list[Token]:
     """Active (non-revoked, non-expired) browser sessions for an account, newest first."""
+    from slate.service import access
+
+    account = get_account(session, account_id)
     now = utcnow()
     return [
         t
         for t in unrevoked_sessions(session, account_id)
-        if t.expires_at is None or t.expires_at > now
+        if not access.is_token_expired(session, t, account, now)
     ]
 
 

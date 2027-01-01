@@ -98,11 +98,13 @@ class Role(enum.StrEnum):
 
 
 class ShareLevel(enum.StrEnum):
-    """How much a share grants on a section or list: view < comment < edit."""
+    """How much a share grants on a section or list: view < comment < edit < partner.
+    `partner` is valid only on a private section for a person account."""
 
     view = "view"
     comment = "comment"
     edit = "edit"
+    partner = "partner"
 
 
 class Audience(enum.StrEnum):
@@ -288,6 +290,9 @@ class Invitation(Base):
     token_id: Mapped[str | None] = mapped_column(ForeignKey("tokens.id"))
     role: Mapped[Role] = mapped_column(
         _enum(Role, "invitation_role"), default=Role.guest, server_default=Role.guest.value
+    )
+    level: Mapped[ShareLevel | None] = mapped_column(
+        _enum(ShareLevel, "invitation_level"), default=None
     )
     email: Mapped[str | None] = mapped_column(String(254))
     # For self-issued second-device links: caps the minted session to the source session's end

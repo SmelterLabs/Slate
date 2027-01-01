@@ -25,32 +25,51 @@ and capped to the same scopes, `limit_json` and `session_expires_at` (never exte
 access, and revoked immediately on source sign-out or guest removal). See
 `web/e2e/invitation-recovery.spec.ts` and `web/e2e/invite-and-second-device.spec.ts`.
 
-**Sessions follow the shares, end visibly, and can be extended or re-issued.**
+**Sessions follow the shares, end visibly for guests, renew while used for Partners, and can be
+extended or re-issued.**
 `collaboration.accept` mints the browser token with `limit={"level": "edit"}` and no `section_ids`
-pin, so the guest's reach is exactly the account's shares and a section shared later appears without
-a new link (the live stream reloads on `share.*`). `GET /me` carries `session_expires_at`
-for cookie sessions and re-sets the cookie's `max-age` on every load (the token's `expires_at` is
-the authority; the cookie is only the browser's ceiling); the sidebar footer shows "Access ends
-<date>" to guests. `service/sessions.py:notify_expiring` is a scheduler hook (Health key
-`sessions`): three days before a session ends it records `session.expiring` for the guest and the
-inviter (inbox reason `access`, pushed by default, both board and server reason tables), idempotent
-through `tokens.expiry_notified_at`, re-armed by an extension. Admin
-routes `POST /invitations/{id}/extend` (`session.extended`, +30 days from now, refused once
-cancelled or signed out, and an admin's or the owner's only by someone who outranks them; a session that only ran out is extended too, and a browser that still
-holds its cookie is back in) and `POST /invitations/{id}/reissue` (a fresh single-use secret for the same guest and section,
-`after.reissued_from`; the old link stays valid) back the **Extend 30 days** and **Copy a link
-for another device** buttons in `InvitationPanel.svelte`, whose rows show the guest's name,
-device or date, and session status (pending rows offer **Cancel invitation**; live sessions offer
-**Sign out this device**, while **Remove** in `ShareDialog.svelte` calls
-`DELETE /sections/{id}/access/{account_id}` to end the share, section links and—when no other
-shares remain—every browser session across all devices). `lib/collaboration.ts:inviteSecretFrom`
+pin, whoever issued the link (owner, admin or Partner), so the guest's reach is exactly the
+account's shares (including `partner` shares on private sections) and a section shared later
+appears without a new link (the live stream reloads on `share.*`). `GET /me` carries
+`session_expires_at` for expiring guest cookie sessions and re-sets
+the cookie's `max-age` on every browser load for all browser sessions (including Partners); the
+sidebar footer shows "Access ends <date>" to non-partner guests. For an account holding a
+`ShareLevel.partner` share on a private section (`access.has_partner_share`), browser sessions
+have no fixed end date: active use slides the 30-day inactivity deadline forward from
+`last_used_at` (`access.session_deadline`), `GET /me` and `GET /invitations` return
+`session_expires_at: null`, and `service/sessions.py:notify_expiring` skips them (promoting a
+guest refreshes active sessions and revokes any already-expired ones so they cannot revive;
+demoting back to guest restores a 30-day end date; removing the partner revokes all browser
+sessions across every device immediately). For expiring guests,
+`service/sessions.py:notify_expiring` (Health key `sessions`) records `session.expiring` three
+days before the end for the guest and for the inviter (falling back to the workspace owner if the
+inviter was a Partner who has since been removed), inbox reason `access`, pushed by default,
+idempotent through `tokens.expiry_notified_at` and re-armed by an extension. Routes
+`POST /invitations/{id}/extend` (`session.extended`, +30 days from now, refused once cancelled or
+signed out, and an admin's or the owner's only by someone who outranks them; a session that only
+ran out is extended too, and a browser that still holds its cookie is back in) and
+`POST /invitations/{id}/reissue` (a fresh single-use secret for the same guest and section,
+`after.reissued_from`; the old link stays valid) are available to owners/admins, and to project
+Partners for non-partner guests in their section (`reissue` only before the guest has joined and
+only when the guest has no access outside that section), backing the **Extend 30 days** and
+**Copy a link for another device** / **Copy a new link** buttons in `InvitationPanel.svelte`. Rows
+show the person's name, Partner badge when applicable, inviter attribution (`invited_by_name` for
+owners/admins, preserving the share's original creator or first accepted invitation so later
+reissues never re-attribute a guest), device or date,
+and session status (`Active · no end date` for live Partners; pending rows offer **Cancel
+invitation**; live sessions offer **Sign out this device**, while **Remove** in
+`ShareDialog.svelte` calls `DELETE /sections/{id}/access/{account_id}` to end the share, section
+links, any unused links that person issued there, and—when no other shares remain—every browser
+session across all devices; when removing a Partner, the owner sees an unchecked-by-default option
+`remove_invited_guests` to also remove guests that Partner invited). `lib/collaboration.ts:inviteSecretFrom`
 lets `board.signIn` accept a pasted invitation link (the installed app has no address bar)
 through `POST /invitations/accept` in cookie mode. Gotcha: `GET /invitations` rows and `/me`
 read the token row, so a sign-out shows as `session_revoked_at`; the panel reloads on
-`invitation.*`, `session.extended`, `token.revoked` and `share.revoked`. Tests:
-`tests/test_guest_sessions.py`, `tests/test_access_removal_and_private.py`,
-`web/src/lib/collaboration.test.ts`, the pasted-link path in `web/e2e/collaboration.spec.ts`, and
-`web/e2e/access-removal-and-private.spec.ts`.
+`invitation.*`, `session.extended`, `token.revoked`, `share.changed`, `share.revoked` and
+`section.participants_changed`. Tests:
+`tests/test_guest_sessions.py`, `tests/test_partner.py`, `tests/test_access_removal_and_private.py`,
+`web/src/lib/collaboration.test.ts`, the pasted-link path in `web/e2e/collaboration.spec.ts`,
+`web/e2e/partner.spec.ts`, and `web/e2e/access-removal-and-private.spec.ts`.
 
 - **Project first page, guest menu and hidden assignees.** `GET /sections/{id}/project` also returns `invited_by_name` for a guest viewer (from their section invitation or share, only when created by a person) so a single-project guest lands on their project with a short welcome, a **Needs you here** list (open questions and tasks assigned to them, count matching rendered rows, or one plain sentence when empty), then tasks and pages; guests in several projects land on **My Work**. For everyone, tasks appear first above a compact foldable **Project home** panel remembered per person (`prefs.project_home_folded`). Guest menus omit **Repeating**, **Agents**, **Templates**, **Import CSV**, **External whiteboard settings**, **Save as template** and task-history **Revert** while keeping server permissions unchanged, and opening Chat waits for the channel list to open a readable channel instead of requesting `general`. On cards assigned to a workspace agent, `ItemOut.assigned_hidden` is `true` for guests so the UI shows **With the team** with no name, kind, count or activity; `GET /me` exposes `system_account_id` so Slate reminders and system events read **Slate** instead of **Someone**. Tests: `tests/test_guest_first_page_and_team_flag.py`, `web/e2e/guest-first-page.spec.ts`, `web/e2e/guest-nav.spec.ts`.
 

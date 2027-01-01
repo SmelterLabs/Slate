@@ -13,7 +13,7 @@
   import { chatPanel } from '../lib/chatpanel.svelte';
   import { PAGE_LABELS, type Page } from '../lib/route';
   import type { List, Section } from '../lib/types';
-  import { atLeast, canCreateSections, sectionLevel } from '../lib/permissions';
+  import { atLeast, canCreateSections, isPartnerOn, sectionLevel } from '../lib/permissions';
   import ListSettings from './ListSettings.svelte';
   import Menu, { type MenuEntry } from './Menu.svelte';
   import SectionColour from './SectionColour.svelte';
@@ -195,7 +195,9 @@
   const canAddSection = $derived(canCreateSections(board.me));
   const canEditSection = (id: string) => atLeast(sectionLevel(board.me?.access, id), 'edit');
   const shareEntry = (kind: 'section' | 'list', id: string) =>
-    board.canManage ? [{ label: 'Share…', onselect: () => board.openShare(kind, id) }] : [];
+    board.canManage || (kind === 'section' && isPartnerOn(board.me?.access, id))
+      ? [{ label: 'Share…', onselect: () => board.openShare(kind, id) }]
+      : [];
 
   function sectionMenu(section: Section, index: number) {
     return [

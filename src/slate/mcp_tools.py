@@ -496,6 +496,11 @@ class PrivacySet(ShareScope):
 class SectionMemberRemove(P):
     section_id: str = Field(description="Section id")
     account_id: str = Field(description="Account id to remove from the section")
+    remove_invited_guests: bool = Field(
+        default=False,
+        description="When an owner or admin removes a Partner, also remove guests that Partner "
+        "invited to this section (default false: keep them)",
+    )
 
 
 class ViewRef(P):
@@ -1076,18 +1081,22 @@ SHARE_ACTIONS = {
     "list": bind(permissions_api.list_shares, "shares, by account and/or section/list (admin)"),
     "set": bind(
         permissions_api.put_share,
-        "share a section or list with an account at view, comment or edit; level null revokes "
-        "(admin)",
+        "share a section or list with an account at view, comment, edit, or partner (private "
+        "section person only); level null revokes (admin, or project Partner for non-partner "
+        "guests in their section)",
     ),
     "remove": bind(
         permissions_api.remove_section_access,
         "remove an account from a section: revokes its section share, its section invitations, "
-        "and—for a guest with no other shares—all browser sessions on all devices (admin)",
+        "and—for a guest with no other shares—all browser sessions on all devices (admin, or "
+        "project Partner for non-partner guests in their section); pass remove_invited_guests=true "
+        "when removing a Partner to also remove guests they invited",
         SectionMemberRemove,
     ),
     "who": Action(
-        "everyone who reaches a section or list, at what level and why (admin)",
-        "admin",
+        "everyone who reaches a section or list, at what level and why (admin, or project Partner "
+        "for their private section)",
+        "read",
         ShareScope,
         rest=lambda p: Rest("GET", f"{_scope_path(p.scope_kind, p.scope_id)}/access"),
         local=lambda lc, p: _who[p.scope_kind](lc, p),

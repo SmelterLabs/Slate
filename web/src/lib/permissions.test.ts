@@ -9,12 +9,14 @@ import {
   byDay,
   canCreateSections,
   canDecideApproval,
+  canManageSection,
   canStopRun,
   changeLine,
   changesAgentRules,
   groupByRun,
   hasWriteScope,
   inviteTokenScopes,
+  isPartnerOn,
   isWorkspaceAgent,
   listLevel,
   mayDirect,
@@ -80,10 +82,30 @@ function entry(at: string, extra: Partial<AuditEntry> = {}): AuditEntry {
 }
 
 describe('levels', () => {
-  it('ranks view < comment < edit', () => {
+  it('ranks view < comment < edit < partner', () => {
+    expect(atLeast('partner', 'edit')).toBe(true);
+    expect(atLeast('edit', 'partner')).toBe(false);
     expect(atLeast('edit', 'comment')).toBe(true);
     expect(atLeast('view', 'comment')).toBe(false);
     expect(atLeast(null, 'view')).toBe(false);
+  });
+
+  it('recognizes partner authority per section only', () => {
+    const partnerAccess: MyAccess = {
+      all: false,
+      level: 'edit',
+      manage: false,
+      general: false,
+      sections: { s1: 'partner', s2: 'edit' },
+      lists: { l1: 'edit' },
+    };
+    const partnerMe = me('guest', partnerAccess);
+    expect(isPartnerOn(partnerAccess, 's1')).toBe(true);
+    expect(isPartnerOn(partnerAccess, 's2')).toBe(false);
+    expect(isPartnerOn(partnerAccess, 'other')).toBe(false);
+    expect(canManageSection(partnerMe, 's1')).toBe(true);
+    expect(canManageSection(partnerMe, 's2')).toBe(false);
+    expect(canCreateSections(partnerMe)).toBe(false);
   });
 
   it('reads a list level from /me access; no access info means everything', () => {

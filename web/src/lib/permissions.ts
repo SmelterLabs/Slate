@@ -3,10 +3,11 @@
 
 import { workspaceDate, workspaceFormatter, workspaceInstant } from './timezone';
 import { addDays } from './when';
-import type { Account, AuditActor, AuditEntry, Level, Me, MyAccess, Role, SlateEvent } from './types';
+import type { Account, AuditActor, AuditEntry, Level, Me, MyAccess, Role, SectionLevel, SlateEvent } from './types';
 
 export const ROLES: Role[] = ['owner', 'admin', 'member', 'guest'];
 export const LEVELS: Level[] = ['view', 'comment', 'edit'];
+export const SECTION_LEVELS: SectionLevel[] = ['view', 'comment', 'edit', 'partner'];
 
 export const ROLE_LABEL: Record<Role, string> = {
   owner: 'Owner',
@@ -22,15 +23,16 @@ export const ROLE_HINT: Record<Role, string> = {
   guest: 'Only the sections and lists shared with them.',
 };
 
-export const LEVEL_LABEL: Record<Level, string> = {
+export const LEVEL_LABEL: Record<SectionLevel, string> = {
   view: 'Can view',
   comment: 'Can comment',
   edit: 'Can edit',
+  partner: 'Partner',
 };
 
-const RANK: Record<Level, number> = { view: 1, comment: 2, edit: 3 };
+const RANK: Record<SectionLevel, number> = { view: 1, comment: 2, edit: 3, partner: 4 };
 
-export function atLeast(have: Level | null | undefined, need: Level): boolean {
+export function atLeast(have: SectionLevel | null | undefined, need: SectionLevel): boolean {
   return !!have && RANK[have] >= RANK[need];
 }
 
@@ -41,9 +43,20 @@ export function listLevel(access: MyAccess | undefined, listId: string | null | 
   return access.lists[listId] ?? null;
 }
 
-export function sectionLevel(access: MyAccess | undefined, sectionId: string): Level | null {
+export function sectionLevel(access: MyAccess | undefined, sectionId: string): SectionLevel | null {
   if (!access || access.all) return access?.level ?? 'edit';
   return access.sections[sectionId] ?? null;
+}
+
+/** Whether this caller holds Partner authority on `sectionId`. */
+export function isPartnerOn(access: MyAccess | undefined, sectionId: string | null | undefined): boolean {
+  return !!sectionId && sectionLevel(access, sectionId) === 'partner';
+}
+
+/** Owner/admin with an unlimited admin token, or a Partner on `sectionId`. */
+export function canManageSection(me: Me | null, sectionId: string | null | undefined): boolean {
+  if (!me?.access || me.access.manage) return true;
+  return isPartnerOn(me.access, sectionId);
 }
 
 /** Can this token create sections (members and up, unlimited tokens)? */

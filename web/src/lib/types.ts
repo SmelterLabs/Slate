@@ -98,6 +98,7 @@ export interface Assignee {
 
 export type Role = 'owner' | 'admin' | 'member' | 'guest';
 export type Level = 'view' | 'comment' | 'edit';
+export type SectionLevel = Level | 'partner';
 
 /** How an agent is woken for a task (accounts.wake). */
 export type Wake = 'push' | 'pull' | 'manual';
@@ -133,7 +134,7 @@ export interface EffectiveAccess {
   max_level: Level | null;
   general: boolean;
   limited: boolean;
-  projects: { id: string; name: string; level: Level | null; private: boolean }[];
+  projects: { id: string; name: string; level: SectionLevel | null; private: boolean }[];
   lists: { id: string; section_id: string; name: string; level: Level; private: boolean }[];
   actions_allowed: string[];
   actions_denied: string[];
@@ -155,7 +156,7 @@ export interface MyAccess {
   /** The token is narrowed below its account (an agent's one-list token). */
   limited?: boolean;
   /** Section id -> level; null = seen only through one of its lists. */
-  sections: Record<string, Level | null>;
+  sections: Record<string, SectionLevel | null>;
   lists: Record<string, Level>;
 }
 
@@ -164,16 +165,22 @@ export interface Share {
   account_id: string;
   scope_kind: 'section' | 'list';
   scope_id: string;
-  level: Level;
+  level: SectionLevel;
   created_by: string;
   created_at: string;
 }
 
 export interface AccessRow {
   account_id: string;
-  level: Level;
+  handle?: string | null;
+  display_name?: string | null;
+  kind?: AccountKind | null;
+  role?: Role | null;
+  level: SectionLevel;
   via: 'role' | 'section' | 'share';
   share_id: string | null;
+  invited_by_id?: string | null;
+  invited_by_name?: string | null;
 }
 
 export interface PrivateAffectedAccount {
@@ -198,6 +205,7 @@ export interface SectionRemovalResult {
   revoked_invitations: number;
   revoked_sessions: number;
   remaining_shares: number;
+  removed_invited_guests?: number;
 }
 
 export interface Member {

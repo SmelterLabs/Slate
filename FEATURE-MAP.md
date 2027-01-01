@@ -378,7 +378,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 - Manage account details, disable access, issue personal tokens and revoke individual credentials.
 - Inspect daily activity by source, frequent event types and token use.
 - Admin powers only through an unlimited admin-scope token.
-- Private sections and lists; share at view, comment or edit. Turning on Private previews workspace members and agents with active work there (assigned, asked or watching), ticked to keep by default, and shares with them as Private turns on in one change; stays one click when nobody is affected.
+- Private sections and lists; share at view, comment, edit or (on a private section for a person) Partner. Turning on Private previews workspace members and agents with active work there (assigned, asked or watching), ticked to keep by default, and shares with them as Private turns on in one change; stays one click when nobody is affected. Turning Private off downgrades any Partner shares on that section to edit.
 - Access panel: what an account reaches and why.
 - Tokens limited to some lists or sections at a capped level.
 - Unsharing reaches open boards at once.
@@ -388,12 +388,13 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 
 [Collaboration](docs/collaboration.md) · [Shared project collaboration](docs/shared-project-collaboration.md)
 
-- Invite a guest to a private section with a single-use, seven-day link (handle auto-fills from name, editable); a valid unused link names the inviter, project, access and sign-in name in plain words and encourages an optional password for other devices, while invalid, used or expired links reveal nothing.
-- Thirty-day browser session, "Access ends" date and a three-day notice.
-- Extend 30 days; owners can copy a fresh link for another device, and signed-in guests can create a one-time second-device link in Settings → Account (same account, access and end date, dying on sign-out or removal).
+- Invite a guest or Partner to a private section with a single-use, seven-day link (handle auto-fills from name, editable); a valid unused link names the inviter, project, access (guest or Partner) and sign-in name in plain words and encourages an optional password for other devices, while invalid, used or expired links reveal nothing.
+- Partner level on a private section: access renews automatically while used (no 30-day end date or expiry notice), and the Partner can see who has access and invite, adjust or remove non-partner guests in that project only; cannot change or remove the owner, admins or other Partners, grant Partner, toggle Private, share agents elsewhere, or see workspace settings, other sections or workspace agents.
+- Thirty-day browser session, "Access ends" date and a three-day notice for non-partner guests.
+- Extend 30 days; owners (and Partners for guests in their project) can copy a fresh link for another device, and signed-in guests or Partners can create a one-time second-device link in Settings → Account (same account, access and end date—or renewing for Partners—dying on sign-out or removal).
 - Paste an invitation link into the installed app.
 - Used or unavailable links lead with **Already joined? Sign in** and device-link guidance; opening a new link clears any previous error.
-- **Remove** on a person in Share ends their section share, section invitations and (when no other shares remain) every browser session across all devices in one change; guests in other sections keep those. A removed guest signing in sees plainly that nothing is shared any more.
+- **Remove** on a person in Share ends their section share, section invitations (plus unused links they issued there) and (when no other shares remain) every browser session across all devices in one change; guests in other sections keep those. Owners see who invited whom on every row; when removing a Partner, guests that Partner invited keep access by default, with an opt-in checkbox (`remove_invited_guests=true`) to remove them in the same change. A removed guest signing in sees plainly that nothing is shared any more.
 - Cancel a pending invitation on its own, or sign out one device from an accepted invitation row; every row shows the guest's name and its device or date.
 - Project home puts tasks first above a compact foldable panel (lists, pages & drawers, participants, and whiteboard settings for non-guests) that remembers its folded state per person.
 - Guest first page: a guest in one project opens there (several projects open My Work) with a short welcome naming the project and inviter, Needs you here (questions asked of them and assigned tasks, with a matching count or one plain sentence when empty), then tasks and pages.

@@ -20,10 +20,41 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from slate import dates
-from slate.models import Account, Invitation, Section, Token, utcnow
+from slate.models import Account, Invitation, Role, Section, Share, ShareLevel, Token, utcnow
+from slate.service import access
 from slate.service.core import apply_change, jsonable
 
 NOTICE_BEFORE = timedelta(days=3)
+
+
+def _active_inviter(
+    session: Session, inviter_id: str | None, section_id: str | None
+) -> Account | None:
+    """Return `inviter_id` if they still hold management authority for `section_id` (active owner/
+    admin, or active Partner on that section), else fall back to the workspace owner so a removed
+    partner is never notified about a project they lost access to."""
+    inviter = session.get(Account, inviter_id) if inviter_id else None
+    if inviter is not None and inviter.disabled_at is None:
+        if inviter.role in (Role.owner, Role.admin):
+            return inviter
+        if section_id is not None:
+            still_partner = session.scalar(
+                select(Share.id)
+                .join(Section, Section.id == Share.scope_id)
+                .where(
+                    Share.account_id == inviter.id,
+                    Share.scope_kind == "section",
+                    Share.scope_id == section_id,
+                    Share.level == ShareLevel.partner,
+                    Section.private.is_(True),
+                )
+                .limit(1)
+            )
+            if still_partner is not None:
+                return inviter
+    return session.scalar(
+        select(Account).where(Account.role == Role.owner, Account.disabled_at.is_(None)).limit(1)
+    )
 
 
 def _notice(
@@ -33,7 +64,11 @@ def _notice(
         select(Invitation).where(Invitation.token_id == token.id).order_by(Invitation.id.desc())
     )
     section = session.get(Section, invitation.section_id) if invitation else None
-    inviter = session.get(Account, invitation.created_by) if invitation else None
+    inviter = _active_inviter(
+        session,
+        invitation.created_by if invitation else None,
+        invitation.section_id if invitation else None,
+    )
     after = {
         "token_id": token.id,
         "account_id": account.id,
@@ -51,7 +86,8 @@ def _notice(
 
 
 def notify_expiring(session: Session, now: datetime | None = None) -> int:
-    """Scheduler hook: tell the guest and the inviter once that a session ends in three days."""
+    """Scheduler hook: tell the guest and the inviter once that a session ends in three days.
+    Partners' sessions renew while in use and never send a 3-day expiry warning."""
     from slate.service.due import system_actor
 
     now = now or utcnow()
@@ -71,6 +107,8 @@ def notify_expiring(session: Session, now: datetime | None = None) -> int:
             continue
         account = session.get(Account, token.account_id)
         if account is None or account.disabled_at:
+            continue
+        if access.has_partner_share(session, account.id):
             continue
         after, inviter = _notice(session, token, account)
         with apply_change(session, system_actor(session)) as cx:

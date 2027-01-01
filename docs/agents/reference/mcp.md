@@ -345,9 +345,9 @@ Who can see a section or list. Owner and admin.
 | Action | Scope | Params | REST | What |
 |---|---|---|---|---|
 | `list` | `admin` | `account_id`, `scope_kind`, `scope_id` | `GET /shares` | shares, by account and/or section/list (admin) |
-| `set` | `admin` | `account_id`\*, `scope_kind`\*, `scope_id`\*, `level`\* | `PUT /shares` | share a section or list with an account at view, comment or edit; level null revokes (admin) |
-| `remove` | `admin` | `section_id`\*, `account_id`\* | `DELETE /sections/{section_id}/access/{account_id}` | remove an account from a section: revokes its section share, its section invitations, and—for a guest with no other shares—all browser sessions on all devices (admin) |
-| `who` | `admin` | `scope_kind`\*, `scope_id`\* | `GET /lists/{list_id}/access` | everyone who reaches a section or list, at what level and why (admin) |
+| `set` | `write` | `account_id`\*, `scope_kind`\*, `scope_id`\*, `level`\* | `PUT /shares` | share a section or list with an account at view, comment, edit, or partner (private section person only); level null revokes (admin, or project Partner for non-partner guests in their section) |
+| `remove` | `write` | `section_id`\*, `account_id`\*, `remove_invited_guests` | `DELETE /sections/{section_id}/access/{account_id}` | remove an account from a section: revokes its section share, its section invitations, and—for a guest with no other shares—all browser sessions on all devices (admin, or project Partner for non-partner guests in their section); pass remove_invited_guests=true when removing a Partner to also remove guests they invited |
+| `who` | `read` | `scope_kind`\*, `scope_id`\* | `GET /lists/{list_id}/access` | everyone who reaches a section or list, at what level and why (admin, or project Partner for their private section) |
 | `private_preview` | `admin` | `scope_kind`\*, `scope_id`\* | `GET /lists/{list_id}/private-preview` | preview which workspace members and agents would lose access and have active work there when making a section or list private (admin) |
 | `private` | `write` | `scope_kind`\*, `scope_id`\*, `private`\*, `keep_account_ids` | `PATCH /lists/{list_id}` | make a section or list private (removes default access for workspace members and agents without a direct share; pass keep_account_ids to keep selected accounts in one change) or public (admin) |
 
