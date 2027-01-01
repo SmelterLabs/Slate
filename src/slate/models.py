@@ -290,6 +290,10 @@ class Invitation(Base):
         _enum(Role, "invitation_role"), default=Role.guest, server_default=Role.guest.value
     )
     email: Mapped[str | None] = mapped_column(String(254))
+    # For self-issued second-device links: caps the minted session to the source session's end
+    # date and binds the unused link to that source session's lifetime.
+    session_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    source_token_id: Mapped[str | None] = mapped_column(ForeignKey("tokens.id"))
 
 
 class MagicLink(Base):

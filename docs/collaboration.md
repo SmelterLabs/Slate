@@ -12,10 +12,18 @@ security contract, section project home, scoped directory/event rules, and
 sidebar behavior. Browser guests use expiring HttpOnly sessions; bearer tokens work alongside
 them.
 
-The guest invitation screen explains recovery for invalid/used/expired/revoked links separately
-from transient connection, rate-limit and server errors. `invitationRecovery` uses
-`ApiError.status`, not text matching. Missing invitation secrets are explained without submitting.
-See `web/e2e/invitation-recovery.spec.ts`.
+The guest invitation screen previews a valid unused link through `POST /api/v1/invitations/preview`
+(subject to the same per-client attempt limiter and `Cache-Control: no-store`, returning `410` with
+no names for invalid, used, revoked or expired links) so it can name the inviter, project, access
+and sign-in handle in plain words and explain why setting an optional password helps on other
+devices. When a link cannot be used, it offers **Already joined? Sign in** first and explains how
+to add a device without a password; opening a new link clears prior errors. `invitationRecovery`
+uses `ApiError.status`, not text matching. Missing invitation secrets are explained without
+submitting. Signed-in persons with a browser session can mint a 1-hour single-use second-device
+link via `POST /api/v1/me/device-link` (in **Settings → Account**), bound to their source session
+and capped to the same scopes, `limit_json` and `session_expires_at` (never extending or raising
+access, and revoked immediately on source sign-out or guest removal). See
+`web/e2e/invitation-recovery.spec.ts` and `web/e2e/invite-and-second-device.spec.ts`.
 
 **Sessions follow the shares, end visibly, and can be extended or re-issued.**
 `collaboration.accept` mints the browser token with `limit={"level": "edit"}` and no `section_ids`

@@ -387,11 +387,11 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 
 [Collaboration](docs/collaboration.md) · [Shared project collaboration](docs/shared-project-collaboration.md)
 
-- Invite a guest to a private section with a single-use, seven-day link.
-- Thirty-day cookie session, "Access ends" date and a three-day notice.
-- Extend 30 days; copy a fresh link for another device.
+- Invite a guest to a private section with a single-use, seven-day link (handle auto-fills from name, editable); a valid unused link names the inviter, project, access and sign-in name in plain words and encourages an optional password for other devices, while invalid, used or expired links reveal nothing.
+- Thirty-day browser session, "Access ends" date and a three-day notice.
+- Extend 30 days; owners can copy a fresh link for another device, and signed-in guests can create a one-time second-device link in Settings → Account (same account, access and end date, dying on sign-out or removal).
 - Paste an invitation link into the installed app.
-- Clear recovery messages for a failed invitation.
+- Used or unavailable links lead with **Already joined? Sign in** and device-link guidance; opening a new link clears any previous error.
 - **Remove** on a person in Share ends their section share, section invitations and (when no other shares remain) every browser session across all devices in one change; guests in other sections keep those. A removed guest signing in sees plainly that nothing is shared any more.
 - Cancel a pending invitation on its own, or sign out one device from an accepted invitation row; every row shows the guest's name and its device or date.
 - Project home with lists, drawers, pages, chat, participants and a whiteboard link.

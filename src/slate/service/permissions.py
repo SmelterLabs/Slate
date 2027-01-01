@@ -320,8 +320,15 @@ def remove_from_section(
         session.scalars(
             select(Invitation).where(
                 Invitation.account_id == account.id,
-                Invitation.section_id == section_id,
                 Invitation.revoked_at.is_(None),
+                (
+                    (Invitation.section_id == section_id)
+                    | (
+                        Invitation.section_id.is_(None)
+                        if _role(account) == Role.guest and not remaining_shares
+                        else False
+                    )
+                ),
             )
         )
     )

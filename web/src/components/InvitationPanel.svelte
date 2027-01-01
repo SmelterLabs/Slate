@@ -37,8 +37,23 @@
 
   let invitations = $state<Invite[]>([]);
   let handle = $state('');
+  let handleTouched = $state(false);
   let name = $state('');
   let email = $state('');
+
+  function slugify(v: string): string {
+    const s = v
+      .toLowerCase()
+      .normalize('NFKD')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 32);
+    return /^[a-z]/.test(s) ? s : s ? `g-${s}`.slice(0, 32) : '';
+  }
+
+  $effect(() => {
+    if (!handleTouched) handle = slugify(name);
+  });
   let sendEmail = $state(false);
   let link = $state('');
   /** Who the shown link is for: the new guest, or an existing row's guest (another device). */
@@ -69,6 +84,16 @@
     copyHint = '';
     confirmingRevokeId = null;
     void load();
+  });
+  let lastSection = '';
+  $effect(() => {
+    if (sectionId !== lastSection) {
+      lastSection = sectionId;
+      name = '';
+      handle = '';
+      handleTouched = false;
+      email = '';
+    }
   });
   const off = board.onEvent((ev) => {
     if (
@@ -111,6 +136,10 @@
       }
       const result = await post<{ secret: string }>('/invitations', payload);
       show(result.secret, name);
+      name = '';
+      handle = '';
+      handleTouched = false;
+      email = '';
       await load();
     } catch (e) {
       error = String(e);
@@ -221,25 +250,28 @@
 </script>
 <section class="invite-panel" aria-label="Guest invitations">
   <h3>Invite a project guest</h3>
-  <p><strong>Section: {sectionName}</strong> · Guest · Edit</p>
-  <p class="muted small">The guest can work inside this private section (and anything else you share with them later), not manage members or other sections. Anyone holding the link can accept it; this does not verify an email identity.</p>
-  {#if !isPrivate}<p>Make this section private above before inviting.</p>{/if}
+  <p class="muted small" data-invite-summary>Guests can view and edit <strong>{sectionName}</strong> only; browser access lasts 30 days (warning 3 days before).</p>
+  {#if !isPrivate}<p class="small">Turn on Private above before inviting.</p>{/if}
   <form onsubmit={(e) => { e.preventDefault(); void issue(); }}>
-    <label>Guest name<input aria-label="Guest name" bind:value={name} required maxlength="100" /></label>
+    <label>Guest name<input aria-label="Guest name" bind:value={name} required maxlength="100" placeholder="Sam Example" /></label>
     <label>
       Guest handle
       <input
         aria-label="Guest handle"
         aria-describedby="guest-handle-hint"
-        bind:value={handle}
+        value={handle}
+        oninput={(e) => {
+          handleTouched = e.currentTarget.value.length > 0;
+          handle = e.currentTarget.value;
+        }}
         required
         pattern="[a-z][a-z0-9_-]+"
         title="2 to 32 characters: start with a lowercase letter, then use lowercase letters, numbers, hyphens, or underscores."
         minlength="2"
         maxlength="32"
-        placeholder="guest"
+        placeholder="sam-example"
       />
-      <span id="guest-handle-hint" class="muted small">2–32 characters: lowercase letters, numbers, hyphens, or underscores (start with a letter).</span>
+      <span id="guest-handle-hint" class="muted small">Sign-in name (auto-filled, editable): lowercase letters, numbers, - or _.</span>
     </label>
     <label>Guest email (optional)<input type="email" aria-label="Guest email" bind:value={email} maxlength="254" placeholder="guest@example.com" /></label>
     {#if board.me?.email && email.trim()}
@@ -249,13 +281,14 @@
   </form>
   {#if error}<p role="alert" class="error">{error}</p>{/if}
   {#if link}
-    <p class="small">Link for {linkFor}: single use · expires in 7 days · shown only here. Copy and send it privately yourself.</p>
+    <p class="small">Single-use link for <strong>{linkFor}</strong> (expires in 7 days, shown once). Ask them to open it in Safari or Chrome.</p>
     <input bind:this={linkInput} aria-label="Invitation link" readonly value={link} onclick={(e) => e.currentTarget.select()} />
     <button type="button" class="chip-btn" onclick={copy}>{copied ? 'Copied' : 'Copy invitation link'}</button>
     {#if copyHint}<p class="muted small">{copyHint}</p>{/if}
-    <p class="muted small">Tell them to open it in Safari or Chrome, not inside the messaging app, and that each device (phone, laptop, installed app) needs its own link: use <b>Copy a link for another device</b> below.</p>
   {/if}
-  <p class="muted small">Accepted links sign in that browser for 30 days; <b>Extend 30 days</b> pushes the end out from today, and both of you are told three days before it ends. <b>Sign out this device</b> ends only that browser session. To end all access to this project across every device (including a guest who set a password), use <b>Remove</b> next to their name above.</p>
+  {#if invitations.length}
+    <p class="muted small"><b>Sign out this device</b> ends one browser; use <b>Remove</b> above to end all access.</p>
+  {/if}
   {#each invitations as invitation (invitation.id)}
     <div class="invite-row" data-testid="invite-row">
       <span class="small">{guestName(invitation)} · {deviceOrDate(invitation)} · {status(invitation)}</span>

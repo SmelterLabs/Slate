@@ -73,6 +73,7 @@ from slate.models import (
     Event,
     InboxMark,
     InboxState,
+    Invitation,
     Item,
     ItemAssignee,
     ItemCustomFieldValue,
@@ -1912,6 +1913,16 @@ def check_object(
         if not access.is_admin:
             raise Forbidden("only an owner or admin can share")
         return
+    if isinstance(obj, Invitation):
+        if access.is_admin:
+            return
+        if (
+            obj.account_id == access.account_id
+            and obj.created_by == access.account_id
+            and obj.section_id is None
+        ):
+            return
+        raise Forbidden("only an owner or admin can manage invitations")
     if isinstance(obj, Account):
         if (
             obj.id != access.account_id

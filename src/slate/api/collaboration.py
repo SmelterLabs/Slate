@@ -13,10 +13,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from slate import mailer
-from slate.api.auth import AdminAuth, DbSession, ReadAuth, check_browser_write
-from slate.models import Account, Invitation, Token
+from slate.api.auth import AdminAuth, DbSession, ReadAuth, WriteAuth, check_browser_write
+from slate.models import Account, Invitation, Token, utcnow
 from slate.service import accounts, collaboration, permissions
 from slate.service.core import snapshot
+from slate.service.errors import Gone
 
 router = APIRouter(tags=["collaboration"])
 COOKIE = "slate_session"
@@ -37,6 +38,10 @@ class InviteIn(BaseModel):
     send_email: bool = Field(
         default=False, description="When true and SMTP is configured, email the invite link"
     )
+
+
+class PreviewIn(BaseModel):
+    secret: str = Field(max_length=100)
 
 
 class AcceptIn(BaseModel):
@@ -83,7 +88,8 @@ class Attempts:
                 own.append(now)
 
 
-attempts = Attempts()  # per client address
+attempts = Attempts()  # per client address (accept)
+preview_attempts = Attempts()  # per client address (failed preview probes)
 
 
 def client_key(request: Request) -> str:
@@ -101,7 +107,9 @@ def client_key(request: Request) -> str:
     return str(ipaddress.ip_network((int(address), 64), strict=False))
 
 
-def set_session_cookie(response: Response, request: Request, plaintext: str) -> None:
+def set_session_cookie(
+    response: Response, request: Request, plaintext: str, *, max_age: int = 30 * 86400
+) -> None:
     """The browser-session cookie: HttpOnly, SameSite=Strict, Secure on HTTPS, scoped to the
     API. Its `max_age` is only the browser's ceiling; the token's `expires_at` is what signs a
     guest out. `GET /me` re-sets it on every board load, so an extended session
@@ -109,7 +117,7 @@ def set_session_cookie(response: Response, request: Request, plaintext: str) -> 
     response.set_cookie(
         COOKIE,
         plaintext,
-        max_age=30 * 86400,
+        max_age=max(60, min(30 * 86400, max_age)),
         httponly=True,
         secure=request.url.scheme == "https",
         samesite="strict",
@@ -210,21 +218,61 @@ def revoke(invitation_id: str, auth: AdminAuth, session: DbSession) -> Response:
     return Response(status_code=204)
 
 
+@router.post("/invitations/preview")
+def preview(body: PreviewIn, request: Request, response: Response, session: DbSession) -> dict:
+    """Reveal who invited the holder and to which project, ONLY for a valid unused link.
+    Invalid, used or expired links return 410 and reveal nothing; attempt limits apply."""
+    check_browser_write(request)
+    key = client_key(request)
+    preview_attempts.take(key, spend=False)
+    try:
+        data = collaboration.preview(session, body.secret)
+    except Gone:
+        preview_attempts.take(key, spend=True)
+        raise
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return data
+
+
+@router.post("/me/device-link", status_code=201)
+def device_link(
+    request: Request, response: Response, auth: WriteAuth, session: DbSession
+) -> dict:
+    """Create a short-lived single-use link so the signed-in person can add another device
+    without asking an owner; same account, same access and end date, never more."""
+    check_browser_write(request)
+    row, secret = collaboration.issue_device_link(session, auth.actor, by=auth.principal)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return {
+        "id": row.id,
+        "secret": secret,
+        "expires_at": row.expires_at,
+        "session_expires_at": row.session_expires_at,
+    }
+
+
 @router.post("/invitations/accept")
 def accept(body: AcceptIn, request: Request, response: Response, session: DbSession) -> dict:
     """Consume a single-use invite link; sign in this browser with an HttpOnly cookie."""
     check_browser_write(request)
     attempts.take(client_key(request))
-    row, plaintext = collaboration.accept(
+    row, plaintext, token, landing_section = collaboration.accept(
         session,
         body.secret,
         password=body.password,
         user_agent=request.headers.get("user-agent"),
     )
-    set_session_cookie(response, request, plaintext)
+    max_age = (
+        int((token.expires_at - utcnow()).total_seconds())
+        if token.expires_at is not None
+        else 30 * 86400
+    )
+    set_session_cookie(response, request, plaintext, max_age=max_age)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
-    return {"section_id": row.section_id, "account_id": row.account_id, "role": row.role.value}
+    return {"section_id": landing_section, "account_id": row.account_id, "role": row.role.value}
 
 
 @router.post("/session/logout", status_code=204)

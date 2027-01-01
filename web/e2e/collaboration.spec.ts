@@ -122,8 +122,8 @@ test('admin invitation UI, guest project, cookie reload, docs, discussion, logou
   await reloaded;
   await expect(guest.getByRole('heading', { name: 'Sign in to Slate' })).toBeVisible();
   await guest.goto(link);
-  await guest.getByRole('button', { name: 'Accept invitation & sign in' }).click();
   await expect(guest.getByRole('alert')).toContainText('already used');
+  await expect(guest.getByRole('button', { name: 'Already joined? Sign in' })).toBeVisible();
   // The admin extends the (signed-out) session: refused, since it was revoked by the sign-out;
   // "Copy a link for another device" mints a fresh link for the same guest without retyping.
   if (!(await dialog.isVisible())) await page.getByRole('button', { name: 'Share & invite', exact: true }).click();

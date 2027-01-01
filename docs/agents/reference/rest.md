@@ -2,7 +2,7 @@
 
 # REST reference
 
-308 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+310 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
@@ -10,7 +10,7 @@
 - [auth](#auth) (8)
 - [oauth](#oauth) (5)
 - [agent connections](#agent-connections) (5)
-- [collaboration](#collaboration) (8)
+- [collaboration](#collaboration) (10)
 - [permissions](#permissions) (16)
 - [sections](#sections) (4)
 - [lists](#lists) (10)
@@ -415,6 +415,23 @@ Scope: `admin`
 Cancel an invitation and its issued session; remove shares separately to end all access.
 
 - Returns: `204`
+
+### `POST /invitations/preview`
+
+Scope: `none`
+
+Reveal who invited the holder and to which project, ONLY for a valid unused link. Invalid, used or expired links return 410 and reveal nothing; attempt limits apply.
+
+- Body: `PreviewIn`: `secret`\*
+- Returns: `200`
+
+### `POST /me/device-link`
+
+Scope: `write`
+
+Create a short-lived single-use link so the signed-in person can add another device without asking an owner; same account, same access and end date, never more.
+
+- Returns: `201`
 
 ### `POST /invitations/accept`
 

@@ -115,4 +115,38 @@ describe('Account settings', () => {
     expect(dateOrder()).toBe('dmy');
     expect(apiMocks.patch).toHaveBeenCalledWith('/me/prefs', { date_order: 'dmy' });
   });
+
+  it('lets a signed-in guest create a one-time link for another device', async () => {
+    board.token = '@browser-session';
+    board.me = {
+      account: { id: 'G1', handle: 'sam', display_name: 'Sam', kind: 'person', role: 'guest', timezone: null },
+      scopes: ['write'],
+      token_id: 'T_G1',
+      prefs: {},
+      timezone: 'UTC',
+      session_expires_at: '2027-01-31T00:00:00Z',
+    };
+    apiMocks.post.mockResolvedValueOnce({
+      secret: 'invite_AbCdEfGhIjKl_1234567890123456789012345678901234567890123',
+      expires_at: '2027-01-01T03:00:00Z',
+      session_expires_at: '2027-01-31T00:00:00Z',
+    });
+
+    instance = mount(Account, { target });
+    flushSync();
+
+    const btn = [...target.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('Create a link for another device'),
+    )!;
+    expect(btn).toBeTruthy();
+    btn.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    flushSync();
+
+    expect(apiMocks.post).toHaveBeenCalledWith('/me/device-link');
+    const input = target.querySelector<HTMLInputElement>('input[aria-label="Second-device sign-in link"]')!;
+    expect(input).not.toBeNull();
+    expect(input.value).toContain('#/invite?secret=invite_AbCdEfGhIjKl_');
+  });
 });

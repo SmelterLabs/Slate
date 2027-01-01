@@ -10,7 +10,7 @@ import hmac
 import logging
 import re
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 from urllib.parse import urlsplit
 
 from sqlalchemy import select
@@ -46,6 +46,9 @@ from slate.settings import settings
 log = logging.getLogger(__name__)
 
 INVITE_RE = re.compile(r"^invite_([0-9A-Za-z]{12})_([A-Za-z0-9_-]{43})$")
+SESSION_DAYS = 30
+DEVICE_LINK_MINUTES = 60
+_INVALID_INVITE = "This invitation is invalid, expired, or already used. Ask for a new link."
 
 
 def whiteboard_url(value: str | None) -> str | None:
@@ -185,93 +188,231 @@ def issue(
     return row, secret
 
 
+def _validate_invitation(
+    session: Session, secret: str, *, fresh: bool = False
+) -> tuple[Invitation, Account, Section | None, Account | None, Token | None]:
+    """Validate an unused invite or second-device link without revealing names on failure."""
+    match = INVITE_RE.fullmatch(secret)
+    if not match:
+        raise Gone(_INVALID_INVITE)
+    row = session.get(Invitation, match[1], populate_existing=fresh)
+    now = utcnow()
+    if (
+        row is None
+        or row.revoked_at
+        or row.accepted_at
+        or row.expires_at <= now
+        or not hmac.compare_digest(row.secret_hash, accounts.hash_token(secret))
+    ):
+        raise Gone(_INVALID_INVITE)
+    account = session.get(Account, row.account_id, populate_existing=fresh)
+    if (
+        account is None
+        or account.disabled_at
+        or account.kind != AccountKind.person
+        or account.role != row.role  # promoted or demoted since: the link was for that role
+    ):
+        raise Gone(_INVALID_INVITE)
+
+    is_self_device = row.created_by == row.account_id
+    if is_self_device:
+        if row.source_token_id is None:
+            raise Gone(_INVALID_INVITE)
+        source_token = session.get(Token, row.source_token_id, populate_existing=fresh)
+        if (
+            source_token is None
+            or source_token.account_id != account.id
+            or source_token.revoked_at is not None
+            or (source_token.expires_at is not None and source_token.expires_at <= now)
+        ):
+            raise Gone(_INVALID_INVITE)
+        if row.session_expires_at is not None and row.session_expires_at <= now:
+            raise Gone(_INVALID_INVITE)
+        if account.role == Role.guest:
+            has_share = session.scalar(
+                select(Share.id).where(Share.account_id == account.id).limit(1)
+            )
+            if has_share is None:
+                raise Gone(_INVALID_INVITE)
+        return row, account, None, None, source_token
+
+    section = (
+        session.get(Section, row.section_id, populate_existing=fresh) if row.section_id else None
+    )
+    is_guest_invite = row.role == Role.guest
+    if is_guest_invite and (section is None or section.archived_at or not section.private):
+        raise Gone(_INVALID_INVITE)
+    inviter = session.get(Account, row.created_by, populate_existing=fresh)
+    if inviter is None or inviter.disabled_at or inviter.role not in (Role.owner, Role.admin):
+        # Only a current owner or admin vouches for a guest or member.
+        raise Gone(_INVALID_INVITE)
+    try:
+        _require_vouch(session, inviter, account)  # they may have joined by another link
+    except Forbidden:
+        raise Gone(_INVALID_INVITE) from None
+    return row, account, section, inviter, None
+
+
+def _capped_session_end(row: Invitation, source_token: Token) -> datetime | None:
+    ends = [dt for dt in (row.session_expires_at, source_token.expires_at) if dt is not None]
+    return min(ends) if ends else None
+
+
+def preview(session: Session, secret: str) -> dict:
+    """Return who invited the holder and to which project, ONLY for a valid unused link."""
+    row, account, section, inviter, source_token = _validate_invitation(session, secret)
+    is_self_device = row.created_by == row.account_id
+    session_end = (
+        _capped_session_end(row, source_token) if is_self_device and source_token else None
+    )
+    return {
+        "inviter_name": None if is_self_device else (inviter.display_name if inviter else None),
+        "section_name": section.name if section else None,
+        "role": row.role.value,
+        "handle": account.handle,
+        "display_name": account.display_name,
+        "self_device": is_self_device,
+        "has_password": bool(account.password_hash),
+        "session_days": SESSION_DAYS,
+        "session_expires_at": session_end,
+    }
+
+
+@one_change
+def issue_device_link(
+    session: Session, actor: Actor, *, by: accounts.Principal
+) -> tuple[Invitation, str]:
+    """Let a signed-in person mint a single-use link to sign in another device of their own.
+    Never exceeds or outlives the caller's current browser session or account shares."""
+    account = by.account
+    if account.kind != AccountKind.person or account.disabled_at:
+        raise Forbidden("only active person accounts can create a second-device link")
+    accounts.require_account_power(session, "create a second-device link", token_id=by.token_id)
+    source_token = session.get(Token, by.token_id, populate_existing=True)
+    now = utcnow()
+    if (
+        source_token is None
+        or source_token.revoked_at is not None
+        or not source_token.browser_session
+    ):
+        raise Forbidden("sign in with a browser session to create a link for another device")
+    if source_token.expires_at is not None and source_token.expires_at <= now:
+        raise Gone("your browser session has expired")
+    if account.role == Role.guest:
+        has_share = session.scalar(
+            select(Share.id).where(Share.account_id == account.id).limit(1)
+        )
+        if has_share is None:
+            raise Forbidden("You no longer have access to any shared project.")
+    session_end = source_token.expires_at
+    link_end = now + timedelta(minutes=DEVICE_LINK_MINUTES)
+    if session_end is not None and session_end < link_end:
+        link_end = session_end
+    with apply_change(session, actor) as cx:
+        ident = new_id()
+        secret = f"invite_{ident}_{secrets.token_urlsafe(32)}"
+        row = cx.create(
+            Invitation(
+                id=ident,
+                account_id=account.id,
+                section_id=None,
+                secret_hash=accounts.hash_token(secret),
+                created_by=account.id,
+                expires_at=link_end,
+                session_expires_at=session_end,
+                source_token_id=source_token.id,
+                role=account.role,
+                email=account.email,
+            ),
+            "invitation.created",
+        )
+    return row, secret
+
+
 def accept(
     session: Session,
     secret: str,
     *,
     password: str | None = None,
     user_agent: str | None = None,
-) -> tuple[Invitation, str]:
-    match = INVITE_RE.fullmatch(secret)
-    if not match:
-        raise Gone("This invitation is invalid, expired, or already used. Ask for a new link.")
-    known = session.get(Invitation, match[1])
-    if known is None or not hmac.compare_digest(known.secret_hash, accounts.hash_token(secret)):
-        # Before the password is hashed, which is costly: a made-up link costs nothing.
-        raise Gone("This invitation is invalid, expired, or already used. Ask for a new link.")
+) -> tuple[Invitation, str, Token, str | None]:
+    # Pre-check before costly password hashing so made-up links do no work.
+    row_pre, _, _, _, _ = _validate_invitation(session, secret)
+    if row_pre.created_by == row_pre.account_id and password is not None:
+        raise Invalid("set or change your password in Settings instead")
     pw_hash = human_auth.hash_password(password) if password is not None else None
     # apply_change's process-wide writer lock spans validation, consumption, grant, and session.
     # Refresh under that lock: concurrent requests cannot both consume a cached pending row.
     with apply_change(session, Actor("pending", Source.ui)) as cx:
-        row = session.get(Invitation, match[1], populate_existing=True)
-        if (
-            row is None
-            or row.revoked_at
-            or row.accepted_at
-            or row.expires_at <= utcnow()
-            or not hmac.compare_digest(row.secret_hash, accounts.hash_token(secret))
-        ):
-            raise Gone("This invitation is invalid, expired, or already used. Ask for a new link.")
-        account = session.get(Account, row.account_id)
-        section = session.get(Section, row.section_id) if row.section_id else None
+        row, account, section, _, source_token = _validate_invitation(session, secret, fresh=True)
+        is_self_device = row.created_by == row.account_id
         is_guest_invite = row.role == Role.guest
-        if (
-            account is None
-            or account.disabled_at
-            or account.kind != AccountKind.person
-            or account.role != row.role  # promoted or demoted since: the link was for that role
-            or (is_guest_invite and (section is None or section.archived_at or not section.private))
-        ):
-            raise Gone("This invitation is no longer available. Ask for a new link.")
-        inviter = session.get(Account, row.created_by)
-        if inviter is None or inviter.disabled_at or inviter.role not in (Role.owner, Role.admin):
-            # Only a current owner or admin vouches for a guest or member.
-            raise Gone("This invitation is no longer available. Ask for a new link.")
-        try:
-            _require_vouch(session, inviter, account)  # they may have joined by another link
-        except Forbidden:
-            raise Gone("This invitation is no longer available. Ask for a new link.") from None
         cx.actor = Actor(account.id, Source.ui)
-        if pw_hash is not None:
-            cx.set(account, "password_hash", pw_hash, "account.password_changed")
-        if is_guest_invite and section is not None:
-            grant = session.scalar(
-                select(Share).where(
-                    Share.account_id == account.id,
-                    Share.scope_kind == "section",
-                    Share.scope_id == section.id,
-                )
+        if is_self_device:
+            assert source_token is not None
+            cap = _capped_session_end(row, source_token)
+            if cap is not None and cap <= utcnow():
+                raise Gone(_INVALID_INVITE)
+            token, plaintext = accounts.create_browser_session(
+                session,
+                cx.actor,
+                account_id=account.id,
+                label="Additional device session",
+                expires_at=cap,
+                scopes=source_token.scopes.split(),
+                limit=source_token.limit_json,
+                user_agent=user_agent,
             )
-            if grant is None:
-                cx.create(
-                    Share(
-                        account_id=account.id,
-                        scope_kind="section",
-                        scope_id=section.id,
-                        level=ShareLevel.edit,
-                        created_by=row.created_by,
-                    ),
-                    "share.granted",
+            landing_section: str | None = None
+            if account.role == Role.guest:
+                shared_sections = list(
+                    session.scalars(
+                        select(Share.scope_id).where(
+                            Share.account_id == account.id, Share.scope_kind == "section"
+                        )
+                    )
                 )
-            # An existing share stays as the admin set it: a link neither raises nor lowers it.
-        token, plaintext = accounts.create_browser_session(
-            session,
-            cx.actor,
-            account_id=account.id,
-            label="Project browser session" if is_guest_invite else "Browser session",
-            days=SESSION_DAYS,
-            user_agent=user_agent,
-        )
-        if section is not None:
-            cx.record("section.participants_changed", subject_id=section.id)
+                if len(shared_sections) == 1:
+                    landing_section = shared_sections[0]
+        else:
+            if pw_hash is not None:
+                cx.set(account, "password_hash", pw_hash, "account.password_changed")
+            if is_guest_invite and section is not None:
+                grant = session.scalar(
+                    select(Share).where(
+                        Share.account_id == account.id,
+                        Share.scope_kind == "section",
+                        Share.scope_id == section.id,
+                    )
+                )
+                if grant is None:
+                    cx.create(
+                        Share(
+                            account_id=account.id,
+                            scope_kind="section",
+                            scope_id=section.id,
+                            level=ShareLevel.edit,
+                            created_by=row.created_by,
+                        ),
+                        "share.granted",
+                    )
+                # An existing share stays as the admin set it: a link neither raises nor lowers it.
+            token, plaintext = accounts.create_browser_session(
+                session,
+                cx.actor,
+                account_id=account.id,
+                label="Project browser session" if is_guest_invite else "Browser session",
+                days=SESSION_DAYS,
+                user_agent=user_agent,
+            )
+            if section is not None:
+                cx.record("section.participants_changed", subject_id=section.id)
+            landing_section = row.section_id
         cx.set(row, "accepted_at", utcnow(), "invitation.accepted")
         cx.set(row, "token_id", token.id, "invitation.accepted")
         if pw_hash is not None:
             human_auth.close_other_ways_in(cx, account, keep_token_id=token.id)
-    return row, plaintext
-
-
-SESSION_DAYS = 30
+    return row, plaintext, token, landing_section
 
 
 def _invitation(session: Session, invitation_id: str) -> Invitation:

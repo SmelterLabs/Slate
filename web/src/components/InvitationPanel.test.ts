@@ -191,4 +191,38 @@ describe('InvitationPanel', () => {
       unmount(app);
     }
   });
+
+  it('auto-fills Guest handle from Guest name while remaining editable, and summarizes guest access in one line', async () => {
+    const app = mount(InvitationPanel, {
+      target,
+      props: { sectionId: 'sec-1', sectionName: 'Client Project', isPrivate: true },
+    });
+    try {
+      await flushMicrotasks();
+      const nameInput = target.querySelector<HTMLInputElement>('input[aria-label="Guest name"]')!;
+      const handleInput = target.querySelector<HTMLInputElement>('input[aria-label="Guest handle"]')!;
+
+      nameInput.value = 'Sam Example';
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+      expect(handleInput.value).toBe('sam-example');
+
+      // Manual edit sticks when name changes further.
+      handleInput.value = 'sam-e';
+      handleInput.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+      nameInput.value = 'Sam Example Jr';
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+      expect(handleInput.value).toBe('sam-e');
+
+      // One-line summary names what a guest can see and when access ends.
+      const summary = target.querySelector<HTMLElement>('[data-invite-summary]')!;
+      expect(summary).not.toBeNull();
+      expect(summary.textContent).toContain('Client Project');
+      expect(summary.textContent).toMatch(/30 days/i);
+    } finally {
+      unmount(app);
+    }
+  });
 });
