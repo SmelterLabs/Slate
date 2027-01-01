@@ -5,8 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const { commentMock, boardState } = vi.hoisted(() => ({
   commentMock: vi.fn(async () => true),
   boardState: {
-    pickable: [{ id: 'A1', handle: 'alex', display_name: 'Alex', kind: 'person' as const }],
-    me: { account: { id: 'A1', handle: 'alex', display_name: 'Alex', kind: 'person' as const } },
+    pickable: [
+      { id: 'A1', handle: 'alex', display_name: 'Alex', kind: 'person' as const, created_at: '' },
+      { id: 'A2', handle: 'sam', display_name: 'Sam', kind: 'person' as const, created_at: '' },
+      { id: 'B1', handle: 'my-agent', display_name: 'My Agent', kind: 'agent' as const, created_at: '' },
+    ],
+    me: { account: { id: 'A2', handle: 'sam', display_name: 'Sam', kind: 'person' as const } },
   },
 }));
 
@@ -118,6 +122,71 @@ describe('Composer focus after clicking Send', () => {
       flushSync();
       expect(commentMock).toHaveBeenCalledTimes(1);
       expect(document.activeElement).not.toBe(area);
+    } finally {
+      await unmount(app);
+      target.remove();
+    }
+  });
+});
+
+describe('Composer person-question answering on agent cards', () => {
+  it('prefers answering a lone open person question over an agent askDefault, unless the viewer explicitly asks the agent', async () => {
+    mockCoarsePointer(false);
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const q = {
+      id: 'C1',
+      item_id: 'I3',
+      author_id: 'A1',
+      assignee_id: 'A2',
+      body_md: 'Oak or maple?',
+      created_at: '2026-12-31T10:00:00Z',
+      edited_at: null,
+      resolved_at: null,
+    };
+    const app = mount(Composer, {
+      target,
+      props: {
+        itemId: 'I3',
+        onattach: () => {},
+        askDefault: 'my-agent',
+        answerQuestion: q,
+        answerAskerName: 'Alex',
+      },
+    });
+    try {
+      flushSync();
+      // Shows the answering bar instead of defaulting to Ask My Agent.
+      expect(target.querySelector('[data-answer-bar="answering"]')?.textContent).toContain(
+        "Answers Alex's question",
+      );
+      const area = target.querySelector<HTMLTextAreaElement>('textarea[aria-label="Add comment"]')!;
+      const send = target.querySelector<HTMLButtonElement>('button.send')!;
+      expect(send.textContent).toContain('Comment');
+
+      // Plain reply answers Alex's question (assignee=null, answersCommentId='C1').
+      area.value = 'Maple works great.';
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+      send.click();
+      flushSync();
+      await Promise.resolve();
+      await Promise.resolve();
+      flushSync();
+      expect(commentMock).toHaveBeenLastCalledWith('I3', 'Maple works great.', null, 'C1');
+
+      // Mentioning @my-agent explicitly switches to asking the agent (not answering Alex's question).
+      area.value = '@my-agent check inventory';
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+      flushSync();
+      expect(target.querySelector('[data-answer-bar]')).toBeNull();
+      expect(send.textContent).toContain('Ask My Agent');
+      send.click();
+      flushSync();
+      await Promise.resolve();
+      await Promise.resolve();
+      flushSync();
+      expect(commentMock).toHaveBeenLastCalledWith('I3', '@my-agent check inventory', 'my-agent', null);
     } finally {
       await unmount(app);
       target.remove();

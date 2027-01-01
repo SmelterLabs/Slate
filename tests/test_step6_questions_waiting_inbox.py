@@ -313,3 +313,27 @@ def test_scrub_excerpt_hides_hidden_author_for_guest(db):
         )
         # Person message mentioning only the hidden agent -> None.
         assert access.scrub_excerpt(db, "@my-agent", author_id=owner.id) is None
+
+
+def test_inbox_waiting_excerpt_ignores_already_answered_questions(client, alex, todo, make_account):
+    """A manual waiting_on after an older question was answered must not quote the old question."""
+    sam, sam_h = make_account("sam", kind="person")
+    item = _item(client, alex, todo["id"], title="Verify permits")
+    q = _comment(client, alex, item["id"], "Old resolved question text", assignee="sam")
+    client.post(
+        f"{API}/items/{item['id']}/comments",
+        json={"body_md": "Already answered.", "answers_comment_id": q["id"]},
+        headers=sam_h,
+    ).raise_for_status()
+    client.post(f"{API}/inbox/clear", json={"all": True}, headers=sam_h).raise_for_status()
+
+    # Later, Alex manually sets waiting_on_account_id to Sam with no open question.
+    client.patch(
+        f"{API}/items/{item['id']}",
+        json={"waiting_on_account_id": sam["id"]},
+        headers=alex,
+    ).raise_for_status()
+    entries = client.get(f"{API}/inbox", headers=sam_h).json()
+    waiting = [e for e in entries if e["reason"] == "waiting"]
+    assert len(waiting) == 1
+    assert waiting[0]["excerpt"] is None

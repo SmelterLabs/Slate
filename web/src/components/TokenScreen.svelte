@@ -331,19 +331,31 @@
       <span class="logo" aria-hidden="true">S</span>
       {#if invitation === ''}
         <h1>Invitation link incomplete</h1>
+        {#if board.token}
+          <p role="alert" class="token-callout"><strong>You are already signed in on this browser.</strong> Accepting signs that account out here and signs you in with the invited account.</p>
+        {/if}
         <p role="alert" class="error">This invitation link is incomplete. Ask the person who invited you for a fresh link.</p>
         <div class="token-actions">
           <button type="button" class="primary" disabled>Accept invitation & sign in</button>
-          <button type="button" class="token-secondary" onclick={cancelInvite}>Already joined? Sign in</button>
+          <button type="button" class="token-secondary" onclick={cancelInvite}>{board.token ? 'Cancel' : 'Already joined? Sign in'}</button>
         </div>
       {:else if previewLoading}
         <h1>Checking your invitation…</h1>
+        {#if board.token}
+          <p role="alert" class="token-callout"><strong>You are already signed in on this browser.</strong> Accepting signs that account out here and signs you in with the invited account.</p>
+        {/if}
         <p class="muted">One moment while we check this link.</p>
       {:else if inviteDead}
         <h1>This invitation link can't be used</h1>
+        {#if board.token}
+          <p role="alert" class="token-callout"><strong>You are already signed in on this browser.</strong> Accepting signs that account out here and signs you in with the invited account.</p>
+        {/if}
         <p role="alert" class="error">{error || previewError || 'This invitation is invalid, expired, or already used.'}</p>
         <div class="token-actions">
           <button type="button" class="primary" onclick={cancelInvite}>Already joined? Sign in</button>
+          {#if board.token}
+            <button type="button" class="token-secondary" onclick={cancelInvite}>Cancel</button>
+          {/if}
         </div>
         <p class="muted small">
           <strong>Adding this device without a password?</strong> On a device where you are already signed in, open <strong>Settings → Account</strong> and choose <strong>Create a link for another device</strong>, then open that link here.
@@ -351,11 +363,14 @@
         <p class="muted small">{invitationRecovery(errorStatus ?? previewStatus)}</p>
       {:else if previewError}
         <h1>Could not check your invitation</h1>
+        {#if board.token}
+          <p role="alert" class="token-callout"><strong>You are already signed in on this browser.</strong> Accepting signs that account out here and signs you in with the invited account.</p>
+        {/if}
         <p role="alert" class="error">{previewError}</p>
         <p>{invitationRecovery(previewStatus)}</p>
         <div class="token-actions">
           <button type="button" class="primary" onclick={() => invitation && void loadPreview(invitation)}>Try again</button>
-          <button type="button" class="token-secondary" onclick={cancelInvite}>Already joined? Sign in</button>
+          <button type="button" class="token-secondary" onclick={cancelInvite}>{board.token ? 'Cancel' : 'Already joined? Sign in'}</button>
         </div>
       {:else if preview}
         <h1>

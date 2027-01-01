@@ -793,6 +793,7 @@ def _finish(session: Session, account: Account, out: list[dict[str, Any]]) -> No
             .where(
                 Comment.item_id.in_(one_of(wait_item_ids)),
                 Comment.assignee_id == account.id,
+                Comment.resolved_at.is_(None),
             )
             .order_by(Comment.created_at.desc(), Comment.id.desc())
         ):

@@ -2,7 +2,7 @@
 // composer before writing to a guest, share one answer (text + files) under the sharer's name,
 // and undo cleanly live without revealing any agent identity or hidden-state hint to guests.
 import { expect, test } from '@playwright/test';
-import { api, signedIn, streamLive } from './support';
+import { api, signIn, signedIn, streamLive } from './support';
 
 const SHOT_DIR = process.env.SLATE_SHOT_DIR || '';
 const PNG_1X1_B64 =
@@ -41,12 +41,21 @@ test('owner sees hidden notice and composer warning, shares one answer with file
     level: 'edit',
   });
 
-  // Invite Sam as the single guest on the project.
-  const inv = await api<{ secret: string; account_id: string }>('POST', '/invitations', {
-    section_id: sec.id,
+  // Create Sam as the single guest shared on the project.
+  const sam = await api<{ id: string; handle: string }>('POST', '/accounts', {
     handle: `sam-${suffix}`,
     display_name: 'Sam',
+    kind: 'person',
     role: 'guest',
+  });
+  await api('PUT', '/shares', {
+    account_id: sam.id,
+    scope_kind: 'section',
+    scope_id: sec.id,
+    level: 'edit',
+  });
+  const samTok = await api<{ token: string }>('POST', `/accounts/${sam.id}/tokens`, {
+    scopes: ['write'],
   });
 
   // Create a card and have My Agent post two answers (the newest with a pasted image).
@@ -70,14 +79,12 @@ test('owner sees hidden notice and composer warning, shares one answer with file
     agentTok.token,
   );
 
-  // Guest accepts invite and opens the card at 1440x900 (live SSE).
+  // Guest signs in and opens the card at 1440x900 (live SSE).
   const guestCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const guest = await guestCtx.newPage();
-  await guest.goto(`/#/invite?secret=${inv.secret}`);
-  await guest.getByRole('button', { name: 'Accept invitation & sign in' }).click();
-  await expect(guest).toHaveURL(new RegExp(`#/section/${sec.id}$`));
-  await streamLive(guest);
+  await signIn(guest, samTok.token);
   await guest.goto(`/#/section/${sec.id}?task=${card.id}`);
+  await streamLive(guest);
   const guestModal = guest.getByRole('dialog');
   await expect(guestModal).toBeVisible();
 

@@ -2,7 +2,7 @@
 // My Work "Waiting on others" (owner & guest, oldest first, folded when empty, no badge), and
 // Inbox scrubbed excerpts + sidebar/Unread count agreement at 1440x900 and 412x839.
 import { expect, test } from '@playwright/test';
-import { api, signedIn, streamLive } from './support';
+import { api, signIn, signedIn, streamLive } from './support';
 
 const SHOTS = process.env.STEP6_SHOTS_DIR || '';
 
@@ -18,18 +18,28 @@ async function createGuestProject() {
   });
   await api('PATCH', `/sections/${sec.id}`, { private: true });
   const samHandle = `sam-${Date.now().toString(36)}`;
-  const inv = await api<{ secret: string; account_id: string }>('POST', '/invitations', {
-    section_id: sec.id,
+  const sam = await api<{ id: string }>('POST', '/accounts', {
     handle: samHandle,
     display_name: 'Sam',
+    kind: 'person',
+    role: 'guest',
   });
-  return { sec, list, inv, samHandle };
+  await api('PUT', '/shares', {
+    account_id: sam.id,
+    scope_kind: 'section',
+    scope_id: sec.id,
+    level: 'edit',
+  });
+  const samTok = await api<{ token: string }>('POST', `/accounts/${sam.id}/tokens`, {
+    scopes: ['write'],
+  });
+  return { sec, list, samToken: samTok.token, samHandle };
 }
 
 test('reply answers a person question with Keep it open, Reopen, Ask offer, Waiting on others, and Inbox excerpts/counts', async ({
   browser,
 }) => {
-  const { sec, list, inv, samHandle } = await createGuestProject();
+  const { sec, list, samToken, samHandle } = await createGuestProject();
   const me = await api<{ account: { id: string; handle: string } }>('GET', '/me');
 
   // Create two cards: card 1 has one question to Sam; card 2 will have two open questions to Sam.
@@ -42,16 +52,10 @@ test('reply answers a person question with Keep it open, Reopen, Ask offer, Wait
     title: 'Confirm paint shades',
   });
 
-  // 1. Desktop owner (1440x900): empty Waiting on others starts folded, and @sam ? offers "Ask Sam" without sending an Ask on its own.
+  // 1. Desktop owner (1440x900): @sam ? offers "Ask Sam" without sending an Ask on its own.
   const ownerCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const owner = await ownerCtx.newPage();
-  await signedIn(owner, '/#/home', { live: true });
-  const waitingCard = owner.locator('[data-card="waiting-on-others"]');
-  await expect(waitingCard).toBeVisible();
-  await expect(waitingCard.locator('.waiting-head')).toHaveAttribute('aria-expanded', 'false');
-
-  // Open card 1 as owner; type @sam with a question mark -> offers "Ask Sam", does NOT auto-select Ask.
-  await owner.goto(`/#/list/${list.id}?task=${card1.id}`);
+  await signedIn(owner, `/#/list/${list.id}?task=${card1.id}`, { live: true });
   const ownerBox = owner.getByLabel('Add comment');
   await ownerBox.fill(`@${samHandle} brass or matte black?`);
   await expect(owner.locator('[data-ask-offer]')).toBeVisible();
@@ -74,8 +78,9 @@ test('reply answers a person question with Keep it open, Reopen, Ask offer, Wait
     assignee: samHandle,
   });
 
-  // Owner visits My Work -> Waiting on others opens automatically, shows Sam with oldest question first, and adds no nav badge change.
+  // Owner visits My Work -> Waiting on others opens automatically, shows Sam with oldest question first.
   await owner.goto('/#/home');
+  const waitingCard = owner.locator('[data-card="waiting-on-others"]');
   await expect(waitingCard.locator('.waiting-head')).toHaveAttribute('aria-expanded', 'true');
   const samGroup = waitingCard.locator(`[data-waiting-person="${samHandle}"]`);
   await expect(samGroup).toBeVisible();
@@ -85,15 +90,18 @@ test('reply answers a person question with Keep it open, Reopen, Ask offer, Wait
     await owner.screenshot({ path: `${SHOTS}/17-mywork-waiting-on-others-desktop.png` });
   }
 
-  // 2. Guest signs in at desktop (1440x900).
+  // 2. Guest signs in at desktop (1440x900): fresh guest has empty Waiting on others, folded by default.
   const guestCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const guest = await guestCtx.newPage();
-  await guest.goto(`/#/invite?secret=${encodeURIComponent(inv.secret)}`);
-  await guest.getByRole('button', { name: 'Accept invitation & sign in' }).click();
+  await signIn(guest, samToken);
+  await guest.goto('/#/home');
   await streamLive(guest);
+  const guestWaiting = guest.locator('[data-card="waiting-on-others"]');
+  await expect(guestWaiting).toBeVisible();
+  await expect(guestWaiting.locator('.waiting-head')).toHaveAttribute('aria-expanded', 'false');
+  await guest.goto(`/#/list/${list.id}?task=${card1.id}`);
 
   // Guest opens card 1: only 1 open question to Sam -> composer shows "Answers Alex's question" + "Keep it open".
-  await guest.goto(`/#/list/${list.id}?task=${card1.id}`);
   await expect(guest.locator('[data-answer-bar="answering"]')).toContainText("Answers Alex's question");
   await expect(guest.locator('[data-keep-question-open]')).toBeVisible();
   const guestBox = guest.getByLabel('Add comment');
@@ -147,10 +155,7 @@ test('reply answers a person question with Keep it open, Reopen, Ask offer, Wait
 
   const phoneCtx = await browser.newContext({ viewport: { width: 412, height: 839 } });
   const phone = await phoneCtx.newPage();
-  await phone.addInitScript(() => {});
-  // Reuse guest cookies on the phone viewport to check mobile layout.
-  const cookies = await guestCtx.cookies();
-  await phoneCtx.addCookies(cookies);
+  await signIn(phone, samToken);
   await phone.goto('/#/inbox');
   await streamLive(phone);
   await expect(phone.locator('.inbox-list')).toBeVisible();

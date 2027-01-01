@@ -55,6 +55,11 @@
   let picked = $state(false);
   /** The viewer chose "Keep it open" for the open person-to-person question this reply would answer. */
   let keepOpen = $state(false);
+  // When there is an open person-to-person question addressed to the viewer on this card,
+  // prefer answering it (no agent Ask target) unless the viewer picks an Ask target by hand
+  // or @mentions an agent in the draft.
+  const effectiveAskDefault = $derived(answerQuestion ? '' : askDefault);
+
   let shownItem = '';
   let shownAnswerId = '';
   $effect(() => {
@@ -70,7 +75,7 @@
     }
     // An agent @mentioned in the text is who the question is for ("@my-agent can you…"); a
     // comment that @mentions only people is a plain comment, not an Ask to the default agent.
-    if (!picked) ask = askFor(draft.value, askable, askDefault);
+    if (!picked) ask = askFor(draft.value, askable, effectiveAskDefault);
   });
   // Asking yourself is never what you mean: the picker lists everyone else.
   const askable = $derived(board.pickable.filter((a) => a.id !== board.me?.account.id));
@@ -230,7 +235,7 @@
         draft.value = '';
         picked = false;
         keepOpen = false;
-        ask = askDefault;
+        ask = effectiveAskDefault;
         onClearAnswerTarget?.();
         queueMicrotask(autosize);
       }

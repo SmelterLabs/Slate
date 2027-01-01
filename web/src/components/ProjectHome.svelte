@@ -10,6 +10,7 @@
   import NeedsPanel from './work/NeedsPanel.svelte';
   import { atLeast, sectionLevel } from '../lib/permissions';
   import { safeWhiteboard } from '../lib/collaboration';
+  import { myWork } from '../lib/mywork';
   import type { Section } from '../lib/types';
 
   interface ProjectParticipant {
@@ -41,6 +42,21 @@
   const meId = $derived(board.me?.account.id ?? '');
   const isGuest = $derived(board.me?.account.role === 'guest');
   const canEdit = $derived(atLeast(sectionLevel(board.me?.access, id), 'edit'));
+  const work = $derived(
+    myWork(
+      board.workItems.filter((item) => listIds.has(item.list_id)),
+      meId,
+      board.now,
+    ),
+  );
+  const ownerAttention = $derived([
+    ...new Map(
+      [...work.askedOfMe, ...work.waitingOnMe, ...Object.values(work.buckets).flat()].map((item) => [
+        item.id,
+        item,
+      ]),
+    ).values(),
+  ]);
 
   // Guest first page: questions & attention rows for this project, plus open tasks assigned to the guest here.
   const projectNeeds = $derived(board.needsMe.filter((a) => listIds.has(a.item.list_id)));
@@ -213,6 +229,35 @@
 
     {#if !folded}
       {#if error}<p role="alert">{error}</p>{/if}
+      {#if !isGuest}
+        <section aria-label="Your project attention">
+          <h3>Your attention in this project</h3>
+          <p class="muted small">
+            {work.openCount} owned tasks · {work.askedOfMe.length} tasks with open Asks · {work.waitingOnMe.length} waiting on you.
+          </p>
+          {#each ownerAttention.slice(0, 5) as item (item.id)}
+            <a class="project-link" href="#/list/{item.list_id}?task={item.id}"
+              >{item.title}<span class="muted"
+                >{work.askedOfMe.some((i) => i.id === item.id)
+                  ? 'Asked of you'
+                  : item.waiting_on_account_id === meId
+                    ? 'Waiting on you'
+                    : 'Owned by you'}</span
+              ></a
+            >
+          {:else}
+            <p class="muted small">No owned tasks or open task requests for you here.</p>
+          {/each}
+          {#if ownerAttention.length > 5}
+            <details>
+              <summary>{ownerAttention.length - 5} more in this project</summary>
+              {#each ownerAttention.slice(5) as item (item.id)}
+                <a class="project-link" href="#/list/{item.list_id}?task={item.id}">{item.title}</a>
+              {/each}
+            </details>
+          {/if}
+        </section>
+      {/if}
       <div class="project-grid">
         <section aria-label="Project work and ideas">
           <h3>Lists</h3>
