@@ -374,6 +374,21 @@
 .share-remove-confirm p {
   margin: 0;
 }
+.share-remove-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+.share-remove-check input {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+.level-chip.partner {
+  background: color-mix(in srgb, var(--accent) 14%, var(--panel));
+  color: var(--accent-ink);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+}
 .share-remove-actions {
   display: flex;
   flex-wrap: wrap;

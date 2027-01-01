@@ -16,7 +16,7 @@ from slate import mailer
 from slate.api.accounts import AccountOut
 from slate.api.auth import DbSession, WriteAuth, check_browser_write
 from slate.api.collaboration import Attempts, client_key, set_session_cookie
-from slate.service import accounts, human_auth
+from slate.service import access, accounts, human_auth
 from slate.service.errors import Forbidden
 
 router = APIRouter(tags=["auth"])
@@ -149,7 +149,7 @@ def login_password(
     return AuthSessionOut(
         account=AccountOut.model_validate(account),
         session_id=token.id,
-        session_expires_at=token.expires_at,
+        session_expires_at=access.visible_session_expires_at(session, token, account),
     )
 
 
@@ -218,7 +218,7 @@ def verify_magic_link(
     return AuthSessionOut(
         account=AccountOut.model_validate(account),
         session_id=token.id,
-        session_expires_at=token.expires_at,
+        session_expires_at=access.visible_session_expires_at(session, token, account),
     )
 
 

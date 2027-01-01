@@ -10,32 +10,57 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
 `components/members/`, `components/audit/`, `ShareDialog.svelte`, `lib/permissions.ts`.
 
 - **Model.** `accounts.role` (owner, admin, member, guest), `sections.private`, `lists.private`,
-  `shares(account_id, scope_kind section|list, scope_id, level view|comment|edit)`,
+  `shares(account_id, scope_kind section|list, scope_id, level view|comment|edit|partner)`,
   `tokens.limit_json` (`{section_ids, list_ids, level}`). Owner/admin see everything; members
   everything not private; guests only shares. A section share covers its non-private lists; a list
   share reaches into a private list. Shares only add. The account `POST /bootstrap` creates is
   the owner.
-- **Roles and shares over REST** (`api/permissions.py`, owner or admin through
-  `permissions._require_manager`): `GET /members` (role, share count, last activity),
-  `PUT /accounts/{id}/role`, `GET /accounts/{id}/access` (`permissions.effective`; an admin, or
-  the account itself; a personal agent's owner reads the same through its effective-access
-  preview), `GET /shares`, `PUT /shares` (`level` null revokes), `DELETE /shares/{id}`,
-  `GET /sections/{id}/access` and `GET /lists/{id}/access` (`permissions.who_can_see`: each
-  account's level and `via` role, section, list or share),
-  `DELETE /sections/{id}/access/{account_id}` (`permissions.remove_from_section`: deletes the
-  account's shares in that section, cancels its invitations for that section, and—when it is a
-  guest with no remaining shares elsewhere—revokes all of its browser sessions on all devices in
-  one change), and `GET /sections/{id}/private-preview` / `GET /lists/{id}/private-preview`
-  (`permissions.private_preview`: lists workspace members and agents who would lose access and
-  have active work there—assigned, asked or watching—plus the count of other accounts losing
-  access). `PATCH /sections/{id}` and `PATCH /lists/{id}` with `private: true` accept an optional
-  `keep_account_ids` list to grant direct `edit` shares and turn `private` on in one atomic
-  change; plain `private: true` without `keep_account_ids` removes default access for all
-  unshared members and workspace agents (assigned agents without a share are no longer offered
-  their cards). Nobody changes their own role; only the owner makes or unmakes an owner or admin,
-  and making someone owner turns the old owner into an admin in the same change. A share change
-  on a section also records `section.participants_changed`, and removing a section share cancels
-  that account's unused invitation links there (`permissions.retire_links`).
+- **Project Partner (`ShareLevel.partner`).** Partner belongs to the share on a private section,
+  not to the account's workspace role; everywhere else the person remains a guest (or whatever
+  workspace role they hold). `partner` is accepted only on `scope_kind: "section"` where
+  `sections.private` is true and only for active `person` accounts (never agents, never lists,
+  never non-private sections; turning `private` off downgrades any `partner` shares on that
+  section to `edit` in the same change). A list inherits at most `edit` from a section share, and
+  member-owned personal agents never inherit `partner` authority. On their partner section, a
+  partner can edit everything in the project, see who has access (`GET /sections/{id}/access`,
+  omitting workspace agents), view and manage non-partner guest invitations for that section
+  (`GET`/`POST /invitations`, `/extend`, `/reissue`, `DELETE`), adjust existing non-partner
+  guests' section share levels (`view|comment|edit`), and remove non-partner guests from that
+  section (`DELETE /sections/{id}/access/{account_id}`). A partner cannot remove or change the
+  owner, an admin, a workspace member, a project agent, themselves or another partner; grant
+  `partner`; invite workspace members/admins or enumerate accounts outside their section; toggle
+  `private`; manage list-level shares; share any agent elsewhere; or reach any workspace setting,
+  other section or workspace agent. Product rule 12 holds identically for partners: workspace
+  agents remain invisible and their answers reach partners only when explicitly shared by an
+  owner or admin. Every check is enforced in `service/access.py` (`Access.is_partner`,
+  `require_section_manager`, `check_object`) across REST, MCP (`slate_share`) and the live
+  stream (`EventGate` reloads on promotion and narrows/closes on demotion or removal).
+- **Roles and shares over REST** (`api/permissions.py`): `GET /members` (admin: role, share count,
+  last activity), `PUT /accounts/{id}/role` (admin), `GET /accounts/{id}/access`
+  (`permissions.effective`; an admin, or the account itself; a personal agent's owner reads the
+  same through its effective-access preview), `GET /shares` (admin), `PUT /shares` (`level` null
+  revokes; admin, or a project Partner for existing non-partner guests in their section),
+  `DELETE /shares/{id}` (admin, or Partner for a non-partner guest's section share),
+  `GET /sections/{id}/access` (admin, or Partner on that section; includes `handle`,
+  `display_name`, `kind`, `role`, `invited_by_id`, `invited_by_name`) and
+  `GET /lists/{id}/access` (admin; `permissions.who_can_see`: each account's level and `via` role,
+  section or share), `DELETE /sections/{id}/access/{account_id}`
+  (`permissions.remove_from_section`: admin, or Partner removing a non-partner guest in their
+  section; deletes the account's shares in that section, cancels its invitations for that section
+  and any unused invitations it issued there, and—when it is a guest with no remaining shares
+  elsewhere—revokes all of its browser sessions on all devices in one change; when an owner or
+  admin removes a Partner, guests that Partner invited keep their access by default unless
+  `remove_invited_guests=true` is passed), and `GET /sections/{id}/private-preview` /
+  `GET /lists/{id}/private-preview` (`permissions.private_preview`: admin; lists workspace members
+  and agents who would lose access and have active work there—assigned, asked or watching—plus the
+  count of other accounts losing access). `PATCH /sections/{id}` and `PATCH /lists/{id}` with
+  `private: true` accept an optional `keep_account_ids` list to grant direct `edit` shares and turn
+  `private` on in one atomic change; plain `private: true` without `keep_account_ids` removes
+  default access for all unshared members and workspace agents (assigned agents without a share
+  are no longer offered their cards). Nobody changes their own role; only the owner makes or
+  unmakes an owner or admin, and making someone owner turns the old owner into an admin in the
+  same change. A share change on a section also records `section.participants_changed`, and removing
+  a section share cancels that account's unused invitation links there (`permissions.retire_links`).
 - **Enforcement is not in the routes.** `api.auth` and the MCP `LocalBackend` call `access.bind()`,
   which puts an `Access` on the request's session (`session.info["slate_access"]`). Then two hooks
   on every `Session` (`slate.db`) do the work: `read_criteria` (do_orm_execute) adds
@@ -212,11 +237,12 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   `runtime_approvals`) for an account or credential. Accessible to an admin, the owning member of a
   personal agent, or the account itself (a limited token previews only its own credential).
 - **Tests:** `tests/test_permissions.py` (roles, shares, private places, limited tokens, the
-  audit log), `tests/test_byo_personal_agents.py` (member-owned BYO personal agents, permission
+  audit log), `tests/test_partner.py` (Partner level, sliding renewal, guest management, forbidden
+  actions, owner keep/remove invited guests, REST/MCP/live-stream parity), `tests/test_byo_personal_agents.py` (member-owned BYO personal agents, permission
   ceiling, effective-access preview, capability-aware dispatch), `tests/test_access_model.py` (who is an admin), `tests/test_stream_gate.py`,
   `tests/test_security_regressions.py` (owner protection, automation permissions),
   `tests/test_scope_leftovers.py` (saved views, next step), `tests/test_service_accounts.py`,
-  `tests/test_api_auth.py`, `web/e2e/permissions.spec.ts`.
+  `tests/test_api_auth.py`, `web/e2e/permissions.spec.ts`, `web/e2e/partner.spec.ts`.
 
 ## Agent action deny-list ("Agents may not…")
 

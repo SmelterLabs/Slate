@@ -40,7 +40,7 @@ import re
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -101,16 +101,22 @@ from slate.models import (
     utcnow,
 )
 from slate.service import guests
-from slate.service.errors import Forbidden
+from slate.service.errors import Forbidden, NotFound
 
 ACCESS_KEY = "slate_access"
 # The bound caller's `Access`, kept even when it is unrestricted (and ACCESS_KEY is absent so
 # the read and write hooks cost nothing): "is this caller an admin" and the per-account event
 # rules read it. Absent for Slate's own sessions (scheduler, CLI).
 CALLER_KEY = "slate_caller"
-VIEW, COMMENT, EDIT = 1, 2, 3
-LEVEL_RANK = {ShareLevel.view: VIEW, ShareLevel.comment: COMMENT, ShareLevel.edit: EDIT}
-LEVEL_NAME = {0: None, VIEW: "view", COMMENT: "comment", EDIT: "edit"}
+VIEW, COMMENT, EDIT, PARTNER = 1, 2, 3, 4
+PARTNER_SESSION_DAYS = 30
+LEVEL_RANK = {
+    ShareLevel.view: VIEW,
+    ShareLevel.comment: COMMENT,
+    ShareLevel.edit: EDIT,
+    ShareLevel.partner: PARTNER,
+}
+LEVEL_NAME = {0: None, VIEW: "view", COMMENT: "comment", EDIT: "edit", PARTNER: "partner"}
 ROLE_RANK = {Role.guest: 0, Role.member: 1, Role.admin: 2, Role.owner: 3}
 
 
@@ -166,6 +172,18 @@ class Access:
     @property
     def is_admin(self) -> bool:
         return grants_admin(self.role, ("admin",) if self.admin_scope else (), self.limited)
+
+    def is_partner(self, section_id: str | None) -> bool:
+        """Whether this caller holds Partner authority on private section `section_id`."""
+        return section_id is not None and self.section_level(section_id) >= PARTNER
+
+    def can_manage_section(self, section_id: str | None) -> bool:
+        """Owner/admin (unlimited admin token) or a Partner on this private section."""
+        return self.is_admin or self.is_partner(section_id)
+
+    def partner_sections(self) -> frozenset[str]:
+        """Private sections where this caller holds Partner authority."""
+        return frozenset(sid for sid, lvl in (self.sections or {}).items() if lvl >= PARTNER)
 
     def list_level(self, list_id: str | None) -> int:
         if list_id is None:
@@ -237,9 +255,13 @@ def _apply_boundary(
     sections: dict[str, int],
     section_of: dict[str, str],
     boundary: dict[str, Any] | None,
+    *,
+    keep_partner: bool = False,
 ) -> tuple[dict[str, int], dict[str, int], bool]:
     """Narrow `lists` and `sections` by a `{section_ids?, list_ids?, level?}` boundary.
-    Returns `(lists, sections, restricted_lists)`."""
+    Returns `(lists, sections, restricted_lists)`. When `keep_partner` is true (a guest's
+    default browser session with `{"level": "edit"}`), `partner` shares on private sections
+    are preserved so promoting a signed-in guest takes effect immediately."""
     if not boundary:
         return lists, sections, False
     allow_lists = set(boundary.get("list_ids") or [])
@@ -255,7 +277,14 @@ def _apply_boundary(
     bound_cap = level_rank(boundary.get("level"))
     if bound_cap:
         lists = {lid: min(lvl, bound_cap) for lid, lvl in lists.items()}
-        sections = {sid: min(lvl, bound_cap) for sid, lvl in sections.items()}
+        sections = {
+            sid: (
+                lvl
+                if keep_partner and bound_cap >= EDIT and lvl == PARTNER
+                else min(lvl, bound_cap)
+            )
+            for sid, lvl in sections.items()
+        }
     return lists, sections, restricted_lists
 
 
@@ -334,11 +363,11 @@ def compute(session: Session, account: Account, token: Token | None = None) -> A
     section_of = {lid: sid for lid, sid, _, _ in rows}
     if owner_access is not None:
         # (a) A member-owned personal agent inherits its owning member's current project/list/
-        # section access as its unbypassable ceiling (never exceeds the owner, and immediately
-        # narrows whenever the owner's shares or role change).
+        # section access as its unbypassable ceiling (never exceeds the owner, never inherits
+        # Partner authority, and immediately narrows whenever the owner's shares or role change).
         sections = {}
         for sid, _private in section_rows:
-            lvl = owner_access.section_level(sid)
+            lvl = min(owner_access.section_level(sid), EDIT)
             if lvl > 0:
                 sections[sid] = lvl
         lists = {}
@@ -354,24 +383,40 @@ def compute(session: Session, account: Account, token: Token | None = None) -> A
         ).all()
         sec_share = {sid: level_rank(lvl) for kind, sid, lvl in shares if kind == "section"}
         list_share = {lid: level_rank(lvl) for kind, lid, lvl in shares if kind == "list"}
+        is_person = account.kind == AccountKind.person
         sections = {}
         for sid, private in section_rows:
-            lvl = _section_rule(role, private, sec_share.get(sid, 0))
+            lvl = _section_rule(role, private, sec_share.get(sid, 0), is_person=is_person)
             if lvl:
                 sections[sid] = lvl
         lists = {}
         for lid, sid, list_private, _section_private in rows:
-            lvl = _list_rule(role, list_private, sections.get(sid, 0), list_share.get(lid, 0))
+            lvl = _list_rule(
+                role, list_private, min(sections.get(sid, 0), EDIT), list_share.get(lid, 0)
+            )
             if lvl:
                 lists[lid] = lvl
 
     # (b) Apply account-level boundaries chosen by the owning member (or admin).
     lists, sections, scope_restricted = _apply_boundary(lists, sections, section_of, acct_scope)
-    # (c) Apply token-level limits.
-    lists, sections, token_restricted = _apply_boundary(lists, sections, section_of, limit)
+    # (c) Apply token-level limits. A guest browser session carries `{"level": "edit"}` with no
+    # section/list pin so its reach follows the account's shares, including Partner shares.
+    is_default_guest_browser = bool(
+        token is not None
+        and token.browser_session
+        and account.kind == AccountKind.person
+        and limit == {"level": "edit"}
+    )
+    lists, sections, token_restricted = _apply_boundary(
+        lists, sections, section_of, limit, keep_partner=is_default_guest_browser
+    )
 
     lists = {lid: min(lvl, cap) for lid, lvl in lists.items() if min(lvl, cap) > 0}
-    sections = {sid: min(lvl, cap) for sid, lvl in sections.items() if min(lvl, cap) > 0}
+    sections = {
+        sid: (lvl if lvl == PARTNER and cap >= EDIT else min(lvl, cap))
+        for sid, lvl in sections.items()
+        if (lvl == PARTNER and cap >= EDIT) or min(lvl, cap) > 0
+    }
     for lid in lists:
         sections.setdefault(section_of[lid], 0)
     restricted_lists = scope_restricted or token_restricted
@@ -410,18 +455,24 @@ def agent_projects(session: Session, agent_id: str) -> set[str]:
     return {sid if kind == "section" else section_of.get(sid, sid) for kind, sid in rows}
 
 
-def _section_rule(role: Role, private: bool, share: int) -> int:
+def _section_rule(role: Role, private: bool, share: int, *, is_person: bool = True) -> int:
     """An account's level on a section: owners and admins edit every one, members every one
-    that is not private; a share can only add to that."""
+    that is not private; a share can only add to that. `partner` applies only to a person on
+    a private section (never on a public section, never for an agent or owner/admin)."""
     full = role in (Role.owner, Role.admin)
-    return max(EDIT if full or (role == Role.member and not private) else 0, share)
+    if full:
+        return EDIT
+    if share == PARTNER and (not private or not is_person):
+        share = EDIT
+    return max(EDIT if role == Role.member and not private else 0, share)
 
 
 def _list_rule(role: Role, private: bool, section_level: int, share: int) -> int:
-    """An account's level on a list: its section's, unless the list is private (then only an
-    owner or admin keeps it); a share can only add to that."""
+    """An account's level on a list: its section's (capped at edit), unless the list is private
+    (then only an owner or admin keeps it); a share can only add to that."""
     full = role in (Role.owner, Role.admin)
-    return max(0 if private and not full else section_level, share)
+    inherited = min(section_level, EDIT)
+    return max(0 if private and not full else inherited, min(share, EDIT))
 
 
 def levels_on(
@@ -453,9 +504,9 @@ def levels_on(
         shares[(account_id, kind)] = level_rank(lvl)
     out: dict[str, int] = {}
     accounts_rows = session.execute(
-        select(Account.id, Account.role, Account.owner_account_id, Account.scope_json).where(
-            Account.disabled_at.is_(None)
-        )
+        select(
+            Account.id, Account.role, Account.kind, Account.owner_account_id, Account.scope_json
+        ).where(Account.disabled_at.is_(None))
     ).all()
 
     def _narrow_scope(lvl: int, scope_json: Any) -> int:
@@ -472,21 +523,27 @@ def levels_on(
         bound_cap = level_rank(scope_json.get("level"))
         return min(lvl, bound_cap) if bound_cap else lvl
 
-    for account_id, role, owner_id, scope_json in accounts_rows:
+    for account_id, role, kind, owner_id, scope_json in accounts_rows:
         if owner_id is not None:
             continue
         role = Role(role or Role.member)
-        lvl = _section_rule(role, section_private, shares.get((account_id, "section"), 0))
+        lvl = _section_rule(
+            role,
+            section_private,
+            shares.get((account_id, "section"), 0),
+            is_person=(kind == AccountKind.person),
+        )
         if scope_kind == "list":
             lvl = _list_rule(role, list_private, lvl, shares.get((account_id, "list"), 0))
         lvl = _narrow_scope(lvl, scope_json)
         if lvl:
             out[account_id] = lvl
-    # Member-owned personal agents inherit their owning member's current level, narrowed by scope.
-    for account_id, _role, owner_id, scope_json in accounts_rows:
+    # Member-owned personal agents inherit their owning member's current level, narrowed by scope
+    # (never Partner authority).
+    for account_id, _role, _kind, owner_id, scope_json in accounts_rows:
         if owner_id is None:
             continue
-        owner_lvl = _narrow_scope(out.get(owner_id, 0), scope_json)
+        owner_lvl = _narrow_scope(min(out.get(owner_id, 0), EDIT), scope_json)
         if owner_lvl > 0:
             out[account_id] = owner_lvl
     return out
@@ -536,6 +593,61 @@ def _project_agents(
         if agent_id not in since or created_at < since[agent_id]:
             since[agent_id] = created_at
     return out, since, ids
+
+
+def has_partner_share(session: Session, account_id: str) -> bool:
+    """Whether `account_id` is an active person holding at least one Partner share on a private
+    section. A partner's browser session renews while used instead of ending after 30 days."""
+    with unrestricted(session), session.no_autoflush:
+        account = session.get(Account, account_id)
+        if account is None or account.disabled_at is not None or account.kind != AccountKind.person:
+            return False
+        return (
+            session.scalar(
+                select(Share.id)
+                .join(Section, Section.id == Share.scope_id)
+                .where(
+                    Share.account_id == account_id,
+                    Share.scope_kind == "section",
+                    Share.level == ShareLevel.partner,
+                    Section.private.is_(True),
+                )
+                .limit(1)
+            )
+            is not None
+        )
+
+
+def session_deadline(session: Session, token: Token, account: Account) -> datetime | None:
+    """Effective expiry instant for `token`. For a partner's browser session, active use slides
+    the 30-day inactivity deadline forward from `last_used_at` (or `created_at`)."""
+    if not token.browser_session or token.expires_at is None:
+        return token.expires_at
+    if has_partner_share(session, account.id):
+        anchor = token.last_used_at or token.created_at
+        sliding = anchor + timedelta(days=PARTNER_SESSION_DAYS)
+        return sliding if sliding > token.expires_at else token.expires_at
+    return token.expires_at
+
+
+def is_token_expired(
+    session: Session, token: Token, account: Account, now: datetime | None = None
+) -> bool:
+    """Whether `token` has expired for `account`, respecting sliding renewal for partners."""
+    deadline = session_deadline(session, token, account)
+    return deadline is not None and deadline <= (now or utcnow())
+
+
+def visible_session_expires_at(
+    session: Session, token: Token | None, account: Account
+) -> datetime | None:
+    """The fixed end date shown to the user for a browser session: null for bearer tokens and
+    for partners whose access renews automatically while in use."""
+    if token is None or not token.browser_session:
+        return None
+    if has_partner_share(session, account.id):
+        return None
+    return token.expires_at
 
 
 def _any_private(session: Session) -> bool:
@@ -1967,14 +2079,44 @@ def check_object(
                     "only this account, its owning member, or a manager can change a connection"
                 )
         return  # Exact bound credential is enforced by the connection service.
-    if isinstance(obj, Token) and obj.account_id == access.account_id:
-        return  # revoking your own token is always allowed, even with a read token
+    if isinstance(obj, Token):
+        if obj.account_id == access.account_id:
+            return  # revoking your own token is always allowed, even with a read token
+        if (
+            field_name in ("revoked_at", "expires_at")
+            and obj.browser_session
+            and access.partner_sections()
+        ):
+            with session.no_autoflush, unrestricted(session):
+                target = session.get(Account, obj.account_id)
+                is_other_partner = (
+                    session.scalar(
+                        select(Share.id)
+                        .where(
+                            Share.account_id == obj.account_id,
+                            Share.scope_kind == "section",
+                            Share.scope_id.in_(list(access.partner_sections())),
+                            Share.level == ShareLevel.partner,
+                        )
+                        .limit(1)
+                    )
+                    is not None
+                )
+            if (
+                target is not None
+                and target.kind == AccountKind.person
+                and target.role == Role.guest
+                and not is_other_partner
+            ):
+                return
     need = _need(obj)
     if access.cap < need:
         raise Forbidden(f"this token can only {LEVEL_NAME[access.cap]}")
     if access.lists is None:
         return
     if isinstance(obj, Section):
+        if field_name == "private" and not access.is_admin:
+            raise Forbidden("only an owner or admin can change privacy")
         if field_name == "position" and (access.role == Role.guest or access.limited):
             raise Forbidden("guests and limited tokens cannot reorder global sections")
         if obj.id in (access.sections or {}) or field_name is not None:
@@ -1985,6 +2127,8 @@ def check_object(
             raise Forbidden("guests and list-limited tokens cannot create sections")
         return
     if isinstance(obj, List):
+        if field_name == "private" and not access.is_admin:
+            raise Forbidden("only an owner or admin can change privacy")
         if field_name is None:
             if access.section_level(obj.section_id) < EDIT and access.list_level(obj.id) < EDIT:
                 raise _deny(EDIT, "add lists to this section")
@@ -2090,9 +2234,11 @@ def check_object(
             raise Forbidden("only an owner or admin can change workspace settings")
         return
     if isinstance(obj, Share):
-        if not access.is_admin:
-            raise Forbidden("only an owner or admin can share")
-        return
+        if access.is_admin:
+            return
+        if _partner_may_write_share(session, access, obj, field_name=field_name, value=value):
+            return
+        raise Forbidden("only an owner or admin can share")
     if isinstance(obj, Invitation):
         if access.is_admin:
             return
@@ -2102,17 +2248,69 @@ def check_object(
             and obj.section_id is None
         ):
             return
+        if (
+            obj.section_id is not None
+            and access.is_partner(obj.section_id)
+            and obj.role == Role.guest
+            and obj.level != ShareLevel.partner
+            and obj.account_id != access.account_id
+        ):
+            return
+        if (
+            obj.section_id is None
+            and obj.role == Role.guest
+            and field_name == "revoked_at"
+            and access.partner_sections()
+        ):
+            return
         raise Forbidden("only an owner or admin can manage invitations")
     if isinstance(obj, Account):
         if (
-            obj.id != access.account_id
-            and not access.is_admin
-            and not (obj.kind == AccountKind.agent and obj.owner_account_id == access.account_id)
+            obj.id == access.account_id
+            or access.is_admin
+            or (obj.kind == AccountKind.agent and obj.owner_account_id == access.account_id)
         ):
-            raise Forbidden("only an owner or admin can change other accounts")
-        return
+            return
+        if (
+            access.partner_sections()
+            and obj.kind == AccountKind.person
+            and obj.role == Role.guest
+            and (
+                (field_name is None and (sa_inspect(obj).transient or obj in session.new))
+                or field_name in ("email", "email_verified")
+            )
+        ):
+            return
+        raise Forbidden("only an owner or admin can change other accounts")
     if access.role == Role.guest and type(obj).__name__ not in _GUEST_GLOBAL:
         raise Forbidden("guests can only work inside the lists shared with them")
+
+
+def _partner_may_write_share(
+    session: Session,
+    access: Access,
+    obj: Share,
+    *,
+    field_name: str | None = None,
+    value: Any = None,
+) -> bool:
+    """Whether a partner on a private section may change or revoke `obj`: only for an active
+    guest person (never self, owner, admin, member, agent, or another partner), never granting
+    or removing `partner`, and only within the partner's section."""
+    if obj.account_id == access.account_id:
+        return False
+    if obj.level == ShareLevel.partner or value == ShareLevel.partner:
+        return False
+    with session.no_autoflush, unrestricted(session):
+        target = session.get(Account, obj.account_id)
+        if target is None or target.kind != AccountKind.person or target.role != Role.guest:
+            return False
+        if obj.scope_kind == "section":
+            return access.is_partner(obj.scope_id)
+        if obj.scope_kind == "list" and field_name is None and obj in session.deleted:
+            lst = session.get(List, obj.scope_id)
+            return lst is not None and access.is_partner(lst.section_id)
+    return False
 
 
 # What a workspace agent's task asks and when it runs (service/guests.py): a guest changes none
@@ -2560,7 +2758,11 @@ class EventGate:
         self._agent_handles = set()
         account = session.get(Account, self.account_id)
         token = session.get(Token, self.token_id) if self.token_id else None
-        self.expires_at = token.expires_at if token is not None else None
+        self.expires_at = (
+            session_deadline(session, token, account)
+            if token is not None and account is not None
+            else (token.expires_at if token is not None else None)
+        )
         owner_disabled = False
         if account is not None and account.owner_account_id is not None:
             owner = session.get(Account, account.owner_account_id)
@@ -2571,11 +2773,7 @@ class EventGate:
             or owner_disabled
             or (
                 self.token_id
-                and (
-                    token is None
-                    or token.revoked_at
-                    or (token.expires_at and token.expires_at <= utcnow())
-                )
+                and (token is None or token.revoked_at or is_token_expired(session, token, account))
             )
         )
         if self.denied:
@@ -3237,6 +3435,21 @@ def require_admin(session: Session, what: str = "do this") -> None:
         raise Forbidden(f"only an owner or admin can {what}")
 
 
+def require_section_manager(
+    session: Session, section_id: str, what: str = "manage access for this section"
+) -> Access | None:
+    """Allow an owner/admin (unlimited admin token) or a Partner on `section_id`. Raises 404
+    when the caller cannot see `section_id` at all (no existence leak), else 403."""
+    found = caller(session)
+    if found is None or found.is_admin:
+        return found
+    if found.is_partner(section_id):
+        return found
+    if found.section_level(section_id) == 0:
+        raise NotFound(f"section {section_id} not found")
+    raise Forbidden(f"only an owner, admin or project partner can {what}")
+
+
 def require_admin_person(session: Session, actor: Any, what: str = "do this") -> None:
     """Require an owner or admin *person* (not an agent, even on an admin token)."""
     require_admin(session, what)
@@ -3250,6 +3463,7 @@ __all__ = [
     "CALLER_KEY",
     "COMMENT",
     "EDIT",
+    "PARTNER",
     "VIEW",
     "Access",
     "attach",

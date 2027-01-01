@@ -10,12 +10,11 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
 
 from slate import mailer
-from slate.api.auth import AdminAuth, DbSession, ReadAuth, WriteAuth, check_browser_write
-from slate.models import Account, Invitation, Token, utcnow
-from slate.service import accounts, collaboration, permissions
+from slate.api.auth import DbSession, ReadAuth, WriteAuth, check_browser_write
+from slate.models import Account, Invitation, Role, ShareLevel, Token, utcnow
+from slate.service import access, accounts, collaboration
 from slate.service.core import snapshot
 from slate.service.errors import Gone
 
@@ -31,7 +30,10 @@ class InviteIn(BaseModel):
     role: Literal["guest", "member", "admin"] = Field(
         default="guest", description="`guest` (requires a private section), `member`, or `admin`"
     )
-    level: Literal["edit"] = Field(default="edit", description="Always `edit` for guest invites")
+    level: Literal["edit", "partner"] = Field(
+        default="edit",
+        description="`edit` (guest) or `partner` (owner/admin only, on a private section)",
+    )
     email: str | None = Field(
         default=None, max_length=254, description="Optional email address to associate and email"
     )
@@ -126,8 +128,10 @@ def set_session_cookie(
 
 
 @router.post("/invitations", status_code=201)
-def issue(body: InviteIn, auth: AdminAuth, session: DbSession, response: Response) -> dict:
-    """Invite a person (guest on a private section, member, or admin); secret returned once."""
+def issue(body: InviteIn, auth: WriteAuth, session: DbSession, response: Response) -> dict:
+    """Invite a person (guest or partner on a private section, member, or admin); secret returned
+    once. Owners and admins may invite any allowed role/level; project Partners may invite guests
+    (`role='guest'`, `level='edit'`) to their private section only."""
     row, secret = collaboration.issue(
         session,
         auth.actor,
@@ -136,6 +140,7 @@ def issue(body: InviteIn, auth: AdminAuth, session: DbSession, response: Respons
         handle=body.handle,
         display_name=body.display_name,
         role=body.role,
+        level=body.level,
         email=body.email,
     )
     emailed = False
@@ -146,39 +151,57 @@ def issue(body: InviteIn, auth: AdminAuth, session: DbSession, response: Respons
         **snapshot(row),
         "secret": secret,
         "role": row.role.value,
-        "level": "edit" if row.role.value == "guest" else None,
+        "level": (row.level or ShareLevel.edit).value if row.role == Role.guest else None,
         "emailed": emailed,
     }
 
 
 def _row(session, row: Invitation) -> dict:
-    """The invitation plus the guest's name and its browser session details (no credential)."""
-    account = session.get(Account, row.account_id)
-    token = session.get(Token, row.token_id) if row.token_id else None
+    """The invitation plus the guest's name, inviter, and browser session details (no secret)."""
+    with access.unrestricted(session):
+        account = session.get(Account, row.account_id)
+        inviter = session.get(Account, row.created_by) if row.created_by else None
+        token = session.get(Token, row.token_id) if row.token_id else None
+    visible_exp = (
+        access.visible_session_expires_at(session, token, account)
+        if token is not None and account is not None
+        else None
+    )
+    expired = bool(
+        token is not None
+        and account is not None
+        and token.revoked_at is None
+        and access.is_token_expired(session, token, account)
+    )
+    renews = bool(account is not None and access.has_partner_share(session, account.id))
     return {
         **snapshot(row),
+        "level": (row.level or ShareLevel.edit).value if row.role == Role.guest else None,
         "display_name": account.display_name if account else None,
         "handle": account.handle if account else None,
-        "session_expires_at": token.expires_at if token else None,
+        "invited_by_id": row.created_by,
+        "invited_by_name": inviter.display_name if inviter else None,
+        "session_expires_at": visible_exp,
+        "session_expired": expired,
+        "session_renews": renews,
         "session_revoked_at": token.revoked_at if token else None,
         "session_user_agent": token.user_agent if token else None,
     }
 
 
 @router.get("/invitations")
-def invitations(auth: AdminAuth, session: DbSession, section_id: str | None = None) -> list[dict]:
-    """Invitation lifecycle (admin only), optionally filtered to one section."""
-    permissions._require_manager(auth.principal)
-    q = select(Invitation).order_by(Invitation.created_at.desc())
-    if section_id is not None:
-        q = q.where(Invitation.section_id == section_id)
-    return [_row(session, row) for row in session.scalars(q)]
+def invitations(auth: ReadAuth, session: DbSession, section_id: str | None = None) -> list[dict]:
+    """Invitation lifecycle: all (or one section) for owners and admins; only non-partner guest
+    invitations in their own partner section for a project Partner."""
+    rows = collaboration.list_invitations(session, by=auth.principal, section_id=section_id)
+    return [_row(session, row) for row in rows]
 
 
 @router.post("/invitations/{invitation_id}/extend")
-def extend(invitation_id: str, auth: AdminAuth, session: DbSession) -> dict:
+def extend(invitation_id: str, auth: WriteAuth, session: DbSession) -> dict:
     """Push the accepted invitation's browser session out to thirty days from now
-    (`session.extended`). 422 before acceptance; 410 once cancelled or signed out."""
+    (`session.extended`). 422 before acceptance; 410 once cancelled or signed out. Allowed to
+    owners/admins, and to project Partners for guests in their section."""
     row, _ = collaboration.extend(
         session, auth.actor, by=auth.principal, invitation_id=invitation_id
     )
@@ -188,12 +211,13 @@ def extend(invitation_id: str, auth: AdminAuth, session: DbSession) -> dict:
 @router.post("/invitations/{invitation_id}/reissue", status_code=201)
 def reissue(
     invitation_id: str,
-    auth: AdminAuth,
+    auth: WriteAuth,
     session: DbSession,
     response: Response,
     send_email: bool = False,
 ) -> dict:
-    """A fresh single-use link for the same person; optionally re-emails when SMTP is set."""
+    """A fresh single-use link for the same person; optionally re-emails when SMTP is set.
+    Allowed to owners/admins, and to project Partners for guests in their section."""
     row, secret = collaboration.reissue(
         session, auth.actor, by=auth.principal, invitation_id=invitation_id
     )
@@ -205,15 +229,16 @@ def reissue(
         **snapshot(row),
         "secret": secret,
         "role": row.role.value,
-        "level": "edit" if row.role.value == "guest" else None,
+        "level": (row.level or ShareLevel.edit).value if row.role == Role.guest else None,
         "reissued_from": invitation_id,
         "emailed": emailed,
     }
 
 
 @router.delete("/invitations/{invitation_id}", status_code=204)
-def revoke(invitation_id: str, auth: AdminAuth, session: DbSession) -> Response:
-    """Cancel an invitation and its issued session; remove shares separately to end all access."""
+def revoke(invitation_id: str, auth: WriteAuth, session: DbSession) -> Response:
+    """Cancel an invitation and its issued session; remove shares separately to end all access.
+    Allowed to owners/admins, and to project Partners for guests in their section."""
     collaboration.revoke(session, auth.actor, by=auth.principal, invitation_id=invitation_id)
     return Response(status_code=204)
 

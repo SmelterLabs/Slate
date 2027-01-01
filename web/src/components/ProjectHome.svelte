@@ -8,7 +8,7 @@
   import DocsHub from './docs/DocsHub.svelte';
   import Icon from './Icon.svelte';
   import NeedsPanel from './work/NeedsPanel.svelte';
-  import { atLeast, sectionLevel } from '../lib/permissions';
+  import { atLeast, isPartnerOn, sectionLevel } from '../lib/permissions';
   import { safeWhiteboard } from '../lib/collaboration';
   import { myWork } from '../lib/mywork';
   import type { Section } from '../lib/types';
@@ -41,6 +41,8 @@
   const listIds = $derived(new Set(lists.map((l) => l.id)));
   const meId = $derived(board.me?.account.id ?? '');
   const isGuest = $derived(board.me?.account.role === 'guest');
+  const isPartner = $derived(isPartnerOn(board.me?.access, id));
+  const canShareSection = $derived(board.canManage || isPartner);
   const canEdit = $derived(atLeast(sectionLevel(board.me?.access, id), 'edit'));
   const work = $derived(
     myWork(
@@ -167,10 +169,19 @@
       <div>
         <h3 class="guest-welcome-title">Welcome to {projectName}</h3>
         <p class="muted small">
-          {#if project?.invited_by_name}{project.invited_by_name} invited you to this project.{:else}You have access to this project.{/if}
+          {#if isPartner}
+            {#if project?.invited_by_name}{project.invited_by_name} made you a partner on this project.{:else}You're a partner on this project.{/if} You can edit everything here and invite guests.
+          {:else if project?.invited_by_name}
+            {project.invited_by_name} invited you to this project.
+          {:else}
+            You have access to this project.
+          {/if}
         </p>
       </div>
       <div class="guest-welcome-actions">
+        {#if isPartner}
+          <button type="button" class="chip-btn" onclick={() => board.openShare('section', id)}>Share &amp; invite</button>
+        {/if}
         <a class="chip-btn" href="#/section/{id}/chat" onclick={openSectionChat}>Open chat</a>
         {#if safeWhiteboard(project?.section.whiteboard_url)}
           <a
@@ -221,7 +232,7 @@
             >
           {/if}
         {/if}
-        {#if board.canManage}
+        {#if canShareSection}
           <button type="button" class="chip-btn" onclick={() => board.openShare('section', id)}>Share &amp; invite</button>
         {/if}
       </div>

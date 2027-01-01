@@ -4,10 +4,10 @@
   // nothing; a member with everything that is not private; owners and admins see everything.
   import { onDestroy } from 'svelte';
   import { get, put } from '../../lib/api';
-  import { LEVEL_LABEL, LEVELS, ROLE_HINT, ROLE_LABEL, reachLabel } from '../../lib/permissions';
+  import { LEVEL_LABEL, LEVELS, ROLE_HINT, ROLE_LABEL, SECTION_LEVELS, reachLabel } from '../../lib/permissions';
   import { saveControl } from '../../lib/control';
   import { board } from '../../lib/store.svelte';
-  import type { Level, Member, Share } from '../../lib/types';
+  import type { Level, Member, SectionLevel, Share } from '../../lib/types';
   import Icon from '../Icon.svelte';
   import { trapFocus } from '../../lib/focustrap';
 
@@ -15,7 +15,7 @@
 
   interface Effective {
     all: boolean;
-    sections: Record<string, Level>;
+    sections: Record<string, SectionLevel>;
     lists: Record<string, Level>;
   }
 
@@ -47,7 +47,7 @@
   const direct = (kind: 'section' | 'list', id: string) =>
     shares.find((s) => s.scope_kind === kind && s.scope_id === id)?.level ?? '';
 
-  function has(kind: 'section' | 'list', id: string): Level | null {
+  function has(kind: 'section' | 'list', id: string): SectionLevel | null {
     if (!eff) return null;
     if (eff.all) return 'edit';
     return (kind === 'list' ? eff.lists[id] : eff.sections[id]) ?? null;
@@ -97,7 +97,7 @@
           >
           <select aria-label="Share {sec.name}" value={direct('section', sec.id)} disabled={busy} onchange={(e) => change(e.currentTarget, 'section', sec.id)}>
             <option value="">{member.role === 'member' && !sec.private ? 'Default (edit)' : 'Not shared'}</option>
-            {#each LEVELS as l (l)}<option value={l}>{LEVEL_LABEL[l]}</option>{/each}
+            {#each (sec.private && member.account.kind === 'person' ? SECTION_LEVELS : LEVELS) as l (l)}<option value={l}>{LEVEL_LABEL[l]}</option>{/each}
           </select>
         </div>
         {#each board.listsOf(sec.id) as lst (lst.id)}

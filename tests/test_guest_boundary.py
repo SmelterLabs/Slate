@@ -61,6 +61,7 @@ def world(client, alex):
     agent, ah = _account(client, alex, "my-agent", "agent", "member")
     helper, hh = _account(client, alex, "other-agent", "agent", "guest")
     guest, gh = _account(client, alex, "guest", "person", "guest")
+    partner, ph = _account(client, alex, "partner", "person", "guest")
     for acct in (agent, helper, guest):
         _ok(
             client.put(
@@ -74,6 +75,18 @@ def world(client, alex):
                 headers=alex,
             )
         )
+    _ok(
+        client.put(
+            f"{API}/shares",
+            json={
+                "account_id": partner["id"],
+                "scope_kind": "section",
+                "scope_id": sec["id"],
+                "level": "partner",
+            },
+            headers=alex,
+        )
+    )
     # A tag that lives only on a list the guest cannot see.
     elsewhere = _ok(
         client.post(
@@ -410,7 +423,7 @@ def world(client, alex):
         "agent_headers": ah,
         "elsewhere_card": secret_card["id"],
         "hidden_ids": [elsewhere["id"], hidden["id"]],
-        "guests": {"guest": gh, "other-agent": hh},
+        "guests": {"guest": gh, "partner": ph, "other-agent": hh},
         "drawer_id": drawer["id"],
         "ids": {
             "item_id": [card["id"], made["id"]],
@@ -469,6 +482,7 @@ def test_no_get_route_shows_a_guest_the_workspace_agent(client, world):
     calls = [
         *_calls(client, world["ids"]),
         *EXTRA,
+        f"/api/v1/invitations?section_id={world['ids']['section_id'][0]}",
         f"/api/v1/lists/{world['drawer_id']}/drawer",
         f"/api/v1/docs/{world['ids']['doc_id'][2]}/revisions/compare?from=1&to=2",
     ]
@@ -485,7 +499,7 @@ def test_no_get_route_shows_a_guest_the_workspace_agent(client, world):
     assert leaked == [], "\n".join(map(str, leaked))
 
 
-@pytest.mark.parametrize("who", ["guest", "other-agent"])
+@pytest.mark.parametrize("who", ["guest", "partner", "other-agent"])
 def test_added_view_fields_follow_the_shared_project(client, alex, world, who):
     headers = world["guests"][who]
     (section_id,) = world["ids"]["section_id"]
@@ -540,7 +554,7 @@ def test_the_project_agents_work_context_has_no_workspace_agent(client, alex, wo
     assert _leaks(r.text, world["agent"]) == []
 
 
-@pytest.mark.parametrize("who", ["guest", "other-agent"])
+@pytest.mark.parametrize("who", ["guest", "partner", "other-agent"])
 async def test_guest_mcp_views_match_the_rest_boundary(world, who):
     headers = world["guests"][who]
     async with http_mcp(headers) as mcp:
@@ -729,7 +743,7 @@ def test_a_list_only_guest_does_not_get_a_project_wide_next_step(client, alex, w
     assert project["next_step"] is None
 
 
-@pytest.mark.parametrize("who", ["guest", "other-agent"])
+@pytest.mark.parametrize("who", ["guest", "partner", "other-agent"])
 def test_parking_respects_the_guest_scheduling_boundary(client, world, who):
     headers = world["guests"][who]
     _, agent_card = world["ids"]["item_id"]

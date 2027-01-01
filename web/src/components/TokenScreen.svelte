@@ -12,6 +12,8 @@
     inviter_name: string | null;
     section_name: string | null;
     role: string;
+    level?: string | null;
+    renews?: boolean;
     handle: string;
     display_name: string;
     self_device: boolean;
@@ -386,7 +388,9 @@
         </h1>
         <p class="muted">
           {#if preview.self_device}
-            This signs this browser into your account (<strong>@{preview.handle}</strong>) with the same access{#if preview.session_expires_at} until {shortDate(preview.session_expires_at)}{/if}.
+            This signs this browser into your account (<strong>@{preview.handle}</strong>) with the same access{#if preview.session_expires_at} until {shortDate(preview.session_expires_at)}{:else if preview.renews} (renews while you use it){/if}.
+          {:else if preview.role === 'guest' && preview.level === 'partner' && preview.section_name}
+            You're joining <strong>{preview.section_name}</strong> as a <strong>partner</strong> — you can view and edit tasks, comments, files, and chat, and invite guests here, without seeing anything else in this workspace. Your sign-in renews automatically while you use it.
           {:else if preview.role === 'guest' && preview.section_name}
             You'll be able to view and edit tasks, comments, files, and chat in <strong>{preview.section_name}</strong> — nothing else in this workspace. This browser stays signed in for {preview.session_days} days.
           {:else}

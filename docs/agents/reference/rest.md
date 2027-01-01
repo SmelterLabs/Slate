@@ -375,44 +375,44 @@ Disconnect one credential without claiming a remote process has stopped.
 
 ### `POST /invitations`
 
-Scope: `admin`
+Scope: `write`
 
-Invite a person (guest on a private section, member, or admin); secret returned once.
+Invite a person (guest or partner on a private section, member, or admin); secret returned once. Owners and admins may invite any allowed role/level; project Partners may invite guests (`role='guest'`, `level='edit'`) to their private section only.
 
 - Body: `InviteIn`: `section_id`, `handle`\*, `display_name`\*, `role`, `level`, `email`, `send_email`
 - Returns: `201`
 
 ### `GET /invitations`
 
-Scope: `admin`
+Scope: `read`
 
-Invitation lifecycle (admin only), optionally filtered to one section.
+Invitation lifecycle: all (or one section) for owners and admins; only non-partner guest invitations in their own partner section for a project Partner.
 
 - Query: `section_id`
 - Returns: `200`
 
 ### `POST /invitations/{invitation_id}/extend`
 
-Scope: `admin`
+Scope: `write`
 
-Push the accepted invitation's browser session out to thirty days from now (`session.extended`). 422 before acceptance; 410 once cancelled or signed out.
+Push the accepted invitation's browser session out to thirty days from now (`session.extended`). 422 before acceptance; 410 once cancelled or signed out. Allowed to owners/admins, and to project Partners for guests in their section.
 
 - Returns: `200`
 
 ### `POST /invitations/{invitation_id}/reissue`
 
-Scope: `admin`
+Scope: `write`
 
-A fresh single-use link for the same person; optionally re-emails when SMTP is set.
+A fresh single-use link for the same person; optionally re-emails when SMTP is set. Allowed to owners/admins, and to project Partners for guests in their section.
 
 - Query: `send_email`
 - Returns: `201`
 
 ### `DELETE /invitations/{invitation_id}`
 
-Scope: `admin`
+Scope: `write`
 
-Cancel an invitation and its issued session; remove shares separately to end all access.
+Cancel an invitation and its issued session; remove shares separately to end all access. Allowed to owners/admins, and to project Partners for guests in their section.
 
 - Returns: `204`
 
@@ -496,35 +496,36 @@ List Shares
 
 ### `PUT /shares`
 
-Scope: `admin` · MCP: `slate_share set`
+Scope: `write` · MCP: `slate_share set`
 
-Share a section or list with an account at `view`, `comment` or `edit` (or change the level; `level: null` revokes). Returns the share, or null when revoked.
+Share a section or list with an account at `view`, `comment`, `edit`, or `partner` (private section person only; `level: null` revokes). Owners and admins manage all shares; a project Partner may change or revoke existing non-partner guests in their section only.
 
 - Body: `ShareIn`: `account_id`\*, `scope_kind`\*, `scope_id`\*, `level`\*
 - Returns: `200`
 
 ### `DELETE /shares/{share_id}`
 
-Scope: `admin`
+Scope: `write`
 
-Delete Share
+Revoke a share. Owners and admins manage all shares; a project Partner may revoke existing non-partner guests' section shares in their section only.
 
 - Returns: `204`
 
 ### `GET /sections/{section_id}/access`
 
-Scope: `admin`
+Scope: `read`
 
-Everyone who reaches this section, at what level and why (the sharing dialog).
+Everyone who reaches this section, at what level and why (the sharing dialog). Allowed to owners, admins, and Partners on this private section (workspace agents are omitted for partners).
 
 - Returns: `200` [list of AccessRow](#accessrow)
 
 ### `DELETE /sections/{section_id}/access/{account_id}`
 
-Scope: `admin` · MCP: `slate_share remove`
+Scope: `write` · MCP: `slate_share remove`
 
-Remove an account from this section in one change: deletes its section share (and any list shares inside this section), cancels its invitations for this section, and—when it is a guest with no other shared sections or lists—revokes every browser session on all devices.
+Remove an account from this section in one change: deletes its section share (and any list shares inside this section), cancels its invitations for this section (plus unused links it issued there), and—when it is a guest with no other shared sections or lists—revokes every browser session on all devices. When an owner or admin removes a Partner, guests that Partner invited keep access unless `remove_invited_guests=true`. Partners may remove non-partner guests in their section only.
 
+- Query: `remove_invited_guests`
 - Returns: `200` [SectionRemovalOut](#sectionremovalout)
 
 ### `GET /sections/{section_id}/private-preview`
@@ -537,9 +538,9 @@ Preview which workspace members and agents would lose access and have active wor
 
 ### `GET /lists/{list_id}/access`
 
-Scope: `admin` · MCP: `slate_share who`
+Scope: `read` · MCP: `slate_share who`
 
-Everyone who reaches this list, at what level and why (the sharing dialog).
+Everyone who reaches this list, at what level and why (the sharing dialog; admin only).
 
 - Returns: `200` [list of AccessRow](#accessrow)
 
@@ -2876,15 +2877,15 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### ShareOut
 
-`id`: string, `account_id`: string, `scope_kind`: `section` \| `list`, `scope_id`: string, `level`: `view` \| `comment` \| `edit`, `created_by`: string, `created_at`: date-time
+`id`: string, `account_id`: string, `scope_kind`: `section` \| `list`, `scope_id`: string, `level`: `view` \| `comment` \| `edit` \| `partner`, `created_by`: string, `created_at`: date-time
 
 ### AccessRow
 
-`account_id`: string, `level`: `view` \| `comment` \| `edit`, `via`: `role` \| `section` \| `share`, `share_id`: string?
+`account_id`: string, `handle`: string?, `display_name`: string?, `kind`: `person` \| `agent`?, `role`: `owner` \| `admin` \| `member` \| `guest`?, `level`: `view` \| `comment` \| `edit` \| `partner`, `via`: `role` \| `section` \| `share`, `share_id`: string?, `invited_by_id`: string?, `invited_by_name`: string?
 
 ### SectionRemovalOut
 
-`removed_shares`: integer, `revoked_invitations`: integer, `revoked_sessions`: integer, `remaining_shares`: integer
+`removed_shares`: integer, `revoked_invitations`: integer, `revoked_sessions`: integer, `remaining_shares`: integer, `removed_invited_guests`: integer
 
 ### PrivatePreviewOut
 

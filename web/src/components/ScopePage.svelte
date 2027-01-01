@@ -25,7 +25,7 @@
   import { badge, channelKey } from '../lib/chat';
   import { chat as chatState } from '../lib/chat.svelte';
   import { docs as docsState } from '../lib/docs.svelte';
-  import { LEVEL_LABEL, atLeast, sectionLevel } from '../lib/permissions';
+  import { LEVEL_LABEL, atLeast, isPartnerOn, sectionLevel } from '../lib/permissions';
 
   let {
     scope,
@@ -213,7 +213,7 @@
           >Import CSV</button
         >
       {/if}
-      {#if scope.kind !== 'everything' && board.canManage && !kiosk}
+      {#if scope.kind !== 'everything' && !kiosk && (board.canManage || (scope.kind === 'section' && isPartnerOn(board.me?.access, scope.id)))}
         {@const target = scope}
         <button class="share-btn" onclick={() => board.openShare(target.kind, target.id)} title="Who can see and change this {target.kind}"
           ><Icon name="share" size={14} /> Share</button

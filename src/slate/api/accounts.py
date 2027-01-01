@@ -32,6 +32,7 @@ router = APIRouter(tags=["accounts"])
 Scope = Literal["read", "write", "admin"]
 Role = Literal["owner", "admin", "member", "guest"]
 Level = Literal["view", "comment", "edit"]
+SectionLevel = Literal["view", "comment", "edit", "partner"]
 
 
 class TokenLimit(BaseModel):
@@ -52,7 +53,7 @@ class MyAccess(BaseModel):
     manage: bool = Field(description="Owner or admin with an unlimited token")
     general: bool = Field(description="The General chat channel")
     limited: bool = Field(default=False, description="The token narrows the account (limit)")
-    sections: dict[str, Level | None] = Field(
+    sections: dict[str, SectionLevel | None] = Field(
         default_factory=dict, description="Section id -> level (null: seen through a list)"
     )
     lists: dict[str, Level] = Field(default_factory=dict)
@@ -93,7 +94,7 @@ class PersonalAgentIn(BaseModel):
 class EffectiveProjectOut(BaseModel):
     id: str
     name: str
-    level: Level | None
+    level: SectionLevel | None
     private: bool
 
 
@@ -654,7 +655,7 @@ def me_view(session, principal: accounts.Principal) -> MeOut:
         workspace_timezone=dates.workspace_timezone(),
         default_due_time=dates.format_hhmm(dates.default_due_time()),
         agent_start_time=dates.format_hhmm(dates.agent_start_time()),
-        session_expires_at=token.expires_at if token and token.browser_session else None,
+        session_expires_at=access.visible_session_expires_at(session, token, principal.account),
         allow_member_byo=agent_rules.allow_member_byo(session),
         system_account_id=system_account_id,
         account_email=principal.account.email,
@@ -671,7 +672,7 @@ def me(auth: ReadAuth, session: DbSession, request: Request, response: Response)
     ends)."""
     out = me_view(session, auth.principal)
     cookie = request.cookies.get(collaboration.COOKIE)
-    if out.session_expires_at is not None and cookie and not request.headers.get("authorization"):
+    if auth.principal.browser_session and cookie and not request.headers.get("authorization"):
         collaboration.set_session_cookie(response, request, cookie)
         response.headers["Cache-Control"] = "no-store"
     return out
@@ -875,7 +876,7 @@ def list_my_sessions(auth: ReadAuth, session: DbSession) -> list[SessionOut]:
             user_agent=t.user_agent,
             created_at=t.created_at,
             last_used_at=t.last_used_at,
-            expires_at=t.expires_at,
+            expires_at=access.visible_session_expires_at(session, t, auth.account),
             current=t.id == auth.principal.token_id,
         )
         for t in rows

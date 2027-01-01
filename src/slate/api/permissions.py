@@ -24,12 +24,13 @@ from slate.api.accounts import AccountOut
 from slate.api.auth import AdminAuth, DbSession, ReadAuth, WriteAuth
 from slate.dates import parse_when
 from slate.ratelimit import Slots
-from slate.service import accounts, audit, permissions, revert
+from slate.service import access, accounts, audit, permissions, revert
 
 router = APIRouter(tags=["permissions"])
 
 RoleName = Literal["owner", "admin", "member", "guest"]
 Level = Literal["view", "comment", "edit"]
+SectionLevel = Literal["view", "comment", "edit", "partner"]
 ScopeKind = Literal["section", "list"]
 
 
@@ -50,7 +51,11 @@ class ShareIn(BaseModel):
     account_id: str
     scope_kind: ScopeKind
     scope_id: str
-    level: Level | None = Field(description="null revokes the share")
+    level: SectionLevel | None = Field(
+        description=(
+            "`view`, `comment`, `edit`, or `partner` (private section person only); null revokes"
+        )
+    )
 
 
 class ShareOut(BaseModel):
@@ -60,18 +65,24 @@ class ShareOut(BaseModel):
     account_id: str
     scope_kind: ScopeKind
     scope_id: str
-    level: Level
+    level: SectionLevel
     created_by: str
     created_at: datetime
 
 
 class AccessRow(BaseModel):
     account_id: str
-    level: Level
+    handle: str | None = None
+    display_name: str | None = None
+    kind: Literal["person", "agent"] | None = None
+    role: RoleName | None = None
+    level: SectionLevel
     via: Literal["role", "section", "share"] = Field(
         description="role: owner/admin or a member's default; section: inherited; share: direct"
     )
     share_id: str | None
+    invited_by_id: str | None = None
+    invited_by_name: str | None = None
 
 
 class SectionRemovalOut(BaseModel):
@@ -79,6 +90,7 @@ class SectionRemovalOut(BaseModel):
     revoked_invitations: int
     revoked_sessions: int
     remaining_shares: int
+    removed_invited_guests: int = 0
 
 
 class PrivateAffectedAccount(BaseModel):
@@ -102,7 +114,7 @@ class AccountAccessOut(BaseModel):
     account_id: str
     role: RoleName
     all: bool = Field(description="true: every section and list (owner, admin, or no privacy)")
-    sections: dict[str, Level]
+    sections: dict[str, SectionLevel]
     lists: dict[str, Level]
 
 
@@ -249,9 +261,10 @@ def list_shares(
 
 
 @router.put("/shares", response_model=ShareOut | None)
-def put_share(body: ShareIn, auth: AdminAuth, session: DbSession) -> Any:
-    """Share a section or list with an account at `view`, `comment` or `edit` (or change the
-    level; `level: null` revokes). Returns the share, or null when revoked."""
+def put_share(body: ShareIn, auth: WriteAuth, session: DbSession) -> Any:
+    """Share a section or list with an account at `view`, `comment`, `edit`, or `partner`
+    (private section person only; `level: null` revokes). Owners and admins manage all shares;
+    a project Partner may change or revoke existing non-partner guests in their section only."""
     return permissions.share(
         session,
         auth.actor,
@@ -264,26 +277,43 @@ def put_share(body: ShareIn, auth: AdminAuth, session: DbSession) -> Any:
 
 
 @router.delete("/shares/{share_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_share(share_id: str, auth: AdminAuth, session: DbSession) -> Response:
+def delete_share(share_id: str, auth: WriteAuth, session: DbSession) -> Response:
+    """Revoke a share. Owners and admins manage all shares; a project Partner may revoke
+    existing non-partner guests' section shares in their section only."""
     permissions.revoke_share(session, auth.actor, by=auth.principal, share_id=share_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/sections/{section_id}/access", response_model=list[AccessRow])
-def section_access(section_id: str, _: AdminAuth, session: DbSession) -> list[dict]:
-    """Everyone who reaches this section, at what level and why (the sharing dialog)."""
+def section_access(section_id: str, _: ReadAuth, session: DbSession) -> list[dict]:
+    """Everyone who reaches this section, at what level and why (the sharing dialog). Allowed
+    to owners, admins, and Partners on this private section (workspace agents are omitted for
+    partners)."""
+    access.require_section_manager(session, section_id, "view access for this section")
     return permissions.who_can_see(session, "section", section_id)
 
 
 @router.delete("/sections/{section_id}/access/{account_id}", response_model=SectionRemovalOut)
 def remove_section_access(
-    section_id: str, account_id: str, auth: AdminAuth, session: DbSession
+    section_id: str,
+    account_id: str,
+    auth: WriteAuth,
+    session: DbSession,
+    remove_invited_guests: bool = False,
 ) -> dict:
     """Remove an account from this section in one change: deletes its section share (and any
-    list shares inside this section), cancels its invitations for this section, and—when it is a
-    guest with no other shared sections or lists—revokes every browser session on all devices."""
+    list shares inside this section), cancels its invitations for this section (plus unused
+    links it issued there), and—when it is a guest with no other shared sections or lists—revokes
+    every browser session on all devices. When an owner or admin removes a Partner, guests that
+    Partner invited keep access unless `remove_invited_guests=true`. Partners may remove
+    non-partner guests in their section only."""
     return permissions.remove_from_section(
-        session, auth.actor, by=auth.principal, section_id=section_id, account_id=account_id
+        session,
+        auth.actor,
+        by=auth.principal,
+        section_id=section_id,
+        account_id=account_id,
+        remove_invited_guests=remove_invited_guests,
     )
 
 
@@ -295,8 +325,9 @@ def section_private_preview(section_id: str, _: AdminAuth, session: DbSession) -
 
 
 @router.get("/lists/{list_id}/access", response_model=list[AccessRow])
-def list_access(list_id: str, _: AdminAuth, session: DbSession) -> list[dict]:
-    """Everyone who reaches this list, at what level and why (the sharing dialog)."""
+def list_access(list_id: str, auth: ReadAuth, session: DbSession) -> list[dict]:
+    """Everyone who reaches this list, at what level and why (the sharing dialog; admin only)."""
+    permissions._require_manager(auth.principal)
     return permissions.who_can_see(session, "list", list_id)
 
 
