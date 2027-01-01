@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { placeSection } from './structure';
-import { invitationRecovery, inviteSecretFrom, moreDestination, primaryDestinations, safeWhiteboard } from './collaboration';
+import { describeDevice, invitationRecovery, inviteSecretFrom, moreDestination, primaryDestinations, safeWhiteboard } from './collaboration';
 
 describe('pasted invitation links', () => {
   const secret = `invite_Ab12Cd34Ef56_${'x'.repeat(43)}`;
@@ -34,6 +34,28 @@ describe('invitation recovery', () => {
       expect(invitationRecovery(status)).not.toContain('fresh invitation');
     }
     expect(invitationRecovery(null)).toBe('');
+  });
+});
+
+describe('device labels from user agents', () => {
+  it('turns browser user agents into short device labels and ignores unknown clients', () => {
+    expect(
+      describeDevice(
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+      ),
+    ).toBe('Safari on iPhone');
+    expect(
+      describeDevice(
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+      ),
+    ).toBe('Chrome on Windows');
+    expect(
+      describeDevice(
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:133.0) Gecko/20100101 Firefox/133.0',
+      ),
+    ).toBe('Firefox on Mac');
+    expect(describeDevice('python-httpx/0.27.0')).toBeNull();
+    expect(describeDevice(null)).toBeNull();
   });
 });
 

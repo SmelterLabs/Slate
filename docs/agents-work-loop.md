@@ -468,18 +468,24 @@ An Ask is a comment addressed to one account, open until explicitly resolved; in
 item's assignees and `waiting_on`.
 
 - **Model**: `comments.assignee_id` (indexed), `resolved_at`,
-  `resolved_by_id`. **Service** `service/comments.py`: `add_comment(assignee=, keep_open=)`,
+  `resolved_by_id`. **Service** `service/comments.py`: `add_comment(assignee=, keep_open=,
+  answers_comment_id=)`,
   `assign_comment` (author or admin; assigning reopens), `resolve_comment` (assignee, author or
-  admin; idempotent), `open_asks(account, item_id=)`. Events `comment.assigned` (`after = {assignee:
-  handle, assignee_id, comment_id}`, null assignee when taken off) and `comment.resolved` (`after =
-  {comment_id, by, reason}`). Comments, including agent report notes, leave Asks open until explicit
-  resolution; `keep_open` is compatibility-only.
-- **REST/MCP**: `POST /items/{id}/comments {body_md, assignee, keep_open}`, `PATCH /comments/{id}
-  {body_md?, assignee?}` (`exclude_unset`: absent leaves it, null takes it off), `POST
-  /comments/{id}/resolve`, `GET /items?open_comment_for=<handle>`; MCP `slate_comment
-  add/assign/resolve`. Item views carry `open_asks` (assignee ids of open Asks, oldest first): the
-  card's "?" count for the viewer is computed on the board, so the cached view stays
-  viewer-independent.
+  admin; idempotent), `resolved_reasons_of`, `open_asks(account, item_id=)`. Events
+  `comment.assigned` (`after = {assignee: handle, assignee_id, comment_id}`, null assignee when
+  taken off) and `comment.resolved` (`after = {comment_id, by, reason}`). Over REST and MCP,
+  comments leave Asks open unless `answers_comment_id` explicitly names an open person-to-person
+  question addressed to the caller on the same card (resolved with `reason: "answered"` in the same
+  change; refused for agent questions or questions to agents); `keep_open` remains
+  compatibility-only. `CommentOut.resolved_reason` exposes `"answered"` vs `"resolved"` so the
+  board distinguishes answered person questions (with one-click **Reopen**) from closed ones.
+- **REST/MCP**: `POST /items/{id}/comments {body_md, assignee, keep_open, answers_comment_id}`,
+  `PATCH /comments/{id} {body_md?, assignee?}` (`exclude_unset`: absent leaves it, null takes it
+  off), `POST /comments/{id}/resolve`, `GET /items?open_comment_for=<handle>`, `GET /today/waiting`
+  (open person-to-person questions asked by the caller and cards waiting on other people, grouped
+  by person, oldest first); MCP `slate_comment add/assign/resolve`. Item views carry `open_asks`
+  (assignee ids of open Asks, oldest first): the card's "?" count for the viewer is computed on
+  the board, so the cached view stays viewer-independent.
 - **Queues**: check-in news `asked` (`checkin.why`, `comment.assigned` added to the SQL pre-filter),
   `/today` group `asked` (oldest Ask first; may overlap the other groups), My Work card "Asked of
   you" (client side, `mywork.askedOfMe`).

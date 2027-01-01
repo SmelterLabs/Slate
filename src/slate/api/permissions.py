@@ -74,6 +74,30 @@ class AccessRow(BaseModel):
     share_id: str | None
 
 
+class SectionRemovalOut(BaseModel):
+    removed_shares: int
+    revoked_invitations: int
+    revoked_sessions: int
+    remaining_shares: int
+
+
+class PrivateAffectedAccount(BaseModel):
+    account_id: str
+    handle: str
+    display_name: str
+    kind: Literal["person", "agent"]
+    role: RoleName
+    assigned: int = 0
+    asked: int = 0
+    watching: int = 0
+
+
+class PrivatePreviewOut(BaseModel):
+    already_private: bool
+    affected: list[PrivateAffectedAccount]
+    other_losing_access: int = 0
+
+
 class AccountAccessOut(BaseModel):
     account_id: str
     role: RoleName
@@ -251,10 +275,36 @@ def section_access(section_id: str, _: AdminAuth, session: DbSession) -> list[di
     return permissions.who_can_see(session, "section", section_id)
 
 
+@router.delete("/sections/{section_id}/access/{account_id}", response_model=SectionRemovalOut)
+def remove_section_access(
+    section_id: str, account_id: str, auth: AdminAuth, session: DbSession
+) -> dict:
+    """Remove an account from this section in one change: deletes its section share (and any
+    list shares inside this section), cancels its invitations for this section, and—when it is a
+    guest with no other shared sections or lists—revokes every browser session on all devices."""
+    return permissions.remove_from_section(
+        session, auth.actor, by=auth.principal, section_id=section_id, account_id=account_id
+    )
+
+
+@router.get("/sections/{section_id}/private-preview", response_model=PrivatePreviewOut)
+def section_private_preview(section_id: str, _: AdminAuth, session: DbSession) -> dict:
+    """Preview which workspace members and agents would lose access and have active work here
+    (assigned, asked or watching) if this section were made private."""
+    return permissions.private_preview(session, "section", section_id)
+
+
 @router.get("/lists/{list_id}/access", response_model=list[AccessRow])
 def list_access(list_id: str, _: AdminAuth, session: DbSession) -> list[dict]:
     """Everyone who reaches this list, at what level and why (the sharing dialog)."""
     return permissions.who_can_see(session, "list", list_id)
+
+
+@router.get("/lists/{list_id}/private-preview", response_model=PrivatePreviewOut)
+def list_private_preview(list_id: str, _: AdminAuth, session: DbSession) -> dict:
+    """Preview which members and agents would lose access and have active work here (assigned,
+    asked or watching) if this list were made private."""
+    return permissions.private_preview(session, "list", list_id)
 
 
 def _filter(

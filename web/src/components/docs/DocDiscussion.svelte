@@ -16,6 +16,7 @@
   import { docs } from '../../lib/docs.svelte';
   import { DRAFT_MAX_CHARS, draftKey, readDraft } from '../../lib/drafts';
   import { persisted } from '../../lib/drafts.svelte';
+  import { keepComposerFocus } from '../../lib/focus';
   import { ago } from '../../lib/format';
   import { renderMarkdown } from '../../lib/markdown';
   import { isSendKey, MentionPicker } from '../../lib/mentions.svelte';
@@ -80,6 +81,11 @@
   const ask = persisted(() => key('discussion-ask'));
   let sending = $state(false);
   let area = $state<HTMLTextAreaElement>();
+  let reviewArea = $state<HTMLTextAreaElement>();
+  let replyArea = $state<HTMLTextAreaElement>();
+  const discussionFocus = keepComposerFocus(() => area);
+  const reviewFocus = keepComposerFocus(() => reviewArea);
+  const replyFocus = keepComposerFocus(() => replyArea);
   const picker = new MentionPicker(() => board.pickable);
   const askable = $derived(board.pickable.filter((a) => a.id !== me));
   function track() {
@@ -104,17 +110,23 @@
   async function send() {
     const text = body.value.trim();
     if (!text || sending) return;
+    const restore = discussionFocus.capture();
+    restore();
     sending = true;
     const owner = key('discussion');
     const sent = body.value;
-    const c = await docs.comment(docId, text, { assignee: ask.value || null, viewed_revision: viewedRevision });
-    sending = false;
-    if (c && owner === key('discussion') && body.value === sent && unchangedStored(owner, sent)) {
-      body.value = '';
-      ask.value = '';
-      picker.close();
-      await tick();
-      feed?.scrollTo({ top: feed.scrollHeight });
+    try {
+      const c = await docs.comment(docId, text, { assignee: ask.value || null, viewed_revision: viewedRevision });
+      if (c && owner === key('discussion') && body.value === sent && unchangedStored(owner, sent)) {
+        body.value = '';
+        ask.value = '';
+        picker.close();
+        await tick();
+        feed?.scrollTo({ top: feed.scrollHeight });
+      }
+    } finally {
+      sending = false;
+      restore();
     }
   }
 
@@ -135,14 +147,21 @@
     const anchor: Anchor = { ...(docs.pendingAnchor ?? {}) };
     if (isFile && pageNo.value.trim() && !anchor.page) anchor.page = Number(pageNo.value);
     if (!text || sending || !Object.keys(anchor).length) return;
+    const restore = reviewFocus.capture();
+    restore();
     sending = true;
     const owner = reviewKey('review');
     const sent = reviewBody.value;
-    const c = await docs.comment(docId, text, { anchor, suggestion_md: isFile ? undefined : suggestion.value, assignee: reviewAsk.value || null, viewed_revision: docs.pendingRevision ?? viewedRevision });
-    sending = false;
-    if (c && owner === reviewKey('review') && reviewBody.value === sent && unchangedStored(owner, sent)) {
-      cancelReview();
-      docs.focusComment = c.id;
+    try {
+      const c = await docs.comment(docId, text, { anchor, suggestion_md: isFile ? undefined : suggestion.value, assignee: reviewAsk.value || null, viewed_revision: docs.pendingRevision ?? viewedRevision });
+      if (c && owner === reviewKey('review') && reviewBody.value === sent && unchangedStored(owner, sent)) {
+        cancelReview();
+        docs.focusComment = c.id;
+      }
+    } finally {
+      sending = false;
+      await tick();
+      restore();
     }
   }
   function startPageThread() {
@@ -155,14 +174,21 @@
   async function sendReply(root: DocComment) {
     const text = replyText.value.trim();
     if (!text || sending) return;
+    const restore = replyFocus.capture();
+    restore();
     sending = true;
     const owner = key('reply', root.id);
     const sent = replyText.value;
-    const c = await docs.comment(docId, text, { parent_id: root.id });
-    sending = false;
-    if (c && owner === key('reply', replyTo ?? '') && replyText.value === sent && unchangedStored(owner, sent)) {
-      replyText.value = '';
-      replyTo = null;
+    try {
+      const c = await docs.comment(docId, text, { parent_id: root.id });
+      if (c && owner === key('reply', replyTo ?? '') && replyText.value === sent && unchangedStored(owner, sent)) {
+        replyText.value = '';
+        replyTo = null;
+      }
+    } finally {
+      sending = false;
+      await tick();
+      restore();
     }
   }
   let editing = $state<string | null>(null);
@@ -244,7 +270,7 @@
           </select>
         </label>
         <span class="muted small">on {isFile ? `rev ${currentRev}` : `v${currentRev}`}</span>
-        <button class="primary" disabled={!body.value.trim() || sending} onclick={() => void send()}>Send</button>
+        <button class="primary" disabled={!body.value.trim() || sending} {...discussionFocus.button} onclick={() => void send()}>Send</button>
       </div>
     </div>
   {:else}
@@ -263,7 +289,7 @@
             <label class="dd-field"><span>Page</span><input bind:value={pageNo.value} inputmode="numeric" placeholder="e.g. 3 (optional)" /></label>
           {/if}
           <!-- svelte-ignore a11y_autofocus -->
-          <textarea id="review-body" bind:value={reviewBody.value} rows="3" placeholder="What should change here?" aria-label="Review comment" autofocus></textarea>
+          <textarea id="review-body" bind:this={reviewArea} bind:value={reviewBody.value} rows="3" placeholder="What should change here?" aria-label="Review comment" autofocus></textarea>
           {#if !isFile && a.quote}
             <label class="dd-field"><span>Suggest replacement text <span class="muted">(optional; Accept applies it)</span></span>
               <textarea bind:value={suggestion.value} rows="2" placeholder={a.quote} aria-label="Suggested replacement"></textarea>
@@ -277,7 +303,7 @@
               </select>
             </label>
             <button type="button" class="secondary" onclick={cancelReview}>Cancel</button>
-            <button class="primary" disabled={!reviewBody.value.trim() || sending}>Start thread</button>
+            <button class="primary" disabled={!reviewBody.value.trim() || sending} {...reviewFocus.button}>Start thread</button>
           </div>
         </form>
       {:else}
@@ -356,8 +382,8 @@
     <div class="dd-thread-tools">
       {#if replyTo === t.root.id}
         <!-- svelte-ignore a11y_autofocus -->
-        <textarea bind:value={replyText.value} rows="2" placeholder="Reply…" aria-label="Reply" autofocus onkeydown={(e) => { if (isSendKey(e)) { e.preventDefault(); void sendReply(t.root); } if (e.key === 'Escape') replyTo = null; }}></textarea>
-        <div class="dd-compose-row"><button class="secondary" onclick={() => { replyText.value = ''; replyTo = null; }}>Cancel</button><button class="primary" disabled={!replyText.value.trim() || sending} onclick={() => void sendReply(t.root)}>Reply</button></div>
+        <textarea bind:this={replyArea} bind:value={replyText.value} rows="2" placeholder="Reply…" aria-label="Reply" autofocus onkeydown={(e) => { if (isSendKey(e)) { e.preventDefault(); void sendReply(t.root); } if (e.key === 'Escape') replyTo = null; }}></textarea>
+        <div class="dd-compose-row"><button class="secondary" onclick={() => { replyText.value = ''; replyTo = null; }}>Cancel</button><button class="primary" disabled={!replyText.value.trim() || sending} {...replyFocus.button} onclick={() => void sendReply(t.root)}>Reply</button></div>
       {:else}
         <button class="link small" onclick={() => { replyTo = t.root.id; }}><Icon name="reply" size={12} /> Reply</button>
         {#if isReview || t.root.assignee_id}

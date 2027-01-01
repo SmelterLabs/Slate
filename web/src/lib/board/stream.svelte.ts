@@ -749,7 +749,11 @@ export class BoardStream extends BoardLoad {
     }
     if (
       ev.item_id &&
-      (ev.type === 'item.commented' || ev.type === 'comment.edited' || ev.type === 'comment.deleted')
+      (ev.type === 'item.commented' ||
+        ev.type === 'comment.edited' ||
+        ev.type === 'comment.deleted' ||
+        ev.type === 'comment.shared' ||
+        ev.type === 'comment.unshared')
     ) {
       this.latestCommentGen.set(ev.item_id, (this.latestCommentGen.get(ev.item_id) ?? 0) + 1);
     }

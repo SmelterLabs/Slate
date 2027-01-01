@@ -5,6 +5,7 @@
   import { board } from '../lib/store.svelte';
   import type { Item, Priority } from '../lib/types';
   import { PRIORITIES, quickDays } from '../lib/views';
+  import { isCompleteDate, MAX_DATE, MIN_DATE } from '../lib/when';
   import Dropdown from './Dropdown.svelte';
   import Icon from './Icon.svelte';
 
@@ -35,8 +36,13 @@
         >Pick <input
           type="date"
           aria-label="Pick a date"
+          min={MIN_DATE}
+          max={MAX_DATE}
           value={dateInput(item.due_at, item.due_date_only)}
-          onchange={(e) => e.currentTarget.value && due(e.currentTarget.value)}
+          onchange={(e) => {
+            const v = e.currentTarget.value;
+            if (isCompleteDate(v)) due(v);
+          }}
         /></label
       >
       {#if item.due_at}<button class="danger" onclick={() => due(null)}>Clear date</button>{/if}

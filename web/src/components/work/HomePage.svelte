@@ -1,7 +1,8 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import { workspaceFormatter } from '../../lib/timezone';
-  import { inbox, groupEntries, isActivityEntry, type InboxEntry } from '../../lib/inbox.svelte';
+  import { inbox, groupEntries, isLoudEntry, type InboxEntry } from '../../lib/inbox.svelte';
+  import { waiting } from '../../lib/waiting.svelte';
   import { verb } from '../../lib/history';
   import { BUCKETS, myWork, type Bucket } from '../../lib/mywork';
   import { ago } from '../../lib/format';
@@ -21,10 +22,18 @@
   const meId = $derived(board.me?.account.id ?? '');
   const work = $derived(myWork(board.workItems, meId, board.now));
   const sweepToday = $derived(isSweepDay(board.now, board.prefs.sweep_weekday ?? 4));
-  const fresh = $derived(groupEntries(inbox.entries.filter((e) => !e.read && !isActivityEntry(e))).slice(0, 6));
+  const fresh = $derived(groupEntries(inbox.entries.filter((e) => !e.read && isLoudEntry(e))).slice(0, 6));
+
+  $effect(() => {
+    waiting.start();
+    return () => waiting.stop();
+  });
+  const waitingTotal = $derived(waiting.groups.reduce((sum, g) => sum + g.entries.length, 0));
+  let waitingChoice = $state<boolean | null>(null);
+  const waitingOpen = $derived(waitingChoice ?? waitingTotal > 0);
 
   function line(e: InboxEntry): string {
-    const who = board.accountName(e.event.actor_id) ?? 'Someone';
+    const who = board.accountName(e.event.actor_id) ?? (e.event.source === 'system' ? 'Slate' : 'Someone');
     return `${who} ${verb(e.event, { name: (id) => board.accountName(id), status: statusName, title: (id) => board.items[id]?.title, now: board.now })}`;
   }
   function statusName(id: string): string | undefined {
@@ -141,13 +150,66 @@
       <div class="work-card">
         <h2><a href="#/inbox">Inbox</a> {#if inbox.unread}<span class="count hot">{inbox.unread}</span>{/if}</h2>
         {#each fresh as g (g.itemId ?? g.entries[0].event.id)}
+          {@const summary = line(g.entries[0])}
           <button class="work-note" onclick={() => inbox.open(g)}>
             <span class="t">{g.title}</span>
-            <span class="muted small">{line(g.entries[0])} · {ago(g.latest, board.now)}</span>
+            <span class="muted small">{summary} · {ago(g.latest, board.now)}</span>
+            {#if g.entries[0].excerpt && !summary.includes(g.entries[0].excerpt.slice(0, 24))}
+              <span class="inbox-excerpt" data-inbox-excerpt>{g.entries[0].excerpt}</span>
+            {/if}
           </button>
         {:else}
           <p class="muted small">You are all caught up.</p>
         {/each}
+      </div>
+
+      <div class="work-card" data-card="waiting-on-others">
+        <button
+          type="button"
+          class="waiting-head"
+          aria-expanded={waitingOpen}
+          onclick={() => (waitingChoice = !waitingOpen)}
+        >
+          <span class="caret" class:open={waitingOpen}><Icon name="chevronRight" size={14} /></span>
+          <span class="waiting-title">Waiting on others</span>
+          <span class="count">{waitingTotal}</span>
+        </button>
+        {#if waitingOpen}
+          {#if !waiting.groups.length}
+            <p class="muted small">You aren't waiting on anyone right now.</p>
+          {:else}
+            <div class="waiting-groups">
+              {#each waiting.groups as g (g.person_id)}
+                <div class="waiting-person" data-waiting-person={g.person_handle}>
+                  <div class="waiting-person-head">
+                    <span class="name">{g.person_name}</span>
+                    <span class="count">{g.entries.length}</span>
+                  </div>
+                  <ul class="waiting-list">
+                    {#each g.entries as entry (`${entry.item_id}:${entry.comment_id ?? 'wait'}`)}
+                      <li>
+                        <button
+                          type="button"
+                          class="waiting-row"
+                          data-waiting-item={entry.item_id}
+                          onclick={() => void board.open(entry.item_id)}
+                        >
+                          <span class="waiting-row-main">
+                            <span class="t">{entry.kind === 'question' && entry.text ? entry.text : entry.item_title}</span>
+                            <span class="muted small">
+                              {entry.kind === 'question' ? entry.item_title : `Waiting on ${g.person_name}`} · {entry.list_name}
+                            </span>
+                          </span>
+                          <span class="muted small waiting-age">{ago(entry.since, board.now)}</span>
+                        </button>
+                      </li>
+                    {/each}
+                  </ul>
+                </div>
+              {/each}
+            </div>
+          {/if}
+        {/if}
       </div>
 
       {#if work.blocked.length}

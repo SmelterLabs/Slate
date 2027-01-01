@@ -7,13 +7,14 @@
   // and an agent reads as the name of the file meant.
   import { untrack } from 'svelte';
   import { fileLine, fileSize } from '../../lib/activity';
-  import { askFor } from '../../lib/conversation';
+  import { askFor, offerAskPerson } from '../../lib/conversation';
   import { draftKey } from '../../lib/drafts';
   import { persisted } from '../../lib/drafts.svelte';
+  import { keepComposerFocus } from '../../lib/focus';
   import { isSendKey, MentionPicker } from '../../lib/mentions.svelte';
   import { board } from '../../lib/store.svelte';
   import { task } from '../../lib/task.svelte';
-  import type { Account, Attachment } from '../../lib/types';
+  import type { Account, Attachment, Comment } from '../../lib/types';
   import Avatars from '../Avatars.svelte';
   import Icon from '../Icon.svelte';
 
@@ -21,29 +22,90 @@
     itemId,
     onattach,
     askDefault = '',
-  }: { itemId: string; onattach: () => void; askDefault?: string } = $props();
+    projectGuests = [],
+    hiddenLatest = null,
+    canShareHidden = false,
+    sharingHidden = false,
+    onShareHidden,
+    answerQuestion = null,
+    answerAskerName = '',
+    onClearAnswerTarget,
+  }: {
+    itemId: string;
+    onattach: () => void;
+    askDefault?: string;
+    projectGuests?: Account[];
+    hiddenLatest?: Comment | null;
+    canShareHidden?: boolean;
+    sharingHidden?: boolean;
+    onShareHidden?: () => void;
+    answerQuestion?: Comment | null;
+    answerAskerName?: string;
+    onClearAnswerTarget?: () => void;
+  } = $props();
 
   const draft = persisted(() => draftKey.comment(itemId));
   let area = $state<HTMLTextAreaElement>();
   let sending = $state(false);
+  const composerFocus = keepComposerFocus(() => area);
   const picker = new MentionPicker(() => board.pickable);
   /** Ask: the handle this comment is addressed to ('' = a plain comment). */
   let ask = $state('');
   /** The viewer picked someone (or "no one") by hand: the default stops following the card. */
   let picked = $state(false);
+  /** The viewer chose "Keep it open" for the open person-to-person question this reply would answer. */
+  let keepOpen = $state(false);
+  // When there is an open person-to-person question addressed to the viewer on this card,
+  // prefer answering it (no agent Ask target) unless the viewer picks an Ask target by hand
+  // or @mentions an agent in the draft.
+  const effectiveAskDefault = $derived(answerQuestion ? '' : askDefault);
+
   let shownItem = '';
+  let shownAnswerId = '';
   $effect(() => {
     if (itemId !== shownItem) {
       shownItem = itemId;
       picked = false;
+      keepOpen = false;
+    }
+    const qid = answerQuestion?.id ?? '';
+    if (qid !== shownAnswerId) {
+      shownAnswerId = qid;
+      keepOpen = false;
     }
     // An agent @mentioned in the text is who the question is for ("@my-agent can you…"); a
     // comment that @mentions only people is a plain comment, not an Ask to the default agent.
-    if (!picked) ask = askFor(draft.value, askable, askDefault);
+    if (!picked) ask = askFor(draft.value, askable, effectiveAskDefault);
   });
   // Asking yourself is never what you mean: the picker lists everyone else.
   const askable = $derived(board.pickable.filter((a) => a.id !== board.me?.account.id));
   const askName = $derived(board.pickable.find((a) => a.handle === ask)?.display_name ?? ask);
+  // Answering a person-to-person question applies when not addressing this comment as a new Ask.
+  const willAnswer = $derived(!!answerQuestion && !ask);
+  // Typing @name of one person with a `?` offers "Ask Name"; never sends a question by itself.
+  const askOffer = $derived(offerAskPerson(draft.value, askable, ask));
+
+  // Warn before sending when writing to or asking a guest while the latest workspace-agent
+  // answer above is still hidden from them, with the same one-click Share action.
+  const addressedGuest = $derived.by((): Account | null => {
+    if (!hiddenLatest || !projectGuests.length) return null;
+    if (ask) {
+      const hit = projectGuests.find((g) => g.handle === ask);
+      if (hit) return hit;
+    }
+    const handles = new Set<string>();
+    for (const m of draft.value.matchAll(/(^|[^\w@])@([a-z][a-z0-9_-]{1,31})/gi)) {
+      handles.add(m[2].toLowerCase());
+    }
+    if (handles.size) {
+      const hit = projectGuests.find((g) => handles.has(g.handle.toLowerCase()));
+      if (hit) return hit;
+    }
+    return null;
+  });
+  const shareTargetLabel = $derived(
+    projectGuests.length === 1 ? projectGuests[0].display_name : 'guests',
+  );
 
   /** Put "@handle " in the box (Reply on a comment uses this). */
   export function mentionPerson(handle: string) {
@@ -54,6 +116,18 @@
       area?.setSelectionRange(draft.value.length, draft.value.length);
       autosize();
     });
+  }
+
+  /** Reply to a specific open person-to-person question: mark it answered by default and focus. */
+  export function replyToQuestion(handle: string) {
+    keepOpen = false;
+    ask = '';
+    picked = false;
+    if (handle) {
+      mentionPerson(handle);
+    } else {
+      area?.focus();
+    }
   }
 
   /** Focus the box; with `to` (a handle), what is typed next goes to that account. */
@@ -143,23 +217,32 @@
   async function send() {
     const text = draft.value.trim();
     if (!ready || sending) return;
+    const restore = composerFocus.capture();
     const body = [text, ...pending.map((a) => fileLine(a.filename))].filter(Boolean).join('\n');
+    const answersId = willAnswer && !keepOpen ? answerQuestion!.id : null;
+    restore();
     sending = true;
-    if (await task.comment(itemId, body, ask || null)) {
-      pending = [];
-      if (ask && board.pickable.some((a) => a.handle === ask && a.kind === 'agent')) {
-        try {
-          localStorage.setItem('slate.lastAsk', ask);
-        } catch {
-          // private mode: the default just falls back
+    try {
+      if (await task.comment(itemId, body, ask || null, answersId)) {
+        pending = [];
+        if (ask && board.pickable.some((a) => a.handle === ask && a.kind === 'agent')) {
+          try {
+            localStorage.setItem('slate.lastAsk', ask);
+          } catch {
+            // private mode: the default just falls back
+          }
         }
+        draft.value = '';
+        picked = false;
+        keepOpen = false;
+        ask = effectiveAskDefault;
+        onClearAnswerTarget?.();
+        queueMicrotask(autosize);
       }
-      draft.value = '';
-      picked = false;
-      ask = askDefault;
-      queueMicrotask(autosize);
+    } finally {
+      sending = false;
+      restore();
     }
-    sending = false;
   }
 
   function keys(e: KeyboardEvent) {
@@ -167,7 +250,7 @@
     if (isSendKey(e)) {
       e.preventDefault();
       void send();
-    } else if (e.key === 'Escape') {
+    } else if (e.key === 'Escape' && draft.value) {
       e.stopPropagation();
       area?.blur();
     }
@@ -208,6 +291,55 @@
       {#if attaching}<li class="chat-attach-busy muted small" role="status">Uploading…</li>{/if}
     </ul>
   {/if}
+  {#if willAnswer && answerQuestion}
+    <div class="composer-answer-bar" class:kept={keepOpen} role="status" data-answer-bar={keepOpen ? 'kept' : 'answering'}>
+      {#if !keepOpen}
+        <span>Answers {answerAskerName ? `${answerAskerName}'s` : 'this'} question</span>
+        <button
+          type="button"
+          class="composer-inline-btn"
+          data-keep-question-open
+          onclick={() => (keepOpen = true)}>Keep it open</button
+        >
+      {:else}
+        <span>Keeping {answerAskerName ? `${answerAskerName}'s` : 'this'} question open</span>
+        <button
+          type="button"
+          class="composer-inline-btn"
+          data-mark-question-answered
+          onclick={() => (keepOpen = false)}>Mark answered</button
+        >
+      {/if}
+    </div>
+  {/if}
+  {#if askOffer}
+    <div class="composer-ask-offer" role="status" data-ask-offer>
+      <span>Make this an open question for {askOffer.display_name}?</span>
+      <button
+        type="button"
+        class="composer-inline-btn"
+        data-offer-ask={askOffer.handle}
+        onclick={() => {
+          ask = askOffer.handle;
+          picked = true;
+        }}>Ask {askOffer.display_name}</button
+      >
+    </div>
+  {/if}
+  {#if addressedGuest && hiddenLatest}
+    <div class="composer-guest-warn" role="status" data-composer-hidden-warn>
+      <span>{addressedGuest.display_name} can't see the latest answer above.</span>
+      {#if canShareHidden && onShareHidden}
+        <button
+          type="button"
+          class="composer-share-btn"
+          data-composer-share
+          disabled={sharingHidden}
+          onclick={() => onShareHidden()}>Share with {shareTargetLabel}</button
+        >
+      {/if}
+    </div>
+  {/if}
   <textarea
     bind:this={area}
     bind:value={draft.value}
@@ -247,7 +379,7 @@
         <option value={a.handle}>{a.display_name}{a.kind === 'agent' ? ' 🤖' : ''}</option>
       {/each}
     </select>
-    <button class="send" disabled={!ready || sending} onclick={send}
+    <button class="send" disabled={!ready || sending} {...composerFocus.button} onclick={send}
       ><Icon name="send" size={14} /><span class="send-label">{ask ? `Ask ${askName}` : 'Comment'}</span></button
     >
   </div>
@@ -260,6 +392,70 @@
     border-radius: 10px;
     background: var(--panel);
     padding: 6px;
+  }
+  .composer-guest-warn {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    margin-bottom: 4px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--prio-high) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--prio-high) 35%, transparent);
+    font-size: 12px;
+    color: var(--text);
+  }
+  .composer-share-btn {
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .composer-share-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent-ink);
+  }
+  .composer-answer-bar,
+  .composer-ask-offer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 8px;
+    margin-bottom: 4px;
+    border-radius: 6px;
+    background: var(--accent-soft);
+    border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+    font-size: 12px;
+    color: var(--text);
+  }
+  .composer-answer-bar.kept {
+    background: var(--card-hover);
+    border-color: var(--line);
+    color: var(--muted);
+  }
+  .composer-inline-btn {
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .composer-inline-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent-ink);
   }
   .composer:focus-within {
     border-color: var(--accent);

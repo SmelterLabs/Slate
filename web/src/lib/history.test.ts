@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ev } from './fixtures';
-import { verb, type HistoryContext } from './history';
+import { describe as describeEvent, verb, type HistoryContext } from './history';
 
 const ctx: HistoryContext = { name: (id) => ({ c: 'Alex' })[id] ?? id, status: (s) => s };
 
@@ -71,5 +71,21 @@ describe('verb', () => {
   it('a doc mention says where and what', () => {
     const e = ev({ type: 'doc.mentioned', after: { mentions: ['agent'], title: 'Roof plan', excerpt: '@agent price it' } });
     expect(verb(e, ctx)).toBe('mentioned @agent in “Roof plan”: “@agent price it”');
+  });
+
+  it('attributes system reminders to Slate rather than Someone when the system account is unnamed', () => {
+    const unnamed: HistoryContext = { name: (id) => (id === 'c' ? 'Alex' : undefined), status: (s) => s };
+    const e = ev({
+      type: 'item.reminder',
+      source: 'system',
+      actor_id: 'sys_slate',
+      after: { account_id: 'c', note: 'Check proof' },
+    });
+    expect(describeEvent(e, unnamed)).toMatch(/^Slate reminded Alex: Check proof/);
+  });
+
+  it('describes sharing and unsharing an answer in plain words', () => {
+    expect(verb(ev({ type: 'comment.shared' }), ctx)).toBe('shared an answer with guests');
+    expect(verb(ev({ type: 'comment.unshared' }), ctx)).toBe('hid a shared answer from guests');
   });
 });

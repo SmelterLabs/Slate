@@ -62,6 +62,10 @@ class InboxEntry(BaseModel):
     list_id: str | None
     channel: str | None = Field(default=None, description="Chat channel key, for chat entries")
     doc_id: str | None = Field(default=None, description="The doc page, for a doc mention")
+    excerpt: str | None = Field(
+        default=None,
+        description="First words of the comment, question, or chat message (scrubbed for guests)",
+    )
 
 
 class InboxCount(BaseModel):

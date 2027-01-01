@@ -12,10 +12,18 @@ security contract, section project home, scoped directory/event rules, and
 sidebar behavior. Browser guests use expiring HttpOnly sessions; bearer tokens work alongside
 them.
 
-The guest invitation screen explains recovery for invalid/used/expired/revoked links separately
-from transient connection, rate-limit and server errors. `invitationRecovery` uses
-`ApiError.status`, not text matching. Missing invitation secrets are explained without submitting.
-See `web/e2e/invitation-recovery.spec.ts`.
+The guest invitation screen previews a valid unused link through `POST /api/v1/invitations/preview`
+(subject to the same per-client attempt limiter and `Cache-Control: no-store`, returning `410` with
+no names for invalid, used, revoked or expired links) so it can name the inviter, project, access
+and sign-in handle in plain words and explain why setting an optional password helps on other
+devices. When a link cannot be used, it offers **Already joined? Sign in** first and explains how
+to add a device without a password; opening a new link clears prior errors. `invitationRecovery`
+uses `ApiError.status`, not text matching. Missing invitation secrets are explained without
+submitting. Signed-in persons with a browser session can mint a 1-hour single-use second-device
+link via `POST /api/v1/me/device-link` (in **Settings → Account**), bound to their source session
+and capped to the same scopes, `limit_json` and `session_expires_at` (never extending or raising
+access, and revoked immediately on source sign-out or guest removal). See
+`web/e2e/invitation-recovery.spec.ts` and `web/e2e/invite-and-second-device.spec.ts`.
 
 **Sessions follow the shares, end visibly, and can be extended or re-issued.**
 `collaboration.accept` mints the browser token with `limit={"level": "edit"}` and no `section_ids`
@@ -29,15 +37,26 @@ inviter (inbox reason `access`, pushed by default, both board and server reason 
 through `tokens.expiry_notified_at`, re-armed by an extension. Admin
 routes `POST /invitations/{id}/extend` (`session.extended`, +30 days from now, refused once
 cancelled or signed out, and an admin's or the owner's only by someone who outranks them; a session that only ran out is extended too, and a browser that still
-holds its cookie is back in) and `POST /invitations/{id}/reissue` (a fresh single-use secret for the
-same guest and section, `after.reissued_from`; the old link stays valid) back the **Extend 30 days**
-and **Copy a link for another device** buttons in `InvitationPanel.svelte`, whose rows show the
-session's end (cancelling an invitation or session asks for a second confirmation click). `lib/collaboration.ts:inviteSecretFrom` lets `board.signIn` accept a pasted
-invitation link (the installed app has no address bar) through `POST /invitations/accept` in cookie
-mode. Gotcha: `GET /invitations` rows and `/me` read the token row, so a sign-out shows as
-`session_revoked_at`; the panel reloads on `invitation.*`, `session.extended` and `token.revoked`.
-Tests: `tests/test_guest_sessions.py`, `web/src/lib/collaboration.test.ts`, the pasted-link path in
-`web/e2e/collaboration.spec.ts`.
+holds its cookie is back in) and `POST /invitations/{id}/reissue` (a fresh single-use secret for the same guest and section,
+`after.reissued_from`; the old link stays valid) back the **Extend 30 days** and **Copy a link
+for another device** buttons in `InvitationPanel.svelte`, whose rows show the guest's name,
+device or date, and session status (pending rows offer **Cancel invitation**; live sessions offer
+**Sign out this device**, while **Remove** in `ShareDialog.svelte` calls
+`DELETE /sections/{id}/access/{account_id}` to end the share, section links and—when no other
+shares remain—every browser session across all devices). `lib/collaboration.ts:inviteSecretFrom`
+lets `board.signIn` accept a pasted invitation link (the installed app has no address bar)
+through `POST /invitations/accept` in cookie mode. Gotcha: `GET /invitations` rows and `/me`
+read the token row, so a sign-out shows as `session_revoked_at`; the panel reloads on
+`invitation.*`, `session.extended`, `token.revoked` and `share.revoked`. Tests:
+`tests/test_guest_sessions.py`, `tests/test_access_removal_and_private.py`,
+`web/src/lib/collaboration.test.ts`, the pasted-link path in `web/e2e/collaboration.spec.ts`, and
+`web/e2e/access-removal-and-private.spec.ts`.
+
+- **Project first page, guest menu and hidden assignees.** `GET /sections/{id}/project` also returns `invited_by_name` for a guest viewer (from their section invitation or share, only when created by a person) so a single-project guest lands on their project with a short welcome, a **Needs you here** list (open questions and tasks assigned to them, count matching rendered rows, or one plain sentence when empty), then tasks and pages; guests in several projects land on **My Work**. For everyone, tasks appear first above a compact foldable **Project home** panel remembered per person (`prefs.project_home_folded`). Guest menus omit **Repeating**, **Agents**, **Templates**, **Import CSV**, **External whiteboard settings**, **Save as template** and task-history **Revert** while keeping server permissions unchanged, and opening Chat waits for the channel list to open a readable channel instead of requesting `general`. On cards assigned to a workspace agent, `ItemOut.assigned_hidden` is `true` for guests so the UI shows **With the team** with no name, kind, count or activity; `GET /me` exposes `system_account_id` so Slate reminders and system events read **Slate** instead of **Someone**. Tests: `tests/test_guest_first_page_and_team_flag.py`, `web/e2e/guest-first-page.spec.ts`, `web/e2e/guest-nav.spec.ts`.
+
+- **Sharing one workspace-agent answer with project guests.** Workspace-agent comments stay hidden from guests by default (`access.guest_visible_comment`). On cards in projects with person guests, `ActivityPanel.svelte` shows non-guests `"Guests can't see this"` with **Share with \<name\>** (or **Share with guests**), and `Composer.svelte` warns before sending when `@mention`ing or asking a guest while the newest workspace-agent answer is still hidden. `POST /comments/{id}/share` and `DELETE /comments/{id}/share` (`comments.share_comment`, `comments.unshare_comment`) require section-sharing authority (`AdminAuth`) and are governed by `agent_rules.ACTIONS["share"]` so agents are refused unless a person explicitly allowed `"share"`. Sharing sets `comments.shared_by_id`/`shared_at` in one change (`comment.shared` / `comment.unshared`, never sharing questions, run logs, card status or other answers). `access.scrub` is the single place rewriting a shared comment's `author_id`/`author_handle`/`author_kind` (and any `attachments.comment_id` pasted file's `uploaded_by`) to the sharer while nulling `shared_by_id`/`shared_at`/`run_steps`; `_guest_criteria` and `search.py` share `access.guest_visible_comment`, stored history hides `comment.shared`/`comment.unshared` from guests, and `EventGate._for_guest` projects live `comment.shared` as `item.commented` (under the sharer) and `comment.unshared` as `comment.deleted` so guests receive live updates with zero agent or hidden-state hint. Tests: `tests/test_share_agent_answer.py`, `tests/test_guest_boundary.py`, `web/e2e/share-agent-answer.spec.ts`.
+
+- **Questions between people, Waiting on others, and scrubbed Inbox excerpts.** Replying to a person-to-person question in the board (through its **Reply** button, or via a plain comment when it is the only open person question to you on the card) passes `answers_comment_id` on `POST /items/{id}/comments` so the reply and `comment.resolved (reason: "answered")` commit in one change, with a visible **Keep it open** toggle above the composer; askers see **Answered** (`CommentOut.resolved_reason`) and one-click **Reopen** (`PATCH /comments/{id}`), while questions to/from agents and REST/MCP calls without `answers_comment_id` keep their existing rules. Typing `@name` of one person with `?` offers a non-automatic **Ask \<Name\>** toggle. `GET /today/waiting` (`today.waiting_on_others`) feeds **Waiting on others** on My Work (grouped by person, oldest first, folded when empty, people only, no notifications or badges). `GET /inbox` attaches a scrubbed `excerpt` via `access.scrub_excerpt` for comments, questions, doc comments and chat (returning `None` for hidden workspace-agent authors and stripping hidden `@handles`), and the sidebar badge and Inbox **Unread** tab count the same unread notifications (`isLoudEntry`). Tests: `tests/test_step6_questions_waiting_inbox.py`, `web/e2e/questions-waiting-inbox.spec.ts`.
 
 ## Who gives an agent work
 

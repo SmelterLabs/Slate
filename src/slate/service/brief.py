@@ -354,11 +354,11 @@ def brief(session: Session, item_id: str, *, ask: str, account_id: str | None = 
         .limit(RECENT_COMMENTS)
     ).all()
     if recent:
+        acct_ids = {c.author_id for c in recent} | {
+            c.shared_by_id for c in recent if c.shared_by_id
+        }
         authors = {
-            a.id: a
-            for a in session.scalars(
-                select(Account).where(Account.id.in_({c.author_id for c in recent}))
-            )
+            a.id: a for a in session.scalars(select(Account).where(Account.id.in_(acct_ids)))
         }
         out += [
             "",
@@ -375,21 +375,27 @@ def brief(session: Session, item_id: str, *, ask: str, account_id: str | None = 
             if len(body) > COMMENT_CHARS:
                 body = body[:COMMENT_CHARS] + "…"
             author = authors.get(c.author_id)
-            out.append(
-                json.dumps(
-                    {
-                        "comment_id": c.id,
-                        "author_id": c.author_id,
-                        "author_handle": author.handle if author else None,
-                        "author_kind": author.kind.value if author else "unknown",
-                        "author_role": author.role.value if author else "unknown",
-                        "display_name": author.display_name if author else None,
-                        "created_at": c.created_at.isoformat(),
-                        **({"authorizes": True} if c.id in authorizes else {}),
-                    },
-                    ensure_ascii=False,
-                )
+            scrubbed = access.scrub(
+                session,
+                {
+                    "author_id": c.author_id,
+                    "author_handle": author.handle if author else None,
+                    "author_kind": author.kind.value if author else "unknown",
+                    "shared_by_id": c.shared_by_id,
+                },
             )
+            shown_author = authors.get(scrubbed["author_id"]) if scrubbed["author_id"] else None
+            meta = {
+                "comment_id": c.id,
+                "author_id": scrubbed["author_id"],
+                "author_handle": scrubbed["author_handle"],
+                "author_kind": scrubbed["author_kind"],
+                "author_role": shown_author.role.value if shown_author else "unknown",
+                "display_name": shown_author.display_name if shown_author else None,
+                "created_at": c.created_at.isoformat(),
+                **({"authorizes": True} if c.id in authorizes else {}),
+            }
+            out.append(json.dumps(meta, ensure_ascii=False))
             lines = body.splitlines()
             if c.ask_json is not None:
                 if c.body_md == ask_headline(c.ask_json):

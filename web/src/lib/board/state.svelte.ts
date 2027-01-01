@@ -390,11 +390,23 @@ export class BoardState {
   }
 
   accountName(id: string): string | undefined {
+    if (this.me?.system_account_id && id === this.me.system_account_id) return 'Slate';
     return this.accounts[id]?.display_name;
   }
 
   /** Agents shared on each private section (a project), from its participants. */
   sectionAgents = $state<Record<string, Account[]>>({});
+  /** Person guests shared on each private section (a project), from its participants. */
+  sectionGuests = $state<Record<string, Account[]>>({});
+
+  /** Enabled person guests shared on the card's private project, sorted by name. */
+  projectGuests(listId: string | undefined): Account[] {
+    const sid = listId ? this.lists[listId]?.section_id : undefined;
+    const shared = (sid && this.sectionGuests[sid]) || [];
+    return [...shared]
+      .filter((a) => !this.accounts[a.id]?.disabled_at)
+      .sort((a, b) => a.display_name.localeCompare(b.display_name));
+  }
 
   /** Handles of a card's project agents, the project's own (guest) agents first. Empty off a
    * private section. The Ask picker starts on the first one (conversation.defaultAsk). */

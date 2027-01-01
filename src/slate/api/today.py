@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query, Response
-from pydantic import TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter
 from sqlalchemy import select
 
 from slate.api.auth import DbSession, ReadAuth
@@ -74,3 +74,28 @@ def get_sweep(auth: ReadAuth, session: DbSession) -> list[dict]:
     """The caller's stale cards (open, assigned, not later, not parked, more than 14 days
     overdue), oldest due date first."""
     return items.views(session, today.sweep(session, auth.account.id))
+
+
+class WaitingEntryOut(BaseModel):
+    kind: Literal["question", "waiting"]
+    item_id: str
+    item_title: str
+    list_id: str
+    list_name: str
+    comment_id: str | None = None
+    text: str | None = Field(default=None, description="First words of the open question, if any")
+    since: datetime
+
+
+class WaitingPersonOut(BaseModel):
+    person_id: str
+    person_handle: str
+    person_name: str
+    entries: list[WaitingEntryOut]
+
+
+@router.get("/today/waiting", response_model=list[WaitingPersonOut])
+def get_waiting(auth: ReadAuth, session: DbSession) -> list[dict]:
+    """Open person-to-person questions you asked and open cards waiting on other people,
+    grouped by person, oldest first. Adds no notifications or badges."""
+    return today.waiting_on_others(session, auth.account.id)

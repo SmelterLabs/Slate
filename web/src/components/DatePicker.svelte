@@ -5,7 +5,7 @@
   import { workspaceDay } from '../lib/quickadd';
   import { popover } from '../lib/popover';
   import { board } from '../lib/store.svelte';
-  import { asStart, longDay, joinWhen, quickPicks, splitWhen, timeLabel } from '../lib/when';
+  import { asStart, isCompleteDate, joinWhen, longDay, MAX_DATE, MIN_DATE, quickPicks, splitWhen, timeLabel } from '../lib/when';
   import TimePicker from './TimePicker.svelte';
 
   let {
@@ -87,8 +87,23 @@
         <input
           type="date"
           aria-label="{label} date"
+          min={MIN_DATE}
+          max={MAX_DATE}
           value={parts.date}
-          onchange={(e) => set(e.currentTarget.value, parts.time)}
+          onchange={(e) => {
+            const v = e.currentTarget.value;
+            if (v === '') {
+              if (!e.currentTarget.validity?.badInput) set('', parts.time);
+              return;
+            }
+            if (isCompleteDate(v)) set(v, parts.time);
+          }}
+          onblur={(e) => {
+            const v = e.currentTarget.value;
+            if ((v && !isCompleteDate(v)) || (!v && e.currentTarget.validity?.badInput)) {
+              e.currentTarget.value = parts.date;
+            }
+          }}
         />
         <button class="link small" onclick={() => (open = false)}>Done</button>
       </div>

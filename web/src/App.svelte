@@ -62,6 +62,8 @@
   let sheet = $state(false);
   let palette = $state(false);
   let quickAddOpen = $state(false);
+  /** True when the app opened on the bare root (or right after sign-in) before routing a 1-project guest. */
+  let bareLanding = $state(location.hash === '' || location.hash === '#' || location.hash === '#/');
   /** My Work or Inbox, when the hash names one; otherwise the scope page. */
   let page = $state<Page | null>(pageOf(location.hash));
   const kiosk = isKiosk(location.search, location.hash);
@@ -170,7 +172,24 @@
       started = true;
       if (!board.ready) void board.start();
     }
-    if (!board.token) started = false;
+    if (!board.token) {
+      started = false;
+      bareLanding = true;
+    }
+  });
+
+  // A guest with one project opens straight into it; several projects open My Work.
+  $effect(() => {
+    if (!bareLanding || !board.ready) return;
+    bareLanding = false;
+    if (board.me?.account.role !== 'guest') return;
+    const h = location.hash;
+    if (h && h !== '#' && h !== '#/' && h !== '#/home') return;
+    const activeSections = board.sections.filter((s) => !s.archived_at);
+    if (activeSections.length === 1) {
+      history.replaceState(history.state, '', `#/section/${activeSections[0].id}`);
+      readHash();
+    }
   });
 
   // The inbox follows the board's stream once it is live; opening a task reads its entries.
@@ -340,6 +359,17 @@
     if (s.kind === 'section') return !board.sections.some((x) => x.id === s.id);
     return false;
   });
+
+  /** A guest with no shared sections or lists left (e.g. removed and signed back in). */
+  const guestNoAccess = $derived(
+    board.ready &&
+      board.me?.account.role === 'guest' &&
+      !board.me.access?.all &&
+      Object.keys(board.me.access?.sections ?? {}).length === 0 &&
+      Object.keys(board.me.access?.lists ?? {}).length === 0 &&
+      board.sections.length === 0 &&
+      Object.keys(board.lists).length === 0,
+  );
 
   // Monitor mode: a clock, and a cursor that hides when the mouse rests.
   const clockFmt = workspaceFormatter(undefined, {
@@ -590,7 +620,7 @@
           <Icon name="wifiOff" />Reconnecting… other people's changes will catch up when the line is back.
         </div>
       {/if}
-      {#if board.ready && !kiosk}
+      {#if board.ready && !kiosk && !guestNoAccess}
         <div class="page-search-row">
           <SearchBar onsearch={() => (palette = true)} />
           <div class="page-search-row-right">
@@ -605,6 +635,14 @@
         </EmptyState>
       {:else if !board.ready}
         <Skeleton />
+      {:else if guestNoAccess && page !== 'settings' && !kiosk}
+        <EmptyState
+          icon="lock"
+          title="Nothing is shared with you any more"
+          hint="You no longer have access to any project or list in this workspace. Ask the workspace owner to share a project or send a new invitation if you still need access."
+        >
+          <button class="secondary" onclick={() => void board.logout()}>Sign out</button>
+        </EmptyState>
       {:else if page === 'rules' && !kiosk}
         {@const RulesPage = pages.rules.component}
         {#if RulesPage}<RulesPage />{:else}<PageLoad page={pages.rules} />{/if}

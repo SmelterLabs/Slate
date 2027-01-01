@@ -30,6 +30,8 @@ class TaskWindow {
    * (the "waiting on you" banner's Answer), addressed to `to` (a handle) when set (Send back).
    * `n` makes a repeat click a new request. */
   revealing = $state<{ commentId: string | null; to?: string; n: number } | null>(null);
+  /** Focus the answer box once `itemId` opens (Needs you's Reply / Answer button). */
+  pendingAnswer = $state<{ itemId: string; commentId: string | null; n: number } | null>(null);
   /** Comment IDs whose single-question Ask answer POST is currently in flight -> chosen option. */
   answering = $state<Record<string, string>>({});
   #reading: { id: string; again: boolean } | null = null;
@@ -43,9 +45,16 @@ class TaskWindow {
     this.revealing = { commentId, to, n: (this.revealing?.n ?? 0) + 1 };
   }
 
+  focusAnswer(itemId: string, commentId: string | null = null) {
+    this.pendingAnswer = { itemId, commentId, n: (this.pendingAnswer?.n ?? 0) + 1 };
+  }
+
   reset() {
     this.activity = null;
     this.revealing = null;
+    if (this.pendingAnswer && this.pendingAnswer.itemId !== board.openId) {
+      this.pendingAnswer = null;
+    }
     this.closeViewer();
     this.pictures.clear();
   }
@@ -91,9 +100,18 @@ class TaskWindow {
 
   // --- comments -----------------------------------------------------------------------------
 
-  /** Post a comment; with `assignee` (a handle) it is an Ask for that account. */
-  async comment(itemId: string, body: string, assignee: string | null = null): Promise<boolean> {
-    const payload = assignee ? { body_md: body, assignee } : { body_md: body };
+  /** Post a comment; with `assignee` (a handle) it is an Ask for that account. With
+   * `answersCommentId`, marks that open person-to-person question addressed to you as answered
+   * in the same change. */
+  async comment(
+    itemId: string,
+    body: string,
+    assignee: string | null = null,
+    answersCommentId: string | null = null,
+  ): Promise<boolean> {
+    const payload: Record<string, unknown> = { body_md: body };
+    if (assignee) payload.assignee = assignee;
+    if (answersCommentId) payload.answers_comment_id = answersCommentId;
     const wasOpen = board.openId === itemId && board.detail?.id === itemId && !isClosed(board.detail);
     try {
       await post<Comment>(`/items/${itemId}/comments`, payload);
@@ -147,6 +165,11 @@ class TaskWindow {
     return (await this.#write(() => post<Comment>(`/comments/${id}/resolve`))) !== null;
   }
 
+  /** Reopen an answered or resolved question (its author or an admin). */
+  async reopenComment(id: string, assigneeId: string): Promise<boolean> {
+    return (await this.#write(() => patch<Comment>(`/comments/${id}`, { assignee: assigneeId }))) !== null;
+  }
+
   /** Delete a comment for good: your own, or anyone's as an owner or admin. */
   async deleteComment(id: string): Promise<boolean> {
     return (await this.#write(() => api<void>('DELETE', `/comments/${id}`))) !== null;
@@ -154,6 +177,16 @@ class TaskWindow {
 
   async editComment(id: string, body: string): Promise<boolean> {
     return (await this.#write(() => patch<Comment>(`/comments/${id}`, { body_md: body }))) !== null;
+  }
+
+  /** Share one workspace-agent answer with the project's guests under your name. */
+  async shareComment(id: string): Promise<boolean> {
+    return (await this.#write(() => post<Comment>(`/comments/${id}/share`))) !== null;
+  }
+
+  /** Undo sharing a workspace-agent answer with the project's guests. */
+  async unshareComment(id: string): Promise<boolean> {
+    return (await this.#write(() => api<Comment>('DELETE', `/comments/${id}/share`))) !== null;
   }
 
   /** Optimistic: the chip changes at once; the server's answer replaces it. */

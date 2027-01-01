@@ -1,11 +1,24 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { untrack } from 'svelte';
   import { board } from '../lib/store.svelte';
   import { api, ApiError, authHeaders } from '../lib/api';
   import { COOKIE_SESSION, invitationRecovery, inviteSecretFrom } from '../lib/collaboration';
+  import { shortDate } from '../lib/format';
   import { supportedTimezones } from '../lib/timezone';
   import type { AuthMethods, Me } from '../lib/types';
   import Icon from './Icon.svelte';
+
+  type InvitePreview = {
+    inviter_name: string | null;
+    section_name: string | null;
+    role: string;
+    handle: string;
+    display_name: string;
+    self_device: boolean;
+    has_password: boolean;
+    session_days: number;
+    session_expires_at: string | null;
+  };
 
   let { invitation = null, oncancel }: { invitation?: string | null; oncancel?: () => void } = $props();
 
@@ -39,8 +52,14 @@
   /** The secret of an emailed link this page was opened with, until the person uses it. */
   let magicLink = $state<string | null>(null);
 
-  // Invitation optional password
+  // Invitation preview and optional password
   let invitePassword = $state('');
+  let showInvitePw = $state(false);
+  let preview = $state<InvitePreview | null>(null);
+  let previewLoading = $state(false);
+  let previewError = $state('');
+  let previewStatus = $state<number | null>(null);
+  let previewGen = 0;
 
   // Developer / API token fallback
   let token = $state('');
@@ -50,6 +69,9 @@
   let error = $state('');
   let errorStatus = $state<number | null>(null);
   let busy = $state(false);
+
+  const isDeadStatus = (s: number | null) => s !== null && [400, 403, 404, 409, 410, 422].includes(s);
+  const inviteDead = $derived(isDeadStatus(previewStatus) || isDeadStatus(errorStatus));
 
   function slug(v: string): string {
     const s = v
@@ -65,11 +87,32 @@
     if (!setupHandleTouched) setupHandle = slug(setupName);
   });
 
-  onMount(async () => {
-    if (invitation !== null) {
+  async function loadPreview(secret: string) {
+    const gen = ++previewGen;
+    previewLoading = true;
+    preview = null;
+    previewError = '';
+    previewStatus = null;
+    try {
+      const data = await api<InvitePreview>('POST', '/invitations/preview', { secret }, null);
+      if (gen === previewGen) preview = data;
+    } catch (e) {
+      if (gen !== previewGen) return;
+      previewError = e instanceof Error ? e.message : String(e);
+      previewStatus = e instanceof ApiError ? e.status : 0;
+    } finally {
+      if (gen === previewGen) previewLoading = false;
+    }
+  }
+
+  let methodsLoaded = false;
+  async function loadAuthMethods() {
+    if (methodsLoaded) {
       checking = false;
       return;
     }
+    methodsLoaded = true;
+    checking = true;
     try {
       // Check for a magic-link hash (`#/magic/<secret>`) first
       const magicMatch = /^#\/magic\/([^\s?#]+)/.exec(location.hash);
@@ -111,6 +154,33 @@
     } finally {
       checking = false;
     }
+  }
+
+  // Opening a new link after a failed one clears old errors and loads its preview cleanly.
+  $effect(() => {
+    const secret = invitation;
+    untrack(() => {
+      error = '';
+      errorStatus = null;
+      invitePassword = '';
+      showInvitePw = false;
+      preview = null;
+      previewError = '';
+      previewStatus = null;
+      if (secret === null) {
+        previewGen++;
+        previewLoading = false;
+        void loadAuthMethods();
+        return;
+      }
+      checking = false;
+      if (secret === '') {
+        previewGen++;
+        previewLoading = false;
+        return;
+      }
+      void loadPreview(secret);
+    });
   });
 
   async function submitSetup(e: SubmitEvent) {
@@ -150,6 +220,7 @@
         { identifier: identifier.trim(), password, label: 'Browser sign-in' },
         null,
       );
+      if (location.hash === '#/home' || location.hash === '#/setup') history.replaceState(null, '', location.pathname);
       await board.adoptCookieSession();
     } catch (err) {
       error = err instanceof Error ? err.message : 'Sign-in failed. Check your credentials.';
@@ -179,6 +250,7 @@
     busy = true;
     try {
       await api('POST', '/auth/magic-link/verify', { token: magicLink }, null);
+      if (location.hash === '#/home' || location.hash === '#/setup') history.replaceState(null, '', location.pathname);
       await board.adoptCookieSession();
     } catch (err) {
       error = err instanceof Error ? err.message : 'Could not sign in with this link.';
@@ -195,7 +267,7 @@
     errorStatus = null;
     try {
       const body: Record<string, unknown> = { secret: invitation };
-      if (invitePassword) body.password = invitePassword;
+      if (!preview?.self_device && !preview?.has_password && invitePassword) body.password = invitePassword;
       const result = await api<{ section_id?: string | null }>('POST', '/invitations/accept', body, null);
       localStorage.setItem('slate.token', COOKIE_SESSION); // marker only; credential is HttpOnly
       location.hash = result.section_id ? `#/section/${result.section_id}` : '#/home';
@@ -211,6 +283,8 @@
   function cancelInvite() {
     error = '';
     errorStatus = null;
+    previewError = '';
+    previewStatus = null;
     oncancel?.();
   }
 
@@ -253,35 +327,133 @@
 
 <main class="token-screen">
   {#if invitation !== null}
-    <div class="token-card">
+    <div class="token-card" data-testid="invite-card">
       <span class="logo" aria-hidden="true">S</span>
-      <h1>Accept your invitation</h1>
-      <p class="muted">Sign in to join this Slate workspace. Accepting sets a 30-day HttpOnly session cookie in this browser.</p>
-      {#if board.token}
-        <p role="alert" class="token-callout"><strong>You are already signed in on this browser.</strong> Accepting signs that account out here and signs you in with the invited account.</p>
-      {/if}
       {#if invitation === ''}
+        <h1>Invitation link incomplete</h1>
+        {#if board.token}
+          <p role="alert" class="token-callout"><strong>You are already signed in on this browser.</strong> Accepting signs that account out here and signs you in with the invited account.</p>
+        {/if}
         <p role="alert" class="error">This invitation link is incomplete. Ask the person who invited you for a fresh link.</p>
+        <div class="token-actions">
+          <button type="button" class="primary" disabled>Accept invitation & sign in</button>
+          <button type="button" class="token-secondary" onclick={cancelInvite}>{board.token ? 'Cancel' : 'Already joined? Sign in'}</button>
+        </div>
+      {:else if previewLoading}
+        <h1>Checking your invitation…</h1>
+        {#if board.token}
+          <p role="alert" class="token-callout"><strong>You are already signed in on this browser.</strong> Accepting signs that account out here and signs you in with the invited account.</p>
+        {/if}
+        <p class="muted">One moment while we check this link.</p>
+      {:else if inviteDead}
+        <h1>This invitation link can't be used</h1>
+        {#if board.token}
+          <p role="alert" class="token-callout"><strong>You are already signed in on this browser.</strong> Accepting signs that account out here and signs you in with the invited account.</p>
+        {/if}
+        <p role="alert" class="error">{error || previewError || 'This invitation is invalid, expired, or already used.'}</p>
+        <div class="token-actions">
+          <button type="button" class="primary" onclick={cancelInvite}>Already joined? Sign in</button>
+          {#if board.token}
+            <button type="button" class="token-secondary" onclick={cancelInvite}>Cancel</button>
+          {/if}
+        </div>
+        <p class="muted small">
+          <strong>Adding this device without a password?</strong> On a device where you are already signed in, open <strong>Settings → Account</strong> and choose <strong>Create a link for another device</strong>, then open that link here.
+        </p>
+        <p class="muted small">{invitationRecovery(errorStatus ?? previewStatus)}</p>
+      {:else if previewError}
+        <h1>Could not check your invitation</h1>
+        {#if board.token}
+          <p role="alert" class="token-callout"><strong>You are already signed in on this browser.</strong> Accepting signs that account out here and signs you in with the invited account.</p>
+        {/if}
+        <p role="alert" class="error">{previewError}</p>
+        <p>{invitationRecovery(previewStatus)}</p>
+        <div class="token-actions">
+          <button type="button" class="primary" onclick={() => invitation && void loadPreview(invitation)}>Try again</button>
+          <button type="button" class="token-secondary" onclick={cancelInvite}>{board.token ? 'Cancel' : 'Already joined? Sign in'}</button>
+        </div>
+      {:else if preview}
+        <h1>
+          {#if preview.self_device}
+            Sign in on this device
+          {:else if preview.inviter_name && preview.section_name}
+            {preview.inviter_name} invited you to {preview.section_name}
+          {:else if preview.inviter_name}
+            {preview.inviter_name} invited you to Slate
+          {:else}
+            Accept your invitation
+          {/if}
+        </h1>
+        <p class="muted">
+          {#if preview.self_device}
+            This signs this browser into your account (<strong>@{preview.handle}</strong>) with the same access{#if preview.session_expires_at} until {shortDate(preview.session_expires_at)}{/if}.
+          {:else if preview.role === 'guest' && preview.section_name}
+            You'll be able to view and edit tasks, comments, files, and chat in <strong>{preview.section_name}</strong> — nothing else in this workspace. This browser stays signed in for {preview.session_days} days.
+          {:else}
+            You'll join this workspace as a <strong>{preview.role}</strong>. This browser stays signed in for {preview.session_days} days.
+          {/if}
+        </p>
+        {#if board.token}
+          <p role="alert" class="token-callout"><strong>You are already signed in on this browser.</strong> Accepting signs that account out here and signs you in with the invited account.</p>
+        {/if}
+
+        {#if !preview.self_device && !preview.has_password}
+          <div class="invite-pw-box">
+            <div class="invite-pw-head">
+              <label for="invite-pw">Set a password <span class="muted">(recommended, optional)</span></label>
+              <span class="invite-handle" data-testid="invite-handle">Sign-in name: <strong>@{preview.handle}</strong></span>
+            </div>
+            <p class="muted small">
+              With a password, you can get in on your phone or another computer by yourself using <strong>@{preview.handle}</strong>. Without one, you'll need a new link for each device.
+            </p>
+            <input type="text" autocomplete="username" value={preview.handle} readonly hidden />
+            <div class="token-input-row">
+              <input
+                id="invite-pw"
+                type={showInvitePw ? 'text' : 'password'}
+                autocomplete="new-password"
+                minlength="10"
+                maxlength="128"
+                placeholder="At least 10 characters (optional)"
+                bind:value={invitePassword}
+              />
+              <button
+                type="button"
+                class="token-toggle"
+                aria-label={showInvitePw ? 'Hide password' : 'Show password'}
+                onclick={() => (showInvitePw = !showInvitePw)}
+              >
+                <Icon name={showInvitePw ? 'eyeOff' : 'eye'} size={16} />
+              </button>
+            </div>
+          </div>
+        {:else}
+          <p class="invite-handle-line" data-testid="invite-handle">
+            Your sign-in name: <strong>@{preview.handle}</strong>{#if preview.has_password}{' '}· Your password works on any device.{/if}
+          </p>
+        {/if}
+
+        {#if error}
+          <p role="alert" class="error">{error}</p>
+          <p>{invitationRecovery(errorStatus)}</p>
+        {/if}
+        <div class="token-actions">
+          <button
+            type="button"
+            class="primary"
+            disabled={busy || (!preview.self_device && !preview.has_password && invitePassword.length > 0 && invitePassword.length < 10)}
+            onclick={join}>{busy ? 'Joining…' : preview.self_device ? 'Sign in on this device' : 'Accept invitation & sign in'}</button
+          >
+          <button type="button" class="token-secondary" onclick={cancelInvite}>Cancel</button>
+        </div>
+        <p class="muted small">
+          {#if preview.self_device}
+            This link works once and expires within an hour. Open it in Safari or Chrome rather than an in-app browser.
+          {:else}
+            This link works once and expires after 7 days. Open it in Safari or Chrome rather than an in-app browser.
+          {/if}
+        </p>
       {/if}
-      <label for="invite-pw">Set a password (optional, min 10 characters)</label>
-      <input
-        id="invite-pw"
-        type="password"
-        autocomplete="new-password"
-        minlength="10"
-        maxlength="128"
-        placeholder="Leave blank to sign in with the link only"
-        bind:value={invitePassword}
-      />
-      {#if error}
-        <p role="alert" class="error">{error}</p>
-        <p>{invitationRecovery(errorStatus)}</p>
-      {/if}
-      <div class="token-actions">
-        <button type="button" class="primary" disabled={busy || !invitation} onclick={join}>{busy ? 'Joining…' : 'Accept invitation & sign in'}</button>
-        <button type="button" class="token-secondary" onclick={cancelInvite}>Cancel</button>
-      </div>
-      <p class="muted small">Invitation links are single-use and expire after seven days. Open this link in Safari or Chrome rather than an in-app browser.</p>
     </div>
   {:else if checking}
     <div class="token-card">
@@ -557,5 +729,32 @@
   }
   .setup-check input {
     width: auto;
+  }
+  .invite-pw-box {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--bg);
+  }
+  .invite-pw-box p {
+    margin: 0;
+  }
+  .invite-pw-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 6px 12px;
+  }
+  .invite-handle {
+    font-size: 12.5px;
+    color: var(--text);
+  }
+  .invite-handle-line {
+    margin: 0;
+    font-size: 13.5px;
   }
 </style>

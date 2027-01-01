@@ -36,15 +36,19 @@ from sqlalchemy.orm import Session
 from slate.dates import day_bounds, day_named, local_day_bounds, local_today, workspace_zone
 from slate.models import (
     Account,
+    AccountKind,
     Comment,
+    Event,
     Item,
     ItemAssignee,
     List,
     Section,
     Status,
     StatusKind,
+    Watcher,
     utcnow,
 )
+from slate.service import access
 from slate.service.errors import Invalid
 
 TodayScope = Literal["mine", "all"]
@@ -252,3 +256,138 @@ def sweep(session: Session, account_id: str, *, now: datetime | None = None) -> 
         .order_by(Item.due_at.asc(), Item.id.asc())
     ).all()
     return [item for item in rows if is_stale(item, now=now, lead_days=lead_days, tz=tz)]
+
+
+def waiting_on_others(session: Session, account_id: str) -> list[dict[str, Any]]:
+    """Open person-to-person questions asked by `account_id` and open cards waiting on other
+    people, grouped by person, oldest first. Never includes agents or triggers notifications."""
+    from slate.service.lists import WORK_LIST
+
+    open_where = (
+        Item.archived_at.is_(None),
+        Item.parked_until.is_(None),
+        List.archived_at.is_(None),
+        Section.archived_at.is_(None),
+        WORK_LIST,
+        or_(Status.kind.is_(None), Status.kind.not_in([StatusKind.done, StatusKind.cancelled])),
+    )
+    # 1. Open person-to-person questions asked by the caller.
+    q_rows = session.execute(
+        select(Comment, Item, Account, List.name)
+        .join(Item, Item.id == Comment.item_id)
+        .join(List, List.id == Item.list_id)
+        .join(Section, Section.id == List.section_id)
+        .outerjoin(Status, Status.id == Item.status_id)
+        .join(Account, Account.id == Comment.assignee_id)
+        .where(
+            *open_where,
+            Comment.author_id == account_id,
+            Comment.assignee_id.is_not(None),
+            Comment.assignee_id != account_id,
+            Comment.resolved_at.is_(None),
+            func.json_extract(Comment.ask_json, "$.questions").is_(None),
+            Account.kind == AccountKind.person,
+            Account.disabled_at.is_(None),
+        )
+        .order_by(Comment.created_at.asc(), Comment.id.asc())
+    ).all()
+
+    by_person: dict[str, dict[str, Any]] = {}
+    covered: set[tuple[str, str]] = set()
+    for c, item, person, list_name in q_rows:
+        group = by_person.setdefault(
+            person.id,
+            {
+                "person_id": person.id,
+                "person_handle": person.handle,
+                "person_name": person.display_name,
+                "entries": [],
+            },
+        )
+        group["entries"].append(
+            {
+                "kind": "question",
+                "item_id": item.id,
+                "item_title": item.title,
+                "list_id": item.list_id,
+                "list_name": list_name,
+                "comment_id": c.id,
+                "text": access.scrub_excerpt(
+                    session, c.body_md, author_id=c.author_id, shared=c.shared_by_id is not None
+                ),
+                "since": c.created_at,
+            }
+        )
+        covered.add((person.id, item.id))
+
+    # 2. Open cards waiting on another person where the caller is involved (created, assigned,
+    # watching, or set the wait).
+    assigned_to_me = Item.id.in_(
+        select(ItemAssignee.item_id).where(ItemAssignee.account_id == account_id)
+    )
+    watched_by_me = Item.id.in_(select(Watcher.item_id).where(Watcher.account_id == account_id))
+    waited_by_me = Item.id.in_(
+        select(Event.item_id).where(
+            Event.field == "waiting_on_account_id", Event.actor_id == account_id
+        )
+    )
+    w_rows = session.execute(
+        select(Item, Account, List.name)
+        .join(List, List.id == Item.list_id)
+        .join(Section, Section.id == List.section_id)
+        .outerjoin(Status, Status.id == Item.status_id)
+        .join(Account, Account.id == Item.waiting_on_account_id)
+        .where(
+            *open_where,
+            Item.waiting_on_account_id.is_not(None),
+            Item.waiting_on_account_id != account_id,
+            Account.kind == AccountKind.person,
+            Account.disabled_at.is_(None),
+            or_(Item.created_by == account_id, assigned_to_me, watched_by_me, waited_by_me),
+        )
+    ).all()
+
+    wait_item_ids = [item.id for item, person, _ in w_rows if (person.id, item.id) not in covered]
+    wait_since: dict[str, datetime] = {}
+    if wait_item_ids:
+        for ev_item_id, ev_at in session.execute(
+            select(Event.item_id, Event.at)
+            .where(
+                Event.item_id.in_(wait_item_ids),
+                or_(Event.field == "waiting_on_account_id", Event.type == "item.reported"),
+            )
+            .order_by(Event.id.desc())
+        ):
+            if ev_item_id and ev_item_id not in wait_since:
+                wait_since[ev_item_id] = ev_at
+
+    for item, person, list_name in w_rows:
+        if (person.id, item.id) in covered:
+            continue
+        group = by_person.setdefault(
+            person.id,
+            {
+                "person_id": person.id,
+                "person_handle": person.handle,
+                "person_name": person.display_name,
+                "entries": [],
+            },
+        )
+        group["entries"].append(
+            {
+                "kind": "waiting",
+                "item_id": item.id,
+                "item_title": item.title,
+                "list_id": item.list_id,
+                "list_name": list_name,
+                "comment_id": None,
+                "text": None,
+                "since": wait_since.get(item.id, item.updated_at),
+            }
+        )
+
+    groups = list(by_person.values())
+    for g in groups:
+        g["entries"].sort(key=lambda e: (e["since"], e["item_id"], e["comment_id"] or ""))
+    groups.sort(key=lambda g: (g["entries"][0]["since"], g["person_name"].lower(), g["person_id"]))
+    return groups

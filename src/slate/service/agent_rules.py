@@ -74,6 +74,8 @@ ACTIONS: dict[str, Rule] = {
                 "account.role_changed",
                 "section.updated:private",
                 "list.updated:private",
+                "comment.shared",
+                "comment.unshared",
             }
         ),
     ),

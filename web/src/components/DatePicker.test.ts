@@ -178,4 +178,35 @@ describe('DatePicker and TimePicker', () => {
       outside.remove();
     }
   });
+
+  it('ignores half-typed years while typing into the date input and saves only a complete date', async () => {
+    const onchange = vi.fn();
+    const target = document.createElement('div');
+    document.body.appendChild(target);
+    const app = mount(DatePicker, {
+      target,
+      props: { label: 'Due', value: '2026-01-10T23:00:00Z', dateOnly: true, onchange },
+    });
+    try {
+      target.querySelector<HTMLButtonElement>('.datepick-value')!.click();
+      flushSync();
+      const input = target.querySelector<HTMLInputElement>('input[type="date"]')!;
+      for (const partial of ['0002-01-10', '0020-01-10', '0202-01-10']) {
+        input.value = partial;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        flushSync();
+      }
+      expect(onchange).not.toHaveBeenCalled();
+
+      // Completing the four-digit year saves once.
+      input.value = '2027-01-10';
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      flushSync();
+      expect(onchange).toHaveBeenCalledTimes(1);
+      expect(onchange).toHaveBeenCalledWith('2027-01-10');
+    } finally {
+      await unmount(app);
+      target.remove();
+    }
+  });
 });

@@ -205,7 +205,13 @@ def clean(
 
 
 def _attach(
-    cx: Change, item: Item, filename: str, data: bytes, content_type: str | None
+    cx: Change,
+    item: Item,
+    filename: str,
+    data: bytes,
+    content_type: str | None,
+    *,
+    comment_id: str | None = None,
 ) -> Attachment:
     name, ctype = clean(filename, data, content_type)
     check_storage(cx.session, cx.actor.account_id, len(data))
@@ -217,6 +223,7 @@ def _attach(
         content_type=ctype,
         size=len(data),
         uploaded_by=cx.actor.account_id,
+        comment_id=comment_id,
         created_at=utcnow(),
     )
     cx.session.add(att)
@@ -231,6 +238,7 @@ def _attach(
             "filename": name,
             "content_type": att.content_type,
             "size": att.size,
+            **({"comment_id": comment_id} if comment_id is not None else {}),
         },
         covers=[att, blob],
     )
@@ -264,12 +272,14 @@ def split_pasted(text: str) -> tuple[str, list[Pasted]]:
     return _PASTED.sub(cut, text), files
 
 
-def attach_pasted(cx: Change, item: Item, files: list[Pasted]) -> None:
+def attach_pasted(
+    cx: Change, item: Item, files: list[Pasted], *, comment_id: str | None = None
+) -> None:
     """Save what `split_pasted` cut out as attachments of `item`, inside the caller's change."""
     if files:
         cx.session.flush()  # a new item is in its table before its files point at it
     for f in files:
-        _attach(cx, item, f.filename, f.data, f.content_type)
+        _attach(cx, item, f.filename, f.data, f.content_type, comment_id=comment_id)
 
 
 def remove_attachment(session: Session, actor: Actor, attachment_id: str) -> None:

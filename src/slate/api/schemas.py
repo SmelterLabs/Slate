@@ -70,7 +70,18 @@ class SectionPatch(BaseModel):
     archived: bool | None = None
     color: str | None = Field(default=None, max_length=16, description="Null or empty clears it")
     private: bool | None = Field(
-        default=None, description="Owner/admin: hide it from members unless shared with them"
+        default=None,
+        description="Owner/admin: setting `private: true` removes default access for every "
+        "workspace member and workspace agent who does not hold a direct share on this section "
+        "(an assigned agent without a share will no longer be offered its cards). Pass "
+        "`keep_account_ids` to share with selected accounts in the same change, or inspect "
+        "`GET /sections/{id}/private-preview` first.",
+    )
+    keep_account_ids: list[str] | None = Field(
+        default=None,
+        max_length=200,
+        description="Owner/admin: when setting `private: true`, grant direct `edit` shares on "
+        "this section to these accounts in the same change so they keep access.",
     )
     project: bool | None = Field(
         default=None, description="Mark this section as a project with a computed next_step"
@@ -206,7 +217,18 @@ class ListPatch(_ListFields):
     default_status: str | None = Field(default=None, description="Status id or name")
     archived: bool | None = None
     private: bool | None = Field(
-        default=None, description="Owner/admin: hide it from members unless shared with them"
+        default=None,
+        description="Owner/admin: setting `private: true` removes default access for every "
+        "workspace member and workspace agent who does not hold a direct share on this list "
+        "(an assigned agent without a share will no longer be offered its cards). Pass "
+        "`keep_account_ids` to share with selected accounts in the same change, or inspect "
+        "`GET /lists/{id}/private-preview` first.",
+    )
+    keep_account_ids: list[str] | None = Field(
+        default=None,
+        max_length=200,
+        description="Owner/admin: when setting `private: true`, grant direct `edit` shares on "
+        "this list to these accounts in the same change so they keep access.",
     )
 
 
@@ -648,6 +670,11 @@ class ItemOut(BaseModel):
         default=None, description="When a trashed item is deleted for good (null: kept)"
     )
     assignees: list[AssigneeOut]
+    assigned_hidden: bool = Field(
+        default=False,
+        description="True for a guest when an account outside their project view is assigned "
+        "to this card, without revealing its name, kind, count or activity",
+    )
     tags: list[str]
     custom_fields: dict[str, Any] = Field(
         default_factory=dict,
@@ -731,7 +758,13 @@ class CommentIn(BaseModel):
     )
     keep_open: bool = Field(
         default=False,
-        description="Compatibility field; comments leave Asks open until explicitly resolved",
+        description="Compatibility field; comments leave Asks open unless `answers_comment_id` "
+        "is set",
+    )
+    answers_comment_id: str | None = Field(
+        default=None,
+        description="Optional id of an open person-to-person question addressed to you on this "
+        "card that this comment answers and marks answered in the same change",
     )
 
 
@@ -756,7 +789,10 @@ class ReactionOut(BaseModel):
 class CommentOut(_Out):
     id: str
     item_id: str
-    author_id: str
+    author_id: str | None = Field(
+        description="Account id of the author (or sharer, for a workspace-agent answer shared "
+        "with guests; null if shared by an allowed workspace agent)"
+    )
     body_md: str
     created_at: datetime
     edited_at: datetime | None
@@ -769,6 +805,11 @@ class CommentOut(_Out):
         default=None, description="When the Ask was answered or resolved (null: open)"
     )
     resolved_by_id: str | None = None
+    resolved_reason: Literal["answered", "resolved"] | None = Field(
+        default=None,
+        description="How the Ask closed: `answered` (a reply answered it) or `resolved` (closed "
+        "without an answer); null while open",
+    )
     seen_at: datetime | None = Field(
         default=None,
         description="When the Ask's agent read it while already working on the card (null: "
@@ -784,6 +825,15 @@ class CommentOut(_Out):
         default=None,
         description="An agent's question to the person the comment is addressed to "
         "(POST /comments/{id}/answer picks an option); null for any other comment",
+    )
+    shared_by_id: str | None = Field(
+        default=None,
+        description="Account id of the person who shared this workspace-agent answer with the "
+        "project's guests (always null for guests)",
+    )
+    shared_at: datetime | None = Field(
+        default=None,
+        description="When this workspace-agent answer was shared with guests (null for guests)",
     )
     author_handle: str | None = Field(default=None, description="The author's handle")
     author_kind: Literal["person", "agent", "guest"] | None = Field(
@@ -865,6 +915,10 @@ class AttachmentOut(_Out):
     size: int
     uploaded_by: str | None = Field(
         description="Null to a project's guest when a workspace agent did it"
+    )
+    comment_id: str | None = Field(
+        default=None,
+        description="Comment id when pasted into a comment; null for direct task attachments",
     )
     created_at: datetime
 

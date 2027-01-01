@@ -46,6 +46,8 @@ export const EVENT_TYPES = [
   'comment.seen',
   'comment.reacted',
   'comment.unreacted',
+  'comment.shared',
+  'comment.unshared',
   'checklist.created',
   'checklist.updated',
   'checklist.deleted',

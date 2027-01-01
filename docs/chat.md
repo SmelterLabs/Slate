@@ -97,7 +97,12 @@ One channel per list and per section, plus `general` (`service/chat.py`, `api/ch
   and counts refresh (300 ms debounce; your own `channel.read` at once). Looking at a channel
   (`chat.view`) reads it and keeps reading what arrives. Routes: `#/chat[/<key>][?thread=<id>]`
   (Chat page) and `#/list/<id>/chat`, `#/section/<id>/chat` (the scope's Channel tab, `ScopePage`
-  `chat`).
+  `chat`). In the sidebar (`Nav.svelte`), each section's chat link (and any list chat badge) sits
+  outside the hover-action wrapper (`.nav-head-main` / `.nav-list-main`) so hovering a row never
+  shifts the chat link under the pointer; on touch and narrow phone screens, inline star and
+  add-list buttons move into the `⋯` menu so a section's `@N` badge stays tappable without hiding
+  the section's name. `ChatComposer` uses `keepComposerFocus` (`lib/focus.ts`) so clicking Send
+  returns focus to the message box on desktop without reopening a closed keyboard on touch devices.
 - **"<agent> is working…":** while an agent's chat turn is open,
   `components/chat/AgentWorking.svelte` shows one quiet line under the last
   message (the agent's robot avatar, pulsing dots): **will answer…** between the mention and the

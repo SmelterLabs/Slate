@@ -26,6 +26,28 @@ export function inviteSecretFrom(text: string): string | null {
   return null;
 }
 
+/** Short readable device label from a browser User-Agent, or null when unrecognized. */
+export function describeDevice(userAgent: string | null | undefined): string | null {
+  if (!userAgent) return null;
+  let browser: string | null = null;
+  if (/Edg(?:A|iOS)?\//i.test(userAgent)) browser = 'Edge';
+  else if (/OPR\/|Opera/i.test(userAgent)) browser = 'Opera';
+  else if (/Firefox\/|FxiOS\//i.test(userAgent)) browser = 'Firefox';
+  else if (/CriOS\/|Chrome\//i.test(userAgent)) browser = 'Chrome';
+  else if (/Safari\//i.test(userAgent)) browser = 'Safari';
+
+  let os: string | null = null;
+  if (/iPhone/i.test(userAgent)) os = 'iPhone';
+  else if (/iPad/i.test(userAgent)) os = 'iPad';
+  else if (/Android/i.test(userAgent)) os = 'Android';
+  else if (/Macintosh|Mac OS X/i.test(userAgent)) os = 'Mac';
+  else if (/Windows/i.test(userAgent)) os = 'Windows';
+  else if (/Linux/i.test(userAgent)) os = 'Linux';
+
+  if (browser && os) return `${browser} on ${os}`;
+  return browser ?? os;
+}
+
 /** Fragment only: remove the secret before rendering, never place it in a query or path. */
 export function takeInvitation(): string | null {
   if (!location.hash.startsWith('#/invite?')) return null;

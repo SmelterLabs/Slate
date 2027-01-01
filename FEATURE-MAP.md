@@ -69,7 +69,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 - Drag a list onto another list (before it) or a section heading (last) to reorder or move it; or ⋯ → Move to and pick a destination section.
 - List settings: statuses (add, rename, recolour, reorder, kind, default) with a fallback when a removed status still holds cards, plus list-scoped custom fields (Short text, Dropdown with option editing, Number, Checkbox; rename, reorder, delete with confirmation).
 - Use Show cards from to bring in other sections, hide local cards or include everyone.
-- Sidebar counts: open per list, Everything's overdue-plus-due-today, a Needs-you mark per list; reference lists and Later cards never count.
+- Sidebar counts: open per list, Everything's overdue-plus-due-today, a Needs-you mark per list, and stationary section/list chat links (with phone `@N` badges keeping the section name visible); reference lists and Later cards never count.
 - Star tasks, sections, lists, documents and saved views; reorder up to 50 favourites.
 - Manage tags across tasks, documents and repeat rules; merge or rename without retagging each card.
 
@@ -179,7 +179,8 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 - Recover unsent comment drafts on this device for up to 30 days; see the Draft marker.
 - Create, reorder and tick checklist entries, independently of subtasks.
 - Relate cards, mark duplicates and add blocking dependencies; completion can unblock other work.
-- Write, edit and delete task comments; mention accounts to bring them into the conversation.
+- Write, edit and delete task comments; mention accounts to bring them into the conversation. Typing `@name` of one person with `?` offers a one-click **Ask \<Name\>** toggle without sending a question on its own.
+- Reply to a person-to-person question (via its **Reply** button, or a plain comment when it is the only open question to you on the card) to mark it **Answered** by default with a one-click **Keep it open** toggle; askers see **Answered** with one-click **Reopen**, while **Resolve** closes without an answer. REST and MCP keep comments non-closing unless `answers_comment_id` is passed.
 - Copy fenced code or text blocks in one click from task descriptions, comments, chat and document discussions.
 - Reply to the author or add and remove a reaction on a task comment.
 - Attach or drop files; inspect earlier edits, agent activity and outcomes.
@@ -198,10 +199,10 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 [Task details](docs/task-window.md#productivity-palette-natural-quick-add-my-work-inbox-undo) · [Task rules](docs/core.md#core-rest-and-the-item-rules)
 
 - Needs you groups waits, blockers, questions, reviews, stalled work and missing project next steps.
-- The desktop pill (bottom right) opens the list; the phone pill goes to My Work; answer one-question asks from the row.
-- My Work: tiles, Needs you, your work by due bucket (Later and No due date folded), depends-on, handed off, newest notifications, done this week.
+- The desktop pill (bottom right) opens the list; the phone pill goes to My Work; answer one-question asks from the row, or press **Reply →**, **Answer →**, **Open →** or **Unblock →** to open the card (**Reply →** and **Answer →** focus the answer box for that question).
+- My Work: tiles, Needs you, your work by due bucket (Later and No due date folded), Waiting on others (`GET /today/waiting`, grouped by person, oldest first, folded when empty, no badge), depends-on, handed off, newest notifications, done this week.
 - Decide: your work more than 14 days overdue, above Needs you on your sweep weekday.
-- Inbox: mentions, assignments and changes on followed tasks; opening the task reads them.
+- Inbox: mentions, questions, chat, assignments and changes on followed tasks with scrubbed first-word excerpts; opening the task reads them, and the sidebar count agrees with the **Unread** tab.
 - Filter recent notifications, mark individual items or all read, and clear entries without removing work.
 - Swipe a My Work or List row right to complete, left to snooze to tomorrow.
 - Park a task with a note and return date, or name a person or agent in Waiting on.
@@ -377,7 +378,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 - Manage account details, disable access, issue personal tokens and revoke individual credentials.
 - Inspect daily activity by source, frequent event types and token use.
 - Admin powers only through an unlimited admin-scope token.
-- Private sections and lists; share at view, comment or edit.
+- Private sections and lists; share at view, comment or edit. Turning on Private previews workspace members and agents with active work there (assigned, asked or watching), ticked to keep by default, and shares with them as Private turns on in one change; stays one click when nobody is affected.
 - Access panel: what an account reaches and why.
 - Tokens limited to some lists or sections at a capped level.
 - Unsharing reaches open boards at once.
@@ -387,21 +388,25 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 
 [Collaboration](docs/collaboration.md) · [Shared project collaboration](docs/shared-project-collaboration.md)
 
-- Invite a guest to a private section with a single-use, seven-day link.
-- Thirty-day cookie session, "Access ends" date and a three-day notice.
-- Extend 30 days; copy a fresh link for another device.
+- Invite a guest to a private section with a single-use, seven-day link (handle auto-fills from name, editable); a valid unused link names the inviter, project, access and sign-in name in plain words and encourages an optional password for other devices, while invalid, used or expired links reveal nothing.
+- Thirty-day browser session, "Access ends" date and a three-day notice.
+- Extend 30 days; owners can copy a fresh link for another device, and signed-in guests can create a one-time second-device link in Settings → Account (same account, access and end date, dying on sign-out or removal).
 - Paste an invitation link into the installed app.
-- Clear recovery messages for a failed invitation.
-- Cancel an invitation and its session; removing a share retires unused links.
-- Project home with lists, drawers, pages, chat, participants and a whiteboard link.
-- Guest menu offers only what a guest may do.
+- Used or unavailable links lead with **Already joined? Sign in** and device-link guidance; opening a new link clears any previous error.
+- **Remove** on a person in Share ends their section share, section invitations and (when no other shares remain) every browser session across all devices in one change; guests in other sections keep those. A removed guest signing in sees plainly that nothing is shared any more.
+- Cancel a pending invitation on its own, or sign out one device from an accepted invitation row; every row shows the guest's name and its device or date.
+- Project home puts tasks first above a compact foldable panel (lists, pages & drawers, participants, and whiteboard settings for non-guests) that remembers its folded state per person.
+- Guest first page: a guest in one project opens there (several projects open My Work) with a short welcome naming the project and inviter, Needs you here (questions asked of them and assigned tasks, with a matching count or one plain sentence when empty), then tasks and pages.
+- Guest menu offers only what a guest may use (hiding Repeating, Agents, Templates, Import CSV, whiteboard settings and task history Revert; server permissions stay as enforced) and opens Chat directly to a readable channel instead of General.
+- Reminders and other system events from Slate display as Slate (never Someone) for every role.
 - Digests and notifications show a guest only what it can reach now.
 
 ### Guest boundaries
 
 [Collaboration](docs/collaboration.md)
 
-- Keep workspace agent identities and their activity out of guest responses.
+- Keep workspace agent identities and their activity out of guest responses; cards assigned to a hidden workspace agent show "With the team" (`assigned_hidden: true`) with no name, kind, count or activity.
+- On cards in projects with guests, show the team "Guests can't see this" on workspace-agent answers (and warn in the composer before writing to or asking a guest when the newest answer is hidden), with one-click **Share** / **Undo** (`POST`/`DELETE /comments/{id}/share`) that reveals only that answer's text and files under the sharer's name with no agent or hidden-state trace to guests.
 - Members-only chat marked "hidden from guests".
 - A guest cannot ask, assign, run, wake or steer a workspace agent's card.
 - Error messages and event replay name no hidden account.

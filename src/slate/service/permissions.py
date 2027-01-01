@@ -12,24 +12,34 @@ Who may do what:
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from slate.models import (
+    SYSTEM_HANDLE,
     Account,
     AccountKind,
+    Comment,
+    Doc,
+    DocComment,
     Event,
     Invitation,
+    Item,
+    ItemAssignee,
     List,
     Role,
     Section,
     Share,
     ShareLevel,
+    Status,
+    StatusKind,
+    Watcher,
     utcnow,
 )
-from slate.service import access
+from slate.service import access, accounts
 from slate.service.accounts import Principal, get_account
 from slate.service.core import Actor, apply_change, one_change
 from slate.service.errors import Forbidden, Invalid, NotFound
@@ -276,14 +286,275 @@ def revoke_share(session: Session, actor: Actor, *, by: Principal, share_id: str
         cx.delete(row, "share.revoked")
 
 
+@one_change
+def remove_from_section(
+    session: Session,
+    actor: Actor,
+    *,
+    by: Principal,
+    section_id: str,
+    account_id: str,
+) -> dict[str, int]:
+    """Remove an account's access to a section in one change: deletes its section share (and any
+    direct list shares inside that section), cancels all unrevoked invitations for that section,
+    and—when it is a guest with no remaining shares elsewhere—revokes every browser session on
+    every device."""
+    _require_manager(by)
+    _scope(session, "section", section_id)
+    account = get_account(session, account_id)
+    if _role(account) in (Role.owner, Role.admin):
+        raise Invalid(
+            "owners and admins cannot be removed from a section; change their role in Members"
+        )
+    section_list_ids = list(session.scalars(select(List.id).where(List.section_id == section_id)))
+    all_shares = list(session.scalars(select(Share).where(Share.account_id == account.id)))
+    removed_shares = [
+        s
+        for s in all_shares
+        if (s.scope_kind == "section" and s.scope_id == section_id)
+        or (s.scope_kind == "list" and s.scope_id in section_list_ids)
+    ]
+    removed_ids = {s.id for s in removed_shares}
+    remaining_shares = [s for s in all_shares if s.id not in removed_ids]
+    invitations_to_revoke = list(
+        session.scalars(
+            select(Invitation).where(
+                Invitation.account_id == account.id,
+                Invitation.revoked_at.is_(None),
+                (
+                    (Invitation.section_id == section_id)
+                    | (
+                        Invitation.section_id.is_(None)
+                        if _role(account) == Role.guest and not remaining_shares
+                        else False
+                    )
+                ),
+            )
+        )
+    )
+    sessions_to_revoke = (
+        accounts.unrevoked_sessions(session, account.id)
+        if _role(account) == Role.guest and not remaining_shares
+        else []
+    )
+    now = utcnow()
+    with apply_change(session, actor) as cx:
+        if removed_shares:
+            cx.record("section.participants_changed", subject_id=section_id)
+            for row in removed_shares:
+                cx.delete(row, "share.revoked")
+        for inv in invitations_to_revoke:
+            cx.set(inv, "revoked_at", now, "invitation.revoked")
+        for tok in sessions_to_revoke:
+            cx.set(tok, "revoked_at", now, "token.revoked")
+    return {
+        "removed_shares": len(removed_shares),
+        "revoked_invitations": len(invitations_to_revoke),
+        "revoked_sessions": len(sessions_to_revoke),
+        "remaining_shares": len(remaining_shares),
+    }
+
+
+@one_change
 def set_private(
-    session: Session, actor: Actor, *, by: Principal, scope_kind: str, scope_id: str, private: bool
+    session: Session,
+    actor: Actor,
+    *,
+    by: Principal,
+    scope_kind: str,
+    scope_id: str,
+    private: bool,
+    keep_account_ids: Sequence[str] | None = None,
 ) -> Section | List:
     _require_manager(by)
     obj = _scope(session, scope_kind, scope_id)
+    keep_ids = list(dict.fromkeys(keep_account_ids or []))
+    if keep_ids and not private:
+        raise Invalid("keep_account_ids only applies when turning private on")
+    to_share: list[Account] = []
+    if keep_ids:
+        existing_ids = set(
+            session.scalars(
+                select(Share.account_id).where(
+                    Share.scope_kind == scope_kind,
+                    Share.scope_id == scope_id,
+                    Share.account_id.in_(keep_ids),
+                )
+            )
+        )
+        for aid in keep_ids:
+            acct = get_account(session, aid)
+            if _role(acct) in (Role.owner, Role.admin) or acct.id in existing_ids:
+                continue
+            if acct.owner_account_id is not None:
+                raise Invalid(
+                    f"share with {acct.display_name}'s owner instead of the personal agent directly"
+                )
+            _one_project(session, acct, scope_kind, scope_id)
+            to_share.append(acct)
     with apply_change(session, actor) as cx:
+        if to_share:
+            for acct in to_share:
+                cx.create(
+                    Share(
+                        account_id=acct.id,
+                        scope_kind=scope_kind,
+                        scope_id=scope_id,
+                        level=ShareLevel.edit,
+                        created_by=actor.account_id,
+                    ),
+                    "share.granted",
+                )
+            if scope_kind == "section":
+                cx.record("section.participants_changed", subject_id=scope_id)
         cx.set(obj, "private", bool(private), f"{scope_kind}.updated")
     return obj
+
+
+def private_preview(session: Session, scope_kind: str, scope_id: str) -> dict[str, Any]:
+    """Who would lose access when turning Private on for this section or list, highlighting
+    people and agents with active work there (assigned, asked or watching)."""
+    obj = _scope(session, scope_kind, scope_id)
+    if obj.private:
+        return {"already_private": True, "affected": [], "other_losing_access": 0}
+    with access.unrestricted(session):
+        before = access.levels_on(session, scope_kind, obj.id)
+        after = access.levels_on(session, scope_kind, obj.id, assume_private=True)
+        losing_ids = set(before) - set(after)
+        if not losing_ids:
+            return {"already_private": False, "affected": [], "other_losing_access": 0}
+        losing_accounts = list(
+            session.scalars(
+                select(Account).where(
+                    Account.id.in_(losing_ids),
+                    Account.handle != SYSTEM_HANDLE,
+                    Account.disabled_at.is_(None),
+                )
+            )
+        )
+        # Personal agents inherit their owning member's access: keeping the owner keeps them.
+        candidates = {a.id: a for a in losing_accounts if a.owner_account_id is None}
+        resolve: dict[str, str] = {aid: aid for aid in candidates}
+        for a in losing_accounts:
+            if a.owner_account_id is not None and a.owner_account_id in candidates:
+                resolve[a.id] = a.owner_account_id
+        tracked = set(resolve)
+        if not tracked:
+            return {"already_private": False, "affected": [], "other_losing_access": 0}
+
+        if scope_kind == "section":
+            list_ids = list(
+                session.scalars(
+                    select(List.id).where(
+                        List.section_id == obj.id,
+                        List.archived_at.is_(None),
+                        List.private.is_(False),
+                    )
+                )
+            )
+        else:
+            list_ids = [obj.id] if obj.archived_at is None else []
+
+        assigned_items: dict[str, set[str]] = {aid: set() for aid in candidates}
+        asked_refs: dict[str, set[str]] = {aid: set() for aid in candidates}
+        watching_items: dict[str, set[str]] = {aid: set() for aid in candidates}
+
+        if list_ids:
+            open_item_ids = list(
+                session.scalars(
+                    select(Item.id)
+                    .outerjoin(Status, Status.id == Item.status_id)
+                    .where(
+                        Item.list_id.in_(list_ids),
+                        Item.archived_at.is_(None),
+                        or_(
+                            Status.kind.is_(None),
+                            Status.kind.not_in([StatusKind.done, StatusKind.cancelled]),
+                        ),
+                    )
+                )
+            )
+            if open_item_ids:
+                for aid, iid in session.execute(
+                    select(ItemAssignee.account_id, ItemAssignee.item_id).where(
+                        ItemAssignee.item_id.in_(open_item_ids),
+                        ItemAssignee.account_id.in_(tracked),
+                    )
+                ):
+                    assigned_items[resolve[aid]].add(iid)
+                for aid, iid in session.execute(
+                    select(Watcher.account_id, Watcher.item_id).where(
+                        Watcher.item_id.in_(open_item_ids),
+                        Watcher.account_id.in_(tracked),
+                    )
+                ):
+                    watching_items[resolve[aid]].add(iid)
+                for aid, iid in session.execute(
+                    select(Item.waiting_on_account_id, Item.id).where(
+                        Item.id.in_(open_item_ids),
+                        Item.waiting_on_account_id.in_(tracked),
+                    )
+                ):
+                    asked_refs[resolve[aid]].add(f"item:{iid}")
+
+            for aid, iid in session.execute(
+                select(Comment.assignee_id, Comment.item_id)
+                .join(Item, Item.id == Comment.item_id)
+                .where(
+                    Item.list_id.in_(list_ids),
+                    Item.archived_at.is_(None),
+                    Comment.resolved_at.is_(None),
+                    Comment.assignee_id.in_(tracked),
+                )
+            ):
+                asked_refs[resolve[aid]].add(f"item:{iid}")
+
+        doc_clause = (
+            or_(Doc.section_id == obj.id, Doc.list_id.in_(list_ids))
+            if scope_kind == "section" and list_ids
+            else (Doc.section_id == obj.id if scope_kind == "section" else Doc.list_id == obj.id)
+        )
+        for aid, did in session.execute(
+            select(DocComment.assignee_id, DocComment.doc_id)
+            .join(Doc, Doc.id == DocComment.doc_id)
+            .where(
+                doc_clause,
+                Doc.archived_at.is_(None),
+                DocComment.resolved_at.is_(None),
+                DocComment.assignee_id.in_(tracked),
+            )
+        ):
+            asked_refs[resolve[aid]].add(f"doc:{did}")
+
+        affected = []
+        other = 0
+        for acct in sorted(
+            candidates.values(),
+            key=lambda a: (a.kind != AccountKind.person, a.display_name.lower(), a.handle),
+        ):
+            n_assigned = len(assigned_items[acct.id])
+            n_asked = len(asked_refs[acct.id])
+            n_watching = len(watching_items[acct.id])
+            if n_assigned or n_asked or n_watching:
+                affected.append(
+                    {
+                        "account_id": acct.id,
+                        "handle": acct.handle,
+                        "display_name": acct.display_name,
+                        "kind": acct.kind.value,
+                        "role": _role(acct).value,
+                        "assigned": n_assigned,
+                        "asked": n_asked,
+                        "watching": n_watching,
+                    }
+                )
+            else:
+                other += 1
+        return {
+            "already_private": False,
+            "affected": affected,
+            "other_losing_access": other,
+        }
 
 
 # --- Reads for the Members page ------------------------------------------------------------

@@ -92,6 +92,10 @@ export function verb(ev: SlateEvent, ctx: HistoryContext): string {
       const author = obj(ev.before).author_id;
       return author && author !== ev.actor_id ? `deleted ${ctx.name(author) ?? 'someone'}’s comment` : 'deleted a comment';
     }
+    case 'comment.shared':
+      return 'shared an answer with guests';
+    case 'comment.unshared':
+      return 'hid a shared answer from guests';
     case 'message.posted':
     case 'message.edited': {
       const a = (ev.after ?? {}) as { body_md?: string; parent_id?: string | null; channel_name?: string };
@@ -407,6 +411,8 @@ const EVENT_TYPE_LABELS: Record<string, string> = {
   'comment.answered': 'questions answered',
   'comment.resolved': 'questions resolved',
   'comment.deleted': 'deleted comments',
+  'comment.shared': 'shared answers',
+  'comment.unshared': 'unshared answers',
   'comment.seen': 'comments read',
   'message.posted': 'chat messages',
   'message.edited': 'edited messages',
@@ -434,6 +440,6 @@ export function eventTypeLabel(type: string): string {
 }
 
 export function describe(ev: SlateEvent, ctx: HistoryContext): string {
-  const who = ctx.name(ev.actor_id) ?? 'Someone';
+  const who = ctx.name(ev.actor_id) ?? (ev.source === 'system' ? 'Slate' : 'Someone');
   return `${who} ${verb(ev, ctx)} · ${ago(ev.at, ctx.now)} ${SOURCES[ev.source] ?? ''}`.trim();
 }

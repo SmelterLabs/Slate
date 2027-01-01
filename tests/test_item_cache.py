@@ -884,7 +884,7 @@ SAME_FOR_ALL_WHO_SEE_THE_CARD = """
     priority start_at due_at due_date_only parked_until parked_note later completed_at
     waiting_on_account_id acceptance_md recurrence_id occurrence_at external_ref position
     created_by created_at updated_at archived_at trashed_at purge_at
-    assignees.id assignees.handle assignees.display_name assignees.kind
+    assignees.id assignees.handle assignees.display_name assignees.kind assigned_hidden
     tags custom_fields subtask_count comment_count open_asks checklist_done checklist_total
     attachment_count
     agent.state agent.by agent.at agent.note agent.progress agent.url agent.finished

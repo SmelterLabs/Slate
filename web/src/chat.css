@@ -877,35 +877,24 @@
   color: var(--muted);
   padding: 0 3px;
 }
-/* The section row's name link is `.nav-heading > a` (flex: 1); this link is also a direct
-   child, so it must stay its own width or it takes half the row and the name becomes "Per…". */
+/* The section chat link stays pinned at the right end of the heading: hover actions appear over
+   the link area to its left, so the chat icon never moves under the pointer. */
 .nav-heading > a.nav-chat {
   flex: none;
   gap: 2px;
   min-width: 24px;
   min-height: 24px;
 }
-.nav-heading:hover > a.nav-chat,
-.nav-heading:focus-within > a.nav-chat {
-  /* the hover actions sit over the row's right end: step left of them */
-  margin-right: 90px;
-}
-@media (hover: none) {
-  .nav-heading:focus-within > a.nav-chat {
-    margin-right: 0;
-  }
-}
 .nav-chat.quiet:hover,
 .nav-chat.quiet:focus-visible {
   background: var(--accent-soft);
   color: var(--accent-ink);
 }
-.nav-list .nav-chat {
-  margin-right: 26px;
-}
-.nav-list:hover .nav-chat {
-  /* the hover actions sit over the row's right end: step left of them */
-  margin-right: 60px;
+@media (pointer: coarse) {
+  .nav-chat {
+    min-height: 32px;
+    padding: 0 7px;
+  }
 }
 
 /* --- phone: one pane at a time; a thread covers the channel --- */

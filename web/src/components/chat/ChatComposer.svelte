@@ -11,6 +11,7 @@
   import { untrack } from 'svelte';
   import { draftKey } from '../../lib/drafts';
   import { persisted } from '../../lib/drafts.svelte';
+  import { keepComposerFocus } from '../../lib/focus';
   import { isSendKey, mentionCandidates, pickerKey } from '../../lib/mentions.svelte';
   import { chat } from '../../lib/chat.svelte';
   import { docs } from '../../lib/docs.svelte';
@@ -28,6 +29,7 @@
 
   const draft = persisted(() => draftKey.chat(channel, parentId));
   let area = $state<HTMLTextAreaElement>();
+  const composerFocus = keepComposerFocus(() => area);
   let mention = $state<{ start: number; query: string } | null>(null);
   let taskRef = $state<{ start: number; query: string } | null>(null);
   let active = $state(0);
@@ -162,13 +164,19 @@
   async function send() {
     const body = draft.value.trim();
     if (uploading || (!body && !files.length)) return;
+    const restore = composerFocus.capture();
     const sending = files;
+    restore();
     draft.value = '';
     files = [];
     queueMicrotask(autosize);
-    if (!(await chat.send(channel, body, parentId, sending))) {
-      draft.value = body;
-      files = sending;
+    try {
+      if (!(await chat.send(channel, body, parentId, sending))) {
+        draft.value = body;
+        files = sending;
+      }
+    } finally {
+      restore();
     }
   }
 
@@ -310,6 +318,6 @@
       ><Icon name="clip" size={15} /></button
     >
     <span class="hint muted">Enter to send · Shift+Enter for a new line</span>
-    <button class="send" disabled={!ready} onclick={send} aria-label="Send"><Icon name="send" size={14} /></button>
+    <button class="send" disabled={!ready} {...composerFocus.button} onclick={send} aria-label="Send"><Icon name="send" size={14} /></button>
   </div>
 </div>

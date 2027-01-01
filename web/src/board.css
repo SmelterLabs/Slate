@@ -30,10 +30,12 @@
 }
 /* A private section puts ProjectHome above the board: let the page scroll past it so the board
    keeps room for its columns and horizontal scrollbar. */
-.main > .list-page.board-mode:has(> .project-home) {
+.main > .list-page.board-mode:has(> .project-home),
+.main > .list-page.board-mode:has(> .guest-welcome) {
   flex: 1 0 auto;
 }
-.list-page.board-mode:has(> .project-home) .kanban {
+.list-page.board-mode:has(> .project-home) .kanban,
+.list-page.board-mode:has(> .guest-welcome) .kanban {
   flex: 1 0 auto;
   max-height: 75vh;
 }
@@ -818,9 +820,22 @@
 }
 .pill.people {
   padding: 0 2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .pill.people .avatars {
   margin-left: 4px;
+}
+.team-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  background: var(--chip);
+  border-radius: 999px;
+  padding: 1px 7px;
+  white-space: nowrap;
 }
 .pill.list-chip {
   border: 1px solid transparent;

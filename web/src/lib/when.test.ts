@@ -4,6 +4,7 @@ import {
   TIME_SLOTS,
   addDays,
   filterTimeSlots,
+  isCompleteDate,
   joinWhen,
   longDay,
   parseTimeInput,
@@ -11,6 +12,23 @@ import {
   splitWhen,
   timeLabel,
 } from './when';
+
+describe('isCompleteDate', () => {
+  it('accepts complete dates within the valid year range and rejects half-typed years', () => {
+    expect(isCompleteDate('2027-01-10')).toBe(true);
+    expect(isCompleteDate('1970-01-01')).toBe(true);
+    expect(isCompleteDate('9998-12-31')).toBe(true);
+    expect(isCompleteDate('2028-02-29')).toBe(true);
+
+    expect(isCompleteDate('')).toBe(false);
+    expect(isCompleteDate('0002-01-10')).toBe(false);
+    expect(isCompleteDate('0020-01-10')).toBe(false);
+    expect(isCompleteDate('0202-01-10')).toBe(false);
+    expect(isCompleteDate('1969-12-31')).toBe(false);
+    expect(isCompleteDate('9999-01-01')).toBe(false);
+    expect(isCompleteDate('2027-02-29')).toBe(false);
+  });
+});
 
 describe('splitWhen / joinWhen', () => {
   it('17:00 Chicago is a date with no time (CDT and CST)', () => {

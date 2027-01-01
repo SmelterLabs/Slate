@@ -21,11 +21,21 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   the account itself; a personal agent's owner reads the same through its effective-access
   preview), `GET /shares`, `PUT /shares` (`level` null revokes), `DELETE /shares/{id}`,
   `GET /sections/{id}/access` and `GET /lists/{id}/access` (`permissions.who_can_see`: each
-  account's level and `via` role, section, list or share). Nobody changes their own role; only
-  the owner makes or unmakes an owner or admin, and making someone owner turns the old owner
-  into an admin in the same change. A share change on a section also records
-  `section.participants_changed`, and removing a section share cancels that account's unused
-  invitation links there (`permissions.retire_links`).
+  account's level and `via` role, section, list or share),
+  `DELETE /sections/{id}/access/{account_id}` (`permissions.remove_from_section`: deletes the
+  account's shares in that section, cancels its invitations for that section, and—when it is a
+  guest with no remaining shares elsewhere—revokes all of its browser sessions on all devices in
+  one change), and `GET /sections/{id}/private-preview` / `GET /lists/{id}/private-preview`
+  (`permissions.private_preview`: lists workspace members and agents who would lose access and
+  have active work there—assigned, asked or watching—plus the count of other accounts losing
+  access). `PATCH /sections/{id}` and `PATCH /lists/{id}` with `private: true` accept an optional
+  `keep_account_ids` list to grant direct `edit` shares and turn `private` on in one atomic
+  change; plain `private: true` without `keep_account_ids` removes default access for all
+  unshared members and workspace agents (assigned agents without a share are no longer offered
+  their cards). Nobody changes their own role; only the owner makes or unmakes an owner or admin,
+  and making someone owner turns the old owner into an admin in the same change. A share change
+  on a section also records `section.participants_changed`, and removing a section share cancels
+  that account's unused invitation links there (`permissions.retire_links`).
 - **Enforcement is not in the routes.** `api.auth` and the MCP `LocalBackend` call `access.bind()`,
   which puts an `Access` on the request's session (`session.info["slate_access"]`). Then two hooks
   on every `Session` (`slate.db`) do the work: `read_criteria` (do_orm_execute) adds

@@ -8,6 +8,7 @@
   import { copyText } from '../lib/clipboard';
   import { dateInput, whenDate } from '../lib/format';
   import { PRIORITIES, isClosed, quickDays } from '../lib/views';
+  import { isCompleteDate, MAX_DATE, MIN_DATE } from '../lib/when';
   import Dropdown from './Dropdown.svelte';
   import Icon from './Icon.svelte';
   import MovePicker from './MovePicker.svelte';
@@ -93,10 +94,12 @@
           type="date"
           tabindex="-1"
           aria-label="Due date"
+          min={MIN_DATE}
+          max={MAX_DATE}
           value={dueDay}
           onchange={(e) => {
             const v = e.currentTarget.value;
-            if (v) run(() => board.reschedule(item.id, v));
+            if (isCompleteDate(v)) run(() => board.reschedule(item.id, v));
           }}
         />
       </span>

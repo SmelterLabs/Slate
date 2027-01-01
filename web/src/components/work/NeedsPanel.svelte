@@ -5,16 +5,33 @@
   // board", which points at the card where it sits instead of opening it.
   import { countBy, needLabel, NEEDS, type Attention, type Need, type ProjectNeed } from '../../lib/attention';
   import { replied } from '../../lib/conversation';
-  import { ago } from '../../lib/format';
+  import { ago, dueLabel } from '../../lib/format';
   import { board } from '../../lib/store.svelte';
   import { task } from '../../lib/task.svelte';
+  import type { Item } from '../../lib/types';
   import { APPROVE_CLOSE } from '../../lib/words';
   import Icon, { type IconName } from '../Icon.svelte';
 
-  let { layout = 'rows' }: { layout?: 'rows' | 'groups' } = $props();
+  let {
+    layout = 'rows',
+    items,
+    assigned = [],
+    showProjects = true,
+    heading = 'Needs you',
+    emptyText,
+  }: {
+    layout?: 'rows' | 'groups';
+    items?: Attention[];
+    assigned?: Item[];
+    showProjects?: boolean;
+    heading?: string;
+    emptyText?: string;
+  } = $props();
 
-  const list = $derived(board.needsMe);
+  const list = $derived(items ?? board.needsMe);
   const counts = $derived(countBy(list));
+  const seenIds = $derived(new Set(list.map((a) => a.item.id)));
+  const extraAssigned = $derived(assigned.filter((i) => !seenIds.has(i.id)));
   const LABEL = $derived(
     Object.fromEntries(NEEDS.map((n) => [n.key, needLabel(n.key, board.me?.account.display_name)])) as Record<Need, string>,
   );
@@ -27,9 +44,20 @@
     e.stopPropagation();
     void board.runAction(a.item);
   }
+  function openAction(a: Attention) {
+    if (a.need === 'waiting' || a.need === 'asked') {
+      const viewer = board.me?.account.id;
+      const commentId =
+        a.need === 'waiting' && viewer && a.item.waiting_on_account_id === viewer
+          ? (a.item.ask?.comment_id ?? null)
+          : null;
+      task.focusAnswer(a.item.id, commentId);
+    }
+    void board.open(a.item.id);
+  }
   const NO_NEXT = 'Project with no next step';
-  const projects = $derived(board.projectNeeds ?? []);
-  const total = $derived(list.length + projects.length);
+  const projects = $derived(showProjects ? (board.projectNeeds ?? []) : []);
+  const total = $derived(list.length + extraAssigned.length + projects.length);
   const groups = $derived(
     NEEDS.map((n) => ({ ...n, label: LABEL[n.key], rows: list.filter((a) => a.need === n.key) })).filter((g) => g.rows.length),
   );
@@ -37,22 +65,22 @@
 
 {#snippet action(a: Attention)}
   {#if a.need === 'finished' || a.need === 'review'}
-    <button class="nd-act" data-approve onclick={(e) => {
+    <button type="button" class="nd-act" data-approve onclick={(e) => {
       e.stopPropagation();
       void board.toggleComplete(a.item.id);
     }}>{APPROVE_CLOSE}</button>
   {:else if a.need === 'asked'}
-    <span class="nd-act ghost">Reply →</span>
+    <button type="button" class="nd-act ghost" data-need-open="reply" onclick={() => openAction(a)}>Reply →</button>
   {:else if a.need === 'waiting'}
-    <span class="nd-act ghost">Answer →</span>
+    <button type="button" class="nd-act ghost" data-need-open="answer" onclick={() => openAction(a)}>Answer →</button>
   {:else if a.need === 'stalled'}
     {#if board.canRun(a.item)}
-      <button class="nd-act" data-stalled-run onclick={(e) => runStalled(e, a)}>{board.runLabel(a.item)}</button>
+      <button type="button" class="nd-act" data-stalled-run onclick={(e) => runStalled(e, a)}>{board.runLabel(a.item)}</button>
     {:else}
-      <span class="nd-act ghost">Open →</span>
+      <button type="button" class="nd-act ghost" data-need-open="open" onclick={() => openAction(a)}>Open →</button>
     {/if}
   {:else}
-    <span class="nd-act ghost">Unblock →</span>
+    <button type="button" class="nd-act ghost" data-need-open="unblock" onclick={() => openAction(a)}>Unblock →</button>
   {/if}
 {/snippet}
 
@@ -115,6 +143,31 @@
   </div>
 {/snippet}
 
+{#snippet assignedRow(item: Item)}
+  <div class="nd-row need-assigned" role="listitem" data-item={item.id} data-need="assigned">
+    <button class="nd-main" onclick={() => void board.open(item.id)}>
+      <span class="nd-top">
+        <span class="nd-chip"><Icon name="user" size={11} />Assigned to you</span>
+        <span class="nd-title">{item.title}</span>
+      </span>
+      <span class="nd-meta">
+        <span>{board.lists[item.list_id]?.name ?? ''}</span>
+        {#if item.due_at}<span class="nd-note">Due {dueLabel(item.due_at, board.now, item.due_date_only)}</span>{/if}
+      </span>
+    </button>
+    <span class="nd-when">{ago(item.updated_at, board.now)}</span>
+    <button
+      class="nd-show"
+      title="Show on board"
+      aria-label="Show on board: {item.title}"
+      data-show-on-board
+      onclick={() => board.showOnBoard(item.id)}
+      ><Icon name="board" size={15} /><span class="nd-show-text">Show on board</span></button
+    >
+    <button type="button" class="nd-act ghost" data-need-open="open" onclick={() => void board.open(item.id)}>Open →</button>
+  </div>
+{/snippet}
+
 {#snippet projectRow(p: ProjectNeed)}
   <div class="nd-row need-blocked" role="listitem" data-project-need={p.section.id}>
     <a class="nd-main" href="#/section/{p.section.id}">
@@ -129,14 +182,15 @@
 {/snippet}
 
 {#if total}
-  <section class="needs layout-{layout}" aria-label="Needs you" data-needs={total}>
+  <section class="needs layout-{layout}" aria-label={heading} data-needs={total}>
     <header class="nd-head">
-      <h2><span class="nd-pulse" aria-hidden="true"></span>Needs you <span class="nd-n">{total}</span></h2>
+      <h2><span class="nd-pulse" aria-hidden="true"></span>{heading} <span class="nd-n">{total}</span></h2>
       {#if layout === 'rows'}
         <span class="nd-legend">
           {#each NEEDS as n (n.key)}
             {#if counts[n.key]}<span class="need-{n.key}"><i></i>{counts[n.key]} {LABEL[n.key]}</span>{/if}
           {/each}
+          {#if extraAssigned.length}<span class="need-assigned"><i></i>{extraAssigned.length} Assigned to you</span>{/if}
           {#if projects.length}<span class="need-blocked"><i></i>{projects.length} {NO_NEXT}</span>{/if}
         </span>
       {/if}
@@ -149,6 +203,12 @@
           <div role="list">{#each g.rows as a (a.item.id)}{@render row(a)}{/each}</div>
         </div>
       {/each}
+      {#if extraAssigned.length}
+        <div class="nd-group need-assigned">
+          <h3><i></i>Assigned to you <span>{extraAssigned.length}</span></h3>
+          <div role="list">{#each extraAssigned as item (item.id)}{@render assignedRow(item)}{/each}</div>
+        </div>
+      {/if}
       {#if projects.length}
         <div class="nd-group need-blocked">
           <h3><i></i>{NO_NEXT} <span>{projects.length}</span></h3>
@@ -158,9 +218,14 @@
     {:else}
       <div role="list">
         {#each list as a (a.item.id)}{@render row(a)}{/each}
+        {#each extraAssigned as item (item.id)}{@render assignedRow(item)}{/each}
         {#each projects as p (p.section.id)}{@render projectRow(p)}{/each}
       </div>
     {/if}
+  </section>
+{:else if emptyText}
+  <section class="needs needs-empty layout-{layout}" aria-label={heading} data-needs={0}>
+    <p class="nd-empty-text muted">{emptyText}</p>
   </section>
 {/if}
 
@@ -187,6 +252,17 @@
   .need-asked {
     --tone: var(--t-asked);
     --ink: var(--accent-ink);
+  }
+  .need-assigned {
+    --tone: var(--t-asked);
+    --ink: var(--accent-ink);
+  }
+  .needs-empty {
+    padding: 10px 14px;
+  }
+  .nd-empty-text {
+    margin: 0;
+    font-size: var(--fs-sm);
   }
   .need-review {
     --tone: var(--t-review);
@@ -418,8 +494,9 @@
     border-color: transparent;
     background: none;
     color: var(--ink);
-    cursor: inherit;
-    pointer-events: none;
+  }
+  .nd-act.ghost:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--tone) 14%, transparent);
   }
   /* groups */
   /* the group's heading already says why */

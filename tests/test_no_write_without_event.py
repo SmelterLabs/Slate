@@ -114,7 +114,7 @@ READS = {
         "verify_pkce",
     },
     "slate.service.workspace_settings": {"get_schedule", "sync_from_db"},
-    "slate.service.collaboration": {"whiteboard_url", "project", "send_invite_email"},
+    "slate.service.collaboration": {"whiteboard_url", "project", "send_invite_email", "preview"},
     "slate.service.catchup": {"changes_card", "missed"},
     "slate.service.guests": {
         "workspace_agent",
@@ -129,7 +129,13 @@ READS = {
         "refuse_guest",
         "reachable_handles",
     },
-    "slate.service.permissions": {"list_shares", "effective", "who_can_see", "members"},
+    "slate.service.permissions": {
+        "list_shares",
+        "effective",
+        "who_can_see",
+        "members",
+        "private_preview",
+    },
     "slate.service.audit": {"page", "facets", "export_csv", "external_effects_of"},
     "slate.service.revert": {"is_reversible_event", "preview_run"},
     "slate.service.accounts": {
@@ -271,6 +277,7 @@ READS = {
         "mentions_in",
         "not_about_deleted_comment",
         "reactions_of",
+        "resolved_reasons_of",
         "comment_views",
         "run_steps_of",
         "seen_of",
@@ -399,6 +406,7 @@ READS = {
     "slate.service.today": {
         "today",
         "sweep",
+        "waiting_on_others",
         "lead_days_for",
         "sweep_weekday_for",
         "is_parked",
@@ -586,9 +594,11 @@ INFRASTRUCTURE = {
         "count_events",
         "effective_preview",
         "agent_projects",
+        "guest_visible_comment",
         "hidden_agents",
         "reading_as",
         "scrub",
+        "scrub_excerpt",
         "shown_to_guest",
         "attach",
         "refresh",
@@ -881,6 +891,9 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         # checks the admin's `session.extended`.
         "extend": None,
         "reissue": _reissue_invitation,
+        # Guest actor rather than admin; tests/test_invite_preview_and_device_link.py
+        # checks attribution.
+        "issue_device_link": None,
     },
     "slate.service.human_auth": {
         # Tested end-to-end with event attribution in tests/test_human_auth_and_security.py.
@@ -926,6 +939,20 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         "share": _share,
         "revoke_share": lambda db, a, p: permissions.revoke_share(
             db, a, by=p, share_id=_share(db, a, p).id
+        ),
+        "remove_from_section": lambda db, a, p: (
+            (sec := _section(db, a)),
+            (guest := _guest(db, a)),
+            permissions.share(
+                db,
+                a,
+                by=p,
+                account_id=guest.id,
+                scope_kind="section",
+                scope_id=sec.id,
+                level="edit",
+            ),
+            permissions.remove_from_section(db, a, by=p, section_id=sec.id, account_id=guest.id),
         ),
         "set_private": lambda db, a, p: permissions.set_private(
             db, a, by=p, scope_kind="list", scope_id=_list(db, a).id, private=True
@@ -1230,6 +1257,10 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
             ).id,
             option="Yes",
         ),  # fmt: skip
+        # Need a workspace-agent comment first (whose event actor is the agent);
+        # tests/test_share_agent_answer.py checks the admin's `comment.shared` / `comment.unshared`.
+        "share_comment": None,
+        "unshare_comment": None,
     },
     "slate.service.chat": {
         "post": lambda db, a, p: _message(db, a),

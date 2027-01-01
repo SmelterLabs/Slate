@@ -94,7 +94,7 @@
 
   // The card is the conversation: an agent's comments and the comments addressed to it read as
   // a chat; exchanges older than the newest start with their content clipped to a preview.
-  const isAgent = (id: string) => board.accounts[id]?.kind === 'agent';
+  const isAgent = (id: string | null | undefined) => !!id && board.accounts[id]?.kind === 'agent';
   const collapsed = $derived(collapsedChat(rows, isAgent));
   let opened = $state<Record<string, boolean>>({});
 
@@ -221,7 +221,10 @@
     byHandle: (handle: string) => Object.values(board.accounts).find((a) => a.handle === handle)?.display_name,
   };
 
-  const authorName = (c: Comment) => board.accountName(c.author_id) ?? (c.author_handle ? '@' + c.author_handle : undefined);
+  const authorName = (c: Comment) =>
+    (c.author_id ? board.accountName(c.author_id) : undefined) ??
+    (c.author_handle ? '@' + c.author_handle : undefined) ??
+    (c.author_id === null ? 'The team' : undefined);
 
   function statusName(id: string): string | undefined {
     for (const l of Object.values(board.lists)) {
@@ -239,8 +242,8 @@
     return undefined;
   }
 
-  function person(id: string) {
-    const a = board.accounts[id];
+  function person(id: string | null | undefined) {
+    const a = id ? board.accounts[id] : undefined;
     return a ? [a] : [];
   }
 
@@ -295,8 +298,88 @@
     return SOURCES[ev.source];
   }
 
+  const isGuest = $derived(board.me?.account.role === 'guest');
+  const projectGuests = $derived(isGuest ? [] : (board.projectGuests?.(item.list_id) ?? []));
+  const canShareAnswer = $derived(!isGuest && board.canManage);
+  const shareTargetLabel = $derived(
+    projectGuests.length === 1 ? projectGuests[0].display_name : 'guests',
+  );
+
+  function isWorkspaceAgentId(id: string | null | undefined): boolean {
+    if (!id) return false;
+    const a = board.accounts[id];
+    return !!a && a.kind === 'agent' && a.role !== 'guest' && a.handle !== 'slate';
+  }
+
+  function isShareableAgentAnswer(c: Comment): boolean {
+    return (
+      !isGuest &&
+      projectGuests.length > 0 &&
+      isWorkspaceAgentId(c.author_id) &&
+      !c.ask &&
+      !isWorkspaceAgentId(c.assignee_id)
+    );
+  }
+
+  const hiddenLatest = $derived.by((): Comment | null => {
+    if (isGuest || !projectGuests.length) return null;
+    const answers = allComments.filter((c) => isShareableAgentAnswer(c));
+    const newest = answers.at(-1);
+    return newest && !newest.shared_by_id ? newest : null;
+  });
+
+  // Open person-to-person questions addressed to the viewer on this card. Replying via a
+  // question's own Reply, or posting a plain comment when it is the only open question to you,
+  // marks it answered by default (with a visible "Keep it open" choice in the composer).
+  const isPersonQuestion = (c: Comment) =>
+    !!c.assignee_id &&
+    !c.ask &&
+    !isAgent(c.assignee_id) &&
+    !!c.author_id &&
+    !isAgent(c.author_id);
+
+  const openPersonQuestionsToMe = $derived(
+    board.me?.account.kind === 'person'
+      ? allComments.filter((c) => c.assignee_id === task.me && !c.resolved_at && isPersonQuestion(c))
+      : [],
+  );
+  let replyTargetId = $state<string | null>(null);
+  let replyItemId = '';
+  $effect(() => {
+    if (item.id !== replyItemId) {
+      replyItemId = item.id;
+      replyTargetId = null;
+    } else if (replyTargetId && !openPersonQuestionsToMe.some((c) => c.id === replyTargetId)) {
+      replyTargetId = null;
+    }
+  });
+  const activeAnswerQuestion = $derived.by((): Comment | null => {
+    if (replyTargetId) {
+      const explicit = openPersonQuestionsToMe.find((c) => c.id === replyTargetId);
+      if (explicit) return explicit;
+    }
+    return openPersonQuestionsToMe.length === 1 ? openPersonQuestionsToMe[0] : null;
+  });
+  const activeAnswerAskerName = $derived(
+    activeAnswerQuestion?.author_id ? (board.accountName(activeAnswerQuestion.author_id) ?? '') : '',
+  );
+
+  let sharingId = $state<string | null>(null);
+  async function toggleShare(c: Comment, share: boolean) {
+    if (!canShareAnswer || sharingId) return;
+    sharingId = c.id;
+    try {
+      await (share ? task.shareComment(c.id) : task.unshareComment(c.id));
+    } finally {
+      sharingId = null;
+    }
+  }
+
   function eventText(ev: SlateEvent, times: number): string {
-    const who = ev.actor_id === task.me ? 'You' : (board.accountName(ev.actor_id) ?? 'Someone');
+    const who =
+      ev.actor_id === task.me
+        ? 'You'
+        : (board.accountName(ev.actor_id) ?? (ev.source === 'system' ? 'Slate' : 'Someone'));
     const what = verb(ev, { ...ctx, now: board.now });
     return `${who} ${what}${times > 1 && ev.field === 'body_md' ? ` (${times} saves)` : ''}`;
   }
@@ -402,7 +485,7 @@
                   <!-- For an agent this is its next turn (an ask, or a reply to its question). -->
                   Sent to {board.accountName(c.assignee_id) ?? 'the agent'} · {agentAsk === 'handled' ? 'Handled' : agentAsk === 'working' ? 'Working on it' : 'Not handled yet'}
                 {:else}
-                  Asked {board.accountName(c.assignee_id) ?? 'someone'} · {c.resolved_at ? 'Resolved' : 'Open'}
+                  Asked {board.accountName(c.assignee_id) ?? 'someone'} · {!c.resolved_at ? 'Open' : c.resolved_reason === 'answered' ? 'Answered' : 'Resolved'}
                 {/if}
               </span>
             {/if}
@@ -475,6 +558,38 @@
               {/if}
             </div>
           {/if}
+          {#if isShareableAgentAnswer(c)}
+            {#if c.shared_by_id}
+              <div class="guest-visibility shared" data-guest-shared={c.id}>
+                <span class="gv-text">
+                  <Icon name="eye" size={12} /> Shared with {shareTargetLabel}
+                  {#if board.accountName(c.shared_by_id)} as {board.accountName(c.shared_by_id)}{/if}
+                </span>
+                {#if canShareAnswer}
+                  <button
+                    type="button"
+                    class="gv-btn undo"
+                    data-unshare-comment={c.id}
+                    disabled={sharingId === c.id}
+                    onclick={() => void toggleShare(c, false)}>Undo</button
+                  >
+                {/if}
+              </div>
+            {:else}
+              <div class="guest-visibility hidden" data-guest-hidden={c.id}>
+                <span class="gv-text"><Icon name="lock" size={12} /> Guests can't see this</span>
+                {#if canShareAnswer}
+                  <button
+                    type="button"
+                    class="gv-btn"
+                    data-share-comment={c.id}
+                    disabled={sharingId === c.id}
+                    onclick={() => void toggleShare(c, true)}>Share with {shareTargetLabel}</button
+                  >
+                {/if}
+              </div>
+            {/if}
+          {/if}
           <div class="foot" hidden={folded}>
             {#if c.run_steps}
               <button
@@ -519,9 +634,30 @@
                 </span>
               {/if}
             </span>
-            <button class="act" onclick={() => composer?.mentionPerson(board.accounts[c.author_id]?.handle ?? '')}>Reply</button>
+            {#if c.author_id && board.accounts[c.author_id]?.handle}
+              <button
+                class="act"
+                data-reply-comment={c.id}
+                onclick={() => {
+                  const handle = board.accounts[c.author_id!]?.handle ?? '';
+                  if (openPersonQuestionsToMe.some((q) => q.id === c.id)) {
+                    replyTargetId = c.id;
+                    composer?.replyToQuestion(handle);
+                  } else {
+                    composer?.mentionPerson(handle);
+                  }
+                }}>Reply</button
+              >
+            {/if}
             {#if c.assignee_id && !c.resolved_at && (c.assignee_id === task.me || c.author_id === task.me)}
               <button class="act" onclick={() => task.resolveComment(c.id)}>Resolve</button>
+            {/if}
+            {#if c.assignee_id && c.resolved_at && isPersonQuestion(c) && (c.author_id === task.me || board.canManage)}
+              <button
+                class="act"
+                data-reopen-question={c.id}
+                onclick={() => void task.reopenComment(c.id, c.assignee_id!)}>Reopen</button
+              >
             {/if}
             {#if c.author_id === task.me && editing !== c.id}
               <button class="act" onclick={() => startEdit(c)}>Edit</button>
@@ -542,7 +678,7 @@
             {#if r.event.type === 'item.status_changed'}
               {@const from = statusOf(r.event.before)}
               {@const to = statusOf(r.event.after)}
-              {r.event.actor_id === task.me ? 'You' : (board.accountName(r.event.actor_id) ?? 'Someone')} changed status
+              {r.event.actor_id === task.me ? 'You' : (board.accountName(r.event.actor_id) ?? (r.event.source === 'system' ? 'Slate' : 'Someone'))} changed status
               {#if from}from <span class="st" style="--c: {statusColor(from)}; --ink: {statusInk(from)}">{from.name}</span>{/if}
               to <span class="st" style="--c: {statusColor(to)}; --ink: {statusInk(to)}">{to?.name ?? '?'}</span>
             {:else}
@@ -551,7 +687,7 @@
             {#if showSource(r.event)}<span class="src">{sourceLabel(r.event)}</span>{/if}
           </span>
           <time datetime={r.at}>{stamp(r.at, board.now)}</time>
-          {#if canRevert(r.event, task.me)}
+          {#if !isGuest && canRevert(r.event, task.me)}
             <button
               class="revert"
               data-revert={r.event.id}
@@ -633,7 +769,22 @@
 
   <div class="compose">
     {#if actions}{@render actions()}{/if}
-    <Composer bind:this={composer} itemId={item.id} {askDefault} {onattach} />
+    <Composer
+      bind:this={composer}
+      itemId={item.id}
+      {askDefault}
+      {onattach}
+      {projectGuests}
+      {hiddenLatest}
+      canShareHidden={canShareAnswer}
+      sharingHidden={!!hiddenLatest && sharingId === hiddenLatest.id}
+      onShareHidden={() => {
+        if (hiddenLatest) void toggleShare(hiddenLatest, true);
+      }}
+      answerQuestion={activeAnswerQuestion}
+      answerAskerName={activeAnswerAskerName}
+      onClearAnswerTarget={() => (replyTargetId = null)}
+    />
   </div>
 </aside>
 
@@ -868,6 +1019,43 @@
   .ev time {
     flex: none;
     font-size: 11px;
+  }
+  .guest-visibility {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 10px;
+    margin-top: 8px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: var(--muted);
+    background: var(--chip);
+  }
+  .guest-visibility.shared {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    color: var(--text);
+  }
+  .guest-visibility .gv-text {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .guest-visibility .gv-btn {
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .guest-visibility .gv-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent-ink);
   }
   .ev .revert {
     flex: none;

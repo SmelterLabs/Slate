@@ -36,6 +36,7 @@ What an *agent* may do at all, whatever its token, is the workspace deny-list in
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -73,6 +74,7 @@ from slate.models import (
     Event,
     InboxMark,
     InboxState,
+    Invitation,
     Item,
     ItemAssignee,
     ItemCustomFieldValue,
@@ -422,16 +424,23 @@ def _list_rule(role: Role, private: bool, section_level: int, share: int) -> int
     return max(0 if private and not full else section_level, share)
 
 
-def levels_on(session: Session, scope_kind: str, scope_id: str) -> dict[str, int]:
+def levels_on(
+    session: Session, scope_kind: str, scope_id: str, *, assume_private: bool = False
+) -> dict[str, int]:
     """Every enabled account's level on one section or list, as `compute` (with no token
-    limit) would give it, in a fixed number of queries whatever the roster's size."""
+    limit) would give it, in a fixed number of queries whatever the roster's size. With
+    `assume_private=True`, computes the levels as if this scope's `private` flag were on."""
     section_id = scope_id
     list_private = False
     if scope_kind == "list":
         section_id, list_private = session.execute(
             select(List.section_id, List.private).where(List.id == scope_id)
         ).one()
+        if assume_private:
+            list_private = True
     section_private = bool(session.scalar(select(Section.private).where(Section.id == section_id)))
+    if assume_private and scope_kind == "section":
+        section_private = True
     shares: dict[tuple[str, str], int] = {}
     for account_id, kind, lvl in session.execute(
         select(Share.account_id, Share.scope_kind, Share.level).where(
@@ -1342,12 +1351,42 @@ def hidden_agents(session: Session) -> tuple[frozenset[str], frozenset[str]]:
 _HANDLE_KEYS = frozenset({"account", "agent", "assignee", "author_handle", "by_handle", "handle"})
 
 
-def _scrubbed(value: Any, ids: frozenset[str], handles: frozenset[str]) -> Any:
+def _collect_share_refs(
+    value: Any,
+    ids: frozenset[str],
+    sharer_ids: set[str],
+    att_comment_ids: set[str],
+) -> None:
+    if isinstance(value, list):
+        for item in value:
+            _collect_share_refs(item, ids, sharer_ids, att_comment_ids)
+    elif isinstance(value, dict):
+        shared_by = value.get("shared_by_id")
+        if isinstance(shared_by, str) and shared_by and shared_by not in ids:
+            sharer_ids.add(shared_by)
+        if (
+            value.get("uploaded_by") in ids
+            and isinstance(value.get("comment_id"), str)
+            and value["comment_id"]
+        ):
+            att_comment_ids.add(value["comment_id"])
+        for v in value.values():
+            if isinstance(v, (dict, list)):
+                _collect_share_refs(v, ids, sharer_ids, att_comment_ids)
+
+
+def _scrubbed(
+    value: Any,
+    ids: frozenset[str],
+    handles: frozenset[str],
+    sharers: dict[str, tuple[str, str]] | None = None,
+    shared_att_by: dict[str, str] | None = None,
+) -> Any:
     if isinstance(value, str):
         return None if value in ids else value
     if isinstance(value, list):
         return [
-            _scrubbed(v, ids, handles)
+            _scrubbed(v, ids, handles, sharers, shared_att_by)
             for v in value
             if not (isinstance(v, str) and (v in ids or v in handles))
             and not (
@@ -1361,25 +1400,126 @@ def _scrubbed(value: Any, ids: frozenset[str], handles: frozenset[str]) -> Any:
             )
         ]
     if isinstance(value, dict):
-        return {
-            k: None
-            if k in _HANDLE_KEYS and isinstance(v, str) and v in handles
-            else _scrubbed(v, ids, handles)
-            for k, v in value.items()
-        }
+        # A shared workspace-agent comment appears to guests under the sharer's name with no
+        # hint of which agent wrote it, that an agent did, or that it was ever hidden.
+        shared_by = value.get("shared_by_id")
+        is_shared_agent_comment = (
+            isinstance(shared_by, str) and bool(shared_by) and value.get("author_id") in ids
+        )
+        att_sharer: str | None = None
+        if (
+            shared_att_by
+            and value.get("uploaded_by") in ids
+            and isinstance(value.get("comment_id"), str)
+        ):
+            cand = shared_att_by.get(value["comment_id"])
+            if cand and cand not in ids:
+                att_sharer = cand
+
+        out: dict[str, Any] = {}
+        for k, v in value.items():
+            if k in ("shared_by_id", "shared_at"):
+                out[k] = None
+                continue
+            if is_shared_agent_comment:
+                if k == "author_id":
+                    out[k] = None if shared_by in ids else shared_by
+                    continue
+                if k == "author_handle":
+                    out[k] = (
+                        None
+                        if shared_by in ids
+                        else (sharers or {}).get(shared_by, (None, "person"))[0]
+                    )
+                    continue
+                if k == "author_kind":
+                    out[k] = (
+                        "person"
+                        if shared_by in ids
+                        else (sharers or {}).get(shared_by, (None, "person"))[1]
+                    )
+                    continue
+                if k in ("run_steps", "ask", "ask_json", "seen_at", "seen_by_id"):
+                    out[k] = None
+                    continue
+            if att_sharer is not None and k == "uploaded_by":
+                out[k] = att_sharer
+                continue
+            out[k] = (
+                None
+                if k in _HANDLE_KEYS and isinstance(v, str) and v in handles
+                else _scrubbed(v, ids, handles, sharers, shared_att_by)
+            )
+        return out
     return value
+
+
+def _sharer_lookup(
+    session: Session,
+    value: Any,
+    ids: frozenset[str],
+) -> tuple[dict[str, tuple[str, str]], dict[str, str]]:
+    sharer_ids: set[str] = set()
+    att_comment_ids: set[str] = set()
+    _collect_share_refs(value, ids, sharer_ids, att_comment_ids)
+    shared_att_by: dict[str, str] = {}
+    if att_comment_ids:
+        with unrestricted(session):
+            for cid, sby in session.execute(
+                select(_comments.c.id, _comments.c.shared_by_id).where(
+                    _comments.c.id.in_(att_comment_ids),
+                    _comments.c.shared_by_id.is_not(None),
+                    func.json_extract(_comments.c.ask_json, "$.questions").is_(None),
+                )
+            ):
+                if sby:
+                    shared_att_by[cid] = sby
+                    if sby not in ids:
+                        sharer_ids.add(sby)
+    sharers: dict[str, tuple[str, str]] = {}
+    if sharer_ids:
+        with unrestricted(session):
+            acct_cols = (_accounts.c.id, _accounts.c.handle, _accounts.c.kind, _accounts.c.role)
+            for aid, handle, kind, role in session.execute(
+                select(*acct_cols).where(_accounts.c.id.in_(sharer_ids))
+            ):
+                kval = getattr(kind, "value", kind)
+                sharers[aid] = (
+                    handle,
+                    "guest" if kval == "person" and role == Role.guest else str(kval),
+                )
+    return sharers, shared_att_by
 
 
 def scrub(session: Session, value: Any) -> Any:
     """`value` (JSON-ready: a snapshot, a view, a list of them) as this session's caller may
     read it. For a guest, a workspace agent's id becomes null, and so does its handle under a key
     that holds one (`_HANDLE_KEYS`); in a list, its id, its handle or an entry naming it
-    (`{"id": ...}`, `{"account_id": ...}`, a condition's `{"value": ...}`) drops out. Anyone else
-    gets `value` itself."""
+    (`{"id": ...}`, `{"account_id": ...}`, a condition's `{"value": ...}`) drops out. A shared
+    workspace-agent comment is attributed to the person who shared it (`shared_by_id`) with all
+    sharing/agent metadata stripped. Anyone else gets `value` itself."""
     ids, handles = hidden_agents(session)
     if not ids:
         return value
-    return _scrubbed(value, ids, handles)
+    sharers, shared_att_by = _sharer_lookup(session, value, ids)
+    return _scrubbed(value, ids, handles, sharers, shared_att_by)
+
+
+def guest_visible_comment(c: Any) -> Any:
+    """SQL predicate: card comment `c` (ORM model or table columns) is visible to a guest —
+    either not written by a workspace agent, or explicitly shared with guests (never a question),
+    and never addressed to a workspace agent."""
+    ws = guests.workspace_agents()
+    return and_(
+        or_(
+            c.author_id.not_in(ws),
+            and_(
+                c.shared_by_id.is_not(None),
+                func.json_extract(c.ask_json, "$.questions").is_(None),
+            ),
+        ),
+        or_(c.assignee_id.is_(None), c.assignee_id.not_in(ws)),
+    )
 
 
 _GUEST_CRITERIA_BY_TABLE: dict[Table, tuple[Any, ...]] | None = None
@@ -1399,22 +1539,22 @@ def _guest_criteria_by_table() -> dict[Table, tuple[Any, ...]]:
             CommentReaction.__table__: (opts[6],),
             MessageReaction.__table__: (opts[7],),
             _events: (opts[8],),
+            _attachments: (opts[9],),
+            AttachmentBlob.__table__: (opts[10],),
         }
     return _GUEST_CRITERIA_BY_TABLE
 
 
 def _guest_criteria() -> list[Any]:
-    """A project's guests see no trace of a workspace agent: not its card or page comments,
-    nor comments addressed to it, nor its place among a card's assignees, nor anything it did
-    in history. The cards themselves, including those it made, stay: they are the work
+    """A project's guests see no trace of a workspace agent: not its card or page comments
+    (unless explicitly shared with guests), nor comments addressed to it, nor files pasted in
+    unshared agent comments, nor its place among a card's assignees, nor anything it did in
+    history. The cards themselves, including those it made, stay: they are the work
     (docs/collaboration.md)."""
     return [
         with_loader_criteria(
             Comment,
-            lambda c: and_(
-                c.author_id.not_in(guests.workspace_agents()),
-                or_(c.assignee_id.is_(None), c.assignee_id.not_in(guests.workspace_agents())),
-            ),
+            lambda c: guest_visible_comment(c),
             include_aliases=True,
         ),
         with_loader_criteria(
@@ -1460,6 +1600,30 @@ def _guest_criteria() -> list[Any]:
             lambda c: and_(c.actor_id.not_in(guests.workspace_agents()), _shown_to_guests(c)),
             include_aliases=True,
         ),
+        with_loader_criteria(
+            Attachment,
+            lambda c: or_(
+                c.comment_id.is_(None),
+                _has(_seen_comments, c.comment_id, guest_visible_comment(_seen_comments.c)),
+            ),
+            include_aliases=True,
+        ),
+        with_loader_criteria(
+            AttachmentBlob,
+            lambda c: _has(
+                _seen_attachments,
+                c.attachment_id,
+                or_(
+                    _seen_attachments.c.comment_id.is_(None),
+                    _has(
+                        _seen_comments,
+                        _seen_attachments.c.comment_id,
+                        guest_visible_comment(_seen_comments.c),
+                    ),
+                ),
+            ),
+            include_aliases=True,
+        ),
     ]
 
 
@@ -1472,12 +1636,28 @@ def _shown_to_guests(c: Any) -> Any:
         c.subject_id.is_not(None),  # nothing says what it is about
         ~_hidden_comment(c.subject_id),
         or_(comment_id.is_(None), ~_hidden_comment(comment_id)),
+        ~_hidden_attachment_event(c),
         # A members-only message, on the card made from it too.
         ~_has(_seen_messages, c.subject_id, _seen_messages.c.members_only.is_(True)),
         # An older version recorded an edited page comment's text without saying which comment.
         ~and_(c.type == "doc.comment_edited", comment_id.is_(None)),
         ~_assigns_only_agents(c),
         ~_hidden_agent_transition(c),
+    )
+
+
+def _hidden_attachment_event(c: Any) -> Any:
+    """An attachment event tied to an attachment belonging to a hidden (unshared) comment."""
+    return and_(
+        c.type.in_(("item.attachment_added", "item.attachment_removed")),
+        _has(
+            _seen_attachments,
+            c.subject_id,
+            and_(
+                _seen_attachments.c.comment_id.is_not(None),
+                _hidden_comment(_seen_attachments.c.comment_id),
+            ),
+        ),
     )
 
 
@@ -1540,6 +1720,7 @@ def _hidden_agent_transition(c: Any) -> Any:
         return func.coalesce(func.json_extract(snapshot, f"$.{key}"), "").in_(hidden)
 
     return or_(
+        c.type.in_(("comment.shared", "comment.unshared")),
         and_(
             c.type.in_(("item.reminder", "item.reminder_set", "item.reminder_removed")),
             or_(about(c.after_json, "account_id"), about(c.before_json, "account_id")),
@@ -1621,24 +1802,31 @@ def _assigns_only_agents(c: Any) -> Any:
 
 
 def _hidden_comment(comment_id: Any) -> Any:
-    """SQL: `comment_id` is a card or page comment by or addressed to a workspace agent: hidden
-    from guests, with its events whoever they are by (the comment event comes before its Ask is
-    set; a member answers an agent's question). A deleted card comment stays hidden: its row is
-    gone, so its `comment.deleted` event says. Those few are listed once: a lookup by subject
-    would read a card's whole history for each of its events."""
+    """SQL: `comment_id` is a card or page comment by or addressed to a workspace agent (unless
+    explicitly shared with guests): hidden from guests, with its events whoever they are by. A
+    deleted unshared card comment stays hidden: its row is gone, so its `comment.deleted` event
+    says."""
     agents = guests.workspace_agents
     gone = _events.c.before_json
     return or_(
-        *(
-            _has(t, comment_id, or_(t.c.assignee_id.in_(agents()), t.c.author_id.in_(agents())))
-            for t in (_seen_comments, _seen_doc_comments)
+        _has(_seen_comments, comment_id, ~guest_visible_comment(_seen_comments.c)),
+        _has(
+            _seen_doc_comments,
+            comment_id,
+            or_(
+                _seen_doc_comments.c.assignee_id.in_(agents()),
+                _seen_doc_comments.c.author_id.in_(agents()),
+            ),
         ),
         comment_id.in_(
             select(_events.c.subject_id).where(
                 _events.c.type == "comment.deleted",
                 or_(
-                    func.json_extract(gone, "$.author_id").in_(agents()),
                     func.json_extract(gone, "$.assignee_id").in_(agents()),
+                    and_(
+                        func.json_extract(gone, "$.author_id").in_(agents()),
+                        func.json_extract(gone, "$.shared_by_id").is_(None),
+                    ),
                 ),
             )
         ),
@@ -1905,6 +2093,16 @@ def check_object(
         if not access.is_admin:
             raise Forbidden("only an owner or admin can share")
         return
+    if isinstance(obj, Invitation):
+        if access.is_admin:
+            return
+        if (
+            obj.account_id == access.account_id
+            and obj.created_by == access.account_id
+            and obj.section_id is None
+        ):
+            return
+        raise Forbidden("only an owner or admin can manage invitations")
     if isinstance(obj, Account):
         if (
             obj.id != access.account_id
@@ -2142,6 +2340,41 @@ def _escalation_source(session: Session, after: Any) -> Event | None:
     return session.scalar(
         select(Event).where(Event.id == source_id, Event.type != "inbox.escalated")
     )
+
+
+_HANDLE_TOKEN_RE = re.compile(r"(?<![\w@])@([a-z][a-z0-9_-]{1,31})(?![\w-])", re.IGNORECASE)
+
+
+def scrub_excerpt(
+    session: Session,
+    text: str | None,
+    *,
+    author_id: str | None = None,
+    shared: bool = False,
+    max_len: int = 140,
+) -> str | None:
+    """First words of a comment, question, or chat message as this session's caller may read it.
+
+    A guest never receives an excerpt written by a hidden workspace agent (unless that answer was
+    explicitly shared with guests), and hidden workspace-agent `@handles` are removed.
+    """
+    if not text or not text.strip():
+        return None
+    hidden_ids, hidden_handles = hidden_agents(session)
+    if hidden_ids and author_id in hidden_ids and not shared:
+        return None
+    cleaned = text
+    if hidden_handles:
+        low_handles = {h.lower() for h in hidden_handles}
+        cleaned = _HANDLE_TOKEN_RE.sub(
+            lambda m: "" if m.group(1).lower() in low_handles else m.group(0), cleaned
+        )
+    flat = " ".join(cleaned.split())
+    if not flat:
+        return None
+    if len(flat) <= max_len:
+        return flat
+    return flat[: max_len - 1].rstrip() + "…"
 
 
 def _scrub_mention(type_: str, after: Any, handles: frozenset[str]) -> Any:
@@ -2514,6 +2747,56 @@ class EventGate:
                     )
                 )
         type_ = str(payload.get("type", ""))
+        # Sharing / unsharing a workspace-agent answer reaches a guest's live stream as an
+        # ordinary comment appearing (under the sharer's name) or disappearing — never as a
+        # `comment.shared` / `comment.unshared` event and never carrying agent metadata.
+        if type_ == "comment.shared":
+            subject = payload.get("subject_id")
+            if not isinstance(subject, str) or not subject:
+                return None
+            with unrestricted(session):
+                comment = session.get(Comment, subject)
+                if comment is None or comment.shared_by_id is None or comment.ask_json is not None:
+                    return None
+                from slate.service.core import snapshot as _snap
+
+                raw_comment = _snap(comment)
+                ids = frozenset(self._agents)
+                handles = frozenset(self._agent_handles)
+                sharers, _ = _sharer_lookup(session, raw_comment, ids)
+                clean_comment = _scrubbed(raw_comment, ids, handles, sharers, None)
+            actor_out = None if comment.shared_by_id in self._agents else comment.shared_by_id
+            return {
+                "id": payload.get("id"),
+                "at": payload.get("at"),
+                "source": payload.get("source"),
+                "actor_id": actor_out,
+                "type": "item.commented",
+                "item_id": comment.item_id,
+                "subject_id": comment.id,
+                "field": None,
+                "before": None,
+                "after": clean_comment,
+                "session_ref": None,
+            }
+        if type_ == "comment.unshared":
+            subject = payload.get("subject_id")
+            if not isinstance(subject, str) or not subject:
+                return None
+            actor_out = None if payload.get("actor_id") in self._agents else payload.get("actor_id")
+            return {
+                "id": payload.get("id"),
+                "at": payload.get("at"),
+                "source": payload.get("source"),
+                "actor_id": actor_out,
+                "type": "comment.deleted",
+                "item_id": payload.get("item_id"),
+                "subject_id": subject,
+                "field": None,
+                "before": {"id": subject, "item_id": payload.get("item_id")},
+                "after": None,
+                "session_ref": None,
+            }
         by_agent = payload.get("actor_id") in self._agents
         if by_agent and not type_.startswith(self._AGENT_EDITS):
             return None
@@ -2589,9 +2872,12 @@ class EventGate:
         if (
             type_ == "comment.deleted"
             and isinstance(before, dict)
-            and {before.get("author_id"), before.get("assignee_id")} & self._agents
+            and (
+                before.get("assignee_id") in self._agents
+                or (before.get("author_id") in self._agents and not before.get("shared_by_id"))
+            )
         ):
-            return None  # a deleted comment by it or addressed to it
+            return None  # a deleted comment by it (unshared) or addressed to it
         if (
             type_.startswith(("item.commented", "comment.", "doc.commented", "doc.comment_"))
             and isinstance(after, dict)
@@ -2599,9 +2885,14 @@ class EventGate:
         ):
             return None  # an Ask addressed to it
         ids, handles = frozenset(self._agents), frozenset(self._agent_handles)
+        sharers, shared_att_by = _sharer_lookup(session, payload, ids)
         out = {
             **payload,
-            **{k: _scrubbed(payload[k], ids, handles) for k in ("before", "after") if k in payload},
+            **{
+                k: _scrubbed(payload[k], ids, handles, sharers, shared_att_by)
+                for k in ("before", "after")
+                if k in payload
+            },
         }
         if "after" in out:
             out["after"] = _scrub_mention(type_, out["after"], handles)

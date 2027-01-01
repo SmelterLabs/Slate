@@ -1,7 +1,7 @@
 <script lang="ts">
   import { agents } from '../../lib/agents.svelte';
   import type { HistoryContext } from '../../lib/history';
-  import { describeEntry, groupEntries, inbox, isActivityEntry, REASON_LABEL, type InboxEntry, type InboxGroup, type Reason } from '../../lib/inbox.svelte';
+  import { describeEntry, groupEntries, inbox, isActivityEntry, isLoudEntry, REASON_LABEL, type InboxEntry, type InboxGroup, type Reason } from '../../lib/inbox.svelte';
   import { ago } from '../../lib/format';
   import { isClosed } from '../../lib/views';
   import { board } from '../../lib/store.svelte';
@@ -38,7 +38,7 @@
   const isAgent = (e: InboxEntry) => board.accounts[(e.originalEvent ?? e.event).actor_id]?.kind === 'agent';
   const want: Record<Tab, (e: InboxEntry) => boolean> = {
     all: (e) => !isActivityEntry(e),
-    unread: (e) => !e.read && !isActivityEntry(e),
+    unread: (e) => !e.read && isLoudEntry(e),
     mentions: (e) => e.reason === 'mention' || e.reason === 'reply',
     assigned: (e) => ['assigned', 'waiting', 'closed', 'due', 'unblocked', 'nudge', 'reminder', 'digest', 'access'].includes(e.reason),
     agents: isAgent,
@@ -46,7 +46,15 @@
   };
   const groups = $derived(groupEntries(inbox.entries.filter(want[tab])));
   const counts = $derived(
-    Object.fromEntries(TABS.map((t) => [t.key, inbox.entries.filter(want[t.key]).filter((e) => !e.read).length])),
+    Object.fromEntries(
+      TABS.map((t) => [
+        t.key,
+        inbox.entries
+          .filter(want[t.key])
+          .filter((e) => !e.read && (t.key === 'all' || t.key === 'unread' ? isLoudEntry(e) : true))
+          .length,
+      ]),
+    ),
   );
 
   /** A card an agent closed on the viewer, closed still: Reopen offers it back. */
@@ -129,11 +137,15 @@
               {#if g.listId && board.lists[g.listId]}<span class="work-list">{board.lists[g.listId].name}</span>{/if}
             </span>
             {#each g.entries.slice(0, 3) as e (e.event.id)}
+              {@const what = describeEntry(e, { ...ctx, now: board.now })}
               <span class="inbox-line" class:agent={isAgent(e)}>
                 <span class="inbox-icon" title={e.reason === 'waiting' ? waitingOn(board.me?.account.display_name) : REASON_LABEL[e.reason]}><Icon name={ICON[e.reason]} size={13} /></span>
                 {#if isAgent(e)}<Icon name="robot" size={13} />{/if}
-                <span class="what">{describeEntry(e, { ...ctx, now: board.now })}</span>
+                <span class="what">{what}</span>
               </span>
+              {#if e.excerpt && !what.includes(e.excerpt.slice(0, 24))}
+                <span class="inbox-excerpt" data-inbox-excerpt>{e.excerpt}</span>
+              {/if}
             {/each}
             {#if g.entries.length > 3}<span class="muted small">and {g.entries.length - 3} more</span>{/if}
           </button>

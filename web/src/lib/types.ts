@@ -176,6 +176,30 @@ export interface AccessRow {
   share_id: string | null;
 }
 
+export interface PrivateAffectedAccount {
+  account_id: string;
+  handle: string;
+  display_name: string;
+  kind: AccountKind;
+  role: Role;
+  assigned: number;
+  asked: number;
+  watching: number;
+}
+
+export interface PrivatePreview {
+  already_private: boolean;
+  affected: PrivateAffectedAccount[];
+  other_losing_access: number;
+}
+
+export interface SectionRemovalResult {
+  removed_shares: number;
+  revoked_invitations: number;
+  revoked_sessions: number;
+  remaining_shares: number;
+}
+
 export interface Member {
   account: Account;
   role: Role;
@@ -316,6 +340,8 @@ export interface Item {
   updated_at: string;
   archived_at: string | null;
   assignees: Assignee[];
+  /** True for a guest when an account outside their project view is assigned to this card. */
+  assigned_hidden?: boolean;
   tags: string[];
   custom_fields?: Record<string, CustomFieldValue>;
   subtask_count: number;
@@ -448,10 +474,28 @@ export interface AgentEntry {
   throttled: number;
 }
 
+export interface WaitingEntry {
+  kind: 'question' | 'waiting';
+  item_id: string;
+  item_title: string;
+  list_id: string;
+  list_name: string;
+  comment_id: string | null;
+  text: string | null;
+  since: string;
+}
+
+export interface WaitingPerson {
+  person_id: string;
+  person_handle: string;
+  person_name: string;
+  entries: WaitingEntry[];
+}
+
 export interface Comment {
   id: string;
   item_id: string;
-  author_id: string;
+  author_id: string | null;
   body_md: string;
   created_at: string;
   edited_at: string | null;
@@ -464,6 +508,7 @@ export interface Comment {
   assignee_id?: string | null;
   resolved_at?: string | null;
   resolved_by_id?: string | null;
+  resolved_reason?: 'answered' | 'resolved' | null;
   /** When the Ask's agent read it while it was already working on the card (else null). */
   seen_at?: string | null;
   seen_by_id?: string | null;
@@ -472,6 +517,9 @@ export interface Comment {
   /** person, agent or guest: who wrote it (the server's view, for agents' adapters). */
   author_handle?: string | null;
   author_kind?: 'person' | 'agent' | 'guest' | null;
+  /** Who shared this workspace-agent answer with the project's guests (always null for guests). */
+  shared_by_id?: string | null;
+  shared_at?: string | null;
 }
 
 export interface Reaction {
@@ -506,6 +554,7 @@ export interface Attachment {
   size: number;
   /** Null to a guest when a workspace agent uploaded it. */
   uploaded_by: string | null;
+  comment_id?: string | null;
   created_at: string;
 }
 
@@ -652,6 +701,8 @@ export interface Prefs {
   also_show?: Record<string, { sections: string[]; everyone?: boolean; hide_own?: boolean }>;
   /** Chat channel keys whose non-mention notifications are muted for this account. */
   muted_channels?: string[];
+  /** Whether the compact Project home details panel is folded for this account. */
+  project_home_folded?: boolean;
 }
 
 export interface Me {
@@ -681,6 +732,8 @@ export interface Me {
   session_expires_at?: string | null;
   /** Whether workspace members may register and connect their own personal BYO agents. */
   allow_member_byo?: boolean;
+  /** Account id of Slate's built-in system account (`slate`), so system reminders read as Slate. */
+  system_account_id?: string | null;
   account_email?: string | null;
   has_password?: boolean;
 }

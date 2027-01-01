@@ -9,7 +9,9 @@
   //  - A manual wait: who waits on the viewer and a way to reply in the thread.
   //  - A review: what to check is the heading. Approve closes the card, Send back writes to the agent,
   //    Keep open only takes the flag off (a card held for the viewer's OK stays held instead).
+  import { tick } from 'svelte';
   import { safeAgentUrl } from '../../lib/conversation';
+  import { keepComposerFocus } from '../../lib/focus';
   import { ago } from '../../lib/format';
   import { board } from '../../lib/store.svelte';
   import { task } from '../../lib/task.svelte';
@@ -44,6 +46,14 @@
   let picked = $state<Record<string, string>>({});
   let typed = $state<Record<string, string>>({});
   let sending = $state(false);
+  let waitBanner = $state<HTMLDivElement>();
+  const answerFocus = keepComposerFocus(() => {
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement && waitBanner?.contains(active) && active.classList.contains('wq-type')) {
+      return active;
+    }
+    return waitBanner?.querySelector<HTMLInputElement>('input.wq-type') ?? null;
+  });
   const qid = (q: AskQuestion, i: number) => q.id ?? `q${i + 1}`;
   const key = (q: AskQuestion, i: number) => `${wait?.commentId}:${qid(q, i)}`;
   const answerTo = (q: AskQuestion, i: number) => typed[key(q, i)]?.trim() || picked[key(q, i)] || '';
@@ -63,24 +73,31 @@
       if (val) answers[qid(q, i)] = val;
     });
     if (!Object.keys(answers).length) return;
+    const restore = answerFocus.capture();
+    restore();
     sending = true;
-    const ok = wait.commentId
-      ? await task.answerQuestions(wait.commentId, answers)
-      : await task.comment(
-          itemId,
-          wait.questions
-            .map((q, i) => {
-              const ans = answers[qid(q, i)];
-              return ans ? `${i + 1}. ${q.question} **${ans.replace(/[\\`*_[\]~:]/g, '\\$&')}**` : null;
-            })
-            .filter(Boolean)
-            .join('\n'),
-        );
-    if (ok) {
-      picked = {};
-      typed = {};
+    try {
+      const ok = wait.commentId
+        ? await task.answerQuestions(wait.commentId, answers)
+        : await task.comment(
+            itemId,
+            wait.questions
+              .map((q, i) => {
+                const ans = answers[qid(q, i)];
+                return ans ? `${i + 1}. ${q.question} **${ans.replace(/[\\`*_[\]~:]/g, '\\$&')}**` : null;
+              })
+              .filter(Boolean)
+              .join('\n'),
+          );
+      if (ok) {
+        picked = {};
+        typed = {};
+      }
+    } finally {
+      sending = false;
+      await tick();
+      restore();
     }
-    sending = false;
   }
 </script>
 
@@ -99,7 +116,7 @@
 {/snippet}
 
 {#if wait}
-  <div class="turn waiting" data-banner="waiting">
+  <div class="turn waiting" data-banner="waiting" bind:this={waitBanner}>
     {#if several}
       <p class="wq-heading">{who} needs {openCount || wait.questions.length} {(openCount || wait.questions.length) === 1 ? 'answer' : 'answers'} from you</p>
       <div class="wq-head wq-sub"><Icon name="hourglass" size={13} /><span>Answer what you can, then send — unanswered questions stay open</span>{@render meta()}</div>
@@ -151,7 +168,7 @@
     {/if}
     <div class="wq-actions">
       {#if several}
-        <button class="primary" data-send-answers disabled={!ready || sending} onclick={sendAnswers}>Send answers</button>
+        <button class="primary" data-send-answers disabled={!ready || sending} {...answerFocus.button} onclick={sendAnswers}>Send answers</button>
       {:else if wait.structured}
         {@const answeringOption = wait.commentId ? task.answering?.[wait.commentId] : undefined}
         {#each wait.questions[0]?.options ?? [] as option}

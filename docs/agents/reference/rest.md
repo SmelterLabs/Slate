@@ -2,7 +2,7 @@
 
 # REST reference
 
-305 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+313 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
@@ -10,16 +10,16 @@
 - [auth](#auth) (8)
 - [oauth](#oauth) (5)
 - [agent connections](#agent-connections) (5)
-- [collaboration](#collaboration) (8)
-- [permissions](#permissions) (13)
+- [collaboration](#collaboration) (10)
+- [permissions](#permissions) (16)
 - [sections](#sections) (4)
 - [lists](#lists) (10)
 - [items](#items) (26)
-- [comments](#comments) (11)
+- [comments](#comments) (13)
 - [checklists](#checklists) (7)
 - [attachments](#attachments) (5)
 - [tags](#tags) (5)
-- [today](#today) (2)
+- [today](#today) (3)
 - [views](#views) (6)
 - [favorites](#favorites) (4)
 - [inbox](#inbox) (5)
@@ -416,6 +416,23 @@ Cancel an invitation and its issued session; remove shares separately to end all
 
 - Returns: `204`
 
+### `POST /invitations/preview`
+
+Scope: `none`
+
+Reveal who invited the holder and to which project, ONLY for a valid unused link. Invalid, used or expired links return 410 and reveal nothing; attempt limits apply.
+
+- Body: `PreviewIn`: `secret`\*
+- Returns: `200`
+
+### `POST /me/device-link`
+
+Scope: `write`
+
+Create a short-lived single-use link so the signed-in person can add another device without asking an owner; same account, same access and end date, never more.
+
+- Returns: `201`
+
 ### `POST /invitations/accept`
 
 Scope: `none`
@@ -502,6 +519,22 @@ Everyone who reaches this section, at what level and why (the sharing dialog).
 
 - Returns: `200` [list of AccessRow](#accessrow)
 
+### `DELETE /sections/{section_id}/access/{account_id}`
+
+Scope: `admin` · MCP: `slate_share remove`
+
+Remove an account from this section in one change: deletes its section share (and any list shares inside this section), cancels its invitations for this section, and—when it is a guest with no other shared sections or lists—revokes every browser session on all devices.
+
+- Returns: `200` [SectionRemovalOut](#sectionremovalout)
+
+### `GET /sections/{section_id}/private-preview`
+
+Scope: `admin`
+
+Preview which workspace members and agents would lose access and have active work here (assigned, asked or watching) if this section were made private.
+
+- Returns: `200` [PrivatePreviewOut](#privatepreviewout)
+
 ### `GET /lists/{list_id}/access`
 
 Scope: `admin` · MCP: `slate_share who`
@@ -509,6 +542,14 @@ Scope: `admin` · MCP: `slate_share who`
 Everyone who reaches this list, at what level and why (the sharing dialog).
 
 - Returns: `200` [list of AccessRow](#accessrow)
+
+### `GET /lists/{list_id}/private-preview`
+
+Scope: `admin` · MCP: `slate_share private_preview`
+
+Preview which members and agents would lose access and have active work here (assigned, asked or watching) if this list were made private.
+
+- Returns: `200` [PrivatePreviewOut](#privatepreviewout)
 
 ### `GET /audit`
 
@@ -586,9 +627,9 @@ Create Section
 
 Scope: `write` · MCP: `slate_section update`
 
-Rename, reorder, change audience or colour, toggle `project`, archive or restore a section, or make it private (owner/admin).
+Rename, reorder, change audience or colour, toggle `project`, archive or restore a section, or make it private (owner/admin). Setting `private: true` removes default access for workspace members and workspace agents who do not hold a direct share on this section (an assigned agent without a share will no longer be offered its cards); pass `keep_account_ids` to share with selected accounts and turn `private` on in one change.
 
-- Body: `SectionPatch`: `whiteboard_url`, `name`, `position`, `audience`, `archived`, `color`, `private`, `project`
+- Body: `SectionPatch`: `whiteboard_url`, `name`, `position`, `audience`, `archived`, `color`, `private`, `keep_account_ids`, `project`
 - Returns: `200` [SectionOut](#sectionout)
 
 ## lists
@@ -623,9 +664,9 @@ Create a list in a section. Without `statuses` it gets To do -> In progress -> D
 
 Scope: `write` · MCP: `slate_list update`, `slate_share private`
 
-Rename, reorder, move to another section, set filing defaults, change the note or reference flag, set the default status, archive (`archived: true`) / restore, or make it private (owner/admin; `private: true`).
+Rename, reorder, move to another section, set filing defaults, change the note or reference flag, set the default status, archive (`archived: true`) / restore, or make it private (owner/admin; `private: true`). Setting `private: true` removes default access for workspace members and workspace agents who do not hold a direct share on this list (an assigned agent without a share will no longer be offered its cards); pass `keep_account_ids` to share with selected accounts and turn `private` on in one change.
 
-- Body: `ListPatch`: `note_md`, `default_assignee_id`, `default_tags`, `reference`, `name`, `kind`, `section_id`, `position`, `default_status`, `archived`, `private`
+- Body: `ListPatch`: `note_md`, `default_assignee_id`, `default_tags`, `reference`, `name`, `kind`, `section_id`, `position`, `default_status`, `archived`, `private`, `keep_account_ids`
 - Returns: `200` [ListOut](#listout)
 
 ### `PUT /lists/{list_id}/statuses`
@@ -920,7 +961,7 @@ Scope: `write` · MCP: `slate_comment add`
 
 `@handle` in the body mentions that account in their inbox. `assignee` makes it an Ask: addressed to that account, open until explicitly resolved. Replies notify earlier participants but never resolve Asks; `keep_open` is accepted for compatibility. A last line `SLATE: done`, `SLATE: review`, `SLATE: later`, `SLATE: answered` or up to four trailing `SLATE: ask <handle>: <question> [option | option]` lines for the same person also reports back on the task. An agent's ask stores the questions on its comment and uses the preceding text as its reply. An explicit `assignee` must be valid and reachable. When the closing Ask applies, its recipient is the comment's assignee. A malformed agent ask returns 422 with the validation reason and posts nothing. A person's `done` completes the task.
 
-- Body: `CommentIn`: `body_md`\*, `assignee`, `keep_open`
+- Body: `CommentIn`: `body_md`\*, `assignee`, `keep_open`, `answers_comment_id`
 - Returns: `201` [CommentOut](#commentout)
 
 ### `PATCH /comments/{comment_id}`
@@ -980,6 +1021,22 @@ Add your emoji reaction (idempotent).
 Scope: `write` · MCP: `slate_comment unreact`
 
 Take back your emoji reaction (idempotent).
+
+- Returns: `200` [CommentOut](#commentout)
+
+### `POST /comments/{comment_id}/share`
+
+Scope: `admin`
+
+Share one workspace-agent answer with the project's guests under your name (text and pasted files only; never the agent's other answers, run log, status or questions). Requires section-sharing authority; agents are refused unless allowed in Agent rules.
+
+- Returns: `200` [CommentOut](#commentout)
+
+### `DELETE /comments/{comment_id}/share`
+
+Scope: `admin`
+
+Undo sharing a workspace-agent answer with the project's guests.
 
 - Returns: `200` [CommentOut](#commentout)
 
@@ -1170,6 +1227,14 @@ Scope: `read`
 The caller's stale cards (open, assigned, not later, not parked, more than 14 days overdue), oldest due date first.
 
 - Returns: `200` [list of ItemOut](#itemout)
+
+### `GET /today/waiting`
+
+Scope: `read`
+
+Open person-to-person questions you asked and open cards waiting on other people, grouped by person, oldest first. Adds no notifications or badges.
+
+- Returns: `200` [list of WaitingPersonOut](#waitingpersonout)
 
 ## views
 
@@ -2747,7 +2812,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### MeOut
 
-`account`: AccountOut, `scopes`: [`read` \| `write` \| `admin`], `token_id`: string, `prefs`: object, `access`: MyAccess?, `ai_add`: boolean, `inbox_list_id`: string?, `email`: boolean, `timezone`: string, `workspace_timezone`: string, `default_due_time`: string, `agent_start_time`: string, `link_schemes`: [string], `session_expires_at`: date-time?, `account_email`: string?, `has_password`: boolean, `allow_member_byo`: boolean
+`account`: AccountOut, `scopes`: [`read` \| `write` \| `admin`], `token_id`: string, `prefs`: object, `access`: MyAccess?, `ai_add`: boolean, `inbox_list_id`: string?, `email`: boolean, `timezone`: string, `workspace_timezone`: string, `default_due_time`: string, `agent_start_time`: string, `link_schemes`: [string], `session_expires_at`: date-time?, `account_email`: string?, `has_password`: boolean, `allow_member_byo`: boolean, `system_account_id`: string?
 
 ### AccountOut
 
@@ -2817,6 +2882,14 @@ The fields of each response above (see `/openapi.json` for types).
 
 `account_id`: string, `level`: `view` \| `comment` \| `edit`, `via`: `role` \| `section` \| `share`, `share_id`: string?
 
+### SectionRemovalOut
+
+`removed_shares`: integer, `revoked_invitations`: integer, `revoked_sessions`: integer, `remaining_shares`: integer
+
+### PrivatePreviewOut
+
+`already_private`: boolean, `affected`: [PrivateAffectedAccount], `other_losing_access`: integer
+
 ### AuditPage
 
 `entries`: [AuditEntry], `next_before`: string?, `has_more`: boolean
@@ -2847,11 +2920,11 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### ItemOut
 
-`id`: string, `list_id`: string, `parent_id`: string?, `kind`: `task`, `title`: string, `body_md`: string, `status`: StatusRef?, `priority`: `urgent` \| `high` \| `normal` \| `low`?, `start_at`: date-time?, `due_at`: date-time?, `due_date_only`: boolean, `parked_until`: string?, `parked_note`: string?, `later`: boolean, `completed_at`: date-time?, `waiting_on_account_id`: string?, `acceptance_md`: string?, `recurrence_id`: string?, `occurrence_at`: date-time?, `external_ref`: string?, `position`: integer, `created_by`: string?, `created_at`: date-time, `updated_at`: date-time, `archived_at`: date-time?, `trashed_at`: date-time?, `purge_at`: date-time?, `assignees`: [AssigneeOut], `tags`: [string], `custom_fields`: object, `subtask_count`: integer, `blocked_by`: [string], `blocking`: [string], `related`: [string], `duplicate_of`: [string], `duplicated_by`: [string], `blocked`: boolean, `comment_count`: integer, `open_asks`: [string], `checklist_done`: integer, `checklist_total`: integer, `attachment_count`: integer, `agent`: AgentFlag?, `agent_threads`: [AgentThreadOut], `run_requested_at`: date-time?, `ask`: ItemAskOut?, `standing`: StandingOut?, `stalled`: boolean, `source_chat`: ChatSourceOut?
+`id`: string, `list_id`: string, `parent_id`: string?, `kind`: `task`, `title`: string, `body_md`: string, `status`: StatusRef?, `priority`: `urgent` \| `high` \| `normal` \| `low`?, `start_at`: date-time?, `due_at`: date-time?, `due_date_only`: boolean, `parked_until`: string?, `parked_note`: string?, `later`: boolean, `completed_at`: date-time?, `waiting_on_account_id`: string?, `acceptance_md`: string?, `recurrence_id`: string?, `occurrence_at`: date-time?, `external_ref`: string?, `position`: integer, `created_by`: string?, `created_at`: date-time, `updated_at`: date-time, `archived_at`: date-time?, `trashed_at`: date-time?, `purge_at`: date-time?, `assignees`: [AssigneeOut], `assigned_hidden`: boolean, `tags`: [string], `custom_fields`: object, `subtask_count`: integer, `blocked_by`: [string], `blocking`: [string], `related`: [string], `duplicate_of`: [string], `duplicated_by`: [string], `blocked`: boolean, `comment_count`: integer, `open_asks`: [string], `checklist_done`: integer, `checklist_total`: integer, `attachment_count`: integer, `agent`: AgentFlag?, `agent_threads`: [AgentThreadOut], `run_requested_at`: date-time?, `ask`: ItemAskOut?, `standing`: StandingOut?, `stalled`: boolean, `source_chat`: ChatSourceOut?
 
 ### ItemDetailOut
 
-`id`: string, `list_id`: string, `parent_id`: string?, `kind`: `task`, `title`: string, `body_md`: string, `status`: StatusRef?, `priority`: `urgent` \| `high` \| `normal` \| `low`?, `start_at`: date-time?, `due_at`: date-time?, `due_date_only`: boolean, `parked_until`: string?, `parked_note`: string?, `later`: boolean, `completed_at`: date-time?, `waiting_on_account_id`: string?, `acceptance_md`: string?, `recurrence_id`: string?, `occurrence_at`: date-time?, `external_ref`: string?, `position`: integer, `created_by`: string?, `created_at`: date-time, `updated_at`: date-time, `archived_at`: date-time?, `trashed_at`: date-time?, `purge_at`: date-time?, `assignees`: [AssigneeOut], `tags`: [string], `custom_fields`: object, `subtask_count`: integer, `blocked_by`: [string], `blocking`: [string], `related`: [string], `duplicate_of`: [string], `duplicated_by`: [string], `blocked`: boolean, `comment_count`: integer, `open_asks`: [string], `checklist_done`: integer, `checklist_total`: integer, `attachment_count`: integer, `agent`: AgentFlag?, `agent_threads`: [AgentThreadOut], `run_requested_at`: date-time?, `ask`: ItemAskOut?, `standing`: StandingOut?, `stalled`: boolean, `source_chat`: ChatSourceOut?, `subtasks`: [ItemOut], `comments`: [CommentOut], `checklists`: [ChecklistOut], `attachments`: [AttachmentOut], `watchers`: [AssigneeOut], `events`: [slate__api__schemas__EventOut]
+`id`: string, `list_id`: string, `parent_id`: string?, `kind`: `task`, `title`: string, `body_md`: string, `status`: StatusRef?, `priority`: `urgent` \| `high` \| `normal` \| `low`?, `start_at`: date-time?, `due_at`: date-time?, `due_date_only`: boolean, `parked_until`: string?, `parked_note`: string?, `later`: boolean, `completed_at`: date-time?, `waiting_on_account_id`: string?, `acceptance_md`: string?, `recurrence_id`: string?, `occurrence_at`: date-time?, `external_ref`: string?, `position`: integer, `created_by`: string?, `created_at`: date-time, `updated_at`: date-time, `archived_at`: date-time?, `trashed_at`: date-time?, `purge_at`: date-time?, `assignees`: [AssigneeOut], `assigned_hidden`: boolean, `tags`: [string], `custom_fields`: object, `subtask_count`: integer, `blocked_by`: [string], `blocking`: [string], `related`: [string], `duplicate_of`: [string], `duplicated_by`: [string], `blocked`: boolean, `comment_count`: integer, `open_asks`: [string], `checklist_done`: integer, `checklist_total`: integer, `attachment_count`: integer, `agent`: AgentFlag?, `agent_threads`: [AgentThreadOut], `run_requested_at`: date-time?, `ask`: ItemAskOut?, `standing`: StandingOut?, `stalled`: boolean, `source_chat`: ChatSourceOut?, `subtasks`: [ItemOut], `comments`: [CommentOut], `checklists`: [ChecklistOut], `attachments`: [AttachmentOut], `watchers`: [AssigneeOut], `events`: [slate__api__schemas__EventOut]
 
 ### slate__api__schemas__EventOut
 
@@ -2875,7 +2948,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### CommentOut
 
-`id`: string, `item_id`: string, `author_id`: string, `body_md`: string, `created_at`: date-time, `edited_at`: date-time?, `reactions`: [ReactionOut], `mentions`: [string], `assignee_id`: string?, `resolved_at`: date-time?, `resolved_by_id`: string?, `seen_at`: date-time?, `seen_by_id`: string?, `run_steps`: integer?, `ask`: AskOut?, `author_handle`: string?, `author_kind`: `person` \| `agent` \| `guest`?, `authorizes`: boolean
+`id`: string, `item_id`: string, `author_id`: string?, `body_md`: string, `created_at`: date-time, `edited_at`: date-time?, `reactions`: [ReactionOut], `mentions`: [string], `assignee_id`: string?, `resolved_at`: date-time?, `resolved_by_id`: string?, `resolved_reason`: `answered` \| `resolved`?, `seen_at`: date-time?, `seen_by_id`: string?, `run_steps`: integer?, `ask`: AskOut?, `shared_by_id`: string?, `shared_at`: date-time?, `author_handle`: string?, `author_kind`: `person` \| `agent` \| `guest`?, `authorizes`: boolean
 
 ### RunLogOut
 
@@ -2891,7 +2964,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### AttachmentOut
 
-`id`: string, `item_id`: string, `filename`: string, `content_type`: string, `size`: integer, `uploaded_by`: string?, `created_at`: date-time
+`id`: string, `item_id`: string, `filename`: string, `content_type`: string, `size`: integer, `uploaded_by`: string?, `comment_id`: string?, `created_at`: date-time
 
 ### TagOut
 
@@ -2900,6 +2973,10 @@ The fields of each response above (see `/openapi.json` for types).
 ### TodayOut
 
 `now`: date-time, `day_ends_at`: date-time, `overdue`: [ItemOut], `today`: [ItemOut], `waiting`: [ItemOut], `asked`: [ItemOut]
+
+### WaitingPersonOut
+
+`person_id`: string, `person_handle`: string, `person_name`: string, `entries`: [WaitingEntryOut]
 
 ### ViewOut
 
@@ -2911,7 +2988,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### InboxEntry
 
-`event`: InboxEvent, `reason`: `mention` \| `chat` \| `reply` \| `assigned` \| `waiting` \| `due` \| `unblocked` \| `nudge` \| `reminder` \| `digest` \| `health` \| `access` \| `failed` \| `stalled` \| `closed` \| `comment` \| `status` \| `update` \| `archived` \| `moved` \| `watching`, `read`: boolean, `loudness`: integer, `item_title`: string?, `list_id`: string?, `channel`: string?, `doc_id`: string?
+`event`: InboxEvent, `reason`: `mention` \| `chat` \| `reply` \| `assigned` \| `waiting` \| `due` \| `unblocked` \| `nudge` \| `reminder` \| `digest` \| `health` \| `access` \| `failed` \| `stalled` \| `closed` \| `comment` \| `status` \| `update` \| `archived` \| `moved` \| `watching`, `read`: boolean, `loudness`: integer, `item_title`: string?, `list_id`: string?, `channel`: string?, `doc_id`: string?, `excerpt`: string?
 
 ### ReleasedAlert
 

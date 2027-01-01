@@ -21,19 +21,25 @@ test('a guest: chat opens a shared channel, workspace pages are not offered', as
 
   const nav = page.locator('nav').first();
   await openMore(nav); // the rest of the pages live under More
-  await expect(nav.getByRole('link', { name: 'Agents', exact: true })).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Agents', exact: true })).toHaveCount(0);
+  await expect(nav.getByRole('link', { name: 'Repeating', exact: true })).toHaveCount(0);
   await expect(nav.getByRole('link', { name: 'Members', exact: true })).toHaveCount(0);
 
   await page.keyboard.press('Control+k');
   await page.keyboard.type('Go to');
   const palette = page.getByRole('dialog');
   await expect(palette.getByText('Go to Archive')).toBeVisible();
+  await expect(palette.getByText('Go to Agents')).toHaveCount(0);
+  await expect(palette.getByText('Go to Repeating rules')).toHaveCount(0);
   await expect(palette.getByText('Go to Members')).toHaveCount(0);
 });
 
-test('the owner finds Members and the Audit log from the palette', async ({ page }) => {
+test('the owner finds Members, Agents and Repeating in the menu and palette', async ({ page }) => {
   await signIn(page);
   await page.goto('/#/home');
+  const nav = page.locator('nav').first();
+  await expect(nav.getByRole('link', { name: 'Agents', exact: true })).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Repeating', exact: true })).toBeVisible();
   await page.keyboard.press('Control+k');
   await page.keyboard.type('members');
   await page.keyboard.press('Enter');

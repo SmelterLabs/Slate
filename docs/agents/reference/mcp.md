@@ -52,7 +52,7 @@ The conversation on a task. @handle mentions an account.
 | Action | Scope | Params | REST | What |
 |---|---|---|---|---|
 | `list` | `read` | `id`\* | `GET /items/{item_id}/comments` | the item's comments, oldest first, with reactions |
-| `add` | `write` | `body_md`\*, `assignee`, `keep_open`, `id`\* | `POST /items/{item_id}/comments` | comment on item id; @handle mentions an account; assignee makes it an Ask (open in their queue until explicitly resolved); replies notify earlier participants but do not resolve Asks; keep_open is accepted for compatibility |
+| `add` | `write` | `body_md`\*, `assignee`, `keep_open`, `answers_comment_id`, `id`\* | `POST /items/{item_id}/comments` | comment on item id; @handle mentions an account; assignee makes it an Ask (open in their queue until explicitly resolved); replies notify earlier participants but do not resolve Asks; keep_open is accepted for compatibility |
 | `assign` | `write` | `id`\*, `assignee`\* | `PATCH /comments/{comment_id}` | address a comment to an account, or take it off with assignee null (id is the comment id; the author or an admin) |
 | `resolve` | `write` | `answer`, `id`\* | `POST /comments/{comment_id}/resolve` | close an Ask (id is the comment id; its assignee, author or an admin); answer, on your own question, is what the person answered in your own app |
 | `answer` | `write` | `option`, `question_id`, `answers`, `id`\* | `POST /comments/{comment_id}/answer` | answer an agent's question (a comment with ask): pass `answers` (`{question_id: text}`) or `question_id` + `option` to answer per question (unanswered questions stay open), or `option` alone for a single question (bare `option` is refused on an ask with several questions) |
@@ -168,7 +168,7 @@ A list lives in a section and owns its columns. Read its note before you file.
 |---|---|---|---|---|
 | `list` | `read` | `section_id`, `include_archived` | `GET /lists` | lists with their statuses and custom fields |
 | `create` | `write` | `note_md`, `default_assignee_id`, `default_tags`, `reference`, `section_id`\*, `name`\*, `position`, `statuses`, `kind` | `POST /lists` | a list in a section (default statuses open, active, done) |
-| `update` | `write` | `note_md`, `default_assignee_id`, `default_tags`, `reference`, `name`, `kind`, `section_id`, `position`, `default_status`, `archived`, `private`, `id`\* | `PATCH /lists/{list_id}` | rename, reorder, set default_status, or archived true/false |
+| `update` | `write` | `note_md`, `default_assignee_id`, `default_tags`, `reference`, `name`, `kind`, `section_id`, `position`, `default_status`, `archived`, `private`, `keep_account_ids`, `id`\* | `PATCH /lists/{list_id}` | rename, reorder, set default_status, or archived true/false |
 | `set_statuses` | `write` | `statuses`\*, `fallback`, `id`\* | `PUT /lists/{list_id}/statuses` | replace the statuses (columns) in order; fallback for stranded items |
 | `custom_fields` | `read` | `id`\* | `GET /lists/{list_id}/custom-fields` | the list's custom field definitions in display order |
 | `create_custom_field` | `write` | `name`\*, `field_type`\*, `options`, `position`, `id`\* | `POST /lists/{list_id}/custom-fields` | add a list-scoped custom field (text, dropdown, number or checkbox) |
@@ -184,7 +184,7 @@ The top-level groups. Find one, or create one.
 |---|---|---|---|---|
 | `list` | `read` | `include_archived` | `GET /sections` | all sections |
 | `create` | `write` | `name`\*, `audience`\*, `position`, `color` | `POST /sections` | a section (one per audience or rhythm, never per topic) |
-| `update` | `write` | `whiteboard_url`, `name`, `position`, `audience`, `archived`, `color`, `private`, `project`, `id`\* | `PATCH /sections/{section_id}` | rename, reorder, change audience or colour, or archived true/false |
+| `update` | `write` | `whiteboard_url`, `name`, `position`, `audience`, `archived`, `color`, `private`, `keep_account_ids`, `project`, `id`\* | `PATCH /sections/{section_id}` | rename, reorder, change audience or colour, or archived true/false |
 
 ## `slate_tag`
 
@@ -346,8 +346,10 @@ Who can see a section or list. Owner and admin.
 |---|---|---|---|---|
 | `list` | `admin` | `account_id`, `scope_kind`, `scope_id` | `GET /shares` | shares, by account and/or section/list (admin) |
 | `set` | `admin` | `account_id`\*, `scope_kind`\*, `scope_id`\*, `level`\* | `PUT /shares` | share a section or list with an account at view, comment or edit; level null revokes (admin) |
+| `remove` | `admin` | `section_id`\*, `account_id`\* | `DELETE /sections/{section_id}/access/{account_id}` | remove an account from a section: revokes its section share, its section invitations, and—for a guest with no other shares—all browser sessions on all devices (admin) |
 | `who` | `admin` | `scope_kind`\*, `scope_id`\* | `GET /lists/{list_id}/access` | everyone who reaches a section or list, at what level and why (admin) |
-| `private` | `write` | `scope_kind`\*, `scope_id`\*, `private`\* | `PATCH /lists/{list_id}` | make a section or list private (members stop seeing it unless shared) or public (admin) |
+| `private_preview` | `admin` | `scope_kind`\*, `scope_id`\* | `GET /lists/{list_id}/private-preview` | preview which workspace members and agents would lose access and have active work there when making a section or list private (admin) |
+| `private` | `write` | `scope_kind`\*, `scope_id`\*, `private`\*, `keep_account_ids` | `PATCH /lists/{list_id}` | make a section or list private (removes default access for workspace members and agents without a direct share; pass keep_account_ids to keep selected accounts in one change) or public (admin) |
 
 ## `slate_audit`
 

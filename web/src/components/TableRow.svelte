@@ -277,9 +277,10 @@
           <span class="prio-{item.priority ?? 'none'}">{item.priority ? priorityLabel(item.priority) : ''}</span>
         {/if}
       {:else if c.kind === 'assignees'}
+        {#if item.assigned_hidden}<span class="team-pill" data-assigned-hidden>With the team</span>{/if}
         {#if isArmed}
           <AssigneePicker assignees={item.assignees} onchange={(handles) => save({ assignees: handles })} />
-        {:else}
+        {:else if item.assignees.length}
           <Avatars people={item.assignees} />
         {/if}
       {:else if c.kind === 'tags'}

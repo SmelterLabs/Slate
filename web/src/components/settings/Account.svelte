@@ -1,7 +1,7 @@
 <script lang="ts">
   // Settings → Account: identity, personal timezone, password/email, active device sessions,
   // read-only ICS calendar feed, data export, and self-service account erasure.
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { api, get, post, put } from '../../lib/api';
   import { board } from '../../lib/store.svelte';
   import { COOKIE_SESSION } from '../../lib/collaboration';
@@ -54,6 +54,11 @@
 
   let sessions = $state<DeviceSession[]>([]);
   let sessionsBusy = $state(false);
+  let deviceLinkUrl = $state('');
+  let deviceLinkExpires = $state<string | null>(null);
+  let deviceLinkBusy = $state(false);
+  let deviceLinkCopied = $state(false);
+  let deviceLinkInput = $state<HTMLInputElement | null>(null);
 
   let feedStatus = $state<CalendarFeedStatus | null>(null);
   let feedCreated = $state<CalendarFeedCreated | null>(null);
@@ -228,6 +233,44 @@
       board.fail(err);
     } finally {
       sessionsBusy = false;
+    }
+  }
+
+  async function createDeviceLink() {
+    if (deviceLinkBusy) return;
+    deviceLinkBusy = true;
+    deviceLinkCopied = false;
+    try {
+      const res = await post<{ secret: string; expires_at: string; session_expires_at: string | null }>(
+        '/me/device-link',
+      );
+      deviceLinkUrl = `${location.origin}${location.pathname}#/invite?secret=${encodeURIComponent(res.secret)}`;
+      deviceLinkExpires = res.session_expires_at;
+      await tick();
+      deviceLinkInput?.focus();
+      deviceLinkInput?.select();
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(deviceLinkUrl);
+          deviceLinkCopied = true;
+        }
+      } catch {
+        // User can select and copy from the input.
+      }
+    } catch (err) {
+      board.fail(err);
+    } finally {
+      deviceLinkBusy = false;
+    }
+  }
+
+  async function copyDeviceLink() {
+    if (!deviceLinkUrl) return;
+    try {
+      await navigator.clipboard.writeText(deviceLinkUrl);
+      deviceLinkCopied = true;
+    } catch {
+      board.fail('Copy failed: select the link and copy it manually');
     }
   }
 
@@ -512,6 +555,35 @@
           {/each}
         </ul>
       {/if}
+      {#if board.token === COOKIE_SESSION}
+        <div class="device-link-box" data-testid="device-link-box">
+          <p class="muted small">
+            Need to sign in on your phone or another computer without a password? Create a one-time link with the same access{#if me.session_expires_at} (ends {shortDate(me.session_expires_at)}){/if}.
+          </p>
+          <div class="inline-form">
+            <button class="secondary" type="button" disabled={deviceLinkBusy} onclick={createDeviceLink}>
+              {deviceLinkBusy ? 'Creating…' : 'Create a link for another device'}
+            </button>
+          </div>
+          {#if deviceLinkUrl}
+            <div class="feed-box">
+              <input
+                bind:this={deviceLinkInput}
+                aria-label="Second-device sign-in link"
+                readonly
+                value={deviceLinkUrl}
+                onclick={(e) => e.currentTarget.select()}
+              />
+              <button class="secondary" type="button" onclick={copyDeviceLink}>
+                {deviceLinkCopied ? 'Copied' : 'Copy link'}
+              </button>
+            </div>
+            <p class="muted small">
+              Single-use · expires in 1 hour · shown once. Open it in Safari or Chrome on your other device{#if deviceLinkExpires} (access ends {shortDate(deviceLinkExpires)}){/if}.
+            </p>
+          {/if}
+        </div>
+      {/if}
     </section>
 
     <section class="acct-block" aria-label="Read-only ICS calendar feed">
@@ -730,6 +802,17 @@
   .feed-box {
     display: flex;
     gap: 8px;
+  }
+  .device-link-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 6px;
+    padding-top: 10px;
+    border-top: 1px dashed var(--line);
+  }
+  .device-link-box p {
+    margin: 0;
   }
   .feed-box input {
     flex: 1;

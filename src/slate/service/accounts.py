@@ -661,6 +661,9 @@ def create_token(
     return token, plaintext
 
 
+_DEFAULT_LIMIT = object()
+
+
 def create_browser_session(
     session: Session,
     actor: Actor,
@@ -668,6 +671,9 @@ def create_browser_session(
     account_id: str,
     label: str | None = None,
     days: int = 30,
+    expires_at: datetime | None = None,
+    scopes: list[str] | None = None,
+    limit: dict[str, Any] | None | object = _DEFAULT_LIMIT,
     user_agent: str | None = None,
 ) -> tuple[Token, str]:
     """Mint an HttpOnly browser-session token for a human account whose power matches its role."""
@@ -677,22 +683,24 @@ def create_browser_session(
     if account.disabled_at is not None:
         raise Invalid("account is disabled")
     if account.role in (Role.owner, Role.admin):
-        scopes = ["admin"]
-        limit = None
+        default_scopes = ["admin"]
+        default_limit: dict[str, Any] | None = None
     elif account.role == Role.member:
-        scopes = ["write"]
-        limit = None
+        default_scopes = ["write"]
+        default_limit = None
     else:
-        scopes = ["write"]
-        limit = {"level": "edit"}
+        default_scopes = ["write"]
+        default_limit = {"level": "edit"}
+    chosen_scopes = list(scopes) if scopes is not None else default_scopes
+    chosen_limit = default_limit if limit is _DEFAULT_LIMIT else limit
     return create_token(
         session,
         actor,
         account_id=account.id,
-        scopes=scopes,
+        scopes=chosen_scopes,
         label=label or "Browser session",
-        limit=limit,
-        expires_at=utcnow() + timedelta(days=days),
+        limit=chosen_limit,  # type: ignore[arg-type]
+        expires_at=expires_at if expires_at is not None else utcnow() + timedelta(days=days),
         browser_session=True,
         user_agent=user_agent,
     )

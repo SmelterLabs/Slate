@@ -814,7 +814,7 @@ def test_an_ask_comment_write_error_rolls_back_the_ending(
     item = _item(client, alex, todo["id"], assignees=["my-agent"])
     calls = 0
 
-    def fail_first(*_args):
+    def fail_first(*_args, **_kwargs):
         nonlocal calls
         calls += 1
         if calls == 1:
