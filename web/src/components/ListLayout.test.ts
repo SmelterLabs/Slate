@@ -130,7 +130,7 @@ describe('ListLayout toggleable columns', () => {
     }
   });
 
-  it('reorders columns via header drag-and-drop while preserving hidden status and avoiding row drags', () => {
+  it('reorders columns via header pointer drag while preserving hidden status and avoiding row drags', () => {
     const setConfigSpy = vi.spyOn(board, 'setConfig').mockImplementation(() => {});
     const groups: Group[] = [{ key: 'st_open', title: 'To do', items: [item({ id: 'I1', list_id: 'L1' })], drop: null }];
     const config = {
@@ -145,8 +145,8 @@ describe('ListLayout toggleable columns', () => {
       props: { groups, config, wide: false, scope: { kind: 'list', id: 'L1' } },
     });
     try {
-      const prioHead = target.querySelector<HTMLElement>('.row.head [data-col="priority"]')!;
       const dueHead = target.querySelector<HTMLElement>('.row.head [data-col="due"]')!;
+      const prioHead = target.querySelector<HTMLElement>('.row.head [data-col="priority"]')!;
       vi.spyOn(dueHead, 'getBoundingClientRect').mockReturnValue({
         left: 200,
         right: 345,
@@ -158,35 +158,27 @@ describe('ListLayout toggleable columns', () => {
         y: 0,
         toJSON: () => ({}),
       });
+      vi.spyOn(prioHead, 'getBoundingClientRect').mockReturnValue({
+        left: 353,
+        right: 429,
+        top: 0,
+        bottom: 28,
+        width: 76,
+        height: 28,
+        x: 353,
+        y: 0,
+        toJSON: () => ({}),
+      });
 
-      const store: Record<string, string> = {};
-      const dt = {
-        types: [] as string[],
-        effectAllowed: '',
-        dropEffect: '',
-        setData(type: string, val: string) {
-          store[type] = val;
-          if (!this.types.includes(type)) this.types.push(type);
-        },
-        getData(type: string) {
-          return store[type] ?? '';
-        },
-      };
-
-      const startEv = new Event('dragstart', { bubbles: true, cancelable: true }) as DragEvent;
-      Object.defineProperty(startEv, 'dataTransfer', { value: dt });
-      prioHead.dispatchEvent(startEv);
-      flushSync();
-
-      const overEv = new MouseEvent('dragover', { bubbles: true, cancelable: true, clientX: 210 }) as DragEvent;
-      Object.defineProperty(overEv, 'dataTransfer', { value: dt });
-      dueHead.dispatchEvent(overEv);
+      const prioBtn = prioHead.querySelector<HTMLButtonElement>('button')!;
+      prioBtn.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 4, clientX: 390, clientY: 14 }),
+      );
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 4, clientX: 215, clientY: 14 }));
       flushSync();
       expect(dueHead.classList.contains('col-drop-before')).toBe(true);
 
-      const dropEv = new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: 210 }) as DragEvent;
-      Object.defineProperty(dropEv, 'dataTransfer', { value: dt });
-      dueHead.dispatchEvent(dropEv);
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 4, clientX: 215, clientY: 14 }));
       flushSync();
 
       // Hidden `status` stays preserved while `priority` moves before `due`.

@@ -96,7 +96,6 @@
   }
 
   function onDrop(e: DragEvent, g: Group) {
-    if (colCtrl.isColumnDrag(e)) return;
     e.preventDefault();
     dragOver = null;
     const id = e.dataTransfer?.getData('text/plain');
@@ -115,7 +114,6 @@
   const ownRow = (id: string) => !pageListId || board.items[id]?.list_id === pageListId;
 
   function overRows(e: DragEvent, g: Group) {
-    if (colCtrl.isColumnDrag(e)) return;
     if ((e.target as Element).closest('.group-head')) return; // the header means the group
     if (!manualOrder || !dragId || !ownRow(dragId) || (!g.drop && !g.items.some((i) => i.id === dragId))) return;
     e.preventDefault();
@@ -133,7 +131,6 @@
   }
 
   async function dropInRows(e: DragEvent, g: Group) {
-    if (colCtrl.isColumnDrag(e)) return;
     const at = slot?.group === g.key ? slot : null;
     slot = null;
     if (!at || (e.target as Element).closest('.group-head')) return;
@@ -150,6 +147,7 @@
 <div
   class="table"
   class:col-is-resizing={!!colCtrl.resizing}
+  class:col-is-reordering={!!colCtrl.draggingKey}
   role="table"
   aria-label="Items"
   style:--list-cols={listCols}
@@ -191,12 +189,8 @@
         data-col-head={c.key}
         role="columnheader"
         tabindex="-1"
-        draggable={!colCtrl.resizing}
-        ondragstart={(e) => colCtrl.onDragStart(e, c.key)}
-        ondragover={(e) => colCtrl.onDragOver(e, c.key)}
-        ondragleave={(e) => colCtrl.onDragLeave(e, c.key)}
-        ondrop={(e) => colCtrl.onDrop(e, c.key, currentColumnOrder(), (next) => board.setConfig({ columns: next }))}
-        ondragend={() => colCtrl.onDragEnd()}
+        onpointerdown={(e) =>
+          colCtrl.startReorder(e, c.key, currentColumnOrder, (next) => board.setConfig({ columns: next }))}
       >
         <span class="col-head-in">
           {#if c.sort}
@@ -239,7 +233,6 @@
           aria-expanded={!groupRows.isFolded(g.key)}
           onclick={() => groupRows.toggle(g.key)}
           ondragover={(e) => {
-            if (colCtrl.isColumnDrag(e)) return;
             // A group that can't take it still accepts, so the drop can say why.
             e.preventDefault();
             dragOver = g.key;

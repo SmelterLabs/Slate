@@ -1,6 +1,6 @@
-// Shared column drag-to-reorder and pointer-based drag-to-resize controller for TableView and
-// ListLayout. Keeps pointer capture, live preview width, drop-edge calculation, and click
-// suppression in one place without calling `board.setConfig` on every pointermove.
+// Shared pointer-based column drag-to-reorder and edge drag-to-resize controller for TableView
+// and ListLayout. Using pointer events for both gestures avoids native HTML5 drag-and-drop
+// collisions with task rows and lets sortable `<button>` column headers drag cleanly in every browser.
 
 import {
   clampColumnWidth,
@@ -9,9 +9,6 @@ import {
   setColumnWidth,
   type ViewColumn,
 } from './views';
-
-/** Distinct MIME type for column header drags so they never collide with task row drags (`text/plain`). */
-export const COLUMN_DRAG_TYPE = 'application/x-slate-column';
 
 export interface ColumnDropTarget {
   key: string;
@@ -23,6 +20,8 @@ export interface ColumnResizeState {
   width: number;
 }
 
+const DRAG_THRESHOLD_PX = 5;
+
 export class ColumnController {
   /** Column key currently being dragged to reorder, or null. */
   draggingKey = $state<string | null>(null);
@@ -33,6 +32,7 @@ export class ColumnController {
 
   #suppressClickUntil = 0;
   #cleanupResize: (() => void) | null = null;
+  #cleanupReorder: (() => void) | null = null;
 
   /** True right after a resize or reorder drag ends, so stray click events do not trigger sort. */
   get suppressClick(): boolean {
@@ -45,86 +45,140 @@ export class ColumnController {
     return { ...(saved ?? {}), [this.resizing.key]: this.resizing.width };
   }
 
-  /** True when a drag event belongs to a column header reorder (not an item/row drag). */
-  isColumnDrag(e: DragEvent): boolean {
-    if (this.draggingKey !== null) return true;
-    const types = e.dataTransfer?.types;
-    return !!types && [...types].includes(COLUMN_DRAG_TYPE);
-  }
-
-  onDragStart(e: DragEvent, key: string) {
-    if (
-      key === 'title' ||
-      this.resizing !== null ||
-      (e.target as HTMLElement | null)?.closest('[data-col-resize]')
-    ) {
-      e.preventDefault();
-      return;
-    }
-    e.stopPropagation();
-    this.draggingKey = key;
-    this.dropTarget = null;
-    if (e.dataTransfer) {
-      e.dataTransfer.setData(COLUMN_DRAG_TYPE, key);
-      e.dataTransfer.effectAllowed = 'move';
-    }
-  }
-
-  onDragOver(e: DragEvent, targetKey: string) {
-    if (!this.isColumnDrag(e)) return;
-    if (targetKey === 'title' || targetKey === this.draggingKey) return;
-    e.preventDefault();
-    e.stopPropagation();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const mid = rect.left + rect.width / 2;
-    const position: 'before' | 'after' = e.clientX > mid ? 'after' : 'before';
-    if (this.dropTarget?.key !== targetKey || this.dropTarget.position !== position) {
-      this.dropTarget = { key: targetKey, position };
-    }
-  }
-
-  onDragLeave(e: DragEvent, targetKey: string) {
-    if (this.dropTarget?.key !== targetKey) return;
-    const next = e.relatedTarget as Node | null;
-    if (next && (e.currentTarget as HTMLElement).contains(next)) return;
-    this.dropTarget = null;
-  }
-
-  onDrop(
-    e: DragEvent,
-    targetKey: string,
-    currentOrder: readonly string[],
+  /** Begin a pointer-based column reorder gesture on a field header (never Title/Name). */
+  startReorder(
+    e: PointerEvent,
+    key: string,
+    getCurrentOrder: () => readonly string[],
     onCommitOrder: (next: string[]) => void,
   ) {
-    if (!this.isColumnDrag(e)) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const fromKey = this.draggingKey ?? e.dataTransfer?.getData(COLUMN_DRAG_TYPE) ?? '';
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const mid = rect.left + rect.width / 2;
-    const position: 'before' | 'after' =
-      this.dropTarget?.key === targetKey
-        ? this.dropTarget.position
-        : e.clientX > mid
-          ? 'after'
-          : 'before';
-    this.draggingKey = null;
-    this.dropTarget = null;
-    this.#suppressClickUntil = Date.now() + 250;
-    if (!fromKey || fromKey === targetKey || fromKey === 'title' || targetKey === 'title') return;
-    const next = reorderColumns(currentOrder, fromKey, targetKey, position);
-    const changed =
-      next.length !== currentOrder.length || next.some((k, i) => k !== currentOrder[i]);
-    if (changed) onCommitOrder(next);
-  }
+    if (e.button !== 0 || key === 'title' || this.resizing !== null) return;
+    if ((e.target as HTMLElement | null)?.closest('[data-col-resize]')) return;
 
-  onDragEnd() {
-    if (this.draggingKey !== null || this.dropTarget !== null) {
+    this.#stopReorder();
+    const headerEl = e.currentTarget as HTMLElement;
+    const rowEl = headerEl.parentElement;
+    if (!rowEl) return;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const pointerId = e.pointerId;
+    let active = false;
+
+    const computeTarget = (clientX: number): ColumnDropTarget | null => {
+      const headers = [...rowEl.querySelectorAll<HTMLElement>('[data-col]')];
+      if (!headers.length) return null;
+      let targetEl: HTMLElement | null = null;
+      let position: 'before' | 'after' = 'before';
+      for (const el of headers) {
+        const r = el.getBoundingClientRect();
+        if (clientX >= r.left && clientX <= r.right) {
+          targetEl = el;
+          position = clientX > r.left + r.width / 2 ? 'after' : 'before';
+          break;
+        }
+      }
+      if (!targetEl) {
+        const firstRect = headers[0].getBoundingClientRect();
+        const lastRect = headers[headers.length - 1].getBoundingClientRect();
+        if (clientX < firstRect.left) {
+          targetEl = headers[0];
+          position = 'before';
+        } else if (clientX > lastRect.right) {
+          targetEl = headers[headers.length - 1];
+          position = 'after';
+        } else {
+          // Pointer landed inside the gap between two headers: pick the nearest header edge.
+          let bestDist = Number.POSITIVE_INFINITY;
+          for (const el of headers) {
+            const r = el.getBoundingClientRect();
+            const dLeft = Math.abs(clientX - r.left);
+            const dRight = Math.abs(clientX - r.right);
+            if (dLeft < bestDist) {
+              bestDist = dLeft;
+              targetEl = el;
+              position = 'before';
+            }
+            if (dRight < bestDist) {
+              bestDist = dRight;
+              targetEl = el;
+              position = 'after';
+            }
+          }
+        }
+      }
+      const targetKey = targetEl?.getAttribute('data-col');
+      if (!targetKey || targetKey === key || targetKey === 'title') return null;
+      return { key: targetKey, position };
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      if (!active) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < DRAG_THRESHOLD_PX) return;
+        active = true;
+        this.draggingKey = key;
+        window.getSelection?.()?.removeAllRanges?.();
+      }
+      const next = computeTarget(ev.clientX);
+      if (this.dropTarget?.key !== next?.key || this.dropTarget?.position !== next?.position) {
+        this.dropTarget = next;
+      }
+    };
+
+    const finish = (commit: boolean) => {
+      const target = this.dropTarget;
+      const wasActive = active;
+      this.#stopReorder();
+      this.draggingKey = null;
+      this.dropTarget = null;
+      if (!wasActive) return;
+
       this.#suppressClickUntil = Date.now() + 250;
-    }
-    this.draggingKey = null;
-    this.dropTarget = null;
+      const swallow = (clickEv: MouseEvent) => {
+        clickEv.preventDefault();
+        clickEv.stopPropagation();
+      };
+      window.addEventListener('click', swallow, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 50);
+
+      if (commit && target && target.key !== key) {
+        const currentOrder = getCurrentOrder();
+        const next = reorderColumns(currentOrder, key, target.key, target.position);
+        const changed =
+          next.length !== currentOrder.length || next.some((k, i) => k !== currentOrder[i]);
+        if (changed) onCommitOrder(next);
+      }
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      finish(true);
+    };
+
+    const onCancel = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      finish(false);
+    };
+
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        finish(false);
+      }
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    window.addEventListener('keydown', onKeyDown);
+
+    this.#cleanupReorder = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }
 
   /** Begin pointer-captured column edge resize; updates `resizing` live and commits once on release. */
@@ -137,6 +191,7 @@ export class ColumnController {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
+    this.#stopReorder();
     this.#stopResize();
 
     const key = col === 'title' ? 'title' : col.key;
@@ -256,8 +311,14 @@ export class ColumnController {
     this.#cleanupResize = null;
   }
 
+  #stopReorder() {
+    this.#cleanupReorder?.();
+    this.#cleanupReorder = null;
+  }
+
   destroy() {
     this.#stopResize();
+    this.#stopReorder();
     this.resizing = null;
     this.draggingKey = null;
     this.dropTarget = null;

@@ -265,7 +265,7 @@ describe('TableView', () => {
     }
   });
 
-  it('reorders columns via header drag-and-drop without triggering sort or row drops, materializing default columns', () => {
+  it('reorders columns via header pointer drag without triggering sort or row drops, materializing default columns', () => {
     const setConfigSpy = vi.spyOn(board, 'setConfig').mockImplementation(() => {});
     const applyDropSpy = vi.spyOn(board, 'applyDrop').mockResolvedValue(undefined);
     const groups: Group[] = [
@@ -281,73 +281,46 @@ describe('TableView', () => {
     const app = mount(TableView, { target, props: { groups, config, scope: { kind: 'list', id: 'L1' } } });
     try {
       const titleHead = target.querySelector<HTMLElement>('thead th[data-col-head="title"]')!;
-      expect(titleHead.getAttribute('draggable')).toBeNull();
+      expect(titleHead.classList.contains('col-draggable')).toBe(false);
+
+      const headers = [...target.querySelectorAll<HTMLElement>('thead th[data-col]')];
+      headers.forEach((el, idx) => {
+        vi.spyOn(el, 'getBoundingClientRect').mockReturnValue({
+          left: 100 + idx * 120,
+          right: 220 + idx * 120,
+          top: 0,
+          bottom: 32,
+          width: 120,
+          height: 32,
+          x: 100 + idx * 120,
+          y: 0,
+          toJSON: () => ({}),
+        });
+      });
 
       const prioHead = target.querySelector<HTMLElement>('thead th[data-col="priority"]')!;
       const statusHead = target.querySelector<HTMLElement>('thead th[data-col="status"]')!;
-      vi.spyOn(statusHead, 'getBoundingClientRect').mockReturnValue({
-        left: 100,
-        right: 220,
-        top: 0,
-        bottom: 32,
-        width: 120,
-        height: 32,
-        x: 100,
-        y: 0,
-        toJSON: () => ({}),
-      });
+      const prioBtn = prioHead.querySelector<HTMLButtonElement>('button')!;
 
-      const store: Record<string, string> = {};
-      const dt = {
-        types: [] as string[],
-        effectAllowed: '',
-        dropEffect: '',
-        setData(type: string, val: string) {
-          store[type] = val;
-          if (!this.types.includes(type)) this.types.push(type);
-        },
-        getData(type: string) {
-          return store[type] ?? '';
-        },
-      };
-
-      const startEv = new Event('dragstart', { bubbles: true, cancelable: true }) as DragEvent;
-      Object.defineProperty(startEv, 'dataTransfer', { value: dt });
-      prioHead.dispatchEvent(startEv);
+      // Drag starting right on the sortable `<button>` label of Priority toward left half of Status.
+      prioBtn.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 3, clientX: 500, clientY: 16 }),
+      );
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 3, clientX: 120, clientY: 16 }));
       flushSync();
       expect(prioHead.classList.contains('col-dragging')).toBe(true);
-      expect(store['text/plain']).toBeUndefined();
-
-      // Dragging over a group header must not trigger row drop highlight or applyDrop.
-      const groupHead = target.querySelector<HTMLButtonElement>('.group-head')!;
-      const groupOver = new Event('dragover', { bubbles: true, cancelable: true }) as DragEvent;
-      Object.defineProperty(groupOver, 'dataTransfer', { value: dt });
-      groupHead.dispatchEvent(groupOver);
-      flushSync();
-      expect(groupHead.classList.contains('over')).toBe(false);
-      const groupDrop = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent;
-      Object.defineProperty(groupDrop, 'dataTransfer', { value: dt });
-      groupHead.dispatchEvent(groupDrop);
-      expect(applyDropSpy).not.toHaveBeenCalled();
-
-      // Hover left half of Status -> drop-before indicator, then drop.
-      const overEv = new MouseEvent('dragover', { bubbles: true, cancelable: true, clientX: 120 }) as DragEvent;
-      Object.defineProperty(overEv, 'dataTransfer', { value: dt });
-      statusHead.dispatchEvent(overEv);
-      flushSync();
       expect(statusHead.classList.contains('col-drop-before')).toBe(true);
 
-      const dropEv = new MouseEvent('drop', { bubbles: true, cancelable: true, clientX: 120 }) as DragEvent;
-      Object.defineProperty(dropEv, 'dataTransfer', { value: dt });
-      statusHead.dispatchEvent(dropEv);
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 3, clientX: 120, clientY: 16 }));
       flushSync();
 
+      expect(applyDropSpy).not.toHaveBeenCalled();
       expect(setConfigSpy).toHaveBeenCalledTimes(1);
       expect(setConfigSpy).toHaveBeenCalledWith({
         columns: ['priority', 'status', 'assignees', 'due', 'tags'],
       });
       // Immediate stray click on sortable header right after drag must not trigger sort.
-      prioHead.querySelector<HTMLButtonElement>('button')?.click();
+      prioBtn.click();
       expect(setConfigSpy).toHaveBeenCalledTimes(1);
     } finally {
       unmount(app);

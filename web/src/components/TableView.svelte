@@ -93,7 +93,6 @@
   }
 
   function onDrop(e: DragEvent, g: Group) {
-    if (colCtrl.isColumnDrag(e)) return;
     e.preventDefault();
     dragOver = null;
     const id = e.dataTransfer?.getData('text/plain');
@@ -104,7 +103,7 @@
   }
 </script>
 
-<div class="table-wrap" class:col-is-resizing={!!colCtrl.resizing}>
+<div class="table-wrap" class:col-is-resizing={!!colCtrl.resizing} class:col-is-reordering={!!colCtrl.draggingKey}>
   <table
     class="grid-table"
     class:has-col-widths={hasCustomWidths}
@@ -153,12 +152,8 @@
             data-col-head={c.key}
             style:--col-w={colW !== undefined ? `${colW}px` : undefined}
             aria-sort={c.sort ? sortDir(c.sort) : undefined}
-            draggable={!colCtrl.resizing}
-            ondragstart={(e) => colCtrl.onDragStart(e, c.key)}
-            ondragover={(e) => colCtrl.onDragOver(e, c.key)}
-            ondragleave={(e) => colCtrl.onDragLeave(e, c.key)}
-            ondrop={(e) => colCtrl.onDrop(e, c.key, currentColumnOrder(), (next) => board.setConfig({ columns: next }))}
-            ondragend={() => colCtrl.onDragEnd()}
+            onpointerdown={(e) =>
+              colCtrl.startReorder(e, c.key, currentColumnOrder, (next) => board.setConfig({ columns: next }))}
           >
             <div class="col-head-in">
               {#if c.sort}
@@ -225,7 +220,6 @@
                 aria-expanded={!folded}
                 onclick={() => groupRows.toggle(g.key)}
                 ondragover={(e) => {
-                  if (colCtrl.isColumnDrag(e)) return;
                   // A group that can't take it still accepts, so the drop can say why.
                   e.preventDefault();
                   dragOver = g.key;

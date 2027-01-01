@@ -2518,6 +2518,11 @@ a.nav-heading.active {
   cursor: col-resize !important;
   user-select: none !important;
 }
+.col-is-reordering,
+.col-is-reordering * {
+  cursor: grabbing !important;
+  user-select: none !important;
+}
 .grid-table thead .t-title {
   z-index: 4;
   background: var(--panel);
