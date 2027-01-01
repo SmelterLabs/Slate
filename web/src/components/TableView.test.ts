@@ -387,4 +387,110 @@ describe('TableView', () => {
       unmount(app);
     }
   });
+
+  it('does not flicker on bare pointerdown and freezes sibling columns during a live Table resize drag', () => {
+    const setConfigSpy = vi.spyOn(board, 'setConfig').mockImplementation(() => {});
+    const groups: Group[] = [{ key: 'all', title: 'All', items: [makeItem('I1', 'Task A')], drop: null }];
+    const config = {
+      ...defaultConfig({ kind: 'list', id: 'L1' }),
+      layout: 'table' as const,
+      group_by: 'none' as const,
+    };
+
+    const app = mount(TableView, { target, props: { groups, config, scope: { kind: 'list', id: 'L1' } } });
+    try {
+      const table = target.querySelector<HTMLTableElement>('table.grid-table')!;
+      const titleHead = target.querySelector<HTMLElement>('thead th[data-col-head="title"]')!;
+      const dueHead = target.querySelector<HTMLElement>('thead th[data-col="due"]')!;
+      const dueHandle = target.querySelector<HTMLElement>('[data-col-resize="due"]')!;
+      vi.spyOn(titleHead, 'getBoundingClientRect').mockReturnValue({
+        left: 0, right: 380, top: 0, bottom: 32, width: 380, height: 32, x: 0, y: 0, toJSON: () => ({}),
+      });
+      vi.spyOn(dueHead, 'getBoundingClientRect').mockReturnValue({
+        left: 500, right: 660, top: 0, bottom: 32, width: 160, height: 32, x: 500, y: 0, toJSON: () => ({}),
+      });
+
+      // Bare pointerdown + pointerup without moving must not switch table to has-col-widths or save.
+      dueHandle.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 5, clientX: 660 }),
+      );
+      flushSync();
+      expect(table.classList.contains('has-col-widths')).toBe(false);
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 5, clientX: 660 }));
+      flushSync();
+      expect(setConfigSpy).not.toHaveBeenCalled();
+
+      // Moving freezes sibling Title at its measured 380px width during the drag, then commits only Due.
+      dueHandle.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 6, clientX: 660 }),
+      );
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 6, clientX: 720 }));
+      flushSync();
+      expect(table.classList.contains('has-col-widths')).toBe(true);
+      expect(titleHead.style.getPropertyValue('--col-w')).toBe('380px');
+      expect(dueHead.style.getPropertyValue('--col-w')).toBe('220px');
+
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 6, clientX: 720 }));
+      flushSync();
+      expect(setConfigSpy).toHaveBeenCalledTimes(1);
+      expect(setConfigSpy).toHaveBeenCalledWith({ column_widths: { due: 220 } });
+    } finally {
+      unmount(app);
+    }
+  });
+
+  it('portals TagEditor suggestions and DatePicker popovers outside narrowed resized Table cells', async () => {
+    const updateSpy = vi.spyOn(board, 'update').mockResolvedValue(true);
+    vi.spyOn(board, 'loadTags').mockResolvedValue();
+    board.tags = [
+      { id: 't1', name: 'urgent-ops', color: null },
+      { id: 't2', name: 'design', color: null },
+    ];
+    board.now = new Date('2026-11-23T16:00:00Z');
+    const groups: Group[] = [{ key: 'all', title: 'All', items: [makeItem('I1', 'Task A')], drop: null }];
+    const config = {
+      ...defaultConfig({ kind: 'list', id: 'L1' }),
+      layout: 'table' as const,
+      group_by: 'none' as const,
+      columns: ['due', 'tags'],
+      column_widths: { due: 80, tags: 90 },
+    };
+
+    const app = mount(TableView, { target, props: { groups, config, scope: { kind: 'list', id: 'L1' } } });
+    try {
+      const row = target.querySelector<HTMLTableRowElement>('tr[data-item="I1"]')!;
+      row.dispatchEvent(new Event('mouseenter', { bubbles: true }));
+      flushSync();
+
+      // Open TagEditor suggestions in the narrowed Tags column: portaled under document.body.
+      const tagInput = row.querySelector<HTMLInputElement>('td[data-col="tags"] input[aria-label="Add tag"]')!;
+      tagInput.focus();
+      flushSync();
+      const suggest = document.body.querySelector<HTMLUListElement>('ul.suggest.floating');
+      expect(suggest).not.toBeNull();
+      expect(row.contains(suggest)).toBe(false);
+      const designBtn = [...suggest!.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+        b.textContent?.includes('#design'),
+      )!;
+      designBtn.click();
+      flushSync();
+      await vi.waitFor(() => expect(updateSpy).toHaveBeenCalledWith('I1', { tags: ['design'] }));
+
+      // Open DatePicker in the narrowed Due column: portaled under document.body.
+      const dueBtn = row.querySelector<HTMLButtonElement>('td[data-col="due"] .datepick-value')!;
+      dueBtn.click();
+      flushSync();
+      const datePop = document.body.querySelector<HTMLDivElement>('.datepick-pop.floating');
+      expect(datePop).not.toBeNull();
+      expect(row.contains(datePop)).toBe(false);
+      const todayPick = [...datePop!.querySelectorAll<HTMLButtonElement>('button.pick')].find(
+        (b) => b.textContent?.trim() === 'Today',
+      )!;
+      todayPick.click();
+      flushSync();
+      await vi.waitFor(() => expect(updateSpy).toHaveBeenCalledWith('I1', { due_at: '2026-11-23' }));
+    } finally {
+      unmount(app);
+    }
+  });
 });

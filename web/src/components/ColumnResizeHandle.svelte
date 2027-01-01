@@ -13,12 +13,14 @@
     col,
     label,
     widths,
+    freezeSiblings = false,
     oncommit,
   }: {
     ctrl: ColumnController;
     col: ViewColumn | 'title';
     label: string;
     widths: Record<string, number> | undefined;
+    freezeSiblings?: boolean;
     oncommit: (next: Record<string, number> | undefined) => void;
   } = $props();
 
@@ -39,7 +41,7 @@
   title="Drag to resize; double-click to reset"
   data-col-resize={key}
   draggable="false"
-  onpointerdown={(e) => ctrl.startResize(e, col, widths, oncommit)}
+  onpointerdown={(e) => ctrl.startResize(e, col, widths, oncommit, { freezeSiblings })}
   onclick={(e) => {
     e.preventDefault();
     e.stopPropagation();

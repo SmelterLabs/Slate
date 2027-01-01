@@ -204,7 +204,8 @@ Details across the layouts; all board-side, nothing on the server.
 - **List**: dynamic columns resolved in `config.columns` order (`resolveColumns()` in `lib/views.ts`)
   driving aligned CSS grid tracks (`--list-cols`, `--list-min-w`) across `.row.head` and every
   `ItemRow`. Custom widths from `config.column_widths` (and live drag widths, including Title)
-  replace default tracks with fixed pixel tracks and update `--list-min-w` for horizontal scrolling.
+  replace default tracks with fixed pixel tracks and update `--list-min-w` for horizontal scrolling;
+  resize handles hide at `<= 1024px` where the compact responsive grid overrides `--list-cols`.
   When grouped by `status`, the redundant **Status** column is hidden while remaining preserved in
   `config.columns`. Clicking sortable headers (**Title**, **Due date**, **Start date**, **Priority**)
   puts that key first in the view's sort (a second click flips it), which is a view draft like any
@@ -220,8 +221,10 @@ Details across the layouts; all board-side, nothing on the server.
   headers with `aria-sort`, collapsible groups including **Later** (folded by default) with
   drag-to-group-header support, Arrow/Enter keyboard navigation, and full Light, Dark and Quiet glass
   theming. Resized columns apply `--col-w` across `<colgroup>`, headers, and cells (omitting `.t-size`
-  widest-value fillers on resized columns so cells narrow and truncate cleanly and widen past default
-  caps).
+  widest-value fillers on resized columns and adding a trailing `.t-fill` column so cells narrow and
+  truncate cleanly and widen past default caps while the table spans its container). `DatePicker` and
+  `TagEditor` pass `float` in `TableRow` so their popovers portal under `<body>` and are never clipped
+  by narrowed cells.
 - **Table/List columns: ordering, widths & on-demand loading**: `ViewConfig.columns` stores enabled
   built-in column keys (`list` on multi-list scopes, `status`, `assignees`, `due`, `start`,
   `priority`, `tags`, `description`, `latest_comment`) and list-scoped custom field keys

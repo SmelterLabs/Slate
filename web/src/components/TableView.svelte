@@ -38,6 +38,7 @@
   const liveWidths = $derived(colCtrl.effectiveWidths(config.column_widths));
   const titleWidth = $derived(liveWidths?.title);
   const hasCustomWidths = $derived(!!liveWidths && Object.keys(liveWidths).length > 0);
+  const colSpan = $derived(columns.length + 1 + (hasCustomWidths ? 1 : 0));
   const wantsDescription = $derived(columns.some((c) => c.kind === 'description'));
   const wantsLatestComment = $derived(columns.some((c) => c.kind === 'latest_comment'));
 
@@ -116,6 +117,7 @@
         {@const colW = liveWidths?.[c.key]}
         <col style:width={colW !== undefined ? `${colW}px` : undefined} />
       {/each}
+      {#if hasCustomWidths}<col class="t-fill-col" />{/if}
     </colgroup>
     <thead>
       <tr>
@@ -136,6 +138,7 @@
             col="title"
             label="Name"
             widths={config.column_widths}
+            freezeSiblings
             oncommit={commitColumnWidths}
           />
         </th>
@@ -147,7 +150,7 @@
             class:col-dragging={colCtrl.draggingKey === c.key}
             class:col-drop-before={colCtrl.dropTarget?.key === c.key && colCtrl.dropTarget.position === 'before'}
             class:col-drop-after={colCtrl.dropTarget?.key === c.key && colCtrl.dropTarget.position === 'after'}
-            class:col-last={colIndex === columns.length - 1}
+            class:col-last={colIndex === columns.length - 1 && !hasCustomWidths}
             data-col={c.key}
             data-col-head={c.key}
             style:--col-w={colW !== undefined ? `${colW}px` : undefined}
@@ -170,10 +173,12 @@
               col={c}
               label={c.label}
               widths={config.column_widths}
+              freezeSiblings
               oncommit={commitColumnWidths}
             />
           </th>
         {/each}
+        {#if hasCustomWidths}<th class="t-fill" aria-hidden="true"></th>{/if}
       </tr>
       <tr class="t-size" aria-hidden="true">
         <td
@@ -203,6 +208,7 @@
             {/if}
           </td>
         {/each}
+        {#if hasCustomWidths}<td class="t-fill"></td>{/if}
       </tr>
     </thead>
     {#each groups as g, index (g.key)}
@@ -212,7 +218,7 @@
         {#if config.group_by !== 'none' || g.key === 'later'}
           {@const folded = groupRows.isFolded(g.key)}
           <tr class="t-group">
-            <th colspan={columns.length + 1}>
+            <th colspan={colSpan}>
               <button
                 class="group-head"
                 class:over={dragOver === g.key}
@@ -238,7 +244,7 @@
         {/if}
         {#if !groupRows.isFolded(g.key)}
           {#each g.items.slice(0, count) as item (item.id)}
-            <TableRow {item} {columns} columnWidths={liveWidths} />
+            <TableRow {item} {columns} columnWidths={liveWidths} hasFiller={hasCustomWidths} />
           {/each}
           {#if count < limit}
             <tr
@@ -249,7 +255,7 @@
             ></tr>
           {:else if g.items.length > limit}
             <tr>
-              <td colspan={columns.length + 1}>
+              <td colspan={colSpan}>
                 <button class="link small more" onclick={() => groupRows.more(g.key)}
                   >Show {Math.min(MORE, g.items.length - limit)} more{g.pending ? '' : ` of ${g.items.length - limit}`}</button
                 >
@@ -258,13 +264,13 @@
           {/if}
           {#if g.items.length && !g.pending}
             <tr class="t-total">
-              <td class="muted small" colspan={columns.length + 1}>{g.items.length} item{g.items.length === 1 ? '' : 's'}</td>
+              <td class="muted small" colspan={colSpan}>{g.items.length} item{g.items.length === 1 ? '' : 's'}</td>
             </tr>
           {/if}
         {/if}
       </tbody>
     {:else}
-      {#if !board.partial}<tbody><tr><td class="muted pad" colspan={columns.length + 1}>Nothing matches this view.</td></tr></tbody>{/if}
+      {#if !board.partial}<tbody><tr><td class="muted pad" colspan={colSpan}>Nothing matches this view.</td></tr></tbody>{/if}
     {/each}
   </table>
 </div>

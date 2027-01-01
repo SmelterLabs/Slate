@@ -1411,7 +1411,8 @@ a.nav-heading.active {
   .row .c-list,
   .row .c-status,
   .row .c-tags,
-  .row .c-prio {
+  .row .c-prio,
+  .row.head .col-resize-handle {
     display: none;
   }
 }
@@ -1874,6 +1875,24 @@ a.nav-heading.active {
   gap: 6px;
   align-items: center;
 }
+.datepick-pop.floating {
+  position: fixed;
+  margin-top: 0;
+  z-index: var(--z-pop);
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  background: var(--surface-float);
+  -webkit-backdrop-filter: var(--surface-float-blur);
+  backdrop-filter: var(--surface-float-blur);
+  box-shadow: var(--shadow-pop);
+}
+.suggest.floating {
+  position: fixed;
+  z-index: var(--z-pop);
+  margin: 0;
+  max-width: calc(100vw - 16px);
+  box-shadow: var(--shadow-pop);
+}
 .autocomplete {
   position: relative;
 }
@@ -2197,6 +2216,16 @@ a.nav-heading.active {
 }
 .grid-table.has-col-widths {
   width: max-content;
+  min-width: 100%;
+}
+.grid-table .t-fill-col {
+  width: 100%;
+}
+.grid-table th.t-fill,
+.grid-table td.t-fill {
+  width: 100%;
+  padding: 0;
+  border-left: none;
 }
 .grid-table .t-cell-in {
   display: contents;
@@ -2402,10 +2431,28 @@ a.nav-heading.active {
 .grid-table td.col-resized > .t-cell-in .t-desc-edit,
 .grid-table td.col-resized > .t-cell-in .t-cf-input,
 .grid-table td.col-resized > .t-cell-in select,
+.grid-table td.col-resized > .t-cell-in .datepick,
 .grid-table td.col-resized > .t-cell-in .datepick-value,
 .grid-table td.col-resized > .t-cell-in .assignee-picker,
 .grid-table td.col-resized > .t-cell-in .tag-editor {
   min-width: 0;
+  max-width: 100%;
+}
+.grid-table td.col-resized > .t-cell-in .datepick-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.grid-table td.t-tags.col-resized:hover > .t-cell-in .tag-editor,
+.grid-table td.t-tags.col-resized:focus-within > .t-cell-in .tag-editor {
+  flex-wrap: wrap;
+}
+.grid-table td.t-tags.col-resized > .t-cell-in .tag-editor .autocomplete {
+  min-width: 0;
+  max-width: 100%;
+}
+.grid-table td.t-tags.col-resized > .t-cell-in .tag-editor input.tiny {
+  min-width: 44px;
   max-width: 100%;
 }
 .grid-table .t-title {
@@ -2894,7 +2941,8 @@ html {
   .menu .menu-pop,
   .menu-pop.floating,
   .assignee-picker .picker-pop,
-  .picker-pop.floating {
+  .picker-pop.floating,
+  .datepick-pop.floating {
     position: fixed;
     top: auto;
     left: max(8px, env(safe-area-inset-left));
@@ -2979,6 +3027,9 @@ html {
     max-width: 52vw;
     width: 52vw;
     box-shadow: 4px 0 8px -2px rgb(0 0 0 / 0.12);
+  }
+  .grid-table thead th.t-title .col-resize-handle {
+    display: none;
   }
   .grid-table .t-title-in,
   .grid-table .t-title.col-resized > .t-title-in {
@@ -3122,7 +3173,8 @@ html.touch-dragging .kanban {
   .menu .menu-pop,
   .menu-pop.floating,
   .assignee-picker .picker-pop,
-  .picker-pop.floating {
+  .picker-pop.floating,
+  .datepick-pop.floating {
     animation: none !important;
   }
 }

@@ -247,4 +247,53 @@ describe('ListLayout toggleable columns', () => {
       unmount(app);
     }
   });
+
+  it('does not shrink a flexible List Title wider than 800px when pressed or dragged right', () => {
+    const setConfigSpy = vi.spyOn(board, 'setConfig').mockImplementation(() => {});
+    const groups: Group[] = [{ key: 'all', title: 'All', items: [item({ id: 'I1', list_id: 'L1' })], drop: null }];
+    const config = {
+      ...defaultConfig({ kind: 'list', id: 'L1' }),
+      layout: 'list' as const,
+      group_by: 'none' as const,
+      columns: ['due'],
+    };
+
+    const app = mount(ListLayout, {
+      target,
+      props: { groups, config, wide: false, scope: { kind: 'list', id: 'L1' } },
+    });
+    try {
+      const table = target.querySelector<HTMLElement>('.table')!;
+      const titleHead = target.querySelector<HTMLElement>('.row.head [data-col-head="title"]')!;
+      const titleHandle = target.querySelector<HTMLElement>('[data-col-resize="title"]')!;
+      vi.spyOn(titleHead, 'getBoundingClientRect').mockReturnValue({
+        left: 0, right: 940, top: 0, bottom: 28, width: 940, height: 28, x: 0, y: 0, toJSON: () => ({}),
+      });
+
+      // Dragging right from 940px must not snap Title down to 800px or commit.
+      titleHandle.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 7, clientX: 940 }),
+      );
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 7, clientX: 1000 }));
+      flushSync();
+      expect(table.style.getPropertyValue('--list-cols')).toBe('minmax(220px, 3fr) 145px');
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 7, clientX: 1000 }));
+      flushSync();
+      expect(setConfigSpy).not.toHaveBeenCalled();
+
+      // Dragging left below 800px narrows Title cleanly.
+      titleHandle.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 8, clientX: 940 }),
+      );
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 8, clientX: 700 }));
+      flushSync();
+      expect(table.style.getPropertyValue('--list-cols')).toBe('700px 145px');
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 8, clientX: 700 }));
+      flushSync();
+      expect(setConfigSpy).toHaveBeenCalledTimes(1);
+      expect(setConfigSpy).toHaveBeenCalledWith({ column_widths: { title: 700 } });
+    } finally {
+      unmount(app);
+    }
+  });
 });

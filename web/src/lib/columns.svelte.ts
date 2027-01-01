@@ -3,6 +3,7 @@
 // collisions with task rows and lets sortable `<button>` column headers drag cleanly in every browser.
 
 import {
+  COLUMN_WIDTH_MAX,
   clampColumnWidth,
   reorderColumns,
   resolveColumnWidth,
@@ -18,6 +19,9 @@ export interface ColumnDropTarget {
 export interface ColumnResizeState {
   key: string;
   width: number;
+  /** Transient measured widths for sibling headers during a Table resize drag so unresized
+   *  columns do not collapse and shift the dragged edge away from the pointer. */
+  frozen?: Record<string, number>;
 }
 
 const DRAG_THRESHOLD_PX = 5;
@@ -39,10 +43,14 @@ export class ColumnController {
     return Date.now() < this.#suppressClickUntil;
   }
 
-  /** Saved/draft widths overlaid with any in-progress live drag width. */
+  /** Saved/draft widths overlaid with any in-progress live drag width (and frozen sibling widths). */
   effectiveWidths(saved: Record<string, number> | undefined): Record<string, number> | undefined {
     if (!this.resizing) return saved;
-    return { ...(saved ?? {}), [this.resizing.key]: this.resizing.width };
+    return {
+      ...(this.resizing.frozen ?? {}),
+      ...(saved ?? {}),
+      [this.resizing.key]: this.resizing.width,
+    };
   }
 
   /** Begin a pointer-based column reorder gesture on a field header (never Title/Name). */
@@ -181,12 +189,15 @@ export class ColumnController {
     };
   }
 
-  /** Begin pointer-captured column edge resize; updates `resizing` live and commits once on release. */
+  /** Begin pointer-captured column edge resize; updates `resizing` live only after the pointer
+   *  moves and commits once on release. Never shrinks a column wider than `COLUMN_WIDTH_MAX` on a
+   *  rightward drag. */
   startResize(
     e: PointerEvent,
     col: ViewColumn | 'title',
     savedWidths: Record<string, number> | undefined,
     onCommitWidths: (next: Record<string, number> | undefined) => void,
+    options?: { freezeSiblings?: boolean },
   ) {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -203,7 +214,17 @@ export class ColumnController {
     const pointerId = e.pointerId;
     let moved = false;
 
-    this.resizing = { key, width: clampColumnWidth(startWidth) };
+    let frozen: Record<string, number> | undefined;
+    if (options?.freezeSiblings && header?.parentElement) {
+      const snap: Record<string, number> = {};
+      for (const el of header.parentElement.querySelectorAll<HTMLElement>('[data-col-head]')) {
+        const k = el.getAttribute('data-col-head');
+        if (!k || k === key || (savedWidths && k in savedWidths)) continue;
+        const w = Math.round(el.getBoundingClientRect().width);
+        if (w > 0) snap[k] = w;
+      }
+      if (Object.keys(snap).length) frozen = snap;
+    }
 
     if (e.isTrusted && typeof handle.setPointerCapture === 'function') {
       handle.setPointerCapture(pointerId);
@@ -212,10 +233,17 @@ export class ColumnController {
     const onMove = (ev: PointerEvent) => {
       if (ev.pointerId !== pointerId) return;
       const dx = ev.clientX - startX;
-      if (!moved && Math.abs(dx) >= 2) moved = true;
+      if (!moved && Math.abs(dx) < 2) return;
       const nextWidth = clampColumnWidth(startWidth + dx);
+      // If the column already rendered wider than the max (e.g. a flexible List Title > 800px),
+      // dragging right to widen must never snap it narrower to 800px.
+      if (dx > 0 && startWidth > COLUMN_WIDTH_MAX && nextWidth <= startWidth) {
+        if (this.resizing) this.resizing = null;
+        return;
+      }
+      moved = true;
       if (this.resizing?.width !== nextWidth) {
-        this.resizing = { key, width: nextWidth };
+        this.resizing = { key, width: nextWidth, frozen };
       }
     };
 
@@ -223,7 +251,7 @@ export class ColumnController {
       const finalWidth = this.resizing?.width ?? null;
       this.#stopResize();
       this.resizing = null;
-      this.#suppressClickUntil = Date.now() + 250;
+      if (moved) this.#suppressClickUntil = Date.now() + 250;
       if (commit && moved && finalWidth !== null) {
         onCommitWidths(setColumnWidth(savedWidths, key, finalWidth));
       }

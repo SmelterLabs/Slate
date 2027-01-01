@@ -65,6 +65,7 @@ async function setupLab(tag: string): Promise<ColumnLab> {
     list_id: lst.id,
     title: 'Beta — Prepare quarterly budget summary',
     priority: 'urgent',
+    tags: ['planning'],
     custom_fields: {
       [clientField.id]: 'Harbor Labs',
       [budgetField.id]: 4200,
@@ -136,6 +137,7 @@ async function dragColumn(
 }
 
 async function resizeColumn(page: Page, handle: Locator, deltaX: number) {
+  await handle.scrollIntoViewIfNeeded();
   const box = (await handle.boundingBox())!;
   const startX = box.x + box.width / 2;
   const startY = box.y + box.height / 2;
@@ -298,6 +300,44 @@ test('Table view: drag-reorder, drag-resize, double-click reset, Customize order
   await expect
     .poll(async () => (await api<{ status: { name: string } }>('GET', `/items/${lab.alphaId}`)).status.name)
     .toBe('In progress');
+
+  // 5. In narrowed resized Table columns, TagEditor suggestions and DatePicker popovers remain
+  //    visible, unclipped, and clickable (portaled above the table).
+  const dueHead = page.locator('.grid-table thead th[data-col="due"]');
+  const tagsHead = page.locator('.grid-table thead th[data-col="tags"]');
+  await resizeColumn(page, page.locator('.grid-table [data-col-resize="due"]'), -60);
+  await resizeColumn(page, page.locator('.grid-table [data-col-resize="tags"]'), -100);
+  expect(await widthOf(dueHead)).toBeLessThanOrEqual(110);
+  expect(await widthOf(tagsHead)).toBeLessThanOrEqual(120);
+
+  const alphaRow = page.locator(`tr[data-item="${lab.alphaId}"]`);
+  await alphaRow.hover();
+
+  const tagInput = alphaRow.locator('td[data-col="tags"] input[aria-label="Add tag"]');
+  await tagInput.click();
+  const suggest = page.locator('ul.suggest.floating[role="listbox"]');
+  await expect(suggest).toBeVisible();
+  const suggestBox = (await suggest.boundingBox())!;
+  expect(suggestBox.width).toBeGreaterThanOrEqual(140);
+  expect(suggestBox.height).toBeGreaterThan(20);
+  await suggest.getByRole('button', { name: '#planning' }).click();
+  await expect
+    .poll(async () => (await api<{ tags: string[] }>('GET', `/items/${lab.alphaId}`)).tags)
+    .toContain('planning');
+
+  const dueTrigger = alphaRow.locator('td[data-col="due"] .datepick-value');
+  await dueTrigger.click();
+  const datePop = page.locator('.datepick-pop.floating');
+  await expect(datePop).toBeVisible();
+  const dateBox = (await datePop.boundingBox())!;
+  expect(dateBox.width).toBeGreaterThanOrEqual(220);
+  expect(dateBox.x + dateBox.width).toBeLessThanOrEqual(1600);
+  await expect(datePop.locator('input[type="date"]')).toBeVisible();
+  await expect(datePop.getByRole('button', { name: 'Done', exact: true })).toBeVisible();
+  await datePop.getByRole('button', { name: 'Tomorrow', exact: true }).click();
+  await expect
+    .poll(async () => (await api<{ due_at: string | null }>('GET', `/items/${lab.alphaId}`)).due_at)
+    .not.toBeNull();
 });
 
 test('List view: drag-reorder, drag-resize, double-click reset, Customize order, persistence, sort and row drag', async ({
@@ -427,4 +467,8 @@ test('List view: drag-reorder, drag-resize, double-click reset, Customize order,
   await expect
     .poll(async () => (await api<{ status: { name: string } }>('GET', `/items/${lab.alphaId}`)).status.name)
     .toBe('In progress');
+
+  // At 1024px and below, List switches to its compact grid so inactive resize handles are hidden.
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await expect(page.locator('.table .row.head [data-col-resize="title"]')).toBeHidden();
 });

@@ -29,7 +29,8 @@
     item,
     columns,
     columnWidths,
-  }: { item: Item; columns: Column[]; columnWidths?: Record<string, number> } = $props();
+    hasFiller = false,
+  }: { item: Item; columns: Column[]; columnWidths?: Record<string, number>; hasFiller?: boolean } = $props();
 
   const titleWidth = $derived(columnWidths?.title);
 
@@ -268,6 +269,7 @@
         {@const v = c.kind === 'due' ? item.due_at : item.start_at}
         {#if isArmed}
           <DatePicker
+            float
             label={c.kind === 'due' ? 'Due' : 'Start'}
             value={v}
             dateOnly={c.kind === 'due' ? item.due_date_only : undefined}
@@ -302,7 +304,7 @@
         {/if}
       {:else if c.kind === 'tags'}
         {#if isArmed}
-          <TagEditor tags={item.tags} onchange={(tags) => save({ tags })} />
+          <TagEditor float tags={item.tags} onchange={(tags) => save({ tags })} />
         {:else}
           {#each item.tags as t (t)}<TagPill name={t} />{/each}
         {/if}
@@ -475,4 +477,5 @@
       </div>
     </td>
   {/each}
+  {#if hasFiller}<td class="t-fill" aria-hidden="true"></td>{/if}
 </tr>
