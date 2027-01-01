@@ -22,6 +22,7 @@ from slate.models import (
     Account,
     AccountKind,
     Invitation,
+    List,
     Role,
     Section,
     Share,
@@ -124,6 +125,52 @@ def _partner_holds_section(session: Session, account_id: str, section_id: str) -
         )
 
 
+def _has_other_section_shares(session: Session, account_id: str, section_id: str) -> bool:
+    """Whether `account_id` holds any Share outside `section_id`."""
+    with access.unrestricted(session), session.no_autoflush:
+        other_sec = session.scalar(
+            select(Share.id)
+            .where(
+                Share.account_id == account_id,
+                Share.scope_kind == "section",
+                Share.scope_id != section_id,
+            )
+            .limit(1)
+        )
+        if other_sec is not None:
+            return True
+        other_list = session.scalar(
+            select(Share.id)
+            .join(List, List.id == Share.scope_id)
+            .where(
+                Share.account_id == account_id,
+                Share.scope_kind == "list",
+                List.section_id != section_id,
+            )
+            .limit(1)
+        )
+        return other_list is not None
+
+
+def _has_other_section_access(session: Session, account_id: str, section_id: str) -> bool:
+    """Whether `account_id` holds any Share or unrevoked Invitation for a section other than
+    `section_id`."""
+    if _has_other_section_shares(session, account_id, section_id):
+        return True
+    with access.unrestricted(session), session.no_autoflush:
+        other_inv = session.scalar(
+            select(Invitation.id)
+            .where(
+                Invitation.account_id == account_id,
+                Invitation.section_id.is_not(None),
+                Invitation.section_id != section_id,
+                Invitation.revoked_at.is_(None),
+            )
+            .limit(1)
+        )
+        return other_inv is not None
+
+
 def _require_manage_invitation(session: Session, by: accounts.Principal, row: Invitation) -> None:
     """Allow an owner/admin, or a project Partner managing a non-partner guest invitation in
     their own partner section."""
@@ -196,25 +243,43 @@ def issue(
         account = session.scalar(select(Account).where(Account.handle == handle))
     if account:
         if not by.is_admin:
+            sec_id = section.id if section else ""
             with access.unrestricted(session):
                 existing_share = session.scalar(
                     select(Share).where(
                         Share.account_id == account.id,
                         Share.scope_kind == "section",
-                        Share.scope_id == section.id if section else "",
+                        Share.scope_id == sec_id,
                     )
+                )
+                existing_inv = session.scalar(
+                    select(Invitation.id)
+                    .where(
+                        Invitation.account_id == account.id,
+                        Invitation.section_id == sec_id,
+                    )
+                    .limit(1)
                 )
             if (
                 account.kind != AccountKind.person
                 or account.disabled_at
                 or account.role != Role.guest
-                or existing_share is None
+                or (existing_share is None and existing_inv is None)
             ):
                 # Same generic conflict for members, agents, and guests of other projects so
                 # a partner cannot enumerate accounts outside their project.
                 raise Conflict("handle is already taken; choose another handle")
-            if existing_share.level == ShareLevel.partner or account.id == by.account.id:
+            if (
+                existing_share is not None and existing_share.level == ShareLevel.partner
+            ) or account.id == by.account.id:
                 raise Forbidden("partners can only invite guests")
+            if accounts.has_joined(session, account):
+                raise Forbidden(
+                    "only an owner or admin can issue another sign-in link for a guest "
+                    "who has already joined"
+                )
+            if section is not None and _has_other_section_access(session, account.id, section.id):
+                raise Forbidden("only an owner or admin can issue a sign-in link for this guest")
         else:
             if account.kind != AccountKind.person or account.disabled_at:
                 raise Invalid("invitations are only for active person accounts")
@@ -249,9 +314,6 @@ def issue(
                 kind="person",
                 role=invite_role.value,
             )
-        if email_norm and not account.email and not joined:
-            cx.set(account, "email", email_norm, "account.updated")
-            cx.set(account, "email_verified", True, "account.updated")
         ident = new_id()
         secret = f"invite_{ident}_{secrets.token_urlsafe(32)}"
         row = cx.create(
@@ -268,6 +330,9 @@ def issue(
             ),
             "invitation.created",
         )
+        if email_norm and not account.email and not joined:
+            cx.set(account, "email", email_norm, "account.updated")
+            cx.set(account, "email_verified", True, "account.updated")
     return row, secret
 
 
@@ -335,13 +400,16 @@ def _validate_invitation(
             raise Gone(_INVALID_INVITE) from None
     else:
         # A Partner may vouch only for a non-partner guest invitation in a private section
-        # where they still hold Partner access.
+        # where they still hold Partner access, and only while the guest has not joined and
+        # holds no access to any other section.
         if (
             not is_guest_invite
             or (row.level or ShareLevel.edit) == ShareLevel.partner
             or section is None
             or inviter.kind != AccountKind.person
             or not _partner_holds_section(session, inviter.id, section.id)
+            or accounts.has_joined(session, account)
+            or _has_other_section_access(session, account.id, section.id)
         ):
             raise Gone(_INVALID_INVITE)
     return row, account, section, inviter, None
@@ -449,7 +517,9 @@ def accept(
     # apply_change's process-wide writer lock spans validation, consumption, grant, and session.
     # Refresh under that lock: concurrent requests cannot both consume a cached pending row.
     with apply_change(session, Actor("pending", Source.ui)) as cx:
-        row, account, section, _, source_token = _validate_invitation(session, secret, fresh=True)
+        row, account, section, inviter, source_token = _validate_invitation(
+            session, secret, fresh=True
+        )
         is_self_device = row.created_by == row.account_id
         is_guest_invite = row.role == Role.guest
         cx.actor = Actor(account.id, Source.ui)
@@ -481,10 +551,17 @@ def accept(
                 if len(shared_sections) == 1:
                     landing_section = shared_sections[0]
         else:
+            if (
+                inviter is not None
+                and inviter.role not in (Role.owner, Role.admin)
+                and account.password_hash is not None
+            ):
+                raise Gone(_INVALID_INVITE)
             if pw_hash is not None:
                 cx.set(account, "password_hash", pw_hash, "account.password_changed")
             if is_guest_invite and section is not None:
                 invite_level = row.level or ShareLevel.edit
+                was_partner = access.has_partner_share(session, account.id)
                 grant = session.scalar(
                     select(Share).where(
                         Share.account_id == account.id,
@@ -506,6 +583,10 @@ def accept(
                 elif invite_level == ShareLevel.partner and grant.level != ShareLevel.partner:
                     cx.set(grant, "level", ShareLevel.partner, "share.changed")
                 # An existing share stays as set unless the owner explicitly invited as Partner.
+                if invite_level == ShareLevel.partner and not was_partner:
+                    permissions._sync_partner_sessions(
+                        cx, account, was_partner=False, now_partner=True, now=utcnow()
+                    )
             token, plaintext = accounts.create_browser_session(
                 session,
                 cx.actor,
@@ -618,6 +699,16 @@ def reissue(
             raise Forbidden("only the workspace owner can reissue admin invitations")
         if by.is_admin:
             _require_vouch(session, by.account, account)
+        else:
+            if accounts.has_joined(session, account):
+                raise Forbidden(
+                    "only an owner or admin can issue another sign-in link for a guest "
+                    "who has already joined"
+                )
+            if old.section_id and _has_other_section_access(session, account.id, old.section_id):
+                raise Forbidden(
+                    "only an owner or admin can issue another sign-in link for this guest"
+                )
         ident = new_id()
         secret = f"invite_{ident}_{secrets.token_urlsafe(32)}"
         new_level = ShareLevel.edit if (not by.is_admin and old.role == Role.guest) else old.level
@@ -649,7 +740,10 @@ def revoke(session: Session, actor: Actor, *, by: accounts.Principal, invitation
         if row.token_id:
             if by.is_admin:
                 accounts.revoke_token(session, actor, token_id=row.token_id, by=by)
-            else:
+            elif not (
+                row.section_id
+                and _has_other_section_shares(session, row.account_id, row.section_id)
+            ):
                 tok = session.get(Token, row.token_id, populate_existing=True)
                 if tok is not None and tok.revoked_at is None:
                     cx.set(tok, "revoked_at", now, "token.revoked")

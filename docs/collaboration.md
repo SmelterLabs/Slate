@@ -37,8 +37,9 @@ sidebar footer shows "Access ends <date>" to non-partner guests. For an account 
 have no fixed end date: active use slides the 30-day inactivity deadline forward from
 `last_used_at` (`access.session_deadline`), `GET /me` and `GET /invitations` return
 `session_expires_at: null`, and `service/sessions.py:notify_expiring` skips them (promoting a
-guest refreshes active sessions; demoting back to guest restores a 30-day end date; removing the
-partner revokes all browser sessions across every device immediately). For expiring guests,
+guest refreshes active sessions and revokes any already-expired ones so they cannot revive;
+demoting back to guest restores a 30-day end date; removing the partner revokes all browser
+sessions across every device immediately). For expiring guests,
 `service/sessions.py:notify_expiring` (Health key `sessions`) records `session.expiring` three
 days before the end for the guest and for the inviter (falling back to the workspace owner if the
 inviter was a Partner who has since been removed), inbox reason `access`, pushed by default,
@@ -47,10 +48,13 @@ idempotent through `tokens.expiry_notified_at` and re-armed by an extension. Rou
 signed out, and an admin's or the owner's only by someone who outranks them; a session that only
 ran out is extended too, and a browser that still holds its cookie is back in) and
 `POST /invitations/{id}/reissue` (a fresh single-use secret for the same guest and section,
-`after.reissued_from`; the old link stays valid) are available to owners/admins and to project
-Partners for non-partner guests in their section, backing the **Extend 30 days** and **Copy a link
-for another device** buttons in `InvitationPanel.svelte`. Rows show the person's name, Partner
-badge when applicable, inviter attribution (`invited_by_name` for owners/admins), device or date,
+`after.reissued_from`; the old link stays valid) are available to owners/admins, and to project
+Partners for non-partner guests in their section (`reissue` only before the guest has joined and
+only when the guest has no access outside that section), backing the **Extend 30 days** and
+**Copy a link for another device** / **Copy a new link** buttons in `InvitationPanel.svelte`. Rows
+show the person's name, Partner badge when applicable, inviter attribution (`invited_by_name` for
+owners/admins, preserving the share's original creator or first accepted invitation so later
+reissues never re-attribute a guest), device or date,
 and session status (`Active · no end date` for live Partners; pending rows offer **Cancel
 invitation**; live sessions offer **Sign out this device**, while **Remove** in
 `ShareDialog.svelte` calls `DELETE /sections/{id}/access/{account_id}` to end the share, section

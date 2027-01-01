@@ -12,8 +12,10 @@ from freezegun import freeze_time
 from sqlalchemy import select
 
 from slate.app import create_app
-from slate.models import Event, utcnow
-from slate.service import access, sessions
+from slate.models import Account, Event, Invitation, Role, ShareLevel, Source, Token, utcnow
+from slate.service import access, permissions, sessions
+from slate.service.core import Actor, apply_change
+from slate.service.errors import Forbidden
 from test_mcp import call, http_mcp, ok
 
 API = "/api/v1"
@@ -378,10 +380,28 @@ def test_partner_invites_manages_and_removes_guests_in_project_only(client, alex
     assert preview["level"] == "edit"
     assert preview["renews"] is False
 
+    # Before Lee joins, Partner can reissue a pending link for that unjoined guest.
+    pending_spare = _ok(
+        sam_browser.post(f"{API}/invitations/{lee_inv['id']}/reissue", headers=BROWSER)
+    )
+    assert pending_spare["level"] == "edit"
+
     lee_browser, _ = _accept_browser(lee_inv["secret"], password="lee-password-1")
     lee_id = _ok(lee_browser.get(f"{API}/me"))["account"]["id"]
     assert lee_browser.get(f"{API}/items/{card['id']}").status_code == 200
     assert _ok(lee_browser.get(f"{API}/me"))["session_expires_at"] is not None
+
+    # Once Lee has joined, the unused partner-issued spare link is dead (cannot hijack Lee).
+    assert (
+        TestClient(create_app())
+        .post(
+            f"{API}/invitations/accept",
+            json={"secret": pending_spare["secret"]},
+            headers=BROWSER,
+        )
+        .status_code
+        == 410
+    )
 
     # Owner sees who invited Lee in both /sections/{id}/access and /invitations.
     owner_access = _ok(client.get(f"{API}/sections/{sec['id']}/access", headers=alex))
@@ -395,9 +415,10 @@ def test_partner_invites_manages_and_removes_guests_in_project_only(client, alex
 
     # Partner lists guest invitations in Studio (sees Lee, NOT Sam's own partner invite).
     partner_invites = _ok(sam_browser.get(f"{API}/invitations?section_id={sec['id']}"))
-    assert [r["id"] for r in partner_invites] == [lee_inv["id"]]
+    assert lee_inv["id"] in {r["id"] for r in partner_invites}
+    assert sam_inv["id"] not in {r["id"] for r in partner_invites}
 
-    # Partner adjusts Lee's level, extends Lee's session, reissues a link, and removes Lee.
+    # Partner adjusts Lee's level and extends Lee's session, but CANNOT reissue a link once joined.
     assert (
         sam_browser.put(
             f"{API}/shares",
@@ -415,8 +436,10 @@ def test_partner_invites_manages_and_removes_guests_in_project_only(client, alex
         sam_browser.post(f"{API}/invitations/{lee_inv['id']}/extend", headers=BROWSER).status_code
         == 200
     )
-    spare = _ok(sam_browser.post(f"{API}/invitations/{lee_inv['id']}/reissue", headers=BROWSER))
-    assert spare["level"] == "edit"
+    assert (
+        sam_browser.post(f"{API}/invitations/{lee_inv['id']}/reissue", headers=BROWSER).status_code
+        == 403
+    )
 
     removed = _ok(
         sam_browser.delete(f"{API}/sections/{sec['id']}/access/{lee_id}", headers=BROWSER)
@@ -424,13 +447,6 @@ def test_partner_invites_manages_and_removes_guests_in_project_only(client, alex
     assert removed["removed_shares"] == 1
     assert removed["revoked_sessions"] >= 1
     assert lee_browser.get(f"{API}/me").status_code == 401
-    # Spare link is dead too.
-    assert (
-        TestClient(create_app())
-        .post(f"{API}/invitations/accept", json={"secret": spare["secret"]}, headers=BROWSER)
-        .status_code
-        == 410
-    )
 
 
 def test_owner_removes_partner_keeps_or_removes_invited_guests(client, alex, db):
@@ -989,3 +1005,478 @@ async def test_partner_mcp_parity(client, alex):
             await call(mcp, "slate_share", "remove", section_id=sec["id"], account_id=lee["id"])
         )
         assert removed["removed_shares"] == 1
+
+
+def test_partner_cannot_take_over_joined_or_two_project_guest(client, alex):
+    """A partner on Project A cannot mint or accept a sign-in link for an existing joined guest
+    (or any guest with access to Project B), cannot reset their password, and removing them from
+    Project A leaves their Project B access and session intact."""
+    sec_a, _ = _private_section(client, alex, "Project A")
+    sec_b, lst_b = _private_section(client, alex, "Project B")
+    card_b = _ok(
+        client.post(
+            f"{API}/items", json={"list_id": lst_b["id"], "title": "Secret B"}, headers=alex
+        )
+    )
+
+    sam_inv = _ok(
+        client.post(
+            f"{API}/invitations",
+            json={
+                "section_id": sec_a["id"],
+                "handle": "sam",
+                "display_name": "Sam",
+                "role": "guest",
+                "level": "partner",
+            },
+            headers=alex,
+        )
+    )
+    sam_browser, _ = _accept_browser(sam_inv["secret"])
+
+    # Lee is a guest in Project A AND a Partner in Project B.
+    lee_inv_a = _ok(
+        client.post(
+            f"{API}/invitations",
+            json={
+                "section_id": sec_a["id"],
+                "handle": "lee",
+                "display_name": "Lee",
+                "role": "guest",
+                "level": "edit",
+            },
+            headers=alex,
+        )
+    )
+    lee_browser, _ = _accept_browser(lee_inv_a["secret"], password="lee-strong-password")
+    lee_id = _ok(lee_browser.get(f"{API}/me"))["account"]["id"]
+    _ok(
+        client.put(
+            f"{API}/shares",
+            json={
+                "account_id": lee_id,
+                "scope_kind": "section",
+                "scope_id": sec_b["id"],
+                "level": "partner",
+            },
+            headers=alex,
+        )
+    )
+    assert lee_browser.get(f"{API}/items/{card_b['id']}").status_code == 200
+
+    # Sam cannot mint a fresh link for Lee via POST /invitations or POST /invitations/{id}/reissue.
+    assert (
+        sam_browser.post(
+            f"{API}/invitations",
+            json={
+                "section_id": sec_a["id"],
+                "handle": "lee",
+                "display_name": "Lee",
+                "role": "guest",
+                "level": "edit",
+            },
+            headers=BROWSER,
+        ).status_code
+        == 403
+    )
+    assert (
+        sam_browser.post(
+            f"{API}/invitations/{lee_inv_a['id']}/reissue", headers=BROWSER
+        ).status_code
+        == 403
+    )
+
+    # Even if Sam mints two pending links for a brand-new guest Rio before Rio joins, once Rio
+    # accepts link 1 (with a password) and gets Project B access, link 2 is dead and cannot
+    # sign Sam in or overwrite Rio's password.
+    rio_inv_1 = _ok(
+        sam_browser.post(
+            f"{API}/invitations",
+            json={
+                "section_id": sec_a["id"],
+                "handle": "rio",
+                "display_name": "Rio",
+                "role": "guest",
+            },
+            headers=BROWSER,
+        )
+    )
+    rio_inv_2 = _ok(
+        sam_browser.post(f"{API}/invitations/{rio_inv_1['id']}/reissue", headers=BROWSER)
+    )
+    rio_browser, _ = _accept_browser(rio_inv_1["secret"], password="rio-original-password")
+    rio_id = _ok(rio_browser.get(f"{API}/me"))["account"]["id"]
+    _ok(
+        client.put(
+            f"{API}/shares",
+            json={
+                "account_id": rio_id,
+                "scope_kind": "section",
+                "scope_id": sec_b["id"],
+                "level": "edit",
+            },
+            headers=alex,
+        )
+    )
+
+    hijack = TestClient(create_app())
+    assert (
+        hijack.post(
+            f"{API}/invitations/accept",
+            json={"secret": rio_inv_2["secret"], "password": "attacker-password"},
+            headers=BROWSER,
+        ).status_code
+        == 410
+    )
+    assert (
+        hijack.post(
+            f"{API}/invitations/accept",
+            json={"secret": rio_inv_2["secret"]},
+            headers=BROWSER,
+        ).status_code
+        == 410
+    )
+    # Rio's existing session and original password still work, and Project B stays untouched.
+    assert rio_browser.get(f"{API}/items/{card_b['id']}").status_code == 200
+    login_check = TestClient(create_app())
+    assert (
+        login_check.post(
+            f"{API}/auth/login",
+            json={"identifier": "rio", "password": "rio-original-password"},
+            headers=BROWSER,
+        ).status_code
+        == 200
+    )
+
+    # Unjoined guest Kai invited to Project B cannot be hijacked by Sam on Project A either.
+    _ok(
+        client.post(
+            f"{API}/invitations",
+            json={
+                "section_id": sec_b["id"],
+                "handle": "kai",
+                "display_name": "Kai",
+                "role": "guest",
+            },
+            headers=alex,
+        )
+    )
+    assert (
+        sam_browser.post(
+            f"{API}/invitations",
+            json={
+                "section_id": sec_a["id"],
+                "handle": "kai",
+                "display_name": "Kai",
+                "role": "guest",
+            },
+            headers=BROWSER,
+        ).status_code
+        == 409
+    )
+
+    # Revoking Lee's Project A invitation or removing Lee from Project A leaves Lee's Project B
+    # browser session and Partner access intact.
+    assert (
+        sam_browser.delete(f"{API}/invitations/{lee_inv_a['id']}", headers=BROWSER).status_code
+        == 204
+    )
+    assert lee_browser.get(f"{API}/items/{card_b['id']}").status_code == 200
+
+    removed = _ok(
+        sam_browser.delete(f"{API}/sections/{sec_a['id']}/access/{lee_id}", headers=BROWSER)
+    )
+    assert removed["removed_shares"] == 1
+    assert removed["remaining_shares"] == 1
+    assert removed["revoked_sessions"] == 0
+    assert lee_browser.get(f"{API}/sections/{sec_a['id']}/project").status_code == 404
+    assert lee_browser.get(f"{API}/items/{card_b['id']}").status_code == 200
+    assert _ok(lee_browser.get(f"{API}/me"))["access"]["sections"] == {sec_b["id"]: "partner"}
+
+
+def test_partner_check_object_scopes_writes_to_partner_section(client, alex, db):
+    """The access layer itself (`check_object`) refuses a partner from touching sessions,
+    section-less invitations, or account emails of guests outside their partner section, or
+    creating an invitation for a guest who has already joined."""
+    sec_a, _ = _private_section(client, alex, "Project A")
+    sec_b, _ = _private_section(client, alex, "Project B")
+
+    sam_inv = _ok(
+        client.post(
+            f"{API}/invitations",
+            json={
+                "section_id": sec_a["id"],
+                "handle": "sam",
+                "display_name": "Sam",
+                "role": "guest",
+                "level": "partner",
+            },
+            headers=alex,
+        )
+    )
+    sam_browser, _ = _accept_browser(sam_inv["secret"])
+    sam_id = _ok(sam_browser.get(f"{API}/me"))["account"]["id"]
+
+    # Zoe is a guest ONLY in Project B (not in Sam's Project A).
+    zoe_inv = _ok(
+        client.post(
+            f"{API}/invitations",
+            json={
+                "section_id": sec_b["id"],
+                "handle": "zoe",
+                "display_name": "Zoe",
+                "role": "guest",
+            },
+            headers=alex,
+        )
+    )
+    zoe_browser, _ = _accept_browser(zoe_inv["secret"])
+    zoe_id = _ok(zoe_browser.get(f"{API}/me"))["account"]["id"]
+    zoe_dev = _ok(zoe_browser.post(f"{API}/me/device-link", headers=BROWSER))
+
+    # Lee is a joined guest in Project A.
+    lee_inv = _ok(
+        client.post(
+            f"{API}/invitations",
+            json={
+                "section_id": sec_a["id"],
+                "handle": "lee",
+                "display_name": "Lee",
+                "role": "guest",
+            },
+            headers=alex,
+        )
+    )
+    lee_browser, _ = _accept_browser(lee_inv["secret"])
+    lee_id = _ok(lee_browser.get(f"{API}/me"))["account"]["id"]
+
+    db.expire_all()
+    sam_acct = db.get(Account, sam_id)
+    sam_tok = db.scalar(select(Token).where(Token.account_id == sam_id, Token.browser_session))
+    zoe_acct = db.get(Account, zoe_id)
+    zoe_tok = db.scalar(select(Token).where(Token.account_id == zoe_id, Token.browser_session))
+    zoe_dev_row = db.get(Invitation, zoe_dev["id"])
+    assert sam_acct and sam_tok and zoe_acct and zoe_tok and zoe_dev_row
+
+    sam_access = access.compute(db, sam_acct, sam_tok)
+    sam_actor = Actor(sam_id, Source.ui)
+
+    with access.reading_as(db, sam_access):
+        with pytest.raises(Forbidden), apply_change(db, sam_actor) as cx:
+            cx.set(zoe_tok, "revoked_at", utcnow(), "token.revoked")
+        with pytest.raises(Forbidden), apply_change(db, sam_actor) as cx:
+            cx.set(zoe_tok, "expires_at", utcnow() + timedelta(days=30), "session.extended")
+        with pytest.raises(Forbidden), apply_change(db, sam_actor) as cx:
+            cx.set(zoe_dev_row, "revoked_at", utcnow(), "invitation.revoked")
+        with pytest.raises(Forbidden), apply_change(db, sam_actor) as cx:
+            cx.set(zoe_acct, "email", "spoof@example.com", "account.updated")
+        with pytest.raises(Forbidden), apply_change(db, sam_actor) as cx:
+            cx.set(zoe_acct, "email_verified", True, "account.updated")
+        with pytest.raises(Forbidden), apply_change(db, sam_actor) as cx:
+            cx.create(
+                Invitation(
+                    id="invtest12345",
+                    account_id=lee_id,
+                    section_id=sec_a["id"],
+                    secret_hash="x" * 64,
+                    created_by=sam_id,
+                    expires_at=utcnow() + timedelta(days=7),
+                    role=Role.guest,
+                    level=ShareLevel.edit,
+                ),
+                "invitation.created",
+            )
+
+
+def test_promoting_guest_to_partner_does_not_revive_expired_session(client, alex):
+    """If a guest's 30-day session expires and the owner later promotes them to Partner, the
+    already-expired session stays dead (never revived by `last_used_at + 30d`)."""
+    sec, _ = _private_section(client, alex, "Launch")
+    pat_browser = TestClient(create_app())
+    assert pat_browser.get("/healthz").status_code == 200
+    quinn_old = TestClient(create_app())
+    assert quinn_old.get("/healthz").status_code == 200
+    quinn_new = TestClient(create_app())
+    assert quinn_new.get("/healthz").status_code == 200
+
+    with freeze_time("2027-03-01T12:00:00Z") as frozen:
+        pat_inv = _ok(
+            client.post(
+                f"{API}/invitations",
+                json={
+                    "section_id": sec["id"],
+                    "handle": "pat",
+                    "display_name": "Pat",
+                    "role": "guest",
+                    "level": "edit",
+                },
+                headers=alex,
+            )
+        )
+        _ok(
+            pat_browser.post(
+                f"{API}/invitations/accept", json={"secret": pat_inv["secret"]}, headers=BROWSER
+            )
+        )
+        pat_id = _ok(pat_browser.get(f"{API}/me"))["account"]["id"]
+
+        quinn_inv = _ok(
+            client.post(
+                f"{API}/invitations",
+                json={
+                    "section_id": sec["id"],
+                    "handle": "quinn",
+                    "display_name": "Quinn",
+                    "role": "guest",
+                    "level": "edit",
+                },
+                headers=alex,
+            )
+        )
+        _ok(
+            quinn_old.post(
+                f"{API}/invitations/accept", json={"secret": quinn_inv["secret"]}, headers=BROWSER
+            )
+        )
+
+        # Day 25: both guests use Slate (`last_used_at = Day 25`).
+        frozen.move_to("2027-03-26T12:00:00Z")
+        assert pat_browser.get(f"{API}/me").status_code == 200
+        assert quinn_old.get(f"{API}/me").status_code == 200
+
+        # Day 32: both 30-day guest sessions have expired.
+        frozen.move_to("2027-04-02T12:00:00Z")
+        assert pat_browser.get(f"{API}/me").status_code == 401
+        assert quinn_old.get(f"{API}/me").status_code == 401
+
+        # Owner promotes Pat via PUT /shares -> Pat's expired session stays 401.
+        _ok(
+            client.put(
+                f"{API}/shares",
+                json={
+                    "account_id": pat_id,
+                    "scope_kind": "section",
+                    "scope_id": sec["id"],
+                    "level": "partner",
+                },
+                headers=alex,
+            )
+        )
+        assert pat_browser.get(f"{API}/me").status_code == 401
+
+        # Owner invites Quinn as Partner and Quinn accepts on a fresh browser -> new browser works,
+        # old expired browser session stays 401.
+        quinn_partner_inv = _ok(
+            client.post(
+                f"{API}/invitations",
+                json={
+                    "section_id": sec["id"],
+                    "handle": "quinn",
+                    "display_name": "Quinn",
+                    "role": "guest",
+                    "level": "partner",
+                },
+                headers=alex,
+            )
+        )
+        _ok(
+            quinn_new.post(
+                f"{API}/invitations/accept",
+                json={"secret": quinn_partner_inv["secret"]},
+                headers=BROWSER,
+            )
+        )
+        assert quinn_new.get(f"{API}/me").status_code == 200
+        assert quinn_old.get(f"{API}/me").status_code == 401
+
+
+def test_reissued_link_does_not_reattribute_owner_invited_guest(client, alex, db):
+    """A guest stays attributed to whoever originally granted/invited them, even after another
+    person reissues their link or an unaccepted/revoked invitation exists."""
+    sec, _ = _private_section(client, alex, "Roadmap")
+    alex_id = _ok(client.get(f"{API}/me", headers=alex))["account"]["id"]
+    co_admin, co_admin_h = _account(
+        client, alex, "co-admin", "Co Admin", role="admin", scopes=["read", "write", "admin"]
+    )
+
+    sam_inv = _ok(
+        client.post(
+            f"{API}/invitations",
+            json={
+                "section_id": sec["id"],
+                "handle": "sam",
+                "display_name": "Sam",
+                "role": "guest",
+                "level": "partner",
+            },
+            headers=alex,
+        )
+    )
+    sam_browser, _ = _accept_browser(sam_inv["secret"])
+    sam_id = _ok(sam_browser.get(f"{API}/me"))["account"]["id"]
+
+    # Owner invites Lee; Lee accepts.
+    lee_inv = _ok(
+        client.post(
+            f"{API}/invitations",
+            json={
+                "section_id": sec["id"],
+                "handle": "lee",
+                "display_name": "Lee",
+                "role": "guest",
+                "level": "edit",
+            },
+            headers=alex,
+        )
+    )
+    lee_browser, _ = _accept_browser(lee_inv["secret"])
+    lee_id = _ok(lee_browser.get(f"{API}/me"))["account"]["id"]
+
+    # Admin co-admin reissues Lee's link (accepted), issues an unaccepted one, and revokes one.
+    lee_reissue_1 = _ok(
+        client.post(f"{API}/invitations/{lee_inv['id']}/reissue", headers=co_admin_h)
+    )
+    _accept_browser(lee_reissue_1["secret"])
+    lee_reissue_2 = _ok(
+        client.post(f"{API}/invitations/{lee_inv['id']}/reissue", headers=co_admin_h)
+    )
+    _ok(client.delete(f"{API}/invitations/{lee_reissue_2['id']}", headers=co_admin_h), 204)
+    _ok(client.post(f"{API}/invitations/{lee_inv['id']}/reissue", headers=co_admin_h))
+
+    # Partner Sam invites Mia; Mia accepts.
+    mia_inv = _ok(
+        sam_browser.post(
+            f"{API}/invitations",
+            json={
+                "section_id": sec["id"],
+                "handle": "mia",
+                "display_name": "Mia",
+                "role": "guest",
+            },
+            headers=BROWSER,
+        )
+    )
+    mia_browser, _ = _accept_browser(mia_inv["secret"])
+    mia_id = _ok(mia_browser.get(f"{API}/me"))["account"]["id"]
+
+    # Lee is still attributed to Alex (owner), Mia to Sam (partner).
+    owner_access = _ok(client.get(f"{API}/sections/{sec['id']}/access", headers=alex))
+    by_acct = {r["account_id"]: r for r in owner_access}
+    assert by_acct[lee_id]["invited_by_id"] == alex_id
+    assert by_acct[mia_id]["invited_by_id"] == sam_id
+
+    # `_invited_by_map` prefers the original inviter over later reissues or revoked/unaccepted rows.
+    inv_map = permissions._invited_by_map(db, sec["id"])
+    assert inv_map[lee_id] == alex_id
+    assert inv_map[mia_id] == sam_id
+
+    # Removing Sam with remove_invited_guests=true removes Mia and keeps Alex-invited Lee.
+    removed = _ok(
+        client.delete(
+            f"{API}/sections/{sec['id']}/access/{sam_id}?remove_invited_guests=true",
+            headers=alex,
+        )
+    )
+    assert removed["removed_invited_guests"] == 1
+    assert mia_browser.get(f"{API}/me").status_code == 401
+    assert lee_browser.get(f"{API}/me").status_code == 200

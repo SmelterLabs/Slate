@@ -377,7 +377,7 @@ Disconnect one credential without claiming a remote process has stopped.
 
 Scope: `write`
 
-Invite a person (guest or partner on a private section, member, or admin); secret returned once. Owners and admins may invite any allowed role/level; project Partners may invite guests (`role='guest'`, `level='edit'`) to their private section only.
+Invite a person (guest or partner on a private section, member, or admin); secret returned once. Owners and admins may invite any allowed role/level; project Partners may invite new or not-yet-joined guests (`role='guest'`, `level='edit'`) to their private section only.
 
 - Body: `InviteIn`: `section_id`, `handle`\*, `display_name`\*, `role`, `level`, `email`, `send_email`
 - Returns: `201`
@@ -403,7 +403,7 @@ Push the accepted invitation's browser session out to thirty days from now (`ses
 
 Scope: `write`
 
-A fresh single-use link for the same person; optionally re-emails when SMTP is set. Allowed to owners/admins, and to project Partners for guests in their section.
+A fresh single-use link for the same person; optionally re-emails when SMTP is set. Allowed to owners/admins, and to project Partners for not-yet-joined guests in their section who have no access elsewhere.
 
 - Query: `send_email`
 - Returns: `201`

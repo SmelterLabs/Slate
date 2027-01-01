@@ -706,10 +706,13 @@ def create_browser_session(
 
 def has_joined(session: Session, account: Account) -> bool:
     """Whether the person has, or ever had, a way in of their own."""
-    return bool(
-        account.password_hash
-        or session.scalar(select(Token.id).where(Token.account_id == account.id).limit(1))
-    )
+    from slate.service import access
+
+    with access.unrestricted(session), session.no_autoflush:
+        return bool(
+            account.password_hash
+            or session.scalar(select(Token.id).where(Token.account_id == account.id).limit(1))
+        )
 
 
 def unrevoked_sessions(session: Session, account_id: str) -> list[Token]:

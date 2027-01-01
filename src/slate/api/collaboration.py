@@ -130,8 +130,8 @@ def set_session_cookie(
 @router.post("/invitations", status_code=201)
 def issue(body: InviteIn, auth: WriteAuth, session: DbSession, response: Response) -> dict:
     """Invite a person (guest or partner on a private section, member, or admin); secret returned
-    once. Owners and admins may invite any allowed role/level; project Partners may invite guests
-    (`role='guest'`, `level='edit'`) to their private section only."""
+    once. Owners and admins may invite any allowed role/level; project Partners may invite new
+    or not-yet-joined guests (`role='guest'`, `level='edit'`) to their private section only."""
     row, secret = collaboration.issue(
         session,
         auth.actor,
@@ -217,7 +217,8 @@ def reissue(
     send_email: bool = False,
 ) -> dict:
     """A fresh single-use link for the same person; optionally re-emails when SMTP is set.
-    Allowed to owners/admins, and to project Partners for guests in their section."""
+    Allowed to owners/admins, and to project Partners for not-yet-joined guests in their
+    section who have no access elsewhere."""
     row, secret = collaboration.reissue(
         session, auth.actor, by=auth.principal, invitation_id=invitation_id
     )

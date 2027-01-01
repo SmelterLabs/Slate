@@ -191,7 +191,18 @@ def _sync_partner_sessions(
         else:
             old_deadline = tok.expires_at
         if old_deadline <= now:
-            continue  # never revive an already-expired session
+            # Never revive an already-expired session (for example, a guest whose 30-day
+            # session ended before they were promoted to Partner): revoke it cleanly so
+            # sliding partner renewal cannot bring it back to life.
+            cx.derive(
+                tok,
+                "token.revoked",
+                field="revoked_at",
+                before=None,
+                after=now,
+                revoked_at=now,
+            )
+            continue
         if tok.expires_at < target_exp:
             old_exp = tok.expires_at
             cx.derive(
@@ -206,7 +217,10 @@ def _sync_partner_sessions(
 
 
 def _invited_by_map(session: Session, section_id: str) -> dict[str, str]:
-    """Map each account shared on `section_id` to the account id that invited or shared them."""
+    """Map each account shared on `section_id` to the account id that originally invited or
+    shared them (preferring the share's original `created_by`, falling back to the first
+    accepted, non-revoked invitation). Later reissues, revoked links, and unaccepted links
+    never overwrite attribution."""
     out: dict[str, str] = {}
     with access.unrestricted(session):
         for acct_id, created_by in session.execute(
@@ -216,18 +230,21 @@ def _invited_by_map(session: Session, section_id: str) -> dict[str, str]:
         ):
             if created_by and created_by != acct_id:
                 out[acct_id] = created_by
-        # Prefer the latest non-self invitation for this section when one exists.
         inv_rows = session.execute(
             select(Invitation.account_id, Invitation.created_by)
             .where(
                 Invitation.section_id == section_id,
                 Invitation.created_by != Invitation.account_id,
+                Invitation.accepted_at.is_not(None),
+                Invitation.revoked_at.is_(None),
             )
-            .order_by(Invitation.accepted_at.asc(), Invitation.created_at.asc())
+            .order_by(
+                Invitation.accepted_at.asc(), Invitation.created_at.asc(), Invitation.id.asc()
+            )
         ).all()
         for acct_id, created_by in inv_rows:
             if created_by:
-                out[acct_id] = created_by
+                out.setdefault(acct_id, created_by)
     return out
 
 

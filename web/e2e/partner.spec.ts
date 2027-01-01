@@ -156,6 +156,10 @@ test('Partner lifecycle on laptop and phone: owner, partner, and guest views', a
     await expect(
       partnerDialog.locator(`[data-account="${leeHandle}"]`).getByRole('button', { name: /Remove/ }),
     ).toBeVisible();
+    // Once Lee has joined, Partner cannot reissue a sign-in link for Lee.
+    const leeInviteRow = partnerDialog.getByTestId('invite-row').filter({ hasText: 'Lee Guest' });
+    await expect(leeInviteRow).toBeVisible();
+    await expect(leeInviteRow.getByRole('button', { name: /Copy a (new )?link/ })).toHaveCount(0);
     // Screenshot 2: Partner view of Share dialog (laptop).
     const pDir = proofDir();
     if (pDir) {

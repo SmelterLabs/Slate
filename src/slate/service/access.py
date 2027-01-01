@@ -2082,33 +2082,30 @@ def check_object(
     if isinstance(obj, Token):
         if obj.account_id == access.account_id:
             return  # revoking your own token is always allowed, even with a read token
+        if access.is_admin:
+            return
+        if access.cap < _need(obj):
+            raise Forbidden(f"this token can only {LEVEL_NAME[access.cap]}")
+        with session.no_autoflush, unrestricted(session):
+            target = session.get(Account, obj.account_id)
+        if (
+            target is not None
+            and target.kind == AccountKind.agent
+            and target.owner_account_id == access.account_id
+        ):
+            return
         if (
             field_name in ("revoked_at", "expires_at")
             and obj.browser_session
-            and access.partner_sections()
+            and _partner_guest_in_scope(
+                session,
+                access,
+                obj.account_id,
+                require_no_other_shares=(field_name == "revoked_at"),
+            )
         ):
-            with session.no_autoflush, unrestricted(session):
-                target = session.get(Account, obj.account_id)
-                is_other_partner = (
-                    session.scalar(
-                        select(Share.id)
-                        .where(
-                            Share.account_id == obj.account_id,
-                            Share.scope_kind == "section",
-                            Share.scope_id.in_(list(access.partner_sections())),
-                            Share.level == ShareLevel.partner,
-                        )
-                        .limit(1)
-                    )
-                    is not None
-                )
-            if (
-                target is not None
-                and target.kind == AccountKind.person
-                and target.role == Role.guest
-                and not is_other_partner
-            ):
-                return
+            return
+        raise Forbidden("only an owner, admin, or the account itself can change tokens")
     need = _need(obj)
     if access.cap < need:
         raise Forbidden(f"this token can only {LEVEL_NAME[access.cap]}")
@@ -2254,13 +2251,16 @@ def check_object(
             and obj.role == Role.guest
             and obj.level != ShareLevel.partner
             and obj.account_id != access.account_id
+            and _partner_may_write_invitation(session, obj, field_name=field_name)
         ):
             return
         if (
             obj.section_id is None
             and obj.role == Role.guest
             and field_name == "revoked_at"
-            and access.partner_sections()
+            and _partner_guest_in_scope(
+                session, access, obj.account_id, require_no_other_shares=True
+            )
         ):
             return
         raise Forbidden("only an owner or admin can manage invitations")
@@ -2277,13 +2277,206 @@ def check_object(
             and obj.role == Role.guest
             and (
                 (field_name is None and (sa_inspect(obj).transient or obj in session.new))
-                or field_name in ("email", "email_verified")
+                or (
+                    field_name in ("email", "email_verified")
+                    and _partner_guest_in_scope(session, access, obj.id, require_unjoined=True)
+                )
             )
         ):
             return
         raise Forbidden("only an owner or admin can change other accounts")
     if access.role == Role.guest and type(obj).__name__ not in _GUEST_GLOBAL:
         raise Forbidden("guests can only work inside the lists shared with them")
+
+
+def _partner_has_other_section_shares(
+    session: Session, account_id: str, allowed_sections: frozenset[str]
+) -> bool:
+    """Whether `account_id` holds any Share outside `allowed_sections`."""
+    sec_list = list(allowed_sections)
+    if (
+        session.scalar(
+            select(Share.id)
+            .where(
+                Share.account_id == account_id,
+                Share.scope_kind == "section",
+                Share.scope_id.notin_(sec_list),
+            )
+            .limit(1)
+        )
+        is not None
+    ):
+        return True
+    return (
+        session.scalar(
+            select(Share.id)
+            .join(List, List.id == Share.scope_id)
+            .where(
+                Share.account_id == account_id,
+                Share.scope_kind == "list",
+                List.section_id.notin_(sec_list),
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def _partner_guest_in_scope(
+    session: Session,
+    access: Access,
+    account_id: str,
+    *,
+    require_no_other_shares: bool = False,
+    require_unjoined: bool = False,
+) -> bool:
+    """Whether `account_id` is a non-partner guest person belonging to at least one of the
+    caller's partner sections (via a Share or non-partner guest Invitation there)."""
+    partner_secs = access.partner_sections()
+    if not partner_secs or account_id == access.account_id:
+        return False
+    sec_list = list(partner_secs)
+    with session.no_autoflush, unrestricted(session):
+        target = session.get(Account, account_id)
+        if target is None or target.kind != AccountKind.person or target.role != Role.guest:
+            return False
+        is_partner_here = (
+            session.scalar(
+                select(Share.id)
+                .where(
+                    Share.account_id == account_id,
+                    Share.scope_kind == "section",
+                    Share.scope_id.in_(sec_list),
+                    Share.level == ShareLevel.partner,
+                )
+                .limit(1)
+            )
+            is not None
+        )
+        if is_partner_here:
+            return False
+        in_section = (
+            session.scalar(
+                select(Share.id)
+                .where(
+                    Share.account_id == account_id,
+                    Share.scope_kind == "section",
+                    Share.scope_id.in_(sec_list),
+                )
+                .limit(1)
+            )
+            is not None
+            or session.scalar(
+                select(Share.id)
+                .join(List, List.id == Share.scope_id)
+                .where(
+                    Share.account_id == account_id,
+                    Share.scope_kind == "list",
+                    List.section_id.in_(sec_list),
+                )
+                .limit(1)
+            )
+            is not None
+            or session.scalar(
+                select(Invitation.id)
+                .where(
+                    Invitation.account_id == account_id,
+                    Invitation.section_id.in_(sec_list),
+                    Invitation.role == Role.guest,
+                    or_(Invitation.level.is_(None), Invitation.level != ShareLevel.partner),
+                )
+                .limit(1)
+            )
+            is not None
+        )
+        if not in_section:
+            return False
+        if require_no_other_shares and _partner_has_other_section_shares(
+            session, account_id, partner_secs
+        ):
+            return False
+        if require_unjoined:
+            if target.password_hash is not None:
+                return False
+            if (
+                session.scalar(select(Token.id).where(Token.account_id == account_id).limit(1))
+                is not None
+            ):
+                return False
+            if _partner_has_other_section_shares(session, account_id, partner_secs):
+                return False
+            if (
+                session.scalar(
+                    select(Invitation.id)
+                    .where(
+                        Invitation.account_id == account_id,
+                        Invitation.section_id.is_not(None),
+                        Invitation.section_id.notin_(sec_list),
+                        Invitation.revoked_at.is_(None),
+                    )
+                    .limit(1)
+                )
+                is not None
+            ):
+                return False
+    return True
+
+
+def _partner_may_write_invitation(
+    session: Session, obj: Invitation, *, field_name: str | None = None
+) -> bool:
+    """For a section-scoped non-partner guest invitation in a partner section: allow revoking an
+    existing guest's invitation, and allow creating a new invitation only for an unjoined guest
+    with no access outside this section."""
+    if obj.section_id is None:
+        return False
+    with session.no_autoflush, unrestricted(session):
+        target = session.get(Account, obj.account_id)
+        if target is None or target.kind != AccountKind.person or target.role != Role.guest:
+            return False
+        if (
+            session.scalar(
+                select(Share.id)
+                .where(
+                    Share.account_id == obj.account_id,
+                    Share.scope_kind == "section",
+                    Share.scope_id == obj.section_id,
+                    Share.level == ShareLevel.partner,
+                )
+                .limit(1)
+            )
+            is not None
+        ):
+            return False
+        if field_name == "revoked_at":
+            return True
+        if field_name is not None:
+            return False
+        if target.password_hash is not None:
+            return False
+        if (
+            session.scalar(select(Token.id).where(Token.account_id == obj.account_id).limit(1))
+            is not None
+        ):
+            return False
+        allowed = frozenset({obj.section_id})
+        if _partner_has_other_section_shares(session, obj.account_id, allowed):
+            return False
+        if (
+            session.scalar(
+                select(Invitation.id)
+                .where(
+                    Invitation.account_id == obj.account_id,
+                    Invitation.section_id.is_not(None),
+                    Invitation.section_id != obj.section_id,
+                    Invitation.revoked_at.is_(None),
+                )
+                .limit(1)
+            )
+            is not None
+        ):
+            return False
+    return True
 
 
 def _partner_may_write_share(
@@ -2307,7 +2500,12 @@ def _partner_may_write_share(
             return False
         if obj.scope_kind == "section":
             return access.is_partner(obj.scope_id)
-        if obj.scope_kind == "list" and field_name is None and obj in session.deleted:
+        if (
+            obj.scope_kind == "list"
+            and field_name is None
+            and not sa_inspect(obj).transient
+            and obj not in session.new
+        ):
             lst = session.get(List, obj.scope_id)
             return lst is not None and access.is_partner(lst.section_id)
     return False

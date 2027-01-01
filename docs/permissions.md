@@ -24,10 +24,12 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   member-owned personal agents never inherit `partner` authority. On their partner section, a
   partner can edit everything in the project, see who has access (`GET /sections/{id}/access`,
   omitting workspace agents), view and manage non-partner guest invitations for that section
-  (`GET`/`POST /invitations`, `/extend`, `/reissue`, `DELETE`), adjust existing non-partner
-  guests' section share levels (`view|comment|edit`), and remove non-partner guests from that
-  section (`DELETE /sections/{id}/access/{account_id}`). A partner cannot remove or change the
-  owner, an admin, a workspace member, a project agent, themselves or another partner; grant
+  (`GET`/`POST /invitations`, `/extend`, `/reissue` before the guest joins, `DELETE`), adjust
+  existing non-partner guests' section share levels (`view|comment|edit`), and remove non-partner
+  guests from that section (`DELETE /sections/{id}/access/{account_id}`). Once a guest has joined
+  (or holds access to another section), a partner cannot mint or reissue a sign-in link for them,
+  and any unused partner-issued link for that guest stops working (`410`). A partner cannot remove
+  or change the owner, an admin, a workspace member, a project agent, themselves or another partner; grant
   `partner`; invite workspace members/admins or enumerate accounts outside their section; toggle
   `private`; manage list-level shares; share any agent elsewhere; or reach any workspace setting,
   other section or workspace agent. Product rule 12 holds identically for partners: workspace
