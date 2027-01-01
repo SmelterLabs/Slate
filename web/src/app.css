@@ -2222,6 +2222,11 @@ a.nav-heading.active {
   width: max-content;
   min-width: 100%;
 }
+/* As tall as the whole table, so the browser would take it for its scroll anchor: it never moves when
+   rows are built above, and what is being read would jump instead. */
+.grid-table colgroup {
+  overflow-anchor: none;
+}
 .grid-table .t-fill-col {
   width: 100%;
 }
