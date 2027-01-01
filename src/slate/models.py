@@ -644,6 +644,10 @@ class Comment(Base):
     # The questions an agent asks a person (`{"questions": [{"question": str, "options": [str]}]}`).
     # Answer with one typed reply, or an option when there is one question. service/reports.py.
     ask_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    # When a workspace-agent answer is shared with a project's guests (service/comments.py):
+    # who shared it and when. Scrubbed for guests so it appears under the sharer's name.
+    shared_by_id: Mapped[str | None] = mapped_column(ForeignKey("accounts.id"), nullable=True)
+    shared_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
 
 class BodyVersion(Base):
@@ -810,6 +814,9 @@ class Attachment(Base):
     content_type: Mapped[str] = mapped_column(String(127))
     size: Mapped[int] = mapped_column(Integer)
     uploaded_by: Mapped[str] = mapped_column(ForeignKey("accounts.id"))
+    comment_id: Mapped[str | None] = mapped_column(
+        ForeignKey("comments.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     created_at: Mapped[datetime] = _created()
 
 

@@ -14,7 +14,7 @@
   import { isSendKey, MentionPicker } from '../../lib/mentions.svelte';
   import { board } from '../../lib/store.svelte';
   import { task } from '../../lib/task.svelte';
-  import type { Account, Attachment } from '../../lib/types';
+  import type { Account, Attachment, Comment } from '../../lib/types';
   import Avatars from '../Avatars.svelte';
   import Icon from '../Icon.svelte';
 
@@ -22,7 +22,21 @@
     itemId,
     onattach,
     askDefault = '',
-  }: { itemId: string; onattach: () => void; askDefault?: string } = $props();
+    projectGuests = [],
+    hiddenLatest = null,
+    canShareHidden = false,
+    sharingHidden = false,
+    onShareHidden,
+  }: {
+    itemId: string;
+    onattach: () => void;
+    askDefault?: string;
+    projectGuests?: Account[];
+    hiddenLatest?: Comment | null;
+    canShareHidden?: boolean;
+    sharingHidden?: boolean;
+    onShareHidden?: () => void;
+  } = $props();
 
   const draft = persisted(() => draftKey.comment(itemId));
   let area = $state<HTMLTextAreaElement>();
@@ -46,6 +60,28 @@
   // Asking yourself is never what you mean: the picker lists everyone else.
   const askable = $derived(board.pickable.filter((a) => a.id !== board.me?.account.id));
   const askName = $derived(board.pickable.find((a) => a.handle === ask)?.display_name ?? ask);
+
+  // Warn before sending when writing to or asking a guest while the latest workspace-agent
+  // answer above is still hidden from them, with the same one-click Share action.
+  const addressedGuest = $derived.by((): Account | null => {
+    if (!hiddenLatest || !projectGuests.length) return null;
+    if (ask) {
+      const hit = projectGuests.find((g) => g.handle === ask);
+      if (hit) return hit;
+    }
+    const handles = new Set<string>();
+    for (const m of draft.value.matchAll(/(^|[^\w@])@([a-z][a-z0-9_-]{1,31})/gi)) {
+      handles.add(m[2].toLowerCase());
+    }
+    if (handles.size) {
+      const hit = projectGuests.find((g) => handles.has(g.handle.toLowerCase()));
+      if (hit) return hit;
+    }
+    return null;
+  });
+  const shareTargetLabel = $derived(
+    projectGuests.length === 1 ? projectGuests[0].display_name : 'guests',
+  );
 
   /** Put "@handle " in the box (Reply on a comment uses this). */
   export function mentionPerson(handle: string) {
@@ -216,6 +252,20 @@
       {#if attaching}<li class="chat-attach-busy muted small" role="status">Uploading…</li>{/if}
     </ul>
   {/if}
+  {#if addressedGuest && hiddenLatest}
+    <div class="composer-guest-warn" role="status" data-composer-hidden-warn>
+      <span>{addressedGuest.display_name} can't see the latest answer above.</span>
+      {#if canShareHidden && onShareHidden}
+        <button
+          type="button"
+          class="composer-share-btn"
+          data-composer-share
+          disabled={sharingHidden}
+          onclick={() => onShareHidden()}>Share with {shareTargetLabel}</button
+        >
+      {/if}
+    </div>
+  {/if}
   <textarea
     bind:this={area}
     bind:value={draft.value}
@@ -268,6 +318,35 @@
     border-radius: 10px;
     background: var(--panel);
     padding: 6px;
+  }
+  .composer-guest-warn {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    margin-bottom: 4px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--prio-high) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--prio-high) 35%, transparent);
+    font-size: 12px;
+    color: var(--text);
+  }
+  .composer-share-btn {
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 2px 8px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .composer-share-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent-ink);
   }
   .composer:focus-within {
     border-color: var(--accent);

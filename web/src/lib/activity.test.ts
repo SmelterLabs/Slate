@@ -166,6 +166,12 @@ describe('commentFiles', () => {
     const again = { id: 'A3', filename: shot.filename };
     expect(commentFiles(fileLine(shot.filename), [shot, again]).files).toEqual([again]);
   });
+  it('recognises server-pasted attachment lines with the (attached) suffix', () => {
+    expect(commentFiles(`Draft ready\n${fileLine(shot.filename)} (attached)`, [shot])).toEqual({
+      text: 'Draft ready',
+      files: [shot],
+    });
+  });
 });
 
 describe('deleting a comment', () => {

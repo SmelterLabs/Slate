@@ -405,6 +405,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 [Collaboration](docs/collaboration.md)
 
 - Keep workspace agent identities and their activity out of guest responses; cards assigned to a hidden workspace agent show "With the team" (`assigned_hidden: true`) with no name, kind, count or activity.
+- On cards in projects with guests, show the team "Guests can't see this" on workspace-agent answers (and warn in the composer before writing to or asking a guest when the newest answer is hidden), with one-click **Share** / **Undo** (`POST`/`DELETE /comments/{id}/share`) that reveals only that answer's text and files under the sharer's name with no agent or hidden-state trace to guests.
 - Members-only chat marked "hidden from guests".
 - A guest cannot ask, assign, run, wake or steer a workspace agent's card.
 - Error messages and event replay name no hidden account.

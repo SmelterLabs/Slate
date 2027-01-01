@@ -2,7 +2,7 @@
 
 # REST reference
 
-310 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+312 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
@@ -15,7 +15,7 @@
 - [sections](#sections) (4)
 - [lists](#lists) (10)
 - [items](#items) (26)
-- [comments](#comments) (11)
+- [comments](#comments) (13)
 - [checklists](#checklists) (7)
 - [attachments](#attachments) (5)
 - [tags](#tags) (5)
@@ -1021,6 +1021,22 @@ Add your emoji reaction (idempotent).
 Scope: `write` · MCP: `slate_comment unreact`
 
 Take back your emoji reaction (idempotent).
+
+- Returns: `200` [CommentOut](#commentout)
+
+### `POST /comments/{comment_id}/share`
+
+Scope: `admin`
+
+Share one workspace-agent answer with the project's guests under your name (text and pasted files only; never the agent's other answers, run log, status or questions). Requires section-sharing authority; agents are refused unless allowed in Agent rules.
+
+- Returns: `200` [CommentOut](#commentout)
+
+### `DELETE /comments/{comment_id}/share`
+
+Scope: `admin`
+
+Undo sharing a workspace-agent answer with the project's guests.
 
 - Returns: `200` [CommentOut](#commentout)
 
@@ -2924,7 +2940,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### CommentOut
 
-`id`: string, `item_id`: string, `author_id`: string, `body_md`: string, `created_at`: date-time, `edited_at`: date-time?, `reactions`: [ReactionOut], `mentions`: [string], `assignee_id`: string?, `resolved_at`: date-time?, `resolved_by_id`: string?, `seen_at`: date-time?, `seen_by_id`: string?, `run_steps`: integer?, `ask`: AskOut?, `author_handle`: string?, `author_kind`: `person` \| `agent` \| `guest`?, `authorizes`: boolean
+`id`: string, `item_id`: string, `author_id`: string?, `body_md`: string, `created_at`: date-time, `edited_at`: date-time?, `reactions`: [ReactionOut], `mentions`: [string], `assignee_id`: string?, `resolved_at`: date-time?, `resolved_by_id`: string?, `seen_at`: date-time?, `seen_by_id`: string?, `run_steps`: integer?, `ask`: AskOut?, `shared_by_id`: string?, `shared_at`: date-time?, `author_handle`: string?, `author_kind`: `person` \| `agent` \| `guest`?, `authorizes`: boolean
 
 ### RunLogOut
 
@@ -2940,7 +2956,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### AttachmentOut
 
-`id`: string, `item_id`: string, `filename`: string, `content_type`: string, `size`: integer, `uploaded_by`: string?, `created_at`: date-time
+`id`: string, `item_id`: string, `filename`: string, `content_type`: string, `size`: integer, `uploaded_by`: string?, `comment_id`: string?, `created_at`: date-time
 
 ### TagOut
 

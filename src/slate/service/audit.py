@@ -135,6 +135,8 @@ VERBS = {
     "comment.answered": "answered a question on",
     "comment.edited": "edited a comment on",
     "comment.deleted": "deleted a comment on",
+    "comment.shared": "shared an answer with guests on",
+    "comment.unshared": "hid a shared answer from guests on",
     "share.granted": "shared {scope} with {who}",
     "share.changed": "changed {who}'s access to {scope}",
     "share.revoked": "stopped sharing {scope} with {who}",

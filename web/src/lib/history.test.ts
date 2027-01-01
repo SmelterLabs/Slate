@@ -83,4 +83,9 @@ describe('verb', () => {
     });
     expect(describeEvent(e, unnamed)).toMatch(/^Slate reminded Alex: Check proof/);
   });
+
+  it('describes sharing and unsharing an answer in plain words', () => {
+    expect(verb(ev({ type: 'comment.shared' }), ctx)).toBe('shared an answer with guests');
+    expect(verb(ev({ type: 'comment.unshared' }), ctx)).toBe('hid a shared answer from guests');
+  });
 });

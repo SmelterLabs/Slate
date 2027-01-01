@@ -783,7 +783,10 @@ class ReactionOut(BaseModel):
 class CommentOut(_Out):
     id: str
     item_id: str
-    author_id: str
+    author_id: str | None = Field(
+        description="Account id of the author (or sharer, for a workspace-agent answer shared "
+        "with guests; null if shared by an allowed workspace agent)"
+    )
     body_md: str
     created_at: datetime
     edited_at: datetime | None
@@ -811,6 +814,15 @@ class CommentOut(_Out):
         default=None,
         description="An agent's question to the person the comment is addressed to "
         "(POST /comments/{id}/answer picks an option); null for any other comment",
+    )
+    shared_by_id: str | None = Field(
+        default=None,
+        description="Account id of the person who shared this workspace-agent answer with the "
+        "project's guests (always null for guests)",
+    )
+    shared_at: datetime | None = Field(
+        default=None,
+        description="When this workspace-agent answer was shared with guests (null for guests)",
     )
     author_handle: str | None = Field(default=None, description="The author's handle")
     author_kind: Literal["person", "agent", "guest"] | None = Field(
@@ -892,6 +904,10 @@ class AttachmentOut(_Out):
     size: int
     uploaded_by: str | None = Field(
         description="Null to a project's guest when a workspace agent did it"
+    )
+    comment_id: str | None = Field(
+        default=None,
+        description="Comment id when pasted into a comment; null for direct task attachments",
     )
     created_at: datetime
 

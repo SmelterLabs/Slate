@@ -8,7 +8,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 
-from slate.api.auth import DbSession, ReadAuth, WriteAuth
+from slate.api.auth import AdminAuth, DbSession, ReadAuth, WriteAuth
 from slate.api.schemas import CommentIn, CommentOut, CommentPatch, ReactionIn
 from slate.service import comments, item_reads, work
 from slate.service.items import comments_of, get_item
@@ -163,6 +163,22 @@ def react(comment_id: str, body: ReactionIn, auth: WriteAuth, session: DbSession
 def unreact(comment_id: str, emoji: str, auth: WriteAuth, session: DbSession) -> dict:
     """Take back your emoji reaction (idempotent)."""
     return _out(session, comments.unreact(session, auth.actor, comment_id, emoji=emoji))
+
+
+@router.post("/comments/{comment_id}/share", response_model=CommentOut)
+def share_comment(comment_id: str, auth: AdminAuth, session: DbSession) -> dict:
+    """Share one workspace-agent answer with the project's guests under your name (text and
+    pasted files only; never the agent's other answers, run log, status or questions). Requires
+    section-sharing authority; agents are refused unless allowed in Agent rules."""
+    return _out(session, comments.share_comment(session, auth.actor, comment_id, by=auth.principal))
+
+
+@router.delete("/comments/{comment_id}/share", response_model=CommentOut)
+def unshare_comment(comment_id: str, auth: AdminAuth, session: DbSession) -> dict:
+    """Undo sharing a workspace-agent answer with the project's guests."""
+    return _out(
+        session, comments.unshare_comment(session, auth.actor, comment_id, by=auth.principal)
+    )
 
 
 class ItemReadOut(BaseModel):

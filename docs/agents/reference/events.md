@@ -88,7 +88,9 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 | `comment.reacted` | An emoji reaction was added to a comment. |
 | `comment.resolved` | An Ask was closed (`after.comment_id`, `by`, `ask` true when it was an agent's question to a person, `reason`: `resolved`, or `answered` when the person answered all of an agent's questions or an agent's `answered` finish settled it). Any unanswered structured questions are marked `skipped` on close. |
 | `comment.seen` | An Ask sent while its agent was already working on the card was handed to the running agent (`after.comment_id`, `by`; recorded by the run's heartbeat with `seen`). The comment carries `seen_at`; that run's finish settles it. |
+| `comment.shared` | A workspace-agent answer on a card was shared with the project's guests under the sharer's name (`subject_id` = comment id, `after` = `{comment_id, shared_by_id, shared_at}`). Never shown in guest history. |
 | `comment.unreacted` | An emoji reaction was removed. |
+| `comment.unshared` | A shared workspace-agent answer was hidden from the project's guests again (`subject_id` = comment id). Never shown in guest history. |
 
 ## doc
 

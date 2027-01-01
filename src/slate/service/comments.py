@@ -131,11 +131,16 @@ def latest_comments_of(
             "author_id": c.author_id,
             "author_handle": handle,
             "author_kind": kind,
+            "shared_by_id": c.shared_by_id,
             "snippet": comment_snippet(c.body_md),
             "created_at": c.created_at,
             "edited_at": c.edited_at,
         }
-    return access.scrub(session, out)
+    scrubbed = access.scrub(session, out)
+    for entry in scrubbed.values():
+        if isinstance(entry, dict):
+            entry.pop("shared_by_id", None)
+    return scrubbed
 
 
 def _body(value: str) -> str:
@@ -637,7 +642,7 @@ def add_comment(
         from slate.service.watchers import auto_watch  # watchers imports items, like us
 
         auto_watch(cx, item.id, [actor.account_id], "commented")
-        attach_pasted(cx, item, pasted)
+        attach_pasted(cx, item, pasted, comment_id=comment.id)
         if replying is not None:
             _assign(cx, comment, replying, reply=True)
             _answered(
@@ -975,7 +980,7 @@ def edit_comment(session: Session, actor: Actor, comment_id: str, *, body_md: st
     old = set(mentions_in(session, before))
     added = [h for h in mentions_in(session, body) if h not in old]
     with apply_change(session, actor) as cx:
-        attach_pasted(cx, get_item(session, comment.item_id), pasted)
+        attach_pasted(cx, get_item(session, comment.item_id), pasted, comment_id=comment.id)
         comment.body_md = body
         comment.edited_at = utcnow()
         cx.record(
@@ -1081,4 +1086,73 @@ def unreact(session: Session, actor: Actor, comment_id: str, *, emoji: str) -> C
             covers=[reaction],
         )
         cx.session.delete(reaction)
+    return comment
+
+
+@one_change
+def share_comment(session: Session, actor: Actor, comment_id: str, *, by: Any) -> Comment:
+    """Share one workspace-agent answer with the project's guests under the sharer's name.
+
+    Only accounts allowed to share sections (owners/admins with an unlimited admin token) may
+    do this; workspace `agent_rules` denies `"share"` to agents unless a person allowed it.
+    Never shares questions, comments addressed to workspace agents, run logs, or card status.
+    """
+    from slate.service import permissions
+
+    permissions._require_manager(by)
+    comment = get_comment(session, comment_id)
+    author = session.get(Account, comment.author_id)
+    if not guests.workspace_agent(author):
+        raise Invalid("only a workspace agent's answer needs to be shared with guests")
+    if comment.ask_json is not None:
+        raise Invalid("an agent's question cannot be shared with guests")
+    if comment.assignee_id is not None and guests.workspace_agent(
+        session.get(Account, comment.assignee_id)
+    ):
+        raise Invalid("a comment addressed to a workspace agent cannot be shared with guests")
+    if comment.shared_by_id is not None:
+        return comment
+    with apply_change(session, actor) as cx:
+        now = utcnow()
+        comment.shared_by_id = actor.account_id
+        comment.shared_at = now
+        cx.record(
+            "comment.shared",
+            item_id=comment.item_id,
+            subject_id=comment.id,
+            after={
+                "comment_id": comment.id,
+                "shared_by_id": actor.account_id,
+                "shared_at": now,
+            },
+            covers=[comment],
+        )
+    return comment
+
+
+@one_change
+def unshare_comment(session: Session, actor: Actor, comment_id: str, *, by: Any) -> Comment:
+    """Undo sharing a workspace-agent answer with the project's guests."""
+    from slate.service import permissions
+
+    permissions._require_manager(by)
+    comment = get_comment(session, comment_id)
+    if comment.shared_by_id is None:
+        return comment
+    prev_by, prev_at = comment.shared_by_id, comment.shared_at
+    with apply_change(session, actor) as cx:
+        comment.shared_by_id = None
+        comment.shared_at = None
+        cx.record(
+            "comment.unshared",
+            item_id=comment.item_id,
+            subject_id=comment.id,
+            before={
+                "comment_id": comment.id,
+                "shared_by_id": prev_by,
+                "shared_at": prev_at,
+            },
+            after={"comment_id": comment.id, "shared_by_id": None, "shared_at": None},
+            covers=[comment],
+        )
     return comment

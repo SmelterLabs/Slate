@@ -11,7 +11,7 @@ import { PICKUP_WAIT_MS } from './pickup';
 
 /** Is this comment part of a conversation with an agent? */
 export function isChat(c: Comment, isAgent: (id: string) => boolean): boolean {
-  return isAgent(c.author_id) || (!!c.assignee_id && isAgent(c.assignee_id));
+  return (!!c.author_id && isAgent(c.author_id)) || (!!c.assignee_id && isAgent(c.assignee_id));
 }
 
 /** The ids of chat comments to show collapsed: every exchange but the newest. An exchange is a
@@ -23,7 +23,7 @@ export function collapsedChat(rows: Row[], isAgent: (id: string) => boolean): Se
   let current: Comment[] = [];
   for (const c of chat) {
     current.push(c);
-    if (isAgent(c.author_id)) {
+    if (c.author_id && isAgent(c.author_id)) {
       exchanges.push(current);
       current = [];
     }

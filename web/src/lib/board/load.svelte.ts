@@ -400,6 +400,9 @@ export class BoardLoad extends BoardViews {
     for (const id of Object.keys(this.sectionAgents)) {
       if (!activeIds.has(id)) delete this.sectionAgents[id];
     }
+    for (const id of Object.keys(this.sectionGuests)) {
+      if (!activeIds.has(id)) delete this.sectionGuests[id];
+    }
     if (!activePrivate.length) return;
     let next = 0;
     const worker = async () => {
@@ -416,12 +419,14 @@ export class BoardLoad extends BoardViews {
               : { ...a };
           }
           this.sectionAgents[s.id] = p.participants.filter((a) => a.kind === 'agent');
+          this.sectionGuests[s.id] = p.participants.filter((a) => a.kind === 'person' && a.role === 'guest');
         } catch (e) {
           if (gen !== this.#accountsGen) return;
           // Access can change between loading the sections and loading a project: a project
           // gone or no longer shared names no one.
           if (e instanceof ApiError && [403, 404].includes(e.status)) {
             delete this.sectionAgents[s.id];
+            delete this.sectionGuests[s.id];
             continue;
           }
           const previous = this.sectionAgents[s.id] ?? [];

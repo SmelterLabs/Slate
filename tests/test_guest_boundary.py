@@ -1905,3 +1905,59 @@ def test_custom_fields_respect_guest_boundary_and_scrub(client, db, world, who):
     scrubbed_item = _ok(client.get(f"{API}/items/{card_id}", headers=headers))
     assert scrubbed_item["custom_fields"][shared_field.id] is None
     assert _leaks(str(scrubbed_item), world["agent"]) == []
+
+
+def test_shared_agent_answer_stays_within_guest_boundary_before_after_and_undone(
+    client, alex, world
+):
+    card_id = world["ids"]["item_id"][0]
+    ah = world["agent_headers"]
+    phrase = "shared-quote-body-7102"
+    answer = _ok(
+        client.post(
+            f"{API}/items/{card_id}/comments",
+            json={"body_md": f"Team summary: {phrase}"},
+            headers=ah,
+        )
+    )
+    ids_with_answer = {
+        **world["ids"],
+        "comment_id": [*world["ids"]["comment_id"], answer["id"]],
+    }
+    calls = [
+        *_calls(client, ids_with_answer),
+        *EXTRA,
+        f"/api/v1/search?q={phrase}",
+    ]
+
+    def _walk(expect_phrase: bool):
+        leaked = []
+        for who, headers in world["guests"].items():
+            saw_phrase = False
+            for path in calls:
+                r = client.get(path, headers=headers)
+                assert r.status_code < 500, (who, path, r.text)
+                found = _leaks(r.text, world["agent"])
+                if found:
+                    leaked.append((who, path, found))
+                assert "comment.shared" not in r.text, (who, path)
+                assert "comment.unshared" not in r.text, (who, path)
+                if path.startswith("/api/v1/search?"):
+                    hits_text = str(r.json().get("hits", []))
+                    if phrase in hits_text:
+                        saw_phrase = True
+                elif phrase in r.text:
+                    saw_phrase = True
+            assert saw_phrase is expect_phrase, (who, expect_phrase)
+        assert leaked == [], "\n".join(map(str, leaked))
+
+    # Before sharing: phrase is invisible everywhere, zero leaks.
+    _walk(expect_phrase=False)
+
+    # Share the one answer: visible to guests under Alex's name, still zero agent/share-event leaks.
+    _ok(client.post(f"{API}/comments/{answer['id']}/share", headers=alex))
+    _walk(expect_phrase=True)
+
+    # Undo: hidden everywhere again, still zero leaks.
+    _ok(client.delete(f"{API}/comments/{answer['id']}/share", headers=alex))
+    _walk(expect_phrase=False)

@@ -208,6 +208,11 @@ EVENT_DOCS: dict[str, str] = {
     "item.read": "An account opened an item; its comments so far are no longer new to it (the "
     "card's comment dot). `subject_id` is the account, `after.item_id` the item.",
     "item.unwatched": "Someone stopped watching an item.",
+    "comment.shared": "A workspace-agent answer on a card was shared with the project's guests "
+    "under the sharer's name (`subject_id` = comment id, `after` = `{comment_id, shared_by_id, "
+    "shared_at}`). Never shown in guest history.",
+    "comment.unshared": "A shared workspace-agent answer was hidden from the project's guests "
+    "again (`subject_id` = comment id). Never shown in guest history.",
     "item.linked": "Two items were linked (blocks, waits on, relates to, duplicate of).",
     "item.unlinked": "A link between two items was removed.",
     "item.blocked": "An item now waits on an open item (a dependency was added, or a task it "

@@ -477,7 +477,7 @@ export interface AgentEntry {
 export interface Comment {
   id: string;
   item_id: string;
-  author_id: string;
+  author_id: string | null;
   body_md: string;
   created_at: string;
   edited_at: string | null;
@@ -498,6 +498,9 @@ export interface Comment {
   /** person, agent or guest: who wrote it (the server's view, for agents' adapters). */
   author_handle?: string | null;
   author_kind?: 'person' | 'agent' | 'guest' | null;
+  /** Who shared this workspace-agent answer with the project's guests (always null for guests). */
+  shared_by_id?: string | null;
+  shared_at?: string | null;
 }
 
 export interface Reaction {
@@ -532,6 +535,7 @@ export interface Attachment {
   size: number;
   /** Null to a guest when a workspace agent uploaded it. */
   uploaded_by: string | null;
+  comment_id?: string | null;
   created_at: string;
 }
 

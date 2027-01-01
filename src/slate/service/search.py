@@ -129,12 +129,7 @@ def _visible_comment_matches(session: Session, q: str, *, use_fts: bool = True) 
         # reads their comments instead of every comment's text.
         stmt = stmt.where(Comment.item_id.in_(select(Item.id)))
     if guests.viewer_is_guest(session):
-        ws = guests.workspace_agent_ids(session)
-        if ws:
-            stmt = stmt.where(
-                Comment.author_id.not_in(ws),
-                or_(Comment.assignee_id.is_(None), Comment.assignee_id.not_in(ws)),
-            )
+        stmt = stmt.where(access.guest_visible_comment(Comment))
     return stmt
 
 
@@ -277,12 +272,7 @@ def _tasks(
             .order_by(Comment.created_at.desc(), Comment.id.desc())
         )
         if guests.viewer_is_guest(session):
-            ws = guests.workspace_agent_ids(session)
-            if ws:
-                c_stmt = c_stmt.where(
-                    Comment.author_id.not_in(ws),
-                    or_(Comment.assignee_id.is_(None), Comment.assignee_id.not_in(ws)),
-                )
+            c_stmt = c_stmt.where(access.guest_visible_comment(Comment))
         for iid, body in session.execute(c_stmt):
             if iid not in comment_snippets:
                 comment_snippets[iid] = doc_pages.snippet(body, q) or ""

@@ -165,6 +165,16 @@ class TaskWindow {
     return (await this.#write(() => patch<Comment>(`/comments/${id}`, { body_md: body }))) !== null;
   }
 
+  /** Share one workspace-agent answer with the project's guests under your name. */
+  async shareComment(id: string): Promise<boolean> {
+    return (await this.#write(() => post<Comment>(`/comments/${id}/share`))) !== null;
+  }
+
+  /** Undo sharing a workspace-agent answer with the project's guests. */
+  async unshareComment(id: string): Promise<boolean> {
+    return (await this.#write(() => api<Comment>('DELETE', `/comments/${id}/share`))) !== null;
+  }
+
   /** Optimistic: the chip changes at once; the server's answer replaces it. */
   async react(c: Comment, emoji: string) {
     const prev = c.reactions;
