@@ -618,6 +618,15 @@ describe('grouping', () => {
     expect(titles(runView(more, EVERYTHING, cfg({ group_by: 'none', show_subtasks: true }), ctx())).all).toHaveLength(4);
     expect(titles(runView(more, EVERYTHING, cfg({ group_by: 'none' }), ctx(FRI, { q: 'URGENT' }))).all).toEqual(['home urgent']);
   });
+
+  it('a subtask that needs the viewer shows where subtasks are hidden; the filter still applies', () => {
+    const more = [...items, item({ id: 's', title: 'asks me', parent_id: 'a' }), item({ id: 't', title: 'quiet', parent_id: 'a' })];
+    const needs = ctx(FRI, { needsMe: new Set(['s']) });
+    const shown = titles(runView(more, EVERYTHING, cfg({ group_by: 'none' }), needs)).all;
+    expect(shown).toContain('asks me');
+    expect(shown).not.toContain('quiet');
+    expect(titles(runView(more, EVERYTHING, cfg({ group_by: 'none' }), { ...needs, q: 'urgent' })).all).toEqual(['home urgent']);
+  });
 });
 
 describe('configs and statuses', () => {

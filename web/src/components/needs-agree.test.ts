@@ -7,7 +7,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { NEEDS, type Need } from '../lib/attention';
 import { LIST, item } from '../lib/fixtures';
 import type { Item, ItemStanding } from '../lib/types';
-import { defaultConfig } from '../lib/views';
+import { defaultConfig, runView } from '../lib/views';
 
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
@@ -84,6 +84,28 @@ it.each(NEEDS.map((n) => n.key))('%s: the counts, the pill, the ring, the label 
   await surfaces(quiet, (el) => {
     expect(el.querySelector('.needs-me, [data-needs-you], [data-standing-move]')).toBeNull();
   });
+});
+
+it('a subtask that needs the viewer is a card of its own on its list, and counted as one', () => {
+  board.selection = { kind: 'list', id: 'L1' };
+  board.sections = [{ id: 'S1', name: 'Personal', slug: 'p', position: 0, audience: 'personal', created_at: '', archived_at: null }];
+  const parent = item({ id: 'parent', status: LIST.statuses[2], completed_at: '2026-10-27T12:00:00Z' });
+  const held = item({ id: 'held', parent_id: 'parent', ...CASES.finished.card });
+  const quiet = item({ id: 'quiet', parent_id: 'parent' });
+  load([parent, held, quiet]);
+  const shown = () => runView(board.plainItems, board.selection, config, board.ctx).flatMap((g) => g.items.map((i) => i.id));
+
+  expect(board.needsIn('L1')?.n).toBe(1);
+  expect(shown()).toEqual(['held']);
+  expect(board.openCount('L1')).toBe(1);
+  expect(board.alsoShowOwn('L1')?.count).toBe(1);
+
+  // Dealt with: it is an ordinary subtask again.
+  load([parent, { ...held, agent: null }, quiet]);
+  expect(board.needsIn('L1')).toBeUndefined();
+  expect(shown()).toEqual([]);
+  expect(board.openCount('L1')).toBe(0);
+  expect(board.alsoShowOwn('L1')?.count).toBe(0);
 });
 
 it('a card on a reference list needs nobody on any surface', async () => {
