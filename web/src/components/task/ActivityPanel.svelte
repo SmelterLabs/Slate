@@ -18,6 +18,7 @@
     statusInk,
     timeline,
   } from '../../lib/activity';
+  import { agents } from '../../lib/agents.svelte';
   import { automationNames, automationOf } from '../../lib/automationref.svelte';
   import { agentAskStatus, collapsedChat, defaultAsk, isChat, pendingAgent, runNow, shortAge, shownProgress, unpickedAsk, unreadMidRun, updatedAgo } from '../../lib/conversation';
   import { draftKey, readDraft } from '../../lib/drafts';
@@ -29,6 +30,7 @@
   import { liveActivity, type LiveLine } from '../../lib/liveactivity.svelte';
   import { renderMarkdown } from '../../lib/markdown';
   import { canStopRun } from '../../lib/permissions';
+  import { fullText } from '../../lib/pickup';
   import { popover } from '../../lib/popover';
   import { liveRefs } from '../../lib/refs.svelte';
   import { ApiError, get } from '../../lib/api';
@@ -135,6 +137,7 @@
     return () => clearInterval(t);
   });
   const unpicked = $derived(unpickedAsk(pending, askClock));
+  const full = $derived(pending && !pending.picked ? fullText(agents.entry(pending.id)) : null);
   // What the working agent is doing now, in a box under the dots: the run's lines so far when
   // the task opens mid-run, then the stream's. A run that ended takes its lines with it.
   const workingBy = $derived(pending?.picked ? pending.id : null);
@@ -724,6 +727,14 @@
             </button>
           {/if}
         </div>
+      </div>
+    {:else if pending && full && task.filter !== 'events'}
+      <div class="typing" role="status" aria-live="polite" data-agent-pending="full"
+        title="It starts when one of the tasks the agent is on now ends. Open Agents to see them.">
+        <span>
+          <strong>{board.accountName(pending.id) ?? 'The agent'}</strong>
+          {full}{pending.since ? ` (asked ${shortAge(pending.since, askClock)} ago)` : ''}.
+        </span>
       </div>
     {:else if pending && unpicked && task.filter !== 'events'}
       <div class="typing unpicked" role="status" aria-live="polite" data-agent-pending="unpicked"

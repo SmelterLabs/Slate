@@ -4,6 +4,7 @@
 // readiness signal.
 
 import { isOnline } from './agents.svelte';
+import { fullText } from './pickup';
 import { turnLine, type AgentTurn, type TurnLine } from './chat';
 import type { ConnectionData } from './connection-data.svelte';
 import { connectionExpired, connectionStatus, type AgentConnection, type ConnectionSummary } from './connections';
@@ -28,7 +29,7 @@ export interface AgentReadiness {
   capabilities: CapabilityReadiness;
 }
 
-export type ChatTurnStatus = TurnLine | 'not-connected' | 'offline';
+export type ChatTurnStatus = TurnLine | 'not-connected' | 'offline' | 'full';
 
 const UNKNOWN_CAPS: CapabilityReadiness = { tasks: 'unknown', chat: 'unknown', docs: 'unknown' };
 
@@ -219,6 +220,7 @@ export function chatTurnReadiness(
   const base = turnLine(turn, now);
   if (turn.state !== 'waiting' || !entry) return base;
   if (entry.wake === 'manual') return 'unsupported';
+  if (fullText(entry)) return 'full';
 
   const connLoaded = !!data?.loaded && !data.error;
   const latest = connLoaded ? latestConnection(data.rows, now) : undefined;

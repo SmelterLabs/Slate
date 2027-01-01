@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { item } from './fixtures';
-import { WORK_FRESH_MS, isWorking, pickupSince, pickupStatus, workingItems } from './pickup';
+import { WORK_FRESH_MS, fullText, isWorking, pickupSince, pickupStatus, workingItems } from './pickup';
 import type { AgentEntry, AgentFlag } from './types';
 
 const now = new Date('2026-10-28T15:20:00Z');
@@ -31,6 +31,19 @@ describe('pickup evidence', () => {
       expect(result).toMatchObject({ state: 'unclaimed', warning: true });
       expect(result.text).not.toMatch(/another card|queued|after|next|slot/i);
     }
+  });
+
+  it('an agent whose runner is full is waiting its turn, not missing', () => {
+    const full = { ...roster[0], slots: 4, running: 4 };
+    expect(status([], [full])).toMatchObject({
+      state: 'full', warning: false, text: 'Agent 2 is at its limit of 4 tasks at once. This is waiting its turn.',
+    });
+    for (const entry of [
+      { ...full, running: 3 }, // room left: something else is wrong
+      { ...full, live_streams: 0 }, // full when it was last heard, and gone since
+      { ...full, slots: null, running: null }, // a runner that never said
+    ]) expect(fullText(entry)).toBeNull();
+    expect(pickupStatus(waiting, since, ['P', 'missing'], {}, [full], now.getTime(), now).state).toBe('unclaimed');
   });
 
   it('warns on an unexplained wait even with a connected agent', () => {

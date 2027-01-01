@@ -33,7 +33,7 @@ export class BoardRun extends BoardItems {
     return mode === 'nudge' ? 'Nudge' : mode === 'brief' ? 'Copy brief' : 'Run now';
   }
 
-  /** Shared by the card and task window; derives from live board reports, not runner capacity. */
+  /** Shared by the card and task window; derives from live board reports and the roster. */
   pickup(item: Item) {
     if (this.runMode(item) !== 'run') return null;
     // Nobody can say yet whether a runner is connected, unless the wait is one this page saw begin.

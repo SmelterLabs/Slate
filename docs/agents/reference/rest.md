@@ -1615,7 +1615,7 @@ Scope: `read`
 
 Your check-in, pushed live: react instead of polling. Four SSE event names, all with `id` = the event id (your resume cursor; EventSource resends it as `Last-Event-ID`): `news` = an event that concerns you (the `/checkin` news shape, with `why`); `work` = a task you could take with `POST /work/next` just became free (`{id, item_id, type}`: it was assigned to you, unblocked, released...), or a chat mention to answer (`{id, type: message.mentioned_agent, channel, thread_id, message_id, queued}`: take it with `POST /work/next {channel, thread_id}`; `queued` means your open turn there takes it, no new run), or a doc mention (`{id, type: doc.mentioned_agent, doc_id, thread_id, comment_id, queued}`: take it with `POST /work/next {doc_id, thread_id}`); `control` = something for a task you are working on now (`{id, item_id, type}`: `comment.assigned` is a new message for the run, `item.stop_requested` is Stop): heartbeat that task now and read `messages` and `stop` from the answer; `closed` = a task that carries a saved `thread` for you just moved to a closed status, was archived, or was trashed (`{id, item_id, type, thread}`), whether you or someone else closed it. With `since` or `Last-Event-ID` it first replays what you missed; with `controls=true` (or `generation`, or from `slate-runner`), client-visible `ready` and periodic `heartbeat` events mark live delivery and liveness (older clients receive `: ready` and `: heartbeat` SSE comments). Token in the `Authorization` header (or `?token=`); you only hear about lists you can see.
 
-- Query: `since`, `generation`, `controls`, `pool`, `token`
+- Query: `since`, `generation`, `controls`, `pool`, `slots`, `token`
 - Returns: `200`
 
 ## work
@@ -3045,7 +3045,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### AgentOut
 
-`account`: RosterAccountOut, `last_seen_at`: date-time?, `last_seen_via`: string?, `online`: boolean, `live_streams`: integer, `working`: [WorkOut], `open_assigned`: integer, `events_24h`: integer, `last_event_at`: date-time?, `throttled`: integer, `wake`: `push` \| `pull` \| `manual`
+`account`: RosterAccountOut, `last_seen_at`: date-time?, `last_seen_via`: string?, `online`: boolean, `live_streams`: integer, `slots`: integer?, `running`: integer?, `working`: [WorkOut], `open_assigned`: integer, `events_24h`: integer, `last_event_at`: date-time?, `throttled`: integer, `wake`: `push` \| `pull` \| `manual`
 
 ### CheckinOut
 

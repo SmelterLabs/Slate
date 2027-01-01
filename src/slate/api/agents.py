@@ -42,6 +42,12 @@ class AgentOut(BaseModel):
     last_seen_via: str | None
     online: bool
     live_streams: int
+    slots: int | None = Field(
+        description="How many tasks its connected runner runs at once; null when no runner said"
+    )
+    running: int | None = Field(
+        description="Task, chat and doc runs it holds now; null when `slots` is"
+    )
     working: list[WorkOut]
     open_assigned: int
     events_24h: int

@@ -141,9 +141,9 @@ class Agents {
         this.feed = [ev, ...this.feed].slice(0, FEED_MAX);
       }
     }
-    // Reports move "working on"; new accounts join the roster. Before the first roster everyone
+    // Reports and chat or page turns move "working on" and how full an agent is; new accounts join the roster. Before the first roster everyone
     // is unknown, which says nothing.
-    if (changesWorkLists(ev) || ev.type === 'item.reported' || ev.type === 'item.run_requested' || ev.type.startsWith('account.') || (!who && !this.rosterPending)) {
+    if (changesWorkLists(ev) || ev.type === 'item.reported' || ev.type === 'item.run_requested' || ev.type.endsWith('.agent_turn') || ev.type.startsWith('account.') || (!who && !this.rosterPending)) {
       this.#report = report;
       this.#rereads.ask();
     }

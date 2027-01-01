@@ -363,12 +363,13 @@ async def _agent_stream(
     *,
     generation: str | None = None,
     controls: bool = False,
+    slots: int = 0,
 ) -> AsyncIterator[ServerSentEvent]:
     me = await stream_read(_me, gate.account_id)
     hinted: set[str] = set()  # during the replay, one hint per task is enough
     emit_controls = controls or (generation is not None)
     sent = time.monotonic()
-    async with streaming(gate):
+    async with streaming(gate, slots):
         async for payload in payloads(
             since,
             Filters(),
@@ -446,6 +447,15 @@ async def checkin_stream(
     pool: Annotated[
         bool, Query(description="Also hint at unassigned tasks you could take (pool)")
     ] = False,
+    slots: Annotated[
+        int,
+        Query(
+            ge=0,
+            le=1000,
+            description="How many tasks you run at once. While that many are running, a task "
+            "waiting on you says you are at your limit instead of not picked up (0: not said)",
+        ),
+    ] = 0,
     last_event_id: Annotated[str | None, Header(pattern=CURSOR_PATTERN)] = None,
     x_slate_runner: Annotated[str | None, Header(include_in_schema=False)] = None,
 ) -> EventSourceResponse:
@@ -474,6 +484,7 @@ async def checkin_stream(
             pool,
             generation=generation,
             controls=controls or (generation is not None) or bool(x_slate_runner),
+            slots=slots,
         ),
         ping=0,
         send_timeout=30,

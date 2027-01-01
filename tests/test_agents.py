@@ -5,13 +5,13 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 import pytest
-from sqlalchemy import insert
+from sqlalchemy import insert, update
 
 from conftest import API, raw_write
 from measure import steps
 from slate.db import SessionLocal
 from slate.ids import event_id_floor
-from slate.models import Account, Event, utcnow
+from slate.models import Account, Event, WorkLease, utcnow
 from slate.presence import presence
 from slate.ratelimit import limiter
 from slate.service import access, agents
@@ -112,6 +112,28 @@ def test_roster_shows_presence_work_and_activity(client, alex, todo, make_accoun
     assert roster[1]["online"] is False and roster[1]["working"] == []
     people = client.get(f"{API}/agents?kind=person", headers=alex).json()
     assert [r["account"]["handle"] for r in people] == ["alex"]
+
+
+def test_roster_says_how_full_a_runner_is(client, alex, todo, make_account):
+    agent, ch = make_account("agent")
+    for n in range(2):
+        _item(client, alex, todo["id"], title=f"Card {n}", assignees=["agent"])
+
+    def full():
+        row = client.get(f"{API}/agents", headers=alex).json()[0]
+        return row["slots"], row["running"]
+
+    assert client.post(f"{API}/work/next", json={}, headers=ch).json()["item"]
+    with presence.streaming(agent["id"]):
+        assert full() == (None, None), "a stream that never said says nothing"
+    with presence.streaming(agent["id"], 2), presence.streaming(agent["id"], 1):
+        assert full() == (3, 1)
+        assert client.post(f"{API}/work/next", json={}, headers=ch).json()["item"]
+        assert full() == (3, 2)
+        # A run that was lost holds its card, not a place.
+        raw_write(update(WorkLease).values(until=utcnow() - timedelta(minutes=1)))
+        assert full() == (3, 0)
+    assert full() == (None, None)
 
 
 @pytest.mark.parametrize("where", ["lists", "sections"])

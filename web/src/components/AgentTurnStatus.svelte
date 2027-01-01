@@ -8,6 +8,7 @@
   import type { AgentTurn } from '../lib/chat';
   import { connections } from '../lib/connection-data.svelte';
   import { canManageConnections } from '../lib/connections';
+  import { fullText } from '../lib/pickup';
   import { board } from '../lib/store.svelte';
   import type { Account } from '../lib/types';
   import Avatars from './Avatars.svelte';
@@ -75,6 +76,8 @@
             <span title="{who.display_name}'s connection is offline. Check {who.display_name} on the Agents page."
               >{who.display_name} is offline</span
             >
+          {:else if line === 'full'}
+            <span>{who.display_name} {fullText(agents.entry(t.agent_id))}</span>
           {:else if line === 'unpicked'}
             <span title="No runner has taken this. Check {who.display_name} on the Agents page."
               >{who.display_name} hasn't picked this up</span

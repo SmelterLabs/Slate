@@ -529,9 +529,9 @@ async def _stream(
 
 
 @asynccontextmanager
-async def streaming(gate: access.EventGate | None) -> AsyncIterator[None]:
+async def streaming(gate: access.EventGate | None, slots: int = 0) -> AsyncIterator[None]:
     """Count an open stream in the caller's presence (the Agents page's live streams)."""
-    with presence.streaming(gate.account_id) if gate is not None else nullcontext():
+    with presence.streaming(gate.account_id, slots) if gate is not None else nullcontext():
         yield
 
 

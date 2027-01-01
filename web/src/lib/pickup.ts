@@ -1,5 +1,6 @@
-// Presentation evidence, not a runner queue: Slate exposes reports and presence, not receipt,
-// capacity, queue position or an ETA. A passed due gate alone never means a request was sent.
+// Presentation evidence, not a runner queue: Slate exposes reports, presence and how full a runner
+// says it is, not receipt, queue position or an ETA. A passed due gate alone never means a request
+// was sent.
 import type { AgentEntry, AgentFlag, Item } from './types';
 import { agentStartTime, parseHHMM, scheduleTimezone, whenDay, workspaceInstant } from './timezone';
 import { isClosed } from './views';
@@ -62,8 +63,15 @@ export function pickupSince(item: Item, requested: number | undefined, now: Date
   }
 }
 
+/** What a waiting card, Ask or mention says when the agent's connected runner already runs as many
+ * tasks as it can: it is in line, not lost. Null when the agent has room or its runner never said. */
+export function fullText(a: AgentEntry | undefined): string | null {
+  if (!a?.live_streams || !a.slots || (a.running ?? 0) < a.slots) return null;
+  return `is at its limit of ${a.slots} task${a.slots === 1 ? '' : 's'} at once. This is waiting its turn`;
+}
+
 export interface PickupStatus {
-  state: 'waiting' | 'requested' | 'no-runner' | 'unclaimed';
+  state: 'waiting' | 'requested' | 'full' | 'no-runner' | 'unclaimed';
   text: string;
   warning: boolean;
   title: string;
@@ -79,8 +87,15 @@ export function pickupStatus(
   const entries = roster.filter((a) => ids.includes(a.account.id));
   const recentRoster = rosterAt != null && now.getTime() - rosterAt <= PICKUP_WAIT_MS;
   // `work` (the agent's other working cards) is no reason to wait: agents run several cards at
-  // once, and a working badge may come from another session of the agent, not its runner.
+  // once, and a working badge may come from another session of the agent, not its runner. Only a
+  // runner that says it is full is one.
   void work;
+  const full = entries.length === ids.length ? entries.map(fullText) : [];
+  if (full.length && full.every(Boolean)) return {
+    state: 'full', warning: false,
+    text: `${entries[0].account.display_name} ${full[0]}.`,
+    title: 'It starts when one of the tasks the agent is on now ends. Open Agents to see them.',
+  };
   // Only call a connection absent when every relevant agent was included in a fresh snapshot.
   const disconnected = recentRoster && entries.length === ids.length && ids.length > 0 && entries.every((a) => a.live_streams === 0);
   if (disconnected) return {

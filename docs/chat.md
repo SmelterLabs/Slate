@@ -109,7 +109,8 @@ One channel per list and per section, plus `general` (`service/chat.py`, `api/ch
   runner's take, **is working…** from the take to the end. A mention still waiting after
   `PICKUP_WAIT_MS` (two minutes, `lib/pickup.ts`) reads **hasn't picked this up** instead
   (`chat.turnLine`), the same wait and words as a question on a card: the runner is off, and
-  the dots would claim work that is not happening. A thread's turn shows in the thread pane only (`turnsIn(turns, rootId)`), a channel's
+  the dots would claim work that is not happening. When the agent's runner is full it says so
+  instead (`docs/agents-work-loop.md` "Due-task concurrency and pickup evidence"). A thread's turn shows in the thread pane only (`turnsIn(turns, rootId)`), a channel's
   under the channel's messages only; `ChannelView` serves the Chat page, the Chat tab and the panel
   alike. State: `chat.turns[channel]` (`chat.svelte.ts`), seeded from `GET /channels`
   `agent_turns` (`chat.agent_turns()`, each row through `turns.turn_view`: not taken is `waiting`,

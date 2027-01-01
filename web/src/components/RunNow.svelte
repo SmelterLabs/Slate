@@ -2,7 +2,7 @@
   // Run now: ask a task's agents to start on it now instead of at its run time (06:00 workspace
   // time on the due day, or the due time). Offered only when an agent is assigned and the task is
   // open. Waiting uses visible reports and the roster, also on a fresh load of due tasks;
-  // it never claims confirmed runner receipt or capacity. The words follow the
+  // it never claims confirmed runner receipt. The words follow the
   // agents' `wake`: Nudge for one that polls from its own product (its owner is told; the pill
   // says where to go), Copy brief for one a person carries (the task as a prompt to paste).
   // While an agent works on it the button stays: the server answers 409 "My Agent already has it
