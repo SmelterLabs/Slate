@@ -236,8 +236,10 @@ export function verb(ev: SlateEvent, ctx: HistoryContext): string {
           return `could not run${why((r as { note?: string }).note)}`;
         case 'done':
           return 'finished this';
-        default:
-          return 'stopped working on this';
+        default: {
+          const was = obj(ev.before) as { state?: string; by?: string };
+          return was.state === 'review' && was.by !== ev.actor_id ? 'reviewed this' : 'stopped working on this';
+        }
       }
     }
     case 'item.reminder_set':

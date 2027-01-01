@@ -4,10 +4,11 @@
   // (lib/attention.ts), with the agent's note, the one action that moves it on, and "Show on
   // board", which points at the card where it sits instead of opening it.
   import { countBy, needLabel, NEEDS, type Attention, type Need, type ProjectNeed } from '../../lib/attention';
+  import { replied } from '../../lib/conversation';
   import { ago } from '../../lib/format';
   import { board } from '../../lib/store.svelte';
   import { task } from '../../lib/task.svelte';
-  import { OK_CLOSE } from '../../lib/words';
+  import { APPROVE_CLOSE } from '../../lib/words';
   import Icon, { type IconName } from '../Icon.svelte';
 
   let { layout = 'rows' }: { layout?: 'rows' | 'groups' } = $props();
@@ -22,10 +23,6 @@
   function when(a: Attention): string {
     return ago(a.item.agent?.at ?? a.item.updated_at, board.now);
   }
-  async function reviewed(e: MouseEvent, a: Attention) {
-    e.stopPropagation();
-    await task.clearAgentFlag(a.item.id);
-  }
   function runStalled(e: MouseEvent, a: Attention) {
     e.stopPropagation();
     void board.runAction(a.item);
@@ -39,13 +36,11 @@
 </script>
 
 {#snippet action(a: Attention)}
-  {#if a.need === 'finished'}
-    <button class="nd-act" data-ok-close onclick={(e) => {
+  {#if a.need === 'finished' || a.need === 'review'}
+    <button class="nd-act" data-approve onclick={(e) => {
       e.stopPropagation();
       void board.toggleComplete(a.item.id);
-    }}>{OK_CLOSE}</button>
-  {:else if a.need === 'review'}
-    <button class="nd-act" data-mark-reviewed onclick={(e) => reviewed(e, a)}>✓ Mark reviewed</button>
+    }}>{APPROVE_CLOSE}</button>
   {:else if a.need === 'asked'}
     <span class="nd-act ghost">Reply →</span>
   {:else if a.need === 'waiting'}
@@ -70,7 +65,7 @@
   {@const who = by ? board.accountName(by) : null}
   {@const note = a.need === 'review' || a.need === 'finished'
     ? a.item.standing?.line || a.item.agent?.note
-    : a.item.ask && !ask ? null : a.item.agent?.note}
+    : (a.item.ask && !ask) || replied(a.item) ? null : a.item.agent?.note}
   <div
     class="nd-row need-{a.need}"
     class:has-opts={options.length > 0}

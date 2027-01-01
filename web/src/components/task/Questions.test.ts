@@ -28,6 +28,8 @@ const { board, task, answeringMap } = vi.hoisted(() => {
       now: new Date('2026-10-29T12:00:00Z'),
       accountName: (id: string) => ({ me: 'Alex', sc: 'My Agent', other: 'Sam' })[id],
       update: vi.fn(async () => true),
+      accounts: { sc: { id: 'sc', handle: 'my-agent' } },
+      toggleComplete: vi.fn(),
     },
     task: taskObj,
   };
@@ -328,7 +330,7 @@ describe('the review banner for the viewer', () => {
   const flag: AgentFlag = { state: 'review', by: 'sc', at: '2026-10-29T11:00:00Z', note: 'Here is the full weekly report, first line.' };
   const review = { line: 'Check the totals in the March column', by_id: 'sc', at: '2026-10-29T11:00:00Z', move_id: 'me' };
 
-  it('says what to check, who finished, and marks it reviewed', () => {
+  it('says what to check and who finished, and approves, sends back or keeps the card open', () => {
     const el = show(TurnBanner, { itemId: 'I1', wait: null, review, flag });
     const banner = el.querySelector('[data-banner="review"]')!;
     expect([...banner.children].map((child) => child.className.split(' ')[0])).toEqual([
@@ -339,7 +341,19 @@ describe('the review banner for the viewer', () => {
     expect(text(banner.querySelector('.wq-sub [data-waiting-age]'))).toContain('1 h');
     expect(text(banner)).not.toContain('first line');
     expect(banner.querySelector('[data-standing]')).toBeNull();
-    banner.querySelector<HTMLButtonElement>('[data-mark-reviewed]')!.click();
+    banner.querySelector<HTMLButtonElement>('[data-approve]')!.click();
+    expect(board.toggleComplete).toHaveBeenCalledWith('I1');
+    banner.querySelector<HTMLButtonElement>('[data-send-back]')!.click();
+    expect(task.reveal).toHaveBeenCalledWith(null, 'my-agent');
+    expect(task.clearAgentFlag).not.toHaveBeenCalled();
+    banner.querySelector<HTMLButtonElement>('[data-keep-open]')!.click();
     expect(task.clearAgentFlag).toHaveBeenCalledWith('I1');
+  });
+
+  it('a card held for the viewer has no Keep open: it is open until they close it', () => {
+    const el = show(TurnBanner, { itemId: 'I1', wait: null, review, flag: { ...flag, finished: true } });
+    expect(el.querySelector('[data-approve]')).not.toBeNull();
+    expect(el.querySelector('[data-send-back]')).not.toBeNull();
+    expect(el.querySelector('[data-keep-open]')).toBeNull();
   });
 });

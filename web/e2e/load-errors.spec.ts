@@ -152,7 +152,7 @@ test('failed checklist mutations revert local state and restore add draft', asyn
   await api('PATCH', `/lists/${list.id}`, { archived: true });
 });
 
-test('failed Mark reviewed restores the row in Needs you', async ({ page }) => {
+test('a failed Approve and close restores the row in Needs you', async ({ page }) => {
   const { agent, sectionId } = seed();
   const list = await api<{ id: string }>('POST', '/lists', { section_id: sectionId, name: 'Review rollback' });
   const review = await api<{ id: string }>('POST', '/items', {
@@ -162,16 +162,18 @@ test('failed Mark reviewed restores the row in Needs you', async ({ page }) => {
   });
   await api('POST', `/items/${review.id}/report`, { state: 'review', status: 'Ready to check' }, agent);
 
-  await page.route(`**/api/v1/items/${review.id}/report`, (route) =>
-    route.fulfill({ status: 503, json: { detail: 'Could not clear review flag' } }),
+  await page.route(`**/api/v1/items/${review.id}`, (route) =>
+    route.request().method() === 'PATCH'
+      ? route.fulfill({ status: 503, json: { detail: 'Could not close the card' } })
+      : route.fallback(),
   );
 
   await signIn(page);
   await page.goto('/#/home');
   const row = page.locator(`section.needs [data-item="${review.id}"]`);
   await expect(row).toBeVisible();
-  await row.locator('[data-mark-reviewed]').click();
-  await expect(page.getByRole('alert')).toContainText('Could not clear review flag');
+  await row.locator('[data-approve]').click();
+  await expect(page.getByRole('alert')).toContainText('Could not close the card');
   await expect(row).toBeVisible();
   await api('PATCH', `/lists/${list.id}`, { archived: true });
 });

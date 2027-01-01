@@ -88,6 +88,7 @@ describe('badgeLabel', () => {
   });
   it('says Answered once the person replied', () => {
     expect(badgeLabel(flag, { waiting_on_account_id: null, open_asks: ['agent'] }, nameOf, labels)).toBe('Answered');
+    expect(badgeLabel({ ...flag, state: 'review' }, { waiting_on_account_id: null, open_asks: ['agent'] }, nameOf, labels)).toBe('Reply sent');
   });
   it('keeps the state label otherwise', () => {
     expect(badgeLabel({ ...flag, state: 'working' }, null, nameOf, labels)).toBe('Working');

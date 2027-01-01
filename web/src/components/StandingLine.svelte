@@ -1,7 +1,9 @@
 <script lang="ts">
   // Where a card stands after an agent's report or finish, and whose move it is: "Your move" only
-  // while the card needs the viewer (lib/attention.ts), else the other account's name.
+  // while the card needs the viewer (lib/attention.ts), else the other account's name. Once a reply is
+  // on its way to the agent, what it asked or handed in is no longer where the card stands.
   import { isMyMove } from '../lib/attention';
+  import { replied } from '../lib/conversation';
   import { board } from '../lib/store.svelte';
   import type { Item, ItemStanding } from '../lib/types';
 
@@ -12,6 +14,7 @@
     moveOnly?: boolean;
   } = $props();
 
+  const nameOnly = $derived(moveOnly || replied(item));
   const me = $derived(board.me?.account.id ?? '');
   const mine = $derived(isMyMove(item, me, board.needFor(item)));
   const moveLabel = $derived.by(() => {
@@ -21,9 +24,9 @@
   });
 </script>
 
-{#if !moveOnly || moveLabel}
-  <span class="standing" class:full={full && !moveOnly} data-standing>
-    {#if !moveOnly}<span class="standing-line" data-standing-line title={standing.line}>{standing.line}</span>{/if}
+{#if !nameOnly || moveLabel}
+  <span class="standing" class:full={full && !nameOnly} data-standing>
+    {#if !nameOnly}<span class="standing-line" data-standing-line title={standing.line}>{standing.line}</span>{/if}
     {#if moveLabel}
       <span class="standing-move" class:mine data-standing-move>{moveLabel}</span>
     {/if}

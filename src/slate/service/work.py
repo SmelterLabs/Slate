@@ -26,7 +26,9 @@ Which task: `eligible()` in SQL, best first.
   `review` badge with no lease does not hold the card against an Ask for you; a `failed`
   badge holds nothing), `failed` (the run broke) until its retry time comes, and your own
   last finish on it `answered` (you replied; nothing is left for you until someone asks you
-  something or presses Run now). A Run now
+  something or presses Run now), and your review there that someone settled (cleared, moved or
+  closed, even if the card is opened again: `_review_settled`), until someone asks you
+  something, presses Run now, or a start or run time that was still to come arrives. A Run now
   pressed after the last report (the scheduler's retry is one) overrides waiting on someone,
   `review`, `failed` and the blocked pause: whoever pressed it wants the agent to go on. A
   pending Ask for the account overrides the same and a done status too, but Asks already
@@ -352,6 +354,7 @@ def eligible(
             asked,
             _stall_poke(session, account_id),
         ),
+        or_(Item.id.not_in(_review_settled(session, account_id, mine, now)), pressed, asked),
         pressed
         | not_(
             and_(
@@ -394,6 +397,47 @@ def _last_outcome(account_id: str) -> Any:
         .scalar_subquery(),
         "",
     )
+
+
+def _review_settled(session: Session, account_id: str, mine: Any, now: datetime) -> list[str]:
+    """The account's cards whose `review` flag someone else took off and that it has not reported
+    on since: the review is over, which is no request for more work. A card whose start or run
+    time came after that is out again: that run was planned."""
+    report = aliased(Event)
+    newest = (
+        select(report.id)
+        .where(
+            report.item_id == Item.id,
+            _no_index(report.type) == "item.reported",
+            or_(
+                report.actor_id == account_id,
+                report.before_json["by"].as_string() == account_id,
+            ),
+        )
+        .order_by(report.id.desc())
+        .limit(1)
+        .correlate(Item)
+        .scalar_subquery()
+    )
+    rows = session.execute(
+        select(Item.id, Item.start_at, Item.due_at, Item.due_date_only, Event.at)
+        .join(Event, Event.id == newest)
+        .where(
+            Item.id.in_(select(mine.c.id)),
+            Item.agent_state.is_(None),
+            Event.actor_id != account_id,
+            Event.before_json["state"].as_string() == "review",
+        )
+    )
+    return [
+        item_id
+        for item_id, start_at, due_at, date_only, settled in rows
+        if not any(
+            settled < at <= now
+            for at in (start_at, due_at and dates.run_at(due_at, date_only))
+            if at is not None
+        )
+    ]
 
 
 def _stall_poke(session: Session, account_id: str) -> Any:

@@ -48,7 +48,7 @@
       <strong>Keep a card open until a person OKs it</strong>
     </label>
     <span class="muted small">
-      When an agent finishes a card, it stays open and shows Finished until a person presses OK, close.
+      When an agent finishes a card, it stays open and shows Finished until a person presses Approve and close.
       Off: the agent's done closes the card.
     </span>
   </section>

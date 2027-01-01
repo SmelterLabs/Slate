@@ -159,7 +159,7 @@ test('an agent comment turns its two trailing ask lines into one structured Ask'
   await expect(page.locator('[data-banner="waiting"] .wq-heading')).toHaveText('Agent needs 2 answers from you');
 });
 
-test('a review for Alex says what to check, and Mark reviewed clears it', async ({ page }) => {
+test('a review for Alex says what to check, and Approve and close closes it', async ({ page }) => {
   const { agent, listId } = seed();
   const item = await api<{ id: string }>('POST', '/items', { list_id: listId, title: 'Monthly totals', assignees: ['agent'] });
   const taken = await api<{ lease: { run_id: string } }>('POST', '/work/next', { item_id: item.id }, agent);
@@ -181,11 +181,13 @@ test('a review for Alex says what to check, and Mark reviewed clears it', async 
   await expect(tw.locator('[data-standing]')).toHaveCount(0);
   const heading = await banner.locator('[data-review-check]').boundingBox();
   const metadata = await banner.locator('.wq-sub').boundingBox();
-  const action = await banner.locator('[data-mark-reviewed]').boundingBox();
+  const action = await banner.locator('[data-approve]').boundingBox();
   expect(heading!.y + heading!.height).toBeLessThanOrEqual(metadata!.y);
   expect(metadata!.y + metadata!.height).toBeLessThanOrEqual(action!.y);
 
-  await banner.locator('[data-mark-reviewed]').click();
-  await expect(banner).toHaveCount(0);
-  await expect.poll(async () => (await api<{ agent: unknown }>('GET', `/items/${item.id}`)).agent ?? null).toBeNull();
+  await banner.locator('[data-approve]').click();
+  await expect(tw).toHaveCount(0);
+  const saved = () => api<{ agent: unknown; status: { kind: string } }>('GET', `/items/${item.id}`);
+  await expect.poll(async () => (await saved()).status.kind).toBe('done');
+  expect((await saved()).agent ?? null).toBeNull();
 });

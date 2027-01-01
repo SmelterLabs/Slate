@@ -209,7 +209,7 @@
           lit = req.commentId;
           setTimeout(() => lit === req.commentId && (lit = null), 2400);
         }
-        composer?.focus();
+        composer?.focus(req.to);
       });
     });
   });

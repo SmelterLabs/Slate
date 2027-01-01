@@ -3,7 +3,7 @@
 import { expect, test } from '@playwright/test';
 import { api, scrollToCard, seed, signIn, watchFor } from './support';
 
-test('needs you: pill on any page, grouped on My Work, cleared by Mark reviewed', async ({ page }) => {
+test('needs you: pill on any page, grouped on My Work, cleared by Approve and close', async ({ page }) => {
   const { agent, listId } = seed();
   const review = await api<{ id: string }>('POST', '/items', {
     list_id: listId,
@@ -68,8 +68,8 @@ test('needs you: pill on any page, grouped on My Work, cleared by Mark reviewed'
   await expect(panel.locator('.nd-group.need-review')).toContainText('Needs-you review card');
   await expect(page.locator('.nb-pill')).toHaveCount(0);
 
-  // Mark reviewed clears the flag for good.
-  await panel.locator(`[data-item="${review.id}"] [data-mark-reviewed]`).click();
+  // Approve and close closes the card, and the flag with it.
+  await panel.locator(`[data-item="${review.id}"] [data-approve]`).click();
   await expect(panel.locator(`[data-item="${review.id}"]`)).toHaveCount(0);
   await expect
     .poll(async () => (await api<{ agent: unknown }>('GET', `/items/${review.id}`)).agent ?? null)

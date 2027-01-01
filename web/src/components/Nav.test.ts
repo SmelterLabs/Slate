@@ -243,3 +243,18 @@ it('opening a page kept under More shows it there, though More was left closed',
   flushSync();
   expect(more().hidden).toBe(true); // a person can still close it
 });
+
+it.each([['owner', false], ['member', false], ['guest', true]] as const)(
+  'a signed-in %s sees when access ends: %s',
+  async (role, shown) => {
+    const [{ default: Nav }, { COOKIE_SESSION }, { flushSync, mount, unmount }] = await Promise.all([
+      import('./Nav.svelte'), import('../lib/collaboration'), import('svelte'),
+    ]);
+    board.token = COOKIE_SESSION;
+    board.me = { ...ME, account: { ...ME.account, role }, session_expires_at: '2026-11-28T12:00:00Z' };
+    const app = mount(Nav, { target });
+    mounted.push(() => unmount(app));
+    flushSync();
+    expect(target.querySelector('.me-ends') !== null).toBe(shown);
+  },
+);

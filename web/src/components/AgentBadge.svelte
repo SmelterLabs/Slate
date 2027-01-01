@@ -2,20 +2,21 @@
   // An agent's live report on an item: "My Agent · Working · 3 min ago" behind a robot icon (a percent and bar only when the
   // agent reported real progress), with the note as a
   // tooltip (card) or underneath (task window). Stripes move through the small pill while the agent
-  // works (the task window's dot pulses instead); blocked is red; review amber.
+  // works (the task window's dot pulses instead); blocked is red; review amber; either turns calm once
+  // a reply is on its way to the agent.
   // It is a flag over the history (AGENTS.md rule 4), so it sits beside the status, never as one.
   // Blocked reads "Waiting on Alex" when the agent named a person, "Agent blocked" when it named
   // nobody (lib/words.ts: one word per mechanism); a working badge shows how
   // long since the agent last reported, so a stalled run is visible on the card.
   import { agents, STATE_LABEL } from '../lib/agents.svelte';
-  import { badgeLabel, safeAgentUrl, shortAge, shownProgress } from '../lib/conversation';
+  import { badgeLabel, replied, safeAgentUrl, shortAge, shownProgress } from '../lib/conversation';
   import { ago } from '../lib/format';
   import { canStopRun } from '../lib/permissions';
   import { isStale, isWorking } from '../lib/pickup';
   import { board } from '../lib/store.svelte';
   import { task } from '../lib/task.svelte';
   import type { AgentFlag, Item } from '../lib/types';
-  import { OK_CLOSE } from '../lib/words';
+  import { APPROVE_CLOSE } from '../lib/words';
   import Icon from './Icon.svelte';
   import RunNow from './RunNow.svelte';
 
@@ -30,6 +31,7 @@
   const striped = $derived(!full && isWorking(flag, item, board.now));
   const pct = $derived(shownProgress(flag.progress));
   const label = $derived(badgeLabel(flag, item, (id) => board.accounts[id], STATE_LABEL));
+  const withAgent = $derived(!!item && replied({ ...item, agent: flag }));
   const waitingOnMe = $derived(
     flag.state === 'blocked' && !!item?.waiting_on_account_id && item.waiting_on_account_id === board.me?.account.id,
   );
@@ -40,7 +42,8 @@
   const newTab = $derived(!!safeUrl && /^https?:/i.test(safeUrl));
   // The full task-window review badge says what to check.
   const note = $derived(
-    (full && flag.state === 'review' && item?.standing?.line) ||
+    (withAgent && `${who} has not picked up the reply yet.`) ||
+      (full && flag.state === 'review' && item?.standing?.line) ||
       (flag.state === 'failed' && flag.last_error) ||
       flag.note,
   );
@@ -69,6 +72,7 @@
 <span
   class="agent-badge state-{flag.state}"
   class:finished={flag.state === 'review' && flag.finished}
+  class:with-agent={withAgent}
   class:full
   class:stale
   class:striped
@@ -100,28 +104,32 @@
   </span>
   {#if full && note}<span class="note" data-last-error={flag.state === 'failed' ? '' : null}>{note}</span>{/if}
   {#if !full && nextRetry}<span class="when small" data-next-retry>{nextRetry}</span>{/if}
-  {#if full && item && flag.state === 'review' && flag.finished}
-    <button
-      class="reviewed"
-      data-ok-close
-      title="{who} finished this card. Close it, or leave it open while you check, ask or change something."
-      onclick={(e) => {
-        e.stopPropagation();
-        void board.toggleComplete(item.id);
-      }}>{OK_CLOSE}</button
-    >
+  {#if full && item && withAgent}
+    <span class="again" data-replied-run><RunNow {item} /></span>
   {:else if full && item && flag.state === 'review'}
-    <button
-      class="reviewed"
-      data-mark-reviewed
-      title="You've read {who}'s answer: clear Ready for review. Changing the card's status clears it too; closing this window does not."
-      onclick={(e) => {
-        e.stopPropagation();
-        void task.clearAgentFlag(item.id);
-      }}>✓ Mark reviewed</button
-    >
-  {/if}
-  {#if full && item && flag.state === 'blocked'}
+    <span class="ab-actions">
+      <button
+        class="reviewed"
+        data-approve
+        title="Close this card. To change something, write to {who} in the comments instead."
+        onclick={(e) => {
+          e.stopPropagation();
+          void board.toggleComplete(item.id);
+        }}>{APPROVE_CLOSE}</button
+      >
+      {#if !flag.finished}
+        <button
+          class="reviewed"
+          data-keep-open
+          title="Take Ready for review off and leave the card open. {who} does not start again by itself."
+          onclick={(e) => {
+            e.stopPropagation();
+            void task.clearAgentFlag(item.id);
+          }}>Keep open</button
+        >
+      {/if}
+    </span>
+  {:else if full && item && flag.state === 'blocked'}
     {#if flag.reconciliation_required}
       {#if canControl && board.me?.account.kind === 'person'}
         <button
@@ -212,6 +220,11 @@
   .state-review.finished {
     --tone: var(--success);
     --ink: var(--done-ink);
+  }
+  .with-agent,
+  .with-agent.finished {
+    --tone: var(--accent);
+    --ink: var(--accent-ink);
   }
   .state-failed {
     --tone: var(--muted);

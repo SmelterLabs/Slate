@@ -33,15 +33,35 @@ import { task } from '../lib/task.svelte';
 import AgentBadge from './AgentBadge.svelte';
 
 describe('AgentBadge finished', () => {
-  it('reads Finished and its one button closes the card', async () => {
+  it('reads Finished and its one button approves and closes the card', async () => {
     const target = document.createElement('div');
     const flag = { state: 'review' as const, by: 'sc', at: '2026-10-29T10:00:00Z', finished: true };
     const app = mount(AgentBadge, { target, props: { flag, item: item({ id: 'I1', agent: flag }), full: true } });
     const badge = target.querySelector('[data-agent-state="review"]');
     expect(badge?.getAttribute('data-agent-label')).toBe('Finished');
-    expect(target.querySelector('[data-mark-reviewed]')).toBeNull();
-    target.querySelector<HTMLButtonElement>('[data-ok-close]')!.click();
+    expect(target.querySelector('[data-keep-open]')).toBeNull();
+    target.querySelector<HTMLButtonElement>('[data-approve]')!.click();
     expect(board.toggleComplete).toHaveBeenCalledWith('I1');
+    await unmount(app);
+  });
+});
+
+describe('AgentBadge once a reply is with the agent', () => {
+  const at = '2026-10-29T10:00:00Z';
+  it.each([
+    ['blocked', 'Answered', '3 questions: Which headline?'],
+    ['review', 'Reply sent', 'Check the draft'],
+  ] as const)('a %s badge turns calm, says %s and drops what it asked', async (state, label, note) => {
+    const target = document.createElement('div');
+    const flag = { state, by: 'sc', at, note };
+    const app = mount(AgentBadge, { target, props: { flag, item: item({ agent: flag, open_asks: ['sc'] }), full: true } });
+    const badge = target.querySelector('.agent-badge')!;
+    expect(badge.getAttribute('data-agent-label')).toBe(label);
+    expect(badge.classList.contains('with-agent')).toBe(true);
+    expect(badge.textContent).not.toContain(note);
+    expect(badge.querySelector('.note')?.textContent).toBe('My Agent has not picked up the reply yet.');
+    expect(badge.querySelector('[data-replied-run]')).not.toBeNull();
+    expect(badge.querySelector('[data-clear-blocked], [data-approve], [data-keep-open]')).toBeNull();
     await unmount(app);
   });
 });

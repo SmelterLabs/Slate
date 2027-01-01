@@ -272,8 +272,8 @@ describe('NeedsPanel questions and reviews', () => {
   });
 });
 
-describe('NeedsPanel mark reviewed with board store', () => {
-  it('optimistically dismisses, rolls back on failure, protects concurrent SSE updates, and re-enters on a new turn', async () => {
+describe('NeedsPanel approve with board store', () => {
+  it('optimistically closes, rolls back on failure and keeps what the agent reported meanwhile', async () => {
     vi.doUnmock('../../lib/store.svelte');
     vi.doUnmock('../../lib/task.svelte');
     const { ev, item } = await import('../../lib/fixtures');
@@ -303,8 +303,8 @@ describe('NeedsPanel mark reviewed with board store', () => {
       expect(board.needsTotal).toBe(1);
 
       const failAnswer = deferred<unknown>();
-      routes.set('POST /items/I1/report', () => failAnswer.promise);
-      target.querySelector<HTMLButtonElement>('[data-mark-reviewed]')!.click();
+      routes.set('PATCH /items/I1', () => failAnswer.promise);
+      target.querySelector<HTMLButtonElement>('[data-approve]')!.click();
       svelte.flushSync();
 
       // Immediately hidden and all store counts decremented in the same reactive cycle.
@@ -313,20 +313,20 @@ describe('NeedsPanel mark reviewed with board store', () => {
       expect(board.needsMe).toHaveLength(0);
       expect(board.needsTotal).toBe(0);
 
-      failAnswer.resolve({ status: 500, body: { detail: 'Could not mark reviewed' } });
+      failAnswer.resolve({ status: 500, body: { detail: 'Could not close it' } });
       await settle();
       svelte.flushSync();
 
-      expect(board.toast).toBe('Could not mark reviewed');
+      expect(board.toast).toBe('Could not close it');
       expect(target.querySelector('[data-item="I1"]')).not.toBeNull();
       expect(target.querySelector('.nd-n')?.textContent?.trim()).toBe('1');
       expect(target.querySelector('.nd-legend')?.textContent).toContain('1 Ready for review');
       expect(board.needsTotal).toBe(1);
 
-      // 2. Concurrent SSE update protection: a failing clear does not overwrite a newer blocked state.
+      // 2. Concurrent SSE update protection: a failed close does not overwrite a newer blocked state.
       const raceAnswer = deferred<unknown>();
-      routes.set('POST /items/I1/report', () => raceAnswer.promise);
-      target.querySelector<HTMLButtonElement>('[data-mark-reviewed]')!.click();
+      routes.set('PATCH /items/I1', () => raceAnswer.promise);
+      target.querySelector<HTMLButtonElement>('[data-approve]')!.click();
       svelte.flushSync();
       expect(target.querySelector('[data-item="I1"]')).toBeNull();
 
@@ -341,7 +341,6 @@ describe('NeedsPanel mark reviewed with board store', () => {
       );
       await vi.advanceTimersByTimeAsync(1);
       svelte.flushSync();
-      expect(target.querySelector('[data-item="I1"]')?.getAttribute('data-need')).toBe('blocked');
 
       raceAnswer.resolve({ status: 500, body: { detail: 'Stale failure' } });
       await settle();
@@ -349,7 +348,7 @@ describe('NeedsPanel mark reviewed with board store', () => {
       expect(target.querySelector('[data-item="I1"]')?.getAttribute('data-need')).toBe('blocked');
       expect(target.querySelector('.nd-legend')?.textContent).toContain('1 Agent blocked');
 
-      // 3. Successful dismissal followed by card re-entry on a subsequent agent turn without remounting.
+      // 3. A close that works takes the row away for good.
       FakeEventSource.last.emit(
         ev({
           type: 'item.reported',
@@ -363,31 +362,14 @@ describe('NeedsPanel mark reviewed with board store', () => {
       svelte.flushSync();
       expect(target.querySelector('[data-item="I1"]')?.getAttribute('data-need')).toBe('review');
 
-      routes.set('POST /items/I1/report', () => ({}));
-      target.querySelector<HTMLButtonElement>('[data-mark-reviewed]')!.click();
+      routes.set('PATCH /items/I1', () => ({ ...reviewItem, status: board.lists.L1.statuses.find((s) => s.kind === 'done'), agent: null }));
+      target.querySelector<HTMLButtonElement>('[data-approve]')!.click();
       svelte.flushSync();
       expect(target.querySelector('[data-item="I1"]')).toBeNull();
       expect(board.needsTotal).toBe(0);
       await settle();
       svelte.flushSync();
       expect(target.querySelector('[data-item="I1"]')).toBeNull();
-
-      FakeEventSource.last.emit(
-        ev({
-          type: 'item.reported',
-          item_id: 'I1',
-          actor_id: 'A_agent',
-          at: '2026-10-29T10:15:00Z',
-          after: { state: 'review', note: 'Follow-up review' },
-        }),
-      );
-      await vi.advanceTimersByTimeAsync(1);
-      svelte.flushSync();
-      expect(target.querySelector('[data-item="I1"]')).not.toBeNull();
-      expect(target.querySelector('.nd-n')?.textContent?.trim()).toBe('1');
-      expect(target.querySelector('.nd-legend')?.textContent).toContain('1 Ready for review');
-      expect(target.querySelectorAll('[role="listitem"]')).toHaveLength(1);
-      expect(board.needsTotal).toBe(1);
     } finally {
       await svelte.unmount(app);
       tearDown(board);

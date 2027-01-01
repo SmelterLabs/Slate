@@ -21,6 +21,7 @@ describe('needOf', () => {
   });
   it('an answered agent (its reply is in, an open Ask for it) needs nobody until it picks it up', () => {
     expect(needOf(item({ created_by: ME, open_asks: ['sc'], agent: flag('blocked') }), ME, accounts)).toBeNull();
+    expect(needOf(item({ created_by: ME, open_asks: ['sc'], agent: flag('review') }), ME, accounts)).toBeNull();
   });
   it('an agent blocked on someone else is not mine', () => {
     expect(needOf(item({ created_by: ME, waiting_on_account_id: 'guest', agent: flag('blocked') }), ME, accounts)).toBeNull();

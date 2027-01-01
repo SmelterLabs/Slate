@@ -599,6 +599,23 @@ describe('TaskModal questions and reviews', () => {
     }
   });
 
+  it('keeps asking for the rest once part of an ask is answered, without the red badge', async () => {
+    const questions = THREE.questions.map((q, i) => ({ ...q, id: `q${i + 1}`, status: i ? ('open' as const) : ('answered' as const), answer: i ? null : 'main' }));
+    const comment = makeComment({ ask: { ...THREE, questions } });
+    const agent = { state: 'blocked' as const, by: 'sc', at: '2026-10-29T10:00:00Z', note: THREE.question };
+    const { target, close } = await open(
+      makeDetail({ waiting_on_account_id: null, ask: null, agent, open_asks: ['me', 'sc'], comments: [comment] }),
+    );
+    try {
+      const banner = target.querySelector('[data-banner="waiting"]')!;
+      expect(banner.querySelector('.wq-heading')?.textContent?.trim()).toBe('My Agent needs 2 answers from you');
+      expect(banner.querySelector('[data-not-waiting]')).toBeNull(); // the card waits on the agent now
+      expect(target.querySelector('.agent-badge')).toBeNull();
+    } finally {
+      await close();
+    }
+  });
+
   it('shows a review for the viewer as a banner saying what to check, in place of the badge', async () => {
     const standing = { line: 'Check the totals in the March column', by_id: 'sc', at: '2026-10-29T11:00:00Z', move_id: 'me' };
     const agent = { state: 'review' as const, by: 'sc', at: '2026-10-29T11:00:00Z', note: 'Here is the weekly report.' };
@@ -609,7 +626,7 @@ describe('TaskModal questions and reviews', () => {
       expect(target.querySelector('.tw-head')?.textContent).not.toContain('weekly report');
       expect(target.querySelector('.agent-badge')).toBeNull();
       expect(target.querySelector('[data-standing]')).toBeNull();
-      banner.querySelector<HTMLButtonElement>('[data-mark-reviewed]')!.click();
+      banner.querySelector<HTMLButtonElement>('[data-keep-open]')!.click();
       expect(postMock).toHaveBeenCalledWith('/items/I1/report', { state: 'idle', comment: false });
     } finally {
       await close();
@@ -639,7 +656,7 @@ describe('TaskModal questions and reviews', () => {
     try {
       expect(target.querySelector('[data-banner="review"]')).toBeNull();
       expect(target.querySelector('[data-standing-move]')).toBeNull();
-      expect(target.querySelector('.agent-badge [data-mark-reviewed]')).not.toBeNull();
+      expect(target.querySelector('.agent-badge [data-approve]')).not.toBeNull();
     } finally {
       await close();
     }
@@ -661,14 +678,14 @@ describe('TaskModal questions and reviews', () => {
     }
   });
 
-  it('closes the task window when pressing OK, close on a held finished card', async () => {
+  it('closes the task window when approving a held finished card', async () => {
     const standing = { line: 'Drafted the quarterly memo', by_id: 'sc', at: '2026-10-29T11:00:00Z', move_id: 'me' };
     const agent = { state: 'review' as const, finished: true, by: 'sc', at: '2026-10-29T11:00:00Z', note: 'Done.' };
     const { patch } = await import('../../lib/api');
     vi.mocked(patch).mockResolvedValueOnce({ ...item({ id: 'I1', list_id: 'L1', status: LIST.statuses[2] }) });
     const { target, close } = await open(makeDetail({ waiting_on_account_id: null, ask: null, agent, standing }));
     try {
-      const okBtn = target.querySelector<HTMLButtonElement>('[data-ok-close]')!;
+      const okBtn = target.querySelector<HTMLButtonElement>('[data-approve]')!;
       expect(okBtn).not.toBeNull();
       okBtn.click();
       await Promise.resolve();
