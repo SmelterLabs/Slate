@@ -220,6 +220,7 @@
         { identifier: identifier.trim(), password, label: 'Browser sign-in' },
         null,
       );
+      if (location.hash === '#/home' || location.hash === '#/setup') history.replaceState(null, '', location.pathname);
       await board.adoptCookieSession();
     } catch (err) {
       error = err instanceof Error ? err.message : 'Sign-in failed. Check your credentials.';
@@ -249,6 +250,7 @@
     busy = true;
     try {
       await api('POST', '/auth/magic-link/verify', { token: magicLink }, null);
+      if (location.hash === '#/home' || location.hash === '#/setup') history.replaceState(null, '', location.pathname);
       await board.adoptCookieSession();
     } catch (err) {
       error = err instanceof Error ? err.message : 'Could not sign in with this link.';

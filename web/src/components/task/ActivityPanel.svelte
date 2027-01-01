@@ -295,8 +295,13 @@
     return SOURCES[ev.source];
   }
 
+  const isGuest = $derived(board.me?.account.role === 'guest');
+
   function eventText(ev: SlateEvent, times: number): string {
-    const who = ev.actor_id === task.me ? 'You' : (board.accountName(ev.actor_id) ?? 'Someone');
+    const who =
+      ev.actor_id === task.me
+        ? 'You'
+        : (board.accountName(ev.actor_id) ?? (ev.source === 'system' ? 'Slate' : 'Someone'));
     const what = verb(ev, { ...ctx, now: board.now });
     return `${who} ${what}${times > 1 && ev.field === 'body_md' ? ` (${times} saves)` : ''}`;
   }
@@ -542,7 +547,7 @@
             {#if r.event.type === 'item.status_changed'}
               {@const from = statusOf(r.event.before)}
               {@const to = statusOf(r.event.after)}
-              {r.event.actor_id === task.me ? 'You' : (board.accountName(r.event.actor_id) ?? 'Someone')} changed status
+              {r.event.actor_id === task.me ? 'You' : (board.accountName(r.event.actor_id) ?? (r.event.source === 'system' ? 'Slate' : 'Someone'))} changed status
               {#if from}from <span class="st" style="--c: {statusColor(from)}; --ink: {statusInk(from)}">{from.name}</span>{/if}
               to <span class="st" style="--c: {statusColor(to)}; --ink: {statusInk(to)}">{to?.name ?? '?'}</span>
             {:else}
@@ -551,7 +556,7 @@
             {#if showSource(r.event)}<span class="src">{sourceLabel(r.event)}</span>{/if}
           </span>
           <time datetime={r.at}>{stamp(r.at, board.now)}</time>
-          {#if canRevert(r.event, task.me)}
+          {#if !isGuest && canRevert(r.event, task.me)}
             <button
               class="revert"
               data-revert={r.event.id}

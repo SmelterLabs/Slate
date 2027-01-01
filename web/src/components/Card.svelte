@@ -242,8 +242,11 @@
         ></span>{item.status.name}</span
       >
     {/if}
-    {#if show.has('assignees') && item.assignees.length}
-      <span class="pill people"><Avatars people={item.assignees} named /></span>
+    {#if show.has('assignees') && (item.assignees.length || item.assigned_hidden)}
+      <span class="pill people">
+        {#if item.assignees.length}<Avatars people={item.assignees} named />{/if}
+        {#if item.assigned_hidden}<span class="team-pill" data-assigned-hidden>With the team</span>{/if}
+      </span>
     {/if}
     {#if showList && show.has('list') && board.lists[item.list_id]}
       <span class="pill muted-pill list-chip" title="List"><Icon name="list" />{board.lists[item.list_id].name}</span>

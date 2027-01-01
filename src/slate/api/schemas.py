@@ -670,6 +670,11 @@ class ItemOut(BaseModel):
         default=None, description="When a trashed item is deleted for good (null: kept)"
     )
     assignees: list[AssigneeOut]
+    assigned_hidden: bool = Field(
+        default=False,
+        description="True for a guest when an account outside their project view is assigned "
+        "to this card, without revealing its name, kind, count or activity",
+    )
     tags: list[str]
     custom_fields: dict[str, Any] = Field(
         default_factory=dict,

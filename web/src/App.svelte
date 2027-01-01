@@ -62,6 +62,8 @@
   let sheet = $state(false);
   let palette = $state(false);
   let quickAddOpen = $state(false);
+  /** True when the app opened on the bare root (or right after sign-in) before routing a 1-project guest. */
+  let bareLanding = $state(location.hash === '' || location.hash === '#' || location.hash === '#/');
   /** My Work or Inbox, when the hash names one; otherwise the scope page. */
   let page = $state<Page | null>(pageOf(location.hash));
   const kiosk = isKiosk(location.search, location.hash);
@@ -170,7 +172,24 @@
       started = true;
       if (!board.ready) void board.start();
     }
-    if (!board.token) started = false;
+    if (!board.token) {
+      started = false;
+      bareLanding = true;
+    }
+  });
+
+  // A guest with one project opens straight into it; several projects open My Work.
+  $effect(() => {
+    if (!bareLanding || !board.ready) return;
+    bareLanding = false;
+    if (board.me?.account.role !== 'guest') return;
+    const h = location.hash;
+    if (h && h !== '#' && h !== '#/' && h !== '#/home') return;
+    const activeSections = board.sections.filter((s) => !s.archived_at);
+    if (activeSections.length === 1) {
+      history.replaceState(history.state, '', `#/section/${activeSections[0].id}`);
+      readHash();
+    }
   });
 
   // The inbox follows the board's stream once it is live; opening a task reads its entries.

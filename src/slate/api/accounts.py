@@ -16,11 +16,12 @@ from pydantic import (
     StrictInt,
     field_validator,
 )
+from sqlalchemy import select
 
 from slate import dates, mailer
 from slate.api import collaboration
 from slate.api.auth import AdminAuth, DbSession, ReadAuth, WriteAuth
-from slate.models import Account, Token
+from slate.models import SYSTEM_HANDLE, Account, Token
 from slate.ratelimit import limiter
 from slate.service import access, accounts, agent_rules, aiadd, lists
 from slate.service.errors import Forbidden
@@ -288,6 +289,11 @@ class MeOut(BaseModel):
     allow_member_byo: bool = Field(
         default=True,
         description="Whether workspace members may register and connect their own personal agents",
+    )
+    system_account_id: str | None = Field(
+        default=None,
+        description="Account id of Slate's built-in system account (`slate`) so system events "
+        "such as reminders display as Slate",
     )
 
 
@@ -630,6 +636,10 @@ def me_view(session, principal: accounts.Principal) -> MeOut:
     token = session.get(Token, principal.token_id)
     inbox = lists.inbox_list_id(session)
     visible_inbox = inbox if (inbox and lists.can_file_inbox(session, inbox)) else None
+    with access.unrestricted(session):
+        system_account_id = session.scalar(
+            select(Account.id).where(Account.handle == SYSTEM_HANDLE)
+        )
     return MeOut(
         account=AccountOut.model_validate(principal.account),
         scopes=_ordered(principal.scopes),
@@ -646,6 +656,7 @@ def me_view(session, principal: accounts.Principal) -> MeOut:
         agent_start_time=dates.format_hhmm(dates.agent_start_time()),
         session_expires_at=token.expires_at if token and token.browser_session else None,
         allow_member_byo=agent_rules.allow_member_byo(session),
+        system_account_id=system_account_id,
         account_email=principal.account.email,
         has_password=bool(principal.account.password_hash),
     )

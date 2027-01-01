@@ -80,10 +80,12 @@ test('admin invitation UI, guest project, cookie reload, docs, discussion, logou
   const peer = await api('POST', '/accounts', { handle: 'project-peer', display_name: 'Peer Guest', kind: 'person', role: 'guest' });
   await api('PUT', '/shares', { account_id: peer.id, scope_kind: 'section', scope_id: section.id, level: 'edit' });
   await expect(guest.getByLabel('Project participants')).toContainText('Peer Guest');
-  await guest.getByText('External whiteboard settings', { exact: true }).click();
-  await guest.getByRole('button', { name: 'Edit whiteboard link' }).click();
-  await guest.getByLabel('Whiteboard HTTPS URL').fill('https://example.com/customer-board');
-  await guest.getByRole('button', { name: 'Save whiteboard', exact: true }).click();
+  await expect(guest.getByText('External whiteboard settings', { exact: true })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.getByText('External whiteboard settings', { exact: true }).click();
+  await page.getByRole('button', { name: 'Edit whiteboard link' }).click();
+  await page.getByLabel('Whiteboard HTTPS URL').fill('https://example.com/customer-board');
+  await page.getByRole('button', { name: 'Save whiteboard', exact: true }).click();
   await expect(guest.getByRole('link', { name: 'Open whiteboard' })).toHaveAttribute('href', 'https://example.com/customer-board');
   expect((await api('GET', `/sections/${section.id}/project`)).section.whiteboard_url).toBe('https://example.com/customer-board');
   await guest.getByLabel('New project list').fill('Ideas');

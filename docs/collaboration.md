@@ -52,6 +52,8 @@ read the token row, so a sign-out shows as `session_revoked_at`; the panel reloa
 `web/src/lib/collaboration.test.ts`, the pasted-link path in `web/e2e/collaboration.spec.ts`, and
 `web/e2e/access-removal-and-private.spec.ts`.
 
+- **Project first page, guest menu and hidden assignees.** `GET /sections/{id}/project` also returns `invited_by_name` for a guest viewer (from their section invitation or share, only when created by a person) so a single-project guest lands on their project with a short welcome, a **Needs you here** list (open questions and tasks assigned to them, count matching rendered rows, or one plain sentence when empty), then tasks and pages; guests in several projects land on **My Work**. For everyone, tasks appear first above a compact foldable **Project home** panel remembered per person (`prefs.project_home_folded`). Guest menus omit **Repeating**, **Agents**, **Templates**, **Import CSV**, **External whiteboard settings**, **Save as template** and task-history **Revert** while keeping server permissions unchanged, and opening Chat waits for the channel list to open a readable channel instead of requesting `general`. On cards assigned to a workspace agent, `ItemOut.assigned_hidden` is `true` for guests so the UI shows **With the team** with no name, kind, count or activity; `GET /me` exposes `system_account_id` so Slate reminders and system events read **Slate** instead of **Someone**. Tests: `tests/test_guest_first_page_and_team_flag.py`, `web/e2e/guest-first-page.spec.ts`, `web/e2e/guest-nav.spec.ts`.
+
 ## Who gives an agent work
 
 `guests.may_reach` is the one rule, asked by every path that asks, assigns, hands over

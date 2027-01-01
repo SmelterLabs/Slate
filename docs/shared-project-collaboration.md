@@ -1,6 +1,6 @@
 # Shared project collaboration
 
-A project is a **private section**, not a second workspace or a separate hierarchy. The section home links its accessible lists (Work/Ideas are ordinary lists), section/list docs, the section's discussion channel, participant identities and an optional external whiteboard. No lists, agents or outbound messages are created automatically.
+A project is a **private section**, not a second workspace or a separate hierarchy. Tasks appear first above a compact foldable **Project home** panel (remembered per person in `prefs.project_home_folded`) linking its accessible lists (Work/Ideas are ordinary lists), section/list docs, the section's discussion channel, participant identities and (for non-guests) external whiteboard settings. A guest shared into a single project lands directly on it with a short welcome naming the project and who invited them (`GET /sections/{id}/project` `invited_by_name`) and a **Needs you here** section above the tasks; guests in multiple projects land on **My Work**. No lists, agents or outbound messages are created automatically.
 
 ## Invitation and browser-session contract
 
@@ -44,7 +44,7 @@ Guests can post in that chat. **Guest-role project agents wake only on an explic
 
 ## Sidebar
 
-The four primary entries are **My Work, Inbox, Chat, Everything** (`components/Nav.svelte`). **Docs & Files**, **Agents** and **Archive** live under an accessible **More** disclosure, keeping their role/access conditions; Settings and its categories (Members, Health, the Audit log) are behind the gear in the sidebar footer. Expansion preference is local to this browser **and account**. Opening a secondary deep link expands More and labels it with the selected destination (`More · <page>`); collapsing it still identifies that destination. Selecting an entry closes the phone drawer. A guest's Chat entry opens a channel it can see, never General (`web/e2e/guest-nav.spec.ts`).
+The primary entries are **My Work, Inbox, Chat, Everything, Docs**, plus **Repeating** and **Agents** for non-guests (`components/Nav.svelte`); **Archive** lives under an accessible **More** disclosure, and Settings (with Members, Health and the Audit log) sits behind the gear in the sidebar footer. Expansion preference is local to this browser **and account**. Opening a secondary deep link expands More and labels it with the selected destination (`More · <page>`); collapsing it still identifies that destination. Selecting an entry closes the phone drawer. A guest's Chat entry (both the desktop panel and the full Chat page) waits for the channel list and opens a channel the guest can see, never requesting General (`web/e2e/guest-nav.spec.ts`, `web/e2e/guest-first-page.spec.ts`).
 
 Drag a section heading above/below another heading to reorder entire sections. A distinct drag type prevents collision with list dragging. Drop indicators show placement. **⋯ → Move up / Move down** is the keyboard/touch fallback. Both use atomic `/batch` section position updates, the ordinary service events, and readback; reload and second boards retain ordering. Lists never change section during a section drag. Guests/limited tokens get no drag or enabled section-order controls.
 

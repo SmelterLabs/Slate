@@ -5,6 +5,7 @@
   // button. Every action is in both.
   import { badge, channelIcon, chatHref, type Channel } from '../../lib/chat';
   import { chat } from '../../lib/chat.svelte';
+  import { panelChannelFor } from '../../lib/chatpanel';
   import Icon from '../Icon.svelte';
   import ChannelView from './ChannelView.svelte';
 
@@ -15,9 +16,17 @@
     chat.channels.filter((c) => !q.trim() || c.name.toLowerCase().includes(q.trim().toLowerCase())),
   );
   // With nothing picked, a wide screen opens the first channel it can see (General, unless
-  // this is a guest, who has no General); a phone shows the list.
+  // this is a guest, who has no General); a phone shows the list. If a guest arrives on
+  // `#/chat/general` directly, wait for the channel list and move to a readable channel instead
+  // of hitting "channel general not found".
   const wide = typeof matchMedia === 'function' ? matchMedia('(min-width: 761px)').matches : true;
-  const open = $derived(channelKey ?? (wide ? (chat.channels[0]?.key ?? null) : null));
+  const open = $derived.by(() => {
+    if (channelKey === 'general') {
+      if (!chat.loaded) return null;
+      return panelChannelFor('general', chat.channels);
+    }
+    return channelKey ?? (wide ? (chat.channels[0]?.key ?? null) : null);
+  });
 
   function indent(c: Channel): boolean {
     return c.kind === 'list';

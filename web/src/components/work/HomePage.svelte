@@ -24,7 +24,7 @@
   const fresh = $derived(groupEntries(inbox.entries.filter((e) => !e.read && !isActivityEntry(e))).slice(0, 6));
 
   function line(e: InboxEntry): string {
-    const who = board.accountName(e.event.actor_id) ?? 'Someone';
+    const who = board.accountName(e.event.actor_id) ?? (e.event.source === 'system' ? 'Slate' : 'Someone');
     return `${who} ${verb(e.event, { name: (id) => board.accountName(id), status: statusName, title: (id) => board.items[id]?.title, now: board.now })}`;
   }
   function statusName(id: string): string | undefined {

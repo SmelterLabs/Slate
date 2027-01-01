@@ -434,6 +434,6 @@ export function eventTypeLabel(type: string): string {
 }
 
 export function describe(ev: SlateEvent, ctx: HistoryContext): string {
-  const who = ctx.name(ev.actor_id) ?? 'Someone';
+  const who = ctx.name(ev.actor_id) ?? (ev.source === 'system' ? 'Slate' : 'Someone');
   return `${who} ${verb(ev, ctx)} · ${ago(ev.at, ctx.now)} ${SOURCES[ev.source] ?? ''}`.trim();
 }

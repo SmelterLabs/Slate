@@ -394,15 +394,17 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 - Used or unavailable links lead with **Already joined? Sign in** and device-link guidance; opening a new link clears any previous error.
 - **Remove** on a person in Share ends their section share, section invitations and (when no other shares remain) every browser session across all devices in one change; guests in other sections keep those. A removed guest signing in sees plainly that nothing is shared any more.
 - Cancel a pending invitation on its own, or sign out one device from an accepted invitation row; every row shows the guest's name and its device or date.
-- Project home with lists, drawers, pages, chat, participants and a whiteboard link.
-- Guest menu offers only what a guest may do.
+- Project home puts tasks first above a compact foldable panel (lists, pages & drawers, participants, and whiteboard settings for non-guests) that remembers its folded state per person.
+- Guest first page: a guest in one project opens there (several projects open My Work) with a short welcome naming the project and inviter, Needs you here (questions asked of them and assigned tasks, with a matching count or one plain sentence when empty), then tasks and pages.
+- Guest menu offers only what a guest may use (hiding Repeating, Agents, Templates, Import CSV, whiteboard settings and task history Revert; server permissions stay as enforced) and opens Chat directly to a readable channel instead of General.
+- Reminders and other system events from Slate display as Slate (never Someone) for every role.
 - Digests and notifications show a guest only what it can reach now.
 
 ### Guest boundaries
 
 [Collaboration](docs/collaboration.md)
 
-- Keep workspace agent identities and their activity out of guest responses.
+- Keep workspace agent identities and their activity out of guest responses; cards assigned to a hidden workspace agent show "With the team" (`assigned_hidden: true`) with no name, kind, count or activity.
 - Members-only chat marked "hidden from guests".
 - A guest cannot ask, assign, run, wake or steer a workspace agent's card.
 - Error messages and event replay name no hidden account.

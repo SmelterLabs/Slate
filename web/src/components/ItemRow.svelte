@@ -141,7 +141,10 @@
     {:else if c.kind === 'priority'}
       <span class="cell c-prio prio-{item.priority ?? 'none'}" data-col={c.key} role="cell">{item.priority ? priorityLabel(item.priority) : ''}</span>
     {:else if c.kind === 'assignees'}
-      <span class="cell c-who" data-col={c.key} role="cell"><Avatars people={item.assignees} /></span>
+      <span class="cell c-who" data-col={c.key} role="cell">
+        {#if item.assignees.length}<Avatars people={item.assignees} />{/if}
+        {#if item.assigned_hidden}<span class="team-pill" data-assigned-hidden>With the team</span>{/if}
+      </span>
     {:else if c.kind === 'tags'}
       <span class="cell c-tags" data-col={c.key} role="cell">{#each item.tags as t (t)}<TagPill name={t} />{/each}</span>
     {:else if c.kind === 'description'}

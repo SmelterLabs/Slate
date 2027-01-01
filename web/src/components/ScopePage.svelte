@@ -88,6 +88,7 @@
         ? !!board.sections.find((s) => s.id === scope.id)?.private
         : false,
   );
+  const isGuest = $derived(board.me?.account.role === 'guest');
 
   // Quick add only where this token may file tasks (a guest with a view share gets none).
   const canAdd = $derived(
@@ -204,7 +205,7 @@
         >{/if}
     </div>
     <div class="list-head-right">
-      {#if scope.kind === 'list' && !isDrawer && canAdd && !kiosk}
+      {#if scope.kind === 'list' && !isDrawer && canAdd && !kiosk && !isGuest}
         <button class="share-btn" type="button" onclick={() => (templatesOpen = true)} title="Save or apply task and list templates"
           >Templates</button
         >
@@ -246,9 +247,11 @@
       </a>
     </nav>
   {/if}
-  <!-- A private section is a project with its own membership: it gets the project home. Open
-       sections keep their board at the top. -->
-  {#if scope.kind === 'section' && isPrivate && !inChat && !inDocs && !kiosk}{#key scope.id}<ProjectHome id={scope.id} />{/key}{/if}
+  <!-- For a guest on a private project: welcome + what needs them now come first, then tasks.
+       For everyone: tasks come before the compact foldable Project home panel. -->
+  {#if scope.kind === 'section' && isPrivate && !inChat && !inDocs && !kiosk && isGuest}
+    {#key scope.id}<ProjectHome id={scope.id} part="welcome" />{/key}
+  {/if}
   {#if inDocs && scope.kind === 'section'}
     {#key scope.id}
       <SectionDocsTab sectionId={scope.id} canEdit={atLeast(level ?? undefined, 'edit')} />
@@ -329,6 +332,9 @@
   {/if}
   <!-- Under the tasks on screen, which must not move when this comes and goes. -->
   {#if board.partial && !kiosk && shown && (board.restLate || groups.every((g) => g.pending))}{@render toCome()}{/if}
+  {#if scope.kind === 'section' && isPrivate && !inChat && !inDocs && !kiosk}
+    {#key scope.id}<ProjectHome id={scope.id} part="details" />{/key}
+  {/if}
   {/if}
   {/if}
 </section>

@@ -57,7 +57,7 @@
 </script>
 
 <section class="docs-hub" aria-label="Project docs" data-testid="docs-hub">
-  <h3>Drawers</h3>
+  <h3>Pages &amp; drawers</h3>
   {#if failed}
     <p class="muted small">Could not load the documents.</p>
   {:else if !hub}
@@ -65,12 +65,12 @@
   {:else}
     {#each hub.drawers as d (d.list.id)}
       <a class="project-link hub-drawer" href="#/list/{d.list.id}" data-testid="hub-drawer">
-        <span><Icon name="folder" size={13} /> {d.list.name}</span>
+        <span><Icon name="folder" size={13} /> {d.list.name}</span>{' '}
         <span class="muted">{d.counts.docs}{#if d.needs_you} · <span class="hub-need-count">{d.needs_you} need{d.needs_you === 1 ? 's' : ''} you</span>{/if}</span>
       </a>
     {/each}
     {#each hub.pages as p (p.id)}
-      <a class="project-link" href="#/docs/{p.id}"><span>{p.icon ?? docGlyph(p)} {p.title}</span><span class="muted">page</span></a>
+      <a class="project-link" href="#/docs/{p.id}"><span>{p.icon ?? docGlyph(p)} {p.title}</span>{' '}<span class="muted">page</span></a>
     {/each}
     {#if !hub.drawers.length && !hub.pages.length}<p class="muted small">No drawers or pages in this project yet.</p>{/if}
     {#if canEdit}

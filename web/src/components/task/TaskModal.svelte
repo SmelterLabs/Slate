@@ -433,14 +433,18 @@
       { label: 'Copy as Markdown', onselect: () => copy(`- [${d.status?.kind === 'done' ? 'x' : ' '}] ${d.title} (${task.link(d.id)})`, 'Markdown') },
       { label: 'Attach files', onselect: () => picker?.click() },
       { label: 'Add checklist', onselect: () => void task.addChecklist(d.id) },
-      {
-        label: 'Save as template',
-        onselect: () => {
-          void api('POST', `/templates/from-item/${d.id}`, { name: d.title, shared: false })
-            .then(() => board.flash(`Saved "${d.title}" as a template`))
-            .catch((e) => board.fail(e));
-        },
-      },
+      ...(board.me?.account.role === 'guest'
+        ? []
+        : [
+            {
+              label: 'Save as template',
+              onselect: () => {
+                void api('POST', `/templates/from-item/${d.id}`, { name: d.title, shared: false })
+                  .then(() => board.flash(`Saved "${d.title}" as a template`))
+                  .catch((e) => board.fail(e));
+              },
+            },
+          ]),
     ];
     if (canMove) out.push({ label: 'Move to…', onselect: () => (moveOpen = true) });
     if (parent) out.push({ label: 'Open parent task', onselect: () => board.open(parent.id) });
@@ -719,6 +723,7 @@
         <div class="tw-rest">
         <div class="prop-strip" data-prop-strip>
           <div class="prop-item prop-assignees" data-tw-assignees>
+            {#if d.assigned_hidden}<span class="chip team-pill" data-assigned-hidden>With the team</span>{/if}
             <AssigneePicker assignees={d.assignees} onchange={(handles) => save({ assignees: handles })} />
           </div>
           <div class="prop-item prop-priority" data-tw-priority>

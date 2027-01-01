@@ -311,6 +311,19 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
     # A project's guest sees no trace of a workspace agent (service/guests.py): not its badge,
     # its session link, a wait on it or its name as the card's maker.
     hide = guests.workspace_agent_ids(session) if guests.viewer_is_guest(session) else set()
+    hidden_assigned: set[str] = set()
+    if hide and ids:
+        with access.unrestricted(session):
+            hidden_assigned = set(
+                session.scalars(
+                    select(ItemAssignee.item_id)
+                    .where(
+                        ItemAssignee.item_id.in_(ids),
+                        ItemAssignee.account_id.in_(hide),
+                    )
+                    .distinct()
+                )
+            )
     stall_actors: dict[str, str] = {}
     stalled_ids = [item.id for item in items if item.stalled_at is not None] if hide else []
     if stalled_ids:
@@ -394,6 +407,7 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
                     {"id": a.id, "handle": a.handle, "display_name": a.display_name, "kind": a.kind}
                     for a in assignees[item.id]
                 ],
+                "assigned_hidden": item.id in hidden_assigned,
                 "tags": tag_names[item.id],
                 "custom_fields": custom_field_values.get(item.id, {}),
                 "subtask_count": subtasks.get(item.id, 0),

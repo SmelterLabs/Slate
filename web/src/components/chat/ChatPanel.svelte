@@ -10,17 +10,18 @@
   import ChannelView from './ChannelView.svelte';
 
   let picking = $state(false);
-  // A remembered channel this account cannot see (a guest's browser starts on General; a list
-  // was unshared or archived) would load as "channel not found": move to one it can.
+  // Wait for the channel list and resolve to a channel this account can see BEFORE mounting
+  // ChannelView: a guest's browser starts with `general`, which they cannot read, and firing a
+  // read before switching would show "channel general not found".
+  const resolvedChannel = $derived(chat.loaded ? panelChannelFor(chatPanel.channel, chat.channels) : null);
   $effect(() => {
-    if (!chat.loaded) return;
-    const to = panelChannelFor(chatPanel.channel, chat.channels);
-    if (to && to !== chatPanel.channel) chatPanel.pick(to);
+    if (resolvedChannel && resolvedChannel !== chatPanel.channel) chatPanel.pick(resolvedChannel);
   });
-  const current = $derived(chat.channel(chatPanel.channel));
-  const muted = $derived(chat.isMuted(chatPanel.channel));
+  const activeChannel = $derived(resolvedChannel ?? '');
+  const current = $derived(activeChannel ? chat.channel(activeChannel) : undefined);
+  const muted = $derived(activeChannel ? chat.isMuted(activeChannel) : false);
   // The panel's own badge counts the other channels: the open one is read as you look.
-  const elsewhere = $derived(chat.channels.filter((c) => c.key !== chatPanel.channel));
+  const elsewhere = $derived(chat.channels.filter((c) => c.key !== activeChannel));
   const mentions = $derived(elsewhere.reduce((n, c) => n + c.mentions, 0));
   const unread = $derived(elsewhere.reduce((n, c) => n + c.unread, 0));
 
@@ -56,7 +57,7 @@
   }
 </script>
 
-<aside class="chat-panel" class:dragging class:fullscreen={chatPanel.fullscreen} aria-label="Chat panel" data-chat-panel={chatPanel.channel} style="--chat-panel-w: {chatPanel.width}px">
+<aside class="chat-panel" class:dragging class:fullscreen={chatPanel.fullscreen} aria-label="Chat panel" data-chat-panel={activeChannel} style="--chat-panel-w: {chatPanel.width}px">
   {#if !chatPanel.fullscreen}
     <button
       type="button"
@@ -74,7 +75,7 @@
   <header class="chat-panel-head">
     <Dropdown float title="Switch chat" cls="chat-panel-pick" bind:open={picking}>
       {#snippet label()}
-        <Icon name={channelIcon(current ?? { key: chatPanel.channel })} size={14} />
+        <Icon name={channelIcon(current ?? { key: activeChannel })} size={14} />
         <span class="chat-panel-name">{current?.name ?? 'Chat'}</span>
         <Icon name="down" size={12} />
         {#if mentions}<span class="count hot" aria-label="{mentions} mentions elsewhere">@{badge(mentions)}</span
@@ -82,7 +83,7 @@
       {/snippet}
       <nav class="menu chat-panel-list" aria-label="Chats">
         {#each chat.channels as c (c.key)}
-          <button class:active={c.key === chatPanel.channel} class:unread={c.unread > 0} class:indent={c.kind === 'list'} onclick={() => pick(c.key)}>
+          <button class:active={c.key === activeChannel} class:unread={c.unread > 0} class:indent={c.kind === 'list'} onclick={() => pick(c.key)}>
             <Icon name={channelIcon(c)} size={13} />
             <span class="grow">{c.name}</span>
             {#if c.mentions}<span class="count hot">@{badge(c.mentions)}</span>{:else if c.unread}<span class="count">{badge(c.unread)}</span>{/if}
@@ -94,11 +95,12 @@
       type="button"
       class="icon mute-btn"
       class:muted
-      data-mute-channel={chatPanel.channel}
+      data-mute-channel={activeChannel}
+      disabled={!activeChannel}
       aria-pressed={muted}
       aria-label={muted ? `Unmute ${current?.name ?? 'chat'}` : `Mute ${current?.name ?? 'chat'}`}
       title={muted ? 'Unmute channel notifications' : 'Mute channel notifications'}
-      onclick={() => void chat.toggleMute(chatPanel.channel)}
+      onclick={() => { if (activeChannel) void chat.toggleMute(activeChannel); }}
     ><Icon name={muted ? 'bellOff' : 'bell'} size={15} /></button>
     <button
       class="icon"
@@ -113,12 +115,18 @@
       aria-pressed={chatPanel.fullscreen}
       onclick={() => chatPanel.toggleFullscreen()}
     ><Icon name={chatPanel.fullscreen ? 'collapse' : 'expand'} size={16} /></button>
-    <a class="icon" href={chatHref(chatPanel.channel, chatPanel.thread)} title="Open as a page" aria-label="Open chat as a page" onclick={() => chatPanel.expand(location.hash)}
+    <a class="icon" href={activeChannel ? chatHref(activeChannel, chatPanel.thread) : '#/chat'} title="Open as a page" aria-label="Open chat as a page" onclick={() => chatPanel.expand(location.hash)}
       ><Icon name="open" size={16} /></a
     >
     <button class="icon" aria-label="Close chat" title="Close chat" onclick={() => chatPanel.hide()}><Icon name="x" size={18} /></button>
   </header>
-  {#key chatPanel.channel}
-    <ChannelView channelKey={chatPanel.channel} threadId={chatPanel.thread} compact onthread={(id) => chatPanel.setThread(id)} />
-  {/key}
+  {#if resolvedChannel}
+    {#key resolvedChannel}
+      <ChannelView channelKey={resolvedChannel} threadId={chatPanel.thread} compact onthread={(id) => chatPanel.setThread(id)} />
+    {/key}
+  {:else if !chat.loaded}
+    <p class="muted pad-row">Loading chat…</p>
+  {:else}
+    <p class="muted pad-row">No chats available yet.</p>
+  {/if}
 </aside>

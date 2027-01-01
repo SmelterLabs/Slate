@@ -9,6 +9,7 @@
   import { badge } from '../lib/chat';
   import { chat } from '../lib/chat.svelte';
   import { build } from '../lib/build.svelte';
+  import { panelChannelFor } from '../lib/chatpanel';
   import { chatPanel } from '../lib/chatpanel.svelte';
   import { PAGE_LABELS, type Page } from '../lib/route';
   import type { List, Section } from '../lib/types';
@@ -29,8 +30,14 @@
       return;
     }
     e.preventDefault();
-    if (key) chatPanel.show(key);
-    else chatPanel.toggle();
+    if (key) {
+      chatPanel.show(key);
+    } else if (chatPanel.open) {
+      chatPanel.hide();
+    } else {
+      const resolved = chat.loaded ? panelChannelFor(chatPanel.channel, chat.channels) : null;
+      chatPanel.show(resolved ?? undefined);
+    }
     onpick();
   }
 
@@ -58,6 +65,7 @@
   const secondary = $derived(moreDestination(page) && !settingsPage);
   $effect(() => { if (secondary) moreOpen = true; });
   const todayCount = $derived(board.todayCount);
+  const isGuest = $derived(board.me?.account.role === 'guest');
   const canReorder = $derived(canCreateSections(board.me));
   let draggingSection = $state<string | null>(null);
   let sectionDrop = $state<{ id: string; after: boolean } | null>(null);
@@ -405,12 +413,14 @@
   <a class="nav-item" href="#/docs" onclick={onpick} class:active={page === 'docs'}>
     <span class="nav-label"><Icon name="page" size={15} /><span>Docs</span></span>
   </a>
-  <a class="nav-item" href="#/rules" onclick={onpick} class:active={page === 'rules'}>
-    <span class="nav-label"><Icon name="repeat" size={15} /><span>Repeating</span></span>
-  </a>
-  <a class="nav-item" href="#/agents" onclick={onpick} class:active={page === 'agents'}>
-    <span class="nav-label"><Icon name="robot" size={15} /><span>Agents</span></span>
-  </a>
+  {#if !isGuest}
+    <a class="nav-item" href="#/rules" onclick={onpick} class:active={page === 'rules'}>
+      <span class="nav-label"><Icon name="repeat" size={15} /><span>Repeating</span></span>
+    </a>
+    <a class="nav-item" href="#/agents" onclick={onpick} class:active={page === 'agents'}>
+      <span class="nav-label"><Icon name="robot" size={15} /><span>Agents</span></span>
+    </a>
+  {/if}
   <button class="nav-item" aria-expanded={moreOpen} aria-controls="nav-more" onclick={() => { moreOpen = !moreOpen; withStorage((storage) => storage.setItem(moreKey, String(moreOpen)), undefined); }}>
     <span class="nav-label"><Icon name="chevron" size={15} />{secondary && page ? `More · ${PAGE_LABELS[page]}` : 'More'}</span>
   </button>

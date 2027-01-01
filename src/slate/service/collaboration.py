@@ -524,4 +524,34 @@ def project(session: Session, section_id: str) -> dict:
                 "level": entry["level"],
             }
         )
-    return {"section": snapshot(section), "participants": participants}
+    invited_by_name: str | None = None
+    if caller and caller.role == Role.guest:
+        with access.unrestricted(session):
+            inviter_id = session.scalar(
+                select(Invitation.created_by)
+                .where(
+                    Invitation.account_id == caller.account_id,
+                    Invitation.section_id == section_id,
+                    Invitation.created_by != caller.account_id,
+                )
+                .order_by(Invitation.accepted_at.desc(), Invitation.created_at.desc())
+                .limit(1)
+            )
+            if inviter_id is None:
+                inviter_id = session.scalar(
+                    select(Share.created_by)
+                    .where(
+                        Share.account_id == caller.account_id,
+                        Share.scope_kind == "section",
+                        Share.scope_id == section_id,
+                    )
+                    .limit(1)
+                )
+            inviter = session.get(Account, inviter_id) if inviter_id else None
+            if inviter is not None and inviter.kind == AccountKind.person:
+                invited_by_name = inviter.display_name
+    return {
+        "section": snapshot(section),
+        "participants": participants,
+        "invited_by_name": invited_by_name,
+    }

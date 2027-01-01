@@ -55,6 +55,7 @@ const FIRST_FIELDS: Record<
   updated_at: true,
   archived_at: true,
   assignees: true,
+  assigned_hidden: true,
   tags: true,
   custom_fields: true,
   subtask_count: true,

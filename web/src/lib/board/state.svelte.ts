@@ -390,6 +390,7 @@ export class BoardState {
   }
 
   accountName(id: string): string | undefined {
+    if (this.me?.system_account_id && id === this.me.system_account_id) return 'Slate';
     return this.accounts[id]?.display_name;
   }
 

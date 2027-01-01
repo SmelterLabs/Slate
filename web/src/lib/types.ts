@@ -340,6 +340,8 @@ export interface Item {
   updated_at: string;
   archived_at: string | null;
   assignees: Assignee[];
+  /** True for a guest when an account outside their project view is assigned to this card. */
+  assigned_hidden?: boolean;
   tags: string[];
   custom_fields?: Record<string, CustomFieldValue>;
   subtask_count: number;
@@ -676,6 +678,8 @@ export interface Prefs {
   also_show?: Record<string, { sections: string[]; everyone?: boolean; hide_own?: boolean }>;
   /** Chat channel keys whose non-mention notifications are muted for this account. */
   muted_channels?: string[];
+  /** Whether the compact Project home details panel is folded for this account. */
+  project_home_folded?: boolean;
 }
 
 export interface Me {
@@ -705,6 +709,8 @@ export interface Me {
   session_expires_at?: string | null;
   /** Whether workspace members may register and connect their own personal BYO agents. */
   allow_member_byo?: boolean;
+  /** Account id of Slate's built-in system account (`slate`), so system reminders read as Slate. */
+  system_account_id?: string | null;
   account_email?: string | null;
   has_password?: boolean;
 }
