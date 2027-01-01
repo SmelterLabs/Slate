@@ -25,7 +25,14 @@
   import TagPill from './TagPill.svelte';
   import type { Column } from './TableView.svelte';
 
-  let { item, columns }: { item: Item; columns: Column[] } = $props();
+  let {
+    item,
+    columns,
+    columnWidths,
+    hasFiller = false,
+  }: { item: Item; columns: Column[]; columnWidths?: Record<string, number>; hasFiller?: boolean } = $props();
+
+  const titleWidth = $derived(columnWidths?.title);
 
   const list = $derived(board.lists[item.list_id]);
   const closed = $derived(isClosed(item));
@@ -163,7 +170,11 @@
     board.focusId = item.id;
   }}
 >
-  <td class="t-title">
+  <td
+    class="t-title"
+    class:col-resized={titleWidth !== undefined}
+    style:--col-w={titleWidth !== undefined ? `${titleWidth}px` : undefined}
+  >
     <div class="t-title-in">
       <input
         class="select"
@@ -225,7 +236,14 @@
     </div>
   </td>
   {#each columns as c (c.key)}
-    <td class="t-cell t-{c.kind}" data-col={c.key}>
+    {@const colW = columnWidths?.[c.key]}
+    <td
+      class="t-cell t-{c.kind}"
+      class:col-resized={colW !== undefined}
+      style:--col-w={colW !== undefined ? `${colW}px` : undefined}
+      data-col={c.key}
+    >
+      <div class="t-cell-in">
       {#if c.kind === 'list'}
         <span class="muted">{list?.name ?? ''}</span>
       {:else if c.kind === 'status'}
@@ -251,6 +269,7 @@
         {@const v = c.kind === 'due' ? item.due_at : item.start_at}
         {#if isArmed}
           <DatePicker
+            float
             label={c.kind === 'due' ? 'Due' : 'Start'}
             value={v}
             dateOnly={c.kind === 'due' ? item.due_date_only : undefined}
@@ -285,7 +304,7 @@
         {/if}
       {:else if c.kind === 'tags'}
         {#if isArmed}
-          <TagEditor tags={item.tags} onchange={(tags) => save({ tags })} />
+          <TagEditor float tags={item.tags} onchange={(tags) => save({ tags })} />
         {:else}
           {#each item.tags as t (t)}<TagPill name={t} />{/each}
         {/if}
@@ -455,6 +474,8 @@
           {/if}
         {/if}
       {/if}
+      </div>
     </td>
   {/each}
+  {#if hasFiller}<td class="t-fill" aria-hidden="true"></td>{/if}
 </tr>

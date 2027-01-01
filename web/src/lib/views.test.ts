@@ -5,6 +5,8 @@ import { workspaceInstant } from './timezone';
 import type { Account, Item, List, Section } from './types';
 import {
   availableBuiltinColumns,
+  COLUMN_WIDTH_MAX,
+  COLUMN_WIDTH_MIN,
   comparator,
   customFieldColumnKey,
   daysLate,
@@ -13,15 +15,22 @@ import {
   dueBucket,
   matchFilter,
   namesUnknown,
+  normalizeColumnWidths,
   normalizeConfig,
   onDay,
   quickDays,
   refusal,
   reopenStatus,
+  reorderColumns,
   resolveColumns,
+  resolveColumnWidth,
+  resolveColumnWidths,
   ruleCount,
   runView,
+  sameConfig,
+  setColumnWidth,
   statusOfKind,
+  toggleColumnInList,
   toggleMeFilter,
   type Ctx,
   type FilterGroup,
@@ -807,8 +816,20 @@ describe('Table and List column config', () => {
       'status',
       'description',
       'latest_comment',
-      'cf:cf_a',
       'cf:cf_b',
+      'cf:cf_a',
+    ]);
+    // Custom column order (including interleaved custom fields) is preserved verbatim.
+    const customOrder = normalizeConfig(
+      { columns: ['due', customFieldColumnKey('cf_b'), 'priority', 'status', customFieldColumnKey('cf_a'), 'title'] },
+      listScope,
+    );
+    expect(resolveColumns(customOrder, listScope, lists).map((col) => col.key)).toEqual([
+      'due',
+      'cf:cf_b',
+      'priority',
+      'status',
+      'cf:cf_a',
     ]);
     // Custom fields never leak onto another list or multi-list scope.
     expect(resolveColumns(c, { kind: 'list', id: 'L2' }, lists).map((col) => col.key)).toEqual([
@@ -821,6 +842,131 @@ describe('Table and List column config', () => {
       'description',
       'latest_comment',
     ]);
+  });
+
+  it('normalizes and compares column_widths cleanly and resolves effective widths', () => {
+    const listScope: Scope = { kind: 'list', id: 'L1' };
+    const withCf: List = {
+      ...LIST,
+      custom_fields: [
+        { id: 'cf_text', list_id: 'L1', name: 'Client', field_type: 'text', options: null, position: 0, created_at: '', updated_at: '' },
+        { id: 'cf_chk', list_id: 'L1', name: 'Ready', field_type: 'checkbox', options: null, position: 1, created_at: '', updated_at: '' },
+      ],
+    };
+    const lists = { L1: withCf };
+
+    const normalized = normalizeConfig(
+      {
+        columns: ['status', 'due', 'cf:cf_text', 'cf:cf_chk'],
+        column_widths: {
+          due: 179.6,
+          title: 20,
+          'cf:cf_text': 950,
+          invalid_col: 200,
+          status: Number.NaN,
+          tags: '150' as unknown as number,
+        },
+      },
+      listScope,
+    );
+    expect(normalized.column_widths).toEqual({
+      'cf:cf_text': COLUMN_WIDTH_MAX,
+      due: 180,
+      title: COLUMN_WIDTH_MIN,
+    });
+
+    // Empty or all-invalid column_widths normalizes to absent.
+    const emptyWidths = normalizeConfig({ column_widths: {} }, listScope);
+    expect('column_widths' in emptyWidths).toBe(false);
+    expect(normalizeColumnWidths({ nope: 100, due: Number.POSITIVE_INFINITY })).toBeUndefined();
+
+    // sameConfig ignores key order inside column_widths and treats absent / undefined / {} equally.
+    const a = normalizeConfig({ column_widths: { due: 180, title: 300 } }, listScope);
+    const b = { ...a, column_widths: { title: 300, due: 180 } };
+    expect(sameConfig(a, b)).toBe(true);
+    expect(sameConfig(a, { ...a, column_widths: { title: 300, due: 200 } })).toBe(false);
+    expect(sameConfig(emptyWidths, { ...emptyWidths, column_widths: {} })).toBe(true);
+    expect(sameConfig(emptyWidths, { ...emptyWidths, column_widths: undefined })).toBe(true);
+
+    // setColumnWidth adds, updates, clears individual keys, and returns undefined on last clear.
+    let w = setColumnWidth(undefined, 'due', 210.4);
+    expect(w).toEqual({ due: 210 });
+    w = setColumnWidth(w, 'title', 999);
+    expect(w).toEqual({ due: 210, title: COLUMN_WIDTH_MAX });
+    w = setColumnWidth(w, 'due', null);
+    expect(w).toEqual({ title: COLUMN_WIDTH_MAX });
+    w = setColumnWidth(w, 'title', null);
+    expect(w).toBeUndefined();
+
+    // resolveColumnWidth / resolveColumnWidths use custom widths when present, defaults otherwise.
+    const cols = resolveColumns(normalized, listScope, lists);
+    const resolved = resolveColumnWidths(cols, normalized.column_widths);
+    expect(resolved.title).toEqual({ width: COLUMN_WIDTH_MIN, custom: true });
+    expect(resolved.due).toEqual({ width: 180, custom: true });
+    expect(resolved['cf:cf_text']).toEqual({ width: COLUMN_WIDTH_MAX, custom: true });
+    expect(resolved.status).toEqual({ width: 110, custom: false });
+    expect(resolved['cf:cf_chk']).toEqual({ width: 76, custom: false });
+    expect(resolveColumnWidth('title', undefined)).toEqual({ width: 220, custom: false });
+  });
+
+  it('reorders columns before/after targets while keeping Title pinned first', () => {
+    const cols = ['status', 'assignees', 'due', 'priority', 'cf:cf_a'];
+    expect(reorderColumns(cols, 'priority', 'status', 'before')).toEqual([
+      'priority',
+      'status',
+      'assignees',
+      'due',
+      'cf:cf_a',
+    ]);
+    expect(reorderColumns(cols, 'status', 'due', 'after')).toEqual([
+      'assignees',
+      'due',
+      'status',
+      'priority',
+      'cf:cf_a',
+    ]);
+    expect(reorderColumns(cols, 'cf:cf_a', 'assignees', 'before')).toEqual([
+      'status',
+      'cf:cf_a',
+      'assignees',
+      'due',
+      'priority',
+    ]);
+    // Title cannot be moved and nothing can be placed before it; placing after Title moves to index 0.
+    expect(reorderColumns(cols, 'title', 'due', 'after')).toEqual(cols);
+    expect(reorderColumns(cols, 'priority', 'title', 'before')).toEqual(cols);
+    expect(reorderColumns(cols, 'priority', 'title', 'after')).toEqual([
+      'priority',
+      'status',
+      'assignees',
+      'due',
+      'cf:cf_a',
+    ]);
+    expect(reorderColumns(['title', ...cols], 'due', 'status', 'before')).toEqual([
+      'due',
+      'status',
+      'assignees',
+      'priority',
+      'cf:cf_a',
+    ]);
+    // Unknown keys and self-moves are safe no-ops.
+    expect(reorderColumns(cols, 'missing', 'due', 'before')).toEqual(cols);
+    expect(reorderColumns(cols, 'due', 'missing', 'after')).toEqual(cols);
+    expect(reorderColumns(cols, 'due', 'due', 'before')).toEqual(cols);
+  });
+
+  it('toggles columns on/off without disrupting custom column order', () => {
+    const custom = ['priority', 'cf:cf_a', 'status', 'due'];
+    expect(toggleColumnInList(custom, 'description', true)).toEqual([
+      'priority',
+      'cf:cf_a',
+      'status',
+      'due',
+      'description',
+    ]);
+    expect(toggleColumnInList(custom, 'status', false)).toEqual(['priority', 'cf:cf_a', 'due']);
+    expect(toggleColumnInList(custom, 'due', true)).toEqual(custom);
+    expect(toggleColumnInList(custom, 'title', true)).toEqual(custom);
   });
 
   it('preserves legacy saved Table view column choices from card_fields when columns is absent', () => {
