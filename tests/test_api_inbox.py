@@ -40,12 +40,14 @@ def test_mention_assignment_and_followed_changes(client, alex, todo, make_accoun
     )
     client.patch(f"{API}/items/{item['id']}", json={"assignees": ["alex"]}, headers=agent)
     client.patch(f"{API}/items/{item['id']}", json={"due_at": "2026-11-01"}, headers=agent)
+    moved = todo["statuses"][1]["id"]
+    client.patch(f"{API}/items/{item['id']}", json={"status": moved}, headers=agent)
     client.patch(f"{API}/items/{item['id']}", json={"status": "Done"}, headers=agent)
 
     entries = inbox(client, alex)
     reasons = [e["reason"] for e in entries]
-    assert reasons[0] == "status"
-    assert set(reasons) >= {"mention", "assigned", "update", "status"}
+    assert reasons[:2] == ["closed", "status"]
+    assert set(reasons) >= {"mention", "assigned", "update"}
     assert all(e["item_title"] == "Fix gutter" and not e["read"] for e in entries)
     assert all(e["event"]["actor_id"] != entries[0]["event"]["subject_id"] for e in entries)
     assert count(client, alex) == len(entries)
