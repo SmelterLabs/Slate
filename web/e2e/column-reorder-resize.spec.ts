@@ -346,6 +346,34 @@ test('Table view: drag-reorder, drag-resize, double-click reset, Customize order
     .not.toBeNull();
 });
 
+test('Table view: widths held after a resize stay out of the next Table view tab', async ({ page }) => {
+  const lab = await setupLab('Switch');
+  await api('POST', '/views', {
+    name: 'Other Table',
+    scope_kind: 'list',
+    scope_id: lab.listId,
+    config: {
+      layout: 'table',
+      group_by: 'status',
+      columns: ['status', 'due', 'priority', 'tags'],
+      column_widths: { title: 300 },
+    },
+  });
+  await signedIn(page, `/#/list/${lab.listId}/v/${lab.tableViewId}`, { ready: true, live: true });
+  const resized = page.locator('.grid-table thead th.col-resized');
+  await expect(page.locator('table.grid-table')).toBeVisible();
+
+  await resizeColumn(page, page.locator('.grid-table [data-col-resize="due"]'), 60);
+  // Every column is held where it was, so nothing moves on release.
+  await expect(resized).toHaveCount(7);
+
+  await page.getByRole('tab', { name: 'Other Table' }).click();
+  await expect(page.locator('.grid-table thead th[data-col]')).toHaveCount(4);
+  await expect(resized).toHaveCount(1);
+  await expect(resized).toHaveAttribute('data-col-head', 'title');
+  await shot(page, '04-other-table-keeps-own-widths', { selector: '.table-wrap' });
+});
+
 test('Table view at 390px phone width: tag suggestions stay inside the viewport and pick a suggestion', async ({
   page,
 }) => {

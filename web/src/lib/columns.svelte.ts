@@ -34,7 +34,8 @@ export class ColumnController {
   /** Column currently being resized by pointer drag (live width), or null. */
   resizing = $state<ColumnResizeState | null>(null);
   /** Unsaved measured widths for sibling Table columns held across a resize release so other
-   *  columns do not jump sideways while the view stays open. Cleared when all custom widths clear. */
+   *  columns do not jump sideways while the view stays open. Cleared when all custom widths clear
+   *  and when another view opens. */
   heldWidths = $state<Record<string, number> | null>(null);
 
   #suppressClickUntil = 0;

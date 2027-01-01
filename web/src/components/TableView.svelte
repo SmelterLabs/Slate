@@ -25,14 +25,26 @@
   import TableRow from './TableRow.svelte';
   import Icon from './Icon.svelte';
 
-  let { groups, config, scope }: { groups: Group[]; config: ViewConfig; scope: Scope } = $props();
+  let {
+    groups,
+    config,
+    scope,
+    viewKey,
+  }: { groups: Group[]; config: ViewConfig; scope: Scope; viewKey: string } = $props();
 
   const groupRows = new RowGroups();
   const colCtrl = new ColumnController();
   export const reveal = groupRows.reveal;
   let dragOver = $state<string | null>(null);
 
-  $effect(() => () => colCtrl.destroy());
+  // Held widths and a drag in progress belong to the view they were measured in, and this component
+  // outlives a switch to another Table view. Derived, so only a new key (not every config change)
+  // drops them; before the DOM update, so the next view never renders with them.
+  const shownView = $derived(viewKey);
+  $effect.pre(() => {
+    void shownView;
+    return () => colCtrl.destroy();
+  });
   $effect(() => {
     if (!colCtrl.resizing && (!config.column_widths || Object.keys(config.column_widths).length === 0)) {
       colCtrl.heldWidths = null;

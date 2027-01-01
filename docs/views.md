@@ -224,7 +224,8 @@ Details across the layouts; all board-side, nothing on the server.
   widest-value fillers on resized columns and adding a trailing `.t-fill` column so cells narrow and
   truncate cleanly and widen past default caps while the table spans its container). `DatePicker` and
   `TagEditor` pass `float` in `TableRow` so their popovers portal under `<body>` and are never clipped
-  by narrowed cells.
+  by narrowed cells. After a resize the other columns stay at their measured widths, unsaved, until
+  another view opens (`viewKey`) or the last custom width is cleared.
 - **Table/List columns: ordering, widths & on-demand loading**: `ViewConfig.columns` stores enabled
   built-in column keys (`list` on multi-list scopes, `status`, `assignees`, `due`, `start`,
   `priority`, `tags`, `description`, `latest_comment`) and list-scoped custom field keys

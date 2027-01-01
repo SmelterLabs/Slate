@@ -326,7 +326,7 @@
   {#if config.layout === 'board'}
     <BoardView bind:this={layout} {groups} {config} {wide} {scope} viewKey={active.key} {kiosk} {canAdd} />
   {:else if config.layout === 'table'}
-    <TableView bind:this={layout} {groups} {config} {scope} />
+    <TableView bind:this={layout} {groups} {config} {scope} viewKey={active.key} />
   {:else}
     <ListLayout bind:this={layout} {groups} {config} {wide} {scope} />
   {/if}
