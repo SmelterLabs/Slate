@@ -176,6 +176,30 @@ export interface AccessRow {
   share_id: string | null;
 }
 
+export interface PrivateAffectedAccount {
+  account_id: string;
+  handle: string;
+  display_name: string;
+  kind: AccountKind;
+  role: Role;
+  assigned: number;
+  asked: number;
+  watching: number;
+}
+
+export interface PrivatePreview {
+  already_private: boolean;
+  affected: PrivateAffectedAccount[];
+  other_losing_access: number;
+}
+
+export interface SectionRemovalResult {
+  removed_shares: number;
+  revoked_invitations: number;
+  revoked_sessions: number;
+  remaining_shares: number;
+}
+
 export interface Member {
   account: Account;
   role: Role;

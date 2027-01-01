@@ -341,6 +341,17 @@
     return false;
   });
 
+  /** A guest with no shared sections or lists left (e.g. removed and signed back in). */
+  const guestNoAccess = $derived(
+    board.ready &&
+      board.me?.account.role === 'guest' &&
+      !board.me.access?.all &&
+      Object.keys(board.me.access?.sections ?? {}).length === 0 &&
+      Object.keys(board.me.access?.lists ?? {}).length === 0 &&
+      board.sections.length === 0 &&
+      Object.keys(board.lists).length === 0,
+  );
+
   // Monitor mode: a clock, and a cursor that hides when the mouse rests.
   const clockFmt = workspaceFormatter(undefined, {
     weekday: 'short',
@@ -590,7 +601,7 @@
           <Icon name="wifiOff" />Reconnecting… other people's changes will catch up when the line is back.
         </div>
       {/if}
-      {#if board.ready && !kiosk}
+      {#if board.ready && !kiosk && !guestNoAccess}
         <div class="page-search-row">
           <SearchBar onsearch={() => (palette = true)} />
           <div class="page-search-row-right">
@@ -605,6 +616,14 @@
         </EmptyState>
       {:else if !board.ready}
         <Skeleton />
+      {:else if guestNoAccess && page !== 'settings' && !kiosk}
+        <EmptyState
+          icon="lock"
+          title="Nothing is shared with you any more"
+          hint="You no longer have access to any project or list in this workspace. Ask the workspace owner to share a project or send a new invitation if you still need access."
+        >
+          <button class="secondary" onclick={() => void board.logout()}>Sign out</button>
+        </EmptyState>
       {:else if page === 'rules' && !kiosk}
         {@const RulesPage = pages.rules.component}
         {#if RulesPage}<RulesPage />{:else}<PageLoad page={pages.rules} />{/if}

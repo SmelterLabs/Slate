@@ -2,7 +2,7 @@
 
 # REST reference
 
-305 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+308 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
@@ -11,7 +11,7 @@
 - [oauth](#oauth) (5)
 - [agent connections](#agent-connections) (5)
 - [collaboration](#collaboration) (8)
-- [permissions](#permissions) (13)
+- [permissions](#permissions) (16)
 - [sections](#sections) (4)
 - [lists](#lists) (10)
 - [items](#items) (26)
@@ -502,6 +502,22 @@ Everyone who reaches this section, at what level and why (the sharing dialog).
 
 - Returns: `200` [list of AccessRow](#accessrow)
 
+### `DELETE /sections/{section_id}/access/{account_id}`
+
+Scope: `admin` · MCP: `slate_share remove`
+
+Remove an account from this section in one change: deletes its section share (and any list shares inside this section), cancels its invitations for this section, and—when it is a guest with no other shared sections or lists—revokes every browser session on all devices.
+
+- Returns: `200` [SectionRemovalOut](#sectionremovalout)
+
+### `GET /sections/{section_id}/private-preview`
+
+Scope: `admin`
+
+Preview which workspace members and agents would lose access and have active work here (assigned, asked or watching) if this section were made private.
+
+- Returns: `200` [PrivatePreviewOut](#privatepreviewout)
+
 ### `GET /lists/{list_id}/access`
 
 Scope: `admin` · MCP: `slate_share who`
@@ -509,6 +525,14 @@ Scope: `admin` · MCP: `slate_share who`
 Everyone who reaches this list, at what level and why (the sharing dialog).
 
 - Returns: `200` [list of AccessRow](#accessrow)
+
+### `GET /lists/{list_id}/private-preview`
+
+Scope: `admin` · MCP: `slate_share private_preview`
+
+Preview which members and agents would lose access and have active work here (assigned, asked or watching) if this list were made private.
+
+- Returns: `200` [PrivatePreviewOut](#privatepreviewout)
 
 ### `GET /audit`
 
@@ -586,9 +610,9 @@ Create Section
 
 Scope: `write` · MCP: `slate_section update`
 
-Rename, reorder, change audience or colour, toggle `project`, archive or restore a section, or make it private (owner/admin).
+Rename, reorder, change audience or colour, toggle `project`, archive or restore a section, or make it private (owner/admin). Setting `private: true` removes default access for workspace members and workspace agents who do not hold a direct share on this section (an assigned agent without a share will no longer be offered its cards); pass `keep_account_ids` to share with selected accounts and turn `private` on in one change.
 
-- Body: `SectionPatch`: `whiteboard_url`, `name`, `position`, `audience`, `archived`, `color`, `private`, `project`
+- Body: `SectionPatch`: `whiteboard_url`, `name`, `position`, `audience`, `archived`, `color`, `private`, `keep_account_ids`, `project`
 - Returns: `200` [SectionOut](#sectionout)
 
 ## lists
@@ -623,9 +647,9 @@ Create a list in a section. Without `statuses` it gets To do -> In progress -> D
 
 Scope: `write` · MCP: `slate_list update`, `slate_share private`
 
-Rename, reorder, move to another section, set filing defaults, change the note or reference flag, set the default status, archive (`archived: true`) / restore, or make it private (owner/admin; `private: true`).
+Rename, reorder, move to another section, set filing defaults, change the note or reference flag, set the default status, archive (`archived: true`) / restore, or make it private (owner/admin; `private: true`). Setting `private: true` removes default access for workspace members and workspace agents who do not hold a direct share on this list (an assigned agent without a share will no longer be offered its cards); pass `keep_account_ids` to share with selected accounts and turn `private` on in one change.
 
-- Body: `ListPatch`: `note_md`, `default_assignee_id`, `default_tags`, `reference`, `name`, `kind`, `section_id`, `position`, `default_status`, `archived`, `private`
+- Body: `ListPatch`: `note_md`, `default_assignee_id`, `default_tags`, `reference`, `name`, `kind`, `section_id`, `position`, `default_status`, `archived`, `private`, `keep_account_ids`
 - Returns: `200` [ListOut](#listout)
 
 ### `PUT /lists/{list_id}/statuses`
@@ -2816,6 +2840,14 @@ The fields of each response above (see `/openapi.json` for types).
 ### AccessRow
 
 `account_id`: string, `level`: `view` \| `comment` \| `edit`, `via`: `role` \| `section` \| `share`, `share_id`: string?
+
+### SectionRemovalOut
+
+`removed_shares`: integer, `revoked_invitations`: integer, `revoked_sessions`: integer, `remaining_shares`: integer
+
+### PrivatePreviewOut
+
+`already_private`: boolean, `affected`: [PrivateAffectedAccount], `other_losing_access`: integer
 
 ### AuditPage
 

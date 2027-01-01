@@ -8,6 +8,7 @@ from slate.api.auth import DbSession, ReadAuth, WriteAuth
 from slate.api.schemas import SectionIn, SectionOut, SectionPatch
 from slate.service import accounts, permissions, sections, today
 from slate.service.core import apply_change
+from slate.service.errors import Invalid
 
 router = APIRouter(tags=["sections"])
 
@@ -49,9 +50,15 @@ def update_section(
     section_id: str, body: SectionPatch, auth: WriteAuth, session: DbSession
 ) -> dict:
     """Rename, reorder, change audience or colour, toggle `project`, archive or restore a section,
-    or make it private (owner/admin)."""
+    or make it private (owner/admin). Setting `private: true` removes default access for workspace
+    members and workspace agents who do not hold a direct share on this section (an assigned agent
+    without a share will no longer be offered its cards); pass `keep_account_ids` to share with
+    selected accounts and turn `private` on in one change."""
     changes = body.model_dump(exclude_unset=True)
     private = changes.pop("private", None)
+    keep_account_ids = changes.pop("keep_account_ids", None)
+    if keep_account_ids is not None and not private:
+        raise Invalid("keep_account_ids only applies when turning private on")
     if "color" in changes and changes["color"] is None:
         changes["color"] = ""
     with apply_change(session, auth.actor):
@@ -63,6 +70,7 @@ def update_section(
                 scope_kind="section",
                 scope_id=section_id,
                 private=private,
+                keep_account_ids=keep_account_ids,
             )
         if changes or private is None:
             section = sections.update_section(session, auth.actor, section_id, **changes)

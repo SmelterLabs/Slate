@@ -422,16 +422,23 @@ def _list_rule(role: Role, private: bool, section_level: int, share: int) -> int
     return max(0 if private and not full else section_level, share)
 
 
-def levels_on(session: Session, scope_kind: str, scope_id: str) -> dict[str, int]:
+def levels_on(
+    session: Session, scope_kind: str, scope_id: str, *, assume_private: bool = False
+) -> dict[str, int]:
     """Every enabled account's level on one section or list, as `compute` (with no token
-    limit) would give it, in a fixed number of queries whatever the roster's size."""
+    limit) would give it, in a fixed number of queries whatever the roster's size. With
+    `assume_private=True`, computes the levels as if this scope's `private` flag were on."""
     section_id = scope_id
     list_private = False
     if scope_kind == "list":
         section_id, list_private = session.execute(
             select(List.section_id, List.private).where(List.id == scope_id)
         ).one()
+        if assume_private:
+            list_private = True
     section_private = bool(session.scalar(select(Section.private).where(Section.id == section_id)))
+    if assume_private and scope_kind == "section":
+        section_private = True
     shares: dict[tuple[str, str], int] = {}
     for account_id, kind, lvl in session.execute(
         select(Share.account_id, Share.scope_kind, Share.level).where(

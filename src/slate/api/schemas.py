@@ -70,7 +70,18 @@ class SectionPatch(BaseModel):
     archived: bool | None = None
     color: str | None = Field(default=None, max_length=16, description="Null or empty clears it")
     private: bool | None = Field(
-        default=None, description="Owner/admin: hide it from members unless shared with them"
+        default=None,
+        description="Owner/admin: setting `private: true` removes default access for every "
+        "workspace member and workspace agent who does not hold a direct share on this section "
+        "(an assigned agent without a share will no longer be offered its cards). Pass "
+        "`keep_account_ids` to share with selected accounts in the same change, or inspect "
+        "`GET /sections/{id}/private-preview` first.",
+    )
+    keep_account_ids: list[str] | None = Field(
+        default=None,
+        max_length=200,
+        description="Owner/admin: when setting `private: true`, grant direct `edit` shares on "
+        "this section to these accounts in the same change so they keep access.",
     )
     project: bool | None = Field(
         default=None, description="Mark this section as a project with a computed next_step"
@@ -206,7 +217,18 @@ class ListPatch(_ListFields):
     default_status: str | None = Field(default=None, description="Status id or name")
     archived: bool | None = None
     private: bool | None = Field(
-        default=None, description="Owner/admin: hide it from members unless shared with them"
+        default=None,
+        description="Owner/admin: setting `private: true` removes default access for every "
+        "workspace member and workspace agent who does not hold a direct share on this list "
+        "(an assigned agent without a share will no longer be offered its cards). Pass "
+        "`keep_account_ids` to share with selected accounts in the same change, or inspect "
+        "`GET /lists/{id}/private-preview` first.",
+    )
+    keep_account_ids: list[str] | None = Field(
+        default=None,
+        max_length=200,
+        description="Owner/admin: when setting `private: true`, grant direct `edit` shares on "
+        "this list to these accounts in the same change so they keep access.",
     )
 
 

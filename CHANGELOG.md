@@ -7,12 +7,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Changed
+- **Removing someone from a shared project is one step.** **Remove** next to a person's name in Share ends their access to that section, cancels unused links for it, and signs out a guest on every device when they have no other shared projects (including guests who set a password). Guests shared into other projects keep those, named in the confirmation. A removed guest who signs in again sees plainly that nothing is shared with them any more. Pending links can still be cancelled on their own, and accepted links clearly label per-device **Sign out this device**.
+- **Turning on Private asks before cutting off active work.** When workspace members or workspace agents are assigned, asked or watching in a section or list, Slate lists them ticked to keep by default and shares with the ticked accounts as Private turns on in one change. Turning Private on with nobody affected stays one click.
 - **A review now ends somewhere.** **Mark reviewed** is replaced by **Approve and close**, **Send back** (write to the agent what to change) and **Keep open**. A finished card held for your OK has the same buttons.
 - **Dealing with a review never starts the agent again.** Before, keeping the card open, moving it, or undoing a close could hand the same job back to the agent. Now only a message, Run now, or a start or due time still to come does. This also applies to agents that fetch their own work through the API or MCP.
 - **An agent closing your own task is told to you clearly**: an Inbox entry "<Agent> closed your task" with **Reopen**, and a notification you can switch on or off as "An agent closed my task". If you have already chosen your notifications, tick it there to get it on your devices. Before, it was a quiet status line.
 - **A comment on a task no agent is part of is a plain note.** On a task a person filed, the Ask picker now starts on "No one (comment)" until an agent is assigned, asked or writes there. Before, it started on the agent you asked last, which then went to work on the note.
 
 ### Fixed
+- In the Share window, **Who has access** now stays visible above the invitation form on both laptop and phone screens instead of collapsing to zero height, and every invitation row shows the guest's name with its device or date rather than an account ID.
 - After you answer an agent or send its work back, the card no longer looks stuck: its badge turns calm, drops the old question and leaves Needs you until the agent picks it up.
 - Answering some of an agent's questions keeps the rest at the top of the card.
 - Owners and members no longer see "Access ends" under their name. That line is for guests.

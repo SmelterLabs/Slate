@@ -14,7 +14,7 @@ from sqlalchemy import select
 
 from slate import mailer
 from slate.api.auth import AdminAuth, DbSession, ReadAuth, check_browser_write
-from slate.models import Invitation, Token
+from slate.models import Account, Invitation, Token
 from slate.service import accounts, collaboration, permissions
 from slate.service.core import snapshot
 
@@ -144,12 +144,16 @@ def issue(body: InviteIn, auth: AdminAuth, session: DbSession, response: Respons
 
 
 def _row(session, row: Invitation) -> dict:
-    """The invitation plus when its browser session ends or was revoked (no credential)."""
+    """The invitation plus the guest's name and its browser session details (no credential)."""
+    account = session.get(Account, row.account_id)
     token = session.get(Token, row.token_id) if row.token_id else None
     return {
         **snapshot(row),
+        "display_name": account.display_name if account else None,
+        "handle": account.handle if account else None,
         "session_expires_at": token.expires_at if token else None,
         "session_revoked_at": token.revoked_at if token else None,
+        "session_user_agent": token.user_agent if token else None,
     }
 
 

@@ -21,6 +21,7 @@ from slate.api.schemas import (
 )
 from slate.models import List
 from slate.service import custom_fields, guests, items, lists, permissions, tags
+from slate.service.core import apply_change
 from slate.service.errors import Invalid, NotFound
 
 router = APIRouter(tags=["lists"])
@@ -109,25 +110,33 @@ def create_list(body: ListIn, auth: WriteAuth, session: DbSession) -> ListOut:
 @router.patch("/lists/{list_id}", response_model=ListOut)
 def update_list(list_id: str, body: ListPatch, auth: WriteAuth, session: DbSession) -> ListOut:
     """Rename, reorder, move to another section, set filing defaults, change the note or
-    reference flag, set the default status, archive
-    (`archived: true`) / restore, or make it private (owner/admin; `private: true`)."""
+    reference flag, set the default status, archive (`archived: true`) / restore, or make it
+    private (owner/admin; `private: true`). Setting `private: true` removes default access for
+    workspace members and workspace agents who do not hold a direct share on this list (an
+    assigned agent without a share will no longer be offered its cards); pass `keep_account_ids`
+    to share with selected accounts and turn `private` on in one change."""
     changes = body.model_dump(exclude_unset=True)
     filing = _filing_fields(session, auth, changes)
     private = changes.pop("private", None)
-    if private is not None:
-        permissions.set_private(
-            session,
-            auth.actor,
-            by=auth.principal,
-            scope_kind="list",
-            scope_id=list_id,
-            private=private,
+    keep_account_ids = changes.pop("keep_account_ids", None)
+    if keep_account_ids is not None and not private:
+        raise Invalid("keep_account_ids only applies when turning private on")
+    with apply_change(session, auth.actor):
+        if private is not None:
+            permissions.set_private(
+                session,
+                auth.actor,
+                by=auth.principal,
+                scope_kind="list",
+                scope_id=list_id,
+                private=private,
+                keep_account_ids=keep_account_ids,
+            )
+        lst = (
+            lists.update_list(session, auth.actor, list_id, filing=filing, **changes)
+            if changes or filing
+            else (lists.get_list(session, list_id))
         )
-    lst = (
-        lists.update_list(session, auth.actor, list_id, filing=filing, **changes)
-        if changes or filing
-        else (lists.get_list(session, list_id))
-    )
     return list_out(session, lst)
 
 

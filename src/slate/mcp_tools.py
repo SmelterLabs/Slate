@@ -480,7 +480,22 @@ class ShareScope(P):
 
 
 class PrivacySet(ShareScope):
-    private: bool
+    private: bool = Field(
+        description="Setting `private: true` removes default access for every workspace member "
+        "and workspace agent without a direct share (assigned agents without a share stop being "
+        "offered cards). Pass `keep_account_ids` to keep selected accounts in the same change."
+    )
+    keep_account_ids: list[str] | None = Field(
+        default=None,
+        max_length=200,
+        description="When turning private on, grant direct `edit` shares to these accounts in "
+        "the same change",
+    )
+
+
+class SectionMemberRemove(P):
+    section_id: str = Field(description="Section id")
+    account_id: str = Field(description="Account id to remove from the section")
 
 
 class ViewRef(P):
@@ -1048,6 +1063,10 @@ _who = {
     "section": via(permissions_api.section_access, section_id="scope_id"),
     "list": via(permissions_api.list_access, list_id="scope_id"),
 }
+_private_preview = {
+    "section": via(permissions_api.section_private_preview, section_id="scope_id"),
+    "list": via(permissions_api.list_private_preview, list_id="scope_id"),
+}
 _private = {
     "section": via(sections_api.update_section, section_id="scope_id"),
     "list": via(lists_api.update_list, list_id="scope_id"),
@@ -1060,6 +1079,12 @@ SHARE_ACTIONS = {
         "share a section or list with an account at view, comment or edit; level null revokes "
         "(admin)",
     ),
+    "remove": bind(
+        permissions_api.remove_section_access,
+        "remove an account from a section: revokes its section share, its section invitations, "
+        "and—for a guest with no other shares—all browser sessions on all devices (admin)",
+        SectionMemberRemove,
+    ),
     "who": Action(
         "everyone who reaches a section or list, at what level and why (admin)",
         "admin",
@@ -1067,12 +1092,24 @@ SHARE_ACTIONS = {
         rest=lambda p: Rest("GET", f"{_scope_path(p.scope_kind, p.scope_id)}/access"),
         local=lambda lc, p: _who[p.scope_kind](lc, p),
     ),
+    "private_preview": Action(
+        "preview which workspace members and agents would lose access and have active work there "
+        "when making a section or list private (admin)",
+        "admin",
+        ShareScope,
+        rest=lambda p: Rest("GET", f"{_scope_path(p.scope_kind, p.scope_id)}/private-preview"),
+        local=lambda lc, p: _private_preview[p.scope_kind](lc, p),
+    ),
     "private": Action(
-        "make a section or list private (members stop seeing it unless shared) or public (admin)",
+        "make a section or list private (removes default access for workspace members and agents "
+        "without a direct share; pass keep_account_ids to keep selected accounts in one change) "
+        "or public (admin)",
         "write",
         PrivacySet,
         rest=lambda p: Rest(
-            "PATCH", _scope_path(p.scope_kind, p.scope_id), body={"private": p.private}
+            "PATCH",
+            _scope_path(p.scope_kind, p.scope_id),
+            body=p.model_dump(include={"private", "keep_account_ids"}, exclude_none=True),
         ),
         local=lambda lc, p: _private[p.scope_kind](lc, p),
     ),

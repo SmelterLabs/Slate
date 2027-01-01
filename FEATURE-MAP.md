@@ -377,7 +377,7 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 - Manage account details, disable access, issue personal tokens and revoke individual credentials.
 - Inspect daily activity by source, frequent event types and token use.
 - Admin powers only through an unlimited admin-scope token.
-- Private sections and lists; share at view, comment or edit.
+- Private sections and lists; share at view, comment or edit. Turning on Private previews workspace members and agents with active work there (assigned, asked or watching), ticked to keep by default, and shares with them as Private turns on in one change; stays one click when nobody is affected.
 - Access panel: what an account reaches and why.
 - Tokens limited to some lists or sections at a capped level.
 - Unsharing reaches open boards at once.
@@ -392,7 +392,8 @@ Use the [user guide](USER-GUIDE.md) for instructions and the [architecture guide
 - Extend 30 days; copy a fresh link for another device.
 - Paste an invitation link into the installed app.
 - Clear recovery messages for a failed invitation.
-- Cancel an invitation and its session; removing a share retires unused links.
+- **Remove** on a person in Share ends their section share, section invitations and (when no other shares remain) every browser session across all devices in one change; guests in other sections keep those. A removed guest signing in sees plainly that nothing is shared any more.
+- Cancel a pending invitation on its own, or sign out one device from an accepted invitation row; every row shows the guest's name and its device or date.
 - Project home with lists, drawers, pages, chat, participants and a whiteboard link.
 - Guest menu offers only what a guest may do.
 - Digests and notifications show a guest only what it can reach now.

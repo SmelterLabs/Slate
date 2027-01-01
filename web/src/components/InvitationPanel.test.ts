@@ -19,14 +19,33 @@ vi.mock('../lib/api', async (importOriginal) => {
 import { board } from '../lib/store.svelte';
 import InvitationPanel from './InvitationPanel.svelte';
 
-const sampleInvite = {
+const acceptedInvite = {
   id: 'inv-1',
-  account_id: 'acc-guest',
+  account_id: 'AccIdRaw1234',
+  display_name: 'Sam Example',
+  handle: 'sam',
+  created_at: '2026-12-01T00:00:00Z',
   expires_at: '2027-01-01T00:00:00Z',
   accepted_at: '2026-12-01T00:00:00Z',
   revoked_at: null,
   session_expires_at: '2027-01-01T00:00:00Z',
   session_revoked_at: null,
+  session_user_agent:
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+};
+
+const pendingInvite = {
+  id: 'inv-2',
+  account_id: 'PendingRaw99',
+  display_name: 'Sam Example',
+  handle: 'sam',
+  created_at: '2026-12-15T00:00:00Z',
+  expires_at: '2029-01-01T00:00:00Z',
+  accepted_at: null,
+  revoked_at: null,
+  session_expires_at: null,
+  session_revoked_at: null,
+  session_user_agent: null,
 };
 
 async function flushMicrotasks() {
@@ -41,10 +60,9 @@ describe('InvitationPanel', () => {
     apiMock.mockReset();
     getMock.mockReset();
     postMock.mockReset();
-    getMock.mockResolvedValue([sampleInvite]);
-    board.accounts = {
-      'acc-guest': { id: 'acc-guest', handle: 'guest-one', display_name: 'Guest One', kind: 'person', role: 'guest' },
-    };
+    getMock.mockResolvedValue([acceptedInvite]);
+    // Deliberately leave board.accounts empty to prove account_id is never shown.
+    board.accounts = {};
     target = document.createElement('div');
     document.body.appendChild(target);
   });
@@ -52,6 +70,28 @@ describe('InvitationPanel', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     target.remove();
+  });
+
+  it('shows guest display name and device/date, never an account id', async () => {
+    getMock.mockResolvedValueOnce([acceptedInvite, pendingInvite]);
+    const app = mount(InvitationPanel, {
+      target,
+      props: { sectionId: 'sec-1', sectionName: 'Client Project', isPrivate: true },
+    });
+    try {
+      await flushMicrotasks();
+      const rows = [...target.querySelectorAll<HTMLElement>('[data-testid="invite-row"]')];
+      expect(rows).toHaveLength(2);
+      expect(rows[0].textContent).toContain('Sam Example');
+      expect(rows[0].textContent).toContain('Safari on iPhone');
+      expect(rows[0].textContent).not.toContain('AccIdRaw1234');
+      expect(rows[1].textContent).toContain('Sam Example');
+      expect(rows[1].textContent).toContain('Sent');
+      expect(rows[1].textContent).toContain('Pending');
+      expect(rows[1].textContent).not.toContain('PendingRaw99');
+    } finally {
+      unmount(app);
+    }
   });
 
   it('shows lowercase handle format hint and title attribute on Guest handle input', async () => {
@@ -110,53 +150,43 @@ describe('InvitationPanel', () => {
     }
   });
 
-  it('requires inline Confirm cancel / Keep confirmation before calling DELETE /invitations/{id}', async () => {
+  it('names per-device sign out clearly on accepted sessions and cancels pending invitations by themselves', async () => {
     apiMock.mockResolvedValue(undefined);
+    getMock.mockResolvedValue([acceptedInvite, pendingInvite]);
     const app = mount(InvitationPanel, {
       target,
       props: { sectionId: 'sec-1', sectionName: 'Client Project', isPrivate: true },
     });
     try {
       await flushMicrotasks();
-      const cancelBtn = [...target.querySelectorAll<HTMLButtonElement>('button')].find(
-        (b) => b.textContent === 'Cancel invitation / session',
+      const signOutBtn = [...target.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent === 'Sign out this device',
       )!;
-      cancelBtn.click();
+      expect(signOutBtn).toBeDefined();
+      signOutBtn.click();
       flushSync();
 
       expect(apiMock).not.toHaveBeenCalled();
-      const confirmBtn = [...target.querySelectorAll<HTMLButtonElement>('button')].find(
-        (b) => b.textContent === 'Confirm cancel',
-      )!;
       const keepBtn = [...target.querySelectorAll<HTMLButtonElement>('button')].find(
         (b) => b.textContent === 'Keep',
       )!;
-      expect(confirmBtn).toBeDefined();
-      expect(keepBtn).toBeDefined();
-
-      // Clicking Keep aborts without calling DELETE
       keepBtn.click();
       flushSync();
       expect(apiMock).not.toHaveBeenCalled();
-      expect(
-        [...target.querySelectorAll<HTMLButtonElement>('button')].some(
-          (b) => b.textContent === 'Cancel invitation / session',
-        ),
-      ).toBe(true);
 
-      // Clicking again and confirming calls DELETE /invitations/inv-1
-      const cancelBtnAgain = [...target.querySelectorAll<HTMLButtonElement>('button')].find(
-        (b) => b.textContent === 'Cancel invitation / session',
+      // Pending invitation can be cancelled by itself.
+      const cancelPendingBtn = [...target.querySelectorAll<HTMLButtonElement>('button')].find(
+        (b) => b.textContent === 'Cancel invitation',
       )!;
-      cancelBtnAgain.click();
+      expect(cancelPendingBtn).toBeDefined();
+      cancelPendingBtn.click();
       flushSync();
-      const confirmBtnAgain = [...target.querySelectorAll<HTMLButtonElement>('button')].find(
+      const confirmCancel = [...target.querySelectorAll<HTMLButtonElement>('button')].find(
         (b) => b.textContent === 'Confirm cancel',
       )!;
-      confirmBtnAgain.click();
+      confirmCancel.click();
       await flushMicrotasks();
-
-      expect(apiMock).toHaveBeenCalledWith('DELETE', '/invitations/inv-1');
+      expect(apiMock).toHaveBeenCalledWith('DELETE', '/invitations/inv-2');
     } finally {
       unmount(app);
     }

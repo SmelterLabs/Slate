@@ -1,19 +1,40 @@
 <script lang="ts">
   import { onDestroy, tick } from 'svelte';
   import { api, get, post } from '../lib/api';
+  import { describeDevice } from '../lib/collaboration';
   import { shortDate } from '../lib/format';
   import { board } from '../lib/store.svelte';
-  let { sectionId, sectionName, isPrivate }: { sectionId: string; sectionName: string; isPrivate: boolean } = $props();
+  import type { Member } from '../lib/types';
+
+  let {
+    sectionId,
+    sectionName,
+    isPrivate,
+    members = [],
+    refreshKey = 0,
+  }: {
+    sectionId: string;
+    sectionName: string;
+    isPrivate: boolean;
+    members?: Member[];
+    refreshKey?: number;
+  } = $props();
+
   type Invite = {
     id: string;
     account_id: string;
+    created_at?: string | null;
     expires_at: string;
     accepted_at: string | null;
     revoked_at: string | null;
+    display_name?: string | null;
+    handle?: string | null;
     /** When the browser session it issued ends (null before acceptance). */
     session_expires_at?: string | null;
     session_revoked_at?: string | null;
+    session_user_agent?: string | null;
   };
+
   let invitations = $state<Invite[]>([]);
   let handle = $state('');
   let name = $state('');
@@ -29,14 +50,41 @@
   let copyHint = $state('');
   let confirmingRevokeId = $state<string | null>(null);
   let generation = 0;
+
+  const membersById = $derived(Object.fromEntries(members.map((m) => [m.account.id, m.account])));
+
   async function load() {
     const gen = ++generation;
-    try { const rows = await get<Invite[]>(`/invitations?section_id=${sectionId}`); if (gen === generation) invitations = rows; }
-    catch (e) { if (gen === generation) error = String(e); }
+    try {
+      const rows = await get<Invite[]>(`/invitations?section_id=${sectionId}`);
+      if (gen === generation) invitations = rows;
+    } catch (e) {
+      if (gen === generation) error = String(e);
+    }
   }
-  $effect(() => { void sectionId; link = ''; copyHint = ''; confirmingRevokeId = null; void load(); });
-  const off = board.onEvent(ev => { if (ev.type.startsWith('invitation.') || ev.type === 'session.extended' || ev.type === 'token.revoked') void load(); });
-  onDestroy(() => { generation++; off(); });
+  $effect(() => {
+    void sectionId;
+    void refreshKey;
+    link = '';
+    copyHint = '';
+    confirmingRevokeId = null;
+    void load();
+  });
+  const off = board.onEvent((ev) => {
+    if (
+      ev.type.startsWith('invitation.') ||
+      ev.type === 'session.extended' ||
+      ev.type === 'token.revoked' ||
+      ev.type === 'share.revoked'
+    ) {
+      void load();
+    }
+  });
+  onDestroy(() => {
+    generation++;
+    off();
+  });
+
   function show(secret: string, who: string) {
     link = `${location.origin}${location.pathname}#/invite?secret=${encodeURIComponent(secret)}`;
     linkFor = who;
@@ -45,7 +93,10 @@
   }
   async function issue() {
     if (busy) return;
-    busy = true; error = ''; link = ''; copyHint = '';
+    busy = true;
+    error = '';
+    link = '';
+    copyHint = '';
     try {
       const payload: Record<string, unknown> = {
         section_id: sectionId,
@@ -61,29 +112,48 @@
       const result = await post<{ secret: string }>('/invitations', payload);
       show(result.secret, name);
       await load();
-    } catch (e) { error = String(e); }
-    finally { busy = false; }
+    } catch (e) {
+      error = String(e);
+    } finally {
+      busy = false;
+    }
   }
   async function revoke(id: string) {
     if (busy) return;
-    busy = true; error = '';
-    try { await api('DELETE', `/invitations/${id}`); link = ''; confirmingRevokeId = null; await load(); }
-    catch (e) { error = String(e); }
-    finally { busy = false; }
+    busy = true;
+    error = '';
+    try {
+      await api('DELETE', `/invitations/${id}`);
+      link = '';
+      confirmingRevokeId = null;
+      await load();
+    } catch (e) {
+      error = String(e);
+    } finally {
+      busy = false;
+    }
   }
   async function extend(id: string) {
     if (busy) return;
-    busy = true; error = '';
+    busy = true;
+    error = '';
     try {
       const row = await post<Invite>(`/invitations/${id}/extend`);
       board.flash(`Access now ends ${row.session_expires_at ? shortDate(row.session_expires_at) : 'later'}`);
       await load();
-    } catch (e) { error = String(e); }
-    finally { busy = false; }
+    } catch (e) {
+      error = String(e);
+    } finally {
+      busy = false;
+    }
   }
   async function reissue(invitation: Invite) {
     if (busy) return;
-    busy = true; error = ''; link = ''; copyHint = ''; confirmingRevokeId = null;
+    busy = true;
+    error = '';
+    link = '';
+    copyHint = '';
+    confirmingRevokeId = null;
     try {
       const result = await post<{ secret: string }>(`/invitations/${invitation.id}/reissue`);
       show(result.secret, guestName(invitation));
@@ -99,8 +169,11 @@
         copyHint = 'Could not copy automatically. Select and copy the link above.';
       }
       await load();
-    } catch (e) { error = String(e); }
-    finally { busy = false; }
+    } catch (e) {
+      error = String(e);
+    } finally {
+      busy = false;
+    }
   }
   async function copy() {
     try {
@@ -113,7 +186,25 @@
       copyHint = 'Clipboard unavailable. Select and copy the link above.';
     }
   }
-  const guestName = (invitation: Invite) => board.accounts[invitation.account_id]?.display_name ?? invitation.account_id;
+
+  function guestName(invitation: Invite): string {
+    return (
+      invitation.display_name ||
+      membersById[invitation.account_id]?.display_name ||
+      board.accounts[invitation.account_id]?.display_name ||
+      (invitation.handle ? `@${invitation.handle}` : 'Guest')
+    );
+  }
+
+  function deviceOrDate(invitation: Invite): string {
+    if (invitation.accepted_at) {
+      const device = describeDevice(invitation.session_user_agent);
+      return device ? `${device} · ${shortDate(invitation.accepted_at)}` : `Accepted ${shortDate(invitation.accepted_at)}`;
+    }
+    if (invitation.created_at) return `Sent ${shortDate(invitation.created_at)}`;
+    return `Expires ${shortDate(invitation.expires_at)}`;
+  }
+
   function status(invitation: Invite): string {
     if (invitation.revoked_at) return 'Cancelled';
     if (invitation.accepted_at) {
@@ -123,7 +214,10 @@
     }
     return new Date(invitation.expires_at) < new Date() ? 'Expired' : 'Pending';
   }
+
   const live = (invitation: Invite) => !!invitation.accepted_at && !invitation.revoked_at && !invitation.session_revoked_at;
+  const pending = (invitation: Invite) =>
+    !invitation.accepted_at && !invitation.revoked_at && new Date(invitation.expires_at) >= new Date();
 </script>
 <section class="invite-panel" aria-label="Guest invitations">
   <h3>Invite a project guest</h3>
@@ -161,21 +255,36 @@
     {#if copyHint}<p class="muted small">{copyHint}</p>{/if}
     <p class="muted small">Tell them to open it in Safari or Chrome, not inside the messaging app, and that each device (phone, laptop, installed app) needs its own link: use <b>Copy a link for another device</b> below.</p>
   {/if}
-  <p class="muted small">Accepted links sign in that browser for 30 days; <b>Extend 30 days</b> pushes the end out from today, and both of you are told three days before it ends. A signed-out guest needs a fresh link. Cancel revokes that link and its session. To end all project access, also remove the person's share above.</p>
+  <p class="muted small">Accepted links sign in that browser for 30 days; <b>Extend 30 days</b> pushes the end out from today, and both of you are told three days before it ends. <b>Sign out this device</b> ends only that browser session. To end all access to this project across every device (including a guest who set a password), use <b>Remove</b> next to their name above.</p>
   {#each invitations as invitation (invitation.id)}
     <div class="invite-row" data-testid="invite-row">
-      <span class="small">{guestName(invitation)} · {status(invitation)}</span>
+      <span class="small">{guestName(invitation)} · {deviceOrDate(invitation)} · {status(invitation)}</span>
       <span class="invite-actions">
         {#if live(invitation)}<button type="button" class="chip-btn" disabled={busy} onclick={() => extend(invitation.id)}>Extend 30 days</button>{/if}
         {#if !invitation.revoked_at}<button type="button" class="chip-btn" disabled={busy} onclick={() => reissue(invitation)}>Copy a link for another device</button>{/if}
-        {#if !invitation.revoked_at}
+        {#if pending(invitation)}
           {#if confirmingRevokeId === invitation.id}
             <span class="invite-confirm">
               <button type="button" class="chip-btn danger" disabled={busy} onclick={() => revoke(invitation.id)}>Confirm cancel</button>
               <button type="button" class="chip-btn" disabled={busy} onclick={() => (confirmingRevokeId = null)}>Keep</button>
             </span>
           {:else}
-            <button type="button" class="chip-btn" disabled={busy} onclick={() => (confirmingRevokeId = invitation.id)}>Cancel invitation / session</button>
+            <button type="button" class="chip-btn" disabled={busy} onclick={() => (confirmingRevokeId = invitation.id)}>Cancel invitation</button>
+          {/if}
+        {:else if live(invitation)}
+          {#if confirmingRevokeId === invitation.id}
+            <span class="invite-confirm">
+              <button type="button" class="chip-btn danger" disabled={busy} onclick={() => revoke(invitation.id)}>Confirm sign out</button>
+              <button type="button" class="chip-btn" disabled={busy} onclick={() => (confirmingRevokeId = null)}>Keep</button>
+            </span>
+          {:else}
+            <button
+              type="button"
+              class="chip-btn"
+              title="Signs out only this browser session; use Remove above to end all access"
+              disabled={busy}
+              onclick={() => (confirmingRevokeId = invitation.id)}>Sign out this device</button
+            >
           {/if}
         {/if}
       </span>
@@ -183,7 +292,7 @@
   {/each}
 </section>
 <style>
-  .invite-panel { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 16px; }
+  .invite-panel { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 4px; }
   form { display: grid; gap: 8px; }
   label { display: grid; gap: 4px; }
   input { width: 100%; box-sizing: border-box; }

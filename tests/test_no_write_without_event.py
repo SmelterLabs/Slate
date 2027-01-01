@@ -129,7 +129,13 @@ READS = {
         "refuse_guest",
         "reachable_handles",
     },
-    "slate.service.permissions": {"list_shares", "effective", "who_can_see", "members"},
+    "slate.service.permissions": {
+        "list_shares",
+        "effective",
+        "who_can_see",
+        "members",
+        "private_preview",
+    },
     "slate.service.audit": {"page", "facets", "export_csv", "external_effects_of"},
     "slate.service.revert": {"is_reversible_event", "preview_run"},
     "slate.service.accounts": {
@@ -926,6 +932,20 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         "share": _share,
         "revoke_share": lambda db, a, p: permissions.revoke_share(
             db, a, by=p, share_id=_share(db, a, p).id
+        ),
+        "remove_from_section": lambda db, a, p: (
+            (sec := _section(db, a)),
+            (guest := _guest(db, a)),
+            permissions.share(
+                db,
+                a,
+                by=p,
+                account_id=guest.id,
+                scope_kind="section",
+                scope_id=sec.id,
+                level="edit",
+            ),
+            permissions.remove_from_section(db, a, by=p, section_id=sec.id, account_id=guest.id),
         ),
         "set_private": lambda db, a, p: permissions.set_private(
             db, a, by=p, scope_kind="list", scope_id=_list(db, a).id, private=True

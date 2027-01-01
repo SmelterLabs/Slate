@@ -29,15 +29,20 @@ inviter (inbox reason `access`, pushed by default, both board and server reason 
 through `tokens.expiry_notified_at`, re-armed by an extension. Admin
 routes `POST /invitations/{id}/extend` (`session.extended`, +30 days from now, refused once
 cancelled or signed out, and an admin's or the owner's only by someone who outranks them; a session that only ran out is extended too, and a browser that still
-holds its cookie is back in) and `POST /invitations/{id}/reissue` (a fresh single-use secret for the
-same guest and section, `after.reissued_from`; the old link stays valid) back the **Extend 30 days**
-and **Copy a link for another device** buttons in `InvitationPanel.svelte`, whose rows show the
-session's end (cancelling an invitation or session asks for a second confirmation click). `lib/collaboration.ts:inviteSecretFrom` lets `board.signIn` accept a pasted
-invitation link (the installed app has no address bar) through `POST /invitations/accept` in cookie
-mode. Gotcha: `GET /invitations` rows and `/me` read the token row, so a sign-out shows as
-`session_revoked_at`; the panel reloads on `invitation.*`, `session.extended` and `token.revoked`.
-Tests: `tests/test_guest_sessions.py`, `web/src/lib/collaboration.test.ts`, the pasted-link path in
-`web/e2e/collaboration.spec.ts`.
+holds its cookie is back in) and `POST /invitations/{id}/reissue` (a fresh single-use secret for the same guest and section,
+`after.reissued_from`; the old link stays valid) back the **Extend 30 days** and **Copy a link
+for another device** buttons in `InvitationPanel.svelte`, whose rows show the guest's name,
+device or date, and session status (pending rows offer **Cancel invitation**; live sessions offer
+**Sign out this device**, while **Remove** in `ShareDialog.svelte` calls
+`DELETE /sections/{id}/access/{account_id}` to end the share, section links and—when no other
+shares remain—every browser session across all devices). `lib/collaboration.ts:inviteSecretFrom`
+lets `board.signIn` accept a pasted invitation link (the installed app has no address bar)
+through `POST /invitations/accept` in cookie mode. Gotcha: `GET /invitations` rows and `/me`
+read the token row, so a sign-out shows as `session_revoked_at`; the panel reloads on
+`invitation.*`, `session.extended`, `token.revoked` and `share.revoked`. Tests:
+`tests/test_guest_sessions.py`, `tests/test_access_removal_and_private.py`,
+`web/src/lib/collaboration.test.ts`, the pasted-link path in `web/e2e/collaboration.spec.ts`, and
+`web/e2e/access-removal-and-private.spec.ts`.
 
 ## Who gives an agent work
 
