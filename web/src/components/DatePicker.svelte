@@ -38,7 +38,16 @@
       pos = null;
       return;
     }
-    pos = placePopover(root, panel, 'left');
+    const anchor = root;
+    const box = panel;
+    const update = () => {
+      pos = placePopover(anchor, box, 'left');
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(box);
+    return () => ro.disconnect();
   });
   const parts = $derived(splitWhen(value, dateOnly));
   const picks = $derived(quickPicks(board.now, value, dateOnly));

@@ -1881,6 +1881,8 @@ a.nav-heading.active {
   z-index: var(--z-pop);
   width: max-content;
   max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
   background: var(--surface-float);
   -webkit-backdrop-filter: var(--surface-float-blur);
   backdrop-filter: var(--surface-float-blur);
@@ -1891,6 +1893,8 @@ a.nav-heading.active {
   z-index: var(--z-pop);
   margin: 0;
   max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
   box-shadow: var(--shadow-pop);
 }
 .autocomplete {

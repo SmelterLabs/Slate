@@ -33,6 +33,11 @@
   let dragOver = $state<string | null>(null);
 
   $effect(() => () => colCtrl.destroy());
+  $effect(() => {
+    if (!colCtrl.resizing && (!config.column_widths || Object.keys(config.column_widths).length === 0)) {
+      colCtrl.heldWidths = null;
+    }
+  });
 
   const columns: Column[] = $derived(resolveColumns(config, scope, board.lists));
   const liveWidths = $derived(colCtrl.effectiveWidths(config.column_widths));

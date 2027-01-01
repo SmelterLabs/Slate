@@ -388,16 +388,34 @@ describe('TableView', () => {
     }
   });
 
-  it('does not flicker on bare pointerdown and freezes sibling columns during a live Table resize drag', () => {
-    const setConfigSpy = vi.spyOn(board, 'setConfig').mockImplementation(() => {});
-    const groups: Group[] = [{ key: 'all', title: 'All', items: [makeItem('I1', 'Task A')], drop: null }];
-    const config = {
-      ...defaultConfig({ kind: 'list', id: 'L1' }),
-      layout: 'table' as const,
-      group_by: 'none' as const,
+  it('does not flicker on bare pointerdown and keeps sibling columns held during and after release without saving them', () => {
+    const prevMe = board.me;
+    const prevSelection = board.selection;
+    board.me = {
+      account: { id: 'me', handle: 'alex', display_name: 'Alex', kind: 'person', role: 'owner' },
+      token_id: 'T1',
+      scopes: ['admin'],
+      prefs: {},
+      ai_add: false,
+      inbox_list_id: 'L1',
     };
+    board.selection = { kind: 'list', id: 'L1' };
+    board.views = {};
+    board.viewId = null;
+    board.revert();
+    const setConfigSpy = vi.spyOn(board, 'setConfig');
+    const groups: Group[] = [{ key: 'all', title: 'All', items: [makeItem('I1', 'Task A')], drop: null }];
 
-    const app = mount(TableView, { target, props: { groups, config, scope: { kind: 'list', id: 'L1' } } });
+    const app = mount(TableView, {
+      target,
+      props: {
+        groups,
+        get config() {
+          return { ...board.active.config, layout: 'table' as const, group_by: 'none' as const };
+        },
+        scope: { kind: 'list', id: 'L1' },
+      },
+    });
     try {
       const table = target.querySelector<HTMLTableElement>('table.grid-table')!;
       const titleHead = target.querySelector<HTMLElement>('thead th[data-col-head="title"]')!;
@@ -420,7 +438,7 @@ describe('TableView', () => {
       flushSync();
       expect(setConfigSpy).not.toHaveBeenCalled();
 
-      // Moving freezes sibling Title at its measured 380px width during the drag, then commits only Due.
+      // Moving freezes sibling Title at 380px during the drag; release saves only Due while holding Title at 380px.
       dueHandle.dispatchEvent(
         new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 6, clientX: 660 }),
       );
@@ -434,7 +452,21 @@ describe('TableView', () => {
       flushSync();
       expect(setConfigSpy).toHaveBeenCalledTimes(1);
       expect(setConfigSpy).toHaveBeenCalledWith({ column_widths: { due: 220 } });
+      expect(board.active.config.column_widths).toEqual({ due: 220 });
+      expect(titleHead.style.getPropertyValue('--col-w')).toBe('380px');
+      expect(dueHead.style.getPropertyValue('--col-w')).toBe('220px');
+
+      // Resetting the last custom width clears held sibling widths too.
+      dueHandle.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+      flushSync();
+      expect(setConfigSpy).toHaveBeenLastCalledWith({ column_widths: undefined });
+      expect(board.active.config.column_widths).toBeUndefined();
+      expect(table.classList.contains('has-col-widths')).toBe(false);
+      expect(titleHead.style.getPropertyValue('--col-w')).toBe('');
     } finally {
+      board.revert();
+      board.me = prevMe;
+      board.selection = prevSelection;
       unmount(app);
     }
   });
@@ -462,19 +494,36 @@ describe('TableView', () => {
       row.dispatchEvent(new Event('mouseenter', { bubbles: true }));
       flushSync();
 
-      // Open TagEditor suggestions in the narrowed Tags column: portaled under document.body.
-      const tagInput = row.querySelector<HTMLInputElement>('td[data-col="tags"] input[aria-label="Add tag"]')!;
-      tagInput.focus();
-      flushSync();
-      const suggest = document.body.querySelector<HTMLUListElement>('ul.suggest.floating');
-      expect(suggest).not.toBeNull();
-      expect(row.contains(suggest)).toBe(false);
-      const designBtn = [...suggest!.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
-        b.textContent?.includes('#design'),
-      )!;
-      designBtn.click();
-      flushSync();
-      await vi.waitFor(() => expect(updateSpy).toHaveBeenCalledWith('I1', { tags: ['design'] }));
+      // Open TagEditor suggestions in the narrowed Tags column: portaled under document.body with real coordinates even at phone width.
+      const origMatchMedia = window.matchMedia;
+      window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes('760px'),
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }));
+      try {
+        const tagInput = row.querySelector<HTMLInputElement>('td[data-col="tags"] input[aria-label="Add tag"]')!;
+        tagInput.focus();
+        flushSync();
+        const suggest = document.body.querySelector<HTMLUListElement>('ul.suggest.floating');
+        expect(suggest).not.toBeNull();
+        expect(row.contains(suggest)).toBe(false);
+        expect(suggest!.style.top).toMatch(/^\d+px$/);
+        expect(suggest!.style.left).toMatch(/^\d+px$/);
+        const designBtn = [...suggest!.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+          b.textContent?.includes('#design'),
+        )!;
+        designBtn.click();
+        flushSync();
+        await vi.waitFor(() => expect(updateSpy).toHaveBeenCalledWith('I1', { tags: ['design'] }));
+      } finally {
+        window.matchMedia = origMatchMedia;
+      }
 
       // Open DatePicker in the narrowed Due column: portaled under document.body.
       const dueBtn = row.querySelector<HTMLButtonElement>('td[data-col="due"] .datepick-value')!;

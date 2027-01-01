@@ -45,7 +45,17 @@
       pos = null;
       return;
     }
-    pos = placePopover(wrap, suggestEl, 'left');
+    const anchor = wrap;
+    const list = suggestEl;
+    const update = () => {
+      // Anchor directly to the input on phones too so the on-screen keyboard never hides it.
+      pos = placePopover(anchor, list, 'left', { allowPhone: true });
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(list);
+    return () => ro.disconnect();
   });
 
   function add(name: string) {

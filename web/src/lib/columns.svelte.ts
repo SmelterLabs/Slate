@@ -33,6 +33,9 @@ export class ColumnController {
   dropTarget = $state<ColumnDropTarget | null>(null);
   /** Column currently being resized by pointer drag (live width), or null. */
   resizing = $state<ColumnResizeState | null>(null);
+  /** Unsaved measured widths for sibling Table columns held across a resize release so other
+   *  columns do not jump sideways while the view stays open. Cleared when all custom widths clear. */
+  heldWidths = $state<Record<string, number> | null>(null);
 
   #suppressClickUntil = 0;
   #cleanupResize: (() => void) | null = null;
@@ -43,14 +46,21 @@ export class ColumnController {
     return Date.now() < this.#suppressClickUntil;
   }
 
-  /** Saved/draft widths overlaid with any in-progress live drag width (and frozen sibling widths). */
+  /** Saved/draft widths overlaid with any held sibling widths and in-progress live drag width. */
   effectiveWidths(saved: Record<string, number> | undefined): Record<string, number> | undefined {
-    if (!this.resizing) return saved;
-    return {
-      ...(this.resizing.frozen ?? {}),
-      ...(saved ?? {}),
-      [this.resizing.key]: this.resizing.width,
-    };
+    const hasSaved = !!saved && Object.keys(saved).length > 0;
+    if (this.resizing) {
+      return {
+        ...(this.heldWidths ?? {}),
+        ...(this.resizing.frozen ?? {}),
+        ...(saved ?? {}),
+        [this.resizing.key]: this.resizing.width,
+      };
+    }
+    if (hasSaved && this.heldWidths) {
+      return { ...this.heldWidths, ...saved };
+    }
+    return saved;
   }
 
   /** Begin a pointer-based column reorder gesture on a field header (never Title/Name). */
@@ -216,7 +226,8 @@ export class ColumnController {
 
     let frozen: Record<string, number> | undefined;
     if (options?.freezeSiblings && header?.parentElement) {
-      const snap: Record<string, number> = {};
+      const snap: Record<string, number> = { ...(this.heldWidths ?? {}) };
+      delete snap[key];
       for (const el of header.parentElement.querySelectorAll<HTMLElement>('[data-col-head]')) {
         const k = el.getAttribute('data-col-head');
         if (!k || k === key || (savedWidths && k in savedWidths)) continue;
@@ -249,10 +260,14 @@ export class ColumnController {
 
     const finish = (commit: boolean) => {
       const finalWidth = this.resizing?.width ?? null;
+      const finalFrozen = this.resizing?.frozen;
       this.#stopResize();
       this.resizing = null;
       if (moved) this.#suppressClickUntil = Date.now() + 250;
       if (commit && moved && finalWidth !== null) {
+        if (finalFrozen && Object.keys(finalFrozen).length) {
+          this.heldWidths = finalFrozen;
+        }
         onCommitWidths(setColumnWidth(savedWidths, key, finalWidth));
       }
     };
@@ -306,7 +321,15 @@ export class ColumnController {
     this.resizing = null;
     this.#suppressClickUntil = Date.now() + 250;
     if (savedWidths && key in savedWidths) {
-      onCommitWidths(setColumnWidth(savedWidths, key, null));
+      const next = setColumnWidth(savedWidths, key, null);
+      if (!next) {
+        this.heldWidths = null;
+      } else if (this.heldWidths && key in this.heldWidths) {
+        const rest = { ...this.heldWidths };
+        delete rest[key];
+        this.heldWidths = Object.keys(rest).length ? rest : null;
+      }
+      onCommitWidths(next);
     }
   }
 
@@ -329,7 +352,9 @@ export class ColumnController {
       e.preventDefault();
       e.stopPropagation();
       if (savedWidths && key in savedWidths) {
-        onCommitWidths(setColumnWidth(savedWidths, key, null));
+        const next = setColumnWidth(savedWidths, key, null);
+        if (!next) this.heldWidths = null;
+        onCommitWidths(next);
       }
     }
   }
@@ -348,6 +373,7 @@ export class ColumnController {
     this.#stopResize();
     this.#stopReorder();
     this.resizing = null;
+    this.heldWidths = null;
     this.draggingKey = null;
     this.dropTarget = null;
   }

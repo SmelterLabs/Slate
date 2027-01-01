@@ -190,8 +190,9 @@ export function placePopover(
   anchor: HTMLElement,
   panel: HTMLElement,
   align: 'left' | 'right' = 'left',
+  { allowPhone = false }: { allowPhone?: boolean } = {},
 ): { top: number; left: number } | null {
-  if (isPhoneViewport()) return null;
+  if (!allowPhone && isPhoneViewport()) return null;
   const b = anchor.getBoundingClientRect();
   const p = panel.getBoundingClientRect();
   const below = b.bottom + 4;

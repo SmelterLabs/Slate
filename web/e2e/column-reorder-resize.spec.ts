@@ -334,10 +334,47 @@ test('Table view: drag-reorder, drag-resize, double-click reset, Customize order
   expect(dateBox.x + dateBox.width).toBeLessThanOrEqual(1600);
   await expect(datePop.locator('input[type="date"]')).toBeVisible();
   await expect(datePop.getByRole('button', { name: 'Done', exact: true })).toBeVisible();
+  // Opening the time list expands the picker; it must remain inside the viewport.
+  await datePop.locator('[aria-label="Due time"]').click();
+  await expect(datePop.locator('[role="listbox"]')).toBeVisible();
+  const expandedBox = (await datePop.boundingBox())!;
+  expect(expandedBox.y).toBeGreaterThanOrEqual(0);
+  expect(expandedBox.y + expandedBox.height).toBeLessThanOrEqual(960);
   await datePop.getByRole('button', { name: 'Tomorrow', exact: true }).click();
   await expect
     .poll(async () => (await api<{ due_at: string | null }>('GET', `/items/${lab.alphaId}`)).due_at)
     .not.toBeNull();
+});
+
+test('Table view at 390px phone width: tag suggestions stay inside the viewport and pick a suggestion', async ({
+  page,
+}) => {
+  const lab = await setupLab('PhoneTags');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signedIn(page, `/#/list/${lab.listId}/v/${lab.tableViewId}`, { ready: true, live: true });
+  await expect(page.locator('table.grid-table')).toBeVisible();
+
+  const alphaRow = page.locator(`tr[data-item="${lab.alphaId}"]`);
+  const tagsCell = alphaRow.locator('td[data-col="tags"]');
+  await tagsCell.scrollIntoViewIfNeeded();
+  await alphaRow.hover();
+
+  const tagInput = tagsCell.locator('input[aria-label="Add tag"]');
+  await expect(tagInput).toBeVisible();
+  await tagInput.click();
+
+  const suggest = page.locator('ul.suggest.floating[role="listbox"]');
+  await expect(suggest).toBeVisible();
+  const box = (await suggest.boundingBox())!;
+  expect(box.x).toBeGreaterThanOrEqual(0);
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  expect(box.y + box.height).toBeLessThanOrEqual(844);
+
+  await suggest.getByRole('button', { name: '#planning' }).click();
+  await expect
+    .poll(async () => (await api<{ tags: string[] }>('GET', `/items/${lab.alphaId}`)).tags)
+    .toContain('planning');
 });
 
 test('List view: drag-reorder, drag-resize, double-click reset, Customize order, persistence, sort and row drag', async ({
