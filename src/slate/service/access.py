@@ -2101,9 +2101,7 @@ def check_object(
                 session,
                 access,
                 obj.account_id,
-                require_no_other_shares=(
-                    not _token_within_sections(obj, access.partner_sections())
-                ),
+                require_no_other_shares=True,
             )
         ):
             return
@@ -2289,17 +2287,6 @@ def check_object(
         raise Forbidden("only an owner or admin can change other accounts")
     if access.role == Role.guest and type(obj).__name__ not in _GUEST_GLOBAL:
         raise Forbidden("guests can only work inside the lists shared with them")
-
-
-def _token_within_sections(token: Token, allowed_sections: frozenset[str]) -> bool:
-    """Whether `token` is structurally pinned via `limit_json.section_ids` strictly within
-    `allowed_sections` (so modifying or revoking it cannot affect any other section)."""
-    if not allowed_sections or not isinstance(token.limit_json, dict):
-        return False
-    sec_ids = token.limit_json.get("section_ids")
-    if not isinstance(sec_ids, list | tuple) or not sec_ids:
-        return False
-    return all(isinstance(sid, str) and sid in allowed_sections for sid in sec_ids)
 
 
 def _partner_has_other_section_shares(

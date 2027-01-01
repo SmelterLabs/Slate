@@ -1136,10 +1136,8 @@ def test_partner_cannot_take_over_joined_or_two_project_guest(client, alex):
         ).status_code
         == 410
     )
-    # Rio's Partner-minted session stays pinned to Project A (cannot read Project B), while
-    # Rio's original password login succeeds and reaches both Project A and Project B.
-    assert rio_browser.get(f"{API}/sections/{sec_a['id']}/project").status_code == 200
-    assert rio_browser.get(f"{API}/items/{card_b['id']}").status_code == 404
+    # Rio's existing session and original password still work, and Project B stays untouched.
+    assert rio_browser.get(f"{API}/items/{card_b['id']}").status_code == 200
     login_check = TestClient(create_app())
     assert (
         login_check.post(
@@ -1149,7 +1147,6 @@ def test_partner_cannot_take_over_joined_or_two_project_guest(client, alex):
         ).status_code
         == 200
     )
-    assert login_check.get(f"{API}/items/{card_b['id']}").status_code == 200
 
     # Unjoined guest Kai invited to Project B cannot be hijacked by Sam on Project A either.
     _ok(
@@ -1197,11 +1194,13 @@ def test_partner_cannot_take_over_joined_or_two_project_guest(client, alex):
     assert _ok(lee_browser.get(f"{API}/me"))["access"]["sections"] == {sec_b["id"]: "partner"}
 
 
-def test_partner_cannot_prejoin_owner_invited_guest_or_escape_via_partner_session(client, alex, db):
-    """A partner cannot issue or reissue a link for an owner-invited guest before they join,
-    cannot extend a session shared with another project, and any session minted from a
-    partner-issued link is pinned to that partner's section and revoked when an owner/admin
-    link for that guest is accepted."""
+def test_partner_cannot_prejoin_owner_invited_guest_and_invited_guest_follows_shares(
+    client, alex, db
+):
+    """A partner cannot issue or reissue a link for an owner-invited guest before they join and
+    cannot extend a session shared with another project. A guest a partner invited holds an
+    ordinary guest session: it follows the account's shares, including a Partner share the owner
+    grants later and a second project shared later."""
     sec_a, _ = _private_section(client, alex, "Project A")
     sec_b, lst_b = _private_section(client, alex, "Project B")
     card_b = _ok(
@@ -1323,10 +1322,10 @@ def test_partner_cannot_prejoin_owner_invited_guest_or_escape_via_partner_sessio
     ):
         cx.set(lee_tok, "expires_at", utcnow() + timedelta(days=30), "session.extended")
 
-    # 2. Even if Sam creates a brand-new guest Rio and accepts their own partner-issued link
-    # (and chains a second-device link), those sessions stay pinned to Project A and can never
-    # read Project B, and are revoked as soon as an owner/admin invitation for Rio is accepted.
-    rio_sam_inv = _ok(
+    # 2. A guest Sam invites holds an ordinary guest session (and second-device session): when
+    # the owner makes Rio a Partner, the same session acts as a Partner at once, and a project
+    # shared later appears without a new link.
+    rio_inv = _ok(
         sam_browser.post(
             f"{API}/invitations",
             json={
@@ -1338,12 +1337,49 @@ def test_partner_cannot_prejoin_owner_invited_guest_or_escape_via_partner_sessio
             headers=BROWSER,
         )
     )
-    sam_as_rio, _ = _accept_browser(rio_sam_inv["secret"])
-    rio_id = _ok(sam_as_rio.get(f"{API}/me"))["account"]["id"]
-    dev_link = _ok(sam_as_rio.post(f"{API}/me/device-link", headers=BROWSER))
-    sam_as_rio_2, _ = _accept_browser(dev_link["secret"])
+    rio_browser, _ = _accept_browser(rio_inv["secret"])
+    rio_me = _ok(rio_browser.get(f"{API}/me"))
+    rio_id = rio_me["account"]["id"]
+    assert rio_me["access"]["sections"] == {sec_a["id"]: "edit"}
+    assert rio_me["session_expires_at"] is not None
+    dev_link = _ok(rio_browser.post(f"{API}/me/device-link", headers=BROWSER))
+    rio_phone, _ = _accept_browser(dev_link["secret"], ua=PHONE_UA)
+    assert (
+        rio_browser.get(f"{API}/invitations", params={"section_id": sec_a["id"]}).status_code == 403
+    )
 
-    # Owner shares Project B with Rio -> neither partner-minted session can reach Project B.
+    _ok(
+        client.put(
+            f"{API}/shares",
+            json={
+                "account_id": rio_id,
+                "scope_kind": "section",
+                "scope_id": sec_a["id"],
+                "level": "partner",
+            },
+            headers=alex,
+        )
+    )
+    for rio_session in (rio_browser, rio_phone):
+        rio_me = _ok(rio_session.get(f"{API}/me"))
+        assert rio_me["access"]["sections"] == {sec_a["id"]: "partner"}
+        assert rio_me["session_expires_at"] is None
+        _ok(rio_session.get(f"{API}/invitations", params={"section_id": sec_a["id"]}))
+        _ok(rio_session.get(f"{API}/sections/{sec_a['id']}/access"))
+    pat_inv = _ok(
+        rio_browser.post(
+            f"{API}/invitations",
+            json={
+                "section_id": sec_a["id"],
+                "handle": "pat",
+                "display_name": "Pat",
+                "role": "guest",
+            },
+            headers=BROWSER,
+        )
+    )
+    _ok(rio_browser.delete(f"{API}/invitations/{pat_inv['id']}", headers=BROWSER), 200, 204)
+
     _ok(
         client.put(
             f"{API}/shares",
@@ -1356,31 +1392,12 @@ def test_partner_cannot_prejoin_owner_invited_guest_or_escape_via_partner_sessio
             headers=alex,
         )
     )
-    assert sam_as_rio.get(f"{API}/sections/{sec_a['id']}/project").status_code == 200
-    assert sam_as_rio.get(f"{API}/items/{card_b['id']}").status_code == 404
-    assert sam_as_rio.get(f"{API}/sections/{sec_b['id']}/project").status_code == 404
-    assert sam_as_rio_2.get(f"{API}/items/{card_b['id']}").status_code == 404
-
-    # Owner invites Rio and real Rio accepts WITHOUT a password -> both partner-minted sessions
-    # are revoked immediately, while real Rio reaches both Project A and Project B.
-    rio_owner_inv = _ok(
-        client.post(
-            f"{API}/invitations",
-            json={
-                "section_id": sec_b["id"],
-                "handle": "rio",
-                "display_name": "Rio",
-                "role": "guest",
-                "level": "edit",
-            },
-            headers=alex,
-        )
-    )
-    real_rio, _ = _accept_browser(rio_owner_inv["secret"])
-    assert sam_as_rio.get(f"{API}/me").status_code == 401
-    assert sam_as_rio_2.get(f"{API}/me").status_code == 401
-    assert real_rio.get(f"{API}/sections/{sec_a['id']}/project").status_code == 200
-    assert real_rio.get(f"{API}/items/{card_b['id']}").status_code == 200
+    for rio_session in (rio_browser, rio_phone):
+        assert _ok(rio_session.get(f"{API}/me"))["access"]["sections"] == {
+            sec_a["id"]: "partner",
+            sec_b["id"]: "edit",
+        }
+        assert rio_session.get(f"{API}/items/{card_b['id']}").status_code == 200
 
 
 def test_partner_check_object_scopes_writes_to_partner_section(client, alex, db):

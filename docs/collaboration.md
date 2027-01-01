@@ -27,13 +27,11 @@ access, and revoked immediately on source sign-out or guest removal). See
 
 **Sessions follow the shares, end visibly for guests, renew while used for Partners, and can be
 extended or re-issued.**
-`collaboration.accept` mints an owner/admin-invited guest's browser token with
-`limit={"level": "edit"}` and no `section_ids` pin, so their reach is exactly the account's shares
-(including `partner` shares on private sections) and a section shared later appears without a new
-link (the live stream reloads on `share.*`). A browser token minted from a Partner-issued link is
-pinned to `limit={"section_ids": [section.id], "level": "edit"}` so it can never reach another
-project, and any such partner-minted sessions are revoked if an owner/admin invitation for that
-guest is later accepted. `GET /me` carries `session_expires_at` for expiring guest cookie sessions and re-sets
+`collaboration.accept` mints the browser token with `limit={"level": "edit"}` and no `section_ids`
+pin, whoever issued the link (owner, admin or Partner), so the guest's reach is exactly the
+account's shares (including `partner` shares on private sections) and a section shared later
+appears without a new link (the live stream reloads on `share.*`). `GET /me` carries
+`session_expires_at` for expiring guest cookie sessions and re-sets
 the cookie's `max-age` on every browser load for all browser sessions (including Partners); the
 sidebar footer shows "Access ends <date>" to non-partner guests. For an account holding a
 `ShareLevel.partner` share on a private section (`access.has_partner_share`), browser sessions

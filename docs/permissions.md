@@ -29,11 +29,12 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   guests from that section (`DELETE /sections/{id}/access/{account_id}`). Partners can only issue
   or reissue links for new guests or unjoined guests they themselves invited (never for an account
   an owner or admin has invited or shared, or once the guest has joined or holds access elsewhere),
-  and any unused partner-issued link stops working (`410`) as soon as that changes. Sessions minted
-  from a partner-issued link are pinned to that section (`limit.section_ids`), cannot reach other
-  projects, and are revoked if an owner/admin link for that guest is later accepted. A partner
-  cannot extend or revoke a cross-project session, remove or change the owner, an admin, a
-  workspace member, a project agent, themselves or another partner; grant
+  and any unused partner-issued link stops working (`410`) as soon as that changes. A session
+  minted from a partner-issued link is an ordinary guest session: it follows the account's shares,
+  so a `partner` share or another project the owner grants later takes effect in it at once. A
+  partner cannot extend or revoke the session of a guest who holds a share in another project,
+  remove or change the owner, an admin, a workspace member, a project agent, themselves or another
+  partner; grant
   `partner`; invite workspace members/admins or enumerate accounts outside their section; toggle
   `private`; manage list-level shares; share any agent elsewhere; or reach any workspace setting,
   other section or workspace agent. Product rule 12 holds identically for partners: workspace

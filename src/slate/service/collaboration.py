@@ -580,13 +580,11 @@ def accept(
                 if len(shared_sections) == 1:
                     landing_section = shared_sections[0]
         else:
-            partner_issued = (
-                is_guest_invite
-                and section is not None
-                and inviter is not None
+            if (
+                inviter is not None
                 and inviter.role not in (Role.owner, Role.admin)
-            )
-            if partner_issued and account.password_hash is not None:
+                and account.password_hash is not None
+            ):
                 raise Gone(_INVALID_INVITE)
             if pw_hash is not None:
                 cx.set(account, "password_hash", pw_hash, "account.password_changed")
@@ -618,28 +616,6 @@ def accept(
                     permissions._sync_partner_sessions(
                         cx, account, was_partner=False, now_partner=True, now=utcnow()
                     )
-            if not partner_issued and account.role == Role.guest:
-                # When an owner/admin link is accepted, revoke any earlier browser sessions
-                # minted from a partner-issued link (or chained off one via device-link) so a
-                # pre-joined partner session cannot linger alongside the real guest.
-                now_evict = utcnow()
-                for old_tok in accounts.unrevoked_sessions(session, account.id):
-                    if isinstance(old_tok.limit_json, dict) and old_tok.limit_json.get(
-                        "section_ids"
-                    ):
-                        cx.derive(
-                            old_tok,
-                            "token.revoked",
-                            field="revoked_at",
-                            before=None,
-                            after=now_evict,
-                            revoked_at=now_evict,
-                        )
-            session_kwargs: dict = {}
-            if partner_issued and section is not None:
-                # Pin sessions minted from a Partner-issued link to that partner's section so
-                # they can never reach another project even if the owner later shares one.
-                session_kwargs["limit"] = {"section_ids": [section.id], "level": "edit"}
             token, plaintext = accounts.create_browser_session(
                 session,
                 cx.actor,
@@ -647,7 +623,6 @@ def accept(
                 label="Project browser session" if is_guest_invite else "Browser session",
                 days=SESSION_DAYS,
                 user_agent=user_agent,
-                **session_kwargs,
             )
             if section is not None:
                 cx.record("section.participants_changed", subject_id=section.id)
@@ -721,11 +696,7 @@ def extend(
         account = accounts.get_account(session, token.account_id)
         if by.is_admin:
             accounts._require_outranks(by, account, "extend a session of")
-        elif (
-            row.section_id
-            and not access._token_within_sections(token, frozenset({row.section_id}))
-            and _has_other_section_shares(session, account.id, row.section_id)
-        ):
+        elif row.section_id and _has_other_section_shares(session, account.id, row.section_id):
             raise Forbidden(
                 "only an owner or admin can extend a session shared with another project"
             )
@@ -806,18 +777,13 @@ def revoke(session: Session, actor: Actor, *, by: accounts.Principal, invitation
         if row.token_id:
             if by.is_admin:
                 accounts.revoke_token(session, actor, token_id=row.token_id, by=by)
-            else:
+            elif not (
+                row.section_id
+                and _has_other_section_shares(session, row.account_id, row.section_id)
+            ):
                 tok = session.get(Token, row.token_id, populate_existing=True)
                 if tok is not None and tok.revoked_at is None:
-                    pinned_here = bool(
-                        row.section_id
-                        and access._token_within_sections(tok, frozenset({row.section_id}))
-                    )
-                    if pinned_here or not (
-                        row.section_id
-                        and _has_other_section_shares(session, row.account_id, row.section_id)
-                    ):
-                        cx.set(tok, "revoked_at", now, "token.revoked")
+                    cx.set(tok, "revoked_at", now, "token.revoked")
         if row.section_id:
             permissions.retire_links(cx, row.account_id, row.section_id)
 
