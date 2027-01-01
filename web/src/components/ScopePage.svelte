@@ -124,7 +124,7 @@
     untrack(() => {
       board.locating = null;
       if (group) void locate(id, group);
-      else if (item?.parent_id && !config.show_subtasks) board.flash(`“${item.title}” is a subtask, and this view hides subtasks.`);
+      else if (item?.parent_id && !config.show_subtasks && !board.needFor(item)) board.flash(`“${item.title}” is a subtask, and this view hides subtasks.`);
       else if (item) board.flash(`The current filters hide “${item.title}”.`);
     });
   });

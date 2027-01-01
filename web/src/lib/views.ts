@@ -250,6 +250,9 @@ export interface Ctx {
   alsoShow?: AlsoShowSetting;
   /** When true in `everything` scope, limits items to the viewer's own work (assigned, unassigned created by me, or waiting on me). */
   personalScope?: boolean;
+  /** Ids of the cards that need the viewer (`board.needsIds`). A subtask among them shows as its own
+   * card even where the view hides subtasks: the sidebar counts it, so the board must have it. */
+  needsMe?: ReadonlySet<string>;
   /** `all` holds only the open tasks so far, without descriptions (`board.partial`). */
   partial?: boolean;
 }
@@ -1018,7 +1021,7 @@ export function runView(all: Iterable<Item>, scope: Scope, config: ViewConfig, c
   const shown: Item[] = [];
   for (const item of all) {
     if (item.archived_at) continue;
-    if (item.parent_id && !config.show_subtasks) continue;
+    if (item.parent_id && !config.show_subtasks && !ctx.needsMe?.has(item.id)) continue;
     if (inScope(item, scope, ctx.lists) ? hideOwn
         : !(sourceLists?.has(item.list_id) && alsoShowMatches(item, everyone, ctx.me))) continue;
     if (

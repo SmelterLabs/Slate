@@ -362,7 +362,9 @@ selection").
   "3 questions: <first>"), with one button per option when the ask has one question and
   **Answer →** (opens the card) when it has several; a review row's second line is the standing
   line. Each sidebar list shows a `.needs-mark` (count, colored by its most urgent reason) from
-  `board.needsIn(listId)` (`attention.byList`, cached with `needsMe`). Cards on their lists keep
+  `board.needsIn(listId)` (`attention.byList`, cached with `needsMe`). A subtask that needs the viewer
+  (`board.needsIds`) is a card of its own on every board, so a marked list always holds the cards its
+  mark counts, unless the view's own filters hide them. Cards on their lists keep
   their own agent badge. E2E `e2e/needs-you.spec.ts`; `components/needs-agree.test.ts` checks that
   the counts, the pill, the ring, the label and the move mark agree for each reason.
 - **Show on board** (`data-show-on-board`, a button on each task row of `NeedsPanel`; a project row

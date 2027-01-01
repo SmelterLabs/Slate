@@ -140,8 +140,9 @@ export abstract class BoardPrefs extends BoardState {
     const section = this.sections.find((s) => s.id === list?.section_id);
     if (!list || !section) return undefined;
     let count = 0;
+    const needs = this.needsIds;
     for (const item of this.plainItems) {
-      if (item.list_id === listId && !item.archived_at && !item.parent_id && !hiddenAsFinished(item, this.now)) count++;
+      if (item.list_id === listId && !item.archived_at && (!item.parent_id || needs.has(item.id)) && !hiddenAsFinished(item, this.now)) count++;
     }
     return { section, list: list.name, count: this.partial ? null : count };
   }
@@ -153,11 +154,13 @@ export abstract class BoardPrefs extends BoardState {
     const me = this.me?.account ?? null;
     const saved = this.prefs.also_show?.[listId];
     const everyone = saved?.everyone === true && saved.sections.some((id) => counts.has(id));
+    const needs = this.needsIds;
     for (const item of this.plainItems) {
       const section = lists.get(item.list_id);
-      // What the board would bring in: top-level cards, open or finished today (the board hides
-      // subtasks and earlier finished work unless the view asks for them).
-      if (section !== undefined && !item.archived_at && !item.parent_id && !hiddenAsFinished(item, this.now) && alsoShowMatches(item, everyone, me)) {
+      // What the board would bring in: top-level cards and subtasks that need the viewer, open or
+      // finished today (the board hides other subtasks and earlier finished work unless the view
+      // asks for them).
+      if (section !== undefined && !item.archived_at && (!item.parent_id || needs.has(item.id)) && !hiddenAsFinished(item, this.now) && alsoShowMatches(item, everyone, me)) {
         counts.set(section, counts.get(section)! + 1);
       }
     }

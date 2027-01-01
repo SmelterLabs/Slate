@@ -55,7 +55,7 @@ export class BoardViews extends BoardPrefs {
 
   /** What the views engine needs from the store, as plain copies (it reads them per item). */
   get ctx(): Ctx {
-    return $state.snapshot({
+    const plain = $state.snapshot({
       now: this.now,
       lists: this.lists,
       sections: this.sections,
@@ -67,6 +67,7 @@ export class BoardViews extends BoardPrefs {
       alsoShow: this.selection.kind === 'list' ? this.alsoShowFor(this.selection.id) : undefined,
       personalScope: this.selection.kind === 'everything' && this.everythingScope === 'mine',
     }) as Ctx;
+    return { ...plain, needsMe: this.needsIds };
   }
 
   /** Saved views of a scope, in tab order. */

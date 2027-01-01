@@ -12,7 +12,7 @@ import { ApiError } from '../api';
 import { withStorage } from '../storage';
 import { scheduleTimezone, whenDay, workspaceTimezone } from '../timezone';
 import { SvelteSet } from 'svelte/reactivity';
-import { hiddenAsFinished, isOpen, isParked } from '../format';
+import { isOpen, isParked } from '../format';
 import { attention, byList, needOf, projectAttention, type Attention, type Need, type ProjectNeed } from '../attention';
 import { workspaceDay } from '../quickadd';
 import { workingItems } from '../pickup';
@@ -268,16 +268,6 @@ export class BoardState {
     this.q = '';
   }
 
-  /** Top-level items on a list's board: not archived, not finished before today. */
-  boardItems(listId: string): Item[] {
-    return this.plainItems
-      .filter(
-        (i) =>
-          i.list_id === listId && !i.parent_id && !i.archived_at && !hiddenAsFinished(i, this.now),
-      )
-      .sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at));
-  }
-
   // The sidebar's counts, from one pass over the items per change (not one per list per
   // render: 50 lists x 20,000 items on every live event).
   everythingScope = $state<'mine' | 'all'>('mine');
@@ -291,7 +281,8 @@ export class BoardState {
     const now = this.now;
     const meId = this.me?.account.id ?? '';
     const work = this.#workLists();
-    const key = `${this.rev}|${now.getTime()}|${workspaceTimezone()}|${scheduleTimezone()}|${[...work].join(',')}|${this.everythingScope}|${meId}`;
+    const needs = this.needsIds;
+    const key = `${this.rev}|${this.#attnKey}|${now.getTime()}|${workspaceTimezone()}|${scheduleTimezone()}|${[...work].join(',')}|${this.everythingScope}|${meId}`;
     if (key === this.#tallyKey) return;
     this.#tallyKey = key;
     const today = workspaceDay(now);
@@ -303,7 +294,7 @@ export class BoardState {
     for (const i of this.#plain.values()) {
       if (i.archived_at || !isOpen(i)) continue;
       if (!work.has(i.list_id) || i.later) continue;
-      if (!i.parent_id) open.set(i.list_id, (open.get(i.list_id) ?? 0) + 1);
+      if (!i.parent_id || needs.has(i.id)) open.set(i.list_id, (open.get(i.list_id) ?? 0) + 1);
       if (isParked(i)) continue;
       if (
         personal &&
@@ -342,6 +333,7 @@ export class BoardState {
   #attnKey = '';
   #attn: Attention[] = [];
   #attnByList = new Map<string, { n: number; top: Need }>();
+  #attnIds = new Set<string>();
 
   /** Open cards that wait on the viewer (lib/attention.ts): the "Needs you" badge and panels. */
   get needsMe(): Attention[] {
@@ -352,8 +344,15 @@ export class BoardState {
       this.#attnKey = key;
       this.#attn = attention(this.workItems, me, this.accounts, agents.rosterPending);
       this.#attnByList = byList(this.#attn);
+      this.#attnIds = new Set(this.#attn.map((a) => a.item.id));
     }
     return this.#attn;
+  }
+
+  /** The ids in `needsMe`: a subtask among them is a card of its own on every board and count. */
+  get needsIds(): ReadonlySet<string> {
+    void this.needsMe;
+    return this.#attnIds;
   }
 
   /** Why this one card needs the viewer, or null: `needsMe` for a single card, so a reference or
