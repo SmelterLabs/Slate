@@ -6,7 +6,7 @@
 
 import type { Account, AgentFlag, Comment, Item, SlateEvent } from './types';
 import type { Row } from './activity';
-import { FINISHED, waitingOn } from './words';
+import { FINISHED, REPLY_SENT, waitingOn } from './words';
 import { PICKUP_WAIT_MS } from './pickup';
 
 /** Is this comment part of a conversation with an agent? */
@@ -48,9 +48,22 @@ export function firstLine(md: string, max = 140): string {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
+/** Whether the card's next move is its agent's: it asked or handed in work, a reply is in (an open
+ * Ask for it), and it has not picked that up yet. */
+export function replied(item: Pick<Item, 'agent' | 'waiting_on_account_id' | 'open_asks'> | null | undefined): boolean {
+  const flag = item?.agent;
+  return (
+    !!flag &&
+    (flag.state === 'blocked' || flag.state === 'review') &&
+    !flag.reconciliation_required &&
+    !item.waiting_on_account_id &&
+    !!item.open_asks?.includes(flag.by)
+  );
+}
+
 /** The badge's words (lib/words.ts): "Waiting on Alex" while an agent's blocked report names a
- * person, "Answered" once the reply is in (an open Ask for the agent), "Agent blocked" when
- * it named nobody, else the state's label. */
+ * person, "Answered" once the reply is in (`replied`; "Reply sent" on a review), "Agent blocked"
+ * when it named nobody, else the state's label. */
 export function badgeLabel(
   flag: AgentFlag,
   item: Pick<Item, 'waiting_on_account_id' | 'open_asks'> | null | undefined,
@@ -60,8 +73,8 @@ export function badgeLabel(
   if (flag.state === 'blocked' && flag.reconciliation_required) return 'Connection lost';
   if (flag.state === 'blocked' && item) {
     if (item.waiting_on_account_id) return waitingOn(nameOf(item.waiting_on_account_id));
-    if (item.open_asks?.includes(flag.by)) return 'Answered';
   }
+  if (item && replied({ ...item, agent: flag })) return flag.state === 'review' ? REPLY_SENT : 'Answered';
   if (flag.state === 'review' && flag.finished) return FINISHED;
   return labels[flag.state] ?? flag.state;
 }

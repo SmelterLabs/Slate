@@ -62,7 +62,7 @@
   import { scheduleTimezone, workspaceDate } from '../../lib/timezone';
   import { addDays } from '../../lib/when';
   import { DEPENDS_ON, LEAVES, PUT_AWAY, waitingOn } from '../../lib/words';
-  import { waitingContext } from '../../lib/conversation';
+  import { replied, waitingContext } from '../../lib/conversation';
   import PriorityPicker from '../PriorityPicker.svelte';
   import StatusPicker from './StatusPicker.svelte';
   import Subtasks from './Subtasks.svelte';
@@ -145,7 +145,15 @@
   const waitQ = $derived.by(() => {
     if (!d || !task.me) return null;
     const current = board.items[d.id] ?? d;
-    if (current.waiting_on_account_id !== task.me) return null;
+    if (current.waiting_on_account_id !== task.me) {
+      // Answered in part: the card went on to the agent, and the rest is still asked of the viewer.
+      const part = d.comments
+        .filter((c) => c.assignee_id === task.me && !c.resolved_at && c.ask?.questions.some((q) => q.answer))
+        .at(-1);
+      if (!part?.ask || !isOpen(current)) return null;
+      const { question, questions } = part.ask;
+      return { structured: true, by: part.author_id, commentId: part.id, question, questions, rest: true };
+    }
     const ask = current.ask !== undefined ? current.ask : d.waiting_on_account_id === task.me ? d.ask : null;
     if (ask) return { structured: true, by: ask.by_id, commentId: ask.comment_id, question: ask.question, questions: ask.questions };
     const feed = task.activity ?? [];
@@ -644,8 +652,9 @@
           <div class="agent-now"><StalledBadge item={d} full /></div>
         {/if}
 
-        <!-- The full review badge already says what to check. Keep its next mover visible. -->
-        {#if live && standing && !reviewMine && (agentFlag?.state === 'review' || !waitQ?.structured)}
+        <!-- The full review badge already says what to check. Keep its next mover visible. Once a
+             reply is with the agent, its badge says all there is. -->
+        {#if live && standing && !reviewMine && !replied(live) && (agentFlag?.state === 'review' || !waitQ?.structured)}
           <StandingLine item={live} {standing} full moveOnly={agentFlag?.state === 'review'} />
         {/if}
 

@@ -7,13 +7,14 @@
   //    answers" submits structured per-question answers by question id once at least one question
   //    is answered; unanswered questions stay marked open rather than sent as "(no answer)".
   //  - A manual wait: who waits on the viewer and a way to reply in the thread.
-  //  - A review: what to check is the heading; Mark reviewed clears the flag.
+  //  - A review: what to check is the heading. Approve closes the card, Send back writes to the agent,
+  //    Keep open only takes the flag off (a card held for the viewer's OK stays held instead).
   import { safeAgentUrl } from '../../lib/conversation';
   import { ago } from '../../lib/format';
   import { board } from '../../lib/store.svelte';
   import { task } from '../../lib/task.svelte';
   import type { AgentFlag, AskQuestion, ItemStanding } from '../../lib/types';
-  import { OK_CLOSE } from '../../lib/words';
+  import { APPROVE_CLOSE } from '../../lib/words';
   import Icon from '../Icon.svelte';
 
   type Wait = {
@@ -22,6 +23,8 @@
     commentId: string | null;
     question: string | null;
     questions: AskQuestion[];
+    /** Part of it is answered and with the agent; these are the questions still open. */
+    rest?: boolean;
   };
 
   let {
@@ -161,9 +164,11 @@
         {/each}
       {/if}
       <button class={several ? 'secondary' : 'primary'} data-answer onclick={() => task.reveal(wait.commentId)}>{several ? 'Reply in the thread' : wait.structured ? 'Answer' : 'Reply'}</button>
-      <button class="link" data-not-waiting onclick={() => board.update(itemId, { waiting_on_account_id: null })}
-        >Not waiting on me</button
-      >
+      {#if !wait.rest}
+        <button class="link" data-not-waiting onclick={() => board.update(itemId, { waiting_on_account_id: null })}
+          >Not waiting on me</button
+        >
+      {/if}
       {#if flag}
         <button
           class="link"
@@ -183,15 +188,20 @@
       {@render meta()}
     </div>
     <div class="wq-actions">
-      {#if flag?.finished}
-        <button class="primary" data-ok-close onclick={() => board.toggleComplete(itemId)}>{OK_CLOSE}</button>
-      {:else}
+      <button class="primary" data-approve onclick={() => board.toggleComplete(itemId)}>{APPROVE_CLOSE}</button>
       <button
-        class="primary"
-        data-mark-reviewed
-        title="You've checked {who}'s work: clear Ready for review. Changing the card's status clears it too."
-        onclick={() => task.clearAgentFlag(itemId)}>✓ Mark reviewed</button
+        class="secondary"
+        data-send-back
+        title="Write what {who} should change or do next. It picks the card up again when you send it."
+        onclick={() => task.reveal(null, by ? board.accounts[by]?.handle : undefined)}>Send back</button
       >
+      {#if !flag?.finished}
+        <button
+          class="link"
+          data-keep-open
+          title="Take Ready for review off and leave the card open. {who} does not start again by itself."
+          onclick={() => task.clearAgentFlag(itemId)}>Keep open</button
+        >
       {/if}
     </div>
   </div>

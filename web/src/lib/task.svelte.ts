@@ -27,8 +27,9 @@ class TaskWindow {
    *  message's files): the files and where each one's bytes are. */
   #among: Among | null = null;
   /** A request to the activity column: scroll to this comment, light it, and focus the reply box
-   * (the "waiting on you" banner's Answer). `n` makes a repeat click a new request. */
-  revealing = $state<{ commentId: string | null; n: number } | null>(null);
+   * (the "waiting on you" banner's Answer), addressed to `to` (a handle) when set (Send back).
+   * `n` makes a repeat click a new request. */
+  revealing = $state<{ commentId: string | null; to?: string; n: number } | null>(null);
   /** Comment IDs whose single-question Ask answer POST is currently in flight -> chosen option. */
   answering = $state<Record<string, string>>({});
   #reading: { id: string; again: boolean } | null = null;
@@ -38,8 +39,8 @@ class TaskWindow {
     return board.me?.account.id ?? '';
   }
 
-  reveal(commentId: string | null) {
-    this.revealing = { commentId, n: (this.revealing?.n ?? 0) + 1 };
+  reveal(commentId: string | null, to?: string) {
+    this.revealing = { commentId, to, n: (this.revealing?.n ?? 0) + 1 };
   }
 
   reset() {

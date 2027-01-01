@@ -128,7 +128,7 @@ test('a newer Ask during a run remains open and dispatches exactly one later tur
   await api('PATCH', `/sections/${section.id}`, { archived: true });
 });
 
-test('Mark reviewed clears an answered card', async ({ page }) => {
+test('Keep open takes the review off and the agent does not start again', async ({ page }) => {
   const { agent } = seed();
   const section = await api<{ id: string }>('POST', '/sections', { name: 'Review', audience: 'ai' });
   const list = await api<{ id: string }>('POST', '/lists', { section_id: section.id, name: 'Answers' });
@@ -147,12 +147,42 @@ test('Mark reviewed clears an answered card', async ({ page }) => {
   const review = tw.locator('[data-banner="review"]');
   await expect(review.locator('[data-review-check]')).toHaveText('Check the Friday closing time');
   await expect(tw.locator('.agent-badge')).toHaveCount(0);
-  await review.locator('[data-mark-reviewed]').click();
+  await review.locator('[data-keep-open]').click();
   await expect(review).toHaveCount(0);
+  expect((await api<{ item: unknown }>('POST', '/work/next', { item_id: item.id }, agent)).item).toBeNull();
   await expect(tw.locator('.agent-badge')).toHaveCount(0);
   await expect(tw.locator('[data-chat="agent"]')).toContainText('At six on Friday.');
   await page.keyboard.press('Escape');
   await expect(page.locator('.card', { hasText: 'When does the library close?' }).locator('.agent-badge')).toHaveCount(0);
+
+  await api('PATCH', `/sections/${section.id}`, { archived: true });
+});
+
+test('Send back writes to the agent, and the card is no longer yours until it answers', async ({ page }) => {
+  const { agent } = seed();
+  const section = await api<{ id: string }>('POST', '/sections', { name: 'Send back', audience: 'ai' });
+  const list = await api<{ id: string }>('POST', '/lists', { section_id: section.id, name: 'Drafts' });
+  const item = await api<{ id: string }>('POST', '/items', { list_id: list.id, title: 'Draft the closing notice', assignees: ['agent'] });
+  const taken = await api<{ lease: { run_id: string } }>('POST', '/work/next', { item_id: item.id }, agent);
+  await api('POST', `/work/${item.id}/finish`, { run_id: taken.lease.run_id, outcome: 'review', status: 'Check the draft', reply: 'We close at six.' }, agent);
+
+  await signIn(page);
+  await page.goto(`/#/list/${list.id}?task=${item.id}`);
+  const tw = page.locator('.tw');
+  await tw.locator('[data-banner="review"] [data-send-back]').click();
+  const box = tw.getByLabel('Add comment');
+  await expect(box).toBeFocused();
+  await expect(tw.getByLabel('Ask', { exact: true })).toHaveValue('agent');
+  await box.fill('Say it is for Friday only.');
+  await page.keyboard.press('Enter');
+
+  await expect(tw.locator('[data-banner="review"]')).toHaveCount(0);
+  await expect(tw.locator('.agent-badge')).toHaveAttribute('data-agent-label', 'Reply sent');
+  await expect(tw.locator('.agent-badge')).not.toContainText('Check the draft');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.card', { hasText: 'Draft the closing notice' })).not.toHaveClass(/needs-me/);
+  const next = await api<{ reply: { body_md: string } | null }>('POST', '/work/next', { item_id: item.id }, agent);
+  expect(next.reply?.body_md).toBe('Say it is for Friday only.');
 
   await api('PATCH', `/sections/${section.id}`, { archived: true });
 });

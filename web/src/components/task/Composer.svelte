@@ -56,7 +56,12 @@
     });
   }
 
-  export function focus() {
+  /** Focus the box; with `to` (a handle), what is typed next goes to that account. */
+  export function focus(to?: string) {
+    if (to) {
+      ask = to;
+      picked = true;
+    }
     area?.focus();
   }
 

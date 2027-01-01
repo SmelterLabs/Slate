@@ -127,10 +127,15 @@ clients, the skill), `docs/chat.md` (chat), `docs/notifications.md` (push).
   not a scope: `parseRoute` returns `page: 'agents'` and the selected scope is left alone), store
   `lib/agents.svelte.ts` fed by the board store's `#apply`. The badge dims a `working` flag older
   than six hours. A `review` flag marked `finished` (a held done) reads "Finished" in green and offers
-  **✓ OK, close** (`board.toggleComplete`) in the task window and in Needs you. The badge offers **Mark reviewed** on any other `review` flag (also in Needs you) and
-  **✕ Clear** on a `blocked` flag; both call `task.clearAgentFlag`, an `idle` report by the viewer
-  with `comment: false`. Clear takes off the badge only and leaves the card's Waiting on field as
-  it is; a blocked badge that waits on nobody also shows Run now.
+  the same buttons as any review. A review offers **✓ Approve and close** (`board.toggleComplete`,
+  also in Needs you), **Send back** (the task window's banner: the comment box, addressed to the
+  agent) and, unless it is held, **Keep open**. Keep open and **✕ Clear** on a `blocked` flag both
+  call `task.clearAgentFlag`, an `idle` report by the viewer with `comment: false`. While a reply is
+  waiting for the agent (`conversation.replied`: an open Ask for the flag's agent, the card waiting on
+  nobody) a `blocked` or `review` badge turns calm, reads "Answered" or "Reply sent", drops what was
+  asked and offers Run now only; such a card is not in Needs you. Clear takes off the badge only and
+  leaves the card's Waiting on field as it is; a blocked badge that waits on nobody also shows
+  Run now.
 
 ## Agent work loop and agent stream
 
@@ -174,6 +179,9 @@ direct reads. Work offers, queue counts and the daily digest omit them.
   `waiting_on` someone else, `review`
   badge, the caller's own `blocked` badge younger than `BLOCKED_PAUSE` (1 h, so a blocked task is
   not retried in a loop), the caller's own last finish `answered` (until a new Ask or Run now),
+  the caller's own review that someone else settled (`work._review_settled`: the newest report by or
+  about the caller is someone taking its `review` flag off, by Keep open, a move or a close, and the
+  card is open; until a new Ask, Run now, or a start or run time later than that),
   a `failed` badge until its retry time (the scheduler's retry and Run
   now both set `run_requested_at`, which is the override), and held by another account (a live
   lease; with no lease, a badge younger than `reports.CLAIM_FRESH`, except that a parked

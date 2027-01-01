@@ -42,7 +42,9 @@ Its note is the question headline. Waiting on an agent, or on nobody, needs no a
 Every report is one `item.reported` event. Besides an agent's own report, the flag changes
 when: a lease runs out (`working` becomes `blocked`, by `slate`); a person moves the card (a
 `review` flag clears); anyone closes the card (a `review`, `blocked` or `failed` flag clears); a person
-presses Clear or Mark reviewed (an `idle` report of their own). A `blocked` or `review` flag nobody refreshed for
+presses Clear or Keep open (an `idle` report of their own). A `review` flag someone else took off is
+settled: the work loop does not offer the card to that agent again until it is asked something,
+Run now is pressed, or a later start or run time arrives (`work._review_settled`). A `blocked` or `review` flag nobody refreshed for
 `reports.CLAIM_FRESH` (6 hours) and that has no lease counts as abandoned: another agent may
 claim the card. A `working` flag with no lease is cleared sooner (Stalled card, below).
 

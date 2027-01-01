@@ -438,7 +438,9 @@ def views(session: Session, items: Sequence[Item]) -> list[dict[str, Any]]:
                         "line": item.standing_line,
                         "by_id": item.standing_by,
                         "at": item.standing_at,
-                        "move_id": _move_id(item, st, assignees[item.id], hide),
+                        "move_id": _move_id(
+                            item, st, assignees[item.id], asks.get(item.id, []), hide
+                        ),
                     }
                     if item.standing_line
                     else None
@@ -472,17 +474,24 @@ def _open(status: Status) -> bool:
 
 
 def _move_id(
-    item: Item, status: Status | None, assignees: list[Account], hide: set[str]
+    item: Item,
+    status: Status | None,
+    assignees: list[Account],
+    asks: list[str],
+    hide: set[str],
 ) -> str | None:
     """Whose move the card is: who it waits on; else, for a `review` flag, the person the
-    review is for; else nobody on a closed card; else its first agent assignee (by handle); else
-    nobody. A person is named only when the card waits on them or the review is for them, never
-    for being assigned. Only accounts the viewer may see count (`hide`: the workspace agents
-    hidden from a guest)."""
+    review is for, or the agent once it was sent back (an open Ask for it in `asks`); else
+    nobody on a closed card; else its first agent assignee (by handle); else nobody. A person
+    is named only when the card waits on them or the review is for them, never for being
+    assigned. Only accounts the viewer may see count (`hide`: the workspace agents hidden from
+    a guest)."""
     if item.waiting_on_account_id and item.waiting_on_account_id not in hide:
         return item.waiting_on_account_id
-    if item.agent_state == AgentState.review and item.review_for and item.review_for not in hide:
-        return item.review_for
+    if item.agent_state == AgentState.review:
+        mover = item.agent_state_by if item.agent_state_by in asks else item.review_for
+        if mover and mover not in hide:
+            return mover
     if status is not None and not _open(status):
         return None
     for a in assignees:

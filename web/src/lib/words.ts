@@ -15,7 +15,8 @@ export const DEPENDS_ON = 'Depends on';
 export const AGENT_BLOCKED = 'Agent blocked';
 export const READY_FOR_REVIEW = 'Ready for review';
 export const FINISHED = 'Finished';
-export const OK_CLOSE = '✓ OK, close';
+export const APPROVE_CLOSE = '✓ Approve and close';
+export const REPLY_SENT = 'Reply sent';
 export const COULD_NOT_RUN = 'Could not run';
 export const STALLED = 'Stalled';
 

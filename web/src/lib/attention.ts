@@ -3,12 +3,13 @@
 //   waiting  - someone (usually an agent reporting blocked) is waiting on me
 //   asked    - an open Ask (assigned comment) is addressed to me
 //   blocked  - an agent on my card reported blocked without naming anyone (not once answered)
-//   review   - an agent on my card reported "Ready for review"
+//   review   - an agent on my card reported "Ready for review" (not once sent back)
 //   finished - an agent finished my card and the workspace holds it open for my OK
 // A card whose agent run failed counts only when it waits on me or holds an Ask for me.
 // Not counted: agents still working, dependency blocks (they clear themselves), overdue dates
 // (the Overdue column and Today count already say so), and anything waiting on someone else.
 
+import { replied } from './conversation';
 import { isOpen, isParked } from './format';
 import { atLeast, sectionLevel } from './permissions';
 import type { Account, Item, List, MyAccess, Section } from './types';
@@ -56,11 +57,10 @@ export function needOf(item: Item, me: string, accounts: Record<string, Account>
     item.assignees.some((a) => a.id === me) ||
     (filer ? filer.kind !== 'person' : !(naming && item.created_by));
   const flag = item.agent;
-  // Its reply is in (an open Ask for the agent): "Answered" until it picks it up, nothing to do.
-  const answered = !!flag && !!item.open_asks?.includes(flag.by);
-  if (flag?.state === 'blocked' && !item.waiting_on_account_id && !answered && mine) return 'blocked';
+  const withAgent = replied(item); // nothing to do until the agent picks the reply up
+  if (flag?.state === 'blocked' && !item.waiting_on_account_id && !withAgent && mine) return 'blocked';
   if (item.open_asks?.includes(me)) return 'asked';
-  if (flag?.state === 'review') {
+  if (flag?.state === 'review' && !withAgent) {
     const reviewer = item.standing?.move_id;
     if (reviewer ? reviewer === me : mine) return flag.finished ? 'finished' : 'review';
   }

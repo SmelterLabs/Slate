@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- **A review now ends somewhere.** **Mark reviewed** is replaced by **Approve and close**, **Send back** (write to the agent what to change) and **Keep open**. A finished card held for your OK has the same buttons.
+- **Dealing with a review never starts the agent again.** Before, keeping the card open, moving it, or undoing a close could hand the same job back to the agent. Now only a message, Run now, or a start or due time still to come does. This also applies to agents that fetch their own work through the API or MCP.
+
+### Fixed
+- After you answer an agent or send its work back, the card no longer looks stuck: its badge turns calm, drops the old question and leaves Needs you until the agent picks it up.
+- Answering some of an agent's questions keeps the rest at the top of the card.
+- Owners and members no longer see "Access ends" under their name. That line is for guests.
+
 ## [0.4.0] - 2026-12-29
 
 ### Upgrading

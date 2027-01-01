@@ -157,7 +157,7 @@ Board side:
 - `TaskModal.svelte` is the shell (header, left column, `ActivityPanel`). Field editors are the
   board's `DatePicker`, `AssigneePicker`, `TagEditor` and `RecurrenceEditor`, plus `StatusPicker`
   and `PriorityPicker`. Completing or moving the open task into a `done` or `cancelled` status
-  (**✓ OK, close**, **Mark complete**, `StatusPicker`, `e`, bulk status, or a `SLATE: done` comment)
+  (**✓ Approve and close**, **Mark complete**, `StatusPicker`, `e`, bulk status, or a `SLATE: done` comment)
   closes the task window (`BoardItems.update` / `bulk`, `task.comment`); reopening a closed task or
   completing a subtask inside the window leaves the window open. Put away and Move to trash
   close it too. The header holds the crumb trail (section, the list, which leaves the window for
@@ -418,9 +418,14 @@ selection").
   only when the Ask is later resolved or the card closes) rather than fabricating "(no answer)".
   A review that is the viewer's move (`attention.isMyMove`) opens with an amber banner
   (`data-banner="review"`): the standing line (what to check) as its heading, "My Agent finished and asks you to check", the
-  flag's age and **Open ↗**, and **✓ Mark reviewed** (clears the flag); the badge is left out and
+  flag's age and **Open ↗**, and **✓ Approve and close**, **Send back** (`task.reveal(null, handle)`:
+  the comment box takes focus with the agent picked in Ask) and **Keep open** (clears the flag; not
+  offered on a held card, which stays open anyway); the badge is left out and
   the reply's first line is not shown. Any other viewer, and anyone
   on a parked card, keeps the review badge.
+- **Part of an ask answered**: the card's wait has gone to the agent, and the banner keeps asking the
+  viewer for the open questions (`wait.rest`, from the unresolved ask comment), without **Not waiting
+  on me**.
 - **Waiting on you with no ask**: a manual wait shows who is waiting, **Reply** and
   **Not waiting on me**. `conversation.waitingContext` uses the wait event and its author's
   comment to locate the thread context. The comment stays in Activity. **Reply** and the

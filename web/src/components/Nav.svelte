@@ -642,7 +642,7 @@
       <span class="avatar me-avatar" aria-hidden="true">{initials(board.me?.account.display_name ?? '')}</span>
       <span class="me-text">
         <span class="me-name">{board.me?.account.display_name ?? ''}</span>
-        {#if board.token === COOKIE_SESSION && board.me?.session_expires_at}
+        {#if board.token === COOKIE_SESSION && board.me?.account.role === 'guest' && board.me.session_expires_at}
           <!-- A guest's browser session: the date it ends, so day 31 is not a surprise. -->
           <span class="me-ends" title="Ask the person who invited you for a new link before then, or they can extend it">Access ends {shortDate(board.me.session_expires_at)}</span>
         {/if}
