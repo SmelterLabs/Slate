@@ -2032,6 +2032,82 @@ def test_exchanged_expiring_token_caps_derived_credentials_and_blocks_partner_sl
         assert access.is_token_expired(session, p_sess, p_acct, now=soon + timedelta(minutes=1))
 
 
+def test_exchanging_an_edit_limited_partner_token_does_not_restore_partner_authority(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from slate.api import auth_human, collaboration
+
+    monkeypatch.setattr(auth_human, "exchange_attempts", collaboration.Attempts())
+    monkeypatch.setattr(auth_human, "exchange_burst", collaboration.Attempts(limit=60, window=60))
+    admin = _bearer(_bootstrap(client)["token"])
+    sec = client.post(
+        f"{API}/sections", json={"name": "Shared", "audience": "work"}, headers=admin
+    ).json()
+    private = client.patch(f"{API}/sections/{sec['id']}", json={"private": True}, headers=admin)
+    assert private.status_code == 200, private.text
+    lst = client.post(
+        f"{API}/lists", json={"section_id": sec["id"], "name": "Board"}, headers=admin
+    ).json()
+
+    # An ordinary Partner browser session, signed in through the invitation.
+    inv = client.post(
+        f"{API}/invitations",
+        json={
+            "section_id": sec["id"],
+            "handle": "sam",
+            "display_name": "Sam",
+            "role": "guest",
+            "level": "partner",
+        },
+        headers=admin,
+    )
+    assert inv.status_code == 201, inv.text
+    c_partner = TestClient(client.app)
+    accepted = c_partner.post(
+        f"{API}/invitations/accept", json={"secret": inv.json()["secret"]}, headers=BROWSER
+    )
+    assert accepted.status_code == 200, accepted.text
+    partner_id = c_partner.get(f"{API}/me").json()["account"]["id"]
+
+    # The same person's API token, limited to edit, and the cookie session exchanged from it.
+    limited = client.post(
+        f"{API}/accounts/{partner_id}/tokens",
+        json={"scopes": ["write"], "limit": {"level": "edit"}},
+        headers=admin,
+    )
+    assert limited.status_code == 201, limited.text
+    c_exchanged = TestClient(client.app)
+    exchanged = c_exchanged.post(
+        f"{API}/session/exchange", json={"token": limited.json()["token"]}, headers=BROWSER
+    )
+    assert exchanged.status_code == 200, exchanged.text
+
+    def attempt(caller: TestClient, headers: dict[str, str], handle: str) -> tuple[int, int, int]:
+        """Status of reading the section's access, inviting a guest to it, and filing a card."""
+        return (
+            caller.get(f"{API}/sections/{sec['id']}/access", headers=headers).status_code,
+            caller.post(
+                f"{API}/invitations",
+                json={
+                    "section_id": sec["id"],
+                    "handle": handle,
+                    "display_name": "Guest",
+                    "role": "guest",
+                    "level": "edit",
+                },
+                headers=headers,
+            ).status_code,
+            caller.post(
+                f"{API}/items", json={"list_id": lst["id"], "title": "A card"}, headers=headers
+            ).status_code,
+        )
+
+    bearer = _bearer(limited.json()["token"])
+    assert attempt(TestClient(client.app), bearer, "guest-a") == (403, 403, 201)
+    assert attempt(c_exchanged, BROWSER, "guest-b") == (403, 403, 201)
+    assert attempt(c_partner, BROWSER, "guest-c") == (200, 201, 201)
+
+
 def test_revoking_source_token_revokes_exchanged_sessions(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:

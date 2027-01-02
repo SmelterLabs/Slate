@@ -391,17 +391,16 @@ def compute(session: Session, account: Account, token: Token | None = None) -> A
     # (b) Apply account-level boundaries chosen by the owning member (or admin).
     lists, sections, scope_restricted = _apply_boundary(lists, sections, section_of, acct_scope)
     # (c) Apply token-level limits. A guest browser session carries `{"level": "edit"}` with no
-    # section/list pin so its reach follows the account's shares, including Partner shares.
-    is_default_guest_browser = bool(
-        token is not None
-        and token.browser_session
-        and account.kind == AccountKind.person
-        and role == Role.guest
-        and limit == {"level": "edit"}
-        and not token.oauth_client
-    )
+    # section/list pin so its reach follows the account's shares, including Partner shares. A
+    # session exchanged from a token with that same limit stays capped at edit, like the token.
+    from slate.service.accounts import is_default_guest_browser
+
     lists, sections, token_restricted = _apply_boundary(
-        lists, sections, section_of, limit, keep_partner=is_default_guest_browser
+        lists,
+        sections,
+        section_of,
+        limit,
+        keep_partner=token is not None and is_default_guest_browser(token, account),
     )
 
     lists = {lid: min(lvl, cap) for lid, lvl in lists.items() if min(lvl, cap) > 0}
