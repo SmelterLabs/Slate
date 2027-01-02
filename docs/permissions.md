@@ -81,9 +81,7 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   existence leak). Needed level: `comment` for comments, reactions and chat; `view` for watching,
   reminders, read marks and favorites; `edit` otherwise; moving an item checks the destination list
   too, and moving a list checks edit on the list and on both the old and new sections.
-- **Zero cost for the owner.** An owner or admin with an unlimited write token gets no `Access` on the
-  session: both hooks return at once. A member with nothing private anywhere is also unrestricted
-  (one `EXISTS` query per request).
+- **Low cost for unrestricted callers.** `attach()` always binds `CALLER_KEY` on the session so `read_criteria()` can still filter personal events and private saved views (including for owners and admins), using per-caller criteria caches and falling back to the full criteria set when referenced tables cannot be narrowed. An owner or admin with an unlimited token (or a member with nothing private anywhere, checked via one `EXISTS` query per request) skips the share-set criteria.
 - **Criteria are lambdas** (`lambda c: c.list_id.in_(lists)`): plain expressions do not follow
   aliases (`statuses AS item_status` breaks them), and lambdas bind the closure values as
   parameters so the compiled-statement cache stays shared (a test runs two guests back to back).
@@ -257,8 +255,8 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
 ## Agent action deny-list ("Agents may not…")
 
 `service/agent_rules.py`, `api/settings.py` (`GET/PUT /settings/agents`), MCP `slate_account
-agent_rules` / `set_agent_rules`, board `components/members/AgentRules.svelte` (top of
-Members), `lib/permissions.ts` (`toggleDenied`, `changesAgentRules`).
+agent_rules` / `set_agent_rules`, board `components/members/AgentRules.svelte` (Settings → Agent
+rules), `lib/permissions.ts` (`toggleDenied`, `changesAgentRules`).
 
 Everything above limits what a token *reaches*. This limits what an **agent** may *do* at all:
 one workspace rule, so an agent on an unlimited admin token, or a project agent a guest is
@@ -275,8 +273,8 @@ as (`tokens.oauth_client`). An invitation link signs its holder in, so issuing o
   | `delete` | `item.purged` (purge, empty the trash), `item.attachment_removed`, `doc.deleted`, `doc.file_removed` |
   | `trash` | `item.trashed` |
   | `archive_structure` | `section.archived`, `list.archived` |
-  | `share` | `share.granted`/`changed`/`revoked`, `invitation.created`/`revoked`, `session.extended`, `account.role_changed`, `section.updated:private`, `list.updated:private` |
-  | `tokens` | `token.created`/`revoked`, `agent.connection_created`/`revoked`, `account.created`/`disabled`/`enabled` |
+  | `share` | `share.granted`/`changed`/`revoked`, `invitation.created`/`revoked`, `session.extended`, `account.role_changed`, `section.updated:private`, `list.updated:private`, `comment.shared`, `comment.unshared` |
+  | `tokens` | `token.created`/`revoked`, `agent.connection_created`/`revoked`, `account.created`/`disabled`/`enabled`/`erased` |
   | `automations` | `automation.created`/`updated`/`deleted`/`secret_rotated` |
   | `export` | `GET /export` (JSON, CSV), `GET /audit.csv`, and `/admin/backup`: a read, checked in `export.py` and `audit.py` |
 
@@ -298,7 +296,7 @@ as (`tokens.oauth_client`). An invitation link signs its holder in, so issuing o
 - **Changing it:** `PUT /settings/agents {denied: [...]}` replaces the list (owner or admin
   *person*; an agent is refused even with the admin role). It is a `settings.changed` event
   (`field` `agents.denied`, `before`/`after` the lists) with its actor; saving the same list
-  records nothing. The stream gate hides it from restricted callers; the Members page reloads
+  records nothing. The stream gate hides it from restricted callers; `AgentRules` reloads
   on it.
 - **Gotcha:** a new destructive event type is not covered until its type is added to a key in
   `ACTIONS`; `export` is the one read, so a new export path calls `agent_rules.check_read`.

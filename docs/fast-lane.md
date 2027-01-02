@@ -85,7 +85,7 @@ Measured numbers and the story are in `docs/PERFORMANCE.md`. What a fresh agent 
   and must be freed.
 - **Item cache** (`service/item_cache.py`, the module-level `cache`). Holds each item's `ItemOut`
   JSON bytes, one whole view for everyone; `_finalize` works out the time-dependent `later` flag for
-  the reader. Link edits invalidate the whole cache. `core.apply_change` calls `cache.invalidate(session, events)` after commit, under the
+  the reader (selecting `raw` or `raw_later`). Link edits invalidate the whole cache. `core.apply_change` calls `cache.invalidate(session, events)` after commit, under the
   write lock, before publishing. Rules: event types in `NO_EFFECT` change nothing an item view
   shows; item-scoped events (`item.*`, `comment.*`, `checklist.*` with an `item_id`) drop the item,
   its parent, any parent named in the snapshots or a `parent_id` change, and every item whose view
@@ -100,8 +100,8 @@ Measured numbers and the story are in `docs/PERFORMANCE.md`. What a fresh agent 
   names, and `get_many(..., max_seq=token)` skips entries built at a newer sequence than the caller's
   own WAL snapshot. A caller whose snapshot is older than the newest invalidation stores nothing. Misses build in 2,000-item chunks, single-flight above 200 misses.
   `app.lifespan` warms it in a background thread. `fields=` reads (`GET /items?fields=`,
-  `/checkin?fields=`) use it too: `trim()` loads each cached view and keeps the wanted keys, about
-  20x cheaper than rebuilding the view. Tests run with `item_cache.VERIFY = True`
+  `/checkin?fields=`) use it too: `remember_projection` caches up to four projections (`MAX_PROJECTIONS`)
+  per entry, built via `trim()` on a miss, about 20x cheaper than rebuilding the view. Tests run with `item_cache.VERIFY = True`
   (every hit is compared with a fresh build and raises `StaleView`), and `tests/test_item_cache.py`
   checks each kind of change.
 - **Who the cached view is for.** Everyone who sees the item, guests excepted. A view follows from

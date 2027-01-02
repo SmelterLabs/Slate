@@ -12,7 +12,7 @@ Each agent account has a **`wake`** mode. An admin sets it on the Agents page (o
 
 ## Who gets told (pull and manual)
 
-When a task comes due for a `pull` or `manual` agent (06:00 workspace time for a date-only due date), or someone presses Nudge, the `item.run_requested` event carries `nudge` (the agents) and `notify` (the people). Each of those people gets a **`nudge`** inbox entry, and a phone or desktop notification if they've turned that reason on: "Grok has a Slate task waiting: open Grok and say “work Slate”." The person told is the agent account's `prefs.owner` (a handle the agent sets with `PATCH /me/prefs {"owner": "alex"}`), or else the workspace owners. Pressing Nudge yourself doesn't notify you, since you're the one who pressed it; the card says where to go instead.
+When a task comes due for a `pull` or `manual` agent (the workspace agent start time, default 06:00, for a date-only due date), or someone presses Nudge, the `item.run_requested` event carries `nudge` (the agents) and `notify` (the people). Each of those people gets a **`nudge`** inbox entry, and a phone or desktop notification if they've turned that reason on: "Grok has a Slate task waiting: open Grok and say “work Slate”." The person told is the agent account's `prefs.owner` (a handle the agent sets with `PATCH /me/prefs {"owner": "alex"}`), or else the workspace owners. Pressing Nudge yourself doesn't notify you, since you're the one who pressed it; the card says where to go instead.
 
 ## The saved prompt (pull)
 

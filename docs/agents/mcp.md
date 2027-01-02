@@ -75,7 +75,7 @@ Any client that speaks streamable HTTP works in either of two ways:
   response advertises `/.well-known/oauth-protected-resource` (RFC 9728) and
   `/.well-known/oauth-authorization-server` (RFC 8414), supports dynamic client registration
   (`/oauth/register`), opens a human consent screen (`/oauth/authorize`) showing the exact
-  project/list scope, optional BYO agent choice and active workspace action guardrails, and
+  project/list scope, optional agent identity for administrators only and active workspace action guardrails, and
   exchanges the PKCE S256 code (`/oauth/token`) for an expiring, revocable Slate bearer token.
   Every MCP call enforces the authorized account's exact effective access and rate limits, and
   the workspace's agent rules, even when the assistant acts as the person who approved it. The

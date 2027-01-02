@@ -133,9 +133,10 @@ compares or advances the cursor, and `_sse` leaves its `id:` off, so the client'
 `Last-Event-ID` stays on the last real event and a reconnect replays nothing for it. Because
 `item.activity` is never replayed, the board's SSE `onopen` handler reloads `liveActivity` on
 every reconnect (and clears it on sign-out) with per-item generation counters so a late snapshot
-never overwrites newer live updates. The only
-such message is `item.activity` (`docs/agents-work-loop.md`, "Live activity"). A guest's gate
-drops it with the rest of a workspace agent's talk (`EventGate._AGENT_TALK`). `publish_live`
+never overwrites newer live updates. Live messages today are `item.activity` (`docs/agents-work-loop.md`,
+"Live activity") and `updates.available` (`service/updates.py`, pushed to admin boards when a newer build
+is detected). A guest's gate drops `item.activity` with the rest of a workspace agent's talk
+(`EventGate._AGENT_TALK`) and hides `updates.available`. `publish_live`
 does not bump `bus.seq`, so no engine or long-poll wakes for it.
 
 **Slow consumers.** Bus queues are bounded (1000). A full queue drops its *oldest* wake message,

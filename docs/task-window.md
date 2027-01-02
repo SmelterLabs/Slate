@@ -295,8 +295,8 @@ selection").
 - **Quick add (`web/src/lib/quickadd.ts`)** reads natural language: bare dates (`tomorrow`,
   `friday`, `next fri`, `in 3 days`, `jan 5`, `11/2`, `eow`), times (`4pm`, `at 4` = 16:00, `noon`),
   `start:`, `~list`, `!1`..`!4`, and repeats (`daily`, `every monday and thursday`, `every other
-  week`, `every 15th`). `due` is `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM` (workspace wall time, which
-  the date rule accepts). Three-letter weekdays only count after
+  week`, `every 15th`). `due` is `YYYY-MM-DD` for date-only entries or an ISO UTC timestamp
+  (`when.at.toISOString()`) when a time was given (both accepted by the date rule). Three-letter weekdays only count after
   `due`/`by`/`on`/`next`/`this` ("Wash the car sat" stays a title). A leading `\` keeps a word
   literal. A line with a repeat makes `POST /recurrences` (dtstart = first occurrence) instead of an
   item. `matchList()` resolves `~hint` (exact name/slug, then prefix, then substring; archived lists
@@ -357,8 +357,8 @@ selection").
   is theirs. Deliberately left out: working flags, dependency blocks, overdue. `board.needsMe`
   caches it per `rev`. Shown by `NeedsBadge.svelte` (desktop: a pill docked bottom-right on every
   page except My Work and Inbox, opening the list; phone: a pill in the top bar linking to My Work)
-  and `work/NeedsPanel.svelte` (grouped by reason at the top of My Work and the Inbox, with Mark
-  reviewed). A row waiting on the viewer through an ask has the ask's headline as its title (the question, or
+  and `work/NeedsPanel.svelte` (grouped by reason at the top of My Work and the Inbox, with Approve
+  and close). A row waiting on the viewer through an ask has the ask's headline as its title (the question, or
   "3 questions: <first>"), with one button per option when the ask has one question and
   **Answer →** (opens the card) when it has several; a review row's second line is the standing
   line. Each sidebar list shows a `.needs-mark` (count, colored by its most urgent reason) from
@@ -452,8 +452,8 @@ selection").
   reach nobody.
 - **Command palette** (`components/work/CommandPalette.svelte`, engine `lib/palette.ts`): fuzzy rank
   over commands, sections, lists, views, chat channels, tags and every loaded task (every board page
-  has a "Go to" command; a new page adds one); `>` commands only, `#` tags only; last row "Create"
-  parses the text as quick add. Recents are account prefs (`recent_tasks`), so every device offers
+  has a "Go to" command; a new page adds one); `>` commands only, `#` tags only; a pinned "Create"
+  row at the top (`.palette-create-pin`, `Shift+Enter`) parses the text as quick add. Recents are account prefs (`recent_tasks`), so every device offers
   the same ones; the theme command uses `board.setTheme`. With a task open it also offers that
   task's Complete, Put away, Move to trash and Copy link; **Open monitor mode** opens the current
   address with `?kiosk=1` in a new window. Ctrl/Cmd+N and Ctrl/Cmd+P move like the arrow keys.
@@ -462,10 +462,10 @@ selection").
   (`#stash`) before editing locally, so the revert sees old values. Reverts go through `/items/bulk`
   and are not themselves recorded. Ctrl/Cmd+Z pops; complete, put away, trash, moves and multi-item
   bulk also show a toast with Undo, and the ways off the board add their `LEAVES` sentence to it.
-  The stack keeps the newest 50. Two toasts act outside it: Complete's Undo moves the card back
-  to its old status directly (the stack keeps its own entry), and the snooze toast's Undo pops
-  whatever is newest. Quick add's undo is the 10-minute delete, with no toast; a quick add that
-  made a recurring rule has no undo. Signing out drops the history: it belongs to the account
+  The stack keeps the newest 50. Complete, snooze and AI receipt toasts call `#undoEntry(entry)`
+  to undo their own stack entry even after intervening changes. Quick add's undo is the 10-minute
+  delete (no toast); a quick-add repeat's undo ends the rule and deletes loaded occurrences
+  individually. Signing out drops the history (`#undo`): it belongs to the account
   that made the changes.
 - **Pickers** (assignees, mentions, hand-off, bulk assign, waiting on) take `board.pickable`:
   enabled accounts minus `slate`, the account the scheduler acts as. `slate` is Slate's own account,

@@ -7,12 +7,14 @@ interactive page `/docs` on a running Slate.
 ## Basics
 
 - Base URL `https://slate.example.com/api/v1` (your server's address). JSON in and out.
-- Auth `Authorization: Bearer slate_<id>_<secret>` ([auth.md](auth.md)).
+- Auth `Authorization: Bearer <token_id>_<secret>` on authenticated agent calls ([auth.md](auth.md));
+  public auth, bootstrap, invitation, OAuth token, pairing-exchange and `.ics` feed routes take no
+  bearer token, and browsers use the `slate_session` cookie.
 - `X-Slate-Session-Ref: <your run id>` (optional, up to 200 chars) is stored on every event
   the request writes. Send it; it is how a person traces a change back to the run that made it.
 - Ids are 12-character base62 strings. Event ids are time-ordered, so they double as cursors.
-- Times are UTC ISO 8601 in answers. In requests a date may be `YYYY-MM-DD` (17:00 that day in
-  the workspace timezone) or ISO 8601; a timestamp with no offset is read as workspace time.
+- Times are UTC ISO 8601 in answers. In requests a date may be `YYYY-MM-DD` (the workspace default
+  due time, initially 17:00, in the workspace timezone) or ISO 8601; a timestamp with no offset is read as workspace time.
   `GET /me` names it (`workspace_timezone`); its `timezone` is the one your account sees times
   in, which never changes how a timestamp you send is read.
 - `PATCH` changes only the fields you send; `null` clears one; list fields (`assignees`,
@@ -20,7 +22,8 @@ interactive page `/docs` on a running Slate.
 
 ## Errors
 
-Every error is `{"detail": "..."}` with plain-English text you can show or log.
+Service errors commonly return `{"detail": "..."}`. Validation errors can return a list of field
+problems instead. Check the status and response shape before presenting a message.
 
 | Status | Means |
 |---|---|

@@ -45,8 +45,8 @@ Runtime `thread.ref` links to a conversation; it is not a lease proof. A plain c
 item report does not settle a fenced turn. Direct reports cannot steal an active execution.
 
 Declare only work kinds your executor supports. Assignment, dependencies, waiting state,
-token access and due time govern eligibility. Date-only work starts at 06:00 in the workspace
-timezone. A specific item ID does not bypass these checks; an explicit Run now is separate.
+token access and due time govern eligibility. Date-only work starts at the workspace agent start
+time (default 06:00). A specific item ID does not bypass these checks; an explicit Run now is separate.
 
 A definitive 401/403/409 is not a temporary network error: stop submitting work and reconcile
 any remote execution. Lease expiry or killing a local adapter is not proof the remote model

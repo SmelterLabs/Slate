@@ -6,7 +6,7 @@ account as actor, so each agent's audit trail is `GET /events?actor=<handle>`.
 
 ## Tokens
 
-`Authorization: Bearer slate_<token id>_<secret>` on every request (`POST /bootstrap` aside).
+`Authorization: Bearer slate_<token id>_<secret>` on authenticated agent calls. See [REST conventions](rest.md#basics) for exceptions.
 Slate keeps only a SHA-256 of the token: the plaintext is shown once, when it is created, and
 never again. Lose it and you make a new one.
 
@@ -22,7 +22,9 @@ other agents (`admin`, rarely).
 
 ## The easy way: the board's Agents page
 
-**Agents → Add my agent → Let my agent use Slate** (admins only):
+**Agents → Add my agent → Personal Assistant / Remote MCP (OAuth 2.1)** (for an API token or
+remote assistant; admins can create workspace agents, and members can create their own personal
+agent when permitted):
 
 1. Handle and display name (a new agent account), or pick an existing agent.
 2. Scopes and a label for the token (say which machine or run will hold it).
@@ -45,8 +47,9 @@ PATCH /accounts/{id}                 {"display_name": "..."} or {"disabled": tru
 DELETE /tokens/{token_id}            revoke now
 ```
 
-Creating accounts and tokens and changing accounts need `admin` (an owner or admin account, on
-a token not limited to some lists); tokens and changes for an admin or the owner are the owner's.
+Creating workspace accounts and tokens and changing other accounts need `admin` (an unrestricted
+owner or admin browser session or unlimited admin-scope token); tokens and changes for an admin or
+the owner are the owner's (see [core.md](../core.md#auth)).
 The handle `slate` is Slate's own account and takes no tokens. Any account can list its own
 tokens, read its own usage, and revoke its own token. The member a personal agent belongs to does
 all of this for that agent. Disabling an account stops all its tokens

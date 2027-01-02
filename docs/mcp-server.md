@@ -115,7 +115,7 @@ PKCE flow (`service/oauth.py`, `api/oauth.py`): RFC 9728 protected resource meta
 (`/.well-known/oauth-protected-resource`), RFC 8414 authorization server metadata
 (`/.well-known/oauth-authorization-server`), RFC 7591 dynamic client registration
 (`/oauth/register`), a human consent screen (`/oauth/authorize`) showing the exact project/list
-scope, optional BYO agent choice and active workspace action guardrails (interactive sign-in binds
+scope, optional agent identity for administrators only and active workspace action guardrails (interactive sign-in binds
 the consenting token server-side to an HttpOnly `slate_oauth_consent` cookie scoped to
 `/oauth/authorize` rather than echoing the personal token in HTML, and clears it on approve or
 deny), PKCE S256 token
@@ -126,7 +126,11 @@ agent action deny-list even when they act as a person, and cannot change the acc
 ends no later than the token that approved it. A redirect address with a user name, a backslash
 or a control character is refused, so the host shown is where the browser goes. Registration and
 the consent page are limited per client address (an IPv6 /64 counts as one), and one address
-replaces only its own oldest registration.
+replaces only its own oldest registration. Dynamic client registrations (24 h), pending consent
+requests (10 m) and authorization codes (5 m) live in process memory; issued bearer tokens persist
+in `tokens` for 30 days. Members authorize as themselves; owners and admins may also choose an
+active agent account. Separate admin-registered OAuth API clients live under `/api/v1/oauth/*`
+(`service/oauth_server.py`; see [core.md](core.md#auth)).
 
 **Transport settings** (`install()`): stateless (no server-held MCP sessions; every POST stands
 alone) and JSON responses (no SSE on `/mcp`: anything but `POST` is a 405, because Slate never sends server-initiated requests).

@@ -21,13 +21,13 @@ Reminders and before-due alerts, the daily digest, Web Push (VAPID key, the push
 - **Alerts before due**: any number per item, none by default. `add_reminder`
   with a `before_minutes` the same account already has on that item returns that row (no event), so
   the board's toggles and agent retries never duplicate. A date-only due date (`due_date_only`,
-  stored as 17:00 workspace time) counts back from 17:00, the moment it turns overdue; not from the
-  agents' 06:00 run time. `recurrences._spawn` copies the previous instance's before-due alerts onto
+  stored at the workspace default due time, initially 17:00) counts back from that stored time,
+  not from the workspace agent start time or local midnight (when it turns overdue). `recurrences._spawn` copies the previous instance's before-due alerts onto
   each new instance (`reminders.copy_due_alerts`, one `item.reminder_set` each, always, not behind
   `copy_checklists`); fixed-time reminders are not copied. Reopen and roll-forward keep the same
   item, so its alerts re-arm because the due date moved.
 - **Daily digest**: hook `reminders.send_digests()`. Once per day, on the first tick at or after
-  the account's prefs `digest_hour` in the workspace timezone (default 7; prefs `digest` defaults
+  the account's prefs `digest_hour` in the account's timezone (falling back to the workspace timezone; default 7; prefs `digest` defaults
   on for people, off for agents) it records `account.digest` with what is overdue and due today
   (assigned to you, or unassigned tasks you created; later, parked, reference-list, and stale >14d-overdue cards excluded) and
   waiting on you. On the account's sweep day (prefs `sweep_weekday`, 0 = Monday .. 6 = Sunday,
@@ -53,7 +53,7 @@ Reminders and before-due alerts, the daily digest, Web Push (VAPID key, the push
   nobody assigned (`inbox._agent_closes`, judged by who is assigned when it is read). The Inbox row
   offers **Reopen** while the card is closed: back to the status in the event's `before`, else the
   list's first open one. A close held for a person's OK closes nothing and is not one of these.
-- A card returns from parking at 06:00 workspace time with an `item.unparked` event. The attention
+- A card returns from parking at the workspace agent start time with an `item.unparked` event. The attention
   policy releases it as a reminder. Projects with no next step and the Decide panel are level 0.
 - **Web Push** (`slate/webpush.py`, `service/push.py`) derives its VAPID key from
   `SLATE_SECRET_KEY` (no key: `GET /push/key` says `enabled: false` and subscribe and test are
@@ -117,7 +117,7 @@ A card's `item.stalled` (its agent stopped without finishing twice) is its own r
 folded into that last run's alert: the finish records it after `item.work_finished`, so
 `inbox.runs_behind` finds no open run for it. A stale badge Slate clears is never an
 alert.
-Quiet hours (`quiet_hours` with `from` and `to` in `HH:MM`) use the workspace timezone. Level 4
+Quiet hours (`quiet_hours` with `from` and `to` in `HH:MM`) use the account's timezone, falling back to the workspace timezone. Level 4
 passes through. Lower levels are held for one summary at the end, loudest entries first. The inbox still
 shows each entry at its original level. Ordinary messages stay in Chat by default and can
 also be read with `GET /inbox?reason=chat`.
@@ -193,17 +193,17 @@ and `tests/test_push_retry.py`.
 
 - **Unread chats and `@mentions`** show on **Chat** in the sidebar (`chat.unread`, `chat.mentions`);
   everything else is in the **Inbox**.
-- **Tell me when** (`NotificationSettings.svelte`): nine rows (`lib/push.ts NOTIFY_GROUPS`)
+- **Tell me when** (`NotificationSettings.svelte`): ten rows (`lib/push.ts NOTIFY_GROUPS`)
   against Toast / push and Email, rather than one checkbox per reason: mentioned or asked
   (`mention`); replies, comments and chat (`reply`, `comment`, `chat`); assigned (`assigned`,
   `nudge`); waiting on me (`waiting`, `unblocked`); could not run (`failed`); stopped without
-  finishing (`stalled`); due dates, reminders and my day (`due`, `reminder`, `digest`); tasks I
+  finishing (`stalled`); an agent closed my task (`closed`); due dates, reminders and my day (`due`, `reminder`, `digest`); tasks I
   watch (`status`, `update`, `watching`); Slate alerts and project access (`health`, `access`).
   A row's box is checked when all its reasons are chosen, indeterminate when some are, and
   ticking it sets them all. The Email column never offers `chat` and is disabled until an
   address is saved. The server stores the reasons themselves (`push_reasons` and
   `email_reasons` are the stored truth, validated against `accounts.PUSH_REASONS`); `archived`
-  and `moved` have no row and are set only through `PATCH /me/prefs`. Check those values after changing the grid: `togglePush` rebuilds the array from the visible options and can discard API-only choices. `toggleMail` retains extra keys.
+  and `moved` have no row and are set only through `PATCH /me/prefs`. Both `togglePush` and `toggleMail` preserve stored reasons outside the toggled group.
 - **The rest of Settings → Notifications** (all account prefs through `PATCH /me/prefs`, so
   every device shows the same; only "this device" is per browser): this device's push state with
   Turn on / Send a test / Turn off here, the device list with a remove button, quiet hours

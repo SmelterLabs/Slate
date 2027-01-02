@@ -237,7 +237,7 @@ already maps `.webmanifest` to `application/manifest+json`).
   `beforeEach`. The rest of how the board looks (theme, folded columns per view) is
   `accounts.prefs_json`, read from `GET /me` (`prefs`) and merged by `PATCH /me/prefs` (null removes
   a key); the board applies `account.prefs_changed` live, so a second device follows at once.
-  localStorage holds the token (`slate.token`), first-paint copies of the theme and style
+  localStorage holds only the browser-session marker (`slate.token` = `@browser-session`; the credential is the HttpOnly `slate_session` cookie), first-paint copies of the theme and style
   (`slate.theme`, `slate.style`), and what belongs to the device rather than the person: the
   quick-add list per view (`slate.quickadd.<viewKey>`), the AI add switch (`slate.aiAdd`), the
   task window's size and dock (`slate.taskWindow`), the chat panel (`slate.chatPanel`) and unsent

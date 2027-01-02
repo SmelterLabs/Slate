@@ -172,7 +172,8 @@ EVENT_DOCS: dict[str, str] = {
     "`stale` report is nobody's inbox entry.",
     "item.run_requested": "Run now: the item's agent assignees are asked to start on it now "
     "(`after.for` = their account ids, `after.reason` = `now` when someone pressed Run now, "
-    "`due` when the scheduler reached the run time of an agent's task: 06:00 workspace time "
+    "`due` when the scheduler reached the run time of an agent's task: the workspace agent "
+    "start time (default 06:00) "
     "on the day for a date-only due date, else the due time; `retry` when it offers a failed "
     "run to its agent again, 5 and then 30 minutes after it failed; `stalled` when its agent "
     "last finished the open card `answered` four hours ago and Slate runs it once more, for "
@@ -233,7 +234,8 @@ EVENT_DOCS: dict[str, str] = {
     "item.due": "Scheduler: the item's due time has arrived. A `work` hint for its agents.",
     "item.overdue": "Scheduler: the item is past due and not done: an hour after a due time, or "
     "midnight at the end of the due day when the due date has no time.",
-    "item.unparked": "Scheduler: at 06:00 workspace time on `parked_until`, both parked fields "
+    "item.unparked": "Scheduler: at the workspace agent start time (default 06:00) on "
+    "`parked_until`, both parked fields "
     "were cleared (`after` = `{note, notify}`); reaches the card's person assignees and watchers "
     "(else the workspace owner) as inbox and push reason `reminder`.",
     "comment.edited": "A comment's text changed.",
@@ -569,7 +571,8 @@ def render_rest(app: Any) -> str:
         HEADER,
         "# REST reference\n\n",
         f"{len(ops)} routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` "
-        "on every call except `POST /bootstrap`. **Scope** is the least a token needs "
+        "on authenticated agent calls (public `Scope: none` routes take no bearer token, and "
+        "browsers use the `slate_session` cookie). **Scope** is the least a token needs "
         "(`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less "
         "`304`. **MCP** names the tool action that makes the same call. `*` marks a required "
         "body field. Conventions (errors, paging, cursors, rate limits) are in "

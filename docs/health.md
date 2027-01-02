@@ -31,8 +31,7 @@ first tick), `board` and `min_runner_protocol`. The report has no table of its o
   pollers, each a check `poller:<key>`: `reminders`, `digest`, `escalation`, `due` (due events,
   failed-run retries, stale badges, stalled pokes, unparking), `recurring`, `trash`, `leases`,
   `chat_turns`, `doc_turns`, `sessions` (guest session expiry notices), `chat_uploads` and
-  `updates` (update checks). A hook that catches a per-row failure itself (one recurring rule that raises) still counts as a
-  good run.
+  `updates` (update checks). A hook that catches a per-row failure still reports errors to `monitor.outcome()` when it returns them (for example `MaterializeResult.errors` in `recurrences.materialize` or an `{"error": ...}` result in `updates.poll`); only a hook that swallows failures silently would still count as a good run.
 - **Alerts.** When a poller's failures in a row reach `SLATE_HEALTH_ALERT_AFTER` (default 3) the
   tick records one `health.alert` (actor `slate`, source `system`, `after` = check, label, failures,
   error, last_ok_at); the first success after that records `health.recovered`. Inbox reason `health`
@@ -74,7 +73,8 @@ first tick), `board` and `min_runner_protocol`. The report has no table of its o
   handler exception, `service/cursors.py` writes a durable `poison_events` record and advances the
   cursor. The report includes `quarantined_events` and warns on the `quarantine` check while any
   unreplayed poison event remains; owners and admins can replay them via
-  `POST /api/v1/health/quarantine/replay`.
+  `POST /api/v1/health/quarantine/replay`. Before replaying, check any `uncertain` webhook deliveries
+  (`state-machines.md#webhook-delivery-and-event-quarantine`) so an external action is not repeated blindly.
 - **Latency**: `fastlane.stats.overall()` merges the kept samples of every route (the same
   1,000-per-route samples `/stats` uses).
 - **The board** reloads the report on a `health.*` event at once and after any other event at most

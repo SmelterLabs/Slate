@@ -193,9 +193,10 @@ names) and exits 1 if there is any; those stop delivering unless `.env` has
 `SLATE_OUTBOUND_PRIVATE_TARGETS=true`. Run it against the live container before the update,
 read the list, then decide: set the flag, or move those receivers to a public https address.
 
-**Before a deploy that adds a migration:** `deploy.sh` takes a `pre-deploy-<stamp>.db` backup
-itself before restarting a running container (same online-backup script; pruned with the
-nightly ones after 30 days). For a large or precious database, also rehearse the migration on
+**Plan for downtime.** `deploy.sh` builds before stopping the active service. If the database
+exists, host `python3` runs `backup.py` to create and verify `pre-deploy-<stamp>.db` with writes
+stopped, before startup and migration (pruned with nightly backups after 30 days). Check service
+state if that step fails. For a large or precious database, also rehearse the migration on
 a copy: copy the newest file from `/opt/slate/backups/` elsewhere and run `alembic upgrade head` against
 it with `SLATE_DATABASE_PATH`. An empty test database proves nothing here: a rebuild of a table
 other tables point at can pass every test and then fail on a real file. If a deploy leaves the

@@ -29,7 +29,7 @@ same number as `default_lead_days`; the board's editor shows it until the person
 that does not exist (02:30 on spring-forward day) resolves to the pre-transition offset (03:30 CDT
 in `America/Chicago`, say).
 Each occurrence has `at` (the instant, stored as the item's `occurrence_at`) and `due_at`: the
-occurrence's date as a date with no time (`dates.date_only_at`: 17:00 in the workspace's zone, so it
+occurrence's date as a date with no time (`dates.date_only_at`: the workspace default due time, initially 17:00, in the workspace's zone, so it
 is the same calendar day as any other date-only due date even when the rule's zone differs), unless the rule carries a time (`BYHOUR` in the rrule, or a
 `dtstart` that is not local midnight), in which case `due_at = at`. Templates: `{date}` -> `Wed Nov
 11`, `{iso_date}` -> `2026-11-11`, both the occurrence's local date; any other text, braces
@@ -125,7 +125,7 @@ tick (for `/healthz`).
 **Hooks** (`scheduler.hooks`, in order): `recurrences.materialize`, `due.run_due_checks`,
 `reminders.fire_reminders`, `attention.escalate`, `reminders.send_digests`, `trash.purge_expired`,
 `work.expire_leases`, `turns.expire` for chat and then doc, `sessions.notify_expiring`,
-and `chat_files.sweep_unsent`. `due.run_due_checks` is five steps in one hook: `emit_due_events`,
+`chat_files.sweep_unsent`, and `updates.poll`. `due.run_due_checks` is five steps in one hook: `emit_due_events`,
 `retry_failed_runs` (offers a failed agent run again at its retry time:
 `docs/agents-work-loop.md`, "Failed runs"), `clear_stale_badges` (a `working` badge with no
 lease and no report for 30 minutes), `poke_stalled` (`docs/state-machines.md`, Stalled card) and
@@ -228,7 +228,7 @@ The scheduler runs `due.run_due_checks` after recurrence materialization. `servi
 emits `item.due_soon` 24 hours before the due time, `item.due` at that time and `item.overdue`
 at midnight at the end of the due day for a date-only due date, or one hour after the due time
 otherwise. For cards assigned to agents, `item.run_requested` comes at the scheduled run
-time (06:00 workspace time for a date-only due date), unless the card is already in a state the
+time (the workspace agent start time, default 06:00, for a date-only due date), unless the card is already in a state the
 work loop skips on a scheduled wake (`working`, `review`, `failed`, waiting on someone else,
 blocked by another card, not started yet, or in its blocked pause) or an agent already reported on
 it at or after the run time. The actor is Slate's system account.
@@ -239,7 +239,7 @@ the stages over when the recorded stage lies in the future. The tick skips close
 lists or sections. Stale cards assigned to a person skip the automatic due-alert stages.
 This suppression leaves any scheduled agent run eligible.
 
-On the same tick, `due.unpark_due()` clears `parked_until` and `parked_note` at 06:00 workspace
-time on `parked_until` and records `item.unparked` (`after: {note, notify}`), notifying the
+On the same tick, `due.unpark_due()` clears `parked_until` and `parked_note` at the workspace agent start time
+on `parked_until` and records `item.unparked` (`after: {note, notify}`), notifying the
 card's person assignees and watchers (else the workspace owner) as inbox and push reason
 `reminder` worded `"Back today: <title> (was waiting on <note>)"`.
