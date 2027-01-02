@@ -37,6 +37,7 @@ from slate.models import (
     ShareLevel,
     Status,
     StatusKind,
+    Token,
     Watcher,
     utcnow,
 )
@@ -106,7 +107,39 @@ def set_role(
     if new == Role.guest and account.kind == AccountKind.agent:
         _one_project_for_guest_role(session, account)
     with apply_change(session, actor) as cx:
-        cx.set(account, "role", new, "account.role_changed")
+        upgraded: list[Token] = []
+        if account.kind == AccountKind.person and (
+            (old == Role.guest and new in (Role.member, Role.admin, Role.owner))
+            or (old == Role.member and new in (Role.admin, Role.owner))
+        ):
+            for tok in accounts.unrevoked_sessions(session, account.id):
+                if tok.oauth_client or tok.source_token_id:
+                    continue
+                is_guest_default = old == Role.guest and tok.limit_json == {"level": "edit"}
+                if tok.limit_json and not is_guest_default:
+                    continue
+                changed = False
+                if is_guest_default:
+                    tok.limit_json = None
+                    changed = True
+                if (
+                    new in (Role.owner, Role.admin)
+                    and "write" in tok.scopes.split()
+                    and "admin" not in tok.scopes.split()
+                ):
+                    tok.scopes = "read write admin"
+                    changed = True
+                if changed:
+                    upgraded.append(tok)
+        account.role = new
+        cx.record(
+            "account.role_changed",
+            subject_id=account.id,
+            field="role",
+            before=old,
+            after=new,
+            covers=[account, *upgraded],
+        )
         if new == Role.guest and account.kind == AccountKind.person:
             # A guest has no agent of their own (accounts.create_personal_agent); an admin can
             # turn one back on, and it then sees what its person sees.
@@ -182,7 +215,7 @@ def _sync_partner_sessions(
         sessions_list = accounts.unrevoked_sessions(cx.session, account.id)
     target_exp = now + timedelta(days=access.PARTNER_SESSION_DAYS)
     for tok in sessions_list:
-        if tok.expires_at is None:
+        if tok.expires_at is None or tok.source_token_id:
             continue
         if was_partner:
             anchor = tok.last_used_at or tok.created_at
@@ -994,7 +1027,8 @@ def who_can_see(session: Session, scope_kind: str, scope_id: str) -> list[dict[s
 
 
 def members(session: Session) -> list[dict[str, Any]]:
-    """Every account with role, kind, share count and last activity, for the Members page."""
+    """Every account with role, kind, share count, last activity, and (for guest people) whether
+    their original inviter was a non-admin Partner, for the Members page and Share dialog."""
     counts = dict(
         session.execute(select(Share.account_id, func.count()).group_by(Share.account_id)).all()
     )
@@ -1005,12 +1039,61 @@ def members(session: Session) -> list[dict[str, Any]]:
         .limit(1)
         .scalar_subquery()
     )
-    return [
-        {
-            "account": a,
-            "role": _role(a),
-            "shares": counts.get(a.id, 0),
-            "last_active_at": last,
-        }
-        for a, last in session.execute(select(Account, last_active).order_by(Account.handle))
-    ]
+    rows = list(session.execute(select(Account, last_active).order_by(Account.handle)))
+    accounts_by_id = {a.id: a for a, _ in rows}
+    guest_ids = [a.id for a, _ in rows if a.kind == AccountKind.person and _role(a) == Role.guest]
+    inviter_by_guest: dict[str, str] = {}
+    if guest_ids:
+        inv_rows = session.execute(
+            select(Invitation.account_id, Invitation.created_by)
+            .where(
+                Invitation.account_id.in_(guest_ids),
+                Invitation.created_by != Invitation.account_id,
+                Invitation.revoked_at.is_(None),
+            )
+            .order_by(
+                Invitation.accepted_at.is_(None).asc(),
+                Invitation.accepted_at.asc(),
+                Invitation.created_at.asc(),
+                Invitation.id.asc(),
+            )
+        ).all()
+        for acct_id, created_by in inv_rows:
+            if created_by:
+                inviter_by_guest.setdefault(acct_id, created_by)
+        missing = [gid for gid in guest_ids if gid not in inviter_by_guest]
+        if missing:
+            share_rows = session.execute(
+                select(Share.account_id, Share.created_by)
+                .where(
+                    Share.account_id.in_(missing),
+                    Share.created_by != Share.account_id,
+                )
+                .order_by(Share.created_at.asc(), Share.id.asc())
+            ).all()
+            for acct_id, created_by in share_rows:
+                if created_by:
+                    inviter_by_guest.setdefault(acct_id, created_by)
+
+    out: list[dict[str, Any]] = []
+    for a, last in rows:
+        inviter_id = inviter_by_guest.get(a.id)
+        inviter = accounts_by_id.get(inviter_id) if inviter_id else None
+        by_partner = bool(
+            inviter is not None
+            and inviter.kind == AccountKind.person
+            and _role(inviter) not in (Role.owner, Role.admin)
+        )
+        out.append(
+            {
+                "account": a,
+                "role": _role(a),
+                "shares": counts.get(a.id, 0),
+                "last_active_at": last,
+                "invited_by_partner": by_partner,
+                "invited_by_name": inviter.display_name
+                if by_partner and inviter is not None
+                else None,
+            }
+        )
+    return out

@@ -415,7 +415,8 @@ route's query parameters); (7) to expose it to agents, bind the handler as an ac
 - **Human sign-in (`service/human_auth.py`, `api/auth_human.py`):** local Argon2id passwords
   (`POST /auth/login`, `PUT /auth/password`, `PUT /auth/email`; a new password, set there or
   through an invitation, closes the other ways in: browser sessions, expired ones included,
-  unused sign-in links and unused invitations, but not API or assistant tokens; both need a browser session or a token with its person's
+  unused sign-in links and unused invitations, and optionally non-session API and assistant tokens
+  when `revoke_api_tokens` is true; both need a browser session or a token with its person's
   full power, so a list-limited token, or an owner's or admin's `write` token, changes neither;
   ten tries a minute per account at the current password), optional 15-minute single-use emailed magic links when SMTP is configured
   (`POST /auth/magic-link`, `POST /auth/magic-link/verify`; a link works only while the account
@@ -428,10 +429,18 @@ route's query parameters); (7) to expose it to agents, bind the handler as an ac
   while an invitation to them stands: cancelling or expiry of an unused invitation closes it. An
   address on an invitation to someone who already joined stays on the invitation.
 - **Limits on signing in** (`api/collaboration.py` `Attempts`, in memory): ten tries a minute per
-  client address (an IPv6 /64 counts as one) at passwords, links, invitations and starting OIDC;
-  100 wrong passwords an hour per name from addresses that have not signed in to it before; one
-  sign-in link a minute and five an hour per mailbox. An invitation has no limit of its own,
-  since anyone could use that to block it.
+  client address (an IPv6 /64 counts as one) at passwords, links, invitations, bootstrap, session
+  exchange and starting OIDC; 100 wrong passwords an hour per name from addresses that have not
+  signed in to it before, plus 20 wrong passwords an hour per `(name, address)` from a previously
+  seen address (`known_login_failures`; unresolvable `"unknown"` peers are never remembered in
+  `signed_in_from`); one sign-in link a minute and five an hour per mailbox; invalid ICS calendar
+  feed token probes are also rate-limited per client address (`_invalid_reads`). An invitation has
+  no limit of its own, since anyone could use that to block it.
+- **Canonical external origin (`api/auth.py` `public_origin` / `public_origin_from_scope`):**
+  when `SLATE_PUBLIC_URL` is configured with an `http://` or `https://` origin, OIDC callback URLs,
+  OAuth discovery metadata (`.well-known/oauth-*`), generated ICS feed URLs, and MCP
+  `WWW-Authenticate` resource metadata URLs use `SLATE_PUBLIC_URL` instead of the caller's `Host`
+  header (`request.base_url` is used only when `SLATE_PUBLIC_URL` is unset).
 - **OAuth 2.1 PKCE (`service/oauth_server.py`, `api/oauth.py`):** `GET /.well-known/oauth-authorization-server`,
   admin client registration (`/oauth/clients`), `S256`-only authorization codes
   (`POST /oauth/authorize`; refuses limited, assistant and soon-ending tokens), and code exchange
@@ -440,8 +449,11 @@ route's query parameters); (7) to expose it to agents, bind the handler as an ac
 - **First-run secret key & locked bootstrap:** when `SLATE_SECRET_KEY` is unset on a file-backed
   database, `crypto.ensure_secret_key()` generates and persists a 256-bit key in `.secret_key`
   next to the SQLite file. On an unbootstrapped database, startup generates a one-time setup
-  secret printed to server logs; `POST /api/v1/bootstrap` requires it on non-loopback or proxied
-  requests (and on loopback when `SLATE_BOOTSTRAP_SECRET` is set). `slate reset-owner` recovers
+  secret printed to server logs (or validates an explicit `SLATE_BOOTSTRAP_SECRET`, which must be
+  at least 24 characters while unclaimed; on an already-claimed database any leftover short value
+  is ignored with a warning); `POST /api/v1/bootstrap` is rate-limited per client address and
+  requires the secret on non-loopback or proxied requests (and on loopback when
+  `SLATE_BOOTSTRAP_SECRET` is set). `slate reset-owner` recovers
   owner access from the host CLI, and `DELETE /me` / `DELETE /accounts/{id}` erase and anonymize
   non-owner accounts.
 - **Scopes are ranked** `read < write < admin` (`accounts.SCOPE_RANK`); a token's effective level
@@ -450,7 +462,10 @@ route's query parameters); (7) to expose it to agents, bind the handler as an ac
   tokens.
 - `require(scope)` takes a Bearer token, or with no `Authorization` header the `slate_session`
   browser-session cookie (a write through the cookie must be a same-origin board request, else
-  403). It answers 401 (with `WWW-Authenticate: Bearer`) for a missing, invalid, expired or
+  403). `request_source()` stamps `Source.ui` only for an unrestricted human `slate_session` cookie
+  carrying both `X-Slate-Client: browser` and `X-Slate-Source: ui`; every other REST caller (API
+  bearer tokens, OAuth tokens, limited tokens, agent tokens) is stamped `Source.api`. It answers
+  401 (with `WWW-Authenticate: Bearer`) for a missing, invalid, expired or
   revoked token; 403 for too low a scope; 429 with `Retry-After` and `X-RateLimit-*` headers when
   the token is over its per-minute read or write limit. Returns `Auth(principal, actor)`;
   `auth.actor` goes to service writes.
@@ -465,14 +480,17 @@ route's query parameters); (7) to expose it to agents, bind the handler as an ac
   revokes any member's or guest's token; tokens on an admin or the owner account are revoked only
   by the owner or that account. A list-limited credential can revoke only itself. Revoking twice
   is a no-op 204.
-- **The board keeps a pasted token in `localStorage`.** The browser has to hold the credential
-  somewhere, and the live stream can only send it as a query parameter (EventSource sends no
-  headers; the server redacts `token=` from the access log). Guests are different: an accepted
-  invitation mints a browser session held in an HttpOnly cookie (`docs/collaboration.md`). A
-  pasted token is not exchanged for one, so it stays readable by any script on the origin until
-  **Sign out**. The board’s normal share links do not include the pasted credential. Its EventSource request
-  **does** include it; suppress query strings in proxy logs and redact them from support captures.
-  The server filter covers the Uvicorn access log, not upstream logs.
+- **The board keeps no raw token in `localStorage`.** Signing in with password, magic link, OIDC,
+  an invitation, or a pasted API token (`POST /api/v1/session/exchange`, which records
+  `source_token_id`, inherits the source token's exact scopes, limits, and OAuth client, caps
+  expiry at `min(source.expires_at, 30 days)`, never slides via Partner renewal, keeps
+  `confirm_password` step-up on host updates via `session_exchanged`, caps derived tokens/OAuth
+  and blocks agent pairing when the source token expires, and revokes automatically whenever the
+  source token is revoked) sets an HttpOnly
+  `slate_session` cookie and stores only the `@browser-session` marker in `localStorage`. A legacy
+  raw `slate_...` token found in `localStorage` on boot is exchanged once via
+  `POST /api/v1/session/exchange` before opening the live stream, so EventSource authenticates
+  with the HttpOnly cookie and never sends `?token=`.
 - **The owner outranks admins.** Only the owner (or the account itself) mints or revokes tokens on
   an admin or the owner account, or renames, disables or enables it (`accounts._require_outranks`:
   an admin who could mint another admin's token would act as them, and one who could disable them
@@ -498,7 +516,14 @@ can discover models, test either slot and connect or disconnect a shared ChatGPT
    active task lists in display order plus the default if missing. The provider may receive task
    text, list names, notes and statuses, reachable people, tags and calendar context. Treat both
    provider slots as recipients of that information.
-2. The request releases the database connection before waiting. A one-slot worker per event loop
+2. Before queueing, per-account per-minute (`SLATE_AI_RATE_LIMIT_PER_MINUTE`, default 20) and
+   per-day (`SLATE_AI_DAILY_LIMIT_PER_ACCOUNT`, default 200) sliding-window caps enforce 429 with
+   `Retry-After` (`0` disables either cap). Every HTTP provider call caps output at
+   `MAX_OUTPUT_TOKENS` (1024). Guests (including project Partners) never invoke CLI providers and
+   are blocked from paid hosted cloud providers (`anthropic`, `openai`, `chatgpt-oauth`, `gemini`)
+   unless `SLATE_AI_ALLOW_GUESTS=true`; `GET /me` reports `ai_add: false` to a guest when no
+   allowed provider is configured. The request releases the database connection before waiting. A
+   one-slot worker per event loop
    tries the active primary then backup on error or missing title. At 16 outstanding parses further
    requests go directly to the deterministic parser. It understands common dates and repeats,
    `#tag`, `@handle`, `!priority` and, in auto mode, `~list`. Local fallback sets

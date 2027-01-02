@@ -50,6 +50,15 @@
   } | null>(null);
   let removeInvitedGuests = $state(false);
 
+  // Inline confirmation when an admin shares another project/list with a guest originally
+  // invited by a non-admin Partner (who saw that guest's invite link).
+  let partnerGuestConfirm = $state<{
+    accountId: string;
+    guestName: string;
+    partnerName: string;
+    level: SectionLevel;
+  } | null>(null);
+
   const isAdmin = $derived(board.canManage);
   const isPartnerView = $derived(!isAdmin && kind === 'section' && isPartnerOn(board.me?.access, id));
   const target = $derived(
@@ -102,6 +111,7 @@
     privatePreview = null;
     removing = null;
     removeInvitedGuests = false;
+    partnerGuestConfirm = null;
     void load();
   });
 
@@ -139,9 +149,32 @@
 
   async function add() {
     if (!adding) return;
+    const candidate = byId[adding];
+    if (
+      candidate?.invited_by_partner &&
+      candidate.role === 'guest' &&
+      !rows?.some((r) => r.account_id === candidate.account.id)
+    ) {
+      partnerGuestConfirm = {
+        accountId: candidate.account.id,
+        guestName: candidate.account.display_name,
+        partnerName: candidate.invited_by_name || 'a project Partner',
+        level: addLevel,
+      };
+      return;
+    }
     const who = adding;
     adding = '';
+    partnerGuestConfirm = null;
     await setLevel(who, addLevel);
+  }
+
+  async function confirmPartnerGuestShare() {
+    if (!partnerGuestConfirm) return;
+    const { accountId, level } = partnerGuestConfirm;
+    partnerGuestConfirm = null;
+    adding = '';
+    await setLevel(accountId, level);
   }
 
   function applyLocalPrivate(value: boolean) {
@@ -461,17 +494,43 @@
         void add();
       }}
     >
-      <select aria-label="Person or agent to share with" bind:value={adding}>
+      <select
+        aria-label="Person or agent to share with"
+        value={adding}
+        onchange={(e) => {
+          adding = e.currentTarget.value;
+          partnerGuestConfirm = null;
+        }}
+      >
         <option value="">Add a person or agent…</option>
         {#each candidates as m (m.account.id)}
           <option value={m.account.id}>{m.account.display_name} (@{m.account.handle}) · {ROLE_LABEL[m.role]}</option>
         {/each}
       </select>
-      <select aria-label="Level" bind:value={addLevel}>
+      <select
+        aria-label="Level"
+        value={addLevel}
+        onchange={(e) => {
+          addLevel = e.currentTarget.value as SectionLevel;
+          partnerGuestConfirm = null;
+        }}
+      >
         {#each addLevels as l (l)}<option value={l}>{LEVEL_LABEL[l]}</option>{/each}
       </select>
       <button class="primary" type="submit" disabled={!adding || busy}>Share</button>
     </form>
+    {#if partnerGuestConfirm}
+      <div class="share-private-confirm" role="alertdialog" aria-label="Confirm sharing with Partner-invited guest">
+        <strong>{partnerGuestConfirm.guestName} was invited by Partner {partnerGuestConfirm.partnerName}</strong>
+        <p class="muted small">
+          {partnerGuestConfirm.partnerName} saw {partnerGuestConfirm.guestName}'s invite link. Only share another project with {partnerGuestConfirm.guestName} if you trust {partnerGuestConfirm.partnerName} with it too.
+        </p>
+        <div class="sp-keep-actions">
+          <button type="button" class="primary" disabled={busy} onclick={confirmPartnerGuestShare}>Share anyway</button>
+          <button type="button" class="chip-btn" disabled={busy} onclick={() => (partnerGuestConfirm = null)}>Cancel</button>
+        </div>
+      </div>
+    {/if}
   {/if}
 
   <div class="share-who" role="list" aria-label="Who has access">

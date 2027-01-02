@@ -3,19 +3,22 @@
     @router.get("/thing")
     def thing(auth: ReadAuth): ...   # or WriteAuth, AdminAuth, or Depends(require(...))
 
-`require(scope)` reads `Authorization: Bearer slate_<id>_<secret>`, resolves it through the
-service layer, and returns an `Auth`: the acting account, the token's scopes, and the `Actor`
-to pass to service writes (`session_ref` from the optional `X-Slate-Session-Ref` header). The
-source is `ui` when the request carries both `X-Slate-Source: ui` and `X-Slate-Client: browser`
-(the board sends both); anything else is `api`. A caller can never claim `mcp` or `system`.
+`require(scope)` reads `Authorization: Bearer slate_<id>_<secret>` or the `slate_session`
+browser cookie, resolves it through the service layer, and returns an `Auth`: the acting
+account, the token's scopes, and the `Actor` to pass to service writes (`session_ref` from the
+optional `X-Slate-Session-Ref` header). The source is `ui` only when the request authenticates
+via the `slate_session` cookie for an unrestricted human browser session carrying full scopes
+for its role and sends both `X-Slate-Source: ui` and `X-Slate-Client: browser` (the board
+sends both); anything else is `api`. A caller can never claim `mcp` or `system`.
 401 when the token is missing or invalid; 403 when its scopes rank below `scope`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any
+from urllib.parse import urlsplit
 
 from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
@@ -24,12 +27,13 @@ from starlette.requests import cookie_parser
 
 from slate import db
 from slate.db import get_session, release
-from slate.models import Account, Source
+from slate.models import Account, AccountKind, Role, Source
 from slate.presence import presence
 from slate.ratelimit import limiter
 from slate.service import access, accounts
 from slate.service.accounts import Principal
 from slate.service.core import Actor, check_session_ref
+from slate.settings import settings
 
 DbSession = Annotated[Session, Depends(get_session)]
 
@@ -48,6 +52,41 @@ def unauthorized(detail: str) -> HTTPException:
     return HTTPException(
         status.HTTP_401_UNAUTHORIZED, detail=detail, headers={"WWW-Authenticate": "Bearer"}
     )
+
+
+def _configured_public_origin() -> str | None:
+    """Configured `SLATE_PUBLIC_URL` normalized to an `http://` or `https://` origin, or None."""
+    raw = (settings.public_url or "").strip().rstrip("/")
+    if not raw:
+        return None
+    parts = urlsplit(raw)
+    if parts.scheme.lower() in ("http", "https") and parts.netloc:
+        return raw
+    return None
+
+
+def public_origin(request: Request) -> str:
+    """Canonical external origin for callbacks, discovery metadata, and feed URLs: prefers
+    configured `SLATE_PUBLIC_URL` over the caller's `Host` header (`request.base_url`)."""
+    return _configured_public_origin() or str(request.base_url).rstrip("/")
+
+
+def public_origin_from_scope(scope: Mapping[str, Any], headers: Mapping[str, str]) -> str:
+    """ASGI-scope equivalent of `public_origin(request)` (used by MCP `WWW-Authenticate`)."""
+    configured = _configured_public_origin()
+    if configured:
+        return configured
+    scheme = scope.get("scheme") or "http"
+    host = headers.get("host")
+    if not host:
+        server = scope.get("server")
+        if server:
+            name, port = server
+            default_port = 443 if scheme == "https" else 80
+            host = name if port in (None, default_port) else f"{name}:{port}"
+        else:
+            host = "localhost"
+    return f"{scheme}://{host}"
 
 
 def check_browser_write(request: Request) -> None:
@@ -104,11 +143,31 @@ def verify_credential(token: str, *, cookie: bool = False) -> str | None:
         return principal.account.id if principal is not None else None
 
 
-def request_source(request: Request, claimed: str | None) -> Source:
-    """`ui` only for the board (both headers); every other REST caller is `api`."""
-    if claimed == "ui" and request.headers.get("x-slate-client") == "browser":
-        return Source.ui
-    return Source.api
+def request_source(
+    request: Request,
+    claimed: str | None,
+    *,
+    principal: Principal | None = None,
+    cookie_auth: bool = False,
+) -> Source:
+    """`ui` only for an interactive human browser cookie session sending both board headers;
+    every other REST caller (API bearer tokens, OAuth tokens, scoped/limited tokens, agent tokens)
+    is `api`."""
+    if claimed != "ui" or request.headers.get("x-slate-client") != "browser":
+        return Source.api
+    if not cookie_auth or principal is None:
+        return Source.api
+    if (
+        not principal.browser_session
+        or principal.account.kind != AccountKind.person
+        or principal.limited
+        or principal.oauth_client is not None
+    ):
+        return Source.api
+    required_scope = "admin" if principal.account.role in (Role.owner, Role.admin) else "write"
+    if not principal.has(required_scope):
+        return Source.api
+    return Source.ui
 
 
 def _authenticate_and_bind(
@@ -194,7 +253,9 @@ def require(scope: str) -> Callable[..., Auth]:
         presence.seen(principal.account.id, "api")
         actor = Actor(
             account_id=principal.account.id,
-            source=request_source(request, x_slate_source),
+            source=request_source(
+                request, x_slate_source, principal=principal, cookie_auth=cookie_auth
+            ),
             session_ref=x_slate_session_ref,
         )
         return Auth(principal=principal, actor=actor)

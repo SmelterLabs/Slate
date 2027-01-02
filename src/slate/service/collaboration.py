@@ -402,6 +402,14 @@ def _validate_invitation(
             or access.is_token_expired(session, source_token, account, now)
         ):
             raise Gone(_INVALID_INVITE)
+        if source_token.source_token_id:
+            root = session.get(Token, source_token.source_token_id, populate_existing=fresh)
+            if (
+                root is None
+                or root.revoked_at is not None
+                or access.is_token_expired(session, root, account, now)
+            ):
+                raise Gone(_INVALID_INVITE)
         if row.session_expires_at is not None and row.session_expires_at <= now:
             raise Gone(_INVALID_INVITE)
         if account.role == Role.guest:
@@ -447,9 +455,13 @@ def _validate_invitation(
 def _capped_session_end(
     session: Session, account: Account, row: Invitation, source_token: Token
 ) -> datetime | None:
-    if access.has_partner_share(session, account.id):
+    if not source_token.source_token_id and access.has_partner_share(session, account.id):
         return None
     ends = [dt for dt in (row.session_expires_at, source_token.expires_at) if dt is not None]
+    if source_token.source_token_id:
+        root = session.get(Token, source_token.source_token_id)
+        if root is not None and root.expires_at is not None:
+            ends.append(root.expires_at)
     return min(ends) if ends else None
 
 
@@ -465,7 +477,12 @@ def preview(session: Session, secret: str) -> dict:
     level = (row.level or ShareLevel.edit).value if row.role == Role.guest else None
     renews = bool(
         (not is_self_device and row.role == Role.guest and row.level == ShareLevel.partner)
-        or (is_self_device and access.has_partner_share(session, account.id))
+        or (
+            is_self_device
+            and source_token is not None
+            and not source_token.source_token_id
+            and access.has_partner_share(session, account.id)
+        )
     )
     return {
         "inviter_name": None if is_self_device else (inviter.display_name if inviter else None),
@@ -567,6 +584,7 @@ def accept(
                 scopes=source_token.scopes.split(),
                 limit=source_token.limit_json,
                 user_agent=user_agent,
+                source_token_id=source_token.source_token_id,
             )
             landing_section: str | None = None
             if account.role == Role.guest:

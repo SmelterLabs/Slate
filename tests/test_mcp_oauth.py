@@ -463,6 +463,204 @@ def test_oauth_consent_denies_agent_caller_and_scopes_guest_view(client, alex, t
     assert "state=g1" in denied.headers["location"]
 
 
+def test_oauth_signin_binds_httponly_cookie_without_echoing_token_in_html(client, alex):
+    """Interactive OAuth sign-in binds an HttpOnly consent cookie server-side and never echoes
+    the user's personal bearer token back in hidden HTML inputs (including 422 re-renders)."""
+    oauth_api._authorize_attempts.clients.clear()
+    raw_token = alex["Authorization"].removeprefix("Bearer ")
+    reg = client.post(
+        "/oauth/register",
+        json={
+            "client_name": "Browser Assistant",
+            "redirect_uris": ["https://assistant.example.com/callback"],
+        },
+    ).json()
+    verifier, challenge = _pkce_pair()
+
+    # Step 1: unauthenticated GET renders the sign-in screen.
+    signin_page = client.get(
+        "/oauth/authorize",
+        params={
+            "response_type": "code",
+            "client_id": reg["client_id"],
+            "redirect_uri": "https://assistant.example.com/callback",
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "state": "cookie-1",
+            "scope": "read write",
+        },
+    )
+    assert signin_page.status_code == 200
+    assert 'name="step" value="signin"' in signin_page.text
+    pending_id = _extract_hidden(signin_page.text, "pending_id")
+    csrf_token = _extract_hidden(signin_page.text, "csrf_token")
+
+    # Step 2: sign in with personal token; consent page sets HttpOnly cookie and omits token HTML.
+    consent = client.post(
+        "/oauth/authorize",
+        data={
+            "pending_id": pending_id,
+            "csrf_token": csrf_token,
+            "step": "signin",
+            "session_token": raw_token,
+        },
+    )
+    assert consent.status_code == 200, consent.text
+    assert raw_token not in consent.text
+    assert 'name="session_token"' not in consent.text
+    set_cookie = consent.headers.get("set-cookie", "")
+    assert "slate_oauth_consent=" in set_cookie
+    assert "httponly" in set_cookie.lower()
+    assert "samesite=lax" in set_cookie.lower()
+    assert "path=/oauth/authorize" in set_cookie.lower()
+    consent_cookie = consent.cookies.get("slate_oauth_consent")
+    assert consent_cookie
+
+    # Step 3: 422 re-render (no scopes ticked) also never echoes any session_token in HTML.
+    client.cookies.clear()
+    rerender = client.post(
+        "/oauth/authorize",
+        data={"pending_id": pending_id, "csrf_token": csrf_token, "decision": "approve"},
+        headers={"Cookie": f"slate_oauth_consent={consent_cookie}"},
+    )
+    assert rerender.status_code == 422
+    assert raw_token not in rerender.text
+    assert 'name="session_token"' not in rerender.text
+
+    # Missing cookie is refused with 401 (even if session_token is supplied in the form body).
+    no_cookie = client.post(
+        "/oauth/authorize",
+        data={
+            "pending_id": pending_id,
+            "csrf_token": csrf_token,
+            "decision": "approve",
+            "scope": ["read"],
+            "session_token": raw_token,
+        },
+    )
+    assert no_cookie.status_code == 401
+
+    # Mismatched cookie is refused with 401.
+    wrong_cookie = client.post(
+        "/oauth/authorize",
+        data={
+            "pending_id": pending_id,
+            "csrf_token": csrf_token,
+            "decision": "approve",
+            "scope": ["read"],
+        },
+        headers={"Cookie": "slate_oauth_consent=wrong-consent-cookie-value"},
+    )
+    assert wrong_cookie.status_code == 401
+
+    # Valid cookie approves, clears the consent cookie, and issues an exchangeable code.
+    approved = client.post(
+        "/oauth/authorize",
+        data={
+            "pending_id": pending_id,
+            "csrf_token": csrf_token,
+            "decision": "approve",
+            "scope": ["read"],
+        },
+        headers={"Cookie": f"slate_oauth_consent={consent_cookie}"},
+        follow_redirects=False,
+    )
+    assert approved.status_code == 302, approved.text
+    clear_hdr = approved.headers.get("set-cookie", "")
+    assert "slate_oauth_consent=" in clear_hdr
+    assert "max-age=0" in clear_hdr.lower()
+    code = parse_qs(urlsplit(approved.headers["location"]).query)["code"][0]
+    exchanged = client.post(
+        "/oauth/token",
+        data={
+            "grant_type": "authorization_code",
+            "code": code,
+            "redirect_uri": "https://assistant.example.com/callback",
+            "client_id": reg["client_id"],
+            "code_verifier": verifier,
+        },
+    )
+    assert exchanged.status_code == 200, exchanged.text
+    assert exchanged.json()["access_token"].startswith("slate_")
+
+
+def test_oauth_consent_cookie_rejects_revoked_token_and_clears_on_deny(client, alex):
+    oauth_api._authorize_attempts.clients.clear()
+    me = client.get(f"{API}/me", headers=alex).json()["account"]
+    extra = client.post(
+        f"{API}/accounts/{me['id']}/tokens",
+        json={"scopes": ["write"], "label": "temp-consent"},
+        headers=alex,
+    ).json()
+    reg = client.post(
+        "/oauth/register",
+        json={
+            "client_name": "RevokeCheck",
+            "redirect_uris": ["https://assistant.example.com/callback"],
+        },
+    ).json()
+    _, challenge = _pkce_pair()
+    params = {
+        "response_type": "code",
+        "client_id": reg["client_id"],
+        "redirect_uri": "https://assistant.example.com/callback",
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+        "state": "rev-1",
+    }
+
+    # Sign in with the extra personal token, then revoke it before approving.
+    signin = client.get("/oauth/authorize", params=params)
+    pid = _extract_hidden(signin.text, "pending_id")
+    csrf = _extract_hidden(signin.text, "csrf_token")
+    consent = client.post(
+        "/oauth/authorize",
+        data={
+            "pending_id": pid,
+            "csrf_token": csrf,
+            "step": "signin",
+            "session_token": extra["token"],
+        },
+    )
+    assert consent.status_code == 200
+    cookie = consent.cookies.get("slate_oauth_consent")
+    assert cookie
+    client.cookies.clear()
+
+    assert client.delete(f"{API}/tokens/{extra['id']}", headers=alex).status_code == 204
+    revoked_attempt = client.post(
+        "/oauth/authorize",
+        data={"pending_id": pid, "csrf_token": csrf, "decision": "approve", "scope": ["read"]},
+        headers={"Cookie": f"slate_oauth_consent={cookie}"},
+        follow_redirects=False,
+    )
+    assert revoked_attempt.status_code == 401
+
+    # Denying after cookie sign-in clears the consent cookie.
+    signin2 = client.get("/oauth/authorize", params=params)
+    pid2 = _extract_hidden(signin2.text, "pending_id")
+    csrf2 = _extract_hidden(signin2.text, "csrf_token")
+    raw_alex = alex["Authorization"].removeprefix("Bearer ")
+    consent2 = client.post(
+        "/oauth/authorize",
+        data={"pending_id": pid2, "csrf_token": csrf2, "step": "signin", "session_token": raw_alex},
+    )
+    assert consent2.status_code == 200
+    deny_cookie = consent2.cookies["slate_oauth_consent"]
+    client.cookies.clear()
+    denied = client.post(
+        "/oauth/authorize",
+        data={"pending_id": pid2, "csrf_token": csrf2, "decision": "deny"},
+        headers={"Cookie": f"slate_oauth_consent={deny_cookie}"},
+        follow_redirects=False,
+    )
+    assert denied.status_code == 302
+    assert "error=access_denied" in denied.headers["location"]
+    clear_hdr = denied.headers.get("set-cookie", "")
+    assert "slate_oauth_consent=" in clear_hdr
+    assert "max-age=0" in clear_hdr.lower()
+
+
 # --- Named MCP tool profiles ---------------------------------------------------------------
 
 

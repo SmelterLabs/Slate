@@ -18,7 +18,7 @@ import secrets
 import threading
 import time
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlencode, urlsplit, urlunsplit
@@ -81,6 +81,9 @@ class PendingConsent:
     state: str | None
     resource: str | None
     expires_at: float
+    account_id: str | None = None
+    token_id: str | None = None
+    cookie_hash: str | None = None
 
 
 @dataclass(frozen=True)
@@ -384,6 +387,48 @@ def get_pending(pending_id: str, csrf_token: str) -> PendingConsent:
         if not hmac.compare_digest(pending.csrf_token, csrf_token or ""):
             raise Forbidden("invalid CSRF token for consent submission")
         return pending
+
+
+def bind_consent_session(
+    pending_id: str, csrf_token: str, principal: Principal
+) -> tuple[PendingConsent, str]:
+    """Bind an authenticated person's `(account_id, token_id)` and a fresh random cookie hash to a
+    pending consent entry so the consent page never echoes the plaintext personal token in HTML."""
+    _require_person(principal)
+    secret = secrets.token_urlsafe(32)
+    cookie_hash = accounts.hash_token(secret)
+    now = time.monotonic()
+    with _lock:
+        pending = _pending.get(pending_id)
+        if pending is None or pending.expires_at <= now:
+            _pending.pop(pending_id, None)
+            raise Invalid("authorization request expired or unknown")
+        if not hmac.compare_digest(pending.csrf_token, csrf_token or ""):
+            raise Forbidden("invalid CSRF token for consent submission")
+        bound = replace(
+            pending,
+            account_id=principal.account.id,
+            token_id=principal.token_id,
+            cookie_hash=cookie_hash,
+        )
+        _pending[pending_id] = bound
+        return bound, secret
+
+
+def authenticate_consent_cookie(
+    session: Session, pending: PendingConsent, cookie_value: str | None
+) -> Principal | None:
+    """Verify the HttpOnly consent cookie against `pending` and re-validate the backing Token row
+    in SQLite so a revoked, expired, or disabled credential cannot approve consent."""
+    raw = (cookie_value or "").strip()
+    if not raw or not pending.cookie_hash or not pending.token_id or not pending.account_id:
+        return None
+    if not hmac.compare_digest(pending.cookie_hash, accounts.hash_token(raw)):
+        return None
+    principal = accounts.principal_for_token_id(session, pending.token_id)
+    if principal is None or principal.account.id != pending.account_id:
+        return None
+    return principal
 
 
 def _pop_pending(pending_id: str, csrf_token: str) -> PendingConsent:

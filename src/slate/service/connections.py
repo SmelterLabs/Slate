@@ -449,7 +449,7 @@ def list_connections(session: Session, *, by: Principal, account_id: str) -> lis
         )
     q = select(AgentConnection).where(AgentConnection.account_id == account_id)
     token = session.get(Token, by.token_id)
-    if token is not None and token.limit_json and not token.browser_session:
+    if accounts.token_is_limited(token, by.account):
         q = q.where(AgentConnection.token_id == token.id)  # as `accounts.list_tokens` does
     return [
         view(session, row)

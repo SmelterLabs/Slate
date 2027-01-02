@@ -273,6 +273,10 @@ class Token(Base):
     # its person's work but not their account (accounts.require_account_power), and follows the
     # agent deny-list whichever account it acts as (agent_rules.check).
     oauth_client: Mapped[str | None] = mapped_column(String(40))
+    # Source token id when this browser session was minted by `POST /session/exchange`; null for
+    # direct sign-in sessions and API tokens. Keeps step-up checks, source expiry caps, and
+    # cascading revocation bound to the source token.
+    source_token_id: Mapped[str | None] = mapped_column(String(12), index=True)
 
 
 class Invitation(Base):

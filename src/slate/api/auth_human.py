@@ -5,29 +5,42 @@ from __future__ import annotations
 import hmac
 from collections import OrderedDict
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Header, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from slate import mailer
 from slate.api.accounts import AccountOut
-from slate.api.auth import DbSession, WriteAuth, check_browser_write
+from slate.api.auth import (
+    DbSession,
+    WriteAuth,
+    check_browser_write,
+    parse_bearer,
+    public_origin,
+    unauthorized,
+)
 from slate.api.collaboration import Attempts, client_key, set_session_cookie
+from slate.models import utcnow
 from slate.service import access, accounts, human_auth
 from slate.service.errors import Forbidden
 
 router = APIRouter(tags=["auth"])
 login_attempts = Attempts()
 # Wrong passwords per name, from any address: what one address may try does not bound a guesser
-# with many. Whoever has signed in from an address before is not held up there by the others.
+# with many. Whoever has signed in from a resolved address before is not held up there by
+# failures from other addresses, but repeated wrong passwords from that address still hit
+# `known_login_failures`.
 login_failures = Attempts(limit=100, window=3600)
+known_login_failures = Attempts(limit=20, window=3600)
 signed_in_from: OrderedDict[tuple[str, str], None] = OrderedDict()
 magic_attempts = Attempts()
 oidc_attempts = Attempts()
 password_attempts = Attempts()  # per account: guesses at its current password
+exchange_attempts = Attempts()  # per client address: failed token-to-cookie exchange attempts
+exchange_burst = Attempts(limit=60, window=60)  # per client address: total exchanges per minute
 OIDC_STATE_COOKIE = "slate_oidc_state"
 OIDC_CALLBACK_PATH = "/api/v1/auth/oidc/callback"
 
@@ -70,11 +83,22 @@ class AuthSessionOut(BaseModel):
     session_expires_at: datetime | None
 
 
+class SessionExchangeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: str | None = Field(default=None, min_length=1, max_length=200)
+    label: str | None = Field(default=None, max_length=100)
+
+
 class PasswordChangeIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     current_password: str | None = Field(default=None, max_length=128)
     new_password: str = Field(min_length=10, max_length=128)
+    revoke_api_tokens: bool = Field(
+        default=False,
+        description="When true, also revoke this account's non-session API and assistant tokens",
+    )
 
 
 class EmailUpdateIn(BaseModel):
@@ -125,8 +149,11 @@ def login_password(
     check_browser_write(request)
     address, name = client_key(request), body.identifier.strip().lower()
     login_attempts.take(address)
-    known = (name, address) in signed_in_from
-    if not known:
+    known = address != "unknown" and (name, address) in signed_in_from
+    known_key = f"{name}\0{address}"
+    if known:
+        known_login_failures.take(known_key, spend=False)
+    else:
         login_failures.take(name, spend=False)
     try:
         account, token, plaintext = human_auth.login_with_password(
@@ -137,13 +164,16 @@ def login_password(
             user_agent=request.headers.get("user-agent"),
         )
     except Forbidden:
-        if not known:
+        if known:
+            known_login_failures.take(known_key)
+        else:
             login_failures.take(name)
         raise
-    signed_in_from[name, address] = None
-    signed_in_from.move_to_end((name, address))
-    while len(signed_in_from) > 1024:
-        signed_in_from.popitem(last=False)
+    if address != "unknown":
+        signed_in_from[name, address] = None
+        signed_in_from.move_to_end((name, address))
+        while len(signed_in_from) > 1024:
+            signed_in_from.popitem(last=False)
     set_session_cookie(response, request, plaintext)
     response.headers["Cache-Control"] = "no-store"
     return AuthSessionOut(
@@ -153,10 +183,62 @@ def login_password(
     )
 
 
+@router.post("/session/exchange", response_model=AuthSessionOut)
+def exchange_session(
+    request: Request,
+    response: Response,
+    session: DbSession,
+    body: SessionExchangeIn | None = None,
+    authorization: Annotated[str | None, Header()] = None,
+) -> AuthSessionOut:
+    """Exchange a valid existing Slate token (in JSON `{"token": ...}` or `Authorization: Bearer`)
+    for an HttpOnly `slate_session` browser cookie. The minted session inherits the source token's
+    exact scopes, limits, and OAuth client and never outlives it (capped at 30 days)."""
+    check_browser_write(request)
+    key = client_key(request)
+    exchange_attempts.take(key, spend=False)
+    exchange_burst.take(key)
+    raw_token = (body.token or "").strip() if body and body.token else parse_bearer(authorization)
+    if not raw_token:
+        exchange_attempts.take(key, spend=True)
+        raise unauthorized("missing token")
+    exchanged = accounts.exchange_session(
+        session,
+        raw_token,
+        label=body.label if body else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+    if exchanged is None:
+        exchange_attempts.take(key, spend=True)
+        raise unauthorized("invalid or revoked token")
+    account, token, plaintext = exchanged
+    max_age = (
+        int((token.expires_at - utcnow()).total_seconds())
+        if token.expires_at is not None
+        else 30 * 86400
+    )
+    set_session_cookie(response, request, plaintext, max_age=max_age)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return AuthSessionOut(
+        account=AccountOut.model_validate(account),
+        session_id=token.id,
+        session_expires_at=access.visible_session_expires_at(session, token, account),
+    )
+
+
 @router.put("/auth/password", status_code=status.HTTP_204_NO_CONTENT)
-def set_my_password(body: PasswordChangeIn, auth: WriteAuth, session: DbSession) -> Response:
+def set_my_password(
+    body: PasswordChangeIn,
+    request: Request,
+    response: Response,
+    auth: WriteAuth,
+    session: DbSession,
+) -> None:
     """Set or change the signed-in person's local password. Needs a browser session, or a token
-    with its person's full power (`admin` for an owner or admin, and no limit)."""
+    with its person's full power (`admin` for an owner or admin, and no limit). When called from
+    an exchanged browser cookie with `revoke_api_tokens=true`, mints a fresh direct browser
+    session cookie so the current browser stays signed in after its source API token is revoked."""
     if auth.account.password_hash:
         password_attempts.take(auth.account.id)
     human_auth.set_password(
@@ -166,8 +248,26 @@ def set_my_password(body: PasswordChangeIn, auth: WriteAuth, session: DbSession)
         new_password=body.new_password,
         current_password=body.current_password,
         by=auth.principal,
+        revoke_api_tokens=body.revoke_api_tokens,
     )
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    if (
+        body.revoke_api_tokens
+        and auth.principal.browser_session
+        and auth.principal.exchanged
+        and not request.headers.get("authorization")
+    ):
+        _, plaintext = accounts.create_browser_session(
+            session,
+            auth.actor,
+            account_id=auth.account.id,
+            label="Browser session",
+            user_agent=request.headers.get("user-agent"),
+        )
+        accounts.revoke_token(
+            session, auth.actor, token_id=auth.principal.token_id, by=auth.principal
+        )
+        set_session_cookie(response, request, plaintext)
+        response.headers["Cache-Control"] = "no-store"
 
 
 @router.put("/auth/email", status_code=status.HTTP_204_NO_CONTENT)
@@ -228,7 +328,7 @@ async def oidc_start(
 ) -> Response | OidcStartOut:
     """Start OIDC + PKCE sign-in. Returns `{authorize_url, state}` or redirects when asked."""
     oidc_attempts.take(client_key(request))
-    callback_url = str(request.base_url).rstrip("/") + OIDC_CALLBACK_PATH
+    callback_url = public_origin(request) + OIDC_CALLBACK_PATH
     data = await run_in_threadpool(human_auth.oidc_start, redirect_uri=callback_url)
     target: Response = (
         RedirectResponse(data["authorize_url"], status_code=status.HTTP_302_FOUND)

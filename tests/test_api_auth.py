@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 
-from slate.models import Event, Source
+from slate.models import Event, Source, Token
+from slate.service import accounts
+from slate.service.core import Actor
 
 API = "/api/v1"
 
@@ -191,27 +194,122 @@ def test_endpoints_are_in_openapi(client):
         assert f"{API}{p}" in paths
 
 
-# --- source: the board says `ui` (X-Slate-Source) -------------------------------------------
+# --- source: the board says `ui` (X-Slate-Source + slate_session cookie) --------------------
 
 
 @pytest.mark.parametrize(
     ("extra", "expected"),
     [
         ({"X-Slate-Client": "browser", "X-Slate-Source": "ui"}, Source.ui),
-        ({}, Source.api),
         ({"X-Slate-Client": "browser"}, Source.api),
-        ({"X-Slate-Source": "ui"}, Source.api),  # not the board: no browser header
         ({"X-Slate-Client": "browser", "X-Slate-Source": "mcp"}, Source.api),
         ({"X-Slate-Client": "browser", "X-Slate-Source": "system"}, Source.api),
         ({"X-Slate-Client": "browser", "X-Slate-Source": "UI"}, Source.api),
     ],
 )
-def test_rest_write_source_comes_from_the_board_headers(client, admin_token, db, extra, expected):
+def test_rest_write_source_comes_from_the_board_headers(client, db, extra, expected):
+    boot = client.post(
+        f"{API}/bootstrap",
+        json={"handle": "alex", "display_name": "Alex"},
+        headers={"X-Slate-Client": "browser"},
+    )
+    assert boot.status_code == 201, boot.text
     r = client.post(
         f"{API}/accounts",
         json={"handle": "agent", "display_name": "Agent", "kind": "agent"},
-        headers={**_auth(admin_token), **extra},
+        headers=extra,
     )
     assert r.status_code == 201, r.text
     ev = db.scalar(select(Event).where(Event.subject_id == r.json()["id"]))
     assert ev.source == expected
+
+
+def test_bearer_and_restricted_tokens_cannot_spoof_ui_source(client, db):
+    board = {"X-Slate-Client": "browser", "X-Slate-Source": "ui"}
+    boot = client.post(
+        f"{API}/bootstrap",
+        json={"handle": "alex", "display_name": "Alex"},
+        headers={"X-Slate-Client": "browser"},
+    )
+    assert boot.status_code == 201, boot.text
+    admin_token = boot.json()["token"]
+    account_id = boot.json()["account"]["id"]
+    cookie_token = client.cookies.get("slate_session")
+    assert cookie_token
+
+    # 1. Raw API bearer token sending both board headers is stamped Source.api.
+    c_api = TestClient(client.app)
+    r_api = c_api.post(
+        f"{API}/accounts",
+        json={"handle": "agent1", "display_name": "Agent 1", "kind": "agent"},
+        headers={**_auth(admin_token), **board},
+    )
+    assert r_api.status_code == 201, r_api.text
+    assert db.scalar(select(Event.source).where(Event.subject_id == r_api.json()["id"])) == (
+        Source.api
+    )
+
+    # 2. Even a real browser-session token passed in Authorization: Bearer is stamped Source.api.
+    r_bearer_sess = c_api.post(
+        f"{API}/accounts",
+        json={"handle": "agent2", "display_name": "Agent 2", "kind": "agent"},
+        headers={**_auth(cookie_token), **board},
+    )
+    assert r_bearer_sess.status_code == 201, r_bearer_sess.text
+    assert db.scalar(
+        select(Event.source).where(Event.subject_id == r_bearer_sess.json()["id"])
+    ) == (Source.api)
+
+    # 3. Authorization alongside a valid slate_session cookie uses bearer auth -> Source.api.
+    r_both = client.post(
+        f"{API}/accounts",
+        json={"handle": "agent3", "display_name": "Agent 3", "kind": "agent"},
+        headers={**_auth(admin_token), **board},
+    )
+    assert r_both.status_code == 201, r_both.text
+    assert db.scalar(select(Event.source).where(Event.subject_id == r_both.json()["id"])) == (
+        Source.api
+    )
+
+    # 4. A cookie session carrying a token limit (non-guest) or oauth_client is stamped Source.api.
+    sec = client.post(
+        f"{API}/sections", json={"name": "Work", "audience": "work"}, headers=board
+    ).json()
+    lst = client.post(
+        f"{API}/lists", json={"section_id": sec["id"], "name": "Todo"}, headers=board
+    ).json()
+    _, limited_cookie = accounts.create_browser_session(
+        db,
+        Actor(account_id, Source.ui),
+        account_id=account_id,
+        limit={"list_ids": [lst["id"]], "level": "edit"},
+    )
+    c_limited = TestClient(client.app)
+    c_limited.cookies.set("slate_session", limited_cookie)
+    r_lim = c_limited.post(
+        f"{API}/items", json={"list_id": lst["id"], "title": "From limited cookie"}, headers=board
+    )
+    assert r_lim.status_code == 201, r_lim.text
+    assert db.scalar(select(Event.source).where(Event.subject_id == r_lim.json()["id"])) == (
+        Source.api
+    )
+
+    # 5. A browser-session row tagged with oauth_client is stamped Source.api even over cookie auth.
+    oauth_tok, oauth_cookie = accounts.create_token(
+        db,
+        Actor(account_id, Source.api),
+        account_id=account_id,
+        scopes=["write"],
+        browser_session=True,
+        oauth_client="fake-oauth-client",
+    )
+    assert db.get(Token, oauth_tok.id).oauth_client == "fake-oauth-client"
+    c_oauth = TestClient(client.app)
+    c_oauth.cookies.set("slate_session", oauth_cookie)
+    r_oauth = c_oauth.post(
+        f"{API}/items", json={"list_id": lst["id"], "title": "From oauth cookie"}, headers=board
+    )
+    assert r_oauth.status_code == 201, r_oauth.text
+    assert db.scalar(select(Event.source).where(Event.subject_id == r_oauth.json()["id"])) == (
+        Source.api
+    )

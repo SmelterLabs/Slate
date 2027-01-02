@@ -185,6 +185,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 "Slate is not bootstrapped yet. First-run setup secret (use once to claim): %s",
                 setup_secret,
             )
+    except ValueError:
+        raise
     except Exception:  # noqa: BLE001 (e.g. unmigrated DB during tests)
         log.debug("bootstrap secret check skipped at startup", exc_info=True)
     # Start the MCP task group, scheduler and event-log engines. Stop them in reverse.

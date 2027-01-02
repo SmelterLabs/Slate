@@ -50,6 +50,7 @@
 
   let currentPassword = $state('');
   let newPassword = $state('');
+  let revokeApiTokens = $state(false);
   let pwSaving = $state(false);
 
   let sessions = $state<DeviceSession[]>([]);
@@ -195,13 +196,22 @@
     e.preventDefault();
     pwSaving = true;
     try {
-      const payload: Record<string, string> = { new_password: newPassword };
+      const payload: Record<string, string | boolean> = {
+        new_password: newPassword,
+        revoke_api_tokens: revokeApiTokens,
+      };
       if (me?.has_password) payload.current_password = currentPassword;
       await put('/auth/password', payload);
       if (board.me) board.me = { ...board.me, has_password: true };
+      const revokedApi = revokeApiTokens;
       currentPassword = '';
       newPassword = '';
-      board.flash('Password updated; other browser sessions were signed out.');
+      revokeApiTokens = false;
+      board.flash(
+        revokedApi
+          ? 'Password updated; other browser sessions and API tokens were signed out.'
+          : 'Password updated; other browser sessions were signed out.',
+      );
       await loadExtras();
     } catch (err) {
       board.fail(err);
@@ -520,6 +530,10 @@
             {pwSaving ? 'Saving…' : me.has_password ? 'Change password' : 'Set password'}
           </button>
         </div>
+        <label class="pw-opt">
+          <input type="checkbox" bind:checked={revokeApiTokens} />
+          <span>Also sign out API and assistant tokens</span>
+        </label>
       </form>
     </section>
 
@@ -772,6 +786,19 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+  }
+  .pw-opt {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.88rem;
+    color: var(--muted);
+    cursor: pointer;
+    user-select: none;
+  }
+  .pw-opt input {
+    width: auto;
+    margin: 0;
   }
   .session-list {
     list-style: none;

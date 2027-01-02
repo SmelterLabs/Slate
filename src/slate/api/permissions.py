@@ -39,6 +39,14 @@ class MemberOut(BaseModel):
     role: RoleName
     shares: int = Field(description="How many sections/lists are shared with this account")
     last_active_at: datetime | None
+    invited_by_partner: bool = Field(
+        default=False,
+        description="True for a guest person whose original inviter was a non-admin Partner",
+    )
+    invited_by_name: str | None = Field(
+        default=None,
+        description="Display name of the Partner who originally invited this guest",
+    )
 
 
 class RoleIn(BaseModel):

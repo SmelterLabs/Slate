@@ -76,7 +76,7 @@ Accept: text/event-stream
   `GET /items?ids=` (at most 1000 at a time; one that does not come back is gone for you), or
   `"ids": null` to load everything again. The other missed events follow, then `ready`; take its
   `cursor` as your new `since`. Leave it out to receive every event.
-- Auth by header, or `?token=` for browsers (redacted from the access log).
+- Auth by `Authorization: Bearer` header (SDKs/runners) or `slate_session` cookie (browsers); `?token=` is refused with 401.
 - An open stream counts as *online* on the Agents page.
 
 Every change reaches open streams within a second (rule 6), usually in a few milliseconds.

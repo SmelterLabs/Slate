@@ -83,6 +83,9 @@ class Principal:
     scopes: frozenset[str]
     token_id: str
     browser_session: bool = False
+    limited: bool = False
+    oauth_client: str | None = None
+    exchanged: bool = False
 
     def has(self, scope: str) -> bool:
         return has_scope(self.scopes, scope)
@@ -161,26 +164,64 @@ def is_owner_of(by: Principal, account: Account) -> bool:
     )
 
 
+def is_default_guest_browser(token: Token, account: Account | None) -> bool:
+    """True only for a guest person's default unpinned browser session (`{"level": "edit"}`),
+    never for an exchanged API token session."""
+    return bool(
+        token.browser_session
+        and account is not None
+        and account.kind == AccountKind.person
+        and account.role == Role.guest
+        and token.limit_json == {"level": "edit"}
+        and not token.oauth_client
+        and not token.source_token_id
+    )
+
+
+def token_is_limited(token: Token | None, account: Account | None = None) -> bool:
+    """True when `token` carries a narrowing `limit_json` (anything other than a guest person's
+    default `{"level": "edit"}` browser session)."""
+    return bool(
+        token is not None and token.limit_json and not is_default_guest_browser(token, account)
+    )
+
+
 def require_account_power(session: Session, what: str, *, token_id: str | None = None) -> None:
     """Refuse a credential that was handed to a tool when it would change what belongs to the
     whole account behind it: how its person signs in, where its notifications go, its other
     credentials. Those outlive the credential and reach past its limit, so a token limited to
-    some lists, or issued to an OAuth client, never touches them. A browser session is its
-    person. `token_id` defaults to the session's caller; no caller is Slate's own work."""
+    some lists, or issued to an OAuth client, never touches them — even if exchanged into a
+    browser cookie session. `token_id` defaults to the session's caller; no caller is Slate's own
+    work."""
     token_id = token_id or session.info.get("slate_authenticated_token_id")
     token = session.get(Token, token_id) if token_id else None
-    if token is None or token.browser_session:
+    if token is None:
         return
-    if token.limit_json:
-        raise Forbidden(f"a token limited to some lists or a level cannot {what}")
     if token.oauth_client:
         raise Forbidden(f"a connected assistant cannot {what}; do it in Slate yourself")
+    account = session.get(Account, token.account_id)
+    if token_is_limited(token, account):
+        raise Forbidden(f"a token limited to some lists or a level cannot {what}")
 
 
 def ends_at(session: Session, by: Principal) -> datetime | None:
-    """When the caller's own token ends, unless it is a browser session (its person)."""
+    """When the caller's own credential ends: its own expiry for non-session tokens, or the source
+    token's expiry (bounded by this session's expiry) for an exchanged browser session whose source
+    token expires. Direct browser sessions return None."""
     token = session.get(Token, by.token_id)
-    return None if token is None or token.browser_session else token.expires_at
+    if token is None:
+        return None
+    if not token.browser_session:
+        return token.expires_at
+    if token.source_token_id:
+        source = session.get(Token, token.source_token_id)
+        if source is None:
+            return token.expires_at
+        if source.expires_at is not None:
+            if token.expires_at is not None:
+                return min(token.expires_at, source.expires_at)
+            return source.expires_at
+    return None
 
 
 def _has_unrestricted_write_token(session: Session, by: Principal) -> bool:
@@ -323,43 +364,39 @@ def touch_token(session: Session, token_id: str) -> None:
         stamp_used(session, token, utcnow())
 
 
-def _lookup(session: Session, plaintext: str) -> Principal | None:
+def _principal_for_token(session: Session, token: Token | None) -> Principal | None:
     from slate.service import access
 
-    match = TOKEN_RE.match(plaintext or "")
-    if not match:
-        return None
-    token = session.get(Token, match.group(1))
     if token is None or token.revoked_at is not None:
-        return None
-    if not hmac.compare_digest(token.token_hash, hash_token(plaintext)):
         return None
     account = session.get(Account, token.account_id)
     if account is None or account.disabled_at is not None:
         return None
     if access.is_token_expired(session, token, account):
         return None
+    if token.source_token_id:
+        source = session.get(Token, token.source_token_id)
+        if (
+            source is None
+            or source.revoked_at is not None
+            or access.is_token_expired(session, source, account)
+        ):
+            return None
     if account.owner_account_id is not None:
         owner = session.get(Account, account.owner_account_id)
         if owner is None or owner.disabled_at is not None:
             return None
     scopes = set(token.scopes.split())
-    if token.browser_session and account.kind == AccountKind.person and not token.limit_json:
-        # Human browser sessions always match the person's current workspace role.
-        scopes = (
-            {"read", "write", "admin"}
-            if account.role in (Role.owner, Role.admin)
-            else {"read", "write"}
-        )
-    elif (
+    if (
         account.role not in (Role.owner, Role.admin)
         or token.limit_json
+        or token.oauth_client
         or account.owner_account_id is not None
         or access.scope_narrows(account)
     ):
         # The token's scope never outranks the account's role: admin needs an admin role,
-        # a list-limited token is never an admin token, and neither an agent confined to some
-        # lists nor a member-owned personal agent holds workspace admin scope.
+        # a list-limited or OAuth token is never an admin token, and neither an agent confined to
+        # some lists nor a member-owned personal agent holds workspace admin scope.
         scopes.discard("admin")
         if not scopes:
             scopes = {"write"}
@@ -368,7 +405,29 @@ def _lookup(session: Session, plaintext: str) -> Principal | None:
         scopes=frozenset(scopes),
         token_id=token.id,
         browser_session=bool(token.browser_session),
+        limited=token_is_limited(token, account),
+        oauth_client=token.oauth_client,
+        exchanged=bool(token.source_token_id),
     )
+
+
+def principal_for_token_id(session: Session, token_id: str) -> Principal | None:
+    """Re-validate an existing token row by id (e.g. a server-bound OAuth consent session)."""
+    if not token_id:
+        return None
+    return _principal_for_token(session, session.get(Token, token_id))
+
+
+def _lookup(session: Session, plaintext: str) -> Principal | None:
+    match = TOKEN_RE.match(plaintext or "")
+    if not match:
+        return None
+    token = session.get(Token, match.group(1))
+    if token is None or token.revoked_at is not None:
+        return None
+    if not hmac.compare_digest(token.token_hash, hash_token(plaintext)):
+        return None
+    return _principal_for_token(session, token)
 
 
 # --- Writes --------------------------------------------------------------------------------
@@ -581,6 +640,7 @@ def create_token(
     browser_session: bool = False,
     user_agent: str | None = None,
     oauth_client: str | None = None,
+    source_token_id: str | None = None,
     by: Principal | None = None,
 ) -> tuple[Token, str]:
     """Issue a token. Returns (token row, plaintext); the plaintext is not recoverable later.
@@ -653,6 +713,7 @@ def create_token(
         browser_session=browser_session,
         user_agent=ua,
         oauth_client=oauth_client,
+        source_token_id=source_token_id,
     )
     with apply_change(session, actor) as cx:
         cx.create(token, "session.created" if browser_session else "token.created")
@@ -673,6 +734,7 @@ def create_browser_session(
     scopes: list[str] | None = None,
     limit: dict[str, Any] | None | object = _DEFAULT_LIMIT,
     user_agent: str | None = None,
+    source_token_id: str | None = None,
 ) -> tuple[Token, str]:
     """Mint an HttpOnly browser-session token for a human account whose power matches its role."""
     account = get_account(session, account_id)
@@ -681,13 +743,13 @@ def create_browser_session(
     if account.disabled_at is not None:
         raise Invalid("account is disabled")
     if account.role in (Role.owner, Role.admin):
-        default_scopes = ["admin"]
+        default_scopes = ["read", "write", "admin"]
         default_limit: dict[str, Any] | None = None
     elif account.role == Role.member:
-        default_scopes = ["write"]
+        default_scopes = ["read", "write"]
         default_limit = None
     else:
-        default_scopes = ["write"]
+        default_scopes = ["read", "write"]
         default_limit = {"level": "edit"}
     chosen_scopes = list(scopes) if scopes is not None else default_scopes
     chosen_limit = default_limit if limit is _DEFAULT_LIMIT else limit
@@ -701,6 +763,82 @@ def create_browser_session(
         expires_at=expires_at if expires_at is not None else utcnow() + timedelta(days=days),
         browser_session=True,
         user_agent=user_agent,
+        source_token_id=source_token_id,
+    )
+
+
+def exchange_session(
+    session: Session,
+    plaintext: str,
+    *,
+    label: str | None = None,
+    user_agent: str | None = None,
+    days: int = 30,
+) -> tuple[Account, Token, str] | None:
+    """Exchange a valid existing Slate token for an HttpOnly browser cookie session without
+    privilege escalation: inherits the source token's exact scopes, `limit_json`, and
+    `oauth_client`, and caps `expires_at` at `min(source.expires_at, now + days)`."""
+    principal = resolve_token(session, (plaintext or "").strip(), touch=False)
+    if principal is None:
+        return None
+    source = session.get(Token, principal.token_id)
+    if source is None or source.revoked_at is not None:
+        return None
+    account = principal.account
+    now = utcnow()
+    ceiling = now + timedelta(days=days)
+    if source.expires_at is not None:
+        src_exp = (
+            source.expires_at.replace(tzinfo=UTC)
+            if source.expires_at.tzinfo is None
+            else source.expires_at.astimezone(UTC)
+        )
+        expires_at = min(src_exp, ceiling)
+    else:
+        expires_at = ceiling
+    if expires_at <= now:
+        return None
+    scope_str = _normalize_scopes(source.scopes.split())
+    if "admin" in scope_str.split() and (
+        source.limit_json
+        or source.oauth_client
+        or account.role not in (Role.owner, Role.admin)
+        or account.owner_account_id is not None
+    ):
+        scope_str = _normalize_scopes([s for s in scope_str.split() if s != "admin"] or ["write"])
+    token_id = new_id()
+    cookie_plaintext = f"slate_{token_id}_{secrets.token_urlsafe(32)}"
+    ua = (user_agent or "").strip()[:200] or None
+    copied_limit = dict(source.limit_json) if isinstance(source.limit_json, dict) else None
+    token = Token(
+        id=token_id,
+        account_id=account.id,
+        token_hash=hash_token(cookie_plaintext),
+        scopes=scope_str,
+        label=label or "Browser session",
+        limit_json=copied_limit,
+        expires_at=expires_at,
+        browser_session=True,
+        user_agent=ua,
+        oauth_client=source.oauth_client,
+        source_token_id=source.source_token_id or source.id,
+    )
+    with apply_change(session, Actor(account_id=account.id, source=Source.api)) as cx:
+        cx.create(token, "session.created")
+    return account, token, cookie_plaintext
+
+
+def unrevoked_exchanged_from(session: Session, source_token_ids: list[str]) -> list[Token]:
+    """Unrevoked browser sessions exchanged from any token id in `source_token_ids`."""
+    if not source_token_ids:
+        return []
+    return list(
+        session.scalars(
+            select(Token).where(
+                Token.source_token_id.in_(source_token_ids),
+                Token.revoked_at.is_(None),
+            )
+        )
     )
 
 
@@ -762,8 +900,7 @@ def revoke_all_sessions(
         caller is not None
         and not by.is_admin
         and (
-            caller.limit_json
-            and not caller.browser_session
+            token_is_limited(caller, target)
             or caller.oauth_client
             or not set(caller.scopes.split()) & {"write", "admin"}
         )
@@ -813,8 +950,15 @@ def revoke_token(session: Session, actor: Actor, *, token_id: str, by: Principal
         raise Forbidden("a scoped, read-only or assistant credential can revoke only itself")
     _require_outranks(by, target, "revoke tokens of")
     if token.revoked_at is None:
+        from slate.service import access
+
+        with access.unrestricted(session):
+            derived = unrevoked_exchanged_from(session, [token.id])
+        now = utcnow()
         with apply_change(session, actor) as cx:
-            cx.set(token, "revoked_at", utcnow(), "token.revoked")
+            cx.set(token, "revoked_at", now, "token.revoked")
+            for child in derived:
+                cx.set(child, "revoked_at", now, "token.revoked")
     return token
 
 
@@ -930,15 +1074,29 @@ _bootstrap_secret: str | None = None
 
 def init_bootstrap_secret(session: Session) -> str | None:
     """Ensure a one-time setup secret exists when the database is not yet bootstrapped."""
-    from slate.settings import settings
+    import logging
+
+    from slate.settings import BOOTSTRAP_SECRET_MIN_LENGTH, settings
 
     global _bootstrap_secret
     with _bootstrap_lock:
+        env_val = settings.bootstrap_secret.strip()
         if _bootstrapped(session):
+            if env_val and len(env_val) < BOOTSTRAP_SECRET_MIN_LENGTH:
+                logging.getLogger(__name__).warning(
+                    "SLATE_BOOTSTRAP_SECRET is shorter than %d characters and is ignored once "
+                    "Slate is claimed; remove it from your environment.",
+                    BOOTSTRAP_SECRET_MIN_LENGTH,
+                )
             _bootstrap_secret = None
             return None
-        if settings.bootstrap_secret.strip():
-            _bootstrap_secret = settings.bootstrap_secret.strip()
+        if env_val:
+            if len(env_val) < BOOTSTRAP_SECRET_MIN_LENGTH:
+                raise ValueError(
+                    f"bootstrap_secret must be at least {BOOTSTRAP_SECRET_MIN_LENGTH} characters "
+                    "when set"
+                )
+            _bootstrap_secret = env_val
             return _bootstrap_secret
         if _bootstrap_secret is None:
             _bootstrap_secret = f"setup_{secrets.token_urlsafe(24)}"
@@ -947,10 +1105,12 @@ def init_bootstrap_secret(session: Session) -> str | None:
 
 def current_bootstrap_secret() -> str | None:
     """The active one-time setup secret (env override or first-boot generated)."""
-    from slate.settings import settings
+    from slate.settings import BOOTSTRAP_SECRET_MIN_LENGTH, settings
 
     env_val = settings.bootstrap_secret.strip()
     if env_val:
+        if len(env_val) < BOOTSTRAP_SECRET_MIN_LENGTH:
+            return None
         return env_val
     with _bootstrap_lock:
         return _bootstrap_secret

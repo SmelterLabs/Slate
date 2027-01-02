@@ -46,7 +46,7 @@ test('a narrow window picks the category from one drop-down that names them all'
   await expect(page.getByRole('navigation', { name: 'Settings' }).getByRole('link', { name: 'Health' })).toBeHidden();
   await pick.selectOption({ label: 'Account' });
   await expect(page).toHaveURL(/#\/settings\/account$/);
-  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sign out', exact: true })).toBeVisible();
 });
 
 test('the Members, Health and Audit log addresses open as categories of Settings', async ({ page }) => {

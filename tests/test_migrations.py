@@ -730,3 +730,97 @@ def test_upgrade_preserves_existing_accounts_date_time_defaults(tmp_path):
         "time_format": "24h",
         "date_order": "dmy",
     }
+
+
+def test_upgrade_adds_source_token_id_and_upgrades_admin_browser_sessions(tmp_path):
+    """Migration `d1f6a4b5c273` adds `tokens.source_token_id`, clears the legacy default
+    `{"level": "edit"}` limit on open sessions of people already promoted out of `guest`, and
+    upgrades pre-existing unrestricted, non-OAuth browser sessions of current owners/admins to
+    `read write admin` without widening still-guest, pinned, OAuth, or API token rows."""
+    db = tmp_path / "slate.db"
+    up = _alembic(db, "upgrade", "c0e5f3a4b162")
+    assert up.returncode == 0, up.stderr
+    with sqlite3.connect(db) as conn:
+        _row(conn, "accounts", id="accowner0001", handle="alex", kind="person", role="owner")
+        _row(conn, "accounts", id="accadmin0001", handle="sam", kind="person", role="admin")
+        _row(conn, "accounts", id="accmemb00001", handle="lee", kind="person", role="member")
+        _row(conn, "accounts", id="accguest0001", handle="pat", kind="person", role="guest")
+        now = "2027-01-01T00:00:00Z"
+        # Pre-existing open browser session for a promoted admin with legacy 'write' scope.
+        conn.execute(
+            "INSERT INTO tokens (id, account_id, token_hash, scopes, created_at, browser_session) "
+            "VALUES ('tokadm000001', 'accadmin0001', 'h1', 'write', ?, 1)",
+            (now,),
+        )
+        # Guest promoted to admin before upgrade: default {"level":"edit"} cleared + admin scope.
+        conn.execute(
+            "INSERT INTO tokens (id, account_id, token_hash, scopes, limit_json, created_at, "
+            "browser_session) VALUES ('tokgstadm001', 'accadmin0001', 'h2', 'read write', "
+            '\'{"level":"edit"}\', ?, 1)',
+            (now,),
+        )
+        # Guest promoted to member before upgrade: default {"level": "edit"} cleared.
+        conn.execute(
+            "INSERT INTO tokens (id, account_id, token_hash, scopes, limit_json, created_at, "
+            "browser_session) VALUES ('tokgstmem001', 'accmemb00001', 'h3', 'read write', "
+            '\'{"level": "edit"}\', ?, 1)',
+            (now,),
+        )
+        # Still-guest person keeps {"level": "edit"}.
+        conn.execute(
+            "INSERT INTO tokens (id, account_id, token_hash, scopes, limit_json, created_at, "
+            "browser_session) VALUES ('tokgststay01', 'accguest0001', 'h4', 'read write', "
+            '\'{"level": "edit"}\', ?, 1)',
+            (now,),
+        )
+        # Pinned list-limited browser session for admin must NOT be widened.
+        conn.execute(
+            "INSERT INTO tokens (id, account_id, token_hash, scopes, limit_json, created_at, "
+            "browser_session) VALUES ('tokpin000001', 'accadmin0001', 'h5', 'write', "
+            '\'{"list_ids":["lst000000001"],"level":"edit"}\', ?, 1)',
+            (now,),
+        )
+        # View-only limited browser session for admin must NOT be widened.
+        conn.execute(
+            "INSERT INTO tokens (id, account_id, token_hash, scopes, limit_json, created_at, "
+            "browser_session) VALUES ('tokview00001', 'accadmin0001', 'h6', 'write', "
+            '\'{"level":"view"}\', ?, 1)',
+            (now,),
+        )
+        # OAuth session for owner must NOT be upgraded.
+        conn.execute(
+            "INSERT INTO tokens (id, account_id, token_hash, scopes, oauth_client, created_at, "
+            "browser_session) VALUES ('tokoau000001', 'accowner0001', 'h7', 'read write', "
+            "'oauth_1', ?, 1)",
+            (now,),
+        )
+        # Non-session API token for owner must NOT be upgraded.
+        conn.execute(
+            "INSERT INTO tokens (id, account_id, token_hash, scopes, created_at, browser_session) "
+            "VALUES ('tokapi000001', 'accowner0001', 'h8', 'write', ?, 0)",
+            (now,),
+        )
+        # Member browser session must NOT be upgraded to admin.
+        conn.execute(
+            "INSERT INTO tokens (id, account_id, token_hash, scopes, created_at, browser_session) "
+            "VALUES ('tokmem000001', 'accmemb00001', 'h9', 'write', ?, 1)",
+            (now,),
+        )
+
+    up2 = _alembic(db, "upgrade", "head")
+    assert up2.returncode == 0, up2.stderr
+    with sqlite3.connect(db) as conn:
+        assert "source_token_id" in _columns(conn, "tokens")
+        rows = {
+            tid: (scopes, limit_json)
+            for tid, scopes, limit_json in conn.execute("SELECT id, scopes, limit_json FROM tokens")
+        }
+    assert rows["tokadm000001"] == ("read write admin", None)
+    assert rows["tokgstadm001"] == ("read write admin", None)
+    assert rows["tokgstmem001"] == ("read write", None)
+    assert rows["tokgststay01"][1] is not None
+    assert rows["tokpin000001"][0] == "write" and rows["tokpin000001"][1] is not None
+    assert rows["tokview00001"] == ("write", '{"level":"view"}')
+    assert rows["tokoau000001"] == ("read write", None)
+    assert rows["tokapi000001"] == ("write", None)
+    assert rows["tokmem000001"] == ("write", None)

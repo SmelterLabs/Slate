@@ -87,7 +87,12 @@ export class BoardStream extends BoardLoad {
 
   // --- auth ---------------------------------------------------------------------------------
 
+  /** True once this tab has signed out (401 or explicit sign-out), so TokenScreen does not
+   * silently re-adopt an existing cookie on the same page before the user signs back in. */
+  signedOut = false;
+
   async signIn(token: string): Promise<void> {
+    this.signedOut = false;
     const secret = inviteSecretFrom(token);
     if (secret !== null) {
       // An invitation link (or its secret) pasted into the token box: the installed app has no
@@ -98,17 +103,19 @@ export class BoardStream extends BoardLoad {
       location.reload();
       return;
     }
-    const me = await api<Me>('GET', '/me', undefined, token);
+    await api('POST', '/session/exchange', { token }, null);
+    const me = await api<Me>('GET', '/me', undefined, COOKIE_SESSION);
     setWorkspaceTimezone(me.timezone);
     setWorkspaceSchedule(me);
     applyDateTimePrefs(me.prefs);
-    withStorage((storage) => storage.setItem(TOKEN_KEY, token));
-    this.token = token;
-    this.me = me; // App starts the board once it sees the token
+    withStorage((storage) => storage.setItem(TOKEN_KEY, COOKIE_SESSION));
+    this.token = COOKIE_SESSION;
+    this.me = me; // App starts the board once it sees the session marker
   }
 
   /** Enter the board using the HttpOnly `slate_session` cookie (no secret in localStorage). */
   async adoptCookieSession(me?: Me): Promise<void> {
+    this.signedOut = false;
     const resolved = me ?? (await api<Me>('GET', '/me', undefined, COOKIE_SESSION));
     setWorkspaceTimezone(resolved.timezone);
     setWorkspaceSchedule(resolved);
@@ -142,6 +149,7 @@ export class BoardStream extends BoardLoad {
   }
 
   signOut() {
+    this.signedOut = true;
     setWorkspaceTimezone();
     setWorkspaceSchedule();
     applyDateTimePrefs();
@@ -201,6 +209,14 @@ export class BoardStream extends BoardLoad {
     const gen = this.#startGen;
     this.#buffer = [];
     try {
+      // Migrate a legacy raw token stored in localStorage (or injected by an E2E harness) into an
+      // HttpOnly cookie session once before opening SSE so no secret stays in localStorage or URLs.
+      if (this.token && this.token !== COOKIE_SESSION && this.token.startsWith('slate_')) {
+        await api('POST', '/session/exchange', { token: this.token }, null);
+        if (gen !== this.#startGen) return;
+        withStorage((storage) => storage.setItem(TOKEN_KEY, COOKIE_SESSION));
+        this.token = COOKIE_SESSION;
+      }
       // Open first: once the stream is open the server holds its subscription, so everything
       // committed from here on reaches the buffer. A drop before that scheduled a retry.
       if (!(await this.#connect())) return;
@@ -382,7 +398,7 @@ export class BoardStream extends BoardLoad {
    * the durable log replay and bus subscription are in place), false if it fails or stalls first. */
   #connect(): Promise<boolean> {
     if (!this.token) return Promise.resolve(false);
-    const params = new URLSearchParams(this.token === COOKIE_SESSION ? {} : { token: this.token });
+    const params = new URLSearchParams();
     params.set('controls', '1');
     if (this.lastEventId) {
       params.set('since', this.lastEventId);

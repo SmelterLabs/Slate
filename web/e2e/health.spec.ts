@@ -34,7 +34,7 @@ test('the owner reads Slate health; an agent call that failed is listed', async 
   await expect(main.locator('[data-poller="reminders"]')).toContainText('Off');
   await expect(main.getByText(/Turned off or not set up:/)).toBeVisible();
 
-  const row = main.getByRole('row').filter({ hasText: /^\s*Agent\b/ });
+  const row = main.getByRole('row').filter({ hasText: /^\s*Agent\s*·\s*e2e\b/ });
   await expect(row).toBeVisible();
   await expect(row).toContainText('3 4xx'); // the 403 counts too
   await expect(main.locator('.health-calls').first()).toContainText('POST /api/v1/items');

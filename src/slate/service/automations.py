@@ -74,7 +74,7 @@ from slate.models import (
     WebhookOutbox,
     utcnow,
 )
-from slate.service import access, cursors, guests, reports
+from slate.service import access, accounts, cursors, guests, reports
 from slate.service import comments as comments_svc
 from slate.service import items as items_svc
 from slate.service import lists as lists_svc
@@ -632,7 +632,8 @@ def _require_whole_token(session: Session) -> None:
     limited to some lists may not write one."""
     token_id = session.info.get("slate_authenticated_token_id")
     token = session.get(Token, token_id) if token_id else None
-    if token is not None and token.limit_json and not token.browser_session:
+    account = session.get(Account, token.account_id) if token is not None else None
+    if accounts.token_is_limited(token, account):
         raise Forbidden("a token limited to some lists or a level cannot write automations")
 
 

@@ -138,11 +138,11 @@ def verify_password(password: str, stored: str | None) -> bool:
 
 
 def require_full_power(session: Session, by: accounts.Principal, what: str) -> None:
-    """Refuse a credential weaker than its account's role. What a person signs in with opens a
-    browser session, which carries the role's full power, so a list-limited token, or a write
-    token of an admin, would otherwise hand itself what it was issued without."""
-    if by.browser_session:
-        return
+    """Refuse a credential weaker than its account's role. A limited, read-only, OAuth, or agent
+    credential — even when exchanged into a browser cookie session — must never change how the
+    account signs in."""
+    if by.account.kind != AccountKind.person:
+        raise Forbidden(f"only a person account can {what}")
     accounts.require_account_power(session, what, token_id=by.token_id)
     if not by.has("admin" if by.account.role in (Role.owner, Role.admin) else "write"):
         raise Forbidden(f"this token has less than your account's full access, so it cannot {what}")
@@ -156,10 +156,12 @@ def set_password(
     new_password: str,
     current_password: str | None = None,
     by: accounts.Principal | None = None,
+    revoke_api_tokens: bool = False,
 ) -> Account:
     """Set or change a person account's local password. Every other way in a stranger could
     hold closes with it: browser sessions, unused sign-in links and unused invitations. API and
-    assistant tokens stay, since agents and integrations run on them."""
+    assistant tokens stay by default so agents and integrations keep running; pass
+    `revoke_api_tokens=True` to revoke non-session API and OAuth tokens in the same transaction."""
     account = accounts.get_account(session, account_id)
     if account.kind != AccountKind.person:
         raise Invalid("passwords are only for person accounts")
@@ -179,13 +181,20 @@ def set_password(
     hashed = hash_password(new_password)
     keep_id = by.token_id if by is not None and by.account.id == account.id else None
     with apply_change(session, actor) as cx:
-        close_other_ways_in(cx, account, keep_token_id=keep_id)
+        close_other_ways_in(cx, account, keep_token_id=keep_id, revoke_api_tokens=revoke_api_tokens)
         cx.set(account, "password_hash", hashed, "account.password_changed")
     return account
 
 
-def close_other_ways_in(cx: Change, account: Account, *, keep_token_id: str | None) -> None:
-    """End the account's browser sessions but one, and its unused sign-in links and invitations."""
+def close_other_ways_in(
+    cx: Change,
+    account: Account,
+    *,
+    keep_token_id: str | None,
+    revoke_api_tokens: bool = False,
+) -> None:
+    """End the account's browser sessions but one, its unused sign-in links and invitations,
+    and optionally its non-session API and assistant tokens."""
     session, now = cx.session, utcnow()
     links = session.scalars(
         select(MagicLink).where(MagicLink.account_id == account.id, MagicLink.used_at.is_(None))
@@ -197,7 +206,18 @@ def close_other_ways_in(cx: Change, account: Account, *, keep_token_id: str | No
             Invitation.revoked_at.is_(None),
         )
     ).all()
-    for token in accounts.unrevoked_sessions(session, account.id):
+    tokens = list(accounts.unrevoked_sessions(session, account.id))
+    if revoke_api_tokens:
+        tokens.extend(
+            session.scalars(
+                select(Token).where(
+                    Token.account_id == account.id,
+                    Token.browser_session.is_(False),
+                    Token.revoked_at.is_(None),
+                )
+            ).all()
+        )
+    for token in tokens:
         if token.id != keep_token_id:
             cx.set(token, "revoked_at", now, "token.revoked")
     for link in links:

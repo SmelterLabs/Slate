@@ -8,12 +8,14 @@ from typing import Literal
 from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel
 
-from slate.api.auth import DbSession, ReadAuth, WriteAuth
-from slate.api.collaboration import Attempts
+from slate.api.auth import DbSession, ReadAuth, WriteAuth, public_origin
+from slate.api.collaboration import Attempts, client_key
 from slate.service import feeds as feeds_svc
+from slate.service.errors import NotFound
 
 router = APIRouter(tags=["feeds"])
 _reads = Attempts()  # per feed address
+_invalid_reads = Attempts()  # per client address: invalid/not-found feed probes
 
 
 class CalendarFeedStatusOut(BaseModel):
@@ -58,7 +60,7 @@ def create_my_calendar_feed(
     feed, token = feeds_svc.create_or_rotate_feed(
         session, auth.actor, account_id=auth.account.id, by=auth.principal
     )
-    base = str(request.base_url).rstrip("/")
+    base = public_origin(request)
     url = f"{base}/api/v1/feeds/ics/{token}"
     response.headers["Cache-Control"] = "no-store"
     return CalendarFeedCreatedOut(
@@ -79,13 +81,20 @@ def revoke_my_calendar_feed(auth: WriteAuth, session: DbSession) -> Response:
 @router.get("/feeds/ics/{token}")
 def get_ics_feed(
     token: str,
+    request: Request,
     session: DbSession,
     scope: Literal["mine", "all"] = "mine",
 ) -> Response:
     """Read-only RFC 5545 `.ics` calendar feed for the account owning `token`. A calendar asks a
     few times an hour; past ten times a minute the answer is 429."""
+    key = client_key(request)
+    _invalid_reads.take(key, spend=False)
     _reads.take(token)
-    ics = feeds_svc.render_ics_for_token(session, token, scope=scope)
+    try:
+        ics = feeds_svc.render_ics_for_token(session, token, scope=scope)
+    except NotFound:
+        _invalid_reads.take(key, spend=True)
+        raise
     return Response(
         content=ics,
         media_type="text/calendar; charset=utf-8",

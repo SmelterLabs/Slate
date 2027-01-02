@@ -1,7 +1,7 @@
 """The event log, read two ways: a live SSE stream and a polling page.
 
-    GET /api/v1/events/stream?since=&type=&item_id=   (SSE; token in header or ?token=)
-    GET /api/v1/events?since=&type=&item_id=&limit=   (polling fallback; header only)
+    GET /api/v1/events/stream?since=&type=&item_id=   (SSE; Bearer header or cookie session)
+    GET /api/v1/events?since=&type=&item_id=&limit=   (polling fallback; Bearer header or cookie)
 
 Both return `service.core.event_payload()` dicts in event-id order. Event ids are assigned,
 committed and published in one order (`core.apply_change` holds a write lock across all
@@ -15,8 +15,10 @@ comes from the table or from the bus. The stream relies on that:
 4. if the subscriber's queue overflowed (`sub.dropped`), replay `id > cursor` from the table
    again instead of trusting the queue.
 
-`?token=` exists because a browser's EventSource cannot set headers. It goes through the same
-`resolve_token()` path, and `install()` adds a filter that redacts it from uvicorn's access log.
+Browsers authenticate EventSource through the HttpOnly `slate_session` cookie; SDKs and
+runners send `Authorization: Bearer`. Query-parameter `?token=` authentication is not accepted,
+and `install()` keeps a filter that redacts any stray `?token=` or `/feeds/ics/` credential
+from uvicorn's access log.
 """
 
 from __future__ import annotations
@@ -223,34 +225,26 @@ def revert_event(
 
 def stream_auth(
     request: Request,
-    token: Annotated[
-        str | None,
-        Query(description="For EventSource, which cannot set headers. Prefer the header."),
-    ] = None,
     authorization: Annotated[str | None, Header()] = None,
 ) -> Iterator[access.EventGate]:
-    """Read access from a bearer header, legacy query token, or HttpOnly browser session, and
-    one of the account's live streams (`open_streams`), held until the response has ended.
+    """Read access from an `Authorization: Bearer` header or an HttpOnly `slate_session` cookie,
+    and one of the account's live streams (`open_streams`), held until the response has ended.
 
-    Runs before response start so failures are plain 401/403/429. Uses a short session rather
-    than keeping a request-scoped database session open for the life of the stream.
+    Query-parameter `?token=` authentication is not accepted. Runs before response start so
+    failures are plain 401/403/429. Uses a short session rather than keeping a request-scoped
+    database session open for the life of the stream.
     """
     scheme, _, header_token = (authorization or "").partition(" ")
     if authorization:
         if scheme.lower() != "bearer" or not header_token:
             raise unauthorized("missing bearer token")
         plaintext = header_token.strip()
-        request.state.deprecated_query_token = False
-    elif token:
-        plaintext = token
-        request.state.deprecated_query_token = True
+        cookie_auth = False
     else:
         plaintext = request.cookies.get("slate_session", "")
-        request.state.deprecated_query_token = False
+        cookie_auth = True
     with db.SessionLocal() as session:
-        principal = accounts.authenticate(
-            session, plaintext, cookie=not authorization and not token
-        )
+        principal = accounts.authenticate(session, plaintext, cookie=cookie_auth)
         if principal is None:
             raise unauthorized("invalid or revoked token")
         if not principal.has("read"):
@@ -814,7 +808,8 @@ async def stream_events(
 ) -> EventSourceResponse:
     """Live events as SSE (`id` = event id, `event` = type, `data` = payload JSON).
 
-    Cookie-backed browser sessions authenticate automatically without `?token=`.
+    Browsers authenticate via the HttpOnly `slate_session` cookie; SDKs and runners use
+    `Authorization: Bearer`. Query-parameter `?token=` authentication is refused with 401.
     Catch-up: `Last-Event-ID` (sent by EventSource on reconnect) or `since` replays every
     event after that id first. With `controls=true` (or `generation`), client-visible `ready` and
     periodic `heartbeat` events carry `{cursor, generation}` (and `reset: true` on `ready` when a
@@ -826,14 +821,6 @@ async def stream_events(
     One token holds at most 10 open streams (429 beyond that).
     """
     actor_id = await stream_read(_actor_id, actor) if actor else None
-    headers = (
-        {
-            "Deprecation": "true",
-            "Warning": '299 - "Query ?token= is deprecated; use cookie or header"',
-        }
-        if getattr(request.state, "deprecated_query_token", False)
-        else None
-    )
     return EventSourceResponse(
         _stream(
             last_event_id or since,
@@ -845,7 +832,6 @@ async def stream_events(
         ),
         ping=0,
         send_timeout=30,
-        headers=headers,
     )
 
 

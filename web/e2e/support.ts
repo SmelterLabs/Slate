@@ -57,8 +57,50 @@ export function addRevision(
   return upload(`/docs/${docId}/revisions?${query}`, body, type, token);
 }
 
-/** Store `token` (Alex by default) before the board loads, so the next `goto` is signed in. */
+const exchangedCookies = new Map<string, string>();
+
+async function exchangeCookie(token: string): Promise<string | null> {
+  const cached = exchangedCookies.get(token);
+  if (cached) {
+    const check = await fetch(`${BASE_URL}/api/v1/me`, {
+      headers: { Cookie: `slate_session=${cached}` },
+    });
+    if (check.ok) return cached;
+    exchangedCookies.delete(token);
+  }
+  const res = await fetch(`${BASE_URL}/api/v1/session/exchange`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Slate-Client': 'browser' },
+    body: JSON.stringify({ token }),
+  });
+  if (!res.ok) return null;
+  const setCookie = res.headers.get('set-cookie') ?? '';
+  const match = /slate_session=([^;]+)/.exec(setCookie);
+  if (!match) return null;
+  exchangedCookies.set(token, match[1]);
+  return match[1];
+}
+
+/** Sign `page` in as `token` (Alex by default) by exchanging once per token for an HttpOnly
+ * `slate_session` cookie and storing the `@browser-session` marker before the next `goto`.
+ * Invalid tokens fall back to writing the raw string so negative sign-in tests keep working. */
 export async function signIn(page: Page, token = seed().alex): Promise<void> {
+  const cookieVal = await exchangeCookie(token);
+  if (cookieVal) {
+    const { hostname } = new URL(BASE_URL);
+    await page.context().addCookies([
+      {
+        name: 'slate_session',
+        value: cookieVal,
+        domain: hostname,
+        path: '/api/v1',
+        httpOnly: true,
+        sameSite: 'Strict',
+      },
+    ]);
+    await page.addInitScript(() => localStorage.setItem('slate.token', '@browser-session'));
+    return;
+  }
   await page.addInitScript((t) => localStorage.setItem('slate.token', t), token);
 }
 

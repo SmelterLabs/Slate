@@ -8,7 +8,7 @@ Every change in Slate is one event. The same shape comes from `GET /events`, the
 {"id": "0Vb3...", "type": "item.updated", "item_id": "Ab12Cd34Ef56", "subject_id": "Ab12Cd34Ef56", "actor_id": "Xy98...", "source": "api", "field": "title", "before": "Old", "after": "New", "session_ref": "run-42", "at": "2026-10-24T01:02:03.456Z"}
 ```
 
-`id` is time-ordered: `since=<id>` means everything after it. `source` is one of `ui` (the board: REST with `X-Slate-Client: browser` and `X-Slate-Source: ui`), `api` (any other REST call, including the stdio `slate-mcp` bridge), `mcp` (HTTP `/mcp`) or `system` (the scheduler); a caller cannot claim `mcp` or `system`. `subject_id` is the thing changed (the item, list, comment...); `item_id` is set whenever an item is involved.
+`id` is time-ordered: `since=<id>` means everything after it. `source` is one of `ui` (the board: a `slate_session` human browser cookie with `X-Slate-Client: browser` and `X-Slate-Source: ui`), `api` (any other REST call, including the stdio `slate-mcp` bridge), `mcp` (HTTP `/mcp`) or `system` (the scheduler); a caller cannot claim `mcp` or `system`. `subject_id` is the thing changed (the item, list, comment...); `item_id` is set whenever an item is involved.
 
 ## account
 

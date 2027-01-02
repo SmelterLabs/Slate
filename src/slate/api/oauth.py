@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from slate.api.accounts import Scope
-from slate.api.auth import AdminAuth, DbSession, ReadAuth, parse_bearer
+from slate.api.auth import AdminAuth, DbSession, ReadAuth, parse_bearer, public_origin
 from slate.api.collaboration import Attempts, client_key
 from slate.models import OAuthClient
 from slate.service import accounts, oauth, oauth_server
@@ -40,16 +40,38 @@ _CONSENT_HEADERS = {
     ),
 }
 _TOKEN_HEADERS = {"Cache-Control": "no-store", "Pragma": "no-cache"}
+CONSENT_COOKIE = "slate_oauth_consent"
 
 
 def _origin(request: Request) -> str:
-    return str(request.base_url).rstrip("/")
+    return public_origin(request)
+
+
+def _set_consent_cookie(response: Response, request: Request, secret: str) -> None:
+    response.set_cookie(
+        key=CONSENT_COOKIE,
+        value=secret,
+        max_age=int(oauth.PENDING_TTL_SECONDS),
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="lax",
+        path="/oauth/authorize",
+    )
+
+
+def _clear_consent_cookie(response: Response, request: Request) -> None:
+    response.delete_cookie(
+        key=CONSENT_COOKIE,
+        path="/oauth/authorize",
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="lax",
+    )
 
 
 def _consent_page(
     ctx: dict[str, Any],
     *,
-    session_token: str | None = None,
     error: str | None = None,
     picked: dict[str, Any] | None = None,
     status_code: int = 200,
@@ -61,7 +83,7 @@ def _consent_page(
         "form-action 'self'", f"form-action 'self' {back.scheme}://{back.netloc}"
     )
     return HTMLResponse(
-        _render_consent_page(ctx, session_token=session_token, error=error, picked=picked),
+        _render_consent_page(ctx, error=error, picked=picked),
         status_code=status_code,
         headers={**_CONSENT_HEADERS, "Content-Security-Policy": policy},
     )
@@ -198,7 +220,6 @@ SCOPE_MEANING = {
 def _render_consent_page(
     ctx: dict[str, Any],
     *,
-    session_token: str | None = None,
     error: str | None = None,
     picked: dict[str, Any] | None = None,
 ) -> str:
@@ -259,11 +280,6 @@ def _render_consent_page(
         "".join(f"<li>It may not {esc(g)}</li>" for g in guardrails)
         or "<li>No workspace agent restrictions configured.</li>"
     )
-    hidden_token = (
-        f'<input type="hidden" name="session_token" value="{esc(session_token)}">'
-        if session_token
-        else ""
-    )
 
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -290,7 +306,6 @@ button{{padding:9px 16px;border-radius:6px;border:0;cursor:pointer;font-weight:6
 <form method="post" action="/oauth/authorize">
 <input type="hidden" name="pending_id" value="{esc(pending.pending_id)}">
 <input type="hidden" name="csrf_token" value="{esc(pending.csrf_token)}">
-{hidden_token}
 <h2>Act as</h2>
 <select name="account_id">{"".join(agent_options)}</select>
 <h2>Scopes</h2>
@@ -429,20 +444,30 @@ def _decide(request: Request, session: DbSession, data: dict[str, Any], is_json:
                 headers=_CONSENT_HEADERS,
             )
         ctx = oauth.consent_context(session, principal, pending)
-        return _consent_page(ctx, session_token=form_token)
+        bound, cookie_secret = oauth.bind_consent_session(pending_id, csrf_token, principal)
+        ctx["pending"] = bound
+        resp = _consent_page(ctx)
+        _set_consent_cookie(resp, request, cookie_secret)
+        return resp
 
     if decision == "deny":
         redirect_url = oauth.deny_consent(pending_id=pending_id, csrf_token=csrf_token)
-        return RedirectResponse(redirect_url, status_code=302, headers=_TOKEN_HEADERS)
+        resp = RedirectResponse(redirect_url, status_code=302, headers=_TOKEN_HEADERS)
+        _clear_consent_cookie(resp, request)
+        return resp
 
-    principal = _authenticate_person(request, session, form_token=form_token)
+    principal = _authenticate_person(request, session)
+    if principal is None:
+        cookie_val = request.cookies.get(CONSENT_COOKIE)
+        if cookie_val:
+            pending = oauth.get_pending(pending_id, csrf_token)
+            principal = oauth.authenticate_consent_cookie(session, pending, cookie_val)
     if principal is None:
         return JSONResponse({"detail": "authentication required"}, status_code=401)
     if scopes is None and not is_json:  # a browser sends nothing for boxes left empty
         ctx = oauth.consent_context(session, principal, oauth.get_pending(pending_id, csrf_token))
         return _consent_page(
             ctx,
-            session_token=form_token,
             error="Nothing was approved: tick at least one scope, or choose Deny.",
             picked={
                 "account_id": account_id,
@@ -463,7 +488,9 @@ def _decide(request: Request, session: DbSession, data: dict[str, Any], is_json:
         list_ids=list_ids,
         level=level,
     )
-    return RedirectResponse(redirect_url, status_code=302, headers=_TOKEN_HEADERS)
+    resp = RedirectResponse(redirect_url, status_code=302, headers=_TOKEN_HEADERS)
+    _clear_consent_cookie(resp, request)
+    return resp
 
 
 @root_router.post("/oauth/token", include_in_schema=False)

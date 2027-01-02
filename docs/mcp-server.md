@@ -115,7 +115,10 @@ PKCE flow (`service/oauth.py`, `api/oauth.py`): RFC 9728 protected resource meta
 (`/.well-known/oauth-protected-resource`), RFC 8414 authorization server metadata
 (`/.well-known/oauth-authorization-server`), RFC 7591 dynamic client registration
 (`/oauth/register`), a human consent screen (`/oauth/authorize`) showing the exact project/list
-scope, optional BYO agent choice and active workspace action guardrails, PKCE S256 token
+scope, optional BYO agent choice and active workspace action guardrails (interactive sign-in binds
+the consenting token server-side to an HttpOnly `slate_oauth_consent` cookie scoped to
+`/oauth/authorize` rather than echoing the personal token in HTML, and clears it on approve or
+deny), PKCE S256 token
 exchange (`/oauth/token`, minting an expiring Slate `Token` row via `accounts.create_token`),
 and RFC 7009 revocation (`/oauth/revoke`). OAuth tokens never carry `admin` scope, follow the
 agent action deny-list even when they act as a person, and cannot change the account behind them

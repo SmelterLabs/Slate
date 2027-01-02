@@ -1,6 +1,5 @@
-// A pasted token is a credential. The board may send it as the stream's query parameter (the
-// server redacts it from the access log); it must never be written into a URL the board builds,
-// a link or a log line.
+// A pasted token is exchanged for an HttpOnly cookie session and must never be written into
+// a URL the board builds (including SSE), a link, or a log line.
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -26,7 +25,7 @@ describe('the token', () => {
         offenders.push(`${file}: ${m[0].slice(0, 80)}`);
       }
       for (const m of src.matchAll(/`[^`]*\?[^`\n]*token=[^`\n]*`/g)) {
-        if (!/events\/stream|SLATE_TOKEN=/.test(m[0])) offenders.push(`${file}: ${m[0].slice(0, 80)}`);
+        if (!/SLATE_TOKEN=/.test(m[0])) offenders.push(`${file}: ${m[0].slice(0, 80)}`);
       }
     }
     expect(offenders).toEqual([]);

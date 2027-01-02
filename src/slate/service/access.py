@@ -301,15 +301,6 @@ def compute(session: Session, account: Account, token: Token | None = None) -> A
     reduces its effective access to empty."""
     role = Role(account.role or Role.member)
     scopes = set((token.scopes if token is not None else "admin").split())
-    if (
-        token is not None
-        and token.browser_session
-        and account.kind == AccountKind.person
-        and not token.limit_json
-    ):
-        scopes = (
-            {"read", "write", "admin"} if role in (Role.owner, Role.admin) else {"read", "write"}
-        )
     cap = EDIT if scopes & {"write", "admin"} else VIEW
     limit = (token.limit_json if token is not None else None) or None
     if limit:
@@ -400,15 +391,16 @@ def compute(session: Session, account: Account, token: Token | None = None) -> A
     # (b) Apply account-level boundaries chosen by the owning member (or admin).
     lists, sections, scope_restricted = _apply_boundary(lists, sections, section_of, acct_scope)
     # (c) Apply token-level limits. A guest browser session carries `{"level": "edit"}` with no
-    # section/list pin so its reach follows the account's shares, including Partner shares.
-    is_default_guest_browser = bool(
-        token is not None
-        and token.browser_session
-        and account.kind == AccountKind.person
-        and limit == {"level": "edit"}
-    )
+    # section/list pin so its reach follows the account's shares, including Partner shares. A
+    # session exchanged from a token with that same limit stays capped at edit, like the token.
+    from slate.service.accounts import is_default_guest_browser
+
     lists, sections, token_restricted = _apply_boundary(
-        lists, sections, section_of, limit, keep_partner=is_default_guest_browser
+        lists,
+        sections,
+        section_of,
+        limit,
+        keep_partner=token is not None and is_default_guest_browser(token, account),
     )
 
     lists = {lid: min(lvl, cap) for lid, lvl in lists.items() if min(lvl, cap) > 0}
@@ -619,9 +611,10 @@ def has_partner_share(session: Session, account_id: str) -> bool:
 
 
 def session_deadline(session: Session, token: Token, account: Account) -> datetime | None:
-    """Effective expiry instant for `token`. For a partner's browser session, active use slides
-    the 30-day inactivity deadline forward from `last_used_at` (or `created_at`)."""
-    if not token.browser_session or token.expires_at is None:
+    """Effective expiry instant for `token`. For a partner's direct browser session, active use
+    slides the 30-day inactivity deadline forward from `last_used_at` (or `created_at`). Sessions
+    exchanged from an API token never slide past their source token's expiry."""
+    if not token.browser_session or token.expires_at is None or token.source_token_id:
         return token.expires_at
     if has_partner_share(session, account.id):
         anchor = token.last_used_at or token.created_at
@@ -642,10 +635,10 @@ def visible_session_expires_at(
     session: Session, token: Token | None, account: Account
 ) -> datetime | None:
     """The fixed end date shown to the user for a browser session: null for bearer tokens and
-    for partners whose access renews automatically while in use."""
+    for partners whose direct browser access renews automatically while in use."""
     if token is None or not token.browser_session:
         return None
-    if has_partner_share(session, account.id):
+    if not token.source_token_id and has_partner_share(session, account.id):
         return None
     return token.expires_at
 

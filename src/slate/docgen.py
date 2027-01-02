@@ -456,7 +456,8 @@ def render_events() -> str:
         '"at": "2026-10-24T01:02:03.456Z"}\n',
         "```\n\n",
         "`id` is time-ordered: `since=<id>` means everything after it. `source` is one of "
-        "`ui` (the board: REST with `X-Slate-Client: browser` and `X-Slate-Source: ui`), "
+        "`ui` (the board: a `slate_session` human browser cookie with `X-Slate-Client: browser` "
+        "and `X-Slate-Source: ui`), "
         "`api` (any other REST call, including the stdio `slate-mcp` bridge), `mcp` (HTTP "
         "`/mcp`) or `system` (the scheduler); a caller cannot claim `mcp` or `system`. "
         "`subject_id` is the thing changed (the item, list, "

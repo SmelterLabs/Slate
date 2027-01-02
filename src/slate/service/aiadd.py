@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import subprocess
@@ -30,6 +31,7 @@ import tempfile
 import threading
 import time
 import weakref
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any, Literal
@@ -58,7 +60,10 @@ MAX_LISTS = 40
 MAX_NOTE_CHARS = 240
 # Parses waiting or running, process-wide; overflow falls back to local parsing.
 MAX_QUEUED = 16
+MAX_OUTPUT_TOKENS = 1024
 MAX_TAG_WORDS = 100  # `#words` looked at in one text; at most ten tags are kept
+CLI_PROVIDERS = frozenset({"claude-cli", "codex-cli"})
+PAID_CLOUD_PROVIDERS = frozenset({"anthropic", "openai", "chatgpt-oauth", "gemini"})
 ANTHROPIC_URL = "https://api.anthropic.com"
 ANTHROPIC_VERSION = "2023-06-01"
 DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
@@ -258,14 +263,103 @@ PROMPT = (
 )
 
 
+def _slot_allowed(slot: ai_settings.ResolvedAI | None, *, is_guest: bool) -> bool:
+    if not ai_settings.slot_active(slot) or slot is None or slot.provider is None:
+        return False
+    if not is_guest:
+        return True
+    if slot.provider in CLI_PROVIDERS:
+        return False
+    return not (slot.provider in PAID_CLOUD_PROVIDERS and not settings.ai_allow_guests)
+
+
 def provider(session: Session | None = None) -> ai_settings.ProviderName | None:
     """Active AI provider from workspace settings or environment, or None when off."""
     cfg = ai_settings.resolve(session)
     return cfg.provider if ai_settings.is_active(cfg) else None
 
 
-def enabled(session: Session | None = None) -> bool:
-    return ai_settings.is_active(ai_settings.resolve(session))
+def enabled(session: Session | None = None, *, is_guest: bool = False) -> bool:
+    cfg = ai_settings.resolve(session)
+    if not cfg.enabled:
+        return False
+    if not is_guest:
+        return ai_settings.is_active(cfg)
+    return any(_slot_allowed(slot, is_guest=True) for slot in (cfg, cfg.backup))
+
+
+class AiRateLimiter:
+    """Per-account per-minute and per-day sliding-window limits for `POST /items/ai`."""
+
+    def __init__(self, *, max_keys: int = 2048) -> None:
+        self.max_keys = max_keys
+        self._lock = threading.Lock()
+        self._minute: OrderedDict[str, deque[float]] = OrderedDict()
+        self._day: OrderedDict[str, deque[float]] = OrderedDict()
+
+    def reset(self) -> None:
+        with self._lock:
+            self._minute.clear()
+            self._day.clear()
+
+    def _prune(
+        self, store: OrderedDict[str, deque[float]], key: str, window: float, now: float
+    ) -> deque[float]:
+        own = store.get(key)
+        if own is None:
+            return deque()
+        cutoff = now - window
+        while own and own[0] <= cutoff:
+            own.popleft()
+        if not own:
+            store.pop(key, None)
+        return own
+
+    def take(self, account_id: str, now: float | None = None) -> tuple[bool, int, str]:
+        """Spend one AI-add slot for `account_id`. Returns `(allowed, retry_after_s, detail)`."""
+        per_min = settings.ai_rate_limit_per_minute
+        per_day = settings.ai_daily_limit_per_account
+        if per_min <= 0 and per_day <= 0:
+            return True, 0, ""
+        t = time.monotonic() if now is None else now
+        with self._lock:
+            if per_min > 0:
+                m_own = self._prune(self._minute, account_id, 60.0, t)
+                if len(m_own) >= per_min:
+                    retry = max(1, math.ceil(m_own[0] + 60.0 - t))
+                    return (
+                        False,
+                        retry,
+                        f"AI add rate limit: {per_min} requests per minute per account; "
+                        f"retry in {retry} s",
+                    )
+            if per_day > 0:
+                d_own = self._prune(self._day, account_id, 86400.0, t)
+                if len(d_own) >= per_day:
+                    retry = max(1, math.ceil(d_own[0] + 86400.0 - t))
+                    return (
+                        False,
+                        retry,
+                        f"AI add daily limit: {per_day} requests per day per account; "
+                        f"retry in {retry} s",
+                    )
+            for store, limit in ((self._minute, per_min), (self._day, per_day)):
+                if limit <= 0:
+                    continue
+                own = store.setdefault(account_id, deque())
+                own.append(t)
+                store.move_to_end(account_id)
+                while len(store) > self.max_keys:
+                    store.popitem(last=False)
+            return True, 0, ""
+
+
+ai_limiter = AiRateLimiter()
+
+
+def reset_rate_limits() -> None:
+    """Clear per-account AI-add rate/daily sliding windows (used by test fixtures)."""
+    ai_limiter.reset()
 
 
 def model_name(session: Session | None = None) -> str:
@@ -607,7 +701,7 @@ def _call_anthropic(system: str, text: str, cfg: ai_settings.ResolvedAI) -> dict
     url = (cfg.url or ANTHROPIC_URL).rstrip("/") + "/v1/messages"
     body = {
         "model": cfg.model or DEFAULT_ANTHROPIC_MODEL,
-        "max_tokens": 1024,
+        "max_tokens": MAX_OUTPUT_TOKENS,
         "temperature": 0,
         "system": system,
         "tools": [ANTHROPIC_TOOL],
@@ -634,7 +728,13 @@ def _call_anthropic(system: str, text: str, cfg: ai_settings.ResolvedAI) -> dict
 
 
 def _call_openai_chat(
-    system: str, text: str, *, base_url: str, api_key: str, model: str
+    system: str,
+    text: str,
+    *,
+    base_url: str,
+    api_key: str,
+    model: str,
+    use_max_completion_tokens: bool = False,
 ) -> dict[str, Any]:
     endpoint = base_url.rstrip("/")
     if not endpoint.endswith("/v1"):
@@ -642,9 +742,11 @@ def _call_openai_chat(
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
+    token_limit_key = "max_completion_tokens" if use_max_completion_tokens else "max_tokens"
     body = {
         "model": model,
         "temperature": 0,
+        token_limit_key: MAX_OUTPUT_TOKENS,
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": system + "\n\nRespond with a single JSON object only."},
@@ -674,6 +776,7 @@ def _call_chatgpt_oauth(system: str, text: str, cfg: ai_settings.ResolvedAI) -> 
         "model": cfg.model or ai_settings.DEFAULT_MODELS["chatgpt-oauth"],
         "instructions": system + "\n\nRespond with a single JSON object only.",
         "input": text,
+        "max_output_tokens": MAX_OUTPUT_TOKENS,
         "text": {"format": {"type": "json_object"}},
     }
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
@@ -701,7 +804,11 @@ def _call_gemini(system: str, text: str, cfg: ai_settings.ResolvedAI) -> dict[st
             "parts": [{"text": system + "\n\nRespond with a single JSON object only."}]
         },
         "contents": [{"role": "user", "parts": [{"text": text}]}],
-        "generationConfig": {"responseMimeType": "application/json", "temperature": 0},
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "temperature": 0,
+            "maxOutputTokens": MAX_OUTPUT_TOKENS,
+        },
     }
     with (
         outbound.pinned_client(url, timeout=settings.ai_timeout, transport=transport) as client,
@@ -720,7 +827,7 @@ def _call_ollama(system: str, text: str, cfg: ai_settings.ResolvedAI) -> dict[st
         "stream": False,
         "format": SCHEMA,
         "keep_alive": settings.ai_keep_alive,
-        "options": {"temperature": 0, "num_ctx": 4096},
+        "options": {"temperature": 0, "num_ctx": 4096, "num_predict": MAX_OUTPUT_TOKENS},
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": text}],
     }
     url = cfg.url.rstrip("/") + "/api/chat"
@@ -831,6 +938,7 @@ def _dispatch(
             base_url=cfg.url or ai_settings.OPENAI_URL,
             api_key=cfg.api_key,
             model=cfg.model or ai_settings.DEFAULT_MODELS["openai"],
+            use_max_completion_tokens=True,
         )
     if cfg.provider == "chatgpt-oauth":
         return _call_chatgpt_oauth(system, text, cfg)
@@ -1432,8 +1540,19 @@ def _run_model(a: Ask) -> tuple[dict[str, Any], bool]:
 
     slots = [s for s in (a.ai_config, a.ai_config.backup) if ai_settings.slot_active(s)]
     for idx, slot_cfg in enumerate(slots):
-        if a.is_guest and slot_cfg.provider in ("claude-cli", "codex-cli"):
+        if a.is_guest and slot_cfg.provider in CLI_PROVIDERS:
             log.warning("ai add: refusing CLI provider %s on guest-written text", slot_cfg.provider)
+            continue
+        if (
+            a.is_guest
+            and slot_cfg.provider in PAID_CLOUD_PROVIDERS
+            and not settings.ai_allow_guests
+        ):
+            log.warning(
+                "ai add: refusing paid cloud provider %s on guest-written text "
+                "(SLATE_AI_ALLOW_GUESTS is false)",
+                slot_cfg.provider,
+            )
             continue
         try:
             raw = _dispatch(sys_prompt, a.text, slot_cfg)

@@ -47,6 +47,7 @@ from starlette.types import Receive, Scope, Send
 
 from slate import __version__, db, monitor
 from slate.api import uploads
+from slate.api.auth import public_origin_from_scope
 from slate.batch import BatchIn
 from slate.mcp_stdio import not_from_slate
 from slate.mcp_tools import (
@@ -373,17 +374,7 @@ def _profile_from_scope(scope: Scope, headers: Mapping[str, str]) -> str | None:
 
 
 def _origin_from_scope(scope: Scope, headers: Mapping[str, str]) -> str:
-    scheme = scope.get("scheme") or "http"
-    host = headers.get("host")
-    if not host:
-        server = scope.get("server")
-        if server:
-            name, port = server
-            default_port = 443 if scheme == "https" else 80
-            host = name if port in (None, default_port) else f"{name}:{port}"
-        else:
-            host = "localhost"
-    return f"{scheme}://{host}"
+    return public_origin_from_scope(scope, headers)
 
 
 def build_server(get_backend: GetBackend, names: list[str] | None = None) -> Server:
