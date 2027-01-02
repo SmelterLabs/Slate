@@ -15,13 +15,23 @@ export function invitationRecovery(status: number | null): string {
   return 'Try again once your connection or Slate has recovered. If this keeps happening, contact the person who invited you.';
 }
 
+function decodeInviteSegment(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return '';
+  }
+}
+
 /** The invitation secret in pasted text: a whole invite link (`…#/invite?secret=…`, as sent by
- * the inviter) or the bare `invite_…` secret. Null when the text is an ordinary token. The
- * installed app has no address bar, so this is how a guest signs it in. */
+ * the inviter, or legacy `…#/invite/<secret>`) or the bare `invite_…` secret. Null when the text
+ * is an ordinary token. The installed app has no address bar, so this is how a guest signs it in. */
 export function inviteSecretFrom(text: string): string | null {
   const t = text.trim();
-  const link = /#\/invite\?([^#\s]*)/.exec(t);
-  if (link) return new URLSearchParams(link[1]).get('secret') ?? '';
+  const queryLink = /#\/invite\?([^#\s]*)/.exec(t);
+  if (queryLink) return new URLSearchParams(queryLink[1]).get('secret') ?? '';
+  const pathLink = /#\/invite\/([^#?\s]*)/.exec(t);
+  if (pathLink) return decodeInviteSegment(pathLink[1]);
   if (/^invite_[0-9A-Za-z]{12}_[A-Za-z0-9_-]{43}$/.test(t)) return t;
   return null;
 }
@@ -50,8 +60,9 @@ export function describeDevice(userAgent: string | null | undefined): string | n
 
 /** Fragment only: remove the secret before rendering, never place it in a query or path. */
 export function takeInvitation(): string | null {
-  if (!location.hash.startsWith('#/invite?')) return null;
-  const secret = new URLSearchParams(location.hash.split('?')[1]).get('secret');
+  const hash = location.hash;
+  if (!hash.startsWith('#/invite?') && !hash.startsWith('#/invite/')) return null;
+  const secret = inviteSecretFrom(hash);
   history.replaceState(null, '', location.pathname + location.search + '#/home');
-  return secret || '';
+  return secret ?? '';
 }

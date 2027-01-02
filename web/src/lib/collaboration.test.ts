@@ -1,23 +1,64 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { placeSection } from './structure';
-import { describeDevice, invitationRecovery, inviteSecretFrom, moreDestination, primaryDestinations, safeWhiteboard } from './collaboration';
+import { describeDevice, invitationRecovery, inviteSecretFrom, moreDestination, primaryDestinations, safeWhiteboard, takeInvitation } from './collaboration';
 
 describe('pasted invitation links', () => {
   const secret = `invite_Ab12Cd34Ef56_${'x'.repeat(43)}`;
-  it('finds the secret in a whole invite link, with or without the origin', () => {
+  it('finds the secret in query and legacy path invite links, with or without the origin', () => {
     expect(inviteSecretFrom(`https://slate.example.com:8448/#/invite?secret=${secret}`)).toBe(secret);
     expect(inviteSecretFrom(`  #/invite?secret=${encodeURIComponent(secret)}\n`)).toBe(secret);
+    expect(inviteSecretFrom(`https://slate.example.com/#/invite/${secret}`)).toBe(secret);
+    expect(inviteSecretFrom(`  #/invite/${encodeURIComponent(secret)}\n`)).toBe(secret);
   });
-  it('accepts the bare secret and reports an incomplete link as empty', () => {
+  it('accepts the bare secret and reports an incomplete or malformed link as empty', () => {
     expect(inviteSecretFrom(secret)).toBe(secret);
     expect(inviteSecretFrom('https://slate.example.com/#/invite?secret=')).toBe('');
     expect(inviteSecretFrom('https://slate.example.com/#/invite?x=1')).toBe('');
+    expect(inviteSecretFrom('https://slate.example.com/#/invite/')).toBe('');
+    expect(inviteSecretFrom('https://slate.example.com/#/invite/%E0%A4%A')).toBe('');
   });
   it('leaves ordinary tokens and other links alone', () => {
     expect(inviteSecretFrom(`slate_Ab12Cd34Ef56_${'x'.repeat(43)}`)).toBeNull();
     expect(inviteSecretFrom('https://slate.example.com/#/section/Ab12Cd34Ef56')).toBeNull();
     expect(inviteSecretFrom('invite_short')).toBeNull();
     expect(inviteSecretFrom('')).toBeNull();
+  });
+});
+
+describe('takeInvitation', () => {
+  const secret = `invite_Ab12Cd34Ef56_${'y'.repeat(43)}`;
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+  function stubHash(hash: string) {
+    const replaceState = vi.fn();
+    vi.stubGlobal('location', { hash, pathname: '/', search: '' });
+    vi.stubGlobal('history', { replaceState });
+    return replaceState;
+  }
+  it('extracts the secret from emailed #/invite?secret= links and scrubs the URL', () => {
+    const replaceState = stubHash(`#/invite?secret=${encodeURIComponent(secret)}`);
+    expect(takeInvitation()).toBe(secret);
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/#/home');
+  });
+  it('extracts the secret from legacy #/invite/<secret> links and scrubs the URL', () => {
+    const replaceState = stubHash(`#/invite/${encodeURIComponent(secret)}`);
+    expect(takeInvitation()).toBe(secret);
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/#/home');
+  });
+  it('returns empty string and still scrubs incomplete invite fragments', () => {
+    for (const hash of ['#/invite?secret=', '#/invite/', '#/invite/%E0%A4%A']) {
+      const replaceState = stubHash(hash);
+      expect(takeInvitation()).toBe('');
+      expect(replaceState).toHaveBeenCalledWith(null, '', '/#/home');
+    }
+  });
+  it('ignores non-invitation hashes without touching history', () => {
+    for (const hash of ['', '#/home', '#/invite', '#/section/Ab12Cd34Ef56']) {
+      const replaceState = stubHash(hash);
+      expect(takeInvitation()).toBeNull();
+      expect(replaceState).not.toHaveBeenCalled();
+    }
   });
 });
 

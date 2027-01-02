@@ -184,3 +184,29 @@ test('signed-in guest creates a second-device link in Settings and removal kills
     await api('PATCH', `/sections/${section.id}`, { archived: true }).catch(() => {});
   }
 });
+
+test('legacy #/invite/<secret> link previews, scrubs the URL fragment, and signs the guest in', async ({
+  browser,
+}) => {
+  const { section } = await privateSection('Legacy Email Link');
+  const inv = await api<{ secret: string }>('POST', '/invitations', {
+    section_id: section.id,
+    handle: 'sam-email-link',
+    display_name: 'Sam Email',
+  });
+  const guestCtx = await browser.newContext({ viewport: LAPTOP });
+  const guest = await guestCtx.newPage();
+  try {
+    await guest.goto(`/#/invite/${encodeURIComponent(inv.secret)}`);
+    const card = guest.getByTestId('invite-card');
+    await expect(card.getByRole('heading', { level: 1 })).toHaveText('Alex invited you to Legacy Email Link');
+    await expect(card).toContainText('@sam-email-link');
+    expect(await guest.evaluate(() => location.hash)).toBe('#/home');
+    await card.getByRole('button', { name: 'Accept invitation & sign in' }).click();
+    await streamLive(guest);
+    await expect(guest.getByLabel('Project home')).toBeVisible();
+  } finally {
+    await guestCtx.close();
+    await api('PATCH', `/sections/${section.id}`, { archived: true }).catch(() => {});
+  }
+});
