@@ -33,6 +33,7 @@ def _fresh_limits(monkeypatch):
     for limiter in (
         auth_human.login_attempts,
         auth_human.login_failures,
+        auth_human.known_login_failures,
         auth_human.magic_attempts,
         auth_human.oidc_attempts,
         auth_human.password_attempts,
@@ -315,6 +316,38 @@ def test_guesses_at_one_name_are_limited_across_addresses(client, monkeypatch):
     assert codes == [403] * 5 + [429] * 2
     # Someone else's guessing never locks the person out where they have signed in before.
     assert _login(client, "192.0.2.1", PASSWORD) == 200
+
+
+def test_known_address_locks_out_after_its_own_failures_and_unknown_is_never_remembered(
+    client, monkeypatch
+):
+    from slate.api import auth_human
+
+    monkeypatch.setattr(auth_human.login_failures, "limit", 4)
+    monkeypatch.setattr(auth_human.known_login_failures, "limit", 3)
+    client.post(
+        f"{API}/bootstrap", json={"handle": "alex", "display_name": "Alex", "password": PASSWORD}
+    )
+
+    # Establish known address, exhaust global login_failures from other IPs: known still works.
+    assert _login(client, "192.0.2.1", PASSWORD) == 200
+    assert ("alex", "192.0.2.1") in auth_human.signed_in_from
+    for n in range(5):
+        _login(client, f"198.51.100.{n}", "wrong password")
+    assert _login(client, "192.0.2.1", PASSWORD) == 200
+
+    # Repeated failures from the known address itself hit known_login_failures (429).
+    codes = [_login(client, "192.0.2.1", "wrong password") for _ in range(4)]
+    assert codes == [403, 403, 403, 429]
+    assert _login(client, "192.0.2.1", PASSWORD) == 429
+
+    # An unresolvable peer ("unknown") is never stored in signed_in_from.
+    auth_human.login_failures.clients.clear()
+    monkeypatch.setattr(auth_human, "client_key", lambda _req: "unknown")
+    assert _login(client, "192.0.2.9", PASSWORD) == 200
+    assert ("alex", "unknown") not in auth_human.signed_in_from
+    unk_codes = [_login(client, "192.0.2.9", "wrong password") for _ in range(5)]
+    assert unk_codes == [403, 403, 403, 403, 429]
 
 
 def test_an_ipv6_network_counts_as_one_address():

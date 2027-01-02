@@ -2,12 +2,12 @@
 
 # REST reference
 
-313 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+314 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
 - [accounts](#accounts) (19)
-- [auth](#auth) (8)
+- [auth](#auth) (9)
 - [oauth](#oauth) (5)
 - [agent connections](#agent-connections) (5)
 - [collaboration](#collaboration) (10)
@@ -227,13 +227,22 @@ Sign in with handle or email + password; sets the HttpOnly `slate_session` cooki
 - Body: `PasswordLoginIn`: `identifier`\*, `password`\*, `label`
 - Returns: `200` [AuthSessionOut](#authsessionout)
 
+### `POST /session/exchange`
+
+Scope: `none`
+
+Exchange a valid existing Slate token (in JSON `{"token": ...}` or `Authorization: Bearer`) for an HttpOnly `slate_session` browser cookie. The minted session inherits the source token's exact scopes, limits, and OAuth client and never outlives it (capped at 30 days).
+
+- Body: JSON (see `/openapi.json`)
+- Returns: `200` [AuthSessionOut](#authsessionout)
+
 ### `PUT /auth/password`
 
 Scope: `write`
 
-Set or change the signed-in person's local password. Needs a browser session, or a token with its person's full power (`admin` for an owner or admin, and no limit).
+Set or change the signed-in person's local password. Needs a browser session, or a token with its person's full power (`admin` for an owner or admin, and no limit). When called from an exchanged browser cookie with `revoke_api_tokens=true`, mints a fresh direct browser session cookie so the current browser stays signed in after its source API token is revoked.
 
-- Body: `PasswordChangeIn`: `current_password`, `new_password`\*
+- Body: `PasswordChangeIn`: `current_password`, `new_password`\*, `revoke_api_tokens`
 - Returns: `204`
 
 ### `PUT /auth/email`
@@ -1613,9 +1622,9 @@ What to work on and what changed for you, in one call. `lists` gives visible act
 
 Scope: `read`
 
-Your check-in, pushed live: react instead of polling. Four SSE event names, all with `id` = the event id (your resume cursor; EventSource resends it as `Last-Event-ID`): `news` = an event that concerns you (the `/checkin` news shape, with `why`); `work` = a task you could take with `POST /work/next` just became free (`{id, item_id, type}`: it was assigned to you, unblocked, released...), or a chat mention to answer (`{id, type: message.mentioned_agent, channel, thread_id, message_id, queued}`: take it with `POST /work/next {channel, thread_id}`; `queued` means your open turn there takes it, no new run), or a doc mention (`{id, type: doc.mentioned_agent, doc_id, thread_id, comment_id, queued}`: take it with `POST /work/next {doc_id, thread_id}`); `control` = something for a task you are working on now (`{id, item_id, type}`: `comment.assigned` is a new message for the run, `item.stop_requested` is Stop): heartbeat that task now and read `messages` and `stop` from the answer; `closed` = a task that carries a saved `thread` for you just moved to a closed status, was archived, or was trashed (`{id, item_id, type, thread}`), whether you or someone else closed it. With `since` or `Last-Event-ID` it first replays what you missed; with `controls=true` (or `generation`, or from `slate-runner`), client-visible `ready` and periodic `heartbeat` events mark live delivery and liveness (older clients receive `: ready` and `: heartbeat` SSE comments). Token in the `Authorization` header (or `?token=`); you only hear about lists you can see.
+Your check-in, pushed live: react instead of polling. Four SSE event names, all with `id` = the event id (your resume cursor; EventSource resends it as `Last-Event-ID`): `news` = an event that concerns you (the `/checkin` news shape, with `why`); `work` = a task you could take with `POST /work/next` just became free (`{id, item_id, type}`: it was assigned to you, unblocked, released...), or a chat mention to answer (`{id, type: message.mentioned_agent, channel, thread_id, message_id, queued}`: take it with `POST /work/next {channel, thread_id}`; `queued` means your open turn there takes it, no new run), or a doc mention (`{id, type: doc.mentioned_agent, doc_id, thread_id, comment_id, queued}`: take it with `POST /work/next {doc_id, thread_id}`); `control` = something for a task you are working on now (`{id, item_id, type}`: `comment.assigned` is a new message for the run, `item.stop_requested` is Stop): heartbeat that task now and read `messages` and `stop` from the answer; `closed` = a task that carries a saved `thread` for you just moved to a closed status, was archived, or was trashed (`{id, item_id, type, thread}`), whether you or someone else closed it. With `since` or `Last-Event-ID` it first replays what you missed; with `controls=true` (or `generation`, or from `slate-runner`), client-visible `ready` and periodic `heartbeat` events mark live delivery and liveness (older clients receive `: ready` and `: heartbeat` SSE comments). Auth uses `Authorization: Bearer` or a browser cookie; you only hear about lists you can see.
 
-- Query: `since`, `generation`, `controls`, `pool`, `slots`, `token`
+- Query: `since`, `generation`, `controls`, `pool`, `slots`
 - Returns: `200`
 
 ## work
@@ -2712,7 +2721,7 @@ Scope: `read`
 
 Live events as SSE (`id` = event id, `event` = type, `data` = payload JSON).
 
-- Query: `since`, `generation`, `controls`, `coalesce`, `type`, `item_id`, `actor`, `token`
+- Query: `since`, `generation`, `controls`, `coalesce`, `type`, `item_id`, `actor`
 - Returns: `200`
 
 ## recurrences
@@ -2813,7 +2822,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### MeOut
 
-`account`: AccountOut, `scopes`: [`read` \| `write` \| `admin`], `token_id`: string, `prefs`: object, `access`: MyAccess?, `ai_add`: boolean, `inbox_list_id`: string?, `email`: boolean, `timezone`: string, `workspace_timezone`: string, `default_due_time`: string, `agent_start_time`: string, `link_schemes`: [string], `session_expires_at`: date-time?, `account_email`: string?, `has_password`: boolean, `allow_member_byo`: boolean, `system_account_id`: string?
+`account`: AccountOut, `scopes`: [`read` \| `write` \| `admin`], `token_id`: string, `prefs`: object, `access`: MyAccess?, `ai_add`: boolean, `inbox_list_id`: string?, `email`: boolean, `timezone`: string, `workspace_timezone`: string, `default_due_time`: string, `agent_start_time`: string, `link_schemes`: [string], `session_expires_at`: date-time?, `session_exchanged`: boolean, `account_email`: string?, `has_password`: boolean, `allow_member_byo`: boolean, `system_account_id`: string?
 
 ### AccountOut
 
@@ -2869,7 +2878,7 @@ The fields of each response above (see `/openapi.json` for types).
 
 ### MemberOut
 
-`account`: AccountOut, `role`: `owner` \| `admin` \| `member` \| `guest`, `shares`: integer, `last_active_at`: date-time?
+`account`: AccountOut, `role`: `owner` \| `admin` \| `member` \| `guest`, `shares`: integer, `last_active_at`: date-time?, `invited_by_partner`: boolean, `invited_by_name`: string?
 
 ### AccountAccessOut
 

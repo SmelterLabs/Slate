@@ -43,7 +43,9 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   `require_section_manager`, `check_object`) across REST, MCP (`slate_share`) and the live
   stream (`EventGate` reloads on promotion and narrows/closes on demotion or removal).
 - **Roles and shares over REST** (`api/permissions.py`): `GET /members` (admin: role, share count,
-  last activity), `PUT /accounts/{id}/role` (admin), `GET /accounts/{id}/access`
+  last activity, plus `invited_by_partner` and `invited_by_name` for guest people originally
+  invited by a non-admin Partner, which `ShareDialog.svelte` uses to warn admins before sharing
+  another project with that guest), `PUT /accounts/{id}/role` (admin), `GET /accounts/{id}/access`
   (`permissions.effective`; an admin, or the account itself; a personal agent's owner reads the
   same through its effective-access preview), `GET /shares` (admin), `PUT /shares` (`level` null
   revokes; admin, or a project Partner for existing non-partner guests in their section),
@@ -184,9 +186,10 @@ writes), `service/audit.py`, `api/permissions.py`, MCP `slate_share` and `slate_
   `external_effects` (`webhook`, `email`, `push`, omitted for guests and never exposing URLs or
   addresses). The `source`
   filter separates the board from agents: `api/auth.py` `request_source` records `ui` only when a
-  REST call carries both `X-Slate-Client: browser` and `X-Slate-Source: ui` (the board's
-  `authHeaders`, cookie guests included); every other REST call is `api`, and no header can claim
-  `mcp` or `system`.
+  REST call authenticates via an unrestricted `slate_session` human browser cookie (cookie guests
+  included) and carries both `X-Slate-Client: browser` and `X-Slate-Source: ui`; every other REST
+  call (API bearer tokens, OAuth tokens, limited tokens, agent tokens) is `api`, and no header can
+  claim `mcp` or `system`.
 - **Bypass on purpose:** `access.unrestricted(session)` for reads that must see the whole table
   (computing someone else's access, the gate's item lookup). Scheduler, CLI and services called
   directly in tests have no `Access` at all.

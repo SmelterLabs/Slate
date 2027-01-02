@@ -9,6 +9,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # Schemes that run code or read local data when a link is opened: never a badge link, whatever
 # SLATE_LINK_SCHEMES says.
 UNSAFE_LINK_SCHEMES = frozenset({"javascript", "data", "vbscript", "blob", "file"})
+BOOTSTRAP_SECRET_MIN_LENGTH = 24
 
 
 def safe_link_schemes(schemes: list[str]) -> list[str]:
@@ -95,6 +96,13 @@ class Settings(BaseSettings):
     ai_model: str = ""  # empty = provider default (claude-sonnet-5-5 / gemma4:latest)
     ai_timeout: float = 60.0
     ai_keep_alive: str = "60m"
+    # Per-account sliding-window caps on `POST /items/ai` (0 = unlimited).
+    ai_rate_limit_per_minute: int = 20
+    ai_daily_limit_per_account: int = 200
+    # Whether guest accounts (including project Partners) may invoke paid hosted cloud AI
+    # providers (Anthropic, OpenAI, ChatGPT OAuth, Gemini). Off by default to protect billing;
+    # local CLI providers remain blocked for guests regardless of this setting.
+    ai_allow_guests: bool = False
     # The token a host CLI bridge (scripts/ai_cli_bridge.py) was started with. Slate sends it as
     # a Bearer token to an auto-detected bridge, and to a saved Bridge URL that has no key of its
     # own. Same variable name the bridge reads, so one value in a shared env file serves both.
@@ -151,6 +159,14 @@ class Settings(BaseSettings):
                 "timezone must be a valid IANA timezone (e.g. America/New_York)"
             ) from None
         return value
+
+    @field_validator("bootstrap_secret")
+    @classmethod
+    def valid_bootstrap_secret(cls, value: str) -> str:
+        # Length (>= 24 chars) is enforced while unclaimed in `accounts.init_bootstrap_secret()`
+        # and `current_bootstrap_secret()`, so an already-claimed server with a legacy short value
+        # in `.env` still boots cleanly.
+        return value.strip()
 
     @field_validator("link_schemes")
     @classmethod

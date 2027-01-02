@@ -39,8 +39,8 @@ test('sign-in classifies network failure, 502, 503, and 401 with distinct alerts
   const modes: Array<'abort' | 502 | 503 | 401> = ['abort', 502, 503, 401];
 
   for (const mode of modes) {
-    await page.unroute('**/api/v1/me');
-    await page.route('**/api/v1/me', (route) => {
+    await page.unroute('**/api/v1/session/exchange');
+    await page.route('**/api/v1/session/exchange', (route) => {
       if (mode === 'abort') return route.abort('failed');
       return route.fulfill({
         status: mode,

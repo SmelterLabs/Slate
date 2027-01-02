@@ -128,9 +128,9 @@
       const m = await api<AuthMethods>('GET', '/auth/methods', undefined, null);
       methods = m;
 
-      // If already bootstrapped, silently check whether the browser holds a valid HttpOnly session
-      // cookie (e.g. immediately after an OIDC redirect back to `/`).
-      if (m.bootstrapped) {
+      // If already bootstrapped and this tab did not just sign out (e.g. returning from an OIDC
+      // redirect back to `/`), silently check whether the browser holds a valid HttpOnly cookie.
+      if (m.bootstrapped && !board.signedOut) {
         try {
           const res = await fetch('/api/v1/me', {
             headers: { Accept: 'application/json', ...authHeaders(COOKIE_SESSION) },

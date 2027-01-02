@@ -66,13 +66,39 @@ it('invalidates cached sidebar day counts when the workspace zone changes', asyn
   expect(board.todayCount).toBe(0);
 });
 
-it('applies sign-in metadata before board loading, and resets on sign-out', async () => {
-  vi.mocked(api).mockResolvedValue(me('Asia/Tokyo'));
-  await board.signIn('test-token');
+it('exchanges a pasted token for a cookie session, applies metadata, and resets on sign-out', async () => {
+  const storageSet = vi.mocked(localStorage.setItem);
+  vi.mocked(api).mockImplementation(async (method, path) => {
+    if (method === 'POST' && path === '/session/exchange') return { session_id: 's1' };
+    if (method === 'GET' && path === '/me') return me('Asia/Tokyo');
+    return [];
+  });
+  await board.signIn('slate_aaaa_test');
+  expect(vi.mocked(api)).toHaveBeenCalledWith(
+    'POST',
+    '/session/exchange',
+    { token: 'slate_aaaa_test' },
+    null,
+  );
+  expect(vi.mocked(api)).toHaveBeenCalledWith('GET', '/me', undefined, COOKIE_SESSION);
+  expect(board.token).toBe(COOKIE_SESSION);
+  expect(storageSet).toHaveBeenCalledWith('slate.token', COOKIE_SESSION);
   expect(board.ready).toBe(false);
   expect(workspaceDay(boundary)).toBe('2030-01-02');
   board.signOut();
   expect(workspaceTimezone()).toBe('UTC');
+});
+
+it('migrates a legacy slate_ token in localStorage via /session/exchange before opening SSE', async () => {
+  const storageSet = vi.mocked(localStorage.setItem);
+  const raw = 'slate_bbbb_test';
+  board.token = raw;
+  vi.mocked(api).mockResolvedValue({ session_id: 's2' });
+  await board.start();
+  expect(vi.mocked(api)).toHaveBeenCalledWith('POST', '/session/exchange', { token: raw }, null);
+  expect(board.token).toBe(COOKIE_SESSION);
+  expect(storageSet).toHaveBeenCalledWith('slate.token', COOKIE_SESSION);
+  expect(board.ready).toBe(true);
 });
 
 it.each(['saved-token', COOKIE_SESSION])('loads %s metadata before marking board data ready', async (token) => {

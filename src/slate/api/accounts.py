@@ -22,12 +22,14 @@ from slate import dates, mailer
 from slate.api import collaboration
 from slate.api.auth import AdminAuth, DbSession, ReadAuth, WriteAuth
 from slate.models import SYSTEM_HANDLE, Account, Token
+from slate.models import Role as AccountRole
 from slate.ratelimit import limiter
 from slate.service import access, accounts, agent_rules, aiadd, lists
 from slate.service.errors import Forbidden
 from slate.settings import safe_link_schemes, settings
 
 router = APIRouter(tags=["accounts"])
+bootstrap_attempts = collaboration.Attempts()  # per client address: failed bootstrap probes
 
 Scope = Literal["read", "write", "admin"]
 Role = Literal["owner", "admin", "member", "guest"]
@@ -280,6 +282,10 @@ class MeOut(BaseModel):
     session_expires_at: datetime | None = Field(
         default=None,
         description="When this browser session cookie ends; null for bearer tokens",
+    )
+    session_exchanged: bool = Field(
+        default=False,
+        description="True when this browser session was exchanged from an API token",
     )
     account_email: str | None = Field(
         default=None, description="Verified/configured sign-in email address for this account"
@@ -574,12 +580,16 @@ def bootstrap(
     wizard without `SLATE_BOOTSTRAP_SECRET` is allowed directly). Browser requests also receive
     an HttpOnly `slate_session` cookie. Returns 410 Gone once any account exists.
     """
+    key = collaboration.client_key(request)
+    bootstrap_attempts.take(key, spend=False)
     supplied = (body.setup_secret or request.headers.get("x-slate-setup-secret") or "").strip()
     expected = accounts.current_bootstrap_secret()
     if supplied:
         if not expected or not hmac.compare_digest(supplied, expected):
+            bootstrap_attempts.take(key, spend=True)
             raise HTTPException(status.HTTP_403_FORBIDDEN, detail="invalid setup secret")
     elif bootstrap_requires_secret(request):
+        bootstrap_attempts.take(key, spend=True)
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             detail="setup_secret is required to claim this Slate server; check the server logs",
@@ -647,7 +657,11 @@ def me_view(session, principal: accounts.Principal) -> MeOut:
         token_id=principal.token_id,
         prefs=accounts.get_prefs(principal.account),
         access=my_access(session, principal.account),
-        ai_add=aiadd.enabled(session),
+        ai_add=(
+            aiadd.enabled(session, is_guest=True)
+            if principal.account.role == AccountRole.guest
+            else aiadd.enabled(session)
+        ),
         inbox_list_id=visible_inbox,
         email=mailer.enabled(),
         link_schemes=safe_link_schemes(settings.link_schemes),
@@ -656,6 +670,7 @@ def me_view(session, principal: accounts.Principal) -> MeOut:
         default_due_time=dates.format_hhmm(dates.default_due_time()),
         agent_start_time=dates.format_hhmm(dates.agent_start_time()),
         session_expires_at=access.visible_session_expires_at(session, token, principal.account),
+        session_exchanged=principal.exchanged,
         allow_member_byo=agent_rules.allow_member_byo(session),
         system_account_id=system_account_id,
         account_email=principal.account.email,
@@ -866,7 +881,7 @@ def list_my_sessions(auth: ReadAuth, session: DbSession) -> list[SessionOut]:
     """List active browser device sessions for the current account (none to a limited token,
     which sees only itself)."""
     caller = session.get(Token, auth.principal.token_id)
-    if caller.limit_json and not caller.browser_session:
+    if accounts.token_is_limited(caller, auth.account) or (caller and caller.oauth_client):
         return []
     rows = accounts.list_sessions(session, auth.account.id)
     return [

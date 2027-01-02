@@ -75,6 +75,7 @@ READS = {
         "prompt",
         "provider",
         "queued",
+        "reset_rate_limits",
         "test_connection",
     },
     "slate.service.ai_settings": {
@@ -101,6 +102,8 @@ READS = {
     # Registrations, pending consents and codes live in memory; only the token is a row.
     "slate.service.oauth": {
         "approve_consent",
+        "authenticate_consent_cookie",
+        "bind_consent_session",
         "consent_context",
         "deny_consent",
         "get_client",
@@ -154,7 +157,10 @@ READS = {
         "list_tokens",
         "list_sessions",
         "unrevoked_sessions",
+        "unrevoked_exchanged_from",
         "has_joined",
+        "is_default_guest_browser",
+        "token_is_limited",
         "require_account_power",
         "ends_at",
         "init_bootstrap_secret",
@@ -170,6 +176,7 @@ READS = {
         # Writes only Token.last_used_at, the one listed bookkeeping exemption (core.BOOKKEEPING).
         "resolve_token",
         "authenticate",
+        "principal_for_token_id",
         "touch_token",
         "needs_touch",
     },
@@ -1124,6 +1131,7 @@ MUTATIONS: dict[str, dict[str, Callable]] = {
         "create_browser_session": lambda db, a, p: accounts.create_browser_session(
             db, a, account_id=a.account_id
         ),
+        "exchange_session": None,  # covered in test_human_auth_and_security: creates its own actor
         "revoke_token": _revoke_token,
         "revoke_all_sessions": lambda db, a, p: (
             accounts.create_browser_session(db, a, account_id=a.account_id),

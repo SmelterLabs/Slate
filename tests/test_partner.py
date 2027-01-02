@@ -1686,3 +1686,76 @@ def test_reissued_link_does_not_reattribute_owner_invited_guest(client, alex, db
     assert removed["removed_invited_guests"] == 1
     assert mia_browser.get(f"{API}/me").status_code == 401
     assert lee_browser.get(f"{API}/me").status_code == 200
+
+
+def test_members_reports_invited_by_partner_for_partner_vs_owner_guests(client, alex):
+    sec, _ = _private_section(client, alex, "Partner Project")
+    sam_inv = _ok(
+        client.post(
+            f"{API}/invitations",
+            json={
+                "section_id": sec["id"],
+                "handle": "sam",
+                "display_name": "Sam Partner",
+                "role": "guest",
+                "level": "partner",
+            },
+            headers=alex,
+        )
+    )
+    sam_browser, _ = _accept_browser(sam_inv["secret"])
+
+    # Owner invites Pat directly.
+    pat_inv = _ok(
+        client.post(
+            f"{API}/invitations",
+            json={
+                "section_id": sec["id"],
+                "handle": "pat",
+                "display_name": "Pat Owner Guest",
+                "role": "guest",
+                "level": "edit",
+            },
+            headers=alex,
+        )
+    )
+    _accept_browser(pat_inv["secret"])
+
+    # Partner invites Lee (accepted) and Riley (still pending).
+    lee_inv = _ok(
+        sam_browser.post(
+            f"{API}/invitations",
+            json={
+                "section_id": sec["id"],
+                "handle": "lee",
+                "display_name": "Lee Accepted",
+                "role": "guest",
+            },
+            headers=BROWSER,
+        )
+    )
+    _accept_browser(lee_inv["secret"])
+    _ok(
+        sam_browser.post(
+            f"{API}/invitations",
+            json={
+                "section_id": sec["id"],
+                "handle": "riley",
+                "display_name": "Riley Pending",
+                "role": "guest",
+            },
+            headers=BROWSER,
+        )
+    )
+
+    by_handle = {m["account"]["handle"]: m for m in _ok(client.get(f"{API}/members", headers=alex))}
+    assert by_handle["alex"]["invited_by_partner"] is False
+    assert by_handle["alex"]["invited_by_name"] is None
+    assert by_handle["sam"]["invited_by_partner"] is False
+    assert by_handle["sam"]["invited_by_name"] is None
+    assert by_handle["pat"]["invited_by_partner"] is False
+    assert by_handle["pat"]["invited_by_name"] is None
+    assert by_handle["lee"]["invited_by_partner"] is True
+    assert by_handle["lee"]["invited_by_name"] == "Sam Partner"
+    assert by_handle["riley"]["invited_by_partner"] is True
+    assert by_handle["riley"]["invited_by_name"] == "Sam Partner"

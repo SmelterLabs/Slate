@@ -27,11 +27,11 @@ const SECRET = 'correct horse battery';
 let target: HTMLDivElement;
 let app: ReturnType<typeof mount>;
 
-function open(token: string, has_password?: boolean) {
+function open(token: string, has_password?: boolean, session_exchanged = false) {
   board.token = token;
   board.me = {
     account: { id: 'me', handle: 'alex', display_name: 'Alex', kind: 'person', role: 'owner' },
-    token_id: 'T1', scopes: ['admin'], prefs: {}, has_password,
+    token_id: 'T1', scopes: ['admin'], prefs: {}, has_password, session_exchanged,
   };
   target = document.createElement('div');
   document.body.appendChild(target);
@@ -67,6 +67,18 @@ it('a browser session updates in one click, with nothing to type', async () => {
   update().click();
   await vi.waitFor(() => expect(updates.isRunning).toBe(true));
   expect(vi.mocked(post).mock.calls).toEqual([['/settings/updates/apply', { ref: 'v0.3.0' }]]);
+});
+
+it('a browser session exchanged from an API token still asks for the password', async () => {
+  open(COOKIE_SESSION, true, true);
+  expect(field()).not.toBeNull();
+  expect(update().disabled).toBe(true);
+  type(SECRET);
+  update().click();
+  await vi.waitFor(() => expect(updates.isRunning).toBe(true));
+  expect(vi.mocked(post).mock.calls).toEqual([
+    ['/settings/updates/apply', { ref: 'v0.3.0', confirm_password: SECRET }],
+  ]);
 });
 
 it('without the one-click helper it says where to run the command, and shows it', () => {

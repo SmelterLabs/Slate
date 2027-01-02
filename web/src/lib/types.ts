@@ -213,6 +213,8 @@ export interface Member {
   role: Role;
   shares: number;
   last_active_at: string | null;
+  invited_by_partner?: boolean;
+  invited_by_name?: string | null;
 }
 
 export interface AuditActor {
@@ -741,6 +743,8 @@ export interface Me {
   email?: boolean;
   /** When this browser session (an accepted invitation or human sign-in) ends; null for a bearer token. */
   session_expires_at?: string | null;
+  /** True when this browser session was exchanged from an API token (still needs password step-up for host updates). */
+  session_exchanged?: boolean;
   /** Whether workspace members may register and connect their own personal BYO agents. */
   allow_member_byo?: boolean;
   /** Account id of Slate's built-in system account (`slate`), so system reminders read as Slate. */

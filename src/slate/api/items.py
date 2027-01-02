@@ -258,6 +258,13 @@ async def create_item_ai(
         ItemIn.model_validate({"title": "x", "list_id": body.list_id or "placeholder", **extra})
     except ValueError as e:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(e)) from e
+    allowed, retry_after, detail = aiadd.ai_limiter.take(auth.actor.account_id)
+    if not allowed:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=detail,
+            headers={"Retry-After": str(retry_after)},
+        )
 
     def _prepare() -> aiadd.Ask:
         ask = aiadd.prepare(

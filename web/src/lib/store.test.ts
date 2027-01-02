@@ -114,11 +114,28 @@ describe('start', () => {
     const started = board.start();
     await settle();
     expect(calls).toEqual([]);
+    expect(FakeEventSource.last.url).not.toContain('token=');
     FakeEventSource.last.open();
     await started;
     expect(calls[0]).toBe('/me');
     expect(board.ready).toBe(true);
     expect(board.items.I1.title).toBe('Fix gutter');
+  });
+
+  it('migrates a legacy slate_ token in localStorage before opening SSE without ?token=', async () => {
+    const legacy = 'slate_cccc_test';
+    board.token = legacy;
+    localStorage.setItem('slate.token', legacy);
+    routes.set('POST /session/exchange', () => ({ session_id: 's1' }));
+    const started = board.start();
+    await settle();
+    expect(writes()).toEqual([{ method: 'POST', path: '/session/exchange', body: { token: legacy } }]);
+    expect(board.token).toBe('@browser-session');
+    expect(localStorage.getItem('slate.token')).toBe('@browser-session');
+    expect(FakeEventSource.last.url).not.toContain('token=');
+    FakeEventSource.last.open();
+    await started;
+    expect(board.ready).toBe(true);
   });
 
   it('retries a failed first load with backoff instead of staying blank until a reload', async () => {

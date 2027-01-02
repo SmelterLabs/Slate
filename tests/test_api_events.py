@@ -220,7 +220,7 @@ async def test_two_streams_both_see_a_third_partys_change(live):
     a, b = live.token("alpha"), live.token("bravo")
     async with live.client() as client, AsyncExitStack() as stack:
         sa = await _open(client, stack, f"{API}/events/stream", headers=_bearer(a))
-        sb = await _open(client, stack, f"{API}/events/stream", params={"token": b})
+        sb = await _open(client, stack, f"{API}/events/stream", headers=_bearer(b))
         await sa.ready()
         await sb.ready()
 
@@ -244,13 +244,15 @@ async def test_type_and_item_id_filters(live):
             client,
             stack,
             f"{API}/events/stream",
-            params={"token": reader, "type": "test.b,test.c"},
+            params={"type": "test.b,test.c"},
+            headers=_bearer(reader),
         )
         by_item = await _open(
             client,
             stack,
             f"{API}/events/stream",
-            params={"token": reader, "item_id": "item0000001"},
+            params={"item_id": "item0000001"},
+            headers=_bearer(reader),
         )
         await by_type.ready()
         await by_item.ready()
@@ -273,7 +275,7 @@ async def test_since_replays_missed_events_once_then_continues_live(live):
     first, *missed = live.ping(4)
     async with live.client() as client, AsyncExitStack() as stack:
         stream = await _open(
-            client, stack, f"{API}/events/stream", params={"token": reader, "since": first}
+            client, stack, f"{API}/events/stream", params={"since": first}, headers=_bearer(reader)
         )
         replayed = await stream.ready()
         assert [m.id for m in replayed] == missed
@@ -293,8 +295,8 @@ async def test_last_event_id_header_wins_over_since(live):
             client,
             stack,
             f"{API}/events/stream",
-            params={"token": reader, "since": ids[0]},
-            headers={"Last-Event-ID": ids[2]},
+            params={"since": ids[0]},
+            headers={**_bearer(reader), "Last-Event-ID": ids[2]},
         )
         assert [m.id for m in await stream.ready()] == [ids[3]]
 
@@ -319,7 +321,7 @@ async def test_catch_up_has_no_gap_or_duplicate_across_the_subscribe_replay_seam
     monkeypatch.setattr(events_api, "_read_page", racing_read_page)
     async with live.client() as client, AsyncExitStack() as stack:
         stream = await _open(
-            client, stack, f"{API}/events/stream", params={"token": reader, "since": start}
+            client, stack, f"{API}/events/stream", params={"since": start}, headers=_bearer(reader)
         )
         got = [m.id for m in await stream.ready()]
         assert len(got) == 3
@@ -338,7 +340,7 @@ async def test_subscriber_that_overflows_resyncs_from_the_database(live, monkeyp
     monkeypatch.setattr(bus, "_max_queue", 2)
     reader = live.token("reader")
     async with live.client() as client, AsyncExitStack() as stack:
-        stream = await _open(client, stack, f"{API}/events/stream", params={"token": reader})
+        stream = await _open(client, stack, f"{API}/events/stream", headers=_bearer(reader))
         await stream.ready()
         # One change, 30 events: all 30 publishes land on the server loop before the stream
         # coroutine runs again, so its 2-slot queue overflows.
@@ -363,7 +365,7 @@ async def test_since_zero_replays_everything_the_reader_may_see(live):
         all_ids = [e["id"] for e in listed.json()["events"]]
         assert all_ids
         stream = await _open(
-            client, stack, f"{API}/events/stream", params={"token": reader, "since": "0"}
+            client, stack, f"{API}/events/stream", params={"since": "0"}, headers=_bearer(reader)
         )
         assert [m.id for m in await stream.ready()] == all_ids
 
@@ -376,7 +378,7 @@ async def test_disconnect_unsubscribes(live):
     base = bus.subscriber_count
     async with (
         live.client() as client,
-        client.stream("GET", f"{API}/events/stream", params={"token": reader}) as resp,
+        client.stream("GET", f"{API}/events/stream", headers=_bearer(reader)) as resp,
     ):
         await Stream(resp).ready()
         assert bus.subscriber_count == base + 1
@@ -409,16 +411,18 @@ async def test_revoked_token_cannot_open_a_stream(live):
     async with live.client() as client:
         r = await client.delete(f"{API}/tokens/{token_id}", headers=_bearer(reader))
         assert r.status_code == 204
-        async with client.stream("GET", f"{API}/events/stream", params={"token": reader}) as resp:
+        async with client.stream("GET", f"{API}/events/stream", headers=_bearer(reader)) as resp:
             assert resp.status_code == 401
 
 
-async def test_token_in_query_is_never_logged(live, caplog):
+async def test_query_token_is_refused_and_never_logged(live, caplog):
     reader = live.token("reader")
     caplog.set_level(logging.DEBUG)
-    async with live.client() as client, AsyncExitStack() as stack:
-        stream = await _open(client, stack, f"{API}/events/stream", params={"token": reader})
-        await stream.ready()
+    async with live.client() as client:
+        async with client.stream("GET", f"{API}/events/stream", params={"token": reader}) as r:
+            assert r.status_code == 401
+        async with client.stream("GET", f"{API}/checkin/stream", params={"token": reader}) as r:
+            assert r.status_code == 401
         async with client.stream("GET", f"{API}/events/stream", params={"token": "bad"}) as r:
             assert r.status_code == 401
     await asyncio.sleep(0.1)
@@ -671,7 +675,8 @@ async def test_stream_resets_cleanly_on_stale_cursor_or_restored_db_generation(
             client,
             stack,
             f"{API}/events/stream",
-            params={"token": reader, "since": "ZZZZZZZZZZZZ", "controls": "true"},
+            params={"since": "ZZZZZZZZZZZZ", "controls": "true"},
+            headers=_bearer(reader),
         )
         assert await stale.ready() == []
         assert stale.last_ready is not None
@@ -686,7 +691,8 @@ async def test_stream_resets_cleanly_on_stale_cursor_or_restored_db_generation(
             client,
             stack,
             f"{API}/events/stream",
-            params={"token": reader, "since": ids[0], "generation": "000000000001"},
+            params={"since": ids[0], "generation": "000000000001"},
+            headers=_bearer(reader),
         )
         assert await wrong_gen.ready() == []
         assert wrong_gen.last_ready is not None

@@ -431,7 +431,11 @@ async def apply_update_now(
     from slate.service import human_auth
 
     updates.require_admin_person(session, auth.actor)
-    using_cookie = auth.principal.browser_session and not request.headers.get("authorization")
+    using_cookie = (
+        auth.principal.browser_session
+        and not auth.principal.exchanged
+        and not request.headers.get("authorization")
+    )
     if not using_cookie and not auth.account.password_hash:
         human_auth.require_full_power(session, auth.principal, "update Slate")
     elif not using_cookie:

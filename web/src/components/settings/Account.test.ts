@@ -149,4 +149,65 @@ describe('Account settings', () => {
     expect(input).not.toBeNull();
     expect(input.value).toContain('#/invite?secret=invite_example');
   });
+
+  it('defaults revoke_api_tokens to false and submits true when checked on password change', async () => {
+    board.me = {
+      account: { id: 'A1', handle: 'alex', display_name: 'Alex', kind: 'person', role: 'owner', timezone: null },
+      scopes: ['admin'],
+      token_id: 'T1',
+      prefs: {},
+      timezone: 'UTC',
+      has_password: true,
+    };
+
+    instance = mount(Account, { target });
+    flushSync();
+
+    const curInput = target.querySelector<HTMLInputElement>('input[aria-label="Current password"]')!;
+    const newInput = target.querySelector<HTMLInputElement>('input[aria-label="New password"]')!;
+    const checkbox = target.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(checkbox).toBeTruthy();
+    expect(checkbox.checked).toBe(false);
+
+    // Default submit sends revoke_api_tokens: false
+    curInput.value = 'old-password-1234';
+    curInput.dispatchEvent(new Event('input', { bubbles: true }));
+    newInput.value = 'new-password-1234';
+    newInput.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+
+    const form = newInput.closest('form')!;
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    await Promise.resolve();
+    flushSync();
+
+    expect(apiMocks.put).toHaveBeenCalledWith('/auth/password', {
+      current_password: 'old-password-1234',
+      new_password: 'new-password-1234',
+      revoke_api_tokens: false,
+    });
+
+    // Checking the opt-in box sends revoke_api_tokens: true and resets after save
+    apiMocks.put.mockClear();
+    curInput.value = 'new-password-1234';
+    curInput.dispatchEvent(new Event('input', { bubbles: true }));
+    newInput.value = 'third-password-5678';
+    newInput.dispatchEvent(new Event('input', { bubbles: true }));
+    checkbox.checked = true;
+    checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+    flushSync();
+
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    await Promise.resolve();
+    flushSync();
+
+    expect(apiMocks.put).toHaveBeenCalledWith('/auth/password', {
+      current_password: 'new-password-1234',
+      new_password: 'third-password-5678',
+      revoke_api_tokens: true,
+    });
+    expect(checkbox.checked).toBe(false);
+  });
 });

@@ -134,7 +134,10 @@ to an older version means restoring the backup made before the update.
 
 First claim the server locally, then deliberately configure an authenticated HTTPS reverse proxy or
 private network and the appropriate forwarded-header trust. For automatic HTTPS on a domain of your own,
-set `SLATE_DOMAIN` and `SLATE_PUBLIC_URL` in `.env` and run:
+set `SLATE_DOMAIN` and `SLATE_PUBLIC_URL` in `.env` (`SLATE_PUBLIC_URL` also anchors OIDC callbacks,
+OAuth discovery metadata, ICS feed URLs, and MCP `WWW-Authenticate` metadata against `Host` spoofing;
+if setting `SLATE_BOOTSTRAP_SECRET` explicitly before claiming the server, use at least 24
+characters, and remove it from `.env` once the server is claimed) and run:
 
 ```sh
 docker compose --profile https up -d

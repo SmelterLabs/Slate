@@ -475,8 +475,8 @@ async def checkin_stream(
     whether you or someone else closed it. With `since` or
     `Last-Event-ID` it first replays what you missed; with `controls=true` (or `generation`, or
     from `slate-runner`), client-visible `ready` and periodic `heartbeat` events mark live
-    delivery and liveness (older clients receive `: ready` and `: heartbeat` SSE comments). Token
-    in the `Authorization` header (or `?token=`); you only hear about lists you can see."""
+    delivery and liveness (older clients receive `: ready` and `: heartbeat` SSE comments). Auth
+    uses `Authorization: Bearer` or a browser cookie; you only hear about lists you can see."""
     return EventSourceResponse(
         _agent_stream(
             last_event_id or since,
