@@ -5,20 +5,26 @@
   // chips show the set last sent (`savedSet`). The suggestions are picked with the arrow keys or
   // the mouse, never Tab stops: the list closes a moment after the input loses focus, and a
   // suggestion holding focus would vanish under it.
+  import { placePopover, portal } from '../lib/popover';
   import { savedSet } from '../lib/savedset.svelte';
   import { board } from '../lib/store.svelte';
   import TagPill from './TagPill.svelte';
 
-  let { tags, onchange, maxTags = Infinity }: {
+  let { tags, onchange, maxTags = Infinity, float = false }: {
     tags: string[];
     onchange: (tags: string[]) => void | Promise<unknown>;
     maxTags?: number;
+    /** Portal the suggestion list under `<body>` so narrow/clipped Table cells never clip it. */
+    float?: boolean;
   } = $props();
 
   let text = $state('');
   let focused = $state(false);
   let active = $state(0);
   let picked = $state(false);
+  let wrap = $state<HTMLSpanElement | null>(null);
+  let suggestEl = $state<HTMLUListElement | null>(null);
+  let pos = $state<{ top: number; left: number } | null>(null);
   const edited = savedSet(() => tags, (next) => onchange(next));
   const shown = $derived(edited.now);
 
@@ -30,6 +36,27 @@
       .sort((a, b) => Number(!a.startsWith(typed)) - Number(!b.startsWith(typed)) || a.localeCompare(b))
       .slice(0, 8),
   );
+  const showSuggest = $derived(focused && (suggestions.length > 0 || !!typed));
+
+  $effect(() => {
+    void suggestions.length;
+    void typed;
+    if (!float || !showSuggest || !wrap || !suggestEl) {
+      pos = null;
+      return;
+    }
+    const anchor = wrap;
+    const list = suggestEl;
+    const update = () => {
+      // Anchor directly to the input on phones too so the on-screen keyboard never hides it.
+      pos = placePopover(anchor, list, 'left', { allowPhone: true });
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(list);
+    return () => ro.disconnect();
+  });
 
   function add(name: string) {
     const t = name.trim().replace(/^#/, '').toLowerCase();
@@ -69,7 +96,7 @@
       ></TagPill
     >
   {/each}
-  <span class="autocomplete">
+  <span class="autocomplete" bind:this={wrap}>
     <input
       class="tiny"
       aria-label="Add tag"
@@ -87,8 +114,17 @@
       }}
       onkeydown={onKey}
     />
-    {#if focused && (suggestions.length || typed)}
-      <ul class="suggest" role="listbox" aria-label="Tag suggestions">
+    {#if showSuggest}
+      <ul
+        class="suggest"
+        class:floating={float}
+        role="listbox"
+        aria-label="Tag suggestions"
+        bind:this={suggestEl}
+        use:portal={float}
+        style:top={float && pos ? `${pos.top}px` : undefined}
+        style:left={float && pos ? `${pos.left}px` : undefined}
+      >
         {#each suggestions as s, i (s)}
           <li role="option" aria-selected={picked && i === active}>
             <button tabindex="-1" onmousedown={(e) => e.preventDefault()} onclick={() => add(s)}>#{s}</button>

@@ -124,7 +124,7 @@
     untrack(() => {
       board.locating = null;
       if (group) void locate(id, group);
-      else if (item?.parent_id && !config.show_subtasks) board.flash(`“${item.title}” is a subtask, and this view hides subtasks.`);
+      else if (item?.parent_id && !config.show_subtasks && !board.needFor(item)) board.flash(`“${item.title}” is a subtask, and this view hides subtasks.`);
       else if (item) board.flash(`The current filters hide “${item.title}”.`);
     });
   });
@@ -326,7 +326,7 @@
   {#if config.layout === 'board'}
     <BoardView bind:this={layout} {groups} {config} {wide} {scope} viewKey={active.key} {kiosk} {canAdd} />
   {:else if config.layout === 'table'}
-    <TableView bind:this={layout} {groups} {config} {scope} />
+    <TableView bind:this={layout} {groups} {config} {scope} viewKey={active.key} />
   {:else}
     <ListLayout bind:this={layout} {groups} {config} {wide} {scope} />
   {/if}

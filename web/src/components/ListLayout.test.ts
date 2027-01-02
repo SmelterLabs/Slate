@@ -129,4 +129,171 @@ describe('ListLayout toggleable columns', () => {
       unmount(app);
     }
   });
+
+  it('reorders columns via header pointer drag while preserving hidden status and avoiding row drags', () => {
+    const setConfigSpy = vi.spyOn(board, 'setConfig').mockImplementation(() => {});
+    const groups: Group[] = [{ key: 'st_open', title: 'To do', items: [item({ id: 'I1', list_id: 'L1' })], drop: null }];
+    const config = {
+      ...defaultConfig({ kind: 'list', id: 'L1' }),
+      layout: 'list' as const,
+      group_by: 'status' as const,
+      columns: ['status', 'due', 'priority'],
+    };
+
+    const app = mount(ListLayout, {
+      target,
+      props: { groups, config, wide: false, scope: { kind: 'list', id: 'L1' } },
+    });
+    try {
+      const dueHead = target.querySelector<HTMLElement>('.row.head [data-col="due"]')!;
+      const prioHead = target.querySelector<HTMLElement>('.row.head [data-col="priority"]')!;
+      vi.spyOn(dueHead, 'getBoundingClientRect').mockReturnValue({
+        left: 200,
+        right: 345,
+        top: 0,
+        bottom: 28,
+        width: 145,
+        height: 28,
+        x: 200,
+        y: 0,
+        toJSON: () => ({}),
+      });
+      vi.spyOn(prioHead, 'getBoundingClientRect').mockReturnValue({
+        left: 353,
+        right: 429,
+        top: 0,
+        bottom: 28,
+        width: 76,
+        height: 28,
+        x: 353,
+        y: 0,
+        toJSON: () => ({}),
+      });
+
+      const prioBtn = prioHead.querySelector<HTMLButtonElement>('button')!;
+      prioBtn.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 4, clientX: 390, clientY: 14 }),
+      );
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 4, clientX: 215, clientY: 14 }));
+      flushSync();
+      expect(dueHead.classList.contains('col-drop-before')).toBe(true);
+
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 4, clientX: 215, clientY: 14 }));
+      flushSync();
+
+      // Hidden `status` stays preserved while `priority` moves before `due`.
+      expect(setConfigSpy).toHaveBeenCalledWith({ columns: ['status', 'priority', 'due'] });
+    } finally {
+      unmount(app);
+    }
+  });
+
+  it('applies custom and live-resized column widths to --list-cols and --list-min-w and resets on double-click', () => {
+    const setConfigSpy = vi.spyOn(board, 'setConfig').mockImplementation(() => {});
+    const groups: Group[] = [{ key: 'all', title: 'All', items: [item({ id: 'I1', list_id: 'L1' })], drop: null }];
+    const config = {
+      ...defaultConfig({ kind: 'list', id: 'L1' }),
+      layout: 'list' as const,
+      group_by: 'none' as const,
+      columns: ['status', 'due'],
+      column_widths: { title: 300, due: 200 },
+    };
+
+    const app = mount(ListLayout, {
+      target,
+      props: { groups, config, wide: false, scope: { kind: 'list', id: 'L1' } },
+    });
+    try {
+      const table = target.querySelector<HTMLElement>('.table')!;
+      expect(table.style.getPropertyValue('--list-cols')).toBe('300px 110px 200px');
+      expect(table.style.getPropertyValue('--list-min-w')).toBe(`${300 + 110 + 200 + 2 * 8 + 24}px`);
+
+      const statusHead = target.querySelector<HTMLElement>('.row.head [data-col="status"]')!;
+      const statusHandle = target.querySelector<HTMLElement>('[data-col-resize="status"]')!;
+      vi.spyOn(statusHead, 'getBoundingClientRect').mockReturnValue({
+        left: 308,
+        right: 418,
+        top: 0,
+        bottom: 28,
+        width: 110,
+        height: 28,
+        x: 308,
+        y: 0,
+        toJSON: () => ({}),
+      });
+
+      statusHandle.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 2, clientX: 418 }),
+      );
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 2, clientX: 468 }));
+      flushSync();
+
+      // Live width updates --list-cols and --list-min-w immediately without calling setConfig.
+      expect(setConfigSpy).not.toHaveBeenCalled();
+      expect(table.style.getPropertyValue('--list-cols')).toBe('300px 160px 200px');
+      expect(table.style.getPropertyValue('--list-min-w')).toBe(`${300 + 160 + 200 + 2 * 8 + 24}px`);
+
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 2, clientX: 468 }));
+      flushSync();
+      expect(setConfigSpy).toHaveBeenCalledTimes(1);
+      expect(setConfigSpy).toHaveBeenCalledWith({ column_widths: { due: 200, status: 160, title: 300 } });
+
+      // Double-click title resize handle removes only title from column_widths.
+      const titleHandle = target.querySelector<HTMLElement>('[data-col-resize="title"]')!;
+      titleHandle.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+      flushSync();
+      expect(setConfigSpy).toHaveBeenLastCalledWith({ column_widths: { due: 200 } });
+    } finally {
+      unmount(app);
+    }
+  });
+
+  it('does not shrink a flexible List Title wider than 800px when pressed or dragged right', () => {
+    const setConfigSpy = vi.spyOn(board, 'setConfig').mockImplementation(() => {});
+    const groups: Group[] = [{ key: 'all', title: 'All', items: [item({ id: 'I1', list_id: 'L1' })], drop: null }];
+    const config = {
+      ...defaultConfig({ kind: 'list', id: 'L1' }),
+      layout: 'list' as const,
+      group_by: 'none' as const,
+      columns: ['due'],
+    };
+
+    const app = mount(ListLayout, {
+      target,
+      props: { groups, config, wide: false, scope: { kind: 'list', id: 'L1' } },
+    });
+    try {
+      const table = target.querySelector<HTMLElement>('.table')!;
+      const titleHead = target.querySelector<HTMLElement>('.row.head [data-col-head="title"]')!;
+      const titleHandle = target.querySelector<HTMLElement>('[data-col-resize="title"]')!;
+      vi.spyOn(titleHead, 'getBoundingClientRect').mockReturnValue({
+        left: 0, right: 940, top: 0, bottom: 28, width: 940, height: 28, x: 0, y: 0, toJSON: () => ({}),
+      });
+
+      // Dragging right from 940px must not snap Title down to 800px or commit.
+      titleHandle.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 7, clientX: 940 }),
+      );
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 7, clientX: 1000 }));
+      flushSync();
+      expect(table.style.getPropertyValue('--list-cols')).toBe('minmax(220px, 3fr) 145px');
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 7, clientX: 1000 }));
+      flushSync();
+      expect(setConfigSpy).not.toHaveBeenCalled();
+
+      // Dragging left below 800px narrows Title cleanly.
+      titleHandle.dispatchEvent(
+        new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 8, clientX: 940 }),
+      );
+      window.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 8, clientX: 700 }));
+      flushSync();
+      expect(table.style.getPropertyValue('--list-cols')).toBe('700px 145px');
+      window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 8, clientX: 700 }));
+      flushSync();
+      expect(setConfigSpy).toHaveBeenCalledTimes(1);
+      expect(setConfigSpy).toHaveBeenCalledWith({ column_widths: { title: 700 } });
+    } finally {
+      unmount(app);
+    }
+  });
 });

@@ -201,32 +201,52 @@ Details across the layouts; all board-side, nothing on the server.
   `board.css`, after the shorthand `border`, which would otherwise reset the app.css stripe
   colours) and red when `cardDue` says overdue (`.card.cu.overdue`). The copy-ID square is
   `opacity: 0` until hover, focus-within or focus.
-- **List**: dynamic columns resolved from `config.columns` (`resolveColumns()` in `lib/views.ts`)
+- **List**: dynamic columns resolved in `config.columns` order (`resolveColumns()` in `lib/views.ts`)
   driving aligned CSS grid tracks (`--list-cols`, `--list-min-w`) across `.row.head` and every
-  `ItemRow`. When grouped by `status`, the redundant **Status** column is hidden. Clicking sortable
-  headers (**Title**, **Due date**, **Start date**, **Priority**) puts that key first in the
-  view's sort (a second click flips it), which is a view draft like any toolbar change. A group
-  header folds its rows (kept only until the page is left) and is the drop target for its group;
-  rows between take a manual-order drop. A row swipes (phone): right completes or reopens, left
-  snoozes to tomorrow (open rows only).
-- **Table**: first-class spreadsheet layout with toggleable columns resolved from `config.columns`,
-  click-to-open rows (and Shift-click / selection parity), inline renaming via the pencil, inline
-  cell editing (status, dates, priority, assignees, tags, click-to-edit **Description**, read-only
-  **Latest comment** snippet that opens the card on click, and list-scoped custom field editors for
-  Short text, Dropdown, Number and Checkbox) mounted on hover, focus or pointerdown (checkboxes
-  mounted directly), sortable column headers with `aria-sort`, collapsible groups including
-  **Later** (folded by default) with drag-to-group-header support, Arrow/Enter keyboard navigation,
-  and full Light, Dark and Quiet glass theming.
-- **Toggleable Table/List columns & on-demand loading**: `ViewConfig.columns` stores enabled
+  `ItemRow`. Custom widths from `config.column_widths` (and live drag widths, including Title)
+  replace default tracks with fixed pixel tracks and update `--list-min-w` for horizontal scrolling;
+  resize handles hide at `<= 1024px` where the compact responsive grid overrides `--list-cols`.
+  When grouped by `status`, the redundant **Status** column is hidden while remaining preserved in
+  `config.columns`. Clicking sortable headers (**Title**, **Due date**, **Start date**, **Priority**)
+  puts that key first in the view's sort (a second click flips it), which is a view draft like any
+  toolbar change. A group header folds its rows (kept only until the page is left) and is the drop
+  target for its group; rows between take a manual-order drop. A row swipes (phone): right completes
+  or reopens, left snoozes to tomorrow (open rows only).
+- **Table**: first-class spreadsheet layout with toggleable, reorderable, and resizable columns
+  resolved from `config.columns` and `config.column_widths`, click-to-open rows (and Shift-click /
+  selection parity), inline renaming via the pencil, inline cell editing (status, dates, priority,
+  assignees, tags, click-to-edit **Description**, read-only **Latest comment** snippet that opens
+  the card on click, and list-scoped custom field editors for Short text, Dropdown, Number and
+  Checkbox) mounted on hover, focus or pointerdown (checkboxes mounted directly), sortable column
+  headers with `aria-sort`, collapsible groups including **Later** (folded by default) with
+  drag-to-group-header support, Arrow/Enter keyboard navigation, and full Light, Dark and Quiet glass
+  theming. Resized columns apply `--col-w` across `<colgroup>`, headers, and cells (omitting `.t-size`
+  widest-value fillers on resized columns and adding a trailing `.t-fill` column so cells narrow and
+  truncate cleanly and widen past default caps while the table spans its container). `DatePicker` and
+  `TagEditor` pass `float` in `TableRow` so their popovers portal under `<body>` and are never clipped
+  by narrowed cells. After a resize the other columns stay at their measured widths, unsaved, until
+  another view opens (`viewKey`) or the last custom width is cleared.
+- **Table/List columns: ordering, widths & on-demand loading**: `ViewConfig.columns` stores enabled
   built-in column keys (`list` on multi-list scopes, `status`, `assignees`, `due`, `start`,
   `priority`, `tags`, `description`, `latest_comment`) and list-scoped custom field keys
-  (`cf:<field_id>`), validated by `service/views.validate_config`. `description` and
-  `latest_comment` default off; when enabled on a view, `TableView` and `ListLayout` call
-  `board.ensureColumnData()` to batch-load only missing `body_md` and `latest_comment` via
-  `GET /items?ids=...&fields=id,...` without changing the fast initial board load. Comment SSE
-  events (`item.commented`, `comment.edited`, `comment.deleted`) invalidate `latest_comment` so
-  enabled views stay live. Custom field columns resolve strictly against the active list's
-  `custom_fields` and never appear on other lists or multi-list views.
+  (`cf:<field_id>`) in display order, validated by `service/views.validate_config`.
+  `ViewConfig.column_widths` optionally maps `'title'`, any built-in column key, or `'cf:<field_id>'`
+  to an integer pixel width in `60..800` (omitted when empty; normalized and canonically sorted by
+  `normalizeColumnWidths()` in `lib/views.ts`; diffed through `draftDiff`/`applyDiff` in
+  `lib/lastview.ts` using `{}` tombstones when clearing saved widths in `view_drafts`). Toggling a
+  column in **Customize** (`toggleColumnInList()`) appends newly enabled columns at the end and
+  removes only the hidden column without re-sorting existing custom order. `ColumnController`
+  (`lib/columns.svelte.ts`) and `ColumnResizeHandle.svelte` provide pointer-based header
+  drag-to-reorder (`reorderColumns()`, 5 px threshold, keeping Title/Name pinned first, with zero
+  overlap with HTML5 task row drags and click suppression so sorting never fires on release) and
+  pointer-captured right-edge resizing (live preview with a single `board.setConfig` commit on
+  release, double-click reset, and `ArrowLeft`/`ArrowRight`/`Delete`/`Backspace` keyboard support).
+  `description` and `latest_comment` default off; when enabled on a view, `TableView` and
+  `ListLayout` call `board.ensureColumnData()` to batch-load only missing `body_md` and
+  `latest_comment` via `GET /items?ids=...&fields=id,...` without changing the fast initial board
+  load. Comment SSE events (`item.commented`, `comment.edited`, `comment.deleted`) invalidate
+  `latest_comment` so enabled views stay live. Custom field columns resolve strictly against the
+  active list's `custom_fields` and never appear on other lists or multi-list views.
 
 ## ClickUp-style board
 

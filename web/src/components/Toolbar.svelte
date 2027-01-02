@@ -18,6 +18,7 @@
     isMeRule,
     keyName,
     ruleCount,
+    toggleColumnInList,
     type CardField,
     type GroupBy,
     type Layout,
@@ -98,16 +99,10 @@
   );
   const enabledColumns = $derived(new Set<string>(config.columns ?? defaultColumns(scope)));
   function toggleColumn(key: string, on: boolean) {
-    const set = new Set(enabledColumns);
-    if (on) set.add(key);
-    else set.delete(key);
-    // Preserve hidden columns (e.g. `status` while a List view is grouped by status) so
-    // toggling another column does not drop `status` when switching back to Table or another group.
-    const ordered: string[] = [
-      ...availableBuiltinColumns(scope).filter((c) => set.has(c)),
-      ...listCustomFields.map((f) => customFieldColumnKey(f.id)).filter((k) => set.has(k)),
-    ];
-    board.setConfig({ columns: ordered });
+    // Preserve custom column order and hidden columns (e.g. `status` while a List view is
+    // grouped by status): newly enabled columns append at the end and disabling removes only `key`.
+    const current = config.columns ?? defaultColumns(scope);
+    board.setConfig({ columns: toggleColumnInList(current, key, on) });
   }
   // "Me": local view lens ("assignee is me"), toggled without dirtying the saved view.
   const meOn = $derived(config.filter.rules.some(isMeRule));

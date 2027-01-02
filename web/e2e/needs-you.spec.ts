@@ -76,6 +76,38 @@ test('needs you: pill on any page, grouped on My Work, cleared by Approve and cl
     .toBeNull();
 });
 
+test('a subtask that needs you is on its list, even with its parent finished and subtasks hidden', async ({ page }) => {
+  const section = await api<{ id: string }>('POST', '/sections', { name: 'Needs subtask', audience: 'work' });
+  const list = await api<{ id: string }>('POST', '/lists', { section_id: section.id, name: 'Needs subtask list' });
+  const parent = await api<{ id: string }>('POST', '/items', { list_id: list.id, title: 'Plan the garden' });
+  const child = await api<{ id: string }>('POST', '/items', { parent_id: parent.id, title: 'Order the seeds', assignees: ['agent'] });
+  await api('POST', '/items', { parent_id: parent.id, title: 'Rake the beds' });
+  await api('PATCH', `/items/${parent.id}`, { status: 'done' });
+  await api('POST', `/items/${child.id}/report`, { state: 'review', status: 'Check the seed order' }, seed().agent);
+
+  await signIn(page);
+  await page.goto(`/#/list/${list.id}`);
+  const nav = page.locator(`.nav-list:has(a[href="#/list/${list.id}"])`);
+  await expect(nav.locator('.needs-mark')).toHaveAttribute('data-needs-list', '1');
+  await expect(nav.locator('.count')).toHaveText('1');
+  for (const layout of ['Board', 'List', 'Table']) {
+    await page.getByRole('button', { name: layout, exact: true }).click();
+    const card = page.locator(`:is(.card, .row, .t-row)[data-item="${child.id}"]`);
+    await expect(card).toHaveAttribute('data-need', 'review');
+    await expect(page.getByText('Rake the beds')).toHaveCount(0);
+  }
+  await page.getByRole('button', { name: 'Board', exact: true }).click();
+  await expect(page.locator(`.card[data-item="${child.id}"] .card-parent`)).toContainText('Plan the garden');
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+
+  // Dealt with: the mark and the card go together.
+  await api('POST', `/items/${child.id}/report`, { state: 'idle', comment: false });
+  await expect(nav.locator('.needs-mark')).toHaveCount(0);
+  await expect(page.locator(`.card[data-item="${child.id}"]`)).toHaveCount(0);
+  await expect(nav.locator('.count')).toHaveText('0');
+  await api('PATCH', `/sections/${section.id}`, { archived: true });
+});
+
 test('waiting on you: the card shows the question at the top, and Answer goes to it', async ({ page }) => {
   const { agent, listId } = seed();
   const card = await api<{ id: string }>('POST', '/items', {

@@ -28,6 +28,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **A comment on a task no agent is part of is a plain note.** On a task a person filed, the Ask picker now starts on "No one (comment)" until an agent is assigned, asked or writes there. Before, it started on the agent you asked last, which then went to work on the note.
 
 ### Fixed
+- **A subtask that needs you is on its list.** The sidebar marked the list, but the board hid the subtask, so a list could say something needed you and look empty. Such a subtask now shows as its own card, and counts in the list's number, until you have dealt with it.
 - **A card waiting on a busy agent says so.** When an agent is already running as many tasks as it can, a question, due card or mention waiting on it reads **My Agent is at its limit of 4 tasks at once. This is waiting its turn** instead of "hasn't picked this up. Check agent status." Update the runner to 0.3.2 to get this; older runners keep the old words.
 - Opening **Chat** as a guest (in the desktop chat panel, on a phone, or via `#/chat/general`) now waits for the channel list and opens a readable channel instead of requesting `#general` and showing `"channel general not found"`.
 - Reminders and other system events from Slate now read **Slate** instead of **Someone** for guests and members.

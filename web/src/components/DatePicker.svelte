@@ -3,7 +3,7 @@
   // sent as YYYY-MM-DD (flagged date-only) and shows no time; a time is sent as its instant, typed
   // naturally ("930a", "2:30pm", "14:30") or picked with one click.
   import { workspaceDay } from '../lib/quickadd';
-  import { popover } from '../lib/popover';
+  import { isPhoneViewport, placePopover, popover, portal } from '../lib/popover';
   import { board } from '../lib/store.svelte';
   import { asStart, isCompleteDate, joinWhen, longDay, MAX_DATE, MIN_DATE, quickPicks, splitWhen, timeLabel } from '../lib/when';
   import TimePicker from './TimePicker.svelte';
@@ -13,6 +13,7 @@
     value,
     dateOnly,
     emptyLabel = 'Set date',
+    float = false,
     onchange,
   }: {
     label: string;
@@ -20,12 +21,34 @@
     /** The item's `due_date_only` (a due date); start dates leave it out. */
     dateOnly?: boolean;
     emptyLabel?: string;
+    /** Portal the picker under `<body>` so narrow/clipped containers (e.g. resized Table cells) never clip it. */
+    float?: boolean;
     onchange: (when: string | null) => void;
   } = $props();
 
   let open = $state(false);
   let root = $state<HTMLDivElement | null>(null);
   let trigger = $state<HTMLButtonElement | null>(null);
+  let panel = $state<HTMLDivElement | null>(null);
+  let pos = $state<{ top: number; left: number } | null>(null);
+  const waitingPos = $derived(float && open && !pos && !isPhoneViewport());
+
+  $effect(() => {
+    if (!float || !open || !root || !panel) {
+      pos = null;
+      return;
+    }
+    const anchor = root;
+    const box = panel;
+    const update = () => {
+      pos = placePopover(anchor, box, 'left');
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(box);
+    return () => ro.disconnect();
+  });
   const parts = $derived(splitWhen(value, dateOnly));
   const picks = $derived(quickPicks(board.now, value, dateOnly));
 
@@ -58,9 +81,15 @@
          a control below it out from under the pointer mid-click. -->
     <div
       class="datepick-pop"
+      class:floating={float}
       role="group"
       aria-label="{label} picker"
-      use:popover={{ close: () => (open = false), trigger, root, outside: 'click', nav: false }}
+      bind:this={panel}
+      use:portal={float}
+      use:popover={{ close: () => (open = false), trigger, root, portal: float, outside: 'click', nav: false }}
+      style:top={float && pos ? `${pos.top}px` : undefined}
+      style:left={float && pos ? `${pos.left}px` : undefined}
+      style:visibility={waitingPos ? 'hidden' : undefined}
     >
       <div class="inline wrap">
         {#each picks as p (p.label)}

@@ -114,6 +114,17 @@ BUILTIN_COLUMNS = {
     "description",
     "latest_comment",
 }
+COLUMN_WIDTH_MIN = 60
+COLUMN_WIDTH_MAX = 800
+
+
+def _is_column_key(key: Any, *, allow_title: bool = False) -> bool:
+    if not isinstance(key, str):
+        return False
+    if allow_title and key == "title":
+        return True
+    return key in BUILTIN_COLUMNS or (key.startswith("cf:") and 3 < len(key) <= 64)
+
 
 DEFAULT_CARD_FIELDS = [
     "description",
@@ -207,6 +218,7 @@ def validate_config(config: Any, *, scope_kind: str) -> dict[str, Any]:
         "density",
         "card_fields",
         "columns",
+        "column_widths",
         *REMOVED_CONFIG_KEYS,
         "title_lines",
         "collapse_empty",
@@ -255,13 +267,29 @@ def validate_config(config: Any, *, scope_kind: str) -> dict[str, Any]:
     columns_raw = config.get("columns")
     columns: list[str] | None = None
     if columns_raw is not None:
-        if not isinstance(columns_raw, list) or any(
-            not isinstance(c, str)
-            or (c not in BUILTIN_COLUMNS and not (c.startswith("cf:") and 3 < len(c) <= 64))
-            for c in columns_raw
-        ):
+        if not isinstance(columns_raw, list) or any(not _is_column_key(c) for c in columns_raw):
             raise Invalid(f"columns must be drawn from {sorted(BUILTIN_COLUMNS)} or cf:<field_id>")
         columns = list(dict.fromkeys(columns_raw))
+    widths_raw = config.get("column_widths")
+    column_widths: dict[str, int] | None = None
+    if widths_raw is not None:
+        if not isinstance(widths_raw, dict):
+            raise Invalid("column_widths must be an object mapping column keys to pixel widths")
+        cleaned_widths: dict[str, int] = {}
+        for col_key, width in widths_raw.items():
+            if not _is_column_key(col_key, allow_title=True):
+                raise Invalid(
+                    f"column_widths key {col_key!r} must be 'title', one of "
+                    f"{sorted(BUILTIN_COLUMNS)}, or cf:<field_id>"
+                )
+            if type(width) is not int or not COLUMN_WIDTH_MIN <= width <= COLUMN_WIDTH_MAX:
+                raise Invalid(
+                    f"column_widths[{col_key!r}] must be an integer from "
+                    f"{COLUMN_WIDTH_MIN} to {COLUMN_WIDTH_MAX}"
+                )
+            cleaned_widths[col_key] = width
+        if cleaned_widths:
+            column_widths = cleaned_widths
     title_lines = config.get("title_lines", 2)
     if type(title_lines) is not int or not 0 <= title_lines <= 3:
         raise Invalid("title_lines must be 0 (whole title) or 1 to 3")
@@ -282,6 +310,8 @@ def validate_config(config: Any, *, scope_kind: str) -> dict[str, Any]:
     }
     if columns is not None:
         out["columns"] = columns
+    if column_widths is not None:
+        out["column_widths"] = column_widths
     return out
 
 
