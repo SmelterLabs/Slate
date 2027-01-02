@@ -11,7 +11,7 @@ import logging
 import re
 import secrets
 from datetime import datetime, timedelta
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -70,7 +70,7 @@ def whiteboard_url(value: str | None) -> str | None:
 def send_invite_email(to_email: str, secret: str, *, role: str) -> bool:
     """Deliver an invitation link via SMTP when configured. False when it could not be sent."""
     base = settings.public_url.rstrip("/")
-    link = f"{base}/#/invite/{secret}" if base else secret
+    link = f"{base}/#/invite?secret={quote(secret, safe='')}" if base else secret
     body = (
         f"You have been invited to join Slate as a {role}.\n\n"
         f"Open this single-use link (valid for 7 days):\n\n{link}\n"

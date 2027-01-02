@@ -80,7 +80,8 @@
   // The URL names the scope and view: it survives a reload, and the back button works.
   function readHash() {
     board.focusId = null;
-    if (location.hash.startsWith('#/invite?')) invitation = takeInvitation();
+    const nextInvite = takeInvitation();
+    if (nextInvite !== null) invitation = nextInvite;
     // The phone's share sheet (`/?title=…&url=…`, manifest share_target) or `#/share?…`: read
     // it into a quick-add draft, strip it from the address and land where quick add is.
     const shared = takeShare();

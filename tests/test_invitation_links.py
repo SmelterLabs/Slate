@@ -189,3 +189,84 @@ def test_an_invitation_never_outlives_the_role_it_was_for(client, alex, staff):
     assert _device(spare)[1].status_code == 410
     r = client.post(f"{API}/invitations/{sam['id']}/reissue", headers=alex)
     assert r.status_code == 422, r.text
+
+
+def test_emailed_invitation_links_use_board_fragment_format(client, alex, todo, monkeypatch):
+    """Emailed issue and reissue links use `#/invite?secret=<secret>` so the board accepts them."""
+    from urllib.parse import parse_qs, urlsplit
+
+    from slate.service import collaboration
+    from slate.settings import settings
+    from test_collaboration import BROWSER
+
+    sent: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(settings, "smtp_host", "smtp.example.com")
+    monkeypatch.setattr(settings, "smtp_from", "noreply@example.com")
+    monkeypatch.setattr(settings, "public_url", "https://slate.example.com/")
+    monkeypatch.setattr(
+        "slate.mailer.send",
+        lambda to, subj, body, **_kw: sent.append((to, subj, body)) or None,
+    )
+
+    client.patch(f"{API}/sections/{todo['section_id']}", json={"private": True}, headers=alex)
+    created = client.post(
+        f"{API}/invitations",
+        headers=alex,
+        json={
+            "section_id": todo["section_id"],
+            "handle": "emailed-guest",
+            "display_name": "Emailed Guest",
+            "email": "guest@example.com",
+            "send_email": True,
+        },
+    )
+    assert created.status_code == 201, created.text
+    inv = created.json()
+    assert inv["emailed"] is True
+
+    reissued = client.post(
+        f"{API}/invitations/{inv['id']}/reissue",
+        params={"send_email": True},
+        headers=alex,
+    )
+    assert reissued.status_code == 201, reissued.text
+    reinv = reissued.json()
+    assert reinv["emailed"] is True
+    assert len(sent) == 2
+
+    for row, (to, _subj, body) in zip((inv, reinv), sent, strict=True):
+        assert to == "guest@example.com"
+        expected = f"https://slate.example.com/#/invite?secret={row['secret']}"
+        assert expected in body
+        assert f"/#/invite/{row['secret']}" not in body
+        # Parse the emailed URL the same way the board reads `#/invite?secret=...`.
+        url_line = next(
+            line.strip() for line in body.splitlines() if line.strip().startswith("https://")
+        )
+        fragment = urlsplit(url_line).fragment
+        assert fragment.startswith("/invite?")
+        parsed_secret = parse_qs(fragment.split("?", 1)[1])["secret"][0]
+        assert parsed_secret == row["secret"]
+
+    # The secret parsed from the emailed link previews and signs a browser in.
+    browser = TestClient(create_app())
+    emailed_url = next(
+        line.strip() for line in sent[0][2].splitlines() if line.strip().startswith("https://")
+    )
+    emailed_secret = parse_qs(urlsplit(emailed_url).fragment.split("?", 1)[1])["secret"][0]
+    prev = browser.post(
+        f"{API}/invitations/preview", json={"secret": emailed_secret}, headers=BROWSER
+    )
+    assert prev.status_code == 200, prev.text
+    assert prev.json()["handle"] == "emailed-guest"
+    acc = browser.post(
+        f"{API}/invitations/accept", json={"secret": emailed_secret}, headers=BROWSER
+    )
+    assert acc.status_code == 200, acc.text
+
+    # Without PUBLIC_URL, the email falls back to the bare secret.
+    sent.clear()
+    monkeypatch.setattr(settings, "public_url", "")
+    assert collaboration.send_invite_email("guest@example.com", inv["secret"], role="guest") is True
+    assert inv["secret"] in sent[0][2]
+    assert "/#/invite" not in sent[0][2]
