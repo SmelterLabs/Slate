@@ -141,8 +141,9 @@ docker compose logs slate
 ```
 
 Open `http://127.0.0.1:8000`, paste the `setup_…` secret (the last one, if Slate has started more than
-once), and choose your name, handle and password. That makes you the owner. Do this before you let
-anyone else reach the server. Your board opens with a small starter list to try things on.
+once, or the `SLATE_BOOTSTRAP_SECRET` you configured), and choose your name, handle and password. That
+makes you the owner. Do this before you let anyone else reach the server. Leave **Create starter
+workspace** ticked for a sample list and three cards to try things on, or clear it to start empty.
 
 Your data lives in a Docker volume and survives restarts and updates.
 **`docker compose down --volumes` deletes it.** [Back it up](docs/install.md#data-and-backups) before

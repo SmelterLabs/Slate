@@ -150,12 +150,11 @@ One channel per list and per section, plus `general` (`service/chat.py`, `api/ch
 - **Sidebar:** each section row has an always-present chat link (`Nav.svelte` `sectionChat` snippet,
   `.nav-chat.quiet` in `chat.css` until something is unread, then the unread pill with the
   count; `data-section-chat`), so a section's chat is one click away. List rows keep the badge-only
-  behaviour (`chatBadge`). Gotcha: the row's name link is styled by `.nav-heading > a` (design.css,
-  `flex: 1`) and the chat link is also a direct `a` child, so `chat.css` pins `.nav-heading >
-  a.nav-chat` to `flex: none`; without it the two split the row and every name is clipped. The
-  section's hover actions (☆, +, ⋯) overlay the row's right end like a list row's do (`.nav-heading
-  .nav-actions` absolute in app.css; the chat link steps left on hover), instead of holding 90 px
-  open while invisible. E2E: `chat.spec.ts` "a section row always has a chat icon" also checks the
+  behaviour (`chatBadge`). Gotcha: the row's name link lives inside `<div class="nav-head-main">`
+  (styled by `.nav-head-main > a` in `app.css`), and `chat.css` pins `.nav-heading > a.nav-chat`
+  to `flex: none`; the section's hover actions (☆, +, ⋯) overlay inside `.nav-head-main` to the
+  left of `a.nav-chat` so the chat link never moves on hover and never reserves 90 px while
+  invisible. E2E: `chat.spec.ts` "a section row always has a chat icon" also checks the
   name is not clipped.
 - **Chat panel:** on a wide screen (`panelFits`: `innerWidth >= 900`) chat is a panel
   over the right edge of whatever page is open, not a page of its own. `lib/chatpanel.ts` (pure:

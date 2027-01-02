@@ -78,7 +78,7 @@ A finish names one of `work.OUTCOMES`: `done`, `review`, `later`, `ask`, `answer
 
 | Outcome | Badge | Who the card waits on | Also |
 |---|---|---|---|
-| `done` | cleared | clears with completion | completes the card unless the agent took it only to answer a question; where the workspace holds completions, the card stays open under a `review` flag marked `finished` (Agent badge, above) |
+| `done` | cleared | clears with completion | completes the card unless the agent took it only to answer a question without an authorizing Ask (`may_close_asked`); where the workspace holds completions, the card stays open under a `review` flag marked `finished` (Agent badge, above) |
 | `review` | `review` | unchanged | `status` says what to check (when omitted, the card stays open in `review` requesting a clarification summary); the person it is for is whose move it is |
 | `later` | cleared | unchanged | needs a run time still to come |
 | `ask` | `blocked`, note = the question headline | the person asked | the questions are one Ask to them, each with its own `id` and `open` / `answered` / `skipped` status |
@@ -126,6 +126,18 @@ Declared: `turns.STATES`. Read: `turns.state(row, now)` for both tables (`chat_w
 Each move is one `message.agent_turn` or `doc.agent_turn` event whose `after.state` says what
 happened: `started`, `done`, `released`, `expired`, `dropped`. Those are transitions, not
 states of the row. A turn's finish names one of `turns.OUTCOMES`: `done`, `release`.
+
+## Webhook delivery and event quarantine
+
+Webhook actions write a durable `webhook_outbox` row (`pending` → `sent`, `failed`, or `uncertain`)
+and record an `automation_action_receipts` row so retries never duplicate a completed delivery.
+`drain_webhook_outbox` resumes `pending` deliveries across restarts without automatically replaying
+`uncertain` ones (an operator checks whether the remote side received it before acting).
+
+When an event-log engine (`automations`, `push`, `email`) hits a non-SQL handler exception,
+`service/cursors.py` writes a `poison_events` row and advances the cursor so later events keep
+moving. Owners and admins inspect quarantined events on Health and replay them with
+`POST /api/v1/health/quarantine/replay` once the cause is fixed (`tests/test_durability_concurrency.py`).
 
 ## Push and email notifications
 
@@ -224,7 +236,7 @@ loudness table `attention.BASE` (a reason with no entry there is level 0: the in
 ## Recurrence rules, invitations and tokens
 
 - A rule is active, paused (`paused_at`) or ended (`ended_at`); ended is final.
-- An invitation is pending until it is accepted, revoked or seven days old; each is final.
+- An invitation is pending until it is accepted, revoked or expired (seven days for project/member invitations; 60 minutes, capped by the source session's end, for self-service second-device links); each is final.
 - A token works until it is revoked or expires; a disabled account's tokens do not work.
 
 These three are read where they are used; each has one writer (`recurrences`, `collaboration`,

@@ -75,13 +75,13 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 | `service/fanout.py` | Whom an event may concern: the newest events, read once for every connected agent ([`docs/live-stream.md`](docs/live-stream.md#one-read-for-every-agent)). |
 | `service/catchup.py` | The cards a board that was away must fetch again, as its reader may see them ([`docs/live-stream.md`](docs/live-stream.md#catching-a-board-up)). |
 | `service/errors.py` | `NotFound`/`Conflict`/`Invalid`/`Forbidden`/`Gone`/`Busy`/`Unavailable` → 404/409/422/403/410/429/503. |
-| `service/accounts.py`, `sessions.py`, `collaboration.py`, `connections.py`, `human_auth.py`, `oauth.py`, `oauth_server.py` | Accounts, expiring tokens, human browser sessions, bootstrap guard and owner recovery; guest-session expiry notices; unified member/guest invitations and cookie sign-in; agent pairing; Argon2id passwords, magic links and OIDC sign-in; OAuth 2.1 PKCE client registration, consent and code exchange for remote MCP and OAuth server primitives. |
-| `service/access.py`, `permissions.py`, `audit.py` | Roles, shares, token limits and the two enforcing hooks; the writes behind them; the audit log ([`docs/permissions.md`](docs/permissions.md)). |
+| `service/accounts.py`, `sessions.py`, `collaboration.py`, `connections.py`, `human_auth.py`, `oauth.py`, `oauth_server.py` | Accounts, expiring tokens, human browser sessions (including API-token session exchange bound to `source_token_id`), bootstrap guard and owner recovery; guest-session expiry notices; unified member/guest invitations and cookie sign-in; agent pairing; Argon2id passwords, magic links and OIDC sign-in; OAuth 2.1 PKCE client registration, HttpOnly `slate_oauth_consent` cookie and code exchange for remote MCP and OAuth server primitives. |
+| `service/access.py`, `permissions.py`, `audit.py` | Roles, shares (including private-section Partner level), token limits and the two enforcing hooks; the writes behind them; the audit log ([`docs/permissions.md`](docs/permissions.md)). |
 | `service/agent_rules.py` | The agent deny-list: a fixed vocabulary of actions agent accounts may never do, whatever their token or role (`check`, `check_read`); people are never affected. Served at `GET`/`PUT /settings/agents`. |
 | `service/guests.py` | What a project's guests may do with the workspace's agents: guests reach only their project's agent, never a workspace agent, and do not see members-only chat. |
 | `service/ai_settings.py` | Workspace AI provider settings (`GET`/`PUT /settings/ai`, `/models`, `/test`, `/oauth/*`): encrypted API keys and ChatGPT OAuth tokens under `SLATE_SECRET_KEY`, live model discovery, and `.env` fallback. |
-| `service/aiadd.py` | [AI add](docs/core.md#ai-task-creation): access-scoped context, provider dispatch, local fallback, task creation and adoption into a repeat rule. |
-| `service/sections.py`, `lists.py`, `custom_fields.py`, `tags.py`, `views.py`, `favorites.py`, `colors.py` | Structure, project sections and their computed `next_step` (`GET /projects`), statuses (`move_item_to_status` decides `completed_at`), list-scoped custom fields and item custom field values (`text`, `dropdown`, `number`, `checkbox`), tags, saved views (including toggleable Table/List `columns`), favorites; the colour check for sections, statuses and tags. |
+| `service/aiadd.py` | [AI add](docs/core.md#ai-task-creation): access-scoped context, per-account rate/daily caps, 1,024-token output cap, default guest block on paid cloud providers, provider dispatch, local fallback, task creation and adoption into a repeat rule. |
+| `service/sections.py`, `lists.py`, `custom_fields.py`, `tags.py`, `views.py`, `favorites.py`, `colors.py` | Structure, project sections and their computed `next_step` (`GET /projects`), statuses (`move_item_to_status` decides `completed_at`), list-scoped custom fields and item custom field values (`text`, `dropdown`, `number`, `checkbox`), tags, saved views (including toggleable, reorderable and resizable Table/List `columns` and `column_widths`), favorites; the colour check for sections, statuses and tags. |
 | `service/items.py`, `item_cache.py`, `links.py`, `trash.py`, `export.py`, `search.py`, `revert.py` | Items and their views; the cached view JSON; dependencies and the derived blocked state; trash and purge; JSON/CSV export and the owner's whole-database backup copy; one search; revert from the log. |
 | `service/templates.py`, `importer.py`, `feeds.py` | Reusable task and list templates (`POST /templates/from-item/{id}`, `POST /templates/from-list/{id}`, `POST /templates/{id}/apply`); bounded CSV task import with preview/validation (`POST /lists/{id}/import/csv`); per-account revocable read-only RFC 5545 ICS calendar feeds (`/me/calendar-feed`, `/feeds/ics/{token}`). |
 | `service/comments.py`, `checklists.py`, `attachments.py`, `watchers.py`, `activity.py` | The task window's parts ([`docs/task-window.md`](docs/task-window.md)). |
@@ -89,7 +89,7 @@ mounted in the order of `api.MODULES`; `api/events.py` and `api/recurrences.py` 
 | `service/attention.py` | Notification loudness, quiet periods and question escalation ([`docs/notifications.md`](docs/notifications.md)). |
 | `service/today.py`, `inbox.py`, `checkin.py`, `brief.py` | Today, Later and Parked cards, and the weekly sweep (`GET /today/sweep`); the inbox derived from events; the agent check-in; the paste-ready brief. |
 | `service/reports.py`, `work.py`, `agents.py`, `chatwake.py`, `turns.py` | Agent badges, the card's standing line and asking a person (the one rule: waiting on a person needs a question), the work loop, its run endings and leases, the roster and plan, chat- and doc-mention wakes and their shared turn lease ([`docs/agents-work-loop.md`](docs/agents-work-loop.md)). |
-| `service/recurrences.py`, `due.py`, `reminders.py` | Rules and the materializer; due events, the run stage, the retries of failed runs, stale badges and stalled cards, and unparking at 06:00 workspace time; reminders and the digest. |
+| `service/recurrences.py`, `due.py`, `reminders.py` | Rules and the materializer; due events, the run stage, the retries of failed runs, stale badges and stalled cards, and unparking at the workspace agent start time; reminders and the digest. |
 | `service/automations.py`, `push.py` | The automation engine step and vocabulary; push subscriptions and the push engine step. |
 | `service/cursors.py` | Engine cursors and the event walk shared by automations, push and email. |
 | `service/chat.py` | Channels, messages, threads, reactions, exact read exposure ([`docs/chat.md`](docs/chat.md)). |
@@ -107,7 +107,7 @@ SQLite holds the work, file bytes, settings, version history, delivery records a
 The app uses WAL, foreign keys, a five-second busy timeout and UTC timestamps. Keep a single
 server process per database: write ordering, live subscriptions, cache invalidation, presence,
 rate limits and worker coordination rely on process-local state. More HTTP workers are not a
-scaling switch. See [storage and migration rules](docs/core.md#schema-notes) and
+scaling switch. For reusable work and subscriptions see [templates, CSV and calendar feeds](docs/core.md#templates-csv-and-calendar-feeds). See [storage and migration rules](docs/core.md#schema-notes) and
 [large-board reads](docs/fast-lane.md#performance-at-scale).
 
 ## Service layer and the event log
@@ -134,7 +134,10 @@ For the exact wire surface see the [REST](docs/agents/reference/rest.md),
 ## Auth
 
 [Authentication](docs/core.md#auth) establishes account, token scope, actor and source.
-[Permissions](docs/permissions.md) narrow the rows and fields the caller sees and the
+Browser sessions use `HttpOnly` `SameSite=Strict` `slate_session` cookies (including exchanged
+API tokens bound to `source_token_id`); `Source.ui` requires an unrestricted human cookie plus
+both board headers, and SSE streams accept Bearer or cookie auth only (no `?token=` query
+parameter). [Permissions](docs/permissions.md) narrow the rows and fields the caller sees and the
 changes they may make. A valid credential is not a workspace-wide grant. Test a new read
 with a guest and a restricted token, including streamed, search and export representations.
 
@@ -150,8 +153,8 @@ uv run slate serve
 ```
 
 The default database is `data/slate.db` relative to the working directory. Set
-`SLATE_DATABASE_PATH` before migration and keep it the same when serving. Set a persistent
-`SLATE_SECRET_KEY` for encrypted credentials, signing and Web Push. [All server settings](deploy/server/env.example)
+`SLATE_DATABASE_PATH` before migration and keep it the same when serving. For encrypted credentials, signing and Web Push, supply a persistent
+`SLATE_SECRET_KEY` or preserve the generated `.secret_key` beside the database, and back it up separately. [All server settings](deploy/server/env.example)
 use environment variables or `.env`; the [portable Docker setup](docs/install.md#settings) passes on what
 you add to its `.env`, except the database location and private outbound targets, which its Compose file
 sets. [Claim a new database](docs/install.md#claim-the-server) with the setup secret. Check

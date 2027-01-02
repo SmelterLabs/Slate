@@ -2,7 +2,7 @@
 
 # REST reference
 
-314 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on every call except `POST /bootstrap`. **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
+314 routes under `/api/v1`. Auth: `Authorization: Bearer slate_<id>_<secret>` on authenticated agent calls (public `Scope: none` routes take no bearer token, and browsers use the `slate_session` cookie). **Scope** is the least a token needs (`admin` > `write` > `read`). **ETag** routes answer `If-None-Match` with a body-less `304`. **MCP** names the tool action that makes the same call. `*` marks a required body field. Conventions (errors, paging, cursors, rate limits) are in [../rest.md](../rest.md); the live schema is `/openapi.json` and `/docs` on a running Slate.
 
 ## Contents
 
@@ -1225,7 +1225,7 @@ Remove the tag from every item and rule, then delete it. One event per item. Own
 
 Scope: `read`
 
-Open items for the caller's Agenda: overdue, due by midnight workspace time, waiting on the caller, and `asked` (an open Ask addressed to the caller, oldest first). Defaults to `scope=mine` (assigned to you, or unassigned and created by you, plus waiting/asked); pass `scope=all` for the whole visible workspace. The first three are sorted by priority, then due. `fields=id` is the cheap way to count them (the board's sidebar does that).
+Open items for the caller's Agenda: overdue, due by midnight in the caller's timezone (or workspace timezone when unset; date-only items keep their calendar day), waiting on the caller, and `asked` (an open Ask addressed to the caller, oldest first). Defaults to `scope=mine` (assigned to you, or unassigned and created by you, plus waiting/asked); pass `scope=all` for the whole visible workspace. The first three are sorted by priority, then due. `fields=id` is the cheap way to count them (the board's sidebar does that).
 
 - Query: `fields`, `scope`
 - Returns: `200` [TodayOut](#todayout)
@@ -1633,7 +1633,7 @@ Your check-in, pushed live: react instead of polling. Four SSE event names, all 
 
 Scope: `write` · MCP: `slate_work next`
 
-Take your next task in one call: the best open task assigned to you or waiting on you (with `pool`, also unassigned ones). Dependencies and existing runs still hold the card. Order: priority, due date, board position. Run now overrides a future start and the assigned agent's due-time gate (06:00 workspace time on a date-only due day, else the due time). `item_id` takes that task or nothing. It is yours (live 'working' badge, assigned) for `lease_seconds`; heartbeat to keep it, finish to report back. With `wait`, holds the request up to that many seconds until a task frees up. `item` is null when none is free.
+Take your next task in one call: the best open task assigned to you or waiting on you (with `pool`, also unassigned ones). Dependencies and existing runs still hold the card. Order: priority, due date, board position. Run now overrides a future start and the assigned agent's due-time gate (the workspace agent start time, default 06:00, on a date-only due day, else the due time). `item_id` takes that task or nothing. It is yours (live 'working' badge, assigned) for `lease_seconds`; heartbeat to keep it, finish to report back. With `wait`, holds the request up to that many seconds until a task frees up. `item` is null when none is free.
 
 - Body: `NextIn`: `kinds`, `run_id`, `claim_id`, `lease_seconds`, `pool`, `list_id`, `section_id`, `tag`, `item_id`, `channel`, `thread_id`, `doc_id`, `resume`, `note`, `context`, `wait`
 - Returns: `200` [NextOut](#nextout)
@@ -1801,7 +1801,7 @@ What the agent working on this task is doing now: the lines its run posted, olde
 
 Scope: `write` · MCP: `slate_work finish`
 
-Report back in one round trip, all in one transaction: the outcome (done, review, later, ask, answered, failed, blocked, release), a reply posted as a comment, a one-line `status` saying where the card stands (required with review), and `hand_to` to pass the task to another account. Your lease ends. Take the next task with `POST /work/next`. An agent finish settles Asks included at take and later Asks acknowledged in order with `seen`. Stop settles Asks sent before it. The first unread Ask and later Asks stay pending unless covered by Stop. Outcomes failed and release leave Asks unresolved, as do human finishes. An agent that was only asked can answer with done without completing the card.
+Report back in one round trip, all in one transaction: the outcome (done, review, later, ask, answered, failed, blocked, release), a reply posted as a comment, a one-line `status` saying where the card stands (required with review), and `hand_to` to pass the task to another account. Your lease ends. Take the next task with `POST /work/next`. An agent finish settles Asks included at take and later Asks acknowledged in order with `seen`. Stop settles Asks sent before it. The first unread Ask and later Asks stay pending unless covered by Stop. Outcomes failed and release leave Asks unresolved, as do human finishes. For an asked-only turn, use `answered` for a reply without completion; `done` closes an open card only when an authorizing Ask holds (`may_close_asked`, subject to workspace sign-off).
 
 - Body: `FinishIn`: `run_id`, `outcome`\*, `note`, `comment`, `progress`, `status`, `hand_to`, `waiting_on`, `question`, `options`, `questions`, `url`, `reply`, `thread`, `seen`
 - Returns: `200` [FinishOut](#finishout)
@@ -2508,7 +2508,7 @@ Delete everything in the trash for good (admins). History stays.
 
 Scope: `read` · MCP: `slate_health get`
 
-Slate's health, for owners and admins: `status` (ok, warn or fail: the worst of `checks`), each background poller (reminders, digest, due nudges, recurring, trash) with its last run, last success, error and failures in a row, the engines (scheduler, automations, push, email), calls per token over the last hour (errors, error rate, slow calls, average and worst time) with recent examples, request latency percentiles, failed automation runs in the last day, queue depths and engine lag, and database size and free disk. Counters start over when Slate restarts. A poller that fails `alert_after` runs in a row records `health.alert` (and `health.recovered` once it works again).
+Slate's health, for owners and admins: `status` (ok, warn or fail: the worst of `checks`), all twelve background pollers (recurring, due, reminders, digest, escalation, trash, leases, chat_turns, doc_turns, sessions, chat_uploads, updates) with each poller's last run, last success, error and failures in a row, the engines (scheduler, automations, push, email), calls per token over the last hour (errors, error rate, slow calls, average and worst time) with recent examples, request latency percentiles, failed automation runs in the last day, queue depths and engine lag, and database size and free disk. Counters start over when Slate restarts. A poller that fails `alert_after` runs in a row records `health.alert` (and `health.recovered` once it works again).
 
 - Returns: `200` [HealthOut](#healthout)
 

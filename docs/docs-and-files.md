@@ -34,7 +34,7 @@ list. The same tree also holds **file docs**.
   body with `?filename=&note=`), `POST /docs/{id}/revisions/base64`, `POST
   /docs/{id}/revisions/{n}/restore`, `POST /attachments/{id}/promote`. MCP `slate_doc`
   `upload|revisions|restore_revision`, `slate_item` `promote_attachment`. Export rows carry `file`;
-  the health report's `db.blob_bytes` sums attachment and doc-file sizes (the Health page's "Files
+  the health report's `db.blob_bytes` sums attachment, doc-file and chat-file sizes (the Health page's "Files
   stored" tile).
 - **Discussion and review threads** (table `doc_comments`,
   `service/doc_threads.py`, `api/doc_comments.py`): one table for two surfaces. A **review** root is
@@ -291,7 +291,8 @@ list. The same tree also holds **file docs**.
   open turns (`agent_turns`, `turns.doc_turns`, the shape a channel has; a guest gets none of a
   workspace agent's, nor one in a thread it cannot read), and the board keeps them from
   `doc.mentioned_agent` and `doc.agent_turn` with chat's own reducer. `DocTurns` draws the same lines
-  as chat (will answer, is working, stopped answering, can’t answer here) with **Clear** and
+  as chat (will answer, is working, waiting its turn when the agent's runner is at its slot limit,
+  stopped answering, can’t answer here) with **Clear** and
   **Retry**: under the page's title while the discussion panel is closed, else in the panel, each in
   its thread. An expired turn is also settled by mentioning the agent there again (`turns.fold`).
 - **Phone**: under 760 px the tree is the first screen and a page opens over it with an "All pages"

@@ -68,8 +68,8 @@ maintainer's denylist of SHA-256 hashes.
   the multiples written there; every run's numbers are kept as an artifact for 30 days
   (`docs/PERFORMANCE.md`). Its checkout takes the whole history, which holds the baseline commit, so
   the job also runs in a private copy of the repository.
-- `web` (45 min): `npm ci`, `npm run check`, `npm run build`, then `npm test` (Playwright, against
-  a real Slate server). Chromium is cached per Playwright version; its install is tried up to three
+- `web` (45 min): `npm ci`, `npm run check`, `npm run build`, then `npm test` (Vitest unit tests,
+  then Playwright against a real Slate server). Chromium is cached per Playwright version; its install is tried up to three
   times with apt retrying each download. Traces are kept for 7 days when the job fails.
 
 `tests/test_ci.py` reads the workflow files and fails unless: `ci.yml` and `security.yml` exist;

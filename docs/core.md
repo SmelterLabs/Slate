@@ -38,13 +38,16 @@ Paths like `service/items.py` are relative to [src/slate](../src/slate/). See th
   are the same. It keeps that history's last revision id, so a database at that revision
   or later needs no baseline conversion; still run the normal upgrade to head. A database at an older revision is refused by `alembic/env.py` with the
   advice to upgrade it with Slate 0.1.0 first. Later migrations chain after the baseline as usual.
+- **Durability and startup migration locking:** SQLite runs in WAL mode with `SLATE_SQLITE_SYNCHRONOUS`
+  defaulting to `FULL` (`db.py`). `slate migrate` takes an exclusive lock file (`<database>.migrate.lock`)
+  and runs schema upgrades inside `BEGIN IMMEDIATE` (tested in `tests/test_durability_concurrency.py`).
 - **`slate migrate` runs at every start and must stay cheap when there is nothing to migrate**, since
-  nothing is served meanwhile. A run that changed the revision ends with `PRAGMA foreign_key_check`
-  over the whole database in the migration's own transaction, and a broken key rolls the upgrade
-  back. A run that changed nothing skips it: every other connection has foreign keys on, and each
-  verified backup runs the same check. The search indexes are checked at every start
-  (`docs/task-window.md`), before the server answers: the check holds the write lock, and until it
-  is done a search could miss rows.
+  nothing is served meanwhile. When a run changes the revision, it runs full-text FTS comparison and
+  `PRAGMA foreign_key_check` over the whole database in the migration's own transaction, and a broken
+  key rolls the upgrade back. A run that changed nothing skips the full-text comparison and foreign-key
+  scan: every other connection has foreign keys on, and each verified backup runs the same check. The
+  search indexes are checked at every start (`docs/task-window.md`), before the server answers: the check
+  holds the write lock, and until it is done a search could miss rows.
 - **`events.item_id` and `events.subject_id` have no foreign key** on purpose: history outlives its
   subject (an undo hard-delete keeps its `item.deleted` event), and a cascading FK would need to
   rewrite an append-only table.
@@ -263,9 +266,10 @@ service error is 400, and a failed batch takes its cause's status. The body is
   do not. Changing a blocker can update a different card in the same transaction.
 
 **The date rule (`src/slate/dates.py`; years 1970 to 9998, so arithmetic on a stored date cannot overflow):** `due_at`, `start_at`, `due_before`, `due_after` accept ISO
-8601 or date-only `YYYY-MM-DD`. Date-only means 17:00 that day in the workspace timezone
-(`SLATE_TIMEZONE`, an IANA name, default `UTC`; with `America/Chicago`, say, that is 22:00Z in
-summer and 23:00Z in winter). A naive ISO datetime is read as workspace time, not UTC. Stored as
+8601 or date-only `YYYY-MM-DD`. A bare date uses the workspace default due time (initially 17:00)
+in the workspace timezone (`SLATE_TIMEZONE` or saved workspace zone, default `UTC`; with
+`America/Chicago`, say, 17:00 is 22:00Z in summer and 23:00Z in winter). A naive ISO datetime is
+read as workspace time, not UTC. Stored as
 aware UTC. The hour and the zone are the workspace schedule (`service/workspace_settings.py`,
 `GET`/`PUT /settings/schedule`): the zone saved there, else `SLATE_TIMEZONE`, else `UTC`; the
 default due time, `17:00` unless changed. Because a date-only due date is stored as an instant, a
@@ -277,7 +281,7 @@ an `item.updated`: nobody is notified and the task does not count as postponed.
 internal callers such as recurrences pass `due_date_only` themselves), and
 a change of the flag alone is its own `item.updated` event (field `due_date_only`). The board hides
 the time and sends bare dates for date-only due dates; an explicit 17:00 stays a time.
-`start_at` has no flag: exactly 17:00:00 workspace time reads as "no time" there, so the board and
+`start_at` has no flag: the exact workspace default due time reads as "no time" there, so the board and
 AI add send a start time that falls on it one second later.
 
 **Two zones.** An account may set its own zone (`PUT /me/timezone`). `GET /me` names both:
@@ -291,8 +295,10 @@ every time a person picks or types as its instant (`docs/views.md`). `POST /item
 `timezone` for the days and times in its text (default the workspace's); the board sends its own.
 
 A date-only deadline has
-three distinct boundaries: agent run at 06:00 on that day, stored instant at 17:00, overdue
-at the next local midnight. Explicitly timed work uses its actual instant. See [due events](recurrence.md).
+three distinct boundaries: agent run at the workspace agent start time (default `06:00`) on that day,
+stored instant and before-due reminder anchor at the workspace default due time (default `17:00`),
+and overdue at the next local midnight. Explicitly timed work uses its actual instant (and alerts
+overdue one hour after `due_at`). See [due events](recurrence.md#due-events).
 
 **Querying items (`query_items()`, `GET /items`):** every filter ANDs.
 
@@ -339,7 +345,7 @@ trashed items keep their reference (a recurring incident reopens its card, it do
 get a new one), and the detail tells the filer to reopen, unarchive or restore it. For a card outside the caller’s view the conflict hides its ID and state. A blank reference
 is stored as null. Recurrences never copy `external_ref`.
 
-**Today (`GET /today`, `service/today.py`):** visible open work, excluding archived tasks and containers, reference lists, Parked and Later cards (not just the caller’s assignments) in three groups, each item in the first that
+**Today (`GET /today`, `service/today.py`):** visible open work, excluding archived tasks and containers, reference lists, Parked and Later cards (default `scope=mine` limits `overdue` and `today` to tasks assigned to the caller or unassigned tasks created by the caller; pass `scope=all` for all visible workspace work) in three groups, each item in the first that
 fits: `overdue` (due before midnight at the start of today for date-only due dates, else due before
 now), `today` (due before the viewer's midnight; a date-only due date by the day it names), `waiting`
 (`waiting_on_account_id` is the caller). Each sorted by priority (urgent, high, normal, low,
@@ -387,6 +393,21 @@ request/response models to `api/schemas.py`; (4) add the route to the resource's
 route's query parameters); (7) to expose it to agents, bind the handler as an action in
 `mcp_tools.py` (`tests/test_mcp_parity.py` checks params and scope); (8) run `uv run slate docs`
 (and add any new event type to `docgen.EVENT_DOCS`), or `tests/test_agent_docs.py` fails.
+
+## Templates, CSV and calendar feeds
+
+- **Templates (`service/templates.py`, `api/templates.py`):** save a task (`POST /templates/from-item/{id}`)
+  or a list's statuses and up to `MAX_TEMPLATE_TASKS` (100) top-level tasks ordered by `(position, created_at)`
+  (`POST /templates/from-list/{id}`), then apply with `POST /templates/{id}/apply`. Templates can be
+  private or shared with workspace members; guests can save private templates only, and list-confined
+  non-guest tokens are blocked from workspace-wide template creation.
+- **CSV import (`service/importer.py`, `api/importer.py`):** `POST /lists/{id}/import/csv` previews or
+  imports up to 500 rows (1,000,000 UTF-8 bytes) into an editable list, matching `title`/`name`/`task`/`summary`
+  header aliases. With `skip_invalid=false`, any invalid row rolls back the whole import.
+- **Calendar feeds (`service/feeds.py`, `api/feeds.py`):** `GET`/`POST`/`DELETE /me/calendar-feed`
+  manages a per-account revocable read-only RFC 5545 `.ics` URL served at `GET /feeds/ics/{token}`
+  (`Scope: none`). Each feed exports up to 1,000 open dated tasks readable by its owner, ordered by
+  `(due_at, id)`, with `scope=mine|all`.
 
 ## Auth
 
@@ -441,10 +462,12 @@ route's query parameters); (7) to expose it to agents, bind the handler as an ac
   OAuth discovery metadata (`.well-known/oauth-*`), generated ICS feed URLs, and MCP
   `WWW-Authenticate` resource metadata URLs use `SLATE_PUBLIC_URL` instead of the caller's `Host`
   header (`request.base_url` is used only when `SLATE_PUBLIC_URL` is unset).
-- **OAuth 2.1 PKCE (`service/oauth_server.py`, `api/oauth.py`):** `GET /.well-known/oauth-authorization-server`,
-  admin client registration (`/oauth/clients`), `S256`-only authorization codes
-  (`POST /oauth/authorize`; refuses limited, assistant and soon-ending tokens), and code exchange
-  for expiring scoped bearer tokens (`POST /oauth/token`). Revoking a client revokes the tokens it
+- **OAuth 2.1 PKCE (`service/oauth.py`, `service/oauth_server.py`, `api/oauth.py`):** root endpoints
+  (`GET /.well-known/oauth-authorization-server`, dynamic `/oauth/register`, browser consent with
+  HttpOnly `slate_oauth_consent` cookie, `/oauth/token`) serve remote MCP assistants (`service/oauth.py`).
+  Separate `/api/v1/oauth/*` endpoints (`service/oauth_server.py`) provide admin-registered clients
+  (`/clients`), `S256`-only authorization codes (`POST /authorize`; refuses limited, assistant and
+  soon-ending tokens) and code exchange (`POST /token`). Revoking a client revokes the tokens it
   was issued.
 - **First-run secret key & locked bootstrap:** when `SLATE_SECRET_KEY` is unset on a file-backed
   database, `crypto.ensure_secret_key()` generates and persists a 256-bit key in `.secret_key`

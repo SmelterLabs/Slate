@@ -141,8 +141,8 @@ branch.
 ## When a task runs
 
 - **Assigned** with no due date: at once.
-- **With a due date**: at its run time. A date-only due date (no time) runs at **06:00 in the workspace timezone
-  that morning**, so "due today" is done by the time you look; a due date with a time runs at
+- **With a due date**: at its run time. A date-only due date (no time) runs at the **workspace
+  agent start time (default 06:00) that morning**, so "due today" is done by the time you look; a due date with a time runs at
   that time. Until then `/work/next` does not hand it to the agent (the due gate).
 - **Run now** on the card (or `POST /items/{id}/run`, MCP `slate_item run`): at once, even
   before its run time. The runner takes exactly the task that was pressed
@@ -184,11 +184,14 @@ branch.
 The server settles questions against the attempt proof. `/work/next` returns the questions
 for the take and any reply. Every agent finish except `failed` and `release` resolves questions
 in its settlement boundary. The boundary includes the take and the mid-run messages read in
-order. Stop settles messages sent before it. A human finish leaves questions open. An asked-only
-`done` leaves an open card open. In that turn Slate refuses (403) the agent's move to done
-or cancelled. The brief tells the agent to answer what was asked and not to ask for the card
-to be closed or assigned to it; only when a person asks it to close the card does it name the
-assignees in its reply and end with an ask line requesting that the person close it. Questions beyond the boundary stay pending. Leave settlement to the server.
+order. Stop settles messages sent before it. A human finish leaves questions open. For an
+asked-only turn, use `answered` for a reply alone; `done` closes an open card only when a person
+in charge of the agent authored an authorizing Ask on the board (`may_close_asked`, subject to
+workspace sign-off), and otherwise leaves it open while Slate refuses (403) a move to done or
+cancelled. When a turn cannot close the card, the brief tells the agent to answer what was asked
+and not to ask for the card to be closed or assigned to it; only when a person asks it to close
+the card does it name the assignees in its reply and end with an ask line requesting that the
+person close it. Questions beyond the boundary stay pending. Leave settlement to the server.
 
 The generic runner, Python/TypeScript clients, gateway/CLI and runner-example adapters all use the
 same finish endpoint with the runner's proof.

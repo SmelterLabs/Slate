@@ -91,7 +91,7 @@ Details in `docs/board.md`.
   note. Reference cards never go to Later and stay in the list and search.
 - The task window sets `parked_until` and `parked_note` together. The card and row show what
   it waits for and the return date. `item.unparked` clears that display. The scheduler sends
-  the return reminder at 06:00 workspace time on the return date.
+  the return reminder at the workspace agent start time (default 06:00) on the return date.
 - **This is a project** sets `project` on a section. `GET /projects` lists active projects,
   with projects lacking a next step first. It selects by due time, priority, then position among
   open, assigned, dated, unblocked cards on work lists, excluding Later and Parked cards. If
@@ -292,9 +292,10 @@ view code is in `web/`; the server's part is `comment_count` on `ItemOut` (batch
   the column's drop says what the new task gets (that due day as a date-only date, status, status
   of that kind in the target list, priority, assignee, tag, list); quick-add syntax in the text
   wins over it. Enter files and keeps the box open; Esc closes. No box on Done, Overdue, Later,
-  section columns or any other group without a drop (except when grouping is None). The list is
-  the column's (List grouping) or the page's, else a picker like quick add's; `~list` is not
-  routed here.
+  section columns or any other group without a drop (except when grouping is None). In plain entry,
+  `~list` routes across editable lists (and refuses an unknown list); otherwise the list is the
+  column's (List grouping) or the page's, else a picker like quick add's. Repeats can use the
+  column's due day (`due` → `start` → column `due_at` → today), not its status.
 - **Menus over columns**: columns scroll on their own (`.cards` has `overflow-y: auto`), which clips
   absolutely placed popovers. `Dropdown` has a `float` prop that pins the panel to the window
   (fixed, flipped up near the bottom); card menus and pickers use it.

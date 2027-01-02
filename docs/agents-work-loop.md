@@ -49,10 +49,9 @@ clients, the skill), `docs/chat.md` (chat), `docs/notifications.md` (push).
   count: a guest gets no `standing` written by a workspace agent, and a move that would name
   one goes to the next case.
 - **Review summary and clarification**: `review` carries `status` saying in one line what the
-  person should check. When an agent reports or finishes `review` without a `status` (including a
-  comment ending in a bare `SLATE: review` or `SLATE: review:` line), Slate never converts it to
+  person should check. When an agent directly reports or finishes `review` without a `status`, Slate never converts it to
   `done`: it keeps the card open in `review` with `CLARIFICATION_STANDING`, sets `clarification_requested: true` on `item.reported`,
-  and adds a clarification prompt to `GET /items/{id}/brief` for the next turn. Its optional
+  and adds a clarification prompt to `GET /items/{id}/brief` for the next turn (note: bundled closing-line connectors treat a bare `SLATE: review` without a summary as `done` before calling the API). Its optional
   `waiting_on` is the person who checks it (default: whoever asked this turn, else the owner); it
   does not set who the card waits on. A note is also posted as a comment (`comment=false` to skip);
   the board's feed folds that echo away (`agents.svelte.ts` `isReportEcho`). A status change
@@ -298,7 +297,7 @@ Slate stays the doorbell: it never launches an agent.
   `work.take()` clears `items.run_requested_at`.
 - **Due gate** (`work._run_time_has_come`, inside `eligible()`): when the caller is an agent, a task
   assigned to it with a `due_at` is takeable only once its run time has come or `run_requested_at`
-  is set. Run time = `dates.run_at(due_at, due_date_only)`: 06:00 in the workspace timezone on the
+  is set. Run time = `dates.run_at(due_at, due_date_only)`: the configured workspace agent start time (default 06:00) on the
   day for a date-only due date (`items.due_date_only`), else `due_at` (a task explicitly due at
   17:00 runs at 17:00). SQL cannot do timezones, so the condition is `(NOT due_date_only AND
   due_at <= now) OR (due_date_only AND due_at < dates.date_only_run_cutoff(now))`: the cutoff is
@@ -389,7 +388,7 @@ Slate stays the doorbell: it never launches an agent.
   change is made, so bulk and batch are covered). Whether it may close the card depends on who
   asked. When one of the Asks the turn took was typed on the board by a person in charge of the
   agent (`work.may_close_asked`, the rule of `comments.authorizing`), the brief ends with
-  `brief.ASKED_TO_ACT_RULE`: `done` or a move to a closing status closes the card, and
+  `brief.ASKED_TO_ACT_RULE`: `done` or a move to a closing status closes the card (subject to workspace sign-off when `holds_done` is on), and
   `answered` leaves it open. Any other Ask ends the brief with `brief.ASKED_RULE`: `done`
   answers and leaves the card open, and `lists.move_item_to_status` refuses (403) a move to a done or cancelled status
   by an account in such a turn (`work.asked_turn`: a live `asked_only` lease it holds on a
@@ -412,7 +411,7 @@ Slate stays the doorbell: it never launches an agent.
   `items.last_due_event` like the other stages, so it fires once per due date and starts over when
   the date moves. It is skipped (nothing written; the `due` stage then moves the cursor past it)
   by `due._skip_due_run` when one of the item's agents has taken or reported on it since the run
-  time (assigning an agent after 06:00 already wakes it, and a second request would read as a
+  time (assigning an agent after its scheduled start already wakes it, and a second request would read as a
   duplicate run), or when the work loop would ignore the wake anyway: the card has an open
   blocker, a future `start_at`, waits on someone other than its agents, carries a `working`,
   `review` or `failed` badge, or its agent's own `blocked` badge is younger than `BLOCKED_PAUSE`.
@@ -532,8 +531,8 @@ original Asks and any messages seen mid-run pending for the next take. Reconcile
 record `through: null`, `reconciled: true`, and `agent_id` (the ended lease holder) and never
 settle Asks; both `work._pending_asks` and the board also ignore `through` on reconciled events
 so historical rows do not hide open Asks. Human finishes also leave
-questions open. An agent taking an asked-only turn can finish `done` without completing the
-card. Questions outside the settlement boundary remain pending. The board uses the finish
+questions open. For an asked-only turn, use `answered` for a reply alone; `done` can complete
+an open card when `may_close_asked` holds. Questions outside the settlement boundary remain pending. The board uses the finish
 receipt to stop typing indicators and comment events to update question state.
 
 ### While a run is going: new messages and Stop
@@ -591,7 +590,9 @@ have written it.
 
 When the agent's runtime pauses a card run to ask whether it may run a command, the run can show
 that question in the task window and take a person's decision back. Slate stays generic: it holds
-the prompt and records the decision; the adapter talks to the runtime.
+the prompt and records the decision; the adapter talks to the runtime. The controls are live
+state: if they disappear, check the original runtime before retrying. A prompt does not prove a
+command ran, and losing the control does not prove the command stopped.
 
 - **Publish** (`POST /work/{id}/approval {run_id, approval: {request_id, tool?, command?,
   description?, truncated?, choices}}`, 204; `approval: null` clears it): needs the caller's live
@@ -664,7 +665,7 @@ The agent-facing version is `docs/agents/pull-agents.md`.
   (`agents/AgentWake.svelte`, with the saved prompt for `pull`). `GET /agents` rows carry `wake`. An admin
   sets it, or the member a personal agent belongs to.
   Nothing in core branches on it except who a run request notifies.
-- **Nudge** (`work.nudge_fields`): `item.run_requested` (Run now, or the 06:00 run stage in
+- **Nudge** (`work.nudge_fields`): `item.run_requested` (Run now, or the scheduled run stage in
   `service/due.py`) carries `nudge: [{id, name, wake}]` and `notify: [account ids]` when an agent
   assignee is `pull` or `manual`. `notify` is each agent's `prefs.owner` (a person's handle), else
   the workspace owners. It is read before the write, because a query inside `apply_change` would
@@ -955,7 +956,7 @@ will run in the next day, from the work loop's own rule rather than a looser cop
 
 - **Reuse, not a second rule.** `next` is `work.eligible(session, agent, now=until)` with `until =
   now + 24 h`: the same select `/work/next` runs, evaluated a day ahead, so the due gate
-  (`_run_time_has_come`, 06:00 workspace time for a date-only due date, the due time otherwise),
+  (`_run_time_has_come`, the workspace agent start time for a date-only due date, the due time otherwise),
   `run_requested_at`, pending Asks, waiting-on, the review badge, the blocked pause and other
   agents' leases all apply exactly as they will. Each entry's `reason` is `run_requested` (a Run now
   newer than the last report; `at` = the press), `ask` (an open Ask the loop has not handed over:

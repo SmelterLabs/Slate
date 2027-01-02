@@ -39,7 +39,8 @@ def get_today(
         ),
     ] = "mine",
 ) -> Response:
-    """Open items for the caller's Agenda: overdue, due by midnight workspace time, waiting on
+    """Open items for the caller's Agenda: overdue, due by midnight in the caller's timezone (or
+    workspace timezone when unset; date-only items keep their calendar day), waiting on
     the caller, and `asked` (an open Ask addressed to the caller, oldest first). Defaults to
     `scope=mine` (assigned to you, or unassigned and created by you, plus waiting/asked); pass
     `scope=all` for the whole visible workspace. The first three are sorted by priority, then

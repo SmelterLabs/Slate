@@ -51,8 +51,9 @@ class QuarantineReplayIn(BaseModel):
 @router.get("/health", response_model=HealthOut)
 def get_health(auth: ReadAuth, session: DbSession) -> dict:
     """Slate's health, for owners and admins: `status` (ok, warn or fail: the worst of
-    `checks`), each background poller (reminders, digest, due nudges, recurring,
-    trash) with its last run, last success, error and failures in a row, the engines
+    `checks`), all twelve background pollers (recurring, due, reminders, digest, escalation,
+    trash, leases, chat_turns, doc_turns, sessions, chat_uploads, updates) with each poller's
+    last run, last success, error and failures in a row, the engines
     (scheduler, automations, push, email), calls per token over the last hour
     (errors, error rate, slow calls, average and worst time) with recent examples, request
     latency percentiles, failed automation runs in the last day, queue depths and engine lag,

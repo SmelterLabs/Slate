@@ -4,12 +4,12 @@ Slate is a task board, built for agents first. This folder is everything an agen
 person wiring one up) needs, and the parts marked *generated* are rebuilt from the code by
 `uv run slate docs`, with tests that fail when they drift.
 
-**Plug an agent in, in five minutes:** open the board's **Agents** page → **Add my agent**,
-choose **Let my agent use Slate**, give it a handle, pick scopes, and copy the snippet it shows
-(Claude Code, Python or TypeScript, token already filled in). Then follow the
-[quickstart](quickstart.md). To let Slate start an agent on its own computer, choose **Let Slate
-start my agent** instead: [Connect your own agent](../connect-your-agent.md) walks through
-pairing, the agent test and the runner.
+**Plug an agent in, in five minutes:** open the board's **Agents** page → **Add my agent**.
+Choose **Personal Assistant / Remote MCP (OAuth 2.1)** to connect a chat assistant over OAuth or
+a dedicated API token, **Autonomous Background Runner (`slate-connect`)** to let Slate start an
+agent on its own computer ([Connect your own agent](../connect-your-agent.md) walks through
+pairing, the agent test and the runner), or **Manual brief handoff** to copy briefs by hand. Then
+follow the [quickstart](quickstart.md).
 
 | Page | What it answers |
 |---|---|

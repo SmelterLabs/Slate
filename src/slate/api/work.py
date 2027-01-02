@@ -574,7 +574,8 @@ async def next_task(body: NextIn, auth: WriteAuth, session: DbSession) -> dict[s
     """Take your next task in one call: the best open task assigned to you or waiting on you
     (with `pool`, also unassigned ones). Dependencies and existing runs still hold the card.
     Order: priority, due date, board position. Run now overrides a future start and the
-    assigned agent's due-time gate (06:00 workspace time on a date-only due day, else the due
+    assigned agent's due-time gate (the workspace agent start time, default 06:00, on a
+    date-only due day, else the due
     time). `item_id` takes that task or nothing. It is yours
     (live 'working' badge, assigned) for `lease_seconds`; heartbeat to keep it, finish to
     report back. With `wait`, holds the request up to that many seconds until a task frees
@@ -1029,8 +1030,9 @@ async def finish(item_id: str, body: FinishIn, auth: WriteAuth, session: DbSessi
     with `POST /work/next`. An agent finish settles Asks included at take and later Asks
     acknowledged in order with `seen`. Stop settles Asks sent before it. The first unread
     Ask and later Asks stay pending unless covered by Stop. Outcomes failed and release
-    leave Asks unresolved, as do human finishes. An agent that was only asked can answer
-    with done without completing the card."""
+    leave Asks unresolved, as do human finishes. For an asked-only turn, use `answered` for a
+    reply without completion; `done` closes an open card only when an authorizing Ask holds
+    (`may_close_asked`, subject to workspace sign-off)."""
 
     def report() -> dict:
         item = work.finish(session, auth.actor, item_id, **body.model_dump())
